@@ -1,0 +1,2 @@
+[application]
+macos_info_plist = "scripts/dev-macos-Info.plist"

@@ -1,4 +1,4 @@
-//! baya-pdf-create — create PDFs from nothing, images, text or (through LibreOffice) Office documents (L4). See the README.
+//! baya-pdf-create — create PDFs from nothing, images, text or Office documents (L4). See the README.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -14,10 +14,10 @@ use craft_image_codecs::jpeg_probe::probe_jpeg;
 pub use extract::{ExtractedImage, ImageExport, extract_images, image_file, image_file_within};
 pub use upright_image::jpeg_exif_orientation;
 mod office;
+use baya_pdf_fonts::wrap_with;
 #[cfg(not(target_arch = "wasm32"))]
 pub use office::libreoffice;
-pub use office::{OFFICE_EXTENSIONS, is_office, office_to_pdf};
-use baya_pdf_fonts::wrap_with;
+pub use office::{OFFICE_EXTENSIONS, OfficeMerge, is_office, office_to_pdf, office_to_pdf_prefer_microsoft};
 use text_font::TextFont;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -26,7 +26,7 @@ pub enum CreateError {
     Image(String, String),
     #[error("{0}")]
     Invalid(String),
-    /// An Office document LibreOffice couldn't convert, or LibreOffice isn't installed.
+    /// An Office document couldn't be exported, or no suitable converter is installed.
     #[error("{0}")]
     Office(String),
 }
@@ -316,8 +316,8 @@ fn pixels(mut image: craft_image_codecs::Image, mode: InboundImage, bilevel: boo
     use craft_image_codecs::{ChannelLayout as Layout, SampleType};
     let px = (image.width(), image.height());
     let png = mode == InboundImage::Png;
-    let dpi = if matches!(mode, InboundImage::Png | InboundImage::Tiff) { sampling_dpi(image.meta.dpi) } else { (72.0, 72.0) };
-    let icc = if png { image.icc.take() } else { None };
+    let dpi = if matches!(mode, InboundImage::Png | InboundImage::Tiff | InboundImage::WebP) { sampling_dpi(image.meta.dpi) } else { (72.0, 72.0) };
+    let icc = if matches!(mode, InboundImage::Png | InboundImage::WebP) { image.icc.take() } else { None };
     if matches!(mode, InboundImage::Bmp | InboundImage::Gif) {
         image = image.convert(Layout::Rgba, SampleType::U8);
     }
@@ -343,7 +343,7 @@ fn pixels(mut image: craft_image_codecs::Image, mode: InboundImage, bilevel: boo
         }
         Layout::Rgba => {
             let pixels = raw.as_chunks::<4>().0;
-            let gray = !png && pixels.iter().all(|[r, g, b, _]| r == g && g == b);
+            let gray = !png && icc.is_none() && pixels.iter().all(|[r, g, b, _]| r == g && g == b);
             let alpha = soft_mask(pixels.iter().map(|p| p[3]).collect(), px);
             if gray {
                 ("DeviceGray", 8, pixels.iter().map(|p| p[0]).collect(), alpha)
@@ -422,6 +422,7 @@ fn raster_image(bytes: &[u8], mode: InboundImage) -> Result<Embedded, String> {
     use craft_image_codecs::Format;
     let (format, bytes, dpi) = match mode {
         InboundImage::Png => (Format::Png, bytes.into(), None),
+        InboundImage::WebP => (Format::WebP, bytes.into(), None),
         InboundImage::Gif => {
             if let Some(&[w0, w1, h0, h1]) = bytes.get(6..10)
                 && u32::from(u16::from_le_bytes([w0, w1])) * u32::from(u16::from_le_bytes([h0, h1])) > (1 << 24)
@@ -437,7 +438,8 @@ fn raster_image(bytes: &[u8], mode: InboundImage) -> Result<Embedded, String> {
         }
         _ => return Err("unsupported raster image".into()),
     };
-    let decoded = craft_image_codecs::decode_as_with(format, &bytes, &limits()).map_err(|error| match error {
+    let decode = craft_image_codecs::DecodeOptions { keep_orientation: mode != InboundImage::WebP, ..limits() };
+    let decoded = craft_image_codecs::decode_as_with(format, &bytes, &decode).map_err(|error| match error {
         craft_image_codecs::CodecError::LimitExceeded(message) if mode == InboundImage::Png => format!("image too large: {message}"),
         error => error.to_string(),
     })?;
@@ -494,19 +496,19 @@ pub enum SourceKind {
     Pdf,
     Image,
     Text,
-    /// A Word, Excel, PowerPoint or OpenDocument file, converted through LibreOffice.
+    /// A Word, Excel, PowerPoint or OpenDocument file, exported through an Office application.
     Office,
 }
 
 /// File extensions of the images Create converts to PDF.
-pub const IMAGE_EXTENSIONS: [&str; 11] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx"];
+pub const IMAGE_EXTENSIONS: [&str; 12] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "webp"];
 
 /// File extensions of the plain-text files Create converts to PDF.
 pub const TEXT_EXTENSIONS: [&str; 2] = ["txt", "text"];
 
 /// File extensions Create converts to PDF itself: [`IMAGE_EXTENSIONS`] and [`TEXT_EXTENSIONS`]
-/// (Office documents go through LibreOffice, [`OFFICE_EXTENSIONS`]).
-pub const CONVERTIBLE: [&str; 13] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "txt", "text"];
+/// (Office documents use an installed application, see [`OFFICE_EXTENSIONS`]).
+pub const CONVERTIBLE: [&str; 14] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "webp", "txt", "text"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum InboundImage {
@@ -517,6 +519,7 @@ enum InboundImage {
     Bmp,
     Gif,
     Pcx,
+    WebP,
 }
 
 fn image_format(bytes: &[u8]) -> Option<InboundImage> {
@@ -526,6 +529,7 @@ fn image_format(bytes: &[u8]) -> Option<InboundImage> {
         [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1a, b'\n', ..] => Png,
         [b'I', b'I', 42 | 43, 0, ..] | [b'M', b'M', 0, 42 | 43, ..] => Tiff,
         [b'G', b'I', b'F', b'8', b'7' | b'9', b'a', ..] => Gif,
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => WebP,
         [10, 0 | 2..=5, 1, 1 | 8, ..] => Pcx,
         [b'B', b'M', ..]
             if bytes.get(14..18).and_then(|b| b.try_into().ok()).is_some_and(|b| matches!(u32::from_le_bytes(b), 12 | 40 | 52 | 56 | 108 | 124)) =>
@@ -554,7 +558,7 @@ fn visit_images(name: &str, bytes: &[u8], wanted: usize, mut visit: impl FnMut(E
     let invalid = |reason| CreateError::Image(name.into(), reason);
     let kind = image_format(bytes)
         .or_else(|| bytes.starts_with(b"BM").then_some(InboundImage::Bmp))
-        .ok_or_else(|| invalid("use a PNG, JPEG, JPEG 2000, TIFF, GIF or BMP image".into()))?;
+        .ok_or_else(|| invalid("use a PNG, JPEG, JPEG 2000, TIFF, GIF, BMP, PCX or WebP image".into()))?;
     match kind {
         InboundImage::Tiff => scan_tiff(name, bytes, wanted, MAX_TIFF_BYTES, visit)?,
         InboundImage::Jpeg | InboundImage::Jpx => visit(coded_image(bytes, kind).map_err(invalid)?),

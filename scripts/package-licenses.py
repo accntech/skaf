@@ -147,7 +147,9 @@ def collect(output):
         [ROOT / "engine/LICENSE-MIT", ROOT / "cli/LICENSE-MIT",
          ROOT / "engine/NOTICE.md", ROOT / "cli/NOTICE.md"])
     add("Additional source code and data notices", [SUPPLEMENTS / "source-notices.txt"])
+    add("Microsoft Office conversion scripts", [ROOT / "LICENSE"])
     add("Lucide and Feather icons", [ROOT / "assets/LICENSE-LUCIDE"])
+    add("Catppuccin VSCode file icons", [ROOT / "assets/catppuccin/LICENSE"])
     for family, path in font_notices():
         add(f"Font • {family}", [path])
     add("Rust standard library", [rust / "licenses/MIT.txt", apache])

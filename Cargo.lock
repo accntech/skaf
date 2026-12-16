@@ -773,6 +773,7 @@ version = "0.1.0"
 dependencies = [
  "baya-pdf-fonts",
  "baya-pdf-model",
+ "baya-pdf-organize",
  "baya-pdf-xfa",
  "craft-image-codecs",
  "craft-jpeg",

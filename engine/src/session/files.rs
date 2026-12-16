@@ -7,11 +7,12 @@ use super::{
 /// Why printer's marks were refused for a print that goes as pictures.
 const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are, not as pictures: leave out as_image and app-managed colour (a document that allows only low-resolution printing always prints as pictures)";
 
-/// Whether a conversion may run LibreOffice for an Office document (seconds, in another
+/// Whether a conversion may launch an Office application (seconds, in another
 /// process) or must refuse it because the caller is on the frame thread.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Office {
     Convert,
+    PreferMicrosoft,
     Refuse,
 }
 
@@ -65,7 +66,7 @@ impl Session {
 
     /// Convert a file Create understands (an image, plain text or an Office document) to PDF
     /// bytes; a PDF is checked (it must open and allow copying pages) and returned as it is.
-    /// An Office document runs LibreOffice ([`office_to_pdf`]), which takes seconds: keep it off
+    /// An Office document launches a converter ([`office_to_pdf`]), which takes seconds: keep it off
     /// the frame thread ([`Self::convert_to_pdf_inline`] there).
     pub fn convert_to_pdf(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(SourceKind, Arc<Vec<u8>>), EditError> {
         self.convert(name, bytes, Office::Convert, ImagePage::Image)
@@ -78,7 +79,7 @@ impl Session {
     }
 
     /// [`Self::convert_to_pdf`] for a caller on the frame thread, which must not wait seconds for
-    /// LibreOffice: an Office document is refused, pointing to File ▸ Open, which converts it in
+    /// an Office converter: an Office document is refused, pointing to File ▸ Open, which converts it in
     /// the background.
     pub fn convert_to_pdf_inline(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(SourceKind, Arc<Vec<u8>>), EditError> {
         self.convert(name, bytes, Office::Refuse, ImagePage::Image)
@@ -101,6 +102,9 @@ impl Session {
             SourceKind::Pdf => open_source(name, bytes).map(|_| bytes.clone()),
             SourceKind::Image => self.create_from_images_with(&[(name.to_string(), bytes.to_vec())], ImageResolution::Embedded, page),
             SourceKind::Text => self.create_from_text(title, &decode_text(bytes)),
+            SourceKind::Office if office == Office::PreferMicrosoft => {
+                crate::sources::office_to_pdf_with(name, bytes, baya_pdf_create::office_to_pdf_prefer_microsoft)
+            }
             SourceKind::Office => office_to_pdf(name, bytes),
         })
         .map_err(|_| EditError::Source(format!("{name}: the file could not be read")))?;
@@ -110,7 +114,7 @@ impl Session {
     /// A file for Insert Pages into `dest`, as PDF bytes and its page count: an image, text or
     /// Office file is converted, and a PDF is checked as the insert itself checks it, so a file
     /// under `dest`'s own protection that withholds only page extraction is accepted, as pasted
-    /// pages are (#5081). An Office document runs LibreOffice: keep it off the frame thread
+    /// pages are (#5081). An Office document launches a converter: keep it off the frame thread
     /// ([`Self::insert_source_inline`] there).
     pub fn insert_source(&self, dest: DocId, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(usize, Arc<Vec<u8>>), EditError> {
         self.insert_source_with(dest, name, bytes, Office::Convert)
@@ -144,6 +148,11 @@ impl Session {
     /// named .pdf without a `%PDF-` header, which the reader may still open.
     pub fn as_pdf(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
         self.as_pdf_with(name, bytes, Office::Convert)
+    }
+
+    /// [`Self::as_pdf`] for the desktop Combine Files workspace, which can automate Microsoft Office.
+    pub fn as_pdf_for_desktop_combine(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
+        self.as_pdf_with(name, bytes, Office::PreferMicrosoft)
     }
 
     /// [`Self::as_pdf`] on the frame thread: Office documents are refused, as

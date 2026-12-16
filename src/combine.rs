@@ -1,13 +1,14 @@
 use super::*;
-use canvas::{DRAG_SOURCE_OPACITY, PageDragPreview, ReorderMotion};
-use gpui::ObjectFit;
-use gpui_component::FocusTrapElement as _;
 use baya_pdf_engine::{
-    CombineSource, combine_source_check,
+    CombineSource, OfficeMerge, SourceKind, combine_source_check,
     export::ExportSource,
     input,
     render::{PageRenderer, RenderRequest},
+    source_kind,
 };
+use canvas::{DRAG_SOURCE_OPACITY, PageDragPreview, ReorderMotion};
+use gpui::ObjectFit;
+use gpui_component::FocusTrapElement as _;
 use std::{path::Path, sync::atomic::AtomicBool};
 
 const CARD_WIDTH: f32 = 166.;
@@ -57,14 +58,169 @@ enum InputFile {
     Open(CopyJob),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FileLogo {
+    Word,
+    Excel,
+    PowerPoint,
+    Pdf,
+    Image,
+    Text,
+}
+
+impl FileLogo {
+    fn for_source(name: &str, kind: Option<SourceKind>) -> Self {
+        match kind {
+            Some(SourceKind::Office) => {
+                let extension = name
+                    .rsplit_once('.')
+                    .map(|(_, suffix)| suffix.to_ascii_lowercase());
+                match extension.as_deref() {
+                    Some("xls" | "xlsx" | "xlsm" | "xlt" | "xltx" | "xltm" | "ods" | "ots") => {
+                        Self::Excel
+                    }
+                    Some(
+                        "ppt" | "pptx" | "pptm" | "pot" | "potx" | "potm" | "pps" | "ppsx" | "ppsm"
+                        | "odp" | "otp",
+                    ) => Self::PowerPoint,
+                    _ => Self::Word,
+                }
+            }
+            Some(SourceKind::Image) => Self::Image,
+            Some(SourceKind::Text) => Self::Text,
+            // An already-open document or a legacy PDF without its header is still a PDF.
+            Some(SourceKind::Pdf) | None => Self::Pdf,
+        }
+    }
+
+    fn view(self, list: bool, dark: bool) -> Div {
+        let side = if list { 25. } else { 46. };
+        let (label, accent, paper, rule) = match self {
+            Self::Word => {
+                return catppuccin_icon(
+                    side,
+                    dark,
+                    (
+                        include_bytes!("../assets/catppuccin/latte/ms-word.svg"),
+                        0x1e66f5,
+                    ),
+                    (
+                        include_bytes!("../assets/catppuccin/mocha/ms-word.svg"),
+                        0x89b4fa,
+                    ),
+                );
+            }
+            Self::Excel => {
+                return catppuccin_icon(
+                    side,
+                    dark,
+                    (
+                        include_bytes!("../assets/catppuccin/latte/ms-excel.svg"),
+                        0x40a02b,
+                    ),
+                    (
+                        include_bytes!("../assets/catppuccin/mocha/ms-excel.svg"),
+                        0xa6e3a1,
+                    ),
+                );
+            }
+            Self::PowerPoint => {
+                return catppuccin_icon(
+                    side,
+                    dark,
+                    (
+                        include_bytes!("../assets/catppuccin/latte/ms-powerpoint.svg"),
+                        0xfe640b,
+                    ),
+                    (
+                        include_bytes!("../assets/catppuccin/mocha/ms-powerpoint.svg"),
+                        0xfab387,
+                    ),
+                );
+            }
+            Self::Pdf => (Some("PDF"), 0xb13737, 0xffe2e2, 0xe3a1a1),
+            Self::Image => (None, 0x6041a5, 0xece4fb, 0xb9a3e3),
+            Self::Text => (Some("TXT"), 0x475569, 0xe2e8f0, 0xaebad0),
+        };
+        div()
+            .relative()
+            .size(px(side))
+            .flex_none()
+            .child(
+                col()
+                    .absolute()
+                    .right_0()
+                    .top(px(side * 0.04))
+                    .w(px(side * 0.70))
+                    .h(px(side * 0.90))
+                    .rounded(px(side * 0.10))
+                    .border_1()
+                    .border_color(rgb(rule))
+                    .bg(rgb(paper))
+                    .items_end()
+                    .pt(px(side * 0.17))
+                    .pr(px(side * 0.10))
+                    .gap(px(side * 0.09))
+                    .children((0..2).map(|_| {
+                        div()
+                            .w(px(side * 0.39))
+                            .h(px(side * 0.045))
+                            .rounded_full()
+                            .bg(rgb(rule))
+                    })),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .bottom(px(side * 0.10))
+                    .size(px(side * 0.68))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(side * 0.10))
+                    .bg(rgb(accent))
+                    .text_color(rgb(0xffffff))
+                    .child(match label {
+                        Some(label) => div()
+                            .font_weight(FontWeight::BOLD)
+                            .text_size(px(side * 0.27))
+                            .line_height(px(side * 0.55))
+                            .child(label)
+                            .into_any_element(),
+                        None => icon("image", side * 0.40)
+                            .text_color(rgb(0xffffff))
+                            .into_any_element(),
+                    }),
+            )
+    }
+}
+
+fn catppuccin_icon(
+    side: f32,
+    dark: bool,
+    latte: (&'static [u8], u32),
+    mocha: (&'static [u8], u32),
+) -> Div {
+    let (svg, tint) = if dark { mocha } else { latte };
+    div().flex_none().size(px(side)).child(
+        gpui_component::Icon::default()
+            .data(svg)
+            .size(px(side))
+            .text_color(rgb(tint)),
+    )
+}
+
 struct Ready {
     bytes: Arc<Vec<u8>>,
     password: Option<String>,
     render: ExportSource,
+    logo: FileLogo,
 }
 
 enum SourceStatus {
     Loading,
+    QueuedOffice(FileLogo),
     Ready(Ready),
     Failed(String),
 }
@@ -229,14 +385,17 @@ impl Workspace {
     fn can_combine(&self) -> bool {
         !self.merging
             && !self.choosing
-            && self
-                .items
-                .iter()
-                .any(|item| !item.pages.included().is_empty())
+            && self.items.iter().any(|item| {
+                !item.pages.included().is_empty()
+                    || matches!(
+                        self.sources[&item.source].status,
+                        SourceStatus::QueuedOffice(_)
+                    )
+            })
             && self.sources.values().all(|source| match source.status {
                 SourceStatus::Loading => false,
                 SourceStatus::Failed(_) => self.options.skip_unavailable,
-                SourceStatus::Ready(_) => true,
+                SourceStatus::Ready(_) | SourceStatus::QueuedOffice(_) => true,
             })
     }
 
@@ -259,16 +418,18 @@ impl Workspace {
         source
     }
 
-    fn install(&mut self, source: usize, result: Result<Ready>) {
+    fn install(&mut self, source: usize, result: Result<SourceStatus>) {
         let Some(entry) = self.sources.get_mut(&source) else {
             return;
         };
         entry.status = match result {
-            Ok(ready) => {
-                if let Some(item) = self.items.iter_mut().find(|item| item.source == source) {
+            Ok(status) => {
+                if let SourceStatus::Ready(ready) = &status
+                    && let Some(item) = self.items.iter_mut().find(|item| item.source == source)
+                {
                     item.pages = Pages::File((0..ready.render.pages).collect());
                 }
-                SourceStatus::Ready(ready)
+                status
             }
             Err(error) => SourceStatus::Failed(format!("{error:#}")),
         };
@@ -425,9 +586,12 @@ impl Workspace {
 
     fn merge_plan(&self) -> MergePlan {
         let mut plan = MergePlan {
-            sources: Vec::new(),
-            groups: Vec::new(),
-            passwords: Vec::new(),
+            inputs: Vec::new(),
+            skipped: self
+                .sources
+                .values()
+                .filter(|s| matches!(s.status, SourceStatus::Failed(_)))
+                .count(),
             options: self.options,
         };
         let mut index = 0;
@@ -442,17 +606,27 @@ impl Workspace {
             {
                 index += 1;
             }
-            let SourceStatus::Ready(ready) = &source.status else {
-                continue;
+            let file = match &source.status {
+                SourceStatus::Ready(ready) => {
+                    let pages = self.items[start..index]
+                        .iter()
+                        .flat_map(|item| item.pages.included().iter().copied());
+                    let range = page_range(pages, ready.render.pages);
+                    MergeFile::Ready(
+                        (source.name.clone(), ready.bytes.clone(), range),
+                        ready.password.clone(),
+                    )
+                }
+                SourceStatus::QueuedOffice(_) => MergeFile::Office {
+                    name: source.name.clone(),
+                    path: source
+                        .path
+                        .clone()
+                        .expect("queued Office input has a disk path"),
+                },
+                SourceStatus::Loading | SourceStatus::Failed(_) => continue,
             };
-            let pages = self.items[start..index]
-                .iter()
-                .flat_map(|item| item.pages.included().iter().copied());
-            let range = page_range(pages, ready.render.pages);
-            plan.sources
-                .push((source.name.clone(), ready.bytes.clone(), range));
-            plan.groups.push(item.source as u64);
-            plan.passwords.push(ready.password.clone());
+            plan.inputs.push((item.source as u64, file));
         }
         plan
     }
@@ -478,42 +652,103 @@ fn page_range(pages: impl Iterator<Item = usize>, total: usize) -> Option<String
     Some(parts.join(","))
 }
 
+enum MergeFile {
+    Ready(CombineSource, Option<String>),
+    Office { name: String, path: PathBuf },
+}
+
 struct MergePlan {
-    sources: Vec<CombineSource>,
-    groups: Vec<u64>,
-    passwords: Vec<Option<String>>,
+    inputs: Vec<(u64, MergeFile)>,
+    skipped: usize,
     options: Options,
 }
 
 impl MergePlan {
-    fn run(self, cancelled: &AtomicBool) -> Result<Arc<Vec<u8>>> {
+    fn run(self, cancelled: &AtomicBool) -> Result<(Arc<Vec<u8>>, usize)> {
+        let mut office = OfficeMerge::default();
+        self.run_with_office(cancelled, |name, path| {
+            convert_office(&mut office, name, path)
+        })
+    }
+
+    fn run_with_office(
+        self,
+        cancelled: &AtomicBool,
+        mut convert: impl FnMut(&str, &Path) -> Result<Arc<Vec<u8>>>,
+    ) -> Result<(Arc<Vec<u8>>, usize)> {
+        let mut sources = Vec::new();
+        let mut groups = Vec::new();
+        let mut passwords = Vec::new();
+        let mut skipped = self.skipped;
+        let mut first_unavailable = None;
+        for (group, file) in self.inputs {
+            ensure!(!cancelled.load(Ordering::Relaxed), "Combine cancelled.");
+            let (source, password) = match file {
+                MergeFile::Ready(source, password) => (source, password),
+                MergeFile::Office { name, path } => {
+                    match convert(&name, &path).with_context(|| format!("Couldn’t convert {name}."))
+                    {
+                        Ok(bytes) => ((name, bytes, None), None),
+                        Err(error) if self.options.skip_unavailable => {
+                            skipped += 1;
+                            first_unavailable.get_or_insert(error);
+                            continue;
+                        }
+                        Err(error) => return Err(error),
+                    }
+                }
+            };
+            sources.push(source);
+            groups.push(group);
+            passwords.push(password);
+        }
         ensure!(!cancelled.load(Ordering::Relaxed), "Combine cancelled.");
+        if sources.is_empty() {
+            return Err(
+                first_unavailable.unwrap_or_else(|| anyhow!("No files are available to combine."))
+            );
+        }
         let mut session = document::session();
-        let passwords = self
-            .passwords
-            .iter()
-            .map(Option::as_deref)
-            .collect::<Vec<_>>();
-        let bytes = session.combine_grouped(&self.sources, &self.groups, &passwords)?;
+        let passwords = passwords.iter().map(Option::as_deref).collect::<Vec<_>>();
+        let bytes = session.combine_grouped(&sources, &groups, &passwords)?;
         if self.options.reduce_size && !cancelled.load(Ordering::Relaxed) {
             let id = session.open_new("Combined.pdf", bytes)?;
-            return Ok(session.reduced_bytes(id)?.0);
+            return Ok((session.reduced_bytes(id)?.0, skipped));
         }
-        Ok(bytes)
+        Ok((bytes, skipped))
     }
 }
 
-fn prepare(name: &str, file: InputFile) -> Result<Ready> {
+fn convert_office(office: &mut OfficeMerge, name: &str, path: &Path) -> Result<Arc<Vec<u8>>> {
+    let raw = input::read(path).context("Couldn’t read the file")?;
+    ensure!(
+        source_kind(name, &raw) == Some(SourceKind::Office),
+        "The file is no longer an Office document."
+    );
+    let bytes = Arc::new(office.convert(name, &raw)?);
+    combine_source_check(&bytes, None).map_err(|error| anyhow!("{error}"))?;
+    Ok(bytes)
+}
+
+fn prepare(name: &str, file: InputFile) -> Result<SourceStatus> {
     let from_open_tab = matches!(&file, InputFile::Open(_));
-    let (session, id) = match file {
-        InputFile::Open(job) => job()?,
+    let (session, id, logo) = match file {
+        InputFile::Open(job) => {
+            let (session, id) = job()?;
+            (session, id, FileLogo::Pdf)
+        }
         InputFile::Disk(path) => {
             let raw = Arc::new(input::read(&path).context("Couldn’t read the file")?);
+            let kind = source_kind(name, &raw);
+            let logo = FileLogo::for_source(name, kind);
+            if kind == Some(SourceKind::Office) {
+                return Ok(SourceStatus::QueuedOffice(logo));
+            }
             let mut session = document::session();
-            let bytes = session.as_pdf(name, &raw)?;
+            let bytes = session.as_pdf_inline(name, &raw)?;
             combine_source_check(&bytes, None).map_err(|error| anyhow!("{error}"))?;
             let id = session.open(name, None, bytes, None)?;
-            (session, id)
+            (session, id, logo)
         }
     };
     let doc = session.get(id).context("Couldn’t open the source PDF.")?;
@@ -523,11 +758,12 @@ fn prepare(name: &str, file: InputFile) -> Result<Ready> {
     }
     let render = doc.export_source();
     ensure!(render.pages > 0, "This file has no pages.");
-    Ok(Ready {
+    Ok(SourceStatus::Ready(Ready {
         bytes: doc.bytes.clone(),
         password: doc.password.clone(),
         render,
-    })
+        logo,
+    }))
 }
 
 fn render_previews(
@@ -813,11 +1049,6 @@ impl Editor {
         };
         let plan = ws.merge_plan();
         let id = ws.id;
-        let skipped = ws
-            .sources
-            .values()
-            .filter(|source| matches!(source.status, SourceStatus::Failed(_)))
-            .count();
         let cancelled = ws.cancelled.clone();
         ws.merging = true;
         ws.error = None;
@@ -845,8 +1076,10 @@ impl Editor {
                     } else {
                         "Combined.pdf".into()
                     };
-                    match result.and_then(|bytes| Ok(editor.session.open_new(name, bytes)?)) {
-                        Ok(doc) => {
+                    match result.and_then(|(bytes, skipped)| {
+                        Ok((editor.session.open_new(name, bytes)?, skipped))
+                    }) {
+                        Ok((doc, skipped)) => {
                             editor.close_combine(cx);
                             editor.switch(Some(doc), cx);
                             w.focus(&editor.focus, cx);
@@ -1164,13 +1397,23 @@ impl Editor {
             .values()
             .filter(|source| matches!(source.status, SourceStatus::Failed(_)))
             .count();
-        let summary = format!(
-            "{file_count} {}  ·  {pages} {}",
-            if file_count == 1 { "file" } else { "files" },
-            if pages == 1 { "page" } else { "pages" }
-        );
+        let office_queued = ws
+            .sources
+            .values()
+            .any(|source| matches!(source.status, SourceStatus::QueuedOffice(_)));
+        let files = if file_count == 1 { "file" } else { "files" };
+        let summary = if office_queued {
+            format!("{file_count} {files}")
+        } else {
+            format!(
+                "{file_count} {files}  ·  {pages} {}",
+                if pages == 1 { "page" } else { "pages" }
+            )
+        };
         let status = if let Some(error) = &ws.error {
             error.clone()
+        } else if ws.merging && office_queued {
+            "Converting Office files and combining pages…".into()
         } else if ws.merging {
             "Creating the combined PDF…".into()
         } else if pending > 0 {
@@ -1213,7 +1456,8 @@ impl Editor {
                 root.child(
                     row()
                         .flex_none()
-                        .h(px(37.))
+                        .min_h(px(37.))
+                        .py(px(9.))
                         .px(px(INSET))
                         .gap(px(14.))
                         .border_t_1()
@@ -1225,7 +1469,7 @@ impl Editor {
                             div()
                                 .flex_1()
                                 .min_w_0()
-                                .truncate()
+                                .when(ws.error.is_none(), |status| status.truncate())
                                 .text_color(if ws.error.is_some() || errors > 0 {
                                     c.danger
                                 } else {
@@ -1332,11 +1576,6 @@ impl Editor {
             Pages::File(_) => source.name.clone(),
             Pages::Page(page) => format!("{} · page {}", source.name, page + 1),
         };
-        let glyph = match source.status {
-            SourceStatus::Failed(_) => "triangle-alert",
-            SourceStatus::Loading => "loader",
-            SourceStatus::Ready(_) => "file-text",
-        };
         let caption = match &source.status {
             SourceStatus::Ready(_) => match &item.pages {
                 Pages::File(pages) => {
@@ -1350,6 +1589,7 @@ impl Editor {
             },
             SourceStatus::Failed(error) => error.clone(),
             SourceStatus::Loading => "Preparing preview…".into(),
+            SourceStatus::QueuedOffice(_) => "Converts when you combine".into(),
         };
         let description: SharedString = match &source.status {
             SourceStatus::Failed(error) => format!("{} — {error}", source.name).into(),
@@ -1409,15 +1649,24 @@ impl Editor {
                                     .size_full()
                                     .object_fit(ObjectFit::Contain)
                                     .into_any_element(),
-                                None => icon(glyph, if list { 17. } else { 32. })
-                                    .text_color(
-                                        if matches!(source.status, SourceStatus::Failed(_)) {
-                                            c.danger
-                                        } else {
-                                            c.muted
-                                        },
-                                    )
-                                    .into_any_element(),
+                                None => {
+                                    let size = if list { 17. } else { 32. };
+                                    match &source.status {
+                                        SourceStatus::Failed(_) => icon("triangle-alert", size)
+                                            .text_color(c.danger)
+                                            .into_any_element(),
+                                        SourceStatus::Loading => icon("loader", size)
+                                            .text_color(c.muted)
+                                            .into_any_element(),
+                                        SourceStatus::Ready(ready) => ready
+                                            .logo
+                                            .view(list, self.prefs.dark)
+                                            .into_any_element(),
+                                        SourceStatus::QueuedOffice(logo) => {
+                                            logo.view(list, self.prefs.dark).into_any_element()
+                                        }
+                                    }
+                                }
                             })
                             .child(
                                 canvas(
@@ -2080,12 +2329,9 @@ fn combine_empty(
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Drop files here"),
                 )
-                .child(
-                    div()
-                        .text_color(c.muted)
-                        .text_center()
-                        .child("Add documents and arrange them into a single PDF."),
-                )
+                .child(div().text_color(c.muted).text_center().child(
+                    "Arrange PDFs, Office documents, text files, and images into a single PDF.",
+                ))
                 .child(
                     row()
                         .flex_wrap()

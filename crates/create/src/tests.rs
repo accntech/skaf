@@ -340,6 +340,21 @@ fn bmp_gif_and_multi_page_tiff_images() {
     assert!(matches!(from_images(&[("x.webp".into(), b"RIFF0000WEBP".to_vec())]), Err(CreateError::Image(..))));
 }
 
+#[test]
+fn webp_is_an_image_source_and_keeps_its_transparency() {
+    use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image};
+
+    let rgba = [100, 40, 20, 128].repeat(12);
+    let mut image = Image::from_u8(4, 3, ChannelLayout::Rgba, rgba.clone()).unwrap();
+    image.meta.dpi = Some((144.0, 72.0));
+    let bytes = craft_image_codecs::encode(&image, Format::WebP, &EncodeOptions::default()).unwrap();
+    assert_eq!(source_kind("cover.WEBP", &bytes), Some(SourceKind::Image));
+
+    let doc = reopen(&from_images(&[("cover.WEBP".into(), bytes)]).unwrap());
+    assert_eq!(media(&pages(&doc)[0]), [0.0, 0.0, 2.0, 3.0]);
+    assert_eq!(exported_rgba(&doc).1, rgba);
+}
+
 /// #4937: a BMP whose header gives the pixel data's offset as 0 is placed as the same image as
 /// the intact file, not shifted by the header bytes.
 #[test]

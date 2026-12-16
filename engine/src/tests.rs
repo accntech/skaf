@@ -17958,10 +17958,20 @@ fn office_documents_convert_through_libreoffice_or_explain_why_not() {
     );
 }
 
-/// The frame thread never waits for LibreOffice: Insert, Combine and Create Multiple refuse an
+#[test]
+#[ignore = "requires an installed Office converter and permission to automate it"]
+fn office_documents_convert_for_desktop_combine() {
+    let mut s = Session::new();
+    let rtf = Arc::new(br"{\rtf1\ansi{\fonttbl{\f0 Georgia;}}\f0\fs24 Quarterly report}".to_vec());
+    let pdf = s.as_pdf_for_desktop_combine("Report.rtf", &rtf).unwrap();
+    let combined = s.open_new("Combined.pdf", pdf).unwrap();
+    assert!(page_texts(&s, combined).concat().contains("Quarterly report"));
+}
+
+/// The frame thread never waits for Office automation: Insert, Combine and Create Multiple refuse an
 /// Office document and point to File ▸ Open, while images and text still convert there.
 #[test]
-fn inline_conversions_refuse_office_documents_without_running_libreoffice() {
+fn inline_conversions_refuse_office_documents_without_running_a_converter() {
     let s = Session::new();
     let docx = Arc::new(b"PK\x03\x04\x14\x00".to_vec());
     for err in

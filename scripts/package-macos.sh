@@ -47,6 +47,7 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>2</string>
 <key>CFBundleIconFile</key><string>BayaPDF.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
+<key>NSAppleEventsUsageDescription</key><string>Baya PDF uses Microsoft Office to export the files you select as PDF pages.</string>
 <key>CFBundleDocumentTypes</key>
 <array><dict>
 <key>CFBundleTypeName</key><string>PDF document</string>

@@ -20,7 +20,15 @@ pub struct Combined {
 /// process for seconds, so callers keep it off the frame thread. Desktop only: on the web it
 /// returns an error.
 pub fn office_to_pdf(name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
-    let pdf = Arc::new(baya_pdf_create::office_to_pdf(name, bytes)?);
+    office_to_pdf_with(name, bytes, baya_pdf_create::office_to_pdf)
+}
+
+pub(crate) fn office_to_pdf_with(
+    name: &str,
+    bytes: &[u8],
+    convert: fn(&str, &[u8]) -> Result<Vec<u8>, baya_pdf_create::CreateError>,
+) -> Result<Arc<Vec<u8>>, EditError> {
+    let pdf = Arc::new(convert(name, bytes)?);
     open_source(name, &pdf)?;
     Ok(pdf)
 }

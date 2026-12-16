@@ -1,4 +1,4 @@
-//! Office input recognition and isolated LibreOffice conversion.
+//! Office input recognition and desktop PDF export.
 
 use crate::CreateError;
 
@@ -28,13 +28,59 @@ pub fn office_to_pdf(name: &str, _bytes: &[u8]) -> Result<Vec<u8>, CreateError> 
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn office_to_pdf(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
-    match libreoffice() {
-        Some(program) => native::convert_with(&program, name, bytes, TIMEOUT),
-        None => Err(CreateError::Office(format!(
-            "{name}: opening Word, Excel and PowerPoint files needs LibreOffice, which isn't installed (get it free from libreoffice.org)"
-        ))),
+    convert_with_libreoffice(office_extension(name)?, name, bytes, || {
+        format!("{name}: opening Word, Excel and PowerPoint files needs LibreOffice, which isn't installed (get it free from libreoffice.org)")
+    })
+}
+
+/// Export through the matching Microsoft app when installed, otherwise use LibreOffice.
+#[cfg(any(target_os = "macos", windows))]
+pub fn office_to_pdf_prefer_microsoft(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
+    convert_using_microsoft(name, bytes, None)
+}
+
+/// Tracks the Office apps launched for one merge so they can be closed afterward.
+#[derive(Default)]
+pub struct OfficeMerge {
+    #[cfg(any(target_os = "macos", windows))]
+    batch: microsoft::Batch,
+}
+
+impl OfficeMerge {
+    pub fn convert(&mut self, name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
+        #[cfg(any(target_os = "macos", windows))]
+        return convert_using_microsoft(name, bytes, Some(&mut self.batch));
+        #[cfg(not(any(target_os = "macos", windows)))]
+        office_to_pdf(name, bytes)
     }
 }
+
+#[cfg(any(target_os = "macos", windows))]
+fn convert_using_microsoft(name: &str, bytes: &[u8], batch: Option<&mut microsoft::Batch>) -> Result<Vec<u8>, CreateError> {
+    let ext = office_extension(name)?;
+    let app = microsoft::Application::for_extension(ext).ok_or_else(|| CreateError::Office(format!("{name}: no matching Office application")))?;
+    if let Some(pdf) = microsoft::convert(app, ext, name, bytes, TIMEOUT, batch)? {
+        return Ok(pdf);
+    }
+    convert_with_libreoffice(ext, name, bytes, || format!("{name}: Install Microsoft {app} or LibreOffice to convert this file"))
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+pub use self::office_to_pdf as office_to_pdf_prefer_microsoft;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn office_extension(name: &str) -> Result<&'static str, CreateError> {
+    extension(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn convert_with_libreoffice(ext: &str, name: &str, bytes: &[u8], unavailable: impl FnOnce() -> String) -> Result<Vec<u8>, CreateError> {
+    let program = libreoffice().ok_or_else(|| CreateError::Office(unavailable()))?;
+    native::convert_with(&program, ext, name, bytes, TIMEOUT)
+}
+
+#[cfg(any(target_os = "macos", windows))]
+mod microsoft;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn libreoffice() -> Option<std::path::PathBuf> {
@@ -51,7 +97,9 @@ mod native {
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-    use super::{CreateError, extension};
+    use super::CreateError;
+
+    pub(super) const OUTPUT_LIMIT: u64 = 512 * 1024 * 1024;
 
     #[cfg(windows)]
     const FILENAMES: &[&str] = &["soffice.exe"];
@@ -99,32 +147,42 @@ mod native {
     // Keep a complete, fresh profile for each conversion.
     pub(super) const PROFILE_SETTINGS: &str = include_str!("office-profile.xcu");
 
-    pub(super) struct WorkDir(pub(super) PathBuf);
+    pub(super) struct WorkDir(pub(super) PathBuf, bool);
 
     impl WorkDir {
         pub(super) fn new() -> io::Result<Self> {
+            Self::new_in(&std::env::temp_dir())
+        }
+
+        pub(super) fn new_in(temporary: &Path) -> io::Result<Self> {
             static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-            let temporary = std::env::temp_dir();
             let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_nanos();
-            let mut builder = fs::DirBuilder::new();
+            let builder = &mut fs::DirBuilder::new();
             #[cfg(unix)]
-            std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+            std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
             for _ in 0..16 {
                 let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed);
                 let candidate = temporary.join(format!("baya-pdf-office-{}-{stamp:x}-{serial:x}", std::process::id()));
                 match builder.create(&candidate) {
-                    Ok(()) => return Ok(Self(candidate)),
+                    Ok(()) => return Ok(Self(candidate, false)),
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
                     Err(e) => return Err(e),
                 }
             }
             Err(io::Error::new(io::ErrorKind::AlreadyExists, "unable to reserve a private conversion directory"))
         }
+
+        #[cfg(any(target_os = "macos", windows))]
+        pub(super) fn retain(&mut self) {
+            self.1 = true;
+        }
     }
 
     impl Drop for WorkDir {
         fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            if !self.1 {
+                let _ = fs::remove_dir_all(&self.0);
+            }
         }
     }
 
@@ -171,6 +229,7 @@ mod native {
     struct Running {
         child: Child,
         reaped: bool,
+        terminate_tree: bool,
     }
 
     impl Drop for Running {
@@ -178,24 +237,26 @@ mod native {
             if self.reaped {
                 return;
             }
-            #[cfg(unix)]
-            {
-                use rustix::process::{Pid, Signal, kill_process_group};
-                if let Some(group) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
-                    let _ = kill_process_group(group, Signal::KILL);
+            if self.terminate_tree {
+                #[cfg(unix)]
+                {
+                    use rustix::process::{Pid, Signal, kill_process_group};
+                    if let Some(group) = i32::try_from(self.child.id()).ok().and_then(Pid::from_raw) {
+                        let _ = kill_process_group(group, Signal::KILL);
+                    }
                 }
-            }
-            #[cfg(windows)]
-            {
-                use std::os::windows::process::CommandExt;
-                if let Some(root) = std::env::var_os("SystemRoot") {
-                    let _ = Command::new(PathBuf::from(root).join("System32/taskkill.exe"))
-                        .args(["/T", "/F", "/PID", &self.child.id().to_string()])
-                        .stdin(Stdio::null())
-                        .stdout(Stdio::null())
-                        .stderr(Stdio::null())
-                        .creation_flags(0x0800_0000)
-                        .status();
+                #[cfg(windows)]
+                {
+                    use std::os::windows::process::CommandExt;
+                    if let Some(root) = std::env::var_os("SystemRoot") {
+                        let _ = Command::new(PathBuf::from(root).join("System32/taskkill.exe"))
+                            .args(["/T", "/F", "/PID", &self.child.id().to_string()])
+                            .stdin(Stdio::null())
+                            .stdout(Stdio::null())
+                            .stderr(Stdio::null())
+                            .creation_flags(0x0800_0000)
+                            .status();
+                    }
                 }
             }
             let _ = self.child.kill();
@@ -203,17 +264,31 @@ mod native {
         }
     }
 
-    pub(super) fn run_limited(mut command: Command, timeout: Duration, watch: Option<(&Path, u64)>) -> io::Result<Run> {
+    pub(super) fn run_limited(command: Command, timeout: Duration, watch: Option<(&Path, u64)>) -> io::Result<Run> {
+        run_bounded(command, timeout, watch, true)
+    }
+
+    pub(super) fn run_bounded(command: Command, timeout: Duration, watch: Option<(&Path, u64)>, terminate_tree: bool) -> io::Result<Run> {
+        run_bounded_with(command, timeout, terminate_tree, || {
+            watch.is_some_and(|(folder, limit)| files(folder).try_fold(limit, u64::checked_sub).is_none())
+        })
+    }
+
+    pub(super) fn run_bounded_with(
+        mut command: Command,
+        timeout: Duration,
+        terminate_tree: bool,
+        output_over_limit: impl Fn() -> bool,
+    ) -> io::Result<Run> {
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut process = Running { child: command.spawn()?, reaped: false };
+        if terminate_tree {
+            std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        }
+        let mut process = Running { child: command.spawn()?, reaped: false, terminate_tree };
         let start = Instant::now();
         loop {
-            if let Some((folder, limit)) = watch {
-                let fits = files(folder).try_fold(limit, u64::checked_sub).is_some();
-                if !fits {
-                    return Ok(Run::TooLarge);
-                }
+            if output_over_limit() {
+                return Ok(Run::TooLarge);
             }
             if let Some(status) = process.child.try_wait()? {
                 process.reaped = true;
@@ -262,17 +337,11 @@ mod native {
         }
     }
 
-    pub(super) fn convert_with(program: &Path, name: &str, bytes: &[u8], timeout: Duration) -> Result<Vec<u8>, CreateError> {
-        convert_capped(program, name, bytes, timeout, 512 * 1024 * 1024)
-    }
-
-    pub(super) fn convert_capped(program: &Path, name: &str, bytes: &[u8], timeout: Duration, limit: u64) -> Result<Vec<u8>, CreateError> {
+    pub(super) fn convert_with(program: &Path, ext: &str, name: &str, bytes: &[u8], timeout: Duration) -> Result<Vec<u8>, CreateError> {
         let error = |message: String| CreateError::Office(format!("{name}: {message}"));
-        let oversized = || format!("the converted PDF is larger than {} MB", limit / (1024 * 1024));
-        let ext = extension(name).ok_or_else(|| error("this isn't a Word, Excel or PowerPoint file".into()))?;
         let temp = WorkDir::new().map_err(|e| error(format!("couldn't make a temporary folder: {e}")))?;
         let job = Conversion::prepare(temp, ext, bytes).map_err(|e| error(format!("couldn't prepare the conversion: {e}")))?;
-        let outcome = run_limited(job.command(program), timeout, Some((&job.output, limit)))
+        let outcome = run_limited(job.command(program), timeout, Some((&job.output, OUTPUT_LIMIT)))
             .map_err(|e| error(format!("couldn't start LibreOffice ({}): {e}", program.display())))?;
         let status = match outcome {
             Run::Exited(status) => status,
@@ -280,25 +349,37 @@ mod native {
             Run::TimedOut => return Err(error(format!("LibreOffice took longer than {} seconds and was stopped", timeout.as_secs()))),
         };
         let path = job.output.join("document.pdf");
-        let meta = match fs::symlink_metadata(&path) {
-            Ok(meta) if meta.is_file() => meta,
-            _ if !status.success() => return Err(error(format!("LibreOffice couldn't convert it ({status})"))),
-            _ => return Err(error("LibreOffice didn't produce a PDF; the file may be damaged or password-protected".into())),
+        if !status.success() && !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file()) {
+            return Err(error(format!("LibreOffice couldn't convert it ({status})")));
+        }
+        read_pdf(&path, &|message| error(format!("LibreOffice {message}")))
+    }
+
+    pub(super) fn oversized() -> String {
+        format!("the converted PDF is larger than {} MB", OUTPUT_LIMIT / (1024 * 1024))
+    }
+
+    pub(super) fn read_pdf(path: &Path, error: &impl Fn(String) -> CreateError) -> Result<Vec<u8>, CreateError> {
+        let Ok(meta) = fs::symlink_metadata(path) else {
+            return Err(error("didn't produce a PDF; the file may be damaged or password-protected".into()));
         };
-        if meta.len() > limit {
-            return Err(error(oversized()));
+        if !meta.is_file() {
+            return Err(error("produced output that isn't a regular file".into()));
+        }
+        if meta.len() > OUTPUT_LIMIT {
+            return Err(error(format!("produced too much output: {}", oversized())));
         }
         let unreadable = |e| error(format!("couldn't read the converted PDF: {e}"));
-        let file = File::open(&path).map_err(unreadable)?;
+        let file = File::open(path).map_err(unreadable)?;
         if !file.metadata().map_err(unreadable)?.is_file() {
-            return Err(error("LibreOffice's output isn't a regular file".into()));
+            return Err(error("produced output that isn't a regular file".into()));
         }
         let mut pdf = Vec::with_capacity(usize::try_from(meta.len().min(1 << 20)).unwrap_or_default());
-        file.take(limit.saturating_add(1)).read_to_end(&mut pdf).map_err(unreadable)?;
-        if pdf.len() as u64 > limit {
-            Err(error(oversized()))
+        file.take(OUTPUT_LIMIT + 1).read_to_end(&mut pdf).map_err(unreadable)?;
+        if pdf.len() as u64 > OUTPUT_LIMIT {
+            Err(error(format!("produced too much output: {}", oversized())))
         } else if !pdf.starts_with(b"%PDF-") {
-            Err(error("LibreOffice's output isn't a PDF".into()))
+            Err(error("produced output that isn't a PDF".into()))
         } else {
             Ok(pdf)
         }
@@ -398,7 +479,7 @@ mod tests {
         #[test]
         fn a_missing_converter_is_an_error_not_a_crash() {
             let missing = std::env::temp_dir().join("baya-pdf-no-such-soffice").join("soffice");
-            let error = convert_with(&missing, "Report.docx", DOCX_HEAD, Duration::from_secs(5)).unwrap_err();
+            let error = convert_with(&missing, "docx", "Report.docx", DOCX_HEAD, Duration::from_secs(5)).unwrap_err();
             assert!(error.to_string().contains("couldn't start LibreOffice"), "{error}");
         }
 
@@ -407,7 +488,7 @@ mod tests {
             // This test binary stands in for LibreOffice: it rejects the arguments and exits
             // without writing anything.
             let program = std::env::current_exe().unwrap();
-            let error = convert_with(&program, "Report.docx", DOCX_HEAD, Duration::from_secs(60)).unwrap_err();
+            let error = convert_with(&program, "docx", "Report.docx", DOCX_HEAD, Duration::from_secs(60)).unwrap_err();
             assert!(error.to_string().contains("LibreOffice"), "{error}");
         }
 
@@ -556,7 +637,7 @@ mod tests {
                 return;
             };
             let rtf = b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard Hello from Baya PDF.\\par}";
-            let pdf = convert_with(&program, "hello.rtf", rtf, super::super::TIMEOUT).unwrap();
+            let pdf = convert_with(&program, "rtf", "hello.rtf", rtf, super::super::TIMEOUT).unwrap();
             assert!(pdf.starts_with(b"%PDF-"));
         }
     }
