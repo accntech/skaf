@@ -1,0 +1,400 @@
+use super::*;
+use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
+
+pub(super) fn install(cx: &mut App) {
+    macro_rules! shortcut {
+        ($key:literal, $action:expr, $context:expr) => {
+            KeyBinding::new(
+                if cfg!(target_os = "macos") {
+                    concat!("cmd-", $key)
+                } else {
+                    concat!("ctrl-", $key)
+                },
+                $action,
+                $context,
+            )
+        };
+    }
+
+    cx.bind_keys([
+        shortcut!("q", Quit, None),
+        shortcut!("o", OpenFile, None),
+        shortcut!("n", NewFile, None),
+        shortcut!("w", CloseTab, None),
+        shortcut!("s", SaveFile, None),
+        shortcut!("shift-s", SaveAs, None),
+        shortcut!("z", Undo, Some("BayaPDF")),
+        shortcut!("shift-z", Redo, Some("BayaPDF")),
+        shortcut!("c", Copy, Some("BayaPDF")),
+        shortcut!("a", SelectAll, Some("BayaPDF")),
+        shortcut!("f", Find, None),
+        shortcut!("g", FindNext, None),
+        shortcut!("shift-g", FindPrevious, None),
+        shortcut!("k", Palette, None),
+        shortcut!("shift-o", Organize, None),
+        shortcut!("+", ZoomIn, None),
+        shortcut!("=", ZoomIn, None),
+        shortcut!("-", ZoomOut, None),
+        shortcut!("0", FitPage, None),
+        shortcut!("l", GoToPage, None),
+        KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
+    ]);
+    #[cfg(target_os = "macos")]
+    cx.bind_keys([
+        KeyBinding::new("cmd-h", HideApp, None),
+        KeyBinding::new("cmd-alt-h", HideOthers, None),
+        KeyBinding::new("cmd-m", MinimizeWindow, None),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+    ]);
+    cx.on_action(|_: &HideApp, cx| cx.hide());
+    cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+    cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
+
+    use MenuItem as M;
+    cx.set_menus([
+        Menu::new(APP_NAME).items([
+            M::action(format!("About {APP_NAME}"), About),
+            M::separator(),
+            M::os_submenu("Services", SystemMenuType::Services),
+            M::separator(),
+            M::action(format!("Hide {APP_NAME}"), HideApp),
+            M::action("Hide Others", HideOthers),
+            M::action("Show All", ShowAllApps),
+            M::separator(),
+            M::action(format!("Quit {APP_NAME}"), Quit),
+        ]),
+        Menu::new("File").items([
+            M::action("New PDF…", NewFile),
+            M::action("Open…", OpenFile),
+            M::action("Show Recent Files", RecentFiles),
+            M::action("Combine Files…", CombineFiles),
+            M::separator(),
+            M::action("Close Tab", CloseTab),
+            M::action("Save", SaveFile),
+            M::action("Save As…", SaveAs),
+            M::submenu(Menu::new("Export").items([
+                M::action("PNG Images…", ExportPng),
+                M::action("Plain Text…", ExportText),
+                M::action("Flattened PDF…", SaveFlattenedCopy),
+            ])),
+            M::separator(),
+            M::action("Document Info", DocumentInfo),
+        ]),
+        Menu::new("Edit").items([
+            M::action("Undo", Undo),
+            M::action("Redo", Redo),
+            M::separator(),
+            M::os_action("Cut", Cut, OsAction::Cut),
+            M::os_action("Copy", Copy, OsAction::Copy),
+            M::os_action("Paste", Paste, OsAction::Paste),
+            M::os_action("Select All", SelectAll, OsAction::SelectAll),
+            M::separator(),
+            M::action("Find…", Find),
+            M::action("Find Next", FindNext),
+            M::action("Find Previous", FindPrevious),
+        ]),
+        Menu::new("View").items([
+            M::action("Toggle Sidebar", ToggleSidebar),
+            M::action("Organize Pages", Organize),
+            M::separator(),
+            M::action("Zoom In", ZoomIn),
+            M::action("Zoom Out", ZoomOut),
+            M::action("Actual Size", ActualSize),
+            M::action("Fit Page", FitPage),
+            M::action("Fit Width", FitWidth),
+            M::separator(),
+            M::action("Toggle Dark Mode", ToggleTheme),
+            // AppKit adds its own Enter/Exit Full Screen item to View.
+            #[cfg(not(target_os = "macos"))]
+            M::action("Toggle Full Screen", ToggleFullscreen),
+        ]),
+        Menu::new("Go").items([
+            M::action("First Page", FirstPage),
+            M::action("Previous Page", PreviousPage),
+            M::action("Next Page", NextPage),
+            M::action("Last Page", LastPage),
+            M::separator(),
+            M::action("Go to Page…", GoToPage),
+        ]),
+        Menu::new("Window").items([
+            M::action("Minimize", MinimizeWindow),
+            M::action("Zoom Window", ZoomWindow),
+            M::separator(),
+            M::action("Show Previous Tab", PreviousTab),
+            M::action("Show Next Tab", NextTab),
+        ]),
+        Menu::new("Help").items([
+            M::action("Find a Command…", Palette),
+            M::action("Open Sample PDF", OpenSample),
+        ]),
+    ]);
+}
+
+impl Editor {
+    pub(super) fn menu_actions(
+        &self,
+        root: Stateful<Div>,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let busy = self.organizer.busy();
+        let ready_to_leave = !self.content.is_editing()
+            || self.clean_text_format(cx)
+            || self.clean_picture_selection();
+        let ready = !busy && self.dialog.is_none();
+        let combine = self.combine_open();
+        let can_use_pdf = ready && !combine;
+        let doc = self.doc().filter(|_| can_use_pdf);
+        let can_edit_pdf = ready_to_leave
+            && self.comment.is_none()
+            && self.inline_field.is_none()
+            && !self.page_input.focus_handle(cx).is_focused(window)
+            && !self.search.focus_handle(cx).is_focused(window)
+            && !self.markup.input_focused(window, cx)
+            && !self
+                .split_setup
+                .as_ref()
+                .is_some_and(|setup| setup.input_focused(window, cx))
+            && !(self.grid && self.organizer.range_focused(window, cx));
+
+        // macOS validates each command by checking for an action listener on the focus path.
+        macro_rules! command {
+            ($root:ident, $action:ty, $command:expr) => {
+                $root.on_action(cx.listener(|editor, _: &$action, window, cx| {
+                    let command = ($command)(editor);
+                    editor.dispatch(command, window, cx);
+                }))
+            };
+        }
+        macro_rules! bind {
+            ($root:ident, $($action:ty => $command:expr),+ $(,)?) => {{
+                $(let $root = command!($root, $action, |_: &Editor| $command);)+
+                $root
+            }};
+        }
+
+        root.on_action(cx.listener(|_, _: &ToggleFullscreen, window, _| {
+            window.toggle_fullscreen()
+        }))
+        .on_action(cx.listener(|_, _: &MinimizeWindow, window, _| window.minimize_window()))
+        .on_action(cx.listener(|_, _: &ZoomWindow, window, _| window.zoom_window()))
+        .when(!busy, |root| {
+            bind!(root, Quit => Command::Quit)
+        })
+        .when(ready, |root| {
+            bind!(
+                root,
+                About => Command::Ask(Form::About),
+                NewFile => Command::New,
+                OpenFile => Command::Pick(Pick::Open),
+                CombineFiles => Command::Pick(Pick::Combine),
+                RecentFiles => Command::Home,
+                OpenSample => Command::Example,
+                Palette => Command::Ask(Form::Commands),
+                ToggleTheme => Command::Theme,
+            )
+        })
+        .when_some(self.active.filter(|_| can_use_pdf), |root, id| {
+            root.on_action(cx.listener(move |editor, _: &CloseTab, window, cx| {
+                editor.dispatch(Command::Close(id), window, cx)
+            }))
+        })
+        .when(ready && combine, |root| {
+            root.on_action(cx.listener(|editor, _: &CloseTab, window, cx| {
+                editor.close_combine(cx);
+                window.focus(&editor.focus, cx);
+            }))
+        })
+        .when(ready && self.session.docs().len() > usize::from(self.active.is_some()), |root| {
+            root.on_action(cx.listener(|editor, _: &PreviousTab, window, cx| {
+                editor.step_tab(true, window, cx)
+            }))
+            .on_action(cx.listener(|editor, _: &NextTab, window, cx| {
+                editor.step_tab(false, window, cx)
+            }))
+        })
+        .when_some(doc, |root, doc| {
+            let root = bind!(
+                root,
+                SaveFile => Command::Save(false),
+                SaveAs => Command::Save(true),
+                DocumentInfo => Command::TogglePanel(Panel::Properties),
+                Find => Command::Search,
+                Organize => Command::Grid,
+                ToggleSidebar => Command::ToggleLeft,
+                ZoomIn => Command::Zoom(1.2),
+                ZoomOut => Command::Zoom(1. / 1.2),
+                ActualSize => Command::Actual,
+                FitPage => Command::Fit,
+                FitWidth => Command::Width,
+                GoToPage => Command::GoToPage,
+            );
+            root.when(!self.results.is_empty(), |root| {
+                bind!(root, FindNext => Command::Match(false), FindPrevious => Command::Match(true))
+            })
+            .when(self.page() > 0, |root| {
+                let root = command!(root, PreviousPage, |editor: &Editor| Command::Jump(
+                    editor.page().saturating_sub(1)
+                ));
+                bind!(root, FirstPage => Command::Jump(0))
+            })
+            .when(self.page() + 1 < self.count(), |root| {
+                let root = command!(root, NextPage, |editor: &Editor| Command::Jump(
+                    editor.page() + 1
+                ));
+                command!(root, LastPage, |editor: &Editor| Command::Jump(
+                    editor.count().saturating_sub(1)
+                ))
+            })
+            .when(!doc.is_signed(), |root| {
+                bind!(root, SaveFlattenedCopy => Command::StaticCopy)
+            })
+            .when(doc.allows_copying(), |root| {
+                bind!(root, ExportPng => Command::Png, ExportText => Command::Text).when(
+                    can_edit_pdf && self.selected_text.as_ref().is_some_and(|range| !range.is_empty()),
+                    |root| bind!(root, Copy => Command::Copy),
+                )
+            })
+            .when(can_edit_pdf, |root| {
+                root.when(doc.can_undo().is_some(), |root| bind!(root, Undo => Command::Undo))
+                    .when(doc.can_redo().is_some(), |root| bind!(root, Redo => Command::Redo))
+                    .when(self.grid || self.preview.text(self.page()).is_some_and(|text| !text.glyphs.is_empty()), |root| {
+                        bind!(root, SelectAll => Command::SelectAll)
+                    })
+            })
+        })
+    }
+
+    fn step_tab(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let docs = self.session.docs();
+        if docs.is_empty() {
+            return;
+        }
+        let index = docs.iter().position(|doc| Some(doc.id) == self.active);
+        let target = match (index, backward) {
+            (Some(0) | None, true) => docs.len() - 1,
+            (Some(index), true) => index - 1,
+            (Some(index), false) => (index + 1) % docs.len(),
+            (None, false) => 0,
+        };
+        self.dispatch(Command::Switch(docs[target].id), window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        CloseTab, CombineFiles, Command, Editor, Find, FitPage, GoToPage, NextPage, OpenSample,
+        Organize, Preferences, PreviousPage, RecentFiles, Redo, Root, SaveFile, Undo, install,
+    };
+    use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext, px, size};
+
+    #[gpui::test]
+    fn menu_actions_track_the_reader_combine_and_home(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1000.), px(800.)), |window, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+            editor = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+
+        draw(&mut view);
+        let sample = view.update(|w, cx| {
+            assert!(w.is_action_available(&NextPage, cx));
+            assert!(!w.is_action_available(&PreviousPage, cx));
+            assert!(!w.is_action_available(&Undo, cx));
+            editor.read(cx).active
+        });
+        view.dispatch_action(NextPage);
+        view.update(|_, cx| assert_eq!(editor.read(cx).page(), 1));
+
+        view.dispatch_action(Organize);
+        draw(&mut view);
+        view.dispatch_action(GoToPage);
+        draw(&mut view);
+        view.update(|w, cx| {
+            let editor = editor.read(cx);
+            assert!(!editor.grid);
+            assert!(editor.page_input.focus_handle(cx).is_focused(w));
+        });
+        view.simulate_keystrokes("3 enter");
+        view.update(|_, cx| assert_eq!(editor.read(cx).page(), 2));
+
+        view.dispatch_action(CombineFiles);
+        draw(&mut view);
+        view.update(|w, cx| {
+            assert!(editor.read(cx).combine_open());
+            assert!(w.is_action_available(&CloseTab, cx));
+            assert!(!w.is_action_available(&SaveFile, cx));
+        });
+        view.dispatch_action(CloseTab);
+        draw(&mut view);
+        view.update(|_, cx| {
+            let editor = editor.read(cx);
+            assert!(!editor.combine_open());
+            assert_eq!(editor.active, sample);
+        });
+
+        view.dispatch_action(RecentFiles);
+        draw(&mut view);
+        view.update(|w, cx| {
+            assert!(editor.read(cx).active.is_none());
+            assert!(!w.is_action_available(&CloseTab, cx));
+            assert!(!w.is_action_available(&FitPage, cx));
+            assert!(w.is_action_available(&CombineFiles, cx));
+        });
+        view.dispatch_action(OpenSample);
+        draw(&mut view);
+        view.update(|_, cx| assert_eq!(editor.read(cx).active, sample));
+    }
+
+    #[gpui::test]
+    fn edit_history_follows_text_focus(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            install(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1000.), px(800.)), |window, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+            editor = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| {
+            editor.update(cx, |editor, cx| editor.dispatch(Command::Rotate(90), w, cx));
+            w.draw(cx).clear(cx);
+            assert!(w.is_action_available(&Undo, cx));
+        });
+        view.dispatch_action(Find);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.simulate_keystrokes("a");
+        view.dispatch_action(Undo);
+        view.dispatch_action(Undo);
+        view.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                assert!(editor.search.read(cx).value().is_empty());
+                assert!(editor.doc().unwrap().can_undo().is_some());
+                w.focus(&editor.focus, cx);
+            });
+            w.draw(cx).clear(cx);
+        });
+        view.dispatch_action(Undo);
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert!(!w.is_action_available(&Undo, cx));
+            assert!(w.is_action_available(&Redo, cx));
+        });
+    }
+}

@@ -1,0 +1,73 @@
+use super::*;
+use gpui_component::ActiveTheme as _;
+
+// Keep the entire focus band inside the layout gutter, including during
+// panel transitions and when the adjacent content scrolls.
+pub const FIELD_GUTTER: f32 = 6.;
+const BAND: Pixels = px(3.);
+
+pub fn digits_only(text: &str) -> bool {
+    text.bytes().all(|b| b.is_ascii_digit())
+}
+
+pub fn numeric_input(input: Input) -> Input {
+    // Check raw paste before single-line input strips tabs.
+    input.on_paste(|item, _, _| item.text().is_some_and(|text| !digits_only(&text)))
+}
+
+pub fn field(
+    state: &Entity<InputState>,
+    invalid: bool,
+    configure: impl FnOnce(Input) -> Input,
+) -> Div {
+    div()
+        .flex_none()
+        .min_w_0()
+        .p(px(FIELD_GUTTER))
+        .child(Field {
+            state: state.clone(),
+            input: configure(Input::new(state)),
+            invalid,
+        })
+}
+
+#[derive(IntoElement)]
+struct Field {
+    state: Entity<InputState>,
+    input: Input,
+    invalid: bool,
+}
+
+impl RenderOnce for Field {
+    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        let focused = self.state.read(cx).has_selection_focus(w, cx);
+        let theme = cx.theme();
+        let fill = theme.input_background();
+        let (edge, alpha) = if self.invalid {
+            (theme.danger, if theme.is_dark() { 0.4 } else { 0.2 })
+        } else if focused {
+            (theme.ring, 0.5)
+        } else {
+            (theme.input, 0.)
+        };
+        let ring = (focused && theme.focus_ring).then_some(edge.opacity(alpha));
+        let motion = theme.motion_tokens();
+        let easing = motion.easing_move.clone();
+        let timing = gpui_base::Transition::new(motion.duration_fast)
+            .ease(move |t| easing.sample(t).clamp(0., 1.));
+        let border = w.with_id(("field", self.state.entity_id()), |w| {
+            gpui_base::transition("border-color", edge, timing, w, cx)
+        });
+        div()
+            .relative()
+            .w_full()
+            .min_w_0()
+            .squircle(surface::CONTROL, fill)
+            // Let the original input own its editor, padding, hit area and focus.
+            .child(self.input.appearance(false).border_1())
+            .child(surface::outline(surface::CONTROL, px(1.), border).inset_0())
+            .when_some(ring, |s, color| {
+                s.child(surface::outline(surface::CONTROL + BAND, BAND, color))
+            })
+    }
+}

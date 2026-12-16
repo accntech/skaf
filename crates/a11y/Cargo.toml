@@ -1,0 +1,17 @@
+[package]
+name = "pdfox-a11y"
+description = "Accessibility: the Accessibility Checker (32 rules), its report and fixes"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+pdfox-model.workspace = true
+pdfox-fonts.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,100 @@
+# Baya PDF
+
+Baya PDF is a local PDF editor built with Rust and Zed GPUI. The desktop app, CLI and in-process automation tools share the [Baya PDF engine](engine/README.md) and [backend crates](crates). There is no automation server or remote control endpoint.
+
+## Run
+
+Install Rust with rustup and the native prerequisites for GPUI. The workspace pins Rust 1.100.0. The macOS build uses runtime Metal shaders.
+
+```sh
+cargo run --locked -p pdfox
+cargo run --locked -p pdfox -- "assets/Alpine Field Notes.pdf"
+cargo run --locked -p pdfox-cli -- --help
+```
+
+On macOS, `scripts/package-macos.sh` builds a local, ad-hoc-signed release in `dist/Baya PDF.app` and a companion `dist/pdfox-cli`. Pass `debug` for a development build. Xcode 26 or newer adds the native Dock icon. The bundle is for local use and is not notarized.
+
+### GPUI hot reload
+
+Use the [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.12) to run the editor with GPUI's Subsecond integration. If the Dioxus `dx` is on your `PATH`, run the script directly. If another tool provides `dx`, set `DIOXUS_DX` to the absolute path of the Dioxus executable or place it at `~/.local/share/pdfox-dev/bin/dx`.
+
+```sh
+./scripts/dev-hot-reload.sh
+```
+
+Save a change to a GPUI render function while the editor is running. The window refreshes with its current document and page. To see GPUI's `hot reload applied` message if your shell filters out info logs, launch with `RUST_LOG=gpui::hot_reload=info`. Changes to types that are already part of the running app's state may require a restart. Use the normal `cargo run` command for a regular development build.
+
+## Editor
+
+Open a PDF or drop files into the window. The macOS bundle also registers for Finder’s Open With menu. You can also convert supported image, text and office files on open. The built-in sample opens when there are no recent documents or command-line paths. Open Home with the fox mark. It lists recent files and can reopen the sample.
+
+- Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. For a single portrait Letter page, press ⌘N and then Return. Name the file when you save it.
+- To jump to a page, click the page number in the bottom toolbar, type a number and press **Return**. Press **Escape** or click away to cancel. You can also use thumbnails, bookmarks, arrow keys or the scroll wheel in fit mode. The two controls after the zoom percentage fit the page or its width.
+- Select text on the page and copy it. Drag with Highlight or Underline to annotate text. In Underline, set **Stroke width** from 0.5 to 24 pt. To change an existing underline, edit it in **Comments**. Draw and sign with the pointer. The signature tool creates an ink annotation, without a digital certificate.
+- Choose **Edit PDF** to update existing lines, add an image, watermark a document, number the pages or flatten form fields and comments. Choose **Attachments** to attach a file or save a copy of an embedded file. Choose **Fill & sign** to see fields. Click on a page with the text or note tool to set the insertion point.
+- Press **T** and select text to show its box. Drag the border to move it, a side handle to resize it, or the circular arrow to rotate it. Corners keep the box proportions. Hold **Shift** to resize a corner freely, constrain movement to one axis, or rotate in 15° steps. Adjusting the width reflows text at its current font size. Choose **Apply** to keep the change or press **Escape** to cancel.
+- Press **P** to draw, then **V** and click the stroke. Drag a round handle to resize the drawing or the circular arrow to rotate it. Corners keep the proportions unless you hold **Shift**. Resizing preserves the stroke width.
+- Press **N** and click the page to write a sticky note. To attach a comment to text, select the passage and choose **Comment on selection**. Press **Return** or click away to save the comment, **Shift+Return** for a new line, or **Escape** to cancel.
+- With **Select** (V), double-click a note or highlighted passage to edit its comment on the page. You can also choose **Edit comment** from the **…** menu in **Comments**. Editing a comment leaves the PDF text unchanged.
+- Click a row in **Comments** to bring the mark into view and show its selection while keeping the list open. Replies select their original mark. A lock above a note means its handles are read-only.
+- To lock or unlock a comment, use its **…** menu or select it and click the padlock in the panel header. Select highlights and underlines from **Comments**. You can also click notes, drawings, rectangles and drawn signatures directly on the page with **Select**. Locking prevents moving, resizing, formatting and deleting a mark. You can still reply.
+- For text, images and artwork, select the object in **Edit PDF** and use the padlock in the panel header. Apply any pending changes first. Select a locked object and choose **Unlock** to edit it again. Save to keep the lock. Baya PDF stores these page-content locks by object type and position, so two objects of the same type with identical bounds share the lock. Other PDF editors can ignore these locks.
+- Press **V** and select a Baya PDF sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older PDFox notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
+- In **Organize pages**, Shift-click to select a range, Command-click to toggle individual pages, and drag to reorder. Double-click a page to read it.
+- In **Organize pages → Split**, choose number of pages, file size, top-level bookmarks, or page dividers. Select dividers between thumbnails to set custom split points. Use **Output options** or **Continue** to choose the destination and filename pattern.
+- The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `PDFox/preferences.json`.
+
+| Shortcut on macOS | Action |
+| --- | --- |
+| ⌘O / ⌘N | Open / new PDF |
+| ⌘S / ⇧⌘S | Save / save as |
+| ⌘F / ⌘K | Find text / search commands with ↑, ↓ and Return |
+| ⌘Z / ⇧⌘Z | Undo / redo |
+| ⌘+ / ⌘− / ⌘0 | Zoom in / out / fit |
+| ⇧⌘O | Switch between page grid and reader |
+| V / H / T | Select / pan / insert text |
+| M / U / P / R | Highlight / underline / draw / rectangle |
+| N / S | Sticky note / drawn signature |
+| Caps Lock | Toggle a precision crosshair for markup tools on macOS |
+
+On macOS, the pointer over the page shows the active markup tool. For Underline, drag from the tip of the pen beside the dashed line. For other tools, use the pencil tip, marker nib, start of the signature line, or top-left corner of the rectangle or note to place a mark. Turn Caps Lock off to return to the tool pointer.
+
+The toolbar, panels and dialogs use short native motion effects. Baya PDF reads the macOS Reduce Motion preference when it starts. Press Escape to dismiss a dialog and Tab or Shift+Tab to cycle through its controls.
+
+## CLI
+
+```sh
+dist/pdfox-cli info "assets/Alpine Field Notes.pdf"
+dist/pdfox-cli text "assets/Alpine Field Notes.pdf" --page 2
+dist/pdfox-cli render "assets/Alpine Field Notes.pdf" --page 1 --dpi 144 --out cover.png
+dist/pdfox-cli extract "assets/Alpine Field Notes.pdf" --pages 3-5 --out chapters.pdf
+dist/pdfox-cli edit chapters.pdf --rotate 1:90 --out rotated.pdf
+dist/pdfox-cli combine chapters.pdf rotated.pdf --out combined.pdf
+dist/pdfox-cli split combined.pdf --every 2 --out-dir parts
+```
+
+The CLI also supports `audit`, `check`, `batch`, `tools` and `run`. The last two expose the local tool catalogue and in-process scripts. Use `--help` for arguments. Use trusted scripts and `--root DIR` to constrain script file access.
+
+## Engine limits
+
+Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. The desktop, CLI and batch tools accept regular input files up to 512 MiB each. See the [engine notes](engine/README.md) for limits on history, rendering and file operations.
+
+## Scope and verification
+
+This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI exposes additional engine capabilities.
+
+```sh
+cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets
+cargo test --locked --workspace
+```
+
+## License
+
+Baya PDF is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain their own licenses.
+
+The macOS packaging script uses Python 3 and Cargo to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/pdfox-cli-licenses/` with the standalone `dist/pdfox-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
+
+## Sources
+
+See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and the bundled Lucide icons from GPUI Kit. The editor has its own baya weaver mark and an original sample document. Rebuild the latter with Python and ReportLab using `python3 scripts/guide/make_alpine.py`.

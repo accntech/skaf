@@ -1,0 +1,1140 @@
+use super::*;
+use pdfox_engine::input;
+use pdfox_engine::render::{OpenError, PageRenderer, RenderRequest, RequestKind};
+use pdfox_engine::{NewAnnotation, Shape};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Pick {
+    Open,
+    Combine,
+    Insert,
+    Image,
+    Attach,
+}
+
+#[derive(Clone)]
+pub enum Command {
+    Home,
+    Example,
+    Recent(PathBuf),
+    RemoveRecent(PathBuf),
+    ClearRecent,
+    New,
+    Pick(Pick),
+    OpenPaths(Vec<PathBuf>),
+    Switch(DocId),
+    Close(DocId),
+    Quit,
+    Save(bool),
+    Undo,
+    Redo,
+    ToggleLeft,
+    TogglePanel(Panel),
+    Theme,
+    Fullscreen,
+    Mode(Tool),
+    Grid,
+    Zoom(f32),
+    Fit,
+    Width,
+    Actual,
+    Next(i32),
+    Jump(usize),
+    Search,
+    GoToPage,
+    Match(bool),
+    SelectSearchResult { page: usize, index: usize },
+    StepStampPreview(isize),
+    Ask(Form),
+    Dismiss,
+    Accept,
+    Discard(bool),
+    Rotate(i64),
+    Duplicate,
+    Delete,
+    DeleteComponent(usize, usize),
+    Move(i32),
+    Blank,
+    Copy,
+    MarkSelection(Tool),
+    CommentSelection,
+    SelectAll,
+    Png,
+    Compress,
+    Split,
+    StaticCopy,
+    RevealOutput,
+    Extract,
+    Text,
+    Layer(usize),
+    Attachment(usize),
+    SelectComment(usize, usize),
+    EditComment(review::CommentTarget),
+    SetCommentLock(review::CommentTarget),
+    SetContentLock(bool),
+    FormatMark(usize, usize),
+    RemoveNote(usize, usize),
+    Field(usize),
+    Unprotect,
+    ResetForm,
+}
+
+impl Command {
+    pub(super) fn follow_page_edit(&mut self, before: (DocId, u64), doc: &Document) {
+        if let Self::EditComment(target) | Self::SetCommentLock(target) = self {
+            target.follow_page_edit(before, doc);
+        }
+    }
+}
+
+impl Editor {
+    pub fn dispatch(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
+        if self.organizer.busy() {
+            return;
+        }
+        if self.grid
+            && (self.split_setup.is_some() || !self.organizer.selection_valid())
+            && matches!(
+                cmd,
+                Command::Delete | Command::Rotate(_) | Command::Duplicate | Command::Move(_)
+            )
+        {
+            return;
+        }
+        let grid = self.grid;
+        let opens_page_actions = matches!(cmd, Command::Split | Command::Extract);
+        let selection = self.grid.then(|| self.selection.clone());
+        let editing = self.content.is_editing();
+        if let Err(err) = self.execute(cmd, window, cx) {
+            self.error(format!("{err:#}"), window, cx);
+        }
+        if editing && !self.content.is_editing() {
+            self.open_next(window, cx);
+        }
+        if !self.grid {
+            self.organizer.inspector_open = false;
+            self.organizer.dismiss();
+        } else if !grid || selection.as_ref() != Some(&self.selection) {
+            self.sync_organizer_range(window, cx);
+        }
+        if grid != self.grid {
+            self.compact_navigation_open = self.grid && opens_page_actions;
+            if self.compact_navigation_open {
+                self.compact_inspector_open = false;
+            }
+        }
+        cx.notify();
+    }
+
+    fn execute(
+        &mut self,
+        mut cmd: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        use Command::*;
+        self.markup.cancel_move(cx);
+        if self.dialog.is_some()
+            && !matches!(
+                cmd,
+                Dismiss | Accept | Discard(_) | Quit | StepStampPreview(_)
+            )
+        {
+            return Ok(());
+        }
+        let width = f32::from(window.viewport_size().width);
+        let compact = ui::compact_workspace(width);
+        if compact
+            && (!self.grid || ui::compact_organizer(width))
+            && matches!(cmd, ToggleLeft)
+            && !self.combine_open()
+        {
+            self.compact_navigation_open = !self.compact_navigation_open;
+            self.compact_inspector_open = false;
+            if self.compact_navigation_open && !self.grid {
+                self.reveal_page(self.page());
+            } else if !self.compact_navigation_open {
+                window.focus(&self.focus, cx);
+            }
+            return Ok(());
+        }
+        if matches!(cmd, Ask(Form::PageView)) {
+            self.show(Form::PageView, window, cx);
+            return Ok(());
+        }
+        if self.combine_open() {
+            match &cmd {
+                Home
+                | Switch(_)
+                | New
+                | Recent(_)
+                | Example
+                | Close(_)
+                | OpenPaths(_)
+                | Pick(crate::Pick::Open) => {
+                    self.close_combine(cx);
+                }
+                Dismiss if self.dialog.is_none() => {
+                    self.combine_escape(window, cx);
+                    return Ok(());
+                }
+                Theme
+                | Fullscreen
+                | Quit
+                | Pick(crate::Pick::Combine)
+                | Ask(Form::Commands | Form::About) => {}
+                Dismiss | Accept | Discard(_) if self.dialog.is_some() => {}
+                _ => return Ok(()),
+            }
+        }
+        if !self.finish_inline_field_for_command(&cmd, window, cx) {
+            return Ok(());
+        }
+        if self.comment.is_some() {
+            match cmd {
+                Accept | Dismiss => {
+                    if matches!(cmd, Dismiss) {
+                        self.cancel_comment(window, cx);
+                    } else if !self.finish_comment(window, cx) {
+                        return Ok(());
+                    }
+                    self.open_next(window, cx);
+                    return Ok(());
+                }
+                Copy | SelectAll | Undo | Redo => return Ok(()),
+                Fit | Width | Actual | Zoom(_) | Theme | Fullscreen => (),
+                _ if !self.finish_comment(window, cx) => return Ok(()),
+                _ => (),
+            }
+        }
+        if self.content.is_editing() && matches!(cmd, Mode(tool) if tool == self.tool) {
+            self.content.cancel_pending_command();
+            return Ok(());
+        }
+        if self.content.is_editing()
+            && !self.clean_text_format(cx)
+            && !self.clean_picture_selection()
+            && !matches!(
+                cmd,
+                Fit | Width
+                    | Actual
+                    | Zoom(_)
+                    | Theme
+                    | Fullscreen
+                    | Dismiss
+                    | Accept
+                    | SetContentLock(_)
+            )
+            && !self.finish_content_for_command(&mut cmd, window, cx)
+        {
+            return Ok(());
+        }
+        let clean_selection = self.clean_text_format(cx) || self.clean_picture_selection();
+        if clean_selection
+            && !matches!(
+                cmd,
+                Undo | Redo
+                    | SetContentLock(_)
+                    | Fit
+                    | Width
+                    | Actual
+                    | Zoom(_)
+                    | Theme
+                    | Fullscreen
+            )
+        {
+            self.content.clear();
+        }
+        let page = self.page();
+        if self.dialog.is_none() {
+            let before = self.doc().map(|doc| (doc.id, doc.edit_generation()));
+            self.finish_pending_markup(window, cx);
+            if let (Some(before), Some(doc)) = (before, self.doc()) {
+                cmd.follow_page_edit(before, doc);
+            }
+        }
+        let pages = self.selection.iter().copied().collect::<Vec<_>>();
+        let first = pages.first().copied().unwrap_or(page);
+        let last = pages.last().copied().unwrap_or(page);
+        if self.comment.is_none()
+            && !(matches!(cmd, Undo | Redo) && self.can_step_text_format(matches!(cmd, Undo), cx))
+            && !matches!(
+                cmd,
+                Search
+                    | GoToPage
+                    | Match(_)
+                    | SelectSearchResult { .. }
+                    | Accept
+                    | Ask(_)
+                    | Dismiss
+                    | New
+                    | StepStampPreview(_)
+            )
+        {
+            window.focus(&self.focus, cx);
+        }
+        match cmd {
+            Home => self.switch(None, cx),
+            Example => {
+                let id = if let Some(d) = self
+                    .session
+                    .docs()
+                    .iter()
+                    .find(|d| d.path.is_none() && d.name == EXAMPLE)
+                {
+                    d.id
+                } else {
+                    self.session
+                        .open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?
+                };
+                self.switch(Some(id), cx);
+            }
+            Recent(path) => self.enqueue(vec![path], window, cx),
+            RemoveRecent(path) => {
+                let mut updated = self.prefs.clone();
+                updated.recent.retain(|p| p != &path);
+                updated.persist()?;
+                self.prefs = updated;
+            }
+            ClearRecent => {
+                self.prefs.recent.clear();
+                self.prefs.persist()?;
+            }
+            New => self.show(Form::New(Default::default()), window, cx),
+            Switch(id) => self.switch(Some(id), cx),
+            Close(id) => {
+                if self.session.get(id).is_some_and(|d| d.dirty) {
+                    self.switch(Some(id), cx);
+                    self.ask_close(false, window, cx);
+                } else {
+                    self.close_tab(id, cx);
+                }
+            }
+            Quit => self.ask_close(true, window, cx),
+            Pick(which) => self.pick(which, window, cx),
+            OpenPaths(paths) => self.enqueue(paths, window, cx),
+            Save(as_new) => self.save_dialog(as_new, None, window, cx)?,
+            Undo | Redo => {
+                let undo = matches!(cmd, Undo);
+                if self.can_step_text_format(undo, cx) {
+                    return self.step_text_format(undo, window, cx);
+                }
+                if self.step_picture_history(undo, cx)? {
+                    return Ok(());
+                }
+                let doc = self.doc().context("Open a PDF first.")?;
+                let id = doc.id;
+                let inspected = self.markup.inspected_comment(doc);
+                let (same_pages, label) = if matches!(cmd, Undo) {
+                    if doc.can_undo().is_none() {
+                        return Ok(());
+                    }
+                    let same_pages = doc.undo_preserves_pages();
+                    (same_pages, self.session.undo(id)?)
+                } else {
+                    if doc.can_redo().is_none() {
+                        return Ok(());
+                    }
+                    let same_pages = doc.redo_preserves_pages();
+                    (same_pages, self.session.redo(id)?)
+                };
+                if same_pages {
+                    self.preview.invalidate();
+                    self.reset_page_selection(page, cx);
+                    if label.as_str() == markup::FORMAT_MARKUP_LABEL
+                        && let Some((page, index)) = inspected
+                    {
+                        self.format_existing(page, index, window, cx)?;
+                    }
+                    self.refresh_after_change(cx);
+                } else {
+                    self.changed(page, cx);
+                }
+            }
+            Theme => {
+                self.prefs.dark = !self.prefs.dark;
+                ui::set_theme(self.prefs.dark, window, cx);
+                self.prefs.persist()?;
+            }
+            ToggleLeft => {
+                let width = f32::from(window.viewport_size().width);
+                self.left = !self.show_navigation(width);
+                self.grid = false;
+                if self.left && width < 945. {
+                    self.exit_markup();
+                    self.panel = None;
+                }
+                self.reveal_page(page);
+            }
+            SelectComment(page, index) => self.select_comment(page, index, window, cx)?,
+            EditComment(target) => self.edit_comment(target, window, cx)?,
+            SetContentLock(locked) => self.set_content_lock(locked, window, cx)?,
+            SetCommentLock(change) => self.set_comment_lock(change, window, cx)?,
+            FormatMark(page, index) => self.format_existing(page, index, window, cx)?,
+            TogglePanel(p) => {
+                self.exit_markup();
+                let visible = if compact {
+                    self.compact_inspector_open
+                } else {
+                    !self.grid || self.organizer.inspector_open
+                };
+                self.panel = (!visible || self.panel != Some(p)).then_some(p);
+                self.compact_navigation_open = false;
+                self.compact_inspector_open = self.panel.is_some();
+                self.organizer.inspector_open = self.grid && self.panel.is_some();
+                if self.panel == Some(Panel::Edit) {
+                    self.grid = false;
+                    self.tool = Tool::EditText;
+                    self.selected_text = None;
+                    self.gesture = None;
+                } else if matches!(
+                    self.tool,
+                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                ) {
+                    self.tool = Tool::Select;
+                }
+                self.content.clear();
+            }
+            Fullscreen => window.toggle_fullscreen(),
+            Mode(tool) => {
+                #[cfg(target_os = "macos")]
+                {
+                    self.paper_cursor
+                        .note_glyph(markup::note_glyph(self.markup.note_icon()));
+                    self.paper_cursor.tool_changed(tool, window.capslock().on);
+                }
+                self.content.clear();
+                self.tool = tool;
+                self.markup.close();
+                if tool.is_markup() {
+                    self.markup.open(tool, window, cx);
+                }
+                if tool.is_markup()
+                    || matches!(
+                        tool,
+                        Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                    )
+                {
+                    self.panel = Some(Panel::Edit);
+                }
+                if compact {
+                    self.compact_inspector_open = false;
+                    self.compact_navigation_open = false;
+                }
+                self.grid = false;
+                self.gesture = None;
+                self.selected_text = None;
+            }
+            Grid => {
+                self.grid = !self.grid;
+                self.goto(page, cx);
+                self.tool = Tool::Select;
+            }
+            Fit | Width | Zoom(_) | Actual => {
+                let id = self.id()?;
+                let zoom = match cmd {
+                    Fit => super::Zoom::Fit,
+                    Width => super::Zoom::Width,
+                    Zoom(f) => super::Zoom::Scale((self.scale * f).clamp(0.12, 6.)),
+                    _ => super::Zoom::Scale(1.),
+                };
+                self.tabs.entry(id).or_default().zoom = zoom;
+                self.canvas_scroll.set_offset(Point::default());
+                self.grid = false;
+                self.reveal_comment_editor(window, cx);
+            }
+            Next(n) => self.goto(page.saturating_add_signed(n as isize), cx),
+            Jump(n) => {
+                self.compact_navigation_open = false;
+                self.grid = false;
+                self.goto(n, cx);
+            }
+            GoToPage => {
+                self.grid = false;
+                self.focus_page_input(window, cx);
+            }
+            Search => {
+                self.exit_markup();
+                if matches!(
+                    self.tool,
+                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                ) {
+                    self.tool = Tool::Select;
+                    self.content.clear();
+                }
+                self.panel = Some(Panel::Search);
+                self.compact_navigation_open = false;
+                self.compact_inspector_open = true;
+                self.grid = false;
+                self.search.update(cx, |s, cx| {
+                    s.focus(window, cx);
+                    s.select_all(window, cx);
+                });
+                if self.query.is_empty() {
+                    self.find(self.search.read(cx).value().to_string(), true, cx);
+                }
+            }
+            Match(back) => self.next_result(back, cx),
+            SelectSearchResult { page, index } => {
+                if self
+                    .results
+                    .get(index)
+                    .is_some_and(|result| result.0 == page)
+                {
+                    self.result = index;
+                }
+                self.goto(page, cx);
+                if compact {
+                    self.compact_inspector_open = false;
+                    window.focus(&self.focus, cx);
+                }
+            }
+            StepStampPreview(direction) => self.step_stamp_preview(direction, cx),
+            Ask(form) => self.show(form, window, cx),
+            Dismiss => {
+                if self.dialog.is_none() && self.split_setup.take().is_some() {
+                    window.focus(&self.focus, cx);
+                }
+                self.close_dialog(window, cx);
+                self.open_next(window, cx);
+            }
+            Accept => self.accept(window, cx)?,
+            Discard(quit) => {
+                self.close_dialog(window, cx);
+                self.close_tab(self.id()?, cx);
+                if quit {
+                    self.ask_close(true, window, cx);
+                }
+            }
+            Rotate(degrees) => {
+                let selected = self.selection.clone();
+                self.edit(Edit::RotatePages { pages, degrees }, cx)?;
+                self.selection = selected;
+            }
+            Duplicate => {
+                if self.pages_have_fields(&pages) {
+                    self.show(Form::DuplicateFields(pages, last + 1), window, cx);
+                    return Ok(());
+                }
+                self.edit(
+                    Edit::DuplicatePages {
+                        pages,
+                        at: Some(last + 1),
+                    },
+                    cx,
+                )?;
+                self.goto(last + 1, cx);
+            }
+            Blank => {
+                let p = &self.doc().context("No document")?.info.pages[page];
+                self.edit(
+                    Edit::InsertBlankPage {
+                        at: page + 1,
+                        width: p.width as f64,
+                        height: p.height as f64,
+                    },
+                    cx,
+                )?;
+                self.goto(page + 1, cx);
+            }
+            Delete => {
+                ensure!(
+                    pages.len() < self.count(),
+                    "Keep at least one page in the document."
+                );
+                self.edit(Edit::DeletePages { pages }, cx)?;
+                self.goto(first, cx);
+                self.message("Pages deleted", cx);
+                self.notice_action = Some(Undo);
+            }
+            DeleteComponent(page, index) => {
+                self.apply_canvas_deletion(
+                    Edit::DeleteAnnotation { page, index },
+                    "Annotation deleted",
+                    cx,
+                )?;
+            }
+            Move(direction) => {
+                let to = if direction < 0 {
+                    first.saturating_sub(1)
+                } else {
+                    (last + 2 - pages.len()).min(self.count() - pages.len())
+                };
+                self.move_pages(pages, to, cx)?;
+            }
+            SelectAll => {
+                if self.grid {
+                    self.selection = (0..self.count()).collect();
+                    self.sync_organizer_range(window, cx);
+                } else if let Some(t) = self.preview.text(page) {
+                    self.selected_text = Some(0..t.glyphs.len());
+                }
+            }
+            Copy => {
+                self.doc().context("No document")?.check_copying()?;
+                if let (Some(t), Some(range)) =
+                    (self.preview.text(page), self.selected_text.clone())
+                {
+                    cx.write_to_clipboard(ClipboardItem::new_string(t.text_of(range)));
+                    self.message("Text copied", cx);
+                }
+            }
+            MarkSelection(tool) => {
+                let (shape, mark) = self.selection_markup(tool)?;
+                self.annotate(shape, String::new(), Some(mark), cx)?;
+            }
+            CommentSelection => self.comment_selection(window, cx)?,
+            Extract => self.show_extraction(window, cx)?,
+            Png => self.open_output(outputs::OutputKind::Png, window, cx)?,
+            Text => self.open_output(outputs::OutputKind::Text, window, cx)?,
+            Split => self.open_split(window, cx)?,
+            StaticCopy => self.open_output(outputs::OutputKind::StaticCopy, window, cx)?,
+            RevealOutput => self.reveal_output(cx)?,
+            Compress => {
+                let id = self.id()?;
+                let old = self.doc().context("No document")?.bytes.len();
+                let (data, _, _) = self.session.reduced_bytes(id)?;
+                if data.len() >= old {
+                    self.message(
+                        format!(
+                            "Already compact · {} before, {} after. No copy saved.",
+                            document::size_label(old),
+                            document::size_label(data.len())
+                        ),
+                        cx,
+                    );
+                } else {
+                    self.show(Form::Compressed(data, old), window, cx);
+                }
+            }
+            Layer(i) => {
+                let doc = self.doc().context("No document")?;
+                let layer = doc.info.layers.get(i).context("Layer not found")?;
+                ensure!(
+                    self.session.set_layer_visible(doc.id, i, !layer.visible),
+                    "The layer could not be changed."
+                );
+                self.changed(page, cx);
+            }
+            Attachment(i) => {
+                let doc = self.doc().context("No document")?;
+                doc.check_copying()?;
+                let att = doc
+                    .info
+                    .attachments
+                    .get(i)
+                    .context("Attachment not found")?;
+                let data =
+                    pdfox_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
+                        .map_err(anyhow::Error::msg)?;
+                self.export(
+                    document::attachment_name(&att.name),
+                    Arc::new(data),
+                    window,
+                    cx,
+                );
+            }
+            RemoveNote(page, index) => self.confirm_deletion(page, index, window, cx)?,
+            Field(n) => self.open_form_field(n, window, cx)?,
+            Unprotect => {
+                self.edit(Edit::RemoveProtection, cx)?;
+                self.message("Protection removed. Save to apply.", cx);
+            }
+            ResetForm => self.show(Form::ResetFields, window, cx),
+        }
+        if !self.grid
+            || self
+                .split_setup
+                .as_ref()
+                .is_some_and(|setup| self.doc().is_none_or(|doc| !setup.matches(doc)))
+        {
+            self.split_setup = None;
+        }
+        Ok(())
+    }
+
+    pub fn move_pages(
+        &mut self,
+        pages: Vec<usize>,
+        to: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<Vec<usize>> {
+        ensure!(
+            !self.content.is_editing() && self.dialog.is_none() && self.comment.is_none(),
+            "Finish the current action before moving pages."
+        );
+        let id = self.id()?;
+        let count = self.count();
+        let len = pages.len();
+        // The PDF keeps the moved pages in their original relative order.
+        let moved: BTreeSet<_> = pages.iter().copied().collect();
+        self.session.apply(id, Edit::MovePages { pages, to })?;
+        let mut order: Vec<_> = (0..count).filter(|n| !moved.contains(n)).collect();
+        let to = to.min(order.len());
+        order.splice(to..to, moved);
+        self.preview.reorder_thumbnails(&order, cx);
+        self.goto(to, cx);
+        self.selection = (to..to + len).collect();
+        self.refresh_after_change(cx);
+        Ok(order)
+    }
+
+    pub fn annotate(
+        &mut self,
+        shape: Shape,
+        contents: String,
+        mark: Option<canvas::Mark>,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        // Deferred comments keep the exact appearance of the original selection.
+        let style = match &mark {
+            Some(mark) => mark.style().clone(),
+            None if matches!(shape, Shape::Note { .. }) => self.markup.style(Tool::Note),
+            None => pdfox_engine::Style::default_for(&shape),
+        };
+        let page = self.page();
+        let annotation = NewAnnotation {
+            page,
+            shape,
+            style,
+            contents,
+            author: self.prefs.annotation_author().into(),
+        };
+        let edit =
+            if matches!(annotation.shape, Shape::Note { .. }) && self.markup.print_note_icon() {
+                Edit::AddPrintableNote(annotation)
+            } else if let Some(canvas::Mark::Rectangle(_, corners, _)) = &mark
+                && (corners.radius > 0. || corners.squircle)
+            {
+                Edit::AddRoundedRectangle {
+                    annotation,
+                    radius: corners.radius,
+                    squircle: corners.squircle,
+                }
+            } else {
+                Edit::AddAnnotation(annotation)
+            };
+        self.session.apply(self.id()?, edit)?;
+        // Annotation edits keep text, search hits and the current scroll offset valid.
+        self.selected_text = None;
+        self.clear_notice();
+        self.preview.annotated(page, mark);
+        cx.notify();
+        Ok(())
+    }
+
+    fn close_tab(&mut self, id: DocId, cx: &mut Context<Self>) {
+        let closing = self.active == Some(id);
+        self.session.close(id);
+        self.tabs.remove(&id);
+        if closing {
+            self.switch(self.session.docs().last().map(|d| d.id), cx);
+        }
+    }
+
+    pub fn ask_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if quit {
+            let Some(d) = self.session.docs().iter().find(|d| d.dirty) else {
+                cx.quit();
+                return;
+            };
+            self.switch(Some(d.id), cx);
+        }
+        self.show(Form::Close(quit), window, cx);
+    }
+
+    pub fn enqueue(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.finish_comment(window, cx) || !self.finish_inline_field(window, cx) {
+            return;
+        }
+        self.queued.extend(paths);
+        self.open_next(window, cx);
+    }
+
+    pub(super) fn open_paths(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.dialog.is_some() || self.organizer.busy() {
+            self.enqueue(paths, window, cx);
+        } else {
+            self.dispatch(Command::OpenPaths(paths), window, cx);
+        }
+    }
+
+    pub(super) fn open_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.opening
+            || self.dialog.is_some()
+            || self.comment.is_some()
+            || self.inline_field.is_some()
+            || (self.content.is_editing()
+                && !self.clean_text_format(cx)
+                && !self.clean_picture_selection())
+        {
+            return;
+        }
+        while !self.queued.is_empty() {
+            let path = self.queued.remove(0);
+            let path = path.canonicalize().unwrap_or(path);
+            if let Some(doc) = self
+                .session
+                .docs()
+                .iter()
+                .find(|d| d.path.as_deref() == path.to_str() && d.path.is_some())
+            {
+                self.switch(Some(doc.id), cx);
+                continue;
+            }
+            self.opening = true;
+            let context = self.session.open_context();
+            let source = path.clone();
+            let job = cx.background_spawn(async move {
+                let raw = Arc::new(input::read(&source).map_err(|e| {
+                    OpenError::Invalid(format!("{} ({e})", document::name(&source)))
+                })?);
+                let name = document::name(&source);
+                let pdf = source
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("pdf"))
+                    || raw.starts_with(b"%PDF");
+                let file = if pdf {
+                    Some(source.to_string_lossy().into_owned())
+                } else {
+                    None
+                };
+                let (name, bytes) = if pdf {
+                    (name, raw)
+                } else {
+                    let (_, data) = document::session()
+                        .convert_to_pdf(&name, &raw)
+                        .map_err(|e| OpenError::Invalid(e.to_string()))?;
+                    (format!("{name}.pdf"), data)
+                };
+                context.prepare_open(name, file, bytes, None)
+            });
+            cx.spawn_in(window, async move |this, cx| {
+                let result = job.await;
+                let _ = cx.update(|window, cx| {
+                    this.update(cx, |this, cx| {
+                        this.opening = false;
+                        if this.dialog.is_some()
+                            || this.comment.is_some()
+                            || this.inline_field.is_some()
+                            || (this.content.is_editing()
+                                && !this.clean_text_format(cx)
+                                && !this.clean_picture_selection())
+                        {
+                            this.queued.insert(0, path);
+                            return;
+                        }
+                        match result {
+                            Ok(prepared) => {
+                                let id = this.session.commit_open(prepared);
+                                this.switch(Some(id), cx);
+                                this.prefs.remember(&path);
+                                this.open_next(window, cx);
+                            }
+                            Err(OpenError::NeedsPassword | OpenError::WrongPassword) => {
+                                this.show(Form::Unlock(path), window, cx)
+                            }
+                            Err(error) => this.error(error, window, cx),
+                        }
+                        cx.notify();
+                    })
+                });
+            })
+            .detach();
+            break;
+        }
+    }
+
+    fn pick(&mut self, which: Pick, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = match which {
+            Pick::Combine => {
+                self.open_combine(window, cx);
+                return;
+            }
+            Pick::Open => "Open",
+            Pick::Attach => "Attach",
+            _ => "Insert",
+        };
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: !matches!(which, Pick::Image | Pick::Attach),
+            prompt: Some(prompt.into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = rx.await else { return };
+            let _ = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    let result = answer.and_then(|paths| {
+                        let Some(paths) = paths.filter(|p| !p.is_empty()) else {
+                            return Ok(());
+                        };
+                        let page = this.page();
+                        match which {
+                            Pick::Open => this.enqueue(paths, window, cx),
+                            Pick::Combine => unreachable!("Combine uses its own workspace"),
+                            Pick::Insert => {
+                                let id = this.id()?;
+                                document::insert_files(&mut this.session, id, page, paths)?;
+                                this.changed(page + 1, cx);
+                            }
+                            Pick::Attach => {
+                                let path = &paths[0];
+                                this.edit(
+                                    Edit::AddAttachment {
+                                        name: document::name(path),
+                                        bytes: input::read(path)?,
+                                        description: None,
+                                        mime: None,
+                                    },
+                                    cx,
+                                )?;
+                                this.panel = Some(Panel::Files);
+                                this.grid = false;
+                            }
+                            Pick::Image => this.stage_image(&paths[0], window, cx)?,
+                        }
+                        Ok(())
+                    });
+                    if let Err(e) = result {
+                        this.error(e, window, cx);
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    pub fn export(
+        &self,
+        name: String,
+        data: Arc<Vec<u8>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = dirs::document_dir().unwrap_or_default();
+        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(answer) = rx.await else { return };
+            let _ = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    let res = answer.and_then(|path| {
+                        if let Some(path) = path {
+                            let target = path.canonicalize().unwrap_or_else(|_| path.clone());
+                            for open_path in this
+                                .session
+                                .docs()
+                                .iter()
+                                .filter_map(|d| d.path.as_deref())
+                                .map(Path::new)
+                            {
+                                ensure!(
+                                    open_path != path
+                                        && open_path.canonicalize().as_ref().ok() != Some(&target),
+                                    "Choose a different name from the open file."
+                                );
+                            }
+                            document::write_file(&path, &data, true)?;
+                            this.message(format!("Exported {}", document::name(&path)), cx);
+                            this.last_output = Some(path);
+                            this.notice_action = Some(Command::RevealOutput);
+                        }
+                        Ok(())
+                    });
+                    if let Err(e) = res {
+                        this.error(e, window, cx)
+                    }
+                })
+            });
+        })
+        .detach();
+    }
+
+    pub fn save_dialog(
+        &mut self,
+        as_new: bool,
+        close: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let doc = self.doc().context("Open a PDF first.")?;
+        let id = doc.id;
+        let prev = doc.path.as_deref().map(PathBuf::from);
+        if !as_new && let Some(path) = prev.as_ref() {
+            self.finish_save(id, path, close, window, cx)?;
+        } else {
+            let dir = prev
+                .as_ref()
+                .and_then(|p| p.parent().map(PathBuf::from))
+                .or_else(dirs::document_dir)
+                .unwrap_or_default();
+            let rx = cx.prompt_for_new_path(&dir, Some(&doc.name));
+            cx.spawn_in(window, async move |this, cx| {
+                let Ok(answer) = rx.await else { return };
+                let _ = cx.update(|window, cx| {
+                    this.update(cx, |this, cx| {
+                        let result = answer.and_then(|path| {
+                            let Some(mut path) = path else { return Ok(()) };
+                            if path.extension().is_none() {
+                                path.set_extension("pdf");
+                                ensure!(
+                                    !path.exists(),
+                                    "That file exists. Include .pdf in the name to confirm replacement."
+                                );
+                            }
+                            this.finish_save(id, &path, close, window, cx)
+                        });
+                        if let Err(e) = result {
+                            this.error(e, window, cx);
+                        }
+                    })
+                });
+            })
+            .detach();
+        }
+        Ok(())
+    }
+
+    fn finish_save(
+        &mut self,
+        id: DocId,
+        path: &Path,
+        close: Option<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let previous = self
+            .session
+            .get(id)
+            .context("The document was closed")?
+            .edit_generation();
+        document::save(&mut self.session, id, path)?;
+        if self.active == Some(id) {
+            if let Some(doc) = self.session.get(id) {
+                self.markup.after_save(doc, previous);
+            }
+            self.preview.refresh_after_save();
+        }
+        self.prefs.remember(path);
+        self.last_output = Some(path.to_path_buf());
+        self.message(format!("Saved {}", document::name(path)), cx);
+        self.notice_action = Some(Command::RevealOutput);
+        if let Some(quit) = close {
+            self.close_tab(id, cx);
+            if quit {
+                self.ask_close(true, window, cx);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn reset_search(&mut self) {
+        self.search_version.fetch_add(1, Ordering::Relaxed);
+        self.query.clear();
+        self.searching = false;
+        self.no_text = false;
+        self.results.clear();
+        self.search_scroll.set_offset(Point::default());
+        self.result = 0;
+    }
+
+    pub fn find(&mut self, query: String, jump_to_first: bool, cx: &mut Context<Self>) {
+        self.reset_search();
+        self.query = query.trim().into();
+        cx.notify();
+        if self.query.is_empty() {
+            return;
+        }
+        let Some(doc) = self.doc() else { return };
+        let id = doc.id;
+        let Some(config) = self.session.render_config(id) else {
+            return;
+        };
+        let data = doc.display.clone();
+        let query = self.query.clone();
+        let needle = query.clone();
+        self.searching = true;
+        let version = self.search_version.clone();
+        let token = version.load(Ordering::Relaxed);
+        let timer = cx.background_executor().timer(Duration::from_millis(130));
+        let job = cx.background_spawn(async move {
+            timer.await;
+            if version.load(Ordering::Relaxed) != token {
+                return (vec![], false);
+            }
+            let mut renderer = PageRenderer::new(data, config);
+            let mut hits = vec![];
+            let mut any_text = false;
+            for n in 0..renderer.page_count() {
+                if version.load(Ordering::Relaxed) != token {
+                    break;
+                }
+                let r = renderer.render(RenderRequest {
+                    page: n,
+                    kind: RequestKind::Text,
+                    ..Default::default()
+                });
+                if let Some(text) = r.text {
+                    any_text |= !text.glyphs.is_empty();
+                    for range in text.find_opts_limited(&needle, false, false, 1000 - hits.len()) {
+                        let snippet = text
+                            .text_of(
+                                range.start.saturating_sub(18)
+                                    ..(range.end + 30).min(text.glyphs.len()),
+                            )
+                            .replace('\n', " ");
+                        hits.push((n, range, snippet));
+                    }
+                }
+                if hits.len() >= 1000 {
+                    break;
+                }
+            }
+            (hits, !any_text)
+        });
+        cx.spawn(async move |this, cx| {
+            let (hits, no_text) = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.active == Some(id)
+                    && this.query == query
+                    && this.search_version.load(Ordering::Relaxed) == token
+                {
+                    this.searching = false;
+                    this.results = hits;
+                    this.no_text = no_text;
+                    if !jump_to_first {
+                        let page = this.page();
+                        if let Some(index) = this.results.iter().position(|hit| hit.0 == page) {
+                            this.result = index;
+                            this.search_scroll.scroll_to_item(index);
+                        }
+                    } else if this.panel == Some(Panel::Search)
+                        && !this.grid
+                        && this.dialog.is_none()
+                        && let Some((page, _, _)) = this.results.first()
+                    {
+                        this.goto(*page, cx);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn next_result(&mut self, back: bool, cx: &mut Context<Self>) {
+        let len = self.results.len();
+        if len > 0 {
+            self.result = (self.result + if back { len - 1 } else { 1 }) % len;
+            self.search_scroll.scroll_to_item(self.result);
+            self.goto(self.results[self.result].0, cx);
+        }
+    }
+}

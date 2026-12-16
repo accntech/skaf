@@ -1,0 +1,60 @@
+[package]
+name = "pdfox-engine"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+craft-docpath.workspace = true
+craft-font-catalog.workspace = true
+craft-image-codecs.workspace = true
+icu_properties = "2.3"
+idna = "1.1"
+image = { version = "0.25", default-features = false }
+pdfox-a11y.workspace = true
+pdfox-annot.workspace = true
+pdfox-audit.workspace = true
+pdfox-compare.workspace = true
+pdfox-create.workspace = true
+pdfox-edit.workspace = true
+pdfox-export.workspace = true
+pdfox-fonts.workspace = true
+pdfox-forms.workspace = true
+pdfox-geom.workspace = true
+pdfox-js.workspace = true
+pdfox-measure.workspace = true
+pdfox-model.workspace = true
+pdfox-ocr.workspace = true
+pdfox-optimize.workspace = true
+pdfox-organize.workspace = true
+pdfox-preflight.workspace = true
+pdfox-print.workspace = true
+pdfox-redact.workspace = true
+pdfox-render.workspace = true
+pdfox-sign.workspace = true
+pdfox-xfa.workspace = true
+pdfox-xfdf.workspace = true
+thiserror = "2"
+unicode-segmentation = "1.13"
+url = "2.5"
+
+[dev-dependencies]
+craft-cms.workspace = true
+craft-tiff.workspace = true
+pdfox-testkit.workspace = true
+tempfile = "3"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+getrandom = "0.4"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["fs"] }

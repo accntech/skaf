@@ -1,0 +1,1068 @@
+use super::*;
+use gpui_component::{FocusTrapElement as _, label::Label, live_region::LiveRegion};
+use pdfox_engine::Protection;
+use pdfox_engine::input;
+use ui::surface::SurfaceExt as _;
+use ui::{btn, button, digits_only, labeled, spacer};
+
+mod new_pdf;
+
+#[derive(Clone)]
+pub enum Form {
+    About,
+    Error(String),
+    Close(bool),
+    New(new_pdf::NewPdf),
+    Bookmark,
+    CommentAuthor,
+    DuplicateFields(Vec<usize>, usize),
+    ResetFields,
+    DeleteThread(usize, usize, usize),
+    More,
+    CompactTools,
+    PageView,
+    Compressed(Arc<Vec<u8>>, usize),
+    EditNote(usize, usize, String),
+    Reply(usize, usize),
+    Field(usize),
+    Info(&'static str),
+    Output(outputs::OutputForm),
+    Protect,
+    Unlock(PathBuf),
+    Commands,
+    Zoom,
+    Watermark,
+    NumberPages,
+    Flatten,
+}
+
+impl Form {
+    fn is_picker(&self) -> bool {
+        matches!(self, Self::More | Self::CompactTools | Self::PageView)
+    }
+
+    fn is_menu(&self) -> bool {
+        matches!(self, Self::Commands) || self.is_picker()
+    }
+
+    fn requires_number(&self) -> bool {
+        matches!(self, Self::New(_) | Self::NumberPages | Self::Zoom)
+    }
+
+    pub(super) fn parse_number(&self, text: &str) -> Result<usize> {
+        let (range, message) = match self {
+            Self::New(_) => (1..=1000, "Enter a whole number from 1 to 1,000."),
+            Self::NumberPages => (
+                1..=1_000_000,
+                "Choose a starting number from 1 to 1,000,000.",
+            ),
+            Self::Zoom => (12..=600, "Choose a zoom between 12 and 600."),
+            _ => anyhow::bail!("This dialog does not take a number."),
+        };
+        let value = text
+            .parse::<usize>()
+            .ok()
+            .filter(|n| range.contains(n) && digits_only(text))
+            .context(message)?;
+        Ok(value)
+    }
+}
+
+pub struct Dialog {
+    pub(super) form: Form,
+    pub(super) field_options: Option<forms::FieldOptions>,
+    pub(super) stamp: Option<stamps::Stamp>,
+    pub(super) input: Option<Entity<InputState>>,
+    title: String,
+    detail: String,
+    action: &'static str,
+    pub error: Option<String>,
+    pub return_focus: FocusHandle,
+    scope: FocusHandle,
+    document: Option<(SharedString, SharedString)>,
+    submit: FocusHandle,
+    selected: usize,
+    scroll: ScrollHandle,
+}
+
+fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
+    let query = query.trim().to_lowercase();
+    panels::commands(has_doc)
+        .into_iter()
+        .filter(|(_, name, command)| {
+            let aliases = match command {
+                Command::Pick(Pick::Combine) => "merge join append",
+                Command::Grid => "reorder rearrange move sort pages thumbnails",
+                Command::ToggleLeft => "thumbnails bookmarks sidebar",
+                Command::Mode(Tool::Highlight) => "marker highlighter",
+                Command::Mode(Tool::Pen) => "pen pencil ink freehand",
+                Command::Mode(Tool::Text) => "type insert new add text",
+                Command::Mode(Tool::EditText) => "change existing text font formatting",
+                Command::Mode(Tool::EditImage) => {
+                    "move or resize image edit existing images reposition picture photo vector"
+                }
+                Command::Pick(Pick::Image) => "place insert picture photo",
+                Command::Compress => "reduce size optimize shrink",
+                Command::TogglePanel(Panel::Properties) => "properties metadata author title",
+                Command::Ask(Form::Protect) => "password encrypt security",
+                Command::Unprotect => "remove password unlock decrypt security",
+                Command::Search => "search in document",
+                _ => "",
+            };
+            let terms = format!("{} {aliases}", name.to_lowercase());
+            query.split_whitespace().all(|word| terms.contains(word))
+        })
+        .collect()
+}
+
+fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
+    use Command::*;
+    match form {
+        Form::CompactTools => vec![
+            (Tool::Select.icon(), "Select", Mode(Tool::Select)),
+            (Tool::Pan.icon(), "Pan", Mode(Tool::Pan)),
+            (
+                Tool::Components.icon(),
+                "Select components",
+                Mode(Tool::Components),
+            ),
+            (Tool::Text.icon(), "Add text", Mode(Tool::Text)),
+            (Tool::Highlight.icon(), "Highlight", Mode(Tool::Highlight)),
+            (Tool::Underline.icon(), "Underline", Mode(Tool::Underline)),
+            (Tool::Pen.icon(), "Draw", Mode(Tool::Pen)),
+            (Tool::Box.icon(), review::RECTANGLE_TOOLTIP, Mode(Tool::Box)),
+            (Tool::Note.icon(), "Add note", Mode(Tool::Note)),
+            (Tool::Sign.icon(), "Draw signature", Mode(Tool::Sign)),
+            (
+                Tool::EditText.icon(),
+                "Edit existing text",
+                Mode(Tool::EditText),
+            ),
+            ("image-plus", "Place image…", Pick(crate::Pick::Image)),
+            (
+                Tool::EditImage.icon(),
+                "Edit images and artwork",
+                Mode(Tool::EditImage),
+            ),
+            ("layout-grid", "Organize pages", Grid),
+            ("undo-2", "Undo", Undo),
+            ("redo-2", "Redo", Redo),
+            ("message-square", "Comments", TogglePanel(Panel::Comments)),
+            ("panel-right", "All tools", TogglePanel(Panel::Tools)),
+        ],
+        Form::PageView => vec![
+            ("scan", "Fit page", Fit),
+            ("move-horizontal", "Fit width", Width),
+            ("minus", "Zoom out", Zoom(1. / 1.2)),
+            ("plus", "Zoom in", Zoom(1.2)),
+            ("zoom-in", "Actual size", Actual),
+            ("percent", "Set zoom…", Ask(Form::Zoom)),
+        ],
+        Form::More => vec![
+            ("underline", "Underline    U", Mode(Tool::Underline)),
+            (Tool::Box.icon(), review::RECTANGLE_TOOLTIP, Mode(Tool::Box)),
+            ("signature", "Draw signature    S", Mode(Tool::Sign)),
+            ("file-pen-line", "Edit existing text", Mode(Tool::EditText)),
+            ("image-plus", "Place image…", Pick(crate::Pick::Image)),
+            ("image", "Edit images and artwork", Mode(Tool::EditImage)),
+            ("layout-grid", "Organize pages", Grid),
+        ],
+        _ => matching_tools(has_doc, query),
+    }
+}
+
+fn document_details(pages: usize, bytes: usize) -> SharedString {
+    let page_label = if pages == 1 { "page" } else { "pages" };
+    let kb = bytes as f64 / 1024.;
+    let (size, unit) = if kb < 1024. {
+        (kb, "KB")
+    } else {
+        (kb / 1024., "MB")
+    };
+    format!("{pages} {page_label} · {size:.1} {unit}").into()
+}
+
+fn document_summary(name: SharedString, details: SharedString, c: Colors) -> Div {
+    row()
+        .gap(px(12.))
+        .p(px(12.))
+        .squircle(px(8.), c.footer)
+        .child(icon("file-text", 26.).text_color(c.file_icon))
+        .child(
+            col()
+                .flex_1()
+                .min_w_0()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .id("document-name")
+                        .role(Role::Label)
+                        .aria_value(name.clone())
+                        .truncate()
+                        .text_ellipsis_middle()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(14.))
+                        .line_height(px(20.))
+                        .child(name.clone())
+                        .tooltip(move |_, cx| ui::tooltip(name.clone(), cx)),
+                )
+                .child(
+                    Label::new(details)
+                        .text_size(px(12.))
+                        .line_height(px(16.))
+                        .text_color(c.muted),
+                ),
+        )
+}
+
+impl Editor {
+    pub fn modal_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(d) = self.dialog.as_mut() else {
+            return;
+        };
+        let key = ev.keystroke.key.as_str();
+        if d.form.is_picker() && key == "enter" && d.submit.is_focused(w) {
+            self.dispatch(Command::Accept, w, cx);
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
+        if d.form.is_menu() && matches!(key, "up" | "down") {
+            let query = d
+                .input
+                .as_ref()
+                .map(|i| i.read(cx).value())
+                .unwrap_or_default();
+            let len = menu_items(&d.form, self.active.is_some(), &query).len();
+            if len > 0 {
+                d.selected = (d.selected + if key == "up" { len - 1 } else { 1 }) % len;
+                d.scroll.scroll_to_item(d.selected);
+                cx.notify();
+            }
+        } else {
+            return;
+        }
+        w.prevent_default();
+        cx.stop_propagation();
+    }
+
+    pub fn show(&mut self, form: Form, w: &mut Window, cx: &mut Context<Self>) {
+        self.closing = None;
+        let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
+        let doc = self.doc();
+        let (title, detail, action, initial) = match &form {
+            Form::About => (
+                "About Baya PDF",
+                format!("Version {}", pdfox_engine::build_info::version()),
+                "OK",
+                None,
+            ),
+            Form::Watermark => (
+                "Watermark",
+                "Watermark text".into(),
+                "Add",
+                Some("DRAFT".into()),
+            ),
+            Form::NumberPages => (
+                "Add page numbers",
+                "Starting number".into(),
+                "Add",
+                Some("1".into()),
+            ),
+            Form::Flatten => (
+                "Flatten PDF?",
+                "Merge comments and fields into each page. Save a copy to keep the original."
+                    .into(),
+                "Flatten",
+                None,
+            ),
+            Form::Error(msg) => ("Couldn’t complete the action", msg.clone(), "OK", None),
+            Form::Close(_) => (
+                "Save changes?",
+                "If you discard your changes, they will be lost.".into(),
+                "Save",
+                None,
+            ),
+            Form::New(_) => ("New PDF", String::new(), "Create PDF", Some("1".into())),
+            Form::Bookmark => (
+                "Add bookmark",
+                format!("Name for page {}", self.page() + 1),
+                "Add",
+                Some(format!("Page {}", self.page() + 1)),
+            ),
+            Form::CommentAuthor => (
+                "Comment author",
+                "Use this name for new comments and replies. Leave blank to use User.".into(),
+                "Save name",
+                Some(self.prefs.comment_author.clone()),
+            ),
+            Form::EditNote(_, _, s) => {
+                ("Edit comment", "Comment".into(), "Update", Some(s.clone()))
+            }
+            Form::Reply(_, _) => ("Reply", "Your comment".into(), "Reply", Some(String::new())),
+            Form::Field(i) => self.form_dialog(*i),
+            Form::DuplicateFields(..) => (
+                "Duplicate pages",
+                "Choose how answers on copied pages relate to the originals.".into(),
+                "Make independent copies",
+                None,
+            ),
+            Form::ResetFields => (
+                "Reset form fields?",
+                "Restore the PDF’s default values. You can undo this.".into(),
+                "Reset fields",
+                None,
+            ),
+            Form::DeleteThread(_, _, count) => (
+                "Delete comment?",
+                match count {
+                    0 => "This removes the selected comment. You can undo this.".into(),
+                    1 => "This also deletes one reply. You can undo this.".into(),
+                    n => format!("This also deletes {n} replies. You can undo this."),
+                },
+                "Delete",
+                None,
+            ),
+            Form::More => ("More tools", String::new(), "Run", None),
+            Form::CompactTools => ("Tools", String::new(), "Run", None),
+            Form::PageView => ("Page view", String::new(), "Run", None),
+            Form::Compressed(data, old) => (
+                "Save compressed copy?",
+                format!(
+                    "{} → {}   ·   {:.1}% smaller\nImages may lose detail. Choose a name and location for the copy.",
+                    document::size_label(*old),
+                    document::size_label(data.len()),
+                    100.0 * (old - data.len()) as f64 / *old as f64
+                ),
+                "Choose location…",
+                None,
+            ),
+            Form::Output(f) => (f.title(), String::new(), f.action(), None),
+            Form::Info(key) => (
+                "Document properties",
+                key.to_string(),
+                "Apply",
+                Some(doc.and_then(|d| d.info_value(key)).unwrap_or_default()),
+            ),
+            Form::Protect => (
+                "Protect PDF",
+                "Choose a password to open this PDF. Save to apply protection.".into(),
+                "Protect",
+                Some(String::new()),
+            ),
+            Form::Unlock(path) => (
+                "Open protected PDF",
+                format!("Enter the password for {}.", document::name(path)),
+                "Open",
+                Some(String::new()),
+            ),
+            Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
+            Form::Zoom => (
+                "Zoom",
+                "Zoom percentage from 12 to 600".into(),
+                "Apply",
+                Some(format!("{:.0}", self.scale * 100.)),
+            ),
+        };
+        let input = initial.map(|val| {
+            let masked = matches!(form, Form::Protect | Form::Unlock(_))
+                || matches!(form,Form::Field(i) if self.password_field(i));
+            let input = cx.new(|cx| {
+                let state = InputState::new(w, cx)
+                    .placeholder(if matches!(form, Form::Commands) {
+                        "Search tools and commands"
+                    } else {
+                        ""
+                    })
+                    .default_value(val)
+                    .masked(masked);
+                if form.requires_number() {
+                    state.validate(|text, _| digits_only(text))
+                } else {
+                    state
+                }
+            });
+            cx.subscribe_in(&input, w, |this, input, event, w, cx| match event {
+                InputEvent::PressEnter { .. } => this.dispatch(Command::Accept, w, cx),
+                InputEvent::Change => {
+                    if let Some(d) = this.dialog.as_mut() {
+                        // Let people finish typing before the first submission.
+                        if d.error.is_some() && d.form.requires_number() {
+                            d.error = d
+                                .form
+                                .parse_number(&input.read(cx).value())
+                                .err()
+                                .map(|err| err.to_string());
+                        } else {
+                            d.error = None;
+                        }
+                        if let Some(options) = &mut d.field_options {
+                            options.custom_changed();
+                        }
+                        d.selected = 0;
+                        d.scroll.set_offset(Point::default());
+                    }
+                    this.refresh_stamp(cx);
+                    cx.notify();
+                }
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+            })
+            .detach();
+            input.update(cx, |field, cx| {
+                field.focus(w, cx);
+                field.select_all(w, cx);
+            });
+            input
+        });
+        let submit = cx.focus_handle().tab_stop(true);
+        if input.is_none() {
+            w.focus(&submit, cx);
+        }
+        self.dialog = Some(Dialog {
+            field_options: if let Form::Field(i) = &form {
+                self.field_options(*i)
+            } else {
+                None
+            },
+            stamp: self.make_stamp(&form, w, cx),
+            return_focus,
+            scope: cx.focus_handle(),
+            document: if matches!(form, Form::Close(_)) {
+                doc.map(|doc| {
+                    (
+                        doc.name.clone().into(),
+                        document_details(doc.info.pages.len(), doc.bytes.len()),
+                    )
+                })
+            } else {
+                None
+            },
+            submit,
+            selected: 0,
+            scroll: ScrollHandle::new(),
+            form,
+            input,
+            title: title.into(),
+            detail,
+            action,
+            error: None,
+        });
+        self.refresh_stamp(cx);
+        cx.notify();
+    }
+
+    pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(dialog) = self.dialog.take() {
+            if let Form::Output(f) = &dialog.form {
+                f.cancel();
+            }
+            let target = if matches!(dialog.form, Form::Protect | Form::Unlock(_))
+                || dialog.form.is_menu()
+            {
+                &self.focus
+            } else {
+                &dialog.return_focus
+            };
+            window.focus(target, cx);
+            #[cfg(target_os = "macos")]
+            if self.focus.is_focused(window) {
+                self.paper_cursor
+                    .tool_changed(self.tool, window.capslock().on);
+            }
+            if !cx.reduce_motion() {
+                self.closing = Some(dialog);
+            }
+        }
+    }
+
+    fn run_command(&mut self, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
+        self.dialog = None;
+        w.focus(&self.focus, cx);
+        self.dispatch(cmd, w, cx);
+    }
+
+    pub fn accept(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let Some(d) = self.dialog.as_ref() else {
+            return Ok(());
+        };
+        let text = d
+            .input
+            .as_ref()
+            .map(|i| i.read(cx).value().to_string())
+            .unwrap_or_default();
+        let form = d.form.clone();
+        let mut number = || {
+            form.parse_number(&text).inspect_err(|_| {
+                if let Some(input) = &d.input {
+                    input.focus_handle(cx).focus(w, cx);
+                }
+            })
+        };
+        let page = self.page();
+        if d.input.is_some()
+            && !form.requires_number()
+            && !matches!(
+                form,
+                Form::Commands | Form::Info(_) | Form::Field(_) | Form::CommentAuthor
+            )
+        {
+            ensure!(!text.trim().is_empty(), "Enter a value to continue.");
+        }
+        match form {
+            Form::About | Form::Error(_) => {}
+            Form::Watermark | Form::NumberPages => {
+                if form.requires_number() {
+                    number()?;
+                }
+                let (_, edit) = self.stamp_edit(d, cx)?;
+                self.edit(edit, cx)?;
+            }
+            Form::Flatten => self.edit(
+                Edit::Flatten {
+                    comments: true,
+                    fields: true,
+                },
+                cx,
+            )?,
+
+            Form::New(settings) => {
+                let count = number()?;
+                let (width, height) = settings.points();
+                let bytes = self.session.create_blank(width, height, count)?;
+                let id = self.session.open_new("Untitled.pdf", bytes)?;
+                self.switch(Some(id), cx);
+            }
+            Form::Close(quit) => {
+                self.close_dialog(w, cx);
+                self.save_dialog(false, Some(quit), w, cx)?;
+                return Ok(());
+            }
+            Form::Zoom => {
+                let z = number()?;
+                self.run_command(Command::Zoom(z as f32 / 100. / self.scale), w, cx);
+                return Ok(());
+            }
+            Form::Bookmark => {
+                let index = self.doc().context("No document")?.info.outline.len();
+                self.edit(
+                    Edit::AddBookmark {
+                        parent: vec![],
+                        index,
+                        title: text,
+                        page,
+                        left: None,
+                        top: None,
+                    },
+                    cx,
+                )?;
+                self.bookmarks = true;
+                self.left = true;
+                self.grid = false;
+                if w.viewport_size().width < px(945.) {
+                    self.panel = None;
+                }
+            }
+            Form::CommentAuthor => self.prefs.set_comment_author(&text)?,
+            Form::EditNote(page, index, _) => {
+                self.edit(Edit::SetAnnotationContents { page, index, text }, cx)?
+            }
+            Form::Reply(page, index) => self.edit(
+                Edit::ReplyToAnnotation {
+                    page,
+                    index,
+                    text,
+                    author: self.prefs.annotation_author().into(),
+                },
+                cx,
+            )?,
+            Form::Field(i) => {
+                let options = d.field_options.clone();
+                self.apply_field(i, options.as_ref(), text, cx)?;
+            }
+            Form::DuplicateFields(pages, at) => self.copy_form_pages(pages, at, true, cx)?,
+            Form::ResetFields => self.edit(Edit::ResetForm { names: None }, cx)?,
+            Form::DeleteThread(page, index, _) => {
+                self.apply_canvas_deletion(
+                    Edit::DeleteAnnotation { page, index },
+                    "Comment deleted",
+                    cx,
+                )?;
+            }
+            Form::Output(f) => {
+                self.accept_output(f, w, cx)?;
+                return Ok(());
+            }
+            Form::Compressed(data, _) => self.export("compressed.pdf".into(), data, w, cx),
+            Form::Info(key) => self.edit(
+                Edit::SetInfo {
+                    key: key.into(),
+                    value: text,
+                },
+                cx,
+            )?,
+            Form::Protect => {
+                self.edit(
+                    Edit::Protect(Protection {
+                        open_password: Some(text),
+                        ..Default::default()
+                    }),
+                    cx,
+                )?;
+                self.message("Password added. Save to apply.", cx);
+            }
+            Form::Unlock(path) => {
+                let id = self.session.open(
+                    document::name(&path),
+                    Some(path.to_string_lossy().into_owned()),
+                    Arc::new(input::read(&path)?),
+                    Some(&text),
+                )?;
+                self.switch(Some(id), cx);
+                self.prefs.remember(&path);
+            }
+            Form::Commands | Form::More | Form::CompactTools | Form::PageView => {
+                let cmd = menu_items(&form, self.active.is_some(), &text)
+                    .into_iter()
+                    .nth(d.selected)
+                    .context("No matching command.")?
+                    .2;
+                self.run_command(cmd, w, cx);
+                return Ok(());
+            }
+        }
+        self.dispatch(Command::Dismiss, w, cx);
+        Ok(())
+    }
+
+    pub fn dialog_view(
+        &self,
+        d: &Dialog,
+        progress: f32,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let c = self.colors();
+        let palette = d.form.is_menu();
+        let compact = width < 600.;
+        let padding = px(if compact { 16. } else { 24. });
+        let cancel = !palette && !matches!(d.form, Form::Error(_));
+        let header = row()
+            .flex_none()
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(20.))
+                    .line_height(px(28.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(d.title.clone()),
+            )
+            .when(!cancel, |s| {
+                s.child(
+                    btn("dismiss", "x", "Close", Command::Dismiss, cx)
+                        .size(px(28.))
+                        .mr(px(-5.))
+                        .text_color(c.muted),
+                )
+            });
+        let mut validation = d.error.clone().map(|e| {
+            div()
+                .id("dialog-validation")
+                .max_h(px(95.))
+                .overflow_y_scroll()
+                .mt(px(10.))
+                .when(
+                    matches!(
+                        d.form,
+                        Form::New(_) | Form::NumberPages | Form::Watermark | Form::Output(_)
+                    ),
+                    |s| {
+                        s.mt(px(8.))
+                            .max_h(px(32.))
+                            .text_size(px(12.))
+                            .line_height(px(16.))
+                    },
+                )
+                .text_color(c.danger)
+                .child(LiveRegion::new("dialog-error", e).assertive())
+                .with_animation("validation", motion::enter(140), |v, t| {
+                    v.opacity(t).relative().top(px((1. - t) * 3.))
+                })
+        });
+        let mut body = col()
+            .id("dialog-body")
+            .when(compact && !palette, |s| s.overflow_y_scroll())
+            .min_h_0()
+            .px(padding)
+            .pt(padding)
+            .pb(if palette { px(16.) } else { padding })
+            .child(header)
+            .when(!d.detail.is_empty(), |s| {
+                s.child(
+                    div()
+                        .id("dialog-detail")
+                        .max_h(px(105.))
+                        .overflow_y_scroll()
+                        .mt(px(8.))
+                        .text_color(c.muted)
+                        .text_size(px(14.))
+                        .line_height(px(21.))
+                        .child(d.detail.clone()),
+                )
+            })
+            .when_some(d.document.clone(), |s, (name, details)| {
+                s.child(document_summary(name, details, c).mt(px(20.)))
+            })
+            .when_some(d.input.as_ref(), |s, i| {
+                let field = ui::field(i, d.error.is_some(), |input| {
+                    input
+                        .when(matches!(d.form, Form::Protect | Form::Unlock(_)), |input| {
+                            input.mask_toggle()
+                        })
+                        .when(matches!(d.form, Form::New(_)), |input| {
+                            input.aria_label("Pages")
+                        })
+                        .when(!d.detail.is_empty(), |input| {
+                            input.aria_label(d.detail.clone())
+                        })
+                        .when(d.form.requires_number(), ui::numeric_input)
+                });
+                if let Form::New(settings) = d.form {
+                    // The input emits PressEnter before propagating the action.
+                    // Consume it here so Return cannot replace the selected page count.
+                    let pages = col()
+                        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                        .child(field.m(px(-ui::FIELD_GUTTER)))
+                        .children(validation.take());
+                    return s.child(settings.view(pages, c, compact, cx).mt(px(20.)));
+                }
+                // Use the existing dialog padding for the gutter so the input
+                // border still aligns with the title and footer actions.
+                let gap = if palette { 14. } else { 20. };
+                s.child(
+                    field
+                        .m(px(-ui::FIELD_GUTTER))
+                        .mt(px(gap - ui::FIELD_GUTTER)),
+                )
+            })
+            .children(self.form_extra(d, cx))
+            .children(self.stamp_controls(d, compact, cx))
+            .when_some(
+                if let Form::Output(f) = &d.form {
+                    Some(f)
+                } else {
+                    None
+                },
+                |s, f| s.child(self.output_fields(f, cx)),
+            )
+            .children(validation);
+
+        if palette {
+            let query = d
+                .input
+                .as_ref()
+                .map(|i| i.read(cx).value())
+                .unwrap_or_default();
+            let items = menu_items(&d.form, self.active.is_some(), &query);
+            body =
+                body.child(
+                    col()
+                        .id("commands-list")
+                        .when(d.form.is_picker(), |s| s.track_focus(&d.submit))
+                        .track_scroll(&d.scroll)
+                        .min_h_0()
+                        .max_h(px(356.))
+                        .mt(px(12.))
+                        .overflow_y_scroll()
+                        .when(items.is_empty(), |s| {
+                            s.child(
+                                div()
+                                    .px(px(10.))
+                                    .py(px(14.))
+                                    .text_color(c.muted)
+                                    .child("No matching tools"),
+                            )
+                        })
+                        .children(items.into_iter().enumerate().map(
+                            |(i, (symbol, title, cmd))| {
+                                ui::control(("run", i), title, c)
+                                    .min_h(px(if compact { 44. } else { 36. }))
+                                    .w_full()
+                                    .gap(px(10.))
+                                    .px(px(9.))
+                                    .when(i == d.selected, |s| {
+                                        s.surface(c.hover, None).aria_selected(true)
+                                    })
+                                    .child(icon(symbol, 16.))
+                                    .child(div().min_w_0().child(title))
+                                    .on_click(cx.listener(move |s, _, w, cx| {
+                                        s.run_command(cmd.clone(), w, cx)
+                                    }))
+                            },
+                        )),
+                );
+        }
+
+        let card = col()
+            .id("dialog")
+            .debug_selector(|| "dialog-card".into())
+            .role(Role::Dialog)
+            .aria_label(d.title.clone())
+            .tab_stop(false)
+            .occlude()
+            .relative()
+            .top(px((1. - progress) * 12.))
+            .w_full()
+            .max_w(px(576.))
+            .max_h(relative(0.9))
+            .squircle_frame(ui::surface::DIALOG, c.bg, c.line)
+            .shadow_lg()
+            .child(body)
+            .when(!palette, |s| {
+                let mut footer = row()
+                    .flex_none()
+                    .border_t_1()
+                    .border_color(c.line)
+                    .child(ui::surface::footer(c.footer))
+                    .flex_wrap()
+                    .px(padding)
+                    .py(px(16.))
+                    .gap(px(8.))
+                    .text_size(px(14.));
+                if let Form::Close(quit) = d.form {
+                    footer = footer.child(
+                        button("discard", "Discard", Command::Discard(quit), cx)
+                            .danger()
+                            .px(px(10.))
+                            .h(px(32.))
+                            .child("Discard"),
+                    );
+                }
+                s.child(
+                    footer
+                        .child(spacer())
+                        .when(cancel, |s| {
+                            s.child(
+                                labeled("cancel", "", "Cancel", Command::Dismiss, cx)
+                                    .px(px(12.))
+                                    .outline(),
+                            )
+                        })
+                        .child(
+                            labeled("accept", "", d.action, Command::Accept, cx)
+                                .px(px(12.))
+                                .track_focus(&d.submit)
+                                .primary(),
+                        ),
+                )
+            })
+            .focus_trap("dialog", &d.scope);
+        row()
+            .id("shade")
+            .absolute()
+            .inset_0()
+            .px(px(12.))
+            .occlude()
+            .justify_center()
+            .bg(rgba(if self.prefs.dark {
+                0x00000080
+            } else {
+                0x00000059
+            }))
+            .opacity(progress)
+            .child(card)
+            .when(self.dialog.is_none(), |s| {
+                s.child(div().absolute().inset_0().occlude())
+            })
+    }
+}
+
+#[cfg(test)]
+mod focus_tests;
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Editor, Form, Preferences, Root};
+    use crate::ui::Colors;
+    use gpui::{AppContext as _, ClipboardItem, Hsla, TestAppContext, VisualTestContext, px, size};
+    use gpui_component::input::Paste;
+
+    #[test]
+    fn common_tool_names_find_the_intended_command() {
+        use crate::Pick;
+        let first = |query| super::matching_tools(true, query).remove(0).2;
+        assert!(matches!(first("MERGE"), Command::Pick(Pick::Combine)));
+        assert!(matches!(first("reorder pages"), Command::Grid));
+        assert!(matches!(first("pencil"), Command::Mode(crate::Tool::Pen)));
+        assert!(matches!(
+            first("marker"),
+            Command::Mode(crate::Tool::Highlight)
+        ));
+        assert!(matches!(first("search document"), Command::Search));
+        assert!(super::matching_tools(false, "marker").is_empty());
+    }
+
+    #[gpui::test]
+    fn search_advances_exactly_one_result_per_return(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut entity = None;
+        let window = cx.open_window(size(px(1000.), px(700.)), |w, cx| {
+            let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            entity = Some(editor.clone());
+            Root::new(editor, w, cx)
+        });
+        let entity = entity.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| {
+            entity.update(cx, |e, cx| {
+                e.dispatch(Command::Search, w, cx);
+                e.results = vec![(0, 0..2, "ab".to_string()); 5];
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        view.simulate_keystrokes("enter");
+        view.update(|_, cx| assert_eq!(entity.read(cx).result, 1));
+        view.simulate_keystrokes("shift-enter");
+        view.update(|_, cx| assert_eq!(entity.read(cx).result, 0));
+    }
+
+    #[gpui::test]
+    fn compact_menus_keep_selection_and_respond_to_keyboard(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut entity = None;
+        let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+            let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            entity = Some(editor.clone());
+            Root::new(editor, w, cx)
+        });
+        let entity = entity.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| {
+            entity.update(cx, |editor, cx| {
+                editor.dispatch(Command::Grid, w, cx);
+                editor.selection = [0, 2].into();
+                editor.dispatch(Command::TogglePanel(crate::Panel::Comments), w, cx);
+                assert!(editor.grid);
+                assert!(editor.organizer.inspector_open);
+                assert_eq!(editor.panel, Some(crate::Panel::Comments));
+                assert_eq!(editor.selection, [0, 2].into());
+                editor.show(Form::More, w, cx);
+            });
+            w.draw(cx).clear(cx);
+        });
+        view.simulate_keystrokes("down enter");
+        view.update(|_, cx| {
+            let editor = entity.read(cx);
+            assert!(editor.dialog.is_none());
+            assert_eq!(editor.tool, crate::Tool::Box);
+        });
+    }
+
+    #[test]
+    fn save_dialog_groups_page_count_and_file_size() {
+        assert_eq!(super::document_details(1, 512), "1 page · 0.5 KB");
+        assert_eq!(super::document_details(33, 819), "33 pages · 0.8 KB");
+        assert_eq!(super::document_details(2, 1024 * 1024), "2 pages · 1.0 MB");
+    }
+
+    #[test]
+    fn page_count_requires_digits_and_an_inclusive_range() {
+        let parse = |text| Form::New(Default::default()).parse_number(text);
+        for text in [
+            "",
+            "0",
+            "1001",
+            "5asdf",
+            "+1",
+            "-2",
+            "1.5",
+            "1e2",
+            "9 2",
+            "18446744073709551616",
+        ] {
+            assert_eq!(
+                format!("{:#}", parse(text).unwrap_err()),
+                "Enter a whole number from 1 to 1,000."
+            );
+        }
+        assert_eq!(parse("1").unwrap(), 1);
+        assert_eq!(parse("1000").unwrap(), 1000);
+        assert!(!Form::CommentAuthor.requires_number());
+    }
+
+    #[gpui::test]
+    fn new_pdf_rejects_mixed_edits_and_shows_errors_only_until_corrected(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut cx = VisualTestContext::from_window(window.into(), cx);
+        let input = cx.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.dispatch(Command::New, w, cx);
+                editor.dialog.as_ref().unwrap().input.clone().unwrap()
+            })
+        });
+        cx.update(|w, cx| w.draw(cx).clear(cx));
+        cx.simulate_keystrokes("5 a s d f");
+        for text in ["1.5", "-8", "2\t3", "5asdf"] {
+            cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string(text.into())));
+            cx.dispatch_action(Paste);
+            assert_eq!(cx.update(|_, cx| input.read(cx).value().to_string()), "5");
+        }
+
+        cx.simulate_keystrokes("backspace 0");
+        cx.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                w.focus(&editor.dialog.as_ref().unwrap().submit, cx);
+                editor.dispatch(Command::Accept, w, cx);
+                assert!(editor.dialog.as_ref().unwrap().error.is_some());
+            })
+        });
+        let check = |cx: &mut VisualTestContext, border: bool, ring: bool| {
+            cx.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let danger: Hsla = Colors::new(false).danger.into();
+                let painted = |width, color| {
+                    crate::ui::surface::painted(w).any(|(paint, curves)| {
+                        paint.color.as_solid() == Some(color)
+                            && super::focus_tests::has_band(
+                                &paint,
+                                &curves,
+                                px(width).scale(w.scale_factor()),
+                            )
+                    })
+                };
+                assert_eq!(painted(1., danger), border);
+                assert_eq!(painted(3., danger.opacity(0.2)), ring);
+            })
+        };
+        check(&mut cx, true, true);
+        cx.simulate_keystrokes("tab");
+        check(&mut cx, true, false);
+        cx.simulate_keystrokes("shift-tab backspace");
+        check(&mut cx, true, true);
+        cx.update(|_, cx| cx.write_to_clipboard(ClipboardItem::new_string("3".into())));
+        cx.dispatch_action(Paste);
+        check(&mut cx, false, false);
+        cx.simulate_keystrokes("enter");
+        cx.update(|_, cx| {
+            assert!(editor.read(cx).dialog.is_none());
+            assert_eq!(editor.read(cx).count(), 3);
+        });
+    }
+}

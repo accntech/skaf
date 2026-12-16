@@ -1,0 +1,279 @@
+use super::{CARD_WIDTH, GAP, LIST_HEIGHT, Overlay, Pages, PreviewKey, PreviewSize, ViewMode};
+use crate::{Command, Editor, Pick, Preferences, Root, document};
+use gpui::{
+    AppContext as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
+    VisualTestContext, point, px, size,
+};
+
+fn draw(view: &mut VisualTestContext) {
+    view.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+fn click(view: &mut VisualTestContext, id: &'static str) {
+    draw(view);
+    let position = view
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("Missing {id}"))
+        .center();
+    view.simulate_click(position, Modifiers::default());
+    view.run_until_parked();
+}
+
+#[gpui::test]
+fn combine_workspace_reorders_expanded_pages_across_files(cx: &mut TestAppContext) {
+    reorder_expanded_pages(cx, true);
+}
+
+#[gpui::test]
+fn combine_drag_lifts_and_settles_tiles_with_motion_enabled(cx: &mut TestAppContext) {
+    reorder_expanded_pages(cx, false);
+}
+
+fn reorder_expanded_pages(cx: &mut TestAppContext, reduced_motion: bool) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(reduced_motion);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let session = document::session();
+    let a = session
+        .combine(&[
+            ("First".into(), session.create_blank(410., 720., 1).unwrap()),
+            (
+                "Second".into(),
+                session.create_blank(420., 720., 1).unwrap(),
+            ),
+        ])
+        .unwrap();
+    let b = session.create_blank(430., 720., 1).unwrap();
+    let paths = [("A.pdf", &a), ("B.pdf", &b)].map(|(name, pdf)| {
+        let path = folder.path().join(name);
+        std::fs::write(&path, pdf.as_slice()).unwrap();
+        path
+    });
+
+    let mut editor = None;
+    let window = cx.open_window(size(px(900.), px(630.)), |w, cx| {
+        let entity = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            editor.dispatch(Command::Pick(Pick::Combine), w, cx);
+            editor
+        });
+        editor = Some(entity.clone());
+        Root::new(entity, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    assert!(!cx.did_prompt_for_paths());
+    click(&mut view, "combine-empty-add");
+    assert!(cx.did_prompt_for_paths());
+    let [file_a, file_b] = paths;
+    cx.simulate_path_prompt_response(|options| {
+        assert!(options.files && options.multiple);
+        Some(vec![file_a])
+    });
+    view.run_until_parked();
+    draw(&mut view);
+    let position = point(px(690.), px(305.));
+    view.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths([file_b].into_iter().collect()),
+    });
+    view.simulate_event(FileDropEvent::Submit { position });
+    view.simulate_event(FileDropEvent::Ended);
+
+    click(&mut view, "expand-0");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let ws = editor.combine.as_ref().unwrap();
+        assert_eq!(ws.items.len(), 3);
+        assert!(matches!(ws.items[1].pages, Pages::Page(1)));
+    });
+
+    draw(&mut view);
+    let source = view.debug_bounds("combine-page-0-1").unwrap();
+    let target = view.debug_bounds("combine-file-1-0").unwrap();
+    let origin = point(source.left() + px(23.), source.center().y);
+    let drop_at = point(target.right() - px(22.), target.center().y);
+    let modifiers = Modifiers::default();
+    if !reduced_motion {
+        view.simulate_mouse_down(origin, MouseButton::Left, modifiers);
+        view.simulate_mouse_move(
+            origin + point(px(14.), px(0.)),
+            MouseButton::Left,
+            modifiers,
+        );
+        view.simulate_mouse_up(origin, MouseButton::Left, modifiers);
+        draw(&mut view);
+        view.update(|_, cx| {
+            let ws = editor.read(cx).combine.as_ref().unwrap();
+            assert!(ws.dragging.is_none());
+            assert!(ws.reorder.is_none());
+            assert!(matches!(ws.items[1].pages, Pages::Page(1)));
+        });
+    }
+    view.simulate_mouse_down(origin, MouseButton::Left, modifiers);
+    view.simulate_mouse_move(
+        origin + point(px(14.), px(0.)),
+        MouseButton::Left,
+        modifiers,
+    );
+    view.simulate_mouse_move(drop_at, MouseButton::Left, modifiers);
+    draw(&mut view);
+    view.update(|_, cx| {
+        let ws = editor.read(cx).combine.as_ref().unwrap();
+        assert_eq!(ws.dragging, Some(1));
+        assert!(ws.drop.is_some_and(|drop| drop.item == 2 && drop.after));
+    });
+    view.simulate_mouse_up(drop_at, MouseButton::Left, modifiers);
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let ws = editor.read(cx).combine.as_ref().unwrap();
+        assert!(ws.dragging.is_none() && ws.drop.is_none());
+        if reduced_motion {
+            assert!(ws.reorder.is_none());
+        } else {
+            let reorder = ws
+                .reorder
+                .as_ref()
+                .expect("pointer drop settles the reordered tiles");
+            assert_eq!(
+                reorder.tile(1, false, 0.5),
+                Some((point(px((CARD_WIDTH + GAP) / 2.), px(0.)), 1.))
+            );
+            assert_eq!(
+                reorder.tile(1, true, 0.5),
+                Some((point(px(0.), px(LIST_HEIGHT / 2.)), 1.))
+            );
+            assert_eq!(
+                reorder.tile(2, false, 0.5),
+                Some((point(px(0.), px(4.)), 0.875))
+            );
+        }
+    });
+    click(&mut view, "combine-list-0");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let ws = editor.combine.as_ref().unwrap();
+        assert!(ws.mode == ViewMode::List);
+        assert!(ws.reorder.is_none());
+        assert_eq!(
+            ws.items.iter().map(|item| item.source).collect::<Vec<_>>(),
+            [0, 1, 0]
+        );
+    });
+
+    click(&mut view, "combine-submit");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(!editor.combine_open());
+        let result = editor.doc().unwrap();
+        assert_eq!(result.name, "Combined.pdf");
+        assert_eq!(
+            result
+                .info
+                .pages
+                .iter()
+                .map(|page| page.width)
+                .collect::<Vec<_>>(),
+            [410., 430., 420.]
+        );
+        assert!(result.path.is_none());
+    });
+}
+
+#[gpui::test]
+fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Preview.pdf");
+    let bytes = document::session().create_blank(612., 792., 4).unwrap();
+    std::fs::write(&path, bytes.as_slice()).unwrap();
+    let mut editor = None;
+    let window = cx.open_window(size(px(900.), px(630.)), |w, cx| {
+        let entity = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            editor.dispatch(Command::Pick(Pick::Combine), w, cx);
+            editor.add_combine_paths(vec![path], w, cx);
+            editor
+        });
+        editor = Some(entity.clone());
+        Root::new(entity, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.run_until_parked();
+    click(&mut view, "preview-0");
+
+    let detail = |page| PreviewKey {
+        source: 0,
+        page,
+        size: PreviewSize::Detail,
+    };
+    let assert_preview = |view: &mut VisualTestContext, requested, shown| {
+        view.update(|_, cx| {
+            let ws = editor.read(cx).combine.as_ref().unwrap();
+            assert!(ws.overlay == Some(Overlay::Preview(detail(requested))));
+            assert!(ws.presented_preview == Some(detail(shown)));
+            assert!(ws.images[&detail(shown)].is_some());
+        });
+    };
+    assert_preview(&mut view, 0, 0);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let ws = editor.combine.as_mut().unwrap();
+            ws.preview_busy = true;
+            ws.retain_images(|key| key.size != PreviewSize::Detail || key.page == 0, cx);
+        });
+    });
+    click(&mut view, "combine-preview-next-0");
+    assert_preview(&mut view, 1, 0);
+    click(&mut view, "combine-preview-next-0");
+    assert_preview(&mut view, 2, 0);
+
+    // A delayed completion for page 2 must not replace the painted page while page 3 is pending.
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let ws = editor.combine.as_mut().unwrap();
+            let stale = crate::content::raster(1, 1, vec![255; 4]).unwrap();
+            ws.images.insert(detail(1), Some(stale));
+            ws.refresh_presented_preview();
+            cx.notify();
+        });
+    });
+    assert_preview(&mut view, 2, 0);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let ws = editor.combine.as_mut().unwrap();
+            ws.retain_images(|key| *key != detail(1), cx);
+            ws.preview_busy = false;
+            cx.notify();
+        });
+    });
+    draw(&mut view);
+    view.run_until_parked();
+    assert_preview(&mut view, 2, 2);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let ws = editor.combine.as_mut().unwrap();
+            ws.preview_busy = true;
+            ws.retain_images(|key| *key != detail(1), cx);
+        });
+    });
+    click(&mut view, "combine-preview-prev-0");
+    assert_preview(&mut view, 1, 2);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.combine.as_mut().unwrap().preview_busy = false;
+            cx.notify();
+        });
+    });
+    draw(&mut view);
+    view.run_until_parked();
+    assert_preview(&mut view, 1, 1);
+    click(&mut view, "combine-preview-next-0");
+    assert_preview(&mut view, 2, 2);
+}

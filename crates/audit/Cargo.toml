@@ -1,0 +1,19 @@
+[package]
+name = "pdfox-audit"
+description = "Verification tooling: audit documents for faux redactions (opaque covers over extractable text)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+pdfox-edit.workspace = true
+pdfox-model.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]

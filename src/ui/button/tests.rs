@@ -1,0 +1,155 @@
+use super::{Colors, Command, Editor, Preferences, Root, Tool, set_theme};
+use gpui::{
+    AppContext as _, Hsla, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
+    rgb, size,
+};
+use std::time::Duration;
+
+// Read the button's rendered fill, including GPUI's style overrides.
+fn fill(cx: &mut VisualTestContext, id: &'static str) -> Hsla {
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let bounds = cx.debug_bounds(id).unwrap();
+    cx.update(|w, _| {
+        let center = bounds.center().scale(w.scale_factor());
+        crate::ui::surface::painted(w)
+            .find(|(q, _)| {
+                q.bounds.contains(&center)
+                    && q.bounds.size.height == px(32.).scale(w.scale_factor())
+            })
+            .and_then(|(q, _)| q.color.as_solid())
+            .unwrap_or_else(|| panic!("missing {id} fill"))
+    })
+}
+
+#[gpui::test]
+fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(530.)), |w, cx| {
+        let prefs = Preferences {
+            dark: true,
+            ..Preferences::default()
+        };
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let tool = "Draw signature · editable ink  S";
+    let modifiers = Modifiers::default();
+    let button = MouseButton::Left;
+    let colors = Colors::new(true);
+    let hovered = Hsla::from(colors.hover.opacity(0.5));
+    let selected = Hsla::from(colors.tint);
+
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let center = cx.debug_bounds(tool).unwrap().center();
+    cx.simulate_mouse_move(center, None, modifiers);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(150));
+    assert_eq!(fill(&mut cx, tool), hovered);
+
+    cx.simulate_mouse_down(center, button, modifiers);
+    assert_eq!(fill(&mut cx, tool), hovered);
+    let release_at = center + point(px(1.), px(0.));
+    cx.simulate_mouse_move(release_at, button, modifiers);
+    assert_eq!(fill(&mut cx, tool), hovered);
+    cx.background_executor
+        .advance_clock(Duration::from_millis(75));
+    assert_eq!(fill(&mut cx, tool), hovered);
+
+    cx.simulate_mouse_up(release_at, button, modifiers);
+    assert_eq!(fill(&mut cx, tool), hovered);
+    cx.update(|_, cx| assert_eq!(editor.read(cx).tool, Tool::Sign));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(75));
+    let mid = fill(&mut cx, tool);
+    assert!(mid.a > hovered.a && mid.a < selected.a);
+    cx.background_executor
+        .advance_clock(Duration::from_millis(75));
+    assert_eq!(fill(&mut cx, tool), selected);
+
+    cx.simulate_mouse_down(release_at, button, modifiers);
+    assert_eq!(fill(&mut cx, tool), selected);
+    cx.simulate_mouse_up(release_at, button, modifiers);
+    assert_eq!(fill(&mut cx, tool), selected);
+}
+
+#[gpui::test]
+fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    for dark in [false, true] {
+        let c = Colors::new(dark);
+        let primary = Hsla::from(rgb(if dark { 0xe5e5e5 } else { 0x000000 }));
+        cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
+        cx.update(|w, cx| {
+            editor.update(cx, |s, cx| {
+                s.prefs.dark = dark;
+                set_theme(dark, w, cx);
+                s.dispatch(Command::New, w, cx);
+            });
+        });
+        assert_eq!(fill(&mut cx, "accept"), primary);
+        let cancel_idle = fill(&mut cx, "cancel");
+        let create = cx.debug_bounds("accept").unwrap().center();
+        let cancel = cx.debug_bounds("cancel").unwrap().center();
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        cx.simulate_mouse_move(create, None, Modifiers::default());
+        fill(&mut cx, "accept");
+        cx.background_executor
+            .advance_clock(Duration::from_millis(75));
+        let mid = fill(&mut cx, "accept");
+        assert!(
+            mid.a > 0.8 && mid.a < 0.9,
+            "expected an in-progress fade, got {mid:?}"
+        );
+        cx.background_executor
+            .advance_clock(Duration::from_millis(80));
+        assert_eq!(fill(&mut cx, "accept"), primary.alpha(0.8));
+        cx.simulate_mouse_move(cancel, None, Modifiers::default());
+        fill(&mut cx, "accept");
+        cx.background_executor
+            .advance_clock(Duration::from_millis(155));
+        assert_eq!(fill(&mut cx, "accept"), primary);
+        let cancel_hover = fill(&mut cx, "cancel");
+        assert_ne!(cancel_hover, cancel_idle);
+        if dark {
+            assert!((cancel_hover.a - 0.075).abs() < 0.001);
+        } else {
+            assert_eq!(cancel_hover, Hsla::from(c.hover));
+        }
+        cx.simulate_mouse_down(cancel, MouseButton::Left, Modifiers::default());
+        let pressed = fill(&mut cx, "cancel");
+        if dark {
+            assert!((pressed.a - 0.105).abs() < 0.001);
+        } else {
+            assert_eq!(pressed, Hsla::from(c.tint));
+        }
+        cx.simulate_mouse_up(
+            point(px(1.), px(1.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        cx.simulate_mouse_move(create, None, Modifiers::default());
+        assert_eq!(fill(&mut cx, "accept"), primary.alpha(0.8));
+        assert_eq!(fill(&mut cx, "cancel"), cancel_idle);
+        cx.simulate_keystrokes("escape");
+    }
+}

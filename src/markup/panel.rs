@@ -1,0 +1,314 @@
+use super::*;
+use ui::inspector::{self, panel_control};
+use ui::{action_button, labeled, spacer};
+
+impl Editor {
+    pub(crate) fn markup_panel(&self, cx: &Context<Self>) -> Div {
+        let Some(i) = &self.markup.inspector else {
+            return div();
+        };
+        let c = self.colors();
+        let tool = i.tool;
+        let existing = i.target.is_some();
+        let title = TOOLS
+            .iter()
+            .find(|(t, _)| *t == tool)
+            .map_or("Markup", |(_, s)| *s);
+        let line = || div().flex_none().h(px(1.)).w_full().bg(c.line);
+        let hint = match tool {
+            Tool::Highlight => "Drag across text to highlight it.",
+            Tool::Underline => "Drag across text to underline it.",
+            Tool::Pen => "Drag to draw. Use Select (V) to move, resize or rotate a stroke.",
+            Tool::Box => {
+                "Drag to draw. Use Select (V) to round corners, resize or rotate. Rectangles don’t redact text."
+            }
+            Tool::Sign => "Draw your signature on the page. Save a flattened copy to share it.",
+            _ => "Click the page and type. Press Enter to add the note or Escape to cancel.",
+        };
+        let mut panel = inspector::panel().flex_none().text_size(px(13.));
+        if !existing {
+            panel = panel.child(inspector::strip(c).children(TOOLS.map(|(t, name)| {
+                panel_control(
+                    ("markup-tool", t as usize),
+                    name,
+                    tool == t,
+                    c,
+                    cx,
+                    move |e, w, cx| e.dispatch(Command::Mode(t), w, cx),
+                )
+                .aria_toggled((tool == t).into())
+                .flex_1()
+                .min_w_0()
+                .px_0()
+                .justify_center()
+                .child(icon(t.icon(), 16.))
+            })));
+        }
+        panel = panel.child(
+            row()
+                .gap(px(7.))
+                .pb(px(3.))
+                .child(i.mark_preview())
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(spacer())
+                .when_some(i.target.as_ref(), |r, t| {
+                    r.child(
+                        div()
+                            .text_color(c.muted)
+                            .text_size(px(12.))
+                            .child(format!("Page {}", t.page + 1)),
+                    )
+                })
+                .when(!existing, |r| {
+                    r.child(
+                        action_button(
+                            "reset-mark",
+                            "Reset tool settings",
+                            cx.listener(move |s, _, w, cx| {
+                                s.change_markup(|a| *a = Appearance::initial(tool), w, cx);
+                            }),
+                        )
+                        .tip("Reset tool settings")
+                        .size(px(27.))
+                        .child(icon("rotate-ccw", 15.)),
+                    )
+                }),
+        );
+        if tool == Tool::Note {
+            panel = panel.child(i.note_controls(c, cx));
+        } else {
+            let amount = if tool.has_stroke() {
+                Property::Width
+            } else {
+                Property::Opacity
+            };
+            panel = panel.child(
+                row()
+                    .gap(px(8.))
+                    .child(i.number_control(Number::Style(amount), c, cx))
+                    .child(i.ink_picker(c, cx)),
+            );
+            if tool == Tool::Highlight {
+                // Keep the one-click presets in place when showing the hex editor.
+                panel = panel
+                    .child(i.highlight_colors(c, cx))
+                    .when(i.open_colors == Some(Property::Color), |p| {
+                        p.child(i.hex_field(Property::Color, c, cx))
+                    });
+            } else if i.open_colors == Some(Property::Color) {
+                panel = panel.child(i.color_palette(Property::Color, c, cx));
+            }
+            if tool.has_stroke() {
+                panel = panel.child(i.number_row(Property::Opacity, c, cx));
+            }
+            if tool == Tool::Box {
+                panel = panel
+                    .child(i.fill_picker(c, cx))
+                    .when(i.open_colors == Some(Property::Fill), |p| {
+                        p.child(i.color_palette(Property::Fill, c, cx))
+                    })
+                    .when(i.current.style.fill.is_some(), |p| {
+                        p.child(i.number_row(Property::FillOpacity, c, cx))
+                    });
+                if !existing
+                    || self
+                        .markup
+                        .size_fields()
+                        .is_some_and(|s| s.frame.rectangle.is_some())
+                {
+                    panel = panel.child(line()).child(i.corner_controls(c, cx));
+                }
+            }
+            if let Some(size) = self.markup.size_fields() {
+                panel = panel.child(line()).child(size.controls(c, cx));
+            }
+        }
+        if existing {
+            panel
+        } else {
+            panel
+                .child(line())
+                .child(
+                    div()
+                        .text_color(c.muted)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .child(hint),
+                )
+                .when(tool == Tool::Sign, |p| {
+                    p.child(
+                        labeled(
+                            "markup-flat",
+                            "layers-2",
+                            "Save flattened copy",
+                            Command::StaticCopy,
+                            cx,
+                        )
+                        .outline(),
+                    )
+                })
+                .child(
+                    labeled(
+                        "markup-comments",
+                        "message-square",
+                        "Edit comments",
+                        Command::TogglePanel(Panel::Comments),
+                        cx,
+                    )
+                    .outline(),
+                )
+        }
+    }
+}
+
+impl Inspector {
+    fn mark_preview(&self) -> Div {
+        if self.tool == Tool::Note {
+            return self.note_preview();
+        }
+        let style = &self.current.style;
+        let ink = rgb(color_number(style.color)).alpha(style.opacity as f32);
+        let paper = row()
+            .flex_none()
+            .w(px(30.))
+            .h(px(22.))
+            .justify_center()
+            .rounded(px(4.))
+            .bg(rgb(0xffffff))
+            .border_1()
+            .border_color(rgba(0x00000014));
+        match self.tool {
+            Tool::Box => {
+                let mut style = style.clone();
+                style.width = style.width.clamp(1., 4.);
+                let mut corners = self.current.corners;
+                if self.target.is_some() {
+                    let fraction = corners.radius / self.radius_limit().max(f64::EPSILON);
+                    corners.radius = fraction.min(1.) * (16. - style.width) * 0.5;
+                }
+                paper.child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |b, _, w, _| {
+                            let half = style.width / 2.;
+                            let shape = BoxFrame::from_rect([half, half, 23. - half, 16. - half]);
+                            corners.paint(shape, &style, b.origin, 1., w);
+                        },
+                    )
+                    .w(px(23.))
+                    .h(px(16.)),
+                )
+            }
+            Tool::Underline => paper.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(14.))
+                    .text_color(rgb(0x171717))
+                    .border_b(px(style.width.clamp(0.5, 5.) as f32))
+                    .border_color(ink)
+                    .child("Aa"),
+            ),
+            Tool::Highlight => self.highlight_preview(),
+            _ => paper.child(
+                div()
+                    .bg(ink)
+                    .w(px(22.))
+                    .h(px(style.width.clamp(0.5, 14.) as f32))
+                    .rounded_full(),
+            ),
+        }
+    }
+
+    fn highlight_preview(&self) -> Div {
+        // Composite on white paper so the preview stays the same in both themes.
+        let style = &self.current.style;
+        let paper = style
+            .color
+            .map(|channel| 1. - (1. - channel) * style.opacity);
+        let [r, g, b] = paper;
+        let text = if 0.299 * r + 0.587 * g + 0.114 * b > 0.55 {
+            0x171717
+        } else {
+            0xffffff
+        };
+        row()
+            .flex_none()
+            .w(px(30.))
+            .h(px(22.))
+            .justify_center()
+            .rounded(px(4.))
+            .bg(rgb(color_number(paper)))
+            .border_1()
+            .border_color(rgba(0x00000014))
+            .text_color(rgb(text))
+            .text_size(px(13.))
+            .line_height(px(18.))
+            .font_weight(FontWeight::MEDIUM)
+            .child("Aa")
+    }
+
+    pub(super) fn presets(&self, fill: bool) -> [(u32, &'static str); 6] {
+        let bright = fill || self.tool == Tool::Highlight;
+        let first = 0xfff000;
+        if bright {
+            [
+                (first, "Yellow"),
+                (0x80e7a3, "Green"),
+                (0x75d8ff, "Blue"),
+                (0xffa8cf, "Pink"),
+                (0xffb65c, "Orange"),
+                (0xc6a4ff, "Purple"),
+            ]
+        } else {
+            [
+                (0x171717, "Black"),
+                (
+                    if self.tool == Tool::Underline {
+                        0x0078d6
+                    } else {
+                        0x1a40cc
+                    },
+                    "Blue",
+                ),
+                (0xd73a49, "Red"),
+                (0x198754, "Green"),
+                (0xe57816, "Orange"),
+                (0x8544c9, "Purple"),
+            ]
+        }
+    }
+
+    fn highlight_colors(&self, c: Colors, cx: &Context<Editor>) -> Div {
+        let current = color_number(self.current.style.color);
+        inspector::strip(c).children(self.presets(false).map(|(color, name)| {
+            let selected = color == current;
+            panel_control(
+                ("color-preset", color as usize),
+                name,
+                selected,
+                c,
+                cx,
+                move |s, w, cx| {
+                    s.change_markup(|a| a.style.color = color_channels(color), w, cx);
+                },
+            )
+            .aria_toggled(selected.into())
+            .flex_1()
+            .min_w_0()
+            .px_0()
+            .justify_center()
+            .child(
+                row()
+                    .justify_center()
+                    .size(px(19.))
+                    .rounded(px(5.))
+                    .border_1()
+                    .border_color(rgba(0x0000001a))
+                    .bg(rgb(color))
+                    .when(selected, |sw| {
+                        sw.child(icon("check", 14.).text_color(rgb(0x141414)))
+                    }),
+            )
+        }))
+    }
+}

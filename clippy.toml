@@ -1,0 +1,4 @@
+# Production code denies these operations. Test assertions and fixtures can fail loudly.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

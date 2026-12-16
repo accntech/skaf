@@ -1,0 +1,20 @@
+[package]
+name = "pdfox-measure"
+description = "Calibrated 2D PDF measurements, viewports and snapping"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+pdfox-model.workspace = true
+pdfox-annot.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pdfox-testkit.workspace = true

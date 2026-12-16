@@ -1,0 +1,19 @@
+[package]
+name = "pdfox-organize"
+description = "Page and document-structure edits: rotate, delete, move, insert pages; document info"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+pdfox-model.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pdfox-oracle.workspace = true
+hayro-syntax.workspace = true

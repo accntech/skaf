@@ -1,0 +1,38 @@
+[package]
+name = "pdfox-redact"
+description = "Redaction (architecture §11.2): marks, apply (glyphs, images, vectors, XObjects, annotations, fields), verification"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+craft-pdf.workspace = true
+aho-corasick = "1"
+pdfox-fonts.workspace = true
+# The usable-quad rule `/QuadPoints` readers share.
+pdfox-geom.workspace = true
+pdfox-model.workspace = true
+pdfox-forms.workspace = true
+pdfox-edit.workspace = true
+pdfox-annot.workspace = true
+pdfox-xfa.workspace = true
+# CCITT Group 4 and JBIG2 encoding for cleared one-bit images.
+# Use the bounded parser and automata already in the workspace's regex stack.
+regex-automata = { version = "0.4", default-features = false, features = ["std", "meta", "syntax", "unicode", "hybrid"] }
+regex-syntax = "0.8"
+thiserror.workspace = true
+# NFKC for the metadata check; already in the build through craft-pdf (stringprep).
+unicode-normalization = "0.1"
+# Reads the PDF/A and PDF/UA identification by namespace.
+craft-xml.workspace = true
+sha2 = "0.11"
+
+[dev-dependencies]
+pdfox-testkit.workspace = true
+# The redacted page is rendered in `tests::a_page_whose_pruned_pattern_is_still_selected_renders`:
+# layer 3 from layer 4, a dev dependency only.
+pdfox-render.workspace = true
