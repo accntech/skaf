@@ -570,7 +570,8 @@ impl Session {
     /// Comment and form edits skip the full re-inspection (seconds on very large files): the
     /// comment list and field values are re-read from the object graph instead.
     fn refresh_scoped(doc: &mut Document, scope: Scope) -> Result<(), EditError> {
-        if matches!(scope, Scope::Full | Scope::Canvas) || doc.info.encrypted != doc.editor.as_ref().is_some_and(|e| e.cos.output_handler().is_some()) {
+        if matches!(scope, Scope::Full | Scope::Canvas) || doc.info.encrypted != doc.editor.as_ref().is_some_and(|e| e.cos.output_handler().is_some())
+        {
             return Self::refresh(doc);
         }
         if scope == Scope::Content {

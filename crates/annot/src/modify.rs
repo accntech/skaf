@@ -193,9 +193,12 @@ pub fn delete_annotations(doc: &mut Document, page: usize, indexes: &[usize]) ->
             removed.insert(root);
             doomed.extend(branch);
         }
-        let kept = list.iter().enumerate()
+        let kept = list
+            .iter()
+            .enumerate()
             .filter(|(index, entry)| !removed.contains(index) && !goes_with(doc, entry, &doomed))
-            .map(|(_, entry)| entry.clone()).collect();
+            .map(|(_, entry)| entry.clone())
+            .collect();
         Ok::<_, AnnotError>((kept, doomed))
     })?;
     let kept = release_members(doc, kept, &doomed)?;

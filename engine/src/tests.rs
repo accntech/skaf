@@ -422,12 +422,7 @@ fn deleting_an_added_image_preserves_its_metadata_on_a_page_sharing_the_stream()
     let mut session = Session::new();
     let blank = session.create_blank(300., 400., 2).unwrap();
     let id = session.open_new("Image.pdf", blank).unwrap();
-    session.apply(id, Edit::AddImage {
-        page: 0,
-        rect: Some([40., 50., 120., 90.]),
-        name: "Image.png".into(),
-        bytes: quadrant_png(),
-    }).unwrap();
+    session.apply(id, Edit::AddImage { page: 0, rect: Some([40., 50., 120., 90.]), name: "Image.png".into(), bytes: quadrant_png() }).unwrap();
 
     let mut cos = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
     let pages = baya_pdf_model::pages(&cos);
@@ -436,12 +431,11 @@ fn deleting_an_added_image_preserves_its_metadata_on_a_page_sharing_the_stream()
     cos.update_dict(pages[1].obj, |page| {
         page.set(b"Contents".to_vec(), contents);
         page.set(b"Resources".to_vec(), resources);
-    }).unwrap();
+    })
+    .unwrap();
     let bytes = craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).unwrap();
     let id = session.open("Shared image.pdf", None, Arc::new(bytes), None).unwrap();
-    let added_pages = |session: &Session| {
-        session.get(id).unwrap().added().iter().map(|item| item.page).collect::<Vec<_>>()
-    };
+    let added_pages = |session: &Session| session.get(id).unwrap().added().iter().map(|item| item.page).collect::<Vec<_>>();
     assert_eq!(added_pages(&session), vec![0, 1]);
 
     session.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Delete }).unwrap();

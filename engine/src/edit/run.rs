@@ -2,8 +2,8 @@ use super::{
     AddedContent, Arc, Edit, EditError, FieldValue, ImageEdit, NewAnnotation, Shape, a11y, copy_image, decode_data_file, embed_image, fit_picture,
     image_content_type, is_xfa_data_file, js, mark_source, measure, model_poster, strip_xfa, unrestricted, xfa, xfa_after_data_change,
 };
-use crate::SourceProblem;
 use crate::ComponentTarget;
+use crate::SourceProblem;
 use crate::sources::{comment_source, import_pdf_comments};
 use craft_pdf::cos::content::Matrix;
 
@@ -522,14 +522,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
         let should_promote = deleting
             || has_active_crop
             || non_axis_transform
-            || matches!(
-                change,
-                ImageEdit::Crop(_)
-                    | ImageEdit::RemoveCrop
-                    | ImageEdit::RotateBy(_)
-                    | ImageEdit::Arrange(_)
-                    | ImageEdit::Opacity(_)
-            );
+            || matches!(change, ImageEdit::Crop(_) | ImageEdit::RemoveCrop | ImageEdit::RotateBy(_) | ImageEdit::Arrange(_) | ImageEdit::Opacity(_));
 
         if should_promote {
             let marked_stream = if deleting {

@@ -878,73 +878,151 @@ impl Editor {
                             .child("Format text"),
                     )
                     .child(hints(if selection.is_empty() {
-                        if draft.angle().abs() < 0.05 { "Text box".into() } else { format!("Text box · {:.1}°",draft.angle()) }
+                        if draft.angle().abs() < 0.05 {
+                            "Text box".into()
+                        } else {
+                            format!("Text box · {:.1}°", draft.angle())
+                        }
                     } else {
                         "Selected text".into()
                     })),
             )
             .child(self.font_picker(draft, title, cx))
-            .when(inspector.loading_face, |p| p.child(hints("Loading font…".into())))
-            .when_some(inspector.font_error.clone(), |p, error| p.child(warning(error)))
+            .when(inspector.loading_face, |p| {
+                p.child(hints("Loading font…".into()))
+            })
+            .when_some(inspector.font_error.clone(), |p, error| {
+                p.child(warning(error))
+            })
             .child(
                 row()
                     .id("text-size-and-color")
                     .debug_selector(|| "text-size-and-color".into())
                     .gap(px(8.))
-                    .child(
-                        NumberControl {
-                            label: "Font size in points",
-                            unit: "pt",
-                            field: inspector.size.clone(),
-                            invalid: inspector.size_error,
-                            colors: c,
-                            decrease: stepper("content-size-down", "Decrease font size by 1 point", "minus", -1.),
-                            increase: stepper("content-size-up", "Increase font size by 1 point", "plus", 1.),
-                        },
-                    )
-                    .child(
-                        ui::inspector::color_picker(
-                            "text-color-picker",
-                            color_label,
-                            number,
-                            inspector.colors_open,
-                            c,
-                            cx,
-                            Self::toggle_text_colors,
+                    .child(NumberControl {
+                        label: "Font size in points",
+                        unit: "pt",
+                        field: inspector.size.clone(),
+                        invalid: inspector.size_error,
+                        colors: c,
+                        decrease: stepper(
+                            "content-size-down",
+                            "Decrease font size by 1 point",
+                            "minus",
+                            -1.,
                         ),
-                    ),
+                        increase: stepper(
+                            "content-size-up",
+                            "Increase font size by 1 point",
+                            "plus",
+                            1.,
+                        ),
+                    })
+                    .child(ui::inspector::color_picker(
+                        "text-color-picker",
+                        color_label,
+                        number,
+                        inspector.colors_open,
+                        c,
+                        cx,
+                        Self::toggle_text_colors,
+                    )),
             )
-            .when(inspector.size_error, |p| p.child(warning(format!("Enter a size from {SIZE_MIN:.0} to {SIZE_MAX:.0} pt."))))
-            .when(inspector.colors_open, |p| p.child(self.text_colors(draft, number, cx)))
+            .when(inspector.size_error, |p| {
+                p.child(warning(format!(
+                    "Enter a size from {SIZE_MIN:.0} to {SIZE_MAX:.0} pt."
+                )))
+            })
+            .when(inspector.colors_open, |p| {
+                p.child(self.text_colors(draft, number, cx))
+            })
             .child(
                 ui::inspector::strip(c)
                     .gap(px(7.))
                     .child(
                         icon_group()
-                            .child(formatting_icon("content-bold", "Bold", "bold", actual.face.1, FormatChange::Bold))
-                            .child(formatting_icon("content-italic", "Italic", "italic", actual.face.2, FormatChange::Italic))
-                            .child(formatting_icon("content-underline", "Underline", "underline", actual.underlined, FormatChange::Underline)),
+                            .child(formatting_icon(
+                                "content-bold",
+                                "Bold",
+                                "bold",
+                                actual.face.1,
+                                FormatChange::Bold,
+                            ))
+                            .child(formatting_icon(
+                                "content-italic",
+                                "Italic",
+                                "italic",
+                                actual.face.2,
+                                FormatChange::Italic,
+                            ))
+                            .child(formatting_icon(
+                                "content-underline",
+                                "Underline",
+                                "underline",
+                                actual.underlined,
+                                FormatChange::Underline,
+                            )),
                     )
                     .child(div().flex_none().w(px(1.)).h(px(18.)).bg(c.line))
                     .child(
-                        icon_group().children([
-                            ("align-left", "Align left", "text-align-start", TextAlign::Left),
-                            ("align-center", "Align center", "text-align-center", TextAlign::Center),
-                            ("align-right", "Align right", "text-align-end", TextAlign::Right),
-                        ].map(|(id, label, symbol, align)| {
-                            formatting_icon(id, label, symbol, style.align.unwrap_or(TextAlign::Left) == align, FormatChange::Align(align))
-                        })),
+                        icon_group().children(
+                            [
+                                (
+                                    "align-left",
+                                    "Align left",
+                                    "text-align-start",
+                                    TextAlign::Left,
+                                ),
+                                (
+                                    "align-center",
+                                    "Align center",
+                                    "text-align-center",
+                                    TextAlign::Center,
+                                ),
+                                (
+                                    "align-right",
+                                    "Align right",
+                                    "text-align-end",
+                                    TextAlign::Right,
+                                ),
+                            ]
+                            .map(|(id, label, symbol, align)| {
+                                formatting_icon(
+                                    id,
+                                    label,
+                                    symbol,
+                                    style.align.unwrap_or(TextAlign::Left) == align,
+                                    FormatChange::Align(align),
+                                )
+                            }),
+                        ),
                     ),
             )
             .child(
                 col()
                     .pt(px(2.))
-                    .child(layout_option("wrap-to-margin", "Wrap to page margin", style.width.is_some(), FormatChange::Wrap, c, cx))
+                    .child(layout_option(
+                        "wrap-to-margin",
+                        "Wrap to page margin",
+                        style.width.is_some(),
+                        FormatChange::Wrap,
+                        c,
+                        cx,
+                    ))
                     .when(draft.index.is_some(), |p| {
-                        p.child(layout_option("auto-reflow", "Automatic reflow", draft.reflow, FormatChange::Reflow, c, cx))
+                        p.child(layout_option(
+                            "auto-reflow",
+                            "Automatic reflow",
+                            draft.reflow,
+                            FormatChange::Reflow,
+                            c,
+                            cx,
+                        ))
                     }),
             )
-            .child(hints("Drag the border to move, a circle to resize, or the arrow above to rotate.".into()))
+            .child(hints(
+                "Drag the border to move, a circle to resize, or the arrow above to rotate.".into(),
+            ))
             .when(draft.show_validation && !draft.moved.is_empty(), |p| {
                 let count = draft.moved.len();
                 p.child(hints(if count == 1 {
@@ -1504,8 +1582,8 @@ mod tests {
                 panic!("Missing text selection");
             };
             let [x, y] = draft.area.center;
-            let start = e.page_bounds.get().origin
-                + point(px(x as f32 * e.scale), px(y as f32 * e.scale));
+            let start =
+                e.page_bounds.get().origin + point(px(x as f32 * e.scale), px(y as f32 * e.scale));
             let end = start + point(px(135. * e.scale), px(0.));
             (start, end, e.doc().unwrap().undo_depth())
         });
