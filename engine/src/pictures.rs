@@ -19,8 +19,8 @@ pub(crate) fn embed_image(
     doc: &mut craft_pdf::cos::Document,
     name: &str,
     bytes: &[u8],
-) -> Result<(craft_pdf::cos::ObjRef, (f64, f64)), pdfox_create::CreateError> {
-    pdfox_create::image_xobject(doc, name, bytes)
+) -> Result<(craft_pdf::cos::ObjRef, (f64, f64)), baya_pdf_create::CreateError> {
+    baya_pdf_create::image_xobject(doc, name, bytes)
 }
 
 /// The largest box of `w`:`h` shape inside `rect`, centred in it: a stamp's picture keeps its
@@ -47,7 +47,7 @@ pub(crate) fn fit_picture(rect: [f64; 4], w: f64, h: f64) -> [f64; 4] {
 }
 
 /// Bring a mark's picture into `doc`: a PDF page as a form XObject, or an image.
-pub(crate) fn mark_source(doc: &mut craft_pdf::cos::Document, f: &MarkFile) -> Result<pdfox_edit::MarkSource, EditError> {
+pub(crate) fn mark_source(doc: &mut craft_pdf::cos::Document, f: &MarkFile) -> Result<baya_pdf_edit::MarkSource, EditError> {
     if is_pdf_page_source(&f.bytes) {
         let src = craft_pdf::cos::Document::open(f.bytes.clone()).map_err(|e| EditError::Source(format!("{}: {e}", f.name)))?;
         // The page's content is copied into another document, which its security settings may
@@ -56,24 +56,24 @@ pub(crate) fn mark_source(doc: &mut craft_pdf::cos::Document, f: &MarkFile) -> R
         if !copies_pages(&src) {
             return Err(EditError::Source(format!("{}: {}", f.name, crate::SourceProblem::NotPermitted)));
         }
-        let (xobject, size) = pdfox_organize::page_as_form(doc, &src, f.page)?;
-        Ok(pdfox_edit::MarkSource { xobject, size, image: false })
+        let (xobject, size) = baya_pdf_organize::page_as_form(doc, &src, f.page)?;
+        Ok(baya_pdf_edit::MarkSource { xobject, size, image: false })
     } else {
         let (xobject, size) = embed_image(doc, &f.name, &f.bytes)?;
-        Ok(pdfox_edit::MarkSource { xobject, size, image: true })
+        Ok(baya_pdf_edit::MarkSource { xobject, size, image: true })
     }
 }
 
 /// A 3D model's poster: the picture in `file` brought into `doc` and fitted inside `rect`
 /// (user space), keeping its shape, and centred. It is drawn in user space and not counter-rotated
 /// (unlike a stamp), so on a page with `/Rotate` it turns with the page, as the model does.
-pub(crate) fn model_poster(doc: &mut craft_pdf::cos::Document, rect: [f64; 4], file: &MarkFile) -> Result<pdfox_annot::PosterPicture, EditError> {
+pub(crate) fn model_poster(doc: &mut craft_pdf::cos::Document, rect: [f64; 4], file: &MarkFile) -> Result<baya_pdf_annot::PosterPicture, EditError> {
     let src = mark_source(doc, file)?;
     let (sw, sh) = src.size;
     if !(sw.is_finite() && sh.is_finite() && sw > 0.0 && sh > 0.0) {
         return Err(EditError::Source(format!("{}: the poster has no area", file.name)));
     }
-    Ok(pdfox_annot::PosterPicture { xobject: src.xobject, image: src.image, size: (sw, sh), at: fit_picture(rect, sw, sh) })
+    Ok(baya_pdf_annot::PosterPicture { xobject: src.xobject, image: src.image, size: (sw, sh), at: fit_picture(rect, sw, sh) })
 }
 
 /// The dimensions of an image from its bytes (JPEG, PNG, TIFF), without decoding the full raster.
@@ -94,8 +94,8 @@ pub fn image_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
             (w > 0 && h > 0).then_some((w, h))
         }
         craft_image_codecs::Format::Jpeg => {
-            let (w, h) = pdfox_xfa::image::size(bytes)?;
-            if (5..=8).contains(&pdfox_create::jpeg_exif_orientation(bytes)) { Some((h, w)) } else { Some((w, h)) }
+            let (w, h) = baya_pdf_xfa::image::size(bytes)?;
+            if (5..=8).contains(&baya_pdf_create::jpeg_exif_orientation(bytes)) { Some((h, w)) } else { Some((w, h)) }
         }
         _ => craft_image_codecs::probe_size(bytes).ok(),
     }

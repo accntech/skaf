@@ -56,7 +56,7 @@ pub(crate) fn map<T: Sync, R: Send>(
                     }
                 }
             };
-            started |= thread::Builder::new().name(format!("pdfox-image-{slot}")).spawn_scoped(scope, task).is_ok();
+            started |= thread::Builder::new().name(format!("baya-pdf-image-{slot}")).spawn_scoped(scope, task).is_ok();
         }
         drop(send);
         if !started {

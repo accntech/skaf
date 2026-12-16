@@ -3,7 +3,7 @@
 use std::io::{Read, pipe};
 use std::process::{Command, Output, Stdio};
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 fn closed_stdout(args: &[&str]) -> Output {
     let (reader, writer) = pipe().unwrap();
@@ -20,10 +20,10 @@ fn closed_stdout(args: &[&str]) -> Output {
 
 #[test]
 fn output_commands_exit_cleanly_when_the_reader_has_closed() {
-    let base = std::env::temp_dir().join(format!("pdfox-cli-stdout-{}", std::process::id()));
+    let base = std::env::temp_dir().join(format!("baya-pdf-cli-stdout-{}", std::process::id()));
     std::fs::create_dir_all(&base).unwrap();
     let pdf = base.join("text.pdf");
-    let bytes = pdfox_engine::Session::new()
+    let bytes = baya_pdf_engine::Session::new()
         .create_from_text("Pipe test", "Hello from Baya PDF")
         .unwrap();
     std::fs::write(&pdf, bytes.as_slice()).unwrap();

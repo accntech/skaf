@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-measure"
+name = "baya-pdf-measure"
 description = "Calibrated 2D PDF measurements, viewports and snapping"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-model.workspace = true
-pdfox-annot.workspace = true
+baya-pdf-model.workspace = true
+baya-pdf-annot.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-pdfox-testkit.workspace = true
+baya-pdf-testkit.workspace = true

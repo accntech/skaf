@@ -30,11 +30,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use pdfox_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
-use pdfox_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
+use baya_pdf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
+use baya_pdf_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 use serde_json::{Value, json};
 
-pub use pdfox_render::Pixels;
+pub use baya_pdf_render::Pixels;
 pub use tools::{ToolDef, tools};
 
 use text_cache::TextCache;
@@ -60,12 +60,12 @@ use pages::{FIND_FIRST_BATCH, FIND_MAX_WARNING_BYTES, FIND_MAX_WARNINGS, extract
 use paths::{child, lexical, write_atomic};
 pub(crate) use paths::{read_input, read_input_bytes};
 #[cfg(test)]
-use pdfox_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
+use baya_pdf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 
 struct OcrReview {
     handle: u64,
-    guard: pdfox_engine::ocr::OcrGuard,
-    pages: Vec<pdfox_engine::ocr::OcrPage>,
+    guard: baya_pdf_engine::ocr::OcrGuard,
+    pages: Vec<baya_pdf_engine::ocr::OcrPage>,
 }
 
 /// A headless Baya PDF session driven by tool calls.
@@ -89,7 +89,7 @@ pub struct Automation {
     ocr_reviews: HashMap<DocId, OcrReview>,
     next_ocr_review: u64,
     /// What object_copy copied, for object_paste into any open document.
-    objects_clipboard: Option<pdfox_engine::ObjectClipboard>,
+    objects_clipboard: Option<baya_pdf_engine::ObjectClipboard>,
     /// The header and footer ids handed out, by document (see `documents::HeaderFooterIds`).
     header_footer_ids: HashMap<DocId, documents::HeaderFooterIds>,
     /// The last serial a header and footer id was given; none is given twice.

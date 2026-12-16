@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 
 pub const IA32CAP: &str = "OPENSSL_ia32cap";
-pub const DROPPED: &str = "PDFOX_DROPPED_OPENSSL_IA32CAP";
+pub const DROPPED: &str = "BAYA_PDF_DROPPED_OPENSSL_IA32CAP";
 
 /// Start with the OS-detected crypto features on eligible x86 hosts. macOS keeps
 /// the process launched by Finder because document events are addressed to it.

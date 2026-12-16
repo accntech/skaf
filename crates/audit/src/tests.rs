@@ -720,17 +720,17 @@ fn comment_across_streams_neither_invents_text_nor_a_cover() {
     let doc = open(two_streams(b"BT /F1 24 Tf 72 700 Td (Visible text) Tj ET % note", b"0 g 70 690 200 40 re f"));
     assert!(audit_redactions(&doc).unwrap().is_empty(), "commented cover must not be reported");
     let doc = open(two_streams(b"BT /F1 24 Tf 72 700 Td (Before comment) Tj ET % note", b"BT /F1 24 Tf 72 650 Td (After comment) Tj ET"));
-    let text: String = pdfox_edit::text_lines(&doc, 0).unwrap().into_iter().map(|line| line.text).collect();
+    let text: String = baya_pdf_edit::text_lines(&doc, 0).unwrap().into_iter().map(|line| line.text).collect();
     assert!(!text.contains("After comment"), "editor exposed phantom text: {text}");
 }
 
 #[test]
 fn reading_blocks_respect_stream_comments_and_split_operands() {
     let doc = open(two_streams(b"BT /F1 24 Tf 72 700 Td (Before comment) Tj ET % note", b"BT /F1 24 Tf 72 650 Td (After comment) Tj ET"));
-    let text: String = pdfox_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
+    let text: String = baya_pdf_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
     assert_eq!(text, "Before comment");
     let doc = open(two_streams(b"BT /F1 24 Tf 72 700 Td (Split operand)", b"Tj ET"));
-    let text: String = pdfox_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
+    let text: String = baya_pdf_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
     assert_eq!(text, "Split operand");
     // Marked content opened in one stream applies to text in the next: its /ActualText replaces
     // the glyphs, as when the streams are read joined.
@@ -739,7 +739,7 @@ fn reading_blocks_respect_stream_comments_and_split_operands() {
         (b"BT /F1 24 Tf 72 700 Td /Span <</ActualText (Replacement text)>> BDC", b"(Glyphs) Tj EMC ET"),
     ] {
         let doc = open(two_streams(s1, s2));
-        let text: String = pdfox_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
+        let text: String = baya_pdf_edit::reading_blocks(&doc, 0).unwrap().into_iter().map(|block| block.editor_text).collect();
         assert_eq!(text, "Replacement text", "{}", String::from_utf8_lossy(s1));
     }
 }
@@ -1012,7 +1012,7 @@ fn indirect_subtype_is_resolved() {
 fn later_text_on_the_line_does_not_clear_an_earlier_cover() {
     let content = b"0 g\nBT /F1 24 Tf 100 700 Td (SECRET) Tj ET\n98 688 94 32 re f\nBT /F1 24 Tf 200 700 Td (tail) Tj ET\n";
     let doc = open(one_page(content, ""));
-    let lines = pdfox_edit::text_lines(&doc, 0).expect("text");
+    let lines = baya_pdf_edit::text_lines(&doc, 0).expect("text");
     assert_eq!(lines.len(), 1, "the runs join one line: {:?}", lines.iter().map(|l| &l.text).collect::<Vec<_>>());
     let findings = audit_redactions(&doc).expect("audit must run");
     assert_eq!(findings.len(), 1, "{findings:?}");
@@ -1118,7 +1118,7 @@ fn runs_without_words_count_against_the_comparison_bound() {
 ",
     );
     let doc = open(one_page(&content, ""));
-    let lines = pdfox_edit::glyph_text_lines(&doc, &pdfox_model::pages(&doc)[0]).expect("text");
+    let lines = baya_pdf_edit::glyph_text_lines(&doc, &baya_pdf_model::pages(&doc)[0]).expect("text");
     assert_eq!(lines.iter().map(|l| (l.ink.len(), l.runs().count())).collect::<Vec<_>>(), [(1, 51)]);
     // Plus the hidden line's text, read once to copy it.
     let text = lines[0].text.len() / crate::TEXT_BYTES_PER_COMPARISON;
@@ -1171,7 +1171,7 @@ fn copy_restricted_documents_withhold_covered_text() {
 fn withheld_covered_text_is_not_assembled() {
     const PAGE: [f64; 4] = [0.0, 0.0, 612.0, 792.0];
     let doc = open(one_page(b"BT /F1 24 Tf 100 700 Td (SECRET DATA 123) Tj ET\n", ""));
-    let lines = pdfox_edit::text_lines(&doc, 0).expect("text");
+    let lines = baya_pdf_edit::text_lines(&doc, 0).expect("text");
     let mut budget = crate::Budget { limits: crate::Limits::DEFAULT, comparisons: 0, page_cost: 0, covered_text: 0 };
     budget.start_page(&lines);
     let withheld = budget.hidden_text(&lines, false, &[PAGE], |_| true).expect("within the budget");
@@ -1247,7 +1247,7 @@ fn a_path_of_a_million_rectangles_is_refused_before_it_is_kept() {
     }
     content.extend_from_slice(b"f\n");
     let doc = open(one_page(&content, ""));
-    let page = pdfox_model::pages(&doc).remove(0).dict;
+    let page = baya_pdf_model::pages(&doc).remove(0).dict;
     assert!(matches!(crate::cover::filled_rects(&doc, &page, &Default::default()), Err(crate::AuditError::TooManyComparisons)));
 }
 
@@ -1258,7 +1258,7 @@ fn the_path_bound_counts_closed_quads_and_only_when_filled() {
     let quads = "1 1 m 3 1 l 3 2 l 1 2 l h\n".repeat(70_000);
     let page_of = |content: String| {
         let doc = open(one_page(content.as_bytes(), ""));
-        let page = pdfox_model::pages(&doc).remove(0).dict;
+        let page = baya_pdf_model::pages(&doc).remove(0).dict;
         (doc, page)
     };
     let (doc, page) = page_of(format!("0 g\n{quads}f\n"));
@@ -1441,7 +1441,7 @@ fn covered_text_bytes_count_against_the_comparison_bound() {
         content.extend_from_slice(b"-1 688 1000000 32 re f\n");
     }
     let doc = open(one_page(&content, ""));
-    let lines = pdfox_edit::glyph_text_lines(&doc, &pdfox_model::pages(&doc)[0]).expect("text");
+    let lines = baya_pdf_edit::glyph_text_lines(&doc, &baya_pdf_model::pages(&doc)[0]).expect("text");
     assert_eq!(lines.len(), 1);
     let bytes = lines[0].text.len();
     assert!(bytes > 20_000, "{bytes} bytes of text");
@@ -1586,7 +1586,7 @@ fn text_clipping_mode_fill_is_not_reported_as_cover() {
 #[test]
 fn white_cover_distinguishes_painted_and_clip_only_glyph_sources() {
     let doc = open(one_page(b"BT /F1 24 Tf 100 700 Td (Sample) Tj ET", ""));
-    let lines = pdfox_edit::glyph_text_lines(&doc, &pdfox_model::pages(&doc)[0]).expect("text");
+    let lines = baya_pdf_edit::glyph_text_lines(&doc, &baya_pdf_model::pages(&doc)[0]).expect("text");
     let line = &lines[0];
     let mut cover = crate::cover::FilledRect {
         rect: line.rect,

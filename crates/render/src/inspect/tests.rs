@@ -831,7 +831,7 @@ fn attachments_of_both_kinds_are_listed_and_extracted() {
             subset: true,
             encoding: None,
             substitute: Some("Helvetica".into()),
-            substitution: Some(pdfox_fonts::fallback::Why::NamedStandard14.note().into()),
+            substitution: Some(baya_pdf_fonts::fallback::Why::NamedStandard14.note().into()),
         }]
     );
 }
@@ -1115,7 +1115,7 @@ trailer << /Root 1 0 R >>
     assert_eq!(listed, [("Text", 1, Some("typed")), ("Square", 3, Some("untyped")), ("Circle", 5, Some("null type"))], "{:?}", info.annotations);
 }
 
-/// `/QuadPoints` is read by the rule redaction apply uses (`pdfox_geom::quad_points`): a quad
+/// `/QuadPoints` is read by the rule redaction apply uses (`baya_pdf_geom::quad_points`): a quad
 /// with a non-number is left out rather than drawn with a zero, an indirect number is followed,
 /// and a trailing partial quad is dropped.
 #[test]
@@ -1231,7 +1231,7 @@ fn an_annotation_reached_through_a_reference_chain_is_listed_once() {
     }
 }
 
-/// Comments list their `/C` as pdfox-annot draws and lists it: four entries with a null are
+/// Comments list their `/C` as baya-pdf-annot draws and lists it: four entries with a null are
 /// CMYK with the null as 0, one entry is grey, a reference among four entries is unreadable,
 /// three numbers (some by reference) are RGB, and a text box keeps its three-number `/C`.
 #[test]
@@ -2896,7 +2896,7 @@ mod group_tests {
 }
 
 /// #2137 review: a pop-up without a `/Rect` of four numbers reads as no pop-up, as
-/// `pdfox_annot::summaries` reads it, so the two lists of comments agree.
+/// `baya_pdf_annot::summaries` reads it, so the two lists of comments agree.
 #[test]
 fn a_pop_up_without_a_four_number_rect_is_none() {
     let bytes = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Annots [4 0 R 5 0 R] >> endobj\n4 0 obj << /Type /Annot /Subtype /Text /Rect [20 260 40 280] /Contents (Hi) /Popup 5 0 R >> endobj\n5 0 obj << /Type /Annot /Subtype /Popup RECT /Parent 4 0 R /Open true >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";
@@ -2909,7 +2909,7 @@ fn a_pop_up_without_a_four_number_rect_is_none() {
 
 /// #2137 review: a pop-up `/Rect` with its corners reversed reads with them in order (ISO
 /// 32000-2 §7.9.5), and one with a number too large for `f32` reads as no pop-up, as
-/// `pdfox_annot::summaries` reads both.
+/// `baya_pdf_annot::summaries` reads both.
 #[test]
 fn a_pop_up_rect_with_reversed_corners_is_put_in_order_and_a_huge_one_is_none() {
     let bytes = "%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Annots [4 0 R 5 0 R] >> endobj\n4 0 obj << /Type /Annot /Subtype /Text /Rect [20 260 40 280] /Contents (Hi) /Popup 5 0 R >> endobj\n5 0 obj << /Type /Annot /Subtype /Popup /Rect RECT /Parent 4 0 R /Open true >> endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n";

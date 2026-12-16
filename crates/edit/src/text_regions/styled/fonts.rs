@@ -192,7 +192,7 @@ pub(super) fn prepare(
                         store.table.insert(key.clone(), metrics);
                     }
                     if matches!(choice, ThaiFace::Outline) {
-                        store.substitution = pdfox_fonts::document_thai_font().map(|face| face.family.to_owned())
+                        store.substitution = baya_pdf_fonts::document_thai_font().map(|face| face.family.to_owned())
                     }
                     thai.special.insert(key.clone(), choice);
                     Some(Rc::from(key))

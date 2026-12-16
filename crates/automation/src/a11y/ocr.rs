@@ -1,6 +1,6 @@
 use super::{Args, Automation, Result, Value, child, failed, json, with_warnings, write_atomic};
 use crate::printing::bad;
-use pdfox_engine::{
+use baya_pdf_engine::{
     DocId,
     ocr::{self, ConfidenceBand, MergeStrategy, OcrPage, OcrSettings, OutputMode, PlacedWord},
 };
@@ -52,7 +52,7 @@ fn pages_json(pages: &[OcrPage], allow_copy: bool) -> Value {
     data["pages"] = Value::Array(results);
     data
 }
-fn word_box(word: &PlacedWord, page: &pdfox_render::PageInfo) -> [f32; 4] {
+fn word_box(word: &PlacedWord, page: &baya_pdf_render::PageInfo) -> [f32; 4] {
     let view = |[x, y]: [f64; 2]| page.user_to_view(x as f32, y as f32);
     let sum = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
     let [mut x, mut y] = view(word.origin);
@@ -67,7 +67,7 @@ fn word_box(word: &PlacedWord, page: &pdfox_render::PageInfo) -> [f32; 4] {
     }
     [x, y, right - x, bottom - y]
 }
-fn review_json(found: &[OcrPage], info: &[pdfox_render::PageInfo]) -> Result<Value> {
+fn review_json(found: &[OcrPage], info: &[baya_pdf_render::PageInfo]) -> Result<Value> {
     let mut output = Vec::with_capacity(found.len());
     let (mut total, mut suspects) = (0usize, 0usize);
     let tenths = |n: f32| (10. * n).round() / 10.;
@@ -356,7 +356,7 @@ impl Automation {
             String::new()
         } else {
             let file = self.resolve(name, false)?;
-            let bytes = pdfox_engine::input::read_limited(&file, dictionary::MAX_BYTES as u64).map_err(|e| failed(format!("OCR dictionary: {e}")))?;
+            let bytes = baya_pdf_engine::input::read_limited(&file, dictionary::MAX_BYTES as u64).map_err(|e| failed(format!("OCR dictionary: {e}")))?;
             String::from_utf8(bytes).map_err(|e| failed(format!("OCR dictionary: {e}")))?
         };
         let text = dictionary::update(&input, &additions, &removals).map_err(failed)?;

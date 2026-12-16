@@ -1,19 +1,19 @@
 # Baya PDF engine
 
 The desktop, CLI and [local automation](../crates/automation) depend directly on
-`pdfox-engine`. The [backend crates](../crates) live in the same workspace.
+`baya-pdf-engine`. The [backend crates](../crates) live in the same workspace.
 They share the parser, codecs and font support from the pinned `craft-libs`
 revision. The [workspace manifest](../Cargo.toml) also selects local patches for
 `lopdf`, `vello_common` and `vello_cpu` under `vendor/`. Use
-`cargo tree --locked -i pdfox-engine` to inspect the dependency graph.
+`cargo tree --locked -i baya-pdf-engine` to inspect the dependency graph.
 See the [source and license notice](NOTICE.md).
 
 ## Configuration
 
-Use `PDFOX_MODELS` for the OCR model directory, `PDFOX_TESSERACT` for a custom
-Tesseract executable and `PDFOX_SOFFICE` for LibreOffice. The OCR add-on manifest
-is named `pdfox-ocr-model.txt`. Set `PDFOX_SYSTEM_FONTS=0` to disable rendering
-with installed fonts. Set `PDFOX_BUILD_LABEL` at compile time to label a build.
+Use `BAYA_PDF_MODELS` for the OCR model directory, `BAYA_PDF_TESSERACT` for a custom
+Tesseract executable and `BAYA_PDF_SOFFICE` for LibreOffice. The OCR add-on manifest
+is named `baya-pdf-ocr-model.txt`. Set `BAYA_PDF_SYSTEM_FONTS=0` to disable rendering
+with installed fonts. Set `BAYA_PDF_BUILD_LABEL` at compile time to label a build.
 Existing installations using the earlier names need to rename those settings.
 
 Baya PDF uses its own markers for new image crops and content wrappers, and
@@ -68,7 +68,7 @@ file reader. Callers that supply in-memory bytes must enforce their own limits.
 
 Run `cargo test --locked --workspace` from the repository root. The test suite
 uses a synthetic signing identity in `tests/data`. For the optional recognition
-assertions, set `PDFOX_MODELS` to a directory containing `text-detection.onnx`
+assertions, set `BAYA_PDF_MODELS` to a directory containing `text-detection.onnx`
 and `text-recognition.onnx` matching the [pinned model hashes](../ATTRIBUTION.toml).
 Run `cargo test --locked --workspace -- --ignored --test-threads=1` separately
 for the large form and signed-document timing probes.
@@ -77,7 +77,7 @@ for the large form and signed-document timing probes.
 
 Running `cargo audit` against the original and revised lockfiles with the same
 RustSec database produced the same outstanding findings. Neither audit passed.
-Both `pdfox-sign` and `craft-pkcs7` pin `rsa` to `=0.10.0-rc.18`.
+Both `baya-pdf-sign` and `craft-pkcs7` pin `rsa` to `=0.10.0-rc.18`.
 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
 lists 0.10.0 and later as patched for a private-key timing issue. The reviewed
 native [signature code](../crates/sign/src/keys.rs)

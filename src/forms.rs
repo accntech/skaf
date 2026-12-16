@@ -1,6 +1,6 @@
 //! Form controls for PDF widgets, including value selection and page navigation.
 use super::*;
-use pdfox_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
+use baya_pdf_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
 use ui::{bind, control};
 
 mod inline;
@@ -1010,7 +1010,7 @@ mod tests {
         size,
     };
     use gpui_component::input::{Copy, Cut};
-    use pdfox_engine::{Changes, FieldProps, NewField, Protection};
+    use baya_pdf_engine::{Changes, FieldProps, NewField, Protection};
 
     #[gpui::test]
     fn form_choices_and_tab_navigation_work_without_a_mouse(cx: &mut TestAppContext) {

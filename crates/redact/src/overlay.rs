@@ -2,8 +2,8 @@
 
 use std::io::{Cursor, Write};
 
-use pdfox_annot::OverlayFont;
-use pdfox_fonts::{Std14, literal, win_ansi};
+use baya_pdf_annot::OverlayFont;
+use baya_pdf_fonts::{Std14, literal, win_ansi};
 
 use super::{Mark, RedactError};
 

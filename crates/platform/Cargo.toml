@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-platform"
+name = "baya-pdf-platform"
 description = "Operating-system services shared by the Baya PDF desktop app and automation tools"
 version.workspace = true
 edition.workspace = true

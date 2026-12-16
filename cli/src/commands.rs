@@ -6,7 +6,7 @@ use super::{
     Arc, CliError, ImageFormat, Path, PathBuf, RenderRequest, RequestKind, Write, stdout_line,
 };
 
-use pdfox_engine::{PreparedDocument, Session, input};
+use baya_pdf_engine::{PreparedDocument, Session, input};
 
 pub(crate) fn read(path: &str) -> Result<Arc<Vec<u8>>, String> {
     input::read(path)
@@ -35,7 +35,7 @@ pub(crate) fn info(args: &[String]) -> Result<(), CliError> {
     let xfa_layout = doc
         .xfa
         .as_ref()
-        .filter(|_| info.xfa == Some(pdfox_engine::render::Xfa::Dynamic))
+        .filter(|_| info.xfa == Some(baya_pdf_engine::render::Xfa::Dynamic))
         .map(
             |x| serde_json::json!({ "pages": x.pages, "fields": x.fields, "warnings": x.warnings }),
         );
@@ -53,7 +53,7 @@ pub(crate) fn info(args: &[String]) -> Result<(), CliError> {
         "pdfa": declared.pdfa.as_ref().map(|(part, conformance)| format!("PDF/A-{part}{}", conformance.to_lowercase())),
         "pdfua": declared.pdfua,
         "output_intents": declared.output_intents,
-        "xfa": info.xfa.map(|x| match x { pdfox_engine::render::Xfa::Static => "static", pdfox_engine::render::Xfa::Dynamic => "dynamic" }),
+        "xfa": info.xfa.map(|x| match x { baya_pdf_engine::render::Xfa::Static => "static", baya_pdf_engine::render::Xfa::Dynamic => "dynamic" }),
         "xfa_layout": xfa_layout,
         "bookmarks": info.outline.len(), "annotations": info.annotations.len(), "fields": info.fields.len(),
         "links": info.links.len(), "layers": info.layers.len(), "attachments": info.attachments.len(),
@@ -190,7 +190,7 @@ const EDIT_OPTIONS: &str =
 /// (a typo like `--rotat`) is an error, not something to skip — skipping it would write an
 /// unchanged copy and exit 0, which looks like a successful edit (#133).
 pub(crate) fn edit(args: &[String]) -> Result<(), CliError> {
-    use pdfox_engine::Edit;
+    use baya_pdf_engine::Edit;
     let mut path: Option<&str> = None;
     let mut out: Option<&str> = None;
     let mut password: Option<&str> = None;
@@ -388,7 +388,7 @@ pub(crate) fn extract(args: &[String]) -> Result<(), CliError> {
 
 pub(crate) fn split(args: &[String]) -> Result<(), CliError> {
     validate_options("split", args, SPLIT_OPTIONS)?;
-    use pdfox_engine::SplitBy;
+    use baya_pdf_engine::SplitBy;
     let path = *positional(args, SPLIT_OPTIONS)
         .first()
         .ok_or("split: missing file")?;
@@ -506,7 +506,7 @@ pub(crate) fn render(args: &[String]) -> Result<(), CliError> {
     match format {
         Some(f) => {
             let bytes =
-                pdfox_engine::export::encode_image(p.width, p.height, &p.rgba, f, f64::from(dpi))?;
+                baya_pdf_engine::export::encode_image(p.width, p.height, &p.rgba, f, f64::from(dpi))?;
             craft::atomic::atomic_write(Path::new(out), &bytes)
         }
         // Write raw pixels directly to the staging file instead of duplicating the raster.
@@ -529,25 +529,25 @@ pub(crate) fn render(args: &[String]) -> Result<(), CliError> {
     );
     for warning in &p.warnings {
         match warning {
-            pdfox_engine::render::RenderWarning::ContentTruncated => {
+            baya_pdf_engine::render::RenderWarning::ContentTruncated => {
                 let _ = writeln!(
                     std::io::stderr().lock(),
                     "warning: page {page}: content past the page's safety budget, or a picture whose JBIG2 mask is past a decoder limit, was skipped"
                 );
             }
-            pdfox_engine::render::RenderWarning::ColourFallback => {
+            baya_pdf_engine::render::RenderWarning::ColourFallback => {
                 let _ = writeln!(
                     std::io::stderr().lock(),
                     "warning: page {page}: a colour that could not be computed was painted in a fallback colour"
                 );
             }
-            pdfox_engine::render::RenderWarning::MalformedIndexedImage => {
+            baya_pdf_engine::render::RenderWarning::MalformedIndexedImage => {
                 let _ = writeln!(
                     std::io::stderr().lock(),
                     "warning: page {page}: an image with a malformed Indexed colour table may be drawn wrongly or not at all"
                 );
             }
-            pdfox_engine::render::RenderWarning::Type3WidthsMissing => {
+            baya_pdf_engine::render::RenderWarning::Type3WidthsMissing => {
                 let _ = writeln!(
                     std::io::stderr().lock(),
                     "warning: page {page}: a Type 3 font has no /Widths; its glyphs were spaced by the widths their glyph procedures give"

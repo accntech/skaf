@@ -745,7 +745,7 @@ fn redraw(doc: &mut Document, field: &Field, values: &[String], scripts: &mut dy
 
         let (mut stream, missing) = drawing;
         missing_any |= missing.is_some();
-        pdfox_fonts::shaped_text::store_streams(doc, &mut stream.dict);
+        baya_pdf_fonts::shaped_text::store_streams(doc, &mut stream.dict);
         let appearance = if field.kind == FieldKind::Text && field.has(flags::PASSWORD) {
             replace_edited_appearance(doc, widget.obj, Object::Stream(stream))
         } else {
@@ -757,7 +757,7 @@ fn redraw(doc: &mut Document, field: &Field, values: &[String], scripts: &mut dy
         doc.update_dict(widget.obj, |dict| {
             dict.set(b"AP".to_vec(), Object::Dict(merged));
             dict.remove(b"AS");
-            pdfox_fonts::set_undrawn_mark(dict, missing);
+            baya_pdf_fonts::set_undrawn_mark(dict, missing);
         })?;
     }
     if missing_any {
@@ -782,7 +782,7 @@ fn replace_edited_appearance(doc: &mut Document, widget: ObjRef, stream: Object)
 /// such a value): `/NeedAppearances` then asks other viewers to draw the fields from their values
 /// with fonts that have those characters (the interactive form dictionary, §12.7.3). Not in a
 /// document that declares PDF/A, which forbids it: there the widget's mark
-/// (`pdfox_fonts::UNDRAWN_MARK`) is all, and the edit's report says the `?` shows everywhere.
+/// (`baya_pdf_fonts::UNDRAWN_MARK`) is all, and the edit's report says the `?` shows everywhere.
 pub(crate) fn ask_viewers_to_redraw(doc: &mut Document) -> Result<(), FormError> {
     if need_appearances(doc) || declares_pdfa(doc) {
         return Ok(());

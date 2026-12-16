@@ -200,7 +200,7 @@ mod tests {
                 e.edit(
                     Edit::AddText {
                         page: 0,
-                        text: pdfox_engine::AddedText {
+                        text: baya_pdf_engine::AddedText {
                             rect: [50., 290., 220., 330.],
                             text: "Schedule".into(),
                             size: 16.,

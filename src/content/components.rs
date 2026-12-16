@@ -1,5 +1,5 @@
 use super::*;
-use pdfox_engine::ComponentTarget;
+use baya_pdf_engine::ComponentTarget;
 
 #[derive(Default)]
 pub(super) struct Selection {
@@ -294,7 +294,7 @@ fn picture_target(index: usize, vector: bool) -> ComponentTarget {
 mod tests {
     use crate::{Edit, Editor, Preferences, Root};
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
-    use pdfox_engine::{AddedText, Shape};
+    use baya_pdf_engine::{AddedText, Shape};
     use std::sync::Arc;
 
     #[gpui::test]

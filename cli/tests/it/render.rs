@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 use std::process::{Command, Output};
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 fn tmp(test: &str, name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("pdfox-cli-render-{test}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("baya-pdf-cli-render-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }
@@ -15,7 +15,7 @@ fn tmp(test: &str, name: &str) -> PathBuf {
 /// A one-page PDF with some text, as `--out` would be given it.
 fn fixture(test: &str) -> PathBuf {
     let pdf = tmp(test, "in.pdf");
-    let bytes = pdfox_engine::Session::new()
+    let bytes = baya_pdf_engine::Session::new()
         .create_from_text("Render test", "Hello from Baya PDF")
         .unwrap();
     std::fs::write(&pdf, bytes.as_slice()).unwrap();
@@ -175,7 +175,7 @@ fn a_page_or_dpi_the_renderer_cannot_use_is_refused_before_reading_the_file() {
         assert_eq!(r.status.code(), Some(1), "{option} {value}");
         assert_eq!(
             r.stderr,
-            format!("pdfox-cli: {diagnostic}\n").as_bytes(),
+            format!("baya-pdf-cli: {diagnostic}\n").as_bytes(),
             "{option} {value}"
         );
         assert!(!out.exists(), "{option} {value}: no output may be written");

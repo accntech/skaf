@@ -5,7 +5,7 @@
 use std::collections::{HashMap, HashSet};
 
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream};
-use pdfox_fonts::{literal, win_ansi};
+use baya_pdf_fonts::{literal, win_ansi};
 
 use crate::XfaError;
 use crate::layout::{Action, BorderShape, Form, Item, Page, Rounded, Turned, Widget, WidgetKind};
@@ -756,7 +756,7 @@ impl Emitter<'_> {
                     images.set(key.into_bytes(), Object::Ref(image));
                 }
                 Item::Text(span) => {
-                    if !warned && let Some(ch) = pdfox_fonts::first_undrawable(&span.text) {
+                    if !warned && let Some(ch) = baya_pdf_fonts::first_undrawable(&span.text) {
                         self.warnings.push(format!("some of the form's text has characters the standard fonts can't draw (the first is \"{}\" (U+{:04X})); they are shown as ? until Baya PDF can embed fonts for them",ch.escape_debug(),u32::from(ch)));
                         warned = true;
                     }

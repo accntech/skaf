@@ -2,7 +2,7 @@
 use super::resize::Grip;
 use super::*;
 use crate::content::dimensions;
-use pdfox_engine::render::PageInfo;
+use baya_pdf_engine::render::PageInfo;
 
 type Rect = [f64; 4];
 

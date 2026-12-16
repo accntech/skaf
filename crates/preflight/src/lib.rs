@@ -1,4 +1,4 @@
-//! pdfox-preflight — Standards: PDF/A (L4).
+//! baya-pdf-preflight — Standards: PDF/A (L4).
 //!
 //! [`verify`] checks a document against the parts of ISO 19005-2/-3 (PDF/A-2b, PDF/A-3b) that can
 //! be decided from the object graph:
@@ -406,7 +406,7 @@ thread_local! {
 /// Check the document against the supported PDF/A rules.
 pub fn verify(doc: &Document, level: Level) -> Vec<Issue> {
     let objects = objects(doc);
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let mut scan = Verification { document: doc, level, issues: Vec::new() };
     scan.identification();
     scan.xmp(&objects);
@@ -661,7 +661,7 @@ impl Verification<'_> {
         });
     }
 
-    fn transparency(&mut self, pages: &[pdfox_model::Page], profile_present: bool) {
+    fn transparency(&mut self, pages: &[baya_pdf_model::Page], profile_present: bool) {
         let mut cache = transparency::Shared::default();
         for (index, page) in pages.iter().enumerate() {
             let found = transparency::page_painting(self.document, &page.dict, &mut cache);
@@ -680,7 +680,7 @@ impl Verification<'_> {
         }
     }
 
-    fn operating_limits(&mut self, inventory: &Inventory, pages: &[pdfox_model::Page]) {
+    fn operating_limits(&mut self, inventory: &Inventory, pages: &[baya_pdf_model::Page]) {
         let doc = self.document;
         let referenced = referenced_content(doc, inventory);
         let limits::Exceeded { int, real, string, name } = limits::exceeded_on_pages(doc, inventory, &referenced, pages);

@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::measure::{Kind, NewMeasurement, Scale, groups::GroupEdit};
 use crate::{DocId, Edit, Session};
 use craft_pdf::cos::{Document, Object};
-use pdfox_annot::{NewAnnotation, Shape, Style, rect_quad};
+use baya_pdf_annot::{NewAnnotation, Shape, Style, rect_quad};
 
 const AUTHOR: &str = "Zorblax Measurer";
 

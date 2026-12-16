@@ -70,7 +70,7 @@ pub(super) fn base_font(fonts: &mut Dict, base: &str) -> String {
     key
 }
 fn latin(draft: &str, old: &str, base: &str) -> Result<Vec<u8>, EditError> {
-    let bytes = pdfox_fonts::win_ansi(draft);
+    let bytes = baya_pdf_fonts::win_ansi(draft);
     if draft.chars().zip(&bytes).any(|(ch, &b)| ch != '?' && b == b'?') {
         return Err(EditError::Invalid(format!("\"{draft}\" has characters neither {old} nor {base} can show")));
     }
@@ -85,7 +85,7 @@ fn dict(doc: &Document, parent: &Dict, key: &[u8]) -> Dict {
     parent.get(key).and_then(|object| doc.dict(object)).unwrap_or_default()
 }
 struct PageEdit {
-    page: pdfox_model::Page,
+    page: baya_pdf_model::Page,
     resources: Dict,
     fonts: Dict,
     streams: Vec<ContentStream>,
@@ -93,7 +93,7 @@ struct PageEdit {
     ops: Vec<Op>,
 }
 impl PageEdit {
-    fn open(doc: &Document, page: pdfox_model::Page) -> Result<Self, EditError> {
+    fn open(doc: &Document, page: baya_pdf_model::Page) -> Result<Self, EditError> {
         let resources = dict(doc, &page.dict, b"Resources");
         let fonts = dict(doc, &resources, b"Font");
         let streams = content_streams(doc, &page.dict)?;
@@ -342,8 +342,8 @@ impl Paragraph<'_> {
             || fonts.iter().any(|(id, _)| id.starts_with(b"PCFull"))
             || draft.is_some_and(|body| {
                 body.contains(row_break)
-                    || pdfox_fonts::source_shaping::required(body)
-                    || !pdfox_fonts::embedding::matching_faces(&block.base_font).is_empty()
+                    || baya_pdf_fonts::source_shaping::required(body)
+                    || !baya_pdf_fonts::embedding::matching_faces(&block.base_font).is_empty()
                     || source_program_completes(doc, fonts, first, body)
             }))
     }
@@ -624,7 +624,7 @@ impl Compose<'_> {
                     typeset(&mut self.out, run, font.state.char_spacing)
                 }
             } else {
-                self.out.push(show(pdfox_fonts::win_ansi(s)))
+                self.out.push(show(baya_pdf_fonts::win_ansi(s)))
             }
         }
         Ok(())

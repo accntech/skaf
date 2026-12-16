@@ -1,6 +1,6 @@
 use crate::{Args, Automation, Content, Result, ToolError, failed, info, rendered_content, tools};
-use pdfox_engine::commands;
-use pdfox_render::{RenderRequest, RequestKind};
+use baya_pdf_engine::commands;
+use baya_pdf_render::{RenderRequest, RequestKind};
 use serde_json::{Value, json};
 pub(crate) const MAX_BATCH_STEPS: usize = 1000;
 fn invalid(message: impl Into<String>) -> ToolError {

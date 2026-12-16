@@ -180,7 +180,7 @@ impl Content<'_> {
 
 pub(super) fn referenced_content(doc: &Document, objects: &[(ObjRef, Arc<Object>)]) -> HashSet<ObjRef> {
     let mut content = Content { doc, streams: HashSet::new(), visited_procs: HashSet::new() };
-    for page in pdfox_model::pages(doc) {
+    for page in baya_pdf_model::pages(doc) {
         if let Some(value) = page.dict.get(b"Contents") {
             match value {
                 Object::Array(list) => content.streams.extend(list.iter().filter_map(Object::as_ref)),

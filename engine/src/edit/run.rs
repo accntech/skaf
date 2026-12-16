@@ -219,7 +219,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> 
 /// in the repair log as one line: said, not slipped in. The first five are named, each in at
 /// most [`SKIPPED_CHARS`] characters with control characters escaped (a name from the file
 /// holding a line break would otherwise read as a repair of its own).
-fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &pdfox_xfdf::Report) {
+fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
     if report.skipped.is_empty() {
         return;
     }
@@ -237,7 +237,7 @@ fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &pdfox_xfdf::Report)
 
 /// The comments whose actions an import did not carry in (an action can run code or open a file),
 /// in the repair log as one line of their own: the comments themselves were imported.
-fn note_actions_dropped(doc: &mut craft_pdf::cos::Document, report: &pdfox_xfdf::Report) {
+fn note_actions_dropped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
     let count = report.actions_dropped.len();
     if count == 0 {
         return;
@@ -263,7 +263,7 @@ fn listed_names(names: &[String]) -> String {
 /// What a form-data import took from a file that also gave values the form refused (a value its
 /// field can't hold, such as an option it doesn't list): the repair log names the fields, so a
 /// partial import is said, not slipped in.
-fn note_rejected(doc: &mut craft_pdf::cos::Document, report: &pdfox_xfdf::Report) {
+fn note_rejected(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
     if report.rejected.is_empty() {
         return;
     }
@@ -303,7 +303,7 @@ pub(crate) struct EditCtx {
     defer_reset_callbacks: bool,
     /// A laid-out XFA form's template (`None`: not an XFA form, or JavaScript is off) and what
     /// its scripts produced.
-    pub(crate) xfa: Option<Arc<pdfox_xfa::model::Template>>,
+    pub(crate) xfa: Option<Arc<baya_pdf_xfa::model::Template>>,
     pub(crate) xfa_out: js::JsOutput,
     /// The datasets stream this edit wrote (later writes in the edit replace it in place).
     pub(crate) xfa_datasets: Option<craft_pdf::cos::ObjRef>,
@@ -340,15 +340,15 @@ pub(crate) struct EditCtx {
     /// each apply ran, for the renderer's check.
     /// Each applied mark with the page object it was drawn on, which a later page move changes the
     /// index of but not the identity.
-    pub(crate) redaction_marks: Vec<(craft_pdf::cos::ObjRef, pdfox_redact::Mark)>,
+    pub(crate) redaction_marks: Vec<(craft_pdf::cos::ObjRef, baya_pdf_redact::Mark)>,
     /// What the edit's applied redactions left as it was that still holds the removed text.
-    pub(crate) redaction_elsewhere: Option<pdfox_redact::Elsewhere>,
+    pub(crate) redaction_elsewhere: Option<baya_pdf_redact::Elsewhere>,
     /// What became of the PDF/A and PDF/UA identification when the edit's applied redactions
     /// removed the catalog's XMP packet.
-    pub(crate) redaction_identification: pdfox_redact::Identification,
+    pub(crate) redaction_identification: baya_pdf_redact::Identification,
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for
     /// [`Session::prepare_text`](crate::Session::prepare_text).
-    pub(crate) prepared: Option<pdfox_edit::text::forms::Preparation>,
+    pub(crate) prepared: Option<baya_pdf_edit::text::forms::Preparation>,
 }
 
 impl EditCtx {
@@ -402,7 +402,7 @@ impl EditCtx {
             redaction_overlays: Vec::new(),
             redaction_marks: Vec::new(),
             redaction_elsewhere: None,
-            redaction_identification: pdfox_redact::Identification::default(),
+            redaction_identification: baya_pdf_redact::Identification::default(),
             prepared: None,
         }
     }
@@ -419,7 +419,7 @@ impl EditCtx {
     }
 
     /// A fresh `/NM`: a random-looking UUID (version 4 layout) from a splitmix64 stream.
-    pub(crate) fn meta(&mut self) -> pdfox_annot::Meta {
+    pub(crate) fn meta(&mut self) -> baya_pdf_annot::Meta {
         let mut next = || {
             self.count += 1;
             let mut z = self.seed.wrapping_add(self.count.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -436,62 +436,62 @@ impl EditCtx {
             0x8000 | (b >> 48) & 0x3fff,
             b & 0xffff_ffff_ffff
         );
-        pdfox_annot::Meta { date: self.date.clone(), id }
+        baya_pdf_annot::Meta { date: self.date.clone(), id }
     }
 }
 
 fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: usize, change: &ImageEdit) -> Result<(), EditError> {
     match change {
         ImageEdit::Move(to) if !to.iter().all(|v| v.is_finite()) => {
-            return Err(EditError::Edit(pdfox_edit::EditError::Invalid("invalid position".into())));
+            return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid position".into())));
         }
         ImageEdit::Transform(t) => {
             let [a, b, c, d, _, _] = *t;
             let determinant = a * d - b * c;
             if !t.iter().all(|v| v.is_finite()) || !determinant.is_finite() || determinant.abs() < 1e-9 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("the image transform must be finite and nonsingular".into())));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("the image transform must be finite and nonsingular".into())));
             }
         }
         ImageEdit::Crop(keep) if !keep.iter().all(|v| v.is_finite()) => {
-            return Err(EditError::Edit(pdfox_edit::EditError::Invalid("invalid crop".into())));
+            return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid crop".into())));
         }
         _ => {}
     }
-    let img = pdfox_edit::page_images(doc, page)?
+    let img = baya_pdf_edit::page_images(doc, page)?
         .into_iter()
         .nth(index)
-        .ok_or_else(|| EditError::Edit(pdfox_edit::EditError::Invalid(format!("page {} has no image {}", page + 1, index + 1))))?;
+        .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("page {} has no image {}", page + 1, index + 1))))?;
     let c = match change {
-        ImageEdit::Move(to) => pdfox_edit::ImageChange::Transform(pdfox_edit::rect_to_rect(img.rect, *to)),
-        ImageEdit::Transform(t) => pdfox_edit::ImageChange::Transform(*t),
+        ImageEdit::Move(to) => baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::rect_to_rect(img.rect, *to)),
+        ImageEdit::Transform(t) => baya_pdf_edit::ImageChange::Transform(*t),
         ImageEdit::Rotate(q) => {
-            pdfox_edit::ImageChange::Transform(pdfox_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), *q, false, false))
+            baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), *q, false, false))
         }
         ImageEdit::RotateBy(degrees) => {
-            let t = pdfox_edit::turn_by_degrees(img.visible_rect.unwrap_or(img.rect), *degrees)
-                .ok_or_else(|| EditError::Edit(pdfox_edit::EditError::Invalid("the rotation angle must be a finite number".into())))?;
-            pdfox_edit::ImageChange::Transform(t)
+            let t = baya_pdf_edit::turn_by_degrees(img.visible_rect.unwrap_or(img.rect), *degrees)
+                .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid("the rotation angle must be a finite number".into())))?;
+            baya_pdf_edit::ImageChange::Transform(t)
         }
         ImageEdit::Flip { horizontal } => {
-            pdfox_edit::ImageChange::Transform(pdfox_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), 0, *horizontal, !*horizontal))
+            baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), 0, *horizontal, !*horizontal))
         }
         ImageEdit::Replace { name, bytes } => {
             if img.is_form {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("grouped Form artwork cannot be replaced with a bitmap".into())));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("grouped Form artwork cannot be replaced with a bitmap".into())));
             }
-            pdfox_edit::ImageChange::Replace(embed_image(doc, name, bytes)?.0)
+            baya_pdf_edit::ImageChange::Replace(embed_image(doc, name, bytes)?.0)
         }
-        ImageEdit::Crop(keep) => pdfox_edit::ImageChange::Crop(*keep),
-        ImageEdit::Delete => pdfox_edit::ImageChange::Delete,
-        ImageEdit::Arrange(order) => pdfox_edit::ImageChange::Arrange(*order),
-        ImageEdit::RemoveCrop => pdfox_edit::ImageChange::RemoveCrop,
-        ImageEdit::Ungroup => pdfox_edit::ImageChange::Ungroup,
-        ImageEdit::Opacity(alpha) => pdfox_edit::ImageChange::Opacity(*alpha),
+        ImageEdit::Crop(keep) => baya_pdf_edit::ImageChange::Crop(*keep),
+        ImageEdit::Delete => baya_pdf_edit::ImageChange::Delete,
+        ImageEdit::Arrange(order) => baya_pdf_edit::ImageChange::Arrange(*order),
+        ImageEdit::RemoveCrop => baya_pdf_edit::ImageChange::RemoveCrop,
+        ImageEdit::Ungroup => baya_pdf_edit::ImageChange::Ungroup,
+        ImageEdit::Opacity(alpha) => baya_pdf_edit::ImageChange::Opacity(*alpha),
     };
-    let page_model = pdfox_model::pages(doc)
+    let page_model = baya_pdf_model::pages(doc)
         .into_iter()
         .nth(page)
-        .ok_or_else(|| EditError::Edit(pdfox_edit::EditError::Invalid(format!("page {} not found", page + 1))))?;
+        .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("page {} not found", page + 1))))?;
     let image_stream_ref = |doc: &craft_pdf::cos::Document, page: &craft_pdf::cos::Dict| {
         let contents = page.get(b"Contents")?;
         match &*doc.resolve(contents) {
@@ -502,10 +502,10 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
     };
     let target_stream_obj = image_stream_ref(doc, &page_model.dict);
 
-    let added_items: Vec<(usize, pdfox_edit::Added)> = pdfox_edit::list_added(doc).into_iter().filter(|a| a.page == page).enumerate().collect();
+    let added_items: Vec<(usize, baya_pdf_edit::Added)> = baya_pdf_edit::list_added(doc).into_iter().filter(|a| a.page == page).enumerate().collect();
     // Ownership belongs to the drawing stream, not the XObject: original and added images may
     // show the same resource without sharing an editable item.
-    let shows_image = |a: &pdfox_edit::Added| img.object.is_some_and(|t| matches!(&a.content, AddedContent::Image(ai) if ai.image == t));
+    let shows_image = |a: &baya_pdf_edit::Added| img.object.is_some_and(|t| matches!(&a.content, AddedContent::Image(ai) if ai.image == t));
     let matched_added = added_items.iter().find(|(_, a)| target_stream_obj == Some(a.obj) && (img.object.is_none() || shows_image(a)));
 
     let mut ai_to_update = None;
@@ -534,12 +534,12 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
         if should_promote {
             let marked_stream = if deleting {
                 // Delete first so the rewrite isolates the selected occurrence of a shared stream.
-                pdfox_edit::change_image(doc, page, index, &c)?;
+                baya_pdf_edit::change_image(doc, page, index, &c)?;
                 doc.get(page_model.obj)
                     .as_dict()
                     .and_then(|dict| image_stream_ref(doc, dict))
                     .filter(|&reference| reference != added_item.obj)
-                    .ok_or_else(|| pdfox_edit::EditError::Invalid("the rewritten image content stream is unavailable".into()))?
+                    .ok_or_else(|| baya_pdf_edit::EditError::Invalid("the rewritten image content stream is unavailable".into()))?
             } else {
                 added_item.obj
             };
@@ -547,7 +547,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                 d.remove(b"PCAdded");
                 d.remove(b"PCMark");
             })
-            .map_err(|e| EditError::Edit(pdfox_edit::EditError::Invalid(e.to_string())))?;
+            .map_err(|e| EditError::Edit(baya_pdf_edit::EditError::Invalid(e.to_string())))?;
             if deleting {
                 return Ok(());
             }
@@ -558,16 +558,16 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
 
     if let Some((added_idx, mut ai)) = ai_to_update {
         let view = Matrix(page_model.view_matrix(doc));
-        let to_display = view.invert().ok_or_else(|| EditError::Edit(pdfox_edit::EditError::Invalid("invalid page transform".into())))?;
+        let to_display = view.invert().ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid page transform".into())))?;
 
         match change {
             ImageEdit::Move(to) => {
                 ai.rect = to_display.bbox(*to);
-                pdfox_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Transform(_) | ImageEdit::Flip { .. } => {
-                let pdfox_edit::ImageChange::Transform(t) = c else {
-                    return Err(EditError::Edit(pdfox_edit::EditError::Invalid("expected transform".into())));
+                let baya_pdf_edit::ImageChange::Transform(t) = c else {
+                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("expected transform".into())));
                 };
                 let t_display = view.then(&Matrix(t)).then(&to_display);
                 let [ta, tb, tc, td, _, _] = t_display.0;
@@ -584,7 +584,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                         (false, false) => (1, true, false),
                     }
                 } else {
-                    return Err(EditError::Edit(pdfox_edit::EditError::Invalid(
+                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(
                         "non-axis-aligned transforms are not supported for added images".into(),
                     )));
                 };
@@ -593,7 +593,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                 ai.flip_v ^= toggle_v;
                 ai.rotation = (ai.rotation + quarters_ccw) % 4;
                 ai.rect = t_display.bbox(ai.rect);
-                pdfox_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Rotate(q) => {
                 let k = ((4 - q.rem_euclid(4)) % 4) as u8;
@@ -604,14 +604,14 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                     let (w, h) = (r[2] - r[0], r[3] - r[1]);
                     ai.rect = [cx - h / 2.0, cy - w / 2.0, cx + h / 2.0, cy + w / 2.0];
                 }
-                pdfox_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Replace { .. } => {
-                let pdfox_edit::ImageChange::Replace(new_image) = c else {
-                    return Err(EditError::Edit(pdfox_edit::EditError::Invalid("expected replace".into())));
+                let baya_pdf_edit::ImageChange::Replace(new_image) = c else {
+                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("expected replace".into())));
                 };
                 ai.image = new_image;
-                pdfox_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Crop(_)
             | ImageEdit::RemoveCrop
@@ -620,11 +620,11 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
             | ImageEdit::Delete
             | ImageEdit::Ungroup
             | ImageEdit::Opacity(_) => {
-                pdfox_edit::change_image(doc, page, index, &c)?;
+                baya_pdf_edit::change_image(doc, page, index, &c)?;
             }
         }
     } else {
-        pdfox_edit::change_image(doc, page, index, &c)?;
+        baya_pdf_edit::change_image(doc, page, index, &c)?;
     }
     Ok(())
 }
@@ -642,14 +642,14 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
     crate::content_lock::check(doc, edit)?;
     match edit {
         Edit::LockContent { page, target, locked } => crate::content_lock::set(doc, *page, *target, *locked)?,
-        Edit::RotatePages { pages, degrees } => pdfox_organize::rotate_pages(doc, pages, *degrees)?,
-        Edit::DeletePages { pages } => pdfox_organize::delete_pages(doc, pages)?,
-        Edit::MovePages { pages, to } => pdfox_organize::move_pages(doc, pages, *to)?,
-        Edit::ReversePages { pages } => pdfox_organize::reverse_pages(doc, pages)?,
+        Edit::RotatePages { pages, degrees } => baya_pdf_organize::rotate_pages(doc, pages, *degrees)?,
+        Edit::DeletePages { pages } => baya_pdf_organize::delete_pages(doc, pages)?,
+        Edit::MovePages { pages, to } => baya_pdf_organize::move_pages(doc, pages, *to)?,
+        Edit::ReversePages { pages } => baya_pdf_organize::reverse_pages(doc, pages)?,
         Edit::InsertBlankPage { at, width, height } => {
-            pdfox_organize::insert_blank_page(doc, *at, *width, *height)?;
+            baya_pdf_organize::insert_blank_page(doc, *at, *width, *height)?;
         }
-        Edit::SetInfo { key, value } => pdfox_organize::set_info(doc, key, value)?,
+        Edit::SetInfo { key, value } => baya_pdf_organize::set_info(doc, key, value)?,
         Edit::DuplicatePages { pages, at } | Edit::DuplicatePagesIndependent { pages, at } => {
             // A copy of a page cannot be tied back to the marks an earlier redaction of this edit
             // applied: text put back under a mark would sit on the copy, unchecked. Fail closed.
@@ -665,58 +665,58 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                 order.dedup();
                 if let Some(last) = order.last() {
                     let src = doc.clone();
-                    let copied = pdfox_organize::import_pages_with(
+                    let copied = baya_pdf_organize::import_pages_with(
                         doc,
                         &src,
                         &order,
                         at.unwrap_or_else(|| last.saturating_add(1)),
-                        pdfox_organize::FieldConflicts::Rename,
+                        baya_pdf_organize::FieldConflicts::Rename,
                     )?;
                     cx.renamed_fields = copied.renamed_fields;
                 }
             } else {
-                pdfox_organize::duplicate_pages(doc, pages, *at)?;
+                baya_pdf_organize::duplicate_pages(doc, pages, *at)?;
             }
             invalidate_form_script_snapshot(cx);
         }
         Edit::SpawnTemplate { name, at, rename } => {
-            pdfox_organize::spawn_template(doc, name, *at, *rename)?;
+            baya_pdf_organize::spawn_template(doc, name, *at, *rename)?;
         }
-        Edit::SetTemplateHidden { name, hidden } => pdfox_organize::set_template_hidden(doc, name, *hidden)?,
+        Edit::SetTemplateHidden { name, hidden } => baya_pdf_organize::set_template_hidden(doc, name, *hidden)?,
         Edit::ReplacePages { pages, name, bytes, src_pages } => {
             let src = crate::sources::open_source_into(name, bytes, doc)?;
-            pdfox_organize::replace_pages(doc, pages, &src, src_pages)?;
+            baya_pdf_organize::replace_pages(doc, pages, &src, src_pages)?;
         }
-        Edit::SetPageBox { pages, which, spec } => pdfox_organize::set_page_box(doc, pages, *which, *spec)?,
-        Edit::SetTransition { pages, spec } => pdfox_organize::set_transition(doc, pages, spec)?,
+        Edit::SetPageBox { pages, which, spec } => baya_pdf_organize::set_page_box(doc, pages, *which, *spec)?,
+        Edit::SetTransition { pages, spec } => baya_pdf_organize::set_transition(doc, pages, spec)?,
         Edit::InsertPagesFrom { name, bytes, pages, at, field_conflicts } => {
             let src = crate::sources::open_source_into(name, bytes, doc)?;
             let pages = match pages {
                 Some(p) => p.clone(),
-                None => (0..pdfox_organize::page_count(&src)?).collect(),
+                None => (0..baya_pdf_organize::page_count(&src)?).collect(),
             };
             // The file's bookmarks come along under one named after it, as in Combine Files.
             let title = std::path::Path::new(name).file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
-            let outcome = pdfox_organize::insert_file_pages(doc, &src, &title, &pages, *at, *field_conflicts)?;
+            let outcome = baya_pdf_organize::insert_file_pages(doc, &src, &title, &pages, *at, *field_conflicts)?;
             cx.renamed_fields = outcome.renamed_fields;
             invalidate_form_script_snapshot(cx);
         }
         Edit::AddBookmark { parent, index, title, page, left, top } => {
-            pdfox_organize::add_bookmark_at(doc, parent, *index, title, *page, *left, *top)?;
+            baya_pdf_organize::add_bookmark_at(doc, parent, *index, title, *page, *left, *top)?;
         }
-        Edit::RenameBookmark { path, title } => pdfox_organize::rename_bookmark(doc, path, title)?,
-        Edit::DeleteBookmark { path } => pdfox_organize::delete_bookmark(doc, path)?,
+        Edit::RenameBookmark { path, title } => baya_pdf_organize::rename_bookmark(doc, path, title)?,
+        Edit::DeleteBookmark { path } => baya_pdf_organize::delete_bookmark(doc, path)?,
         Edit::MoveBookmark { from, to_parent, index } => {
-            pdfox_organize::move_bookmark(doc, from, to_parent, *index)?;
+            baya_pdf_organize::move_bookmark(doc, from, to_parent, *index)?;
         }
-        Edit::SetBookmarkPage { path, page } => pdfox_organize::set_bookmark_page(doc, path, *page)?,
-        Edit::SetBookmarkColor { path, color } => pdfox_organize::set_bookmark_color(doc, path, *color)?,
-        Edit::SetBookmarkStyle { path, bold, italic } => pdfox_organize::set_bookmark_style(doc, path, *bold, *italic)?,
+        Edit::SetBookmarkPage { path, page } => baya_pdf_organize::set_bookmark_page(doc, path, *page)?,
+        Edit::SetBookmarkColor { path, color } => baya_pdf_organize::set_bookmark_color(doc, path, *color)?,
+        Edit::SetBookmarkStyle { path, bold, italic } => baya_pdf_organize::set_bookmark_style(doc, path, *bold, *italic)?,
         Edit::ImportBookmarks { parent, index, bookmarks, replace } => {
-            pdfox_organize::import_outline(doc, parent, *index, bookmarks, *replace)?;
+            baya_pdf_organize::import_outline(doc, parent, *index, bookmarks, *replace)?;
         }
         Edit::BookmarksFromStructure => {
-            pdfox_organize::add_bookmark_tree(doc, "Untitled", &crate::suggest_outline::structure_entries(doc).0)?;
+            baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &crate::suggest_outline::structure_entries(doc).0)?;
         }
         Edit::BookmarksFromTextStyles { levels } => {
             if levels.is_empty() {
@@ -736,9 +736,9 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             if entries.is_empty() {
                 return Err(EditError::Invalid("no text is set in the chosen styles".into()));
             }
-            pdfox_organize::add_bookmark_tree(doc, "Untitled", &entries)?;
+            baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &entries)?;
         }
-        Edit::NumberPages { from, to, style, prefix, first } => pdfox_organize::number_pages(doc, *from, *to, *style, prefix, *first)?,
+        Edit::NumberPages { from, to, style, prefix, first } => baya_pdf_organize::number_pages(doc, *from, *to, *style, prefix, *first)?,
         Edit::AddMeasurement(m) => {
             measure::add(doc, m, &cx.meta())?;
         }
@@ -755,7 +755,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::PasteComments { xfdf, page, offset } => {
             // Names from the edit's own id generator: unique to this paste within the document.
             let prefix = cx.meta().id;
-            let report = pdfox_xfdf::import_comments(doc, xfdf, Some(*page), Some(&prefix), *offset)?;
+            let report = baya_pdf_xfdf::import_comments(doc, xfdf, Some(*page), Some(&prefix), *offset)?;
             if report.comments == 0 {
                 return Err(EditError::Invalid("the clipboard holds no comments".into()));
             }
@@ -767,9 +767,9 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             let line = line.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(crate::MAX_STAMP_LINE).collect::<String>());
             let picture = (src.size.0.max(1.0), src.size.1.max(1.0));
             // A text line adds its band under the picture, and widens the stamp to fit (#1741).
-            let (sw, sh) = pdfox_annot::custom_stamp_size(picture, line.as_deref());
+            let (sw, sh) = baya_pdf_annot::custom_stamp_size(picture, line.as_deref());
             let natural = rect[2] == rect[0] && rect[3] == rect[1];
-            let rotation = pdfox_organize::page_rotation(doc, *page)?;
+            let rotation = baya_pdf_organize::page_rotation(doc, *page)?;
             // The picture as displayed: a quarter turn swaps its sides in user space.
             let (dw, dh) = if matches!(rotation, 90 | 270) { (sh, sw) } else { (sw, sh) };
             let rect = if natural {
@@ -780,69 +780,69 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                 fit_picture(*rect, dw, dh)
             };
             let shape = Shape::CustomStamp { rect, name: name.clone(), picture: src.xobject, image: src.image, size: picture, line };
-            let style = pdfox_annot::Style::default_for(&shape);
+            let style = baya_pdf_annot::Style::default_for(&shape);
             let new = NewAnnotation { page: *page, shape, style, contents: name.clone(), author: author.clone() };
-            let index = pdfox_annot::add_annotation(doc, &new, &cx.meta())?;
-            pdfox_annot::orient_image_stamp(doc, *page, index, rotation)?;
+            let index = baya_pdf_annot::add_annotation(doc, &new, &cx.meta())?;
+            baya_pdf_annot::orient_image_stamp(doc, *page, index, rotation)?;
         }
         Edit::AddModel3d { page, rect, model, poster, activation, name } => {
             // A file that is not a model is refused before its poster is brought in.
-            pdfox_annot::check_model(model)?;
+            baya_pdf_annot::check_model(model)?;
             let poster = match poster {
                 Some(file) => Some(model_poster(doc, *rect, file)?),
                 None => None,
             };
-            let new = pdfox_annot::NewModel3d { page: *page, rect: *rect, model, activation: *activation, poster, contents: name };
-            pdfox_annot::add_3d_model(doc, &new, &cx.meta())?;
+            let new = baya_pdf_annot::NewModel3d { page: *page, rect: *rect, model, activation: *activation, poster, contents: name };
+            baya_pdf_annot::add_3d_model(doc, &new, &cx.meta())?;
         }
-        Edit::DeleteAnnotation { page, index } => pdfox_annot::delete_annotation(doc, *page, *index)?,
-        Edit::SetAnnotationContents { page, index, text } => pdfox_annot::set_contents(doc, *page, *index, text, &cx.meta())?,
+        Edit::DeleteAnnotation { page, index } => baya_pdf_annot::delete_annotation(doc, *page, *index)?,
+        Edit::SetAnnotationContents { page, index, text } => baya_pdf_annot::set_contents(doc, *page, *index, text, &cx.meta())?,
         Edit::ReplyToAnnotation { page, index, text, author } => {
-            pdfox_annot::add_reply(doc, *page, *index, text, author, &cx.meta())?;
+            baya_pdf_annot::add_reply(doc, *page, *index, text, author, &cx.meta())?;
         }
         Edit::SetAnnotationStatus { page, index, state, author } => {
-            pdfox_annot::set_review_state(doc, *page, *index, *state, author, &cx.meta())?;
+            baya_pdf_annot::set_review_state(doc, *page, *index, *state, author, &cx.meta())?;
         }
         Edit::EraseInk { page, index, path, radius } => {
-            pdfox_annot::erase_ink(doc, *page, *index, path, *radius, &cx.meta())?;
+            baya_pdf_annot::erase_ink(doc, *page, *index, path, *radius, &cx.meta())?;
         }
         Edit::FixHairlines { pages, settings } => {
-            let fixed = pdfox_edit::fix_hairlines(doc, pages, settings)?;
+            let fixed = baya_pdf_edit::fix_hairlines(doc, pages, settings)?;
             if fixed.lines == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("no hairlines found on those pages".into())));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("no hairlines found on those pages".into())));
             }
         }
         Edit::RenameInk { from, to } => {
-            let done = pdfox_edit::rename_ink(doc, from, to)?;
+            let done = baya_pdf_edit::rename_ink(doc, from, to)?;
             if !done.complete {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid(format!(
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(format!(
                     "the rename stopped at a limit or an object it couldn't read, so a colour space may still name the ink {from}; the document was not changed"
                 ))));
             }
             if done.spaces == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid(format!("no colour space names the ink {from}"))));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("no colour space names the ink {from}"))));
             }
         }
         Edit::AddAttachment { name, bytes, description, mime } => {
-            pdfox_organize::add_attachment(doc, name, bytes, description.as_deref(), mime.as_deref(), cx.date.as_deref())?;
+            baya_pdf_organize::add_attachment(doc, name, bytes, description.as_deref(), mime.as_deref(), cx.date.as_deref())?;
         }
-        Edit::DeleteAttachment { key } => pdfox_organize::delete_attachment(doc, key)?,
+        Edit::DeleteAttachment { key } => baya_pdf_organize::delete_attachment(doc, key)?,
         Edit::ConvertColours { pages, settings } => {
-            let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, t: pdfox_edit::ColourTarget| {
+            let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, t: baya_pdf_edit::ColourTarget| {
                 let target = match t {
-                    pdfox_edit::ColourTarget::Gray => pdfox_optimize::ImageTarget::Gray,
-                    pdfox_edit::ColourTarget::Rgb => pdfox_optimize::ImageTarget::Rgb,
-                    pdfox_edit::ColourTarget::Cmyk => pdfox_optimize::ImageTarget::Cmyk,
+                    baya_pdf_edit::ColourTarget::Gray => baya_pdf_optimize::ImageTarget::Gray,
+                    baya_pdf_edit::ColourTarget::Rgb => baya_pdf_optimize::ImageTarget::Rgb,
+                    baya_pdf_edit::ColourTarget::Cmyk => baya_pdf_optimize::ImageTarget::Cmyk,
                 };
-                pdfox_optimize::recolour_image(doc, s, target)
+                baya_pdf_optimize::recolour_image(doc, s, target)
             };
-            let done = pdfox_edit::convert_colours(doc, pages, settings, &mut recolour)?;
+            let done = baya_pdf_edit::convert_colours(doc, pages, settings, &mut recolour)?;
             if done.colours == 0 && done.images == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("nothing on those pages needed converting".into())));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("nothing on those pages needed converting".into())));
             }
         }
         Edit::ConvertSpotsToProcess { inks } => {
-            let done = pdfox_edit::convert_spots_to_process(doc, inks)?;
+            let done = baya_pdf_edit::convert_spots_to_process(doc, inks)?;
             if done.converted() == 0 {
                 let why = done.refused.first().map_or_else(
                     || "no spot ink to convert was found".to_owned(),
@@ -854,19 +854,19 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                         }
                     },
                 );
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid(why)));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(why)));
             }
         }
         Edit::EditAttachmentDescription { key, description } => {
-            pdfox_organize::set_attachment_description(doc, key, description.as_deref())?;
+            baya_pdf_organize::set_attachment_description(doc, key, description.as_deref())?;
         }
         Edit::ReplaceText { page, quads, text, author, strike, caret } => {
             // One `/NM` each: the strikeout is grouped with the caret, and XFDF names that link by
             // the caret's `/NM` (#2666).
             let (strike_meta, caret_meta) = (cx.meta(), cx.meta());
-            pdfox_annot::add_text_replacement(
+            baya_pdf_annot::add_text_replacement(
                 doc,
-                pdfox_annot::TextReplacement {
+                baya_pdf_annot::TextReplacement {
                     page: *page,
                     quads,
                     replacement: text,
@@ -879,15 +879,15 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             )?;
         }
         Edit::MarkAnnotation { page, index, marked, author } => {
-            pdfox_annot::set_marked(doc, *page, *index, *marked, author, &cx.meta())?;
+            baya_pdf_annot::set_marked(doc, *page, *index, *marked, author, &cx.meta())?;
         }
-        Edit::LockAnnotation { page, index, locked } => pdfox_annot::set_locked(doc, *page, *index, *locked)?,
+        Edit::LockAnnotation { page, index, locked } => baya_pdf_annot::set_locked(doc, *page, *index, *locked)?,
         Edit::SetNotePrintable { page, index, printable } => crate::comments::set_note_printable(doc, *page, *index, *printable)?,
         Edit::MoveAnnotation { page, index, dx, dy } => crate::comments::move_annotation(doc, *page, *index, *dx, *dy, &cx.meta())?,
-        Edit::ReshapeAnnotation { page, index, points } => pdfox_annot::set_points(doc, *page, *index, points, &cx.meta())?,
-        Edit::SetAnnotationPopup { page, index, rect, open } => pdfox_annot::set_popup(doc, *page, *index, *rect, *open, &cx.meta())?,
+        Edit::ReshapeAnnotation { page, index, points } => baya_pdf_annot::set_points(doc, *page, *index, points, &cx.meta())?,
+        Edit::SetAnnotationPopup { page, index, rect, open } => baya_pdf_annot::set_popup(doc, *page, *index, *rect, *open, &cx.meta())?,
         Edit::SetMarkupRange { page, index, quads } => {
-            pdfox_annot::set_quads(doc, *page, *index, quads, &cx.meta())?;
+            baya_pdf_annot::set_quads(doc, *page, *index, quads, &cx.meta())?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
         }
         Edit::TransformNote { page, index, rect, angle, aspect } => {
@@ -909,7 +909,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                 doc,
                 *page,
                 *index,
-                pdfox_annot::StyleChange { color: *color, opacity: *opacity, width: *width, endings: endings.clone() },
+                baya_pdf_annot::StyleChange { color: *color, opacity: *opacity, width: *width, endings: endings.clone() },
                 &meta,
             )?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
@@ -917,41 +917,41 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         }
         Edit::FillAnnotation { page, index, fill } => crate::comments::set_fill(doc, *page, *index, *fill, &cx.meta())?,
         Edit::PartOpacity { page, index, fill, text } => {
-            pdfox_annot::set_part_opacity(doc, *page, *index, *fill, *text, &cx.meta())?;
+            baya_pdf_annot::set_part_opacity(doc, *page, *index, *fill, *text, &cx.meta())?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
             crate::comments::rectangle::apply(doc, *page, *index)?;
         }
-        Edit::FontSizeAnnotation { page, index, size } => pdfox_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
-        Edit::BorderColorAnnotation { page, index, color } => pdfox_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
-        Edit::BorderShapeAnnotation { page, index, shape } => pdfox_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
+        Edit::FontSizeAnnotation { page, index, size } => baya_pdf_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
+        Edit::BorderColorAnnotation { page, index, color } => baya_pdf_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
+        Edit::BorderShapeAnnotation { page, index, shape } => baya_pdf_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
         Edit::SetAnnotationInfo { page, index, author, subject, icon } => {
             let meta = cx.meta();
             if icon.is_some() {
                 crate::comments::restyle_note(doc, *page, *index, true, |doc| {
-                    pdfox_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), *icon, &meta)
+                    baya_pdf_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), *icon, &meta)
                 })?;
             } else {
-                pdfox_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), None, &meta)?;
+                baya_pdf_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), None, &meta)?;
             }
         }
         Edit::SetFieldValue { name, value } => {
             let mut set = |doc: &mut craft_pdf::cos::Document, value: &FieldValue| match cx.js.as_mut() {
-                Some(js) => pdfox_forms::set_value_with(doc, name, value, js),
-                None => pdfox_forms::set_value(doc, name, value),
+                Some(js) => baya_pdf_forms::set_value_with(doc, name, value, js),
+                None => baya_pdf_forms::set_value(doc, name, value),
             };
             // A date typed by another of an XFA date field's patterns is kept in the first, before
             // the field's format reads it more loosely (`18OCT16` in a `YYYYMMDD|DDMMMYY` field is
             // the 18th of October 2016, not a day of 2018).
-            let laid_out = pdfox_xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
+            let laid_out = baya_pdf_xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
             let typed = if laid_out { xfa::typed_date(doc, cx.xfa.as_deref(), name, value) } else { None };
             set(doc, typed.as_ref().unwrap_or(value))?;
         }
         Edit::ApplyScriptChanges { changes } => match cx.js.as_mut() {
             Some(js) => {
                 js.invalidate_field_snapshots();
-                pdfox_forms::apply_script_changes(doc, changes, js)?;
+                baya_pdf_forms::apply_script_changes(doc, changes, js)?;
             }
-            None => pdfox_forms::apply_script_changes(doc, changes, &mut pdfox_forms::NoScripts)?,
+            None => baya_pdf_forms::apply_script_changes(doc, changes, &mut baya_pdf_forms::NoScripts)?,
         },
         Edit::XfaEvent { som, activity } => {
             let tpl = cx.xfa.clone().ok_or_else(|| EditError::Invalid("this is not a laid-out XFA form, or JavaScript is off".into()))?;
@@ -987,13 +987,13 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                 Edit::SetFieldImageTarget { object, .. } => Some(*object),
                 _ => None,
             };
-            if object.is_some_and(|object| !pdfox_forms::fields(doc).iter().any(|f| f.name == *name && f.obj == object)) {
+            if object.is_some_and(|object| !baya_pdf_forms::fields(doc).iter().any(|f| f.name == *name && f.obj == object)) {
                 return Err(EditError::Invalid("the selected image field is no longer available".into()));
             }
             // As filling a value does: a read-only field keeps its picture.
-            let read_only = |f: &pdfox_forms::Field| f.name == *name && f.read_only() && object.is_none_or(|object| f.obj == object);
-            if pdfox_forms::fields(doc).iter().any(read_only) {
-                return Err(pdfox_forms::FormError::ReadOnly(name.clone()).into());
+            let read_only = |f: &baya_pdf_forms::Field| f.name == *name && f.read_only() && object.is_none_or(|object| f.obj == object);
+            if baya_pdf_forms::fields(doc).iter().any(read_only) {
+                return Err(baya_pdf_forms::FormError::ReadOnly(name.clone()).into());
             }
             let (img, _) = embed_image(doc, name, image)?;
             let px = match &*doc.get(img) {
@@ -1004,22 +1004,22 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             // laid-out form shows it from there: so only pictures the layout can show, and only
             // for image fields (a laid-out one carries its SOM path; a static form's field name
             // is its path).
-            let is_xfa = pdfox_xfa::read_packets(doc).ok().flatten().is_some();
+            let is_xfa = baya_pdf_xfa::read_packets(doc).ok().flatten().is_some();
             let image_field =
-                is_xfa && pdfox_forms::fields(doc).iter().any(|f| f.name == *name && f.button == Some(pdfox_forms::af::ButtonAction::ImportIcon));
+                is_xfa && baya_pdf_forms::fields(doc).iter().any(|f| f.name == *name && f.button == Some(baya_pdf_forms::af::ButtonAction::ImportIcon));
             if image_field {
                 let Some(content_type) = image_content_type(image) else {
                     return Err(EditError::Invalid(format!("{name}: an XFA form keeps a PNG, JPEG, GIF, BMP or TIFF picture; choose one of those")));
                 };
-                pdfox_forms::set_button_icon_target(doc, name, object, img, px)?;
-                let som = pdfox_xfa::fields_by_som(doc).into_iter().find(|(_, n)| n == name).map(|(s, _)| s).unwrap_or_else(|| name.clone());
+                baya_pdf_forms::set_button_icon_target(doc, name, object, img, px)?;
+                let som = baya_pdf_xfa::fields_by_som(doc).into_iter().find(|(_, n)| n == name).map(|(s, _)| s).unwrap_or_else(|| name.clone());
                 // Bindings belong to the template and still apply when scripts are disabled.
                 let template = cx.xfa.clone().or_else(|| xfa::template(doc));
                 let path = match template.as_deref() {
-                    Some(tpl) => pdfox_xfa::data_path(tpl, &som),
-                    None => pdfox_xfa::som_to_path(&som),
+                    Some(tpl) => baya_pdf_xfa::data_path(tpl, &som),
+                    None => baya_pdf_xfa::som_to_path(&som),
                 };
-                let r = pdfox_xfa::write_data_image(doc, &path, content_type, image, cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
+                let r = baya_pdf_xfa::write_data_image(doc, &path, content_type, image, cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
                 if !r.written && r.warnings.is_empty() {
                     return Err(EditError::Write(format!("{name}: the picture could not be written into the form's data")));
                 }
@@ -1027,59 +1027,59 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                 cx.xfa_out.errors.extend(r.warnings);
                 xfa_after_data_change(doc, cx, false)?;
             } else {
-                pdfox_forms::set_button_icon_target(doc, name, object, img, px)?;
+                baya_pdf_forms::set_button_icon_target(doc, name, object, img, px)?;
             }
         }
         Edit::ResetForm { names } => {
             if let Some(js) = cx.js.as_mut() {
-                pdfox_forms::reset_with_formatting(doc, names.as_deref(), js, !cx.defer_reset_callbacks)?;
+                baya_pdf_forms::reset_with_formatting(doc, names.as_deref(), js, !cx.defer_reset_callbacks)?;
             } else {
-                pdfox_forms::reset(doc, names.as_deref())?;
+                baya_pdf_forms::reset(doc, names.as_deref())?;
             }
         }
         Edit::AddField { page, rect, kind, name } => {
-            pdfox_forms::add_field(doc, *page, *rect, kind, name.as_deref())?;
+            baya_pdf_forms::add_field(doc, *page, *rect, kind, name.as_deref())?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::SetFieldProps { name, props } => {
-            pdfox_forms::set_props(doc, name, props)?;
+            baya_pdf_forms::set_props(doc, name, props)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::DuplicateField { name, pages } => {
-            if pdfox_forms::duplicate_field(doc, name, pages)? == 0 {
-                return Err(EditError::Form(pdfox_forms::FormError::Invalid(format!("{name} is already on those pages"))));
+            if baya_pdf_forms::duplicate_field(doc, name, pages)? == 0 {
+                return Err(EditError::Form(baya_pdf_forms::FormError::Invalid(format!("{name} is already on those pages"))));
             }
             invalidate_form_script_snapshot(cx);
         }
         Edit::PasteField { name, widgets, page, offset } => {
-            pdfox_forms::paste_field(doc, name, widgets, *page, *offset)?;
+            baya_pdf_forms::paste_field(doc, name, widgets, *page, *offset)?;
         }
         Edit::DeleteField { name } => {
-            pdfox_forms::delete_field(doc, name)?;
+            baya_pdf_forms::delete_field(doc, name)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::DeleteWidget { name, widget } => {
-            pdfox_forms::delete_widget(doc, name, *widget)?;
+            baya_pdf_forms::delete_widget(doc, name, *widget)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::CopyField { source, widget, page, rect, name } => {
-            pdfox_forms::copy_field(doc, source, *widget, *page, *rect, name)?;
+            baya_pdf_forms::copy_field(doc, source, *widget, *page, *rect, name)?;
             invalidate_form_script_snapshot(cx);
         }
-        Edit::SetTabOrder { pages, order } => pdfox_forms::set_tab_order(doc, pages, *order)?,
-        Edit::MoveInTabOrder { name, earlier } => pdfox_forms::move_in_tab_order(doc, name, *earlier)?,
+        Edit::SetTabOrder { pages, order } => baya_pdf_forms::set_tab_order(doc, pages, *order)?,
+        Edit::MoveInTabOrder { name, earlier } => baya_pdf_forms::move_in_tab_order(doc, name, *earlier)?,
         // As after a script edit: the values the new order gives show at once.
         Edit::SetCalculationOrder { names } => {
-            pdfox_forms::set_calculation_order(doc, names)?;
+            baya_pdf_forms::set_calculation_order(doc, names)?;
             if let Some(js) = cx.js.as_mut() {
                 js.invalidate_calculations();
             }
             match cx.js.as_mut() {
-                Some(js) => pdfox_forms::recalculate_with(doc, js)?,
-                None => pdfox_forms::recalculate(doc)?,
+                Some(js) => baya_pdf_forms::recalculate_with(doc, js)?,
+                None => baya_pdf_forms::recalculate(doc)?,
             };
         }
-        Edit::SetInitialView(v) => pdfox_organize::set_initial_view(doc, v)?,
+        Edit::SetInitialView(v) => baya_pdf_organize::set_initial_view(doc, v)?,
         Edit::AutoTagText => {
             a11y::autotag_text(doc).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
@@ -1097,23 +1097,23 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             a11y::move_tag(doc, *object, *anchor, *placement).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
         Edit::EditTextLine { page, line, text } => {
-            pdfox_edit::replace_line(doc, *page, *line, text)?;
+            baya_pdf_edit::replace_line(doc, *page, *line, text)?;
         }
         Edit::SetFieldScript { name, event, script } => {
-            pdfox_forms::set_field_script(doc, name, event, script.as_deref())?;
+            baya_pdf_forms::set_field_script(doc, name, event, script.as_deref())?;
             if let Some(js) = cx.js.as_mut() {
                 js.invalidate_calculations();
             }
             match cx.js.as_mut() {
-                Some(js) => pdfox_forms::recalculate_with(doc, js)?,
-                None => pdfox_forms::recalculate(doc)?,
+                Some(js) => baya_pdf_forms::recalculate_with(doc, js)?,
+                None => baya_pdf_forms::recalculate(doc)?,
             };
         }
         Edit::ConvertPdfA { level } => {
-            pdfox_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
+            baya_pdf_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
         }
-        Edit::RemoveStandardId { standard } => pdfox_organize::remove_standard_id(doc, *standard)?,
-        Edit::SetDocumentScript { name, script } => pdfox_forms::set_document_script(doc, name, script.as_deref())?,
+        Edit::RemoveStandardId { standard } => baya_pdf_organize::remove_standard_id(doc, *standard)?,
+        Edit::SetDocumentScript { name, script } => baya_pdf_forms::set_document_script(doc, name, script.as_deref())?,
         Edit::AddOcrText { page, words } => {
             crate::ocr::layer::add_text(doc, *page, words)?;
         }
@@ -1122,7 +1122,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::MoveVectorArtwork { page, index, rect } => crate::artwork::move_artwork(doc, *page, *index, *rect)?,
         Edit::DeleteVectorArtwork { page, index } => crate::artwork::delete_artwork(doc, *page, *index)?,
         Edit::DeleteComponents { page, targets } => delete_components(doc, *page, targets, cx)?,
-        Edit::MoveObjects { page, objects, offset } => pdfox_edit::move_objects(doc, *page, objects, *offset)?,
+        Edit::MoveObjects { page, objects, offset } => baya_pdf_edit::move_objects(doc, *page, objects, *offset)?,
         Edit::DeleteObjects { page, objects } => crate::object_clip::delete(doc, *page, objects, |doc, edit| run_edit(doc, edit, cx))?,
         Edit::PasteObjects { page, clip, offset } => crate::object_clip::paste(doc, *page, clip, *offset)?,
         Edit::FramedText(framed) => framed.apply(doc, |doc, edit| run_edit(doc, edit, cx))?,
@@ -1130,7 +1130,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             added_text::rewrite(doc, *page, *block, text, style)?;
         }
         Edit::PrepareText { page } => {
-            let result = pdfox_edit::text::forms::prepare(doc, *page)?;
+            let result = baya_pdf_edit::text::forms::prepare(doc, *page)?;
             if result.expanded == 0 && result.repaired_fonts == 0 {
                 return Err(EditError::Invalid(
                     result.refused.first().cloned().unwrap_or_else(|| "this page has no supported grouped text to prepare".into()),
@@ -1139,7 +1139,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             cx.prepared = Some(result);
         }
         Edit::RegisterTextFont { page, bytes } => {
-            pdfox_edit::text::register_text_font(doc, *page, bytes)?;
+            baya_pdf_edit::text::register_text_font(doc, *page, bytes)?;
         }
         Edit::MarkDecorative { figure } => {
             let r = craft_pdf::cos::ObjRef::new(*figure, doc.generation(*figure));
@@ -1155,78 +1155,78 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             a11y::layout_table_to_blocks(doc, *object).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
         Edit::AddPrinterMarks { pages, settings, replace } => {
-            pdfox_edit::add_printer_marks(doc, pages, settings, *replace)?;
+            baya_pdf_edit::add_printer_marks(doc, pages, settings, *replace)?;
         }
         Edit::AddHeaderFooter { pages, settings, replace } => {
             let date = cx.today;
-            pdfox_edit::add_header_footer(doc, pages, settings, *replace, &pdfox_edit::Context { date })?;
+            baya_pdf_edit::add_header_footer(doc, pages, settings, *replace, &baya_pdf_edit::Context { date })?;
         }
         Edit::UpdateHeaderFooter { old, pages, settings } => {
             let date = cx.today;
-            pdfox_edit::update_header_footer(doc, old, pages, settings, &pdfox_edit::Context { date })?;
+            baya_pdf_edit::update_header_footer(doc, old, pages, settings, &baya_pdf_edit::Context { date })?;
         }
         Edit::AddWatermark { pages, settings, replace, file } => {
             let mut s = settings.clone();
             if let Some(f) = file {
                 s.source = Some(mark_source(doc, f)?);
             }
-            pdfox_edit::add_watermark(doc, pages, &s, *replace)?
+            baya_pdf_edit::add_watermark(doc, pages, &s, *replace)?
         }
         Edit::AddBackground { pages, settings, replace, file } => {
             let mut s = settings.clone();
             if let Some(f) = file {
                 s.source = Some(mark_source(doc, f)?);
             }
-            pdfox_edit::add_background(doc, pages, &s, *replace)?
+            baya_pdf_edit::add_background(doc, pages, &s, *replace)?
         }
         Edit::RemoveMarks { kind } => {
-            let n = pdfox_model::pages(doc).len();
-            if pdfox_edit::remove_marks(doc, &(0..n).collect::<Vec<_>>(), *kind)? == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("there is nothing to remove".into())));
+            let n = baya_pdf_model::pages(doc).len();
+            if baya_pdf_edit::remove_marks(doc, &(0..n).collect::<Vec<_>>(), *kind)? == 0 {
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("there is nothing to remove".into())));
             }
         }
         Edit::RemoveBates => {
-            let n = pdfox_model::pages(doc).len();
-            if pdfox_edit::remove_bates(doc, &(0..n).collect::<Vec<_>>())? == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid(
+            let n = baya_pdf_model::pages(doc).len();
+            if baya_pdf_edit::remove_bates(doc, &(0..n).collect::<Vec<_>>())? == 0 {
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(
                     "there are no marked Bates numbers to remove (ones Baya PDF added as headers and footers without the Bates marker come off with Remove header & footer)"
                         .into(),
                 )));
             }
         }
         Edit::AddText { page, text } => {
-            pdfox_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
+            baya_pdf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
         }
         Edit::AddImage { page, rect, name, bytes } => {
             let (image, natural) = embed_image(doc, name, bytes)?;
             let rect = match rect {
                 Some(r) => *r,
                 None => {
-                    let p = pdfox_model::pages(doc).swap_remove(*page);
+                    let p = baya_pdf_model::pages(doc).swap_remove(*page);
                     let (pw, ph) = p.display_size(doc);
                     let k = ((pw * 0.8) / natural.0).min((ph * 0.8) / natural.1).min(1.0);
                     let (w, h) = (natural.0 * k, natural.1 * k);
                     [(pw - w) / 2.0, (ph - h) / 2.0, (pw + w) / 2.0, (ph + h) / 2.0]
                 }
             };
-            pdfox_edit::add_content(doc, *page, &AddedContent::Image(pdfox_edit::AddedImage::new(rect, image)))?;
+            baya_pdf_edit::add_content(doc, *page, &AddedContent::Image(baya_pdf_edit::AddedImage::new(rect, image)))?;
         }
-        Edit::UpdateContent { page, index, content } => pdfox_edit::update_content(doc, *page, *index, content)?,
-        Edit::DeleteContent { page, index } => pdfox_edit::delete_content(doc, *page, *index)?,
+        Edit::UpdateContent { page, index, content } => baya_pdf_edit::update_content(doc, *page, *index, content)?,
+        Edit::DeleteContent { page, index } => baya_pdf_edit::delete_content(doc, *page, *index)?,
         Edit::ReplaceImage { page, index, name, bytes } => {
-            let item = pdfox_edit::list_added(doc).into_iter().filter(|a| a.page == *page).nth(*index);
+            let item = baya_pdf_edit::list_added(doc).into_iter().filter(|a| a.page == *page).nth(*index);
             let Some(AddedContent::Image(old)) = item.map(|a| a.content) else {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("that item is not an image".into())));
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("that item is not an image".into())));
             };
             let (image, _) = embed_image(doc, name, bytes)?;
-            pdfox_edit::update_content(doc, *page, *index, &AddedContent::Image(pdfox_edit::AddedImage { image, ..old }))?;
+            baya_pdf_edit::update_content(doc, *page, *index, &AddedContent::Image(baya_pdf_edit::AddedImage { image, ..old }))?;
         }
         Edit::PasteContent { page, content, file } => {
             let content = match content {
                 AddedContent::Text(_) => content.clone(),
                 AddedContent::Image(img) => {
                     let Some((name, bytes)) = file else {
-                        return Err(EditError::Edit(pdfox_edit::EditError::Invalid("a pasted image needs its picture".into())));
+                        return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("a pasted image needs its picture".into())));
                     };
                     // The same picture in this document (copied here, pasted here before, or an
                     // identical file): drawn again from the one image object rather than stored twice.
@@ -1238,40 +1238,40 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                             None => embed_image(doc, name, bytes)?.0,
                         }
                     };
-                    AddedContent::Image(pdfox_edit::AddedImage { image, ..img.clone() })
+                    AddedContent::Image(baya_pdf_edit::AddedImage { image, ..img.clone() })
                 }
             };
-            pdfox_edit::add_content(doc, *page, &content)?;
+            baya_pdf_edit::add_content(doc, *page, &content)?;
         }
         Edit::ApplyRedactions { pages } => {
-            let model = pdfox_model::pages(doc);
+            let model = baya_pdf_model::pages(doc);
             cx.redaction_marks.extend(
-                pdfox_redact::marks(doc)
+                baya_pdf_redact::marks(doc)
                     .into_iter()
                     .filter(|m| pages.as_ref().is_none_or(|p| p.contains(&m.page)))
                     .filter_map(|m| model.get(m.page).map(|p| (p.obj, m))),
             );
-            let report = pdfox_redact::apply(doc, pages.as_deref())?;
+            let report = baya_pdf_redact::apply(doc, pages.as_deref())?;
             cx.redaction_overlays.extend(report.overlays);
             cx.redaction_elsewhere = Some(report.still_holding);
             cx.redaction_identification = report.identification;
         }
         Edit::ClearRedactions => {
-            pdfox_redact::clear_marks(doc, None)?;
+            baya_pdf_redact::clear_marks(doc, None)?;
         }
         Edit::AddLink { page, rect, action, style } => {
-            pdfox_annot::links::add(doc, *page, *rect, action, style)?;
+            baya_pdf_annot::links::add(doc, *page, *rect, action, style)?;
         }
-        Edit::SetLink { page, index, rect, action, style } => pdfox_annot::links::set(doc, *page, *index, *rect, action.as_ref(), style.as_ref())?,
-        Edit::DeleteLink { page, index } => pdfox_annot::links::delete(doc, *page, *index)?,
+        Edit::SetLink { page, index, rect, action, style } => baya_pdf_annot::links::set(doc, *page, *index, *rect, action.as_ref(), style.as_ref())?,
+        Edit::DeleteLink { page, index } => baya_pdf_annot::links::delete(doc, *page, *index)?,
         Edit::RemoveLinks { pages } => {
-            if pdfox_annot::links::remove_all(doc, pages.as_deref())? == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("there are no links to remove".into())));
+            if baya_pdf_annot::links::remove_all(doc, pages.as_deref())? == 0 {
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("there are no links to remove".into())));
             }
         }
         Edit::AddLinks { links, style } => {
-            if pdfox_annot::links::add_many(doc, links, style)? == 0 {
-                return Err(EditError::Edit(pdfox_edit::EditError::Invalid("no web addresses were found".into())));
+            if baya_pdf_annot::links::add_many(doc, links, style)? == 0 {
+                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("no web addresses were found".into())));
             }
         }
         Edit::ImportData { name, bytes } if bytes.starts_with(b"%PDF-") => {
@@ -1281,12 +1281,12 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::ImportData { name, bytes } => {
             // An XFA form takes XFA data files (XDP, datasets, or a data document) as its data;
             // XFDF, FDF, Acrobat's XML and tables go the usual way.
-            let text = (pdfox_xfa::read_packets(doc).ok().flatten().is_some()).then(|| decode_data_file(bytes)).flatten();
+            let text = (baya_pdf_xfa::read_packets(doc).ok().flatten().is_some()).then(|| decode_data_file(bytes)).flatten();
             match text {
                 Some(Ok(text)) if is_xfa_data_file(&text) => {
                     let expect_root = cx.xfa.as_ref().and_then(|t| t.root.common.name.clone());
                     let r =
-                        pdfox_xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
+                        baya_pdf_xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
                     cx.xfa_datasets = r.stream.or(cx.xfa_datasets);
                     cx.xfa_out.errors.extend(r.warnings);
                     cx.xfa_out.console.push(format!("Imported XFA data: {} node(s)", r.nodes));
@@ -1298,13 +1298,13 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
                     // as a PDF when it is not a data file. A file the PDF reader cannot open keeps
                     // the data importer's error.
                     let mut data = doc.clone();
-                    match pdfox_xfdf::import(&mut data, bytes) {
+                    match baya_pdf_xfdf::import(&mut data, bytes) {
                         Ok(report) => {
                             // The importer hands back what the form refused. When that is all the
                             // file gave, nothing was imported: say so, and leave the document
                             // (and its Undo and Redo) as it was.
                             if report.fields == 0 && report.comments == 0 && !report.rejected.is_empty() {
-                                return Err(pdfox_xfdf::DataError::Refused(listed_names(&report.rejected)).into());
+                                return Err(baya_pdf_xfdf::DataError::Refused(listed_names(&report.rejected)).into());
                             }
                             note_skipped(&mut data, &report);
                             note_actions_dropped(&mut data, &report);
@@ -1322,18 +1322,18 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             }
         }
         Edit::RemoveHidden { which } => {
-            pdfox_redact::sanitize::remove_hidden(doc, which)?;
+            baya_pdf_redact::sanitize::remove_hidden(doc, which)?;
         }
         Edit::Sanitize => {
-            pdfox_redact::sanitize::sanitize(doc)?;
+            baya_pdf_redact::sanitize::sanitize(doc)?;
         }
         Edit::Flatten { comments, fields } => {
             // An XFA form's fields baked into the pages: the XFA goes too, or Adobe's viewers
             // would lay the form out again from its template over the baked pages. A dynamic
             // form that was never laid out keeps its XFA: without it only placeholders remain.
-            let shape = (*fields).then(|| pdfox_xfa::xfa_shape(doc)).flatten();
-            let n = pdfox_model::pages(doc).len();
-            pdfox_edit::flatten(doc, &(0..n).collect::<Vec<_>>(), *comments, *fields)?;
+            let shape = (*fields).then(|| baya_pdf_xfa::xfa_shape(doc)).flatten();
+            let n = baya_pdf_model::pages(doc).len();
+            baya_pdf_edit::flatten(doc, &(0..n).collect::<Vec<_>>(), *comments, *fields)?;
             match shape {
                 Some(shape) if shape.strippable() => strip_xfa(doc, cx)?,
                 Some(_) => cx.xfa_removed.push("The XFA was kept: this dynamic form was not laid out, so its fields were not baked in".into()),
@@ -1341,7 +1341,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             }
         }
         Edit::XfaToStatic => {
-            let Some(shape) = pdfox_xfa::xfa_shape(doc) else {
+            let Some(shape) = baya_pdf_xfa::xfa_shape(doc) else {
                 return Err(EditError::Invalid("this document is not an XFA form".into()));
             };
             if !shape.strippable() {
@@ -1350,8 +1350,8 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             strip_xfa(doc, cx)?;
         }
         Edit::FlattenFillSign => {
-            let n = pdfox_model::pages(doc).len();
-            pdfox_edit::flatten_fill_sign(doc, &(0..n).collect::<Vec<_>>())?;
+            let n = baya_pdf_model::pages(doc).len();
+            baya_pdf_edit::flatten_fill_sign(doc, &(0..n).collect::<Vec<_>>())?;
         }
         Edit::Protect(p) => {
             p.validate()?;
@@ -1396,7 +1396,7 @@ fn delete_components(doc: &mut craft_pdf::cos::Document, page: usize, targets: &
     let mut annotations = Vec::new();
     let mut text = Vec::new();
     let blocks = if targets.iter().any(|target| matches!(target, ComponentTarget::Text(_))) {
-        pdfox_edit::text_blocks(doc, page)?
+        baya_pdf_edit::text_blocks(doc, page)?
     } else {
         Vec::new()
     };
@@ -1423,11 +1423,11 @@ fn delete_components(doc: &mut craft_pdf::cos::Document, page: usize, targets: &
     }
     for (index, key) in text.into_iter().rev() {
         // Rewriting coincident text can remove several blocks at once.
-        if let Some(block) = key.find(&pdfox_edit::text_blocks(doc, page)?, index) {
+        if let Some(block) = key.find(&baya_pdf_edit::text_blocks(doc, page)?, index) {
             run_edit(doc, &text_edit(block), cx)?;
         }
     }
-    pdfox_annot::delete_annotations(doc, page, &annotations)?;
+    baya_pdf_annot::delete_annotations(doc, page, &annotations)?;
     Ok(())
 }
 

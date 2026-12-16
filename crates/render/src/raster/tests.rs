@@ -2636,7 +2636,7 @@ trailer << /Root 1 0 R >>
 
 /// A Highlight annotation without an appearance stream (common in older and generated files)
 /// was not drawn at all. Vendored hayro-interpret patch: its /QuadPoints are filled with /C at
-/// /CA, blended with Multiply, as Baya PDF draws its own highlights (pdfox-annot); MuPDF,
+/// /CA, blended with Multiply, as Baya PDF draws its own highlights (baya-pdf-annot); MuPDF,
 /// Poppler and PDFium draw these fixtures the same way. An /AP still wins, malformed
 /// /QuadPoints or no /C draw nothing, and Hidden, NoView and "Hide all comments" still apply.
 #[test]
@@ -10139,7 +10139,7 @@ trailer << /Root 1 0 R >>
         let p = r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale: 1.0, tag: 0, ..Default::default() });
         assert!(p.error.is_none(), "{base_font}: {:?}", p.error);
         let inked = p.rgba.as_chunks::<4>().0.iter().filter(|c| c[0] < 128).count();
-        if pdfox_fonts::document_japanese_font().is_none() {
+        if baya_pdf_fonts::document_japanese_font().is_none() {
             eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese face to check");
             continue;
         }
@@ -10172,7 +10172,7 @@ trailer << /Root 1 0 R >>
 
 #[test]
 fn japanese_substitute_missing_spaces_draw_no_ink() {
-    if pdfox_fonts::document_japanese_font().is_none() {
+    if baya_pdf_fonts::document_japanese_font().is_none() {
         eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese face to check");
         return;
     }
@@ -10182,7 +10182,7 @@ fn japanese_substitute_missing_spaces_draw_no_ink() {
 
 #[test]
 fn japanese_substitute_spaces_keep_pdf_widths_and_unicode() {
-    if pdfox_fonts::document_japanese_font().is_none() {
+    if baya_pdf_fonts::document_japanese_font().is_none() {
         eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese face to check");
         return;
     }
@@ -10287,7 +10287,7 @@ fn mincho_substitute_covers_half_width_katakana() {
 /// the substitutes have, still draws.
 #[test]
 fn cids_a_substitute_lacks_are_not_drawn_as_other_glyphs() {
-    if pdfox_fonts::document_japanese_font().is_none() {
+    if baya_pdf_fonts::document_japanese_font().is_none() {
         eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese face to check");
         return;
     }
@@ -10351,7 +10351,7 @@ fn japanese_font_names_pick_mincho_or_gothic() {
 /// draws the substitute's glyph for that form now, and its 噂 for a form it doesn't have.
 #[test]
 fn variation_sequences_draw_their_kanji_in_a_substitute() {
-    if pdfox_fonts::document_japanese_font().is_none() {
+    if baya_pdf_fonts::document_japanese_font().is_none() {
         eprintln!("built without craft-fonts (CRAFT_FONTS_DIR unset): no Japanese face to check");
         return;
     }
@@ -11088,7 +11088,7 @@ fn non_embedded_chinese_and_korean_cid_fonts_draw_with_an_installed_face() {
             ..FallbackFontQuery::default()
         });
         if super::system_fallback(&query).is_none() {
-            eprintln!("no installed face for {base_font} (or PDFOX_SYSTEM_FONTS=0): skipped");
+            eprintln!("no installed face for {base_font} (or BAYA_PDF_SYSTEM_FONTS=0): skipped");
             continue;
         }
         let content = format!("BT /F1 40 Tf 5 15 Td <{code}> Tj ET");
@@ -11146,7 +11146,7 @@ fn print_preview_excludes_installed_fonts_without_poisoning_viewer_cache() {
         ..Default::default()
     });
     if super::system_fallback(&query).is_none() {
-        eprintln!("no installed GB1 face (or PDFOX_SYSTEM_FONTS=0): skipped");
+        eprintln!("no installed GB1 face (or BAYA_PDF_SYSTEM_FONTS=0): skipped");
         return;
     }
     let content = "BT /F1 40 Tf 5 15 Td <D6D0CEC4> Tj ET";

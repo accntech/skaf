@@ -3,8 +3,8 @@ use super::{CliError, stdout_line};
 
 // ---- automation --------------------------------------------------------------------------------
 
-pub(crate) fn automation(args: &[String]) -> Result<pdfox_automation::Automation, String> {
-    let a = pdfox_automation::Automation::new();
+pub(crate) fn automation(args: &[String]) -> Result<baya_pdf_automation::Automation, String> {
+    let a = baya_pdf_automation::Automation::new();
     match flag(args, "--root") {
         Some(root) => a.with_root(root).map_err(|e| format!("--root {root}: {e}")),
         None => Ok(a),
@@ -12,7 +12,7 @@ pub(crate) fn automation(args: &[String]) -> Result<pdfox_automation::Automation
 }
 
 pub(crate) fn tools() -> Result<(), CliError> {
-    let list: Vec<serde_json::Value> = pdfox_automation::tools()
+    let list: Vec<serde_json::Value> = baya_pdf_automation::tools()
         .iter()
         .map(|t| serde_json::json!({ "name": t.name, "description": t.description, "read_only": t.read_only, "command": t.command, "input_schema": t.input_schema }))
         .collect();
@@ -26,17 +26,17 @@ pub(crate) fn tools() -> Result<(), CliError> {
 /// Print a tool's result: JSON as JSON; images go to `--out` (or are summarised). The image is
 /// written like a tool's own output, so `--root` confines it too.
 pub(crate) fn print_output(
-    auto: &pdfox_automation::Automation,
-    content: Vec<pdfox_automation::Content>,
+    auto: &baya_pdf_automation::Automation,
+    content: Vec<baya_pdf_automation::Content>,
     out: Option<&str>,
 ) -> Result<(), CliError> {
     for c in content {
         match c {
-            pdfox_automation::Content::Json(v) => stdout_line(format_args!(
+            baya_pdf_automation::Content::Json(v) => stdout_line(format_args!(
                 "{}",
                 serde_json::to_string_pretty(&v).unwrap_or_default()
             ))?,
-            pdfox_automation::Content::Png {
+            baya_pdf_automation::Content::Png {
                 data,
                 width,
                 height,
@@ -63,15 +63,15 @@ fn png_summary(data: &[u8], width: u32, height: u32) -> serde_json::Value {
 /// A tool's result as JSON values, for the `--report` of a script. Same content as
 /// [`print_output`], collected instead of printed.
 fn output_values(
-    auto: &pdfox_automation::Automation,
-    content: Vec<pdfox_automation::Content>,
+    auto: &baya_pdf_automation::Automation,
+    content: Vec<baya_pdf_automation::Content>,
     out: Option<&str>,
 ) -> Result<Vec<serde_json::Value>, String> {
     let mut values = Vec::new();
     for c in content {
         values.push(match c {
-            pdfox_automation::Content::Json(v) => v,
-            pdfox_automation::Content::Png { data, width, height } => match out {
+            baya_pdf_automation::Content::Json(v) => v,
+            baya_pdf_automation::Content::Png { data, width, height } => match out {
                 Some(path) => {
                     let written = auto.write_output(path, &data).map_err(|e| e.to_string())?;
                     serde_json::json!({ "image": written.to_string_lossy(), "width": width, "height": height })
@@ -87,7 +87,7 @@ fn output_values(
 /// with the result or the message. The first failing step ends the run, as without `--report`;
 /// the steps after it are listed as skipped and the exit status is the same.
 fn run_script_report(
-    auto: &mut pdfox_automation::Automation,
+    auto: &mut baya_pdf_automation::Automation,
     steps: &[serde_json::Value],
 ) -> Result<(), CliError> {
     let mut report = Vec::with_capacity(steps.len());
@@ -157,7 +157,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), CliError> {
     }
     let tool = *positional(args, RUN_OPTIONS)
         .first()
-        .ok_or("run: missing tool name (see `pdfox-cli tools`)")?;
+        .ok_or("run: missing tool name (see `baya-pdf-cli tools`)")?;
     let mut obj = serde_json::Map::new();
     for kv in positional(args, RUN_OPTIONS).iter().skip(1) {
         let (k, v) = kv

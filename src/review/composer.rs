@@ -1,7 +1,7 @@
 //! A comment stays attached to its mark while the page moves beneath the editor.
 use super::*;
 use gpui_component::input::{Textarea, TextareaState};
-use pdfox_engine::{NOTE_SIZE, render::quad_contains};
+use baya_pdf_engine::{NOTE_SIZE, render::quad_contains};
 
 enum Pending {
     Note([f64; 2]),
@@ -439,7 +439,7 @@ mod tests {
         AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext,
         VisualTestContext, point, px, size,
     };
-    use pdfox_engine::{Markup, Shape};
+    use baya_pdf_engine::{Markup, Shape};
 
     fn setup(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
         cx.update(|cx| {

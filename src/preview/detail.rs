@@ -1,7 +1,7 @@
 //! Keep the whole-page image as a fallback. When zoom would enlarge it,
 //! render just the visible region at display density on the PDF worker.
 use super::*;
-use pdfox_engine::render::Tile;
+use baya_pdf_engine::render::Tile;
 
 #[derive(Clone, Copy)]
 pub(crate) struct PageView {

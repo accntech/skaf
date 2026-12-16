@@ -1,7 +1,7 @@
 //! Accessibility tools: the full check, the accessibility report, and the automatic fixes.
 
-use pdfox_engine::DocId;
-use pdfox_engine::a11y::{Category, Options, Report, Rule, Status};
+use baya_pdf_engine::DocId;
+use baya_pdf_engine::a11y::{Category, Options, Report, Rule, Status};
 use serde_json::{Value, json};
 
 use std::collections::BTreeSet;
@@ -15,7 +15,7 @@ mod ocr;
 mod review;
 use crate::printing::bad;
 use craft_pdf::cos::ObjRef;
-use pdfox_engine::{
+use baya_pdf_engine::{
     Edit,
     a11y::{TagPlacement, TagProperty},
 };
@@ -171,7 +171,7 @@ impl Automation {
     pub(crate) fn a11y_report(&self, a: &Args) -> Result<Value> {
         let file = self.resolve(a.str("path")?, true)?;
         let report = self.checked(a, false)?;
-        let content = pdfox_engine::a11y::report_html(&report, &self.doc(a)?.name, &self.today_string(), "en", &pdfox_engine::a11y::in_english);
+        let content = baya_pdf_engine::a11y::report_html(&report, &self.doc(a)?.name, &self.today_string(), "en", &baya_pdf_engine::a11y::in_english);
         write_atomic(&file, content.as_bytes())?;
         let mut data = report_json(&report);
         data["path"] = json!(file.to_string_lossy());

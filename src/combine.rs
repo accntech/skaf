@@ -2,7 +2,7 @@ use super::*;
 use canvas::{DRAG_SOURCE_OPACITY, PageDragPreview, ReorderMotion};
 use gpui::ObjectFit;
 use gpui_component::FocusTrapElement as _;
-use pdfox_engine::{
+use baya_pdf_engine::{
     CombineSource, combine_source_check,
     export::ExportSource,
     input,
@@ -16,7 +16,7 @@ const LIST_HEIGHT: f32 = 64.;
 const GAP: f32 = 16.;
 const INSET: f32 = 24.;
 
-type CopyJob = Box<dyn FnOnce() -> Result<(Session, DocId), pdfox_engine::EditError> + Send>;
+type CopyJob = Box<dyn FnOnce() -> Result<(Session, DocId), baya_pdf_engine::EditError> + Send>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ViewMode {

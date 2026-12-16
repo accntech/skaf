@@ -101,11 +101,11 @@ pub(super) fn run(args: &[String]) -> Result<(), CliError> {
     }
     let mut auto = automation(args)?;
     let content = auto.call("doc_batch", &params).map_err(|e| e.to_string())?;
-    let failed = content.iter().any(|c| matches!(c, pdfox_automation::Content::Json(v) if v["failed"].as_u64().is_some_and(|n| n > 0)));
+    let failed = content.iter().any(|c| matches!(c, baya_pdf_automation::Content::Json(v) if v["failed"].as_u64().is_some_and(|n| n > 0)));
     let mut log_error: Option<String> = None;
     if let Some(path) = flag(args, "--log") {
         let log = content.iter().find_map(|c| match c {
-            pdfox_automation::Content::Json(v) => v["log"].as_str().map(str::to_owned),
+            baya_pdf_automation::Content::Json(v) => v["log"].as_str().map(str::to_owned),
             _ => None,
         });
         // Never let the log replace a file the batch read or published: collect every
@@ -113,7 +113,7 @@ pub(super) fn run(args: &[String]) -> Result<(), CliError> {
         let protected: Vec<PathBuf> = content
             .iter()
             .filter_map(|c| match c {
-                pdfox_automation::Content::Json(v) => v["files"].as_array().map(|files| {
+                baya_pdf_automation::Content::Json(v) => v["files"].as_array().map(|files| {
                     files.iter().flat_map(|f| {
                         let mut names = Vec::new();
                         if let Some(p) = f.get("path").and_then(|v| v.as_str()) {
@@ -281,7 +281,7 @@ mod tests {
         // Acquire the directory first, then arm the recursive cleanup guard only after
         // create_dir succeeds, so a pre-existing path is never removed if creation fails.
         let path = std::env::temp_dir().join(format!(
-            "pdfox-cli-write-log-{}",
+            "baya-pdf-cli-write-log-{}",
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .unwrap()

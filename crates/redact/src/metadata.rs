@@ -607,6 +607,6 @@ pub(crate) fn scrub_within(doc: &mut Document, removed: &[String], complete: boo
 /// The catalog and the pages: the objects whose XMP [`scrub`] checks.
 pub(crate) fn catalog_and_pages(doc: &Document) -> Vec<ObjRef> {
     let mut holders: Vec<ObjRef> = doc.root().into_iter().collect();
-    holders.extend(pdfox_model::pages(doc).iter().map(|p| p.obj));
+    holders.extend(baya_pdf_model::pages(doc).iter().map(|p| p.obj));
     holders
 }

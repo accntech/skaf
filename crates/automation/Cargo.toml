@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-automation"
+name = "baya-pdf-automation"
 description = "Local script and batch tools for Baya PDF"
 version.workspace = true
 edition.workspace = true
@@ -11,13 +11,13 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-engine.workspace = true
+baya-pdf-engine.workspace = true
 # The framework, through its facade: `craft::atomic` for crash-safe writes.
 craft = { workspace = true, features = ["atomic"] }
-pdfox-render.workspace = true
-pdfox-organize.workspace = true
+baya-pdf-render.workspace = true
+baya-pdf-organize.workspace = true
 craft-prc.workspace = true
-pdfox-prc-render.workspace = true
+baya-pdf-prc-render.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tempfile = "3.27"

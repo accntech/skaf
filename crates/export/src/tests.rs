@@ -1600,7 +1600,7 @@ fn rtf_headings_have_heading_styles() {
 /// The document's title goes into the RTF's information group, and Baya PDF is named as the
 /// application that wrote it.
 #[test]
-fn rtf_names_the_title_and_pdfox() {
+fn rtf_names_the_title_and_baya_pdf() {
     let r = crate::rtf_with_title(&[page()], "Annual Report");
     assert_eq!(craft_rtf::doc::import(r.as_bytes()).unwrap().core.title, "Annual Report", "{r}");
     assert!(r.contains(r"{\*\generator Baya PDF;}") && !r.contains("WordCraft"), "{r}");
@@ -1658,7 +1658,7 @@ fn rtf_keeps_hard_line_breaks_in_paragraphs_and_cells() {
 /// The Word export names Baya PDF as its application, its body font (Arial) in a font table that
 /// says it is a sans-serif, so a reader without it draws a like face.
 #[test]
-fn word_names_pdfox_and_its_fonts() {
+fn word_names_baya_pdf_and_its_fonts() {
     let zip = docx(&[page()], "Report");
     assert!(part(&zip, "docProps/app.xml").contains("<Application>Baya PDF</Application>"));
     let fonts = part(&zip, "word/fontTable.xml");

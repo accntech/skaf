@@ -63,7 +63,7 @@ fn too_many_objects() -> EditError {
 }
 
 struct PageObjects {
-    page: pdfox_model::Page,
+    page: baya_pdf_model::Page,
     streams: Vec<ContentStream>,
     added: Vec<crate::Added>,
     content: Pieces,
@@ -72,7 +72,7 @@ struct PageObjects {
 
 impl PageObjects {
     fn read(doc: &Document, index: usize, capture_operators: bool) -> Result<Self, EditError> {
-        let page = pdfox_model::pages(doc).into_iter().nth(index).ok_or(EditError::NoSuchPage(index))?;
+        let page = baya_pdf_model::pages(doc).into_iter().nth(index).ok_or(EditError::NoSuchPage(index))?;
         let streams = read_streams(doc, &page)?;
         let added = crate::added::added_at(doc, index, &page);
         if added.len() > MAX_PAGE_OBJECTS {
@@ -298,7 +298,7 @@ fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [
     Ok(())
 }
 
-fn read_streams(doc: &Document, page: &pdfox_model::Page) -> Result<Vec<ContentStream>, EditError> {
+fn read_streams(doc: &Document, page: &baya_pdf_model::Page) -> Result<Vec<ContentStream>, EditError> {
     let Some(contents) = page.dict.get(b"Contents") else { return Ok(Vec::new()) };
     let resolved = contents.as_ref().map(|_| doc.resolve(contents));
     let entries = resolved.as_deref().unwrap_or(contents).as_array().map_or(std::slice::from_ref(contents), Vec::as_slice);

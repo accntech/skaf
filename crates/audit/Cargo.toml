@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-audit"
+name = "baya-pdf-audit"
 description = "Verification tooling: audit documents for faux redactions (opaque covers over extractable text)"
 version.workspace = true
 edition.workspace = true
@@ -12,8 +12,8 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-edit.workspace = true
-pdfox-model.workspace = true
+baya-pdf-edit.workspace = true
+baya-pdf-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

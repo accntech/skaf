@@ -1,7 +1,7 @@
 use super::{Appearance, Property, TOOLS, color_channels};
 use crate::{Command, Editor, Panel, Preferences, Root, Tool, canvas};
 use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
-use pdfox_engine::Shape;
+use baya_pdf_engine::Shape;
 
 #[test]
 fn invalid_markup_fields_cannot_produce_invisible_strokes_or_bad_values() {
@@ -176,7 +176,7 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
 
 #[gpui::test]
 fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mut TestAppContext) {
-    use pdfox_engine::render::{PageRenderer, RenderRequest, RequestKind};
+    use baya_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -413,7 +413,7 @@ fn note_controls_auto_apply_and_undo_each_adjustment(cx: &mut TestAppContext) {
 fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestAppContext) {
     use crate::Edit;
     use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
-    use pdfox_engine::{NewAnnotation, Style};
+    use baya_pdf_engine::{NewAnnotation, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -550,7 +550,7 @@ fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestA
 #[gpui::test]
 fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
     use gpui::{Bounds, MouseDownEvent, MouseUpEvent, point};
-    use pdfox_engine::{Edit, NewAnnotation, Style};
+    use baya_pdf_engine::{Edit, NewAnnotation, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -642,7 +642,7 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
 fn star_note_uses_text_handles_for_resize_turn_and_move(cx: &mut TestAppContext) {
     use super::BoxControl;
     use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
-    use pdfox_engine::{Edit, NewAnnotation, NoteIcon, Style};
+    use baya_pdf_engine::{Edit, NewAnnotation, NoteIcon, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -824,7 +824,7 @@ fn comment_rows_select_reveal_and_protect_the_page_handles(cx: &mut TestAppConte
                 e.annotate(
                     Shape::Note {
                         at,
-                        icon: pdfox_engine::NoteIcon::Star,
+                        icon: baya_pdf_engine::NoteIcon::Star,
                     },
                     text.into(),
                     None,
@@ -1035,7 +1035,7 @@ fn lock_commands_in_comments_and_inspector_survive_reopening(cx: &mut TestAppCon
 
 #[gpui::test]
 fn lock_commands_cover_each_markup_tool_and_keep_pending_edits(cx: &mut TestAppContext) {
-    use pdfox_engine::Markup;
+    use baya_pdf_engine::Markup;
     cx.update(gpui_component::init);
     let mut entity = None;
     let window = cx.open_window(size(px(960.), px(730.)), |w, cx| {

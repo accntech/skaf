@@ -24,7 +24,7 @@ pub(crate) fn audit(args: &[String]) -> Result<(), CliError> {
             serde_json::json!({
                 "page": f.page + 1,
                 "kind": f.kind.id(),
-                "rect": pdfox_automation::view_rect(&doc.info, f.page, rect),
+                "rect": baya_pdf_automation::view_rect(&doc.info, f.page, rect),
                 "covered_text": f.covered_text,
             })
         })

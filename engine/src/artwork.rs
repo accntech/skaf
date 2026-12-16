@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use craft_pdf::cos::content::{Matrix, Op, Pieces, serialize_ops};
 use craft_pdf::cos::{DecodeBudget, Document as Cos, ObjRef, Object, Stream};
-use pdfox_edit::EditError;
+use baya_pdf_edit::EditError;
 
 use crate::{Document, guard};
 
@@ -219,7 +219,7 @@ fn unsupported(reason: &str) -> EditError {
 }
 
 pub(crate) fn page_streams(doc: &Cos, page: usize) -> Result<PageStreams, EditError> {
-    let page = pdfox_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))?;
+    let page = baya_pdf_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))?;
     let refs = page.dict.get(b"Contents").map_or_else(Vec::new, |value| match doc.resolve(value).as_ref() {
         Object::Array(many) => many.clone(),
         _ => vec![value.clone()],
@@ -378,7 +378,7 @@ pub(crate) fn move_artwork(doc: &mut Cos, page: usize, index: usize, to: Rect) -
     let target = content.target(index)?;
     let matrix = target.matrix;
     let inverse = matrix.invert().ok_or_else(|| unsupported("This artwork has no editable area."))?;
-    let transform = Matrix(pdfox_edit::rect_to_rect(target.artwork.rect, to));
+    let transform = Matrix(baya_pdf_edit::rect_to_rect(target.artwork.rect, to));
     // PDF's cm composes with the current state. Conjugate the requested page-space
     // change into the artwork's local coordinates.
     let local = matrix.then(&transform).then(&inverse);
@@ -446,8 +446,8 @@ impl Document {
 mod tests {
     use std::sync::Arc;
 
-    use pdfox_render::{PageRenderer, RenderRequest, RenderedPage};
-    use pdfox_testkit::Pdf;
+    use baya_pdf_render::{PageRenderer, RenderRequest, RenderedPage};
+    use baya_pdf_testkit::Pdf;
 
     use crate::{ComponentTarget, ContentTarget, DocId, Edit, ImageEdit, Session, VectorArtwork};
 

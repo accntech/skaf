@@ -9,7 +9,7 @@
 //! `/UserUnit` it was written for.
 
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream};
-use pdfox_fonts::{GlyphError, GlyphOutline, ShapedScript, Std14, literal, shape_arabic, shape_hebrew, shape_thai, shaped_glyph, win_ansi};
+use baya_pdf_fonts::{GlyphError, GlyphOutline, ShapedScript, Std14, literal, shape_arabic, shape_hebrew, shape_thai, shaped_glyph, win_ansi};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
 use crate::{EditError, MarkKind, contents, matrix_number, n, page_list};
@@ -30,7 +30,7 @@ pub(crate) use layout::WRAP_CALLS;
 pub(crate) use layout::shaped_width;
 pub use layout::{PASTE_STEP, first_undrawable, lines, paste_place, paste_rect, text_rect, text_width};
 #[cfg(test)]
-use pdfox_fonts::ShapedCluster;
+use baya_pdf_fonts::ShapedCluster;
 pub(crate) use store::added_at;
 pub use store::{add_content, delete_content, isolate_content, list_added, scan_markers, update_content};
 pub use types::{Added, AddedImage, AddedText, Align, CHAR_SPACING_LIMIT, Family, Ink, MarkerScan};

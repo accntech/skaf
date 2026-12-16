@@ -177,8 +177,8 @@ pub(crate) struct Editor {
     pub(crate) appearances: AppearanceCache,
     /// Display appearances drawn for form fields the file leaves to the viewer (#3470), reused
     /// for each widget while the objects it was drawn from are unchanged; see
-    /// [`pdfox_forms::FieldAppearanceCache`].
-    pub(crate) field_appearances: pdfox_forms::FieldAppearanceCache,
+    /// [`baya_pdf_forms::FieldAppearanceCache`].
+    pub(crate) field_appearances: baya_pdf_forms::FieldAppearanceCache,
     /// The text blocks last computed for one page, reused while the document is unchanged.
     pub(crate) text_blocks: TextBlocksCache,
     /// A signed file that opening appended revisions to (an XFA form's layout, the values from
@@ -194,7 +194,7 @@ pub(crate) struct AsOpened {
     pub(crate) bytes: Arc<Vec<u8>>,
 }
 
-/// One page's text blocks ([`pdfox_edit::text_blocks`]) and the document state they were read
+/// One page's text blocks ([`baya_pdf_edit::text_blocks`]) and the document state they were read
 /// from. Opening a paragraph and applying its edit both need them, and grouping a long page is not
 /// cheap. The state ([`craft_pdf::cos::ReadState`]) changes with every edit and save and returns
 /// with undo, so a stale entry never matches, also after the document has been edited.
@@ -202,7 +202,7 @@ pub(crate) struct AsOpened {
 pub(crate) struct TextBlocksCache(std::sync::Mutex<Option<CachedTextBlocks>>);
 
 /// The document state, the page (0-based) and its text blocks.
-type CachedTextBlocks = (craft_pdf::cos::ReadState, usize, Arc<Vec<pdfox_edit::TextBlock>>);
+type CachedTextBlocks = (craft_pdf::cos::ReadState, usize, Arc<Vec<baya_pdf_edit::TextBlock>>);
 
 impl Clone for TextBlocksCache {
     fn clone(&self) -> Self {
@@ -235,7 +235,7 @@ impl Editor {
     }
 
     /// The text blocks on `page` (0-based), from the cache when the document hasn't changed.
-    pub(crate) fn text_blocks(&self, page: usize) -> Result<Arc<Vec<pdfox_edit::TextBlock>>, EditError> {
+    pub(crate) fn text_blocks(&self, page: usize) -> Result<Arc<Vec<baya_pdf_edit::TextBlock>>, EditError> {
         if let Ok(cache) = self.text_blocks.0.lock()
             && let Some((state, p, blocks)) = cache.as_ref()
             && *p == page
@@ -243,7 +243,7 @@ impl Editor {
         {
             return Ok(blocks.clone());
         }
-        let blocks = Arc::new(pdfox_edit::text_blocks(&self.cos, page)?);
+        let blocks = Arc::new(baya_pdf_edit::text_blocks(&self.cos, page)?);
         if let Ok(mut cache) = self.text_blocks.0.lock() {
             *cache = Some((self.cos.read_state(), page, blocks.clone()));
         }

@@ -31,7 +31,7 @@ fn page(content: &str) -> Document {
 fn content(doc: &Document) -> String {
     let bytes = write_incremental(doc, &SaveOptions::default()).unwrap();
     let doc = Document::open(Arc::new(bytes)).unwrap();
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let list = match doc.resolve(p.dict.get(b"Contents").unwrap()).as_ref() {
         Object::Array(a) => a.clone(),
         _ => vec![p.dict.get(b"Contents").unwrap().clone()],

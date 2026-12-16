@@ -1,13 +1,13 @@
 //! Measurement tools share the engine's PDF user-space geometry and scale semantics.
 use crate::{Args, Automation, Result, failed};
-use pdfox_engine::{
+use baya_pdf_engine::{
     Edit, Style,
     measure::{self, Kind, NewMeasurement, PageUnit, Scale, length::parse_length},
 };
 use serde_json::{Value, json};
 
 use crate::printing::bad;
-use pdfox_engine::{
+use baya_pdf_engine::{
     Document,
     measure::{
         Point,

@@ -62,10 +62,10 @@ pub fn discover_budgeted(roots: &[PathBuf], mut budget: u64) -> Vec<FontFile> {
             if read.is_err() || bytes.len() != meta.len() as usize {
                 continue;
             }
-            if pdfox_fonts::embedding::validate_document_input(&bytes).is_err() {
+            if baya_pdf_fonts::embedding::validate_document_input(&bytes).is_err() {
                 continue;
             }
-            if let Ok((family, face)) = pdfox_fonts::embedding::names(&bytes) {
+            if let Ok((family, face)) = baya_pdf_fonts::embedding::names(&bytes) {
                 let key = font_content_key(&bytes);
                 if seen_face_content.insert((face.clone(), key)) {
                     budget = budget.saturating_sub(meta.len());
@@ -91,7 +91,7 @@ fn font_extension(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pdfox_fonts::INTER_REGULAR;
+    use baya_pdf_fonts::INTER_REGULAR;
 
     #[cfg(unix)]
     #[test]

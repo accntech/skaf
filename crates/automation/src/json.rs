@@ -3,7 +3,7 @@ use super::{
     error::{Result, ToolError},
     json,
 };
-use pdfox_render::{AttachmentSource, DocInfo, PageInfo};
+use baya_pdf_render::{AttachmentSource, DocInfo, PageInfo};
 use std::collections::{BTreeSet, HashMap};
 const MAX_STYLE_LEVELS: usize = 9;
 const MAX_BOOKMARK_POSITION: f64 = 1_000_000.;
@@ -100,7 +100,7 @@ impl<'v> Args<'v> {
 pub(crate) fn one_based(values: &[i64]) -> Result<Vec<usize>> {
     values.iter().map(|&n| zero(n).ok_or_else(|| invalid(format!("page numbers start at 1 (got {n})")))).collect()
 }
-pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<pdfox_engine::text_style_bookmarks::TextStyle>> {
+pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<baya_pdf_engine::text_style_bookmarks::TextStyle>> {
     let list = a.0["levels"].as_array().ok_or_else(|| invalid("levels must list a style for each bookmark level"))?;
     if !(1..=MAX_STYLE_LEVELS).contains(&list.len()) {
         return Err(invalid(format!("levels must list 1 to {MAX_STYLE_LEVELS} styles")));
@@ -111,12 +111,12 @@ pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<pdfox_engine::text_style
         let Some(font) = v["font"].as_str().filter(|s| !s.is_empty()) else { return Err(bad("font must be a font name from text_styles")) };
         let Some(size) = v["size"].as_f64().filter(|&n| n > 0. && n.is_finite()) else { return Err(bad("size must be a positive number")) };
         let flag = |k| Args(v).opt_bool(k).map(|v| v.unwrap_or_default()).map_err(|_| bad(&format!("{k} must be true or false")));
-        out.push(pdfox_engine::text_style_bookmarks::TextStyle { font: font.to_owned(), size, bold: flag("bold")?, italic: flag("italic")? })
+        out.push(baya_pdf_engine::text_style_bookmarks::TextStyle { font: font.to_owned(), size, bold: flag("bold")?, italic: flag("italic")? })
     }
     Ok(out)
 }
-pub(crate) fn parse_style_ranges(input: Option<&Value>) -> Result<Vec<pdfox_engine::RangeStyle>> {
-    use pdfox_engine::{FontFamily, RangeStyle};
+pub(crate) fn parse_style_ranges(input: Option<&Value>) -> Result<Vec<baya_pdf_engine::RangeStyle>> {
+    use baya_pdf_engine::{FontFamily, RangeStyle};
     let Some(value) = input else { return Ok(vec![]) };
     let Some(rows) = value.as_array().filter(|rows| rows.len() <= 1024) else {
         return Err(Args::wrong("ranges", "an array of at most 1024 style objects"));
@@ -159,8 +159,8 @@ pub(crate) fn document_attachment_keys(doc: &Document) -> Vec<String> {
 fn page1(n: usize) -> usize {
     n.saturating_add(1)
 }
-pub(crate) fn destination(view: &pdfox_render::DestView, p: &PageInfo) -> Option<Value> {
-    use pdfox_render::DestView::*;
+pub(crate) fn destination(view: &baya_pdf_render::DestView, p: &PageInfo) -> Option<Value> {
+    use baya_pdf_render::DestView::*;
     let (kind, left, top) = match view {
         Top => return None,
         Fit => return Some(json!({"fit":"Fit"})),
@@ -178,7 +178,7 @@ pub(crate) fn destination(view: &pdfox_render::DestView, p: &PageInfo) -> Option
     Some(result)
 }
 /// Build child arrays from the end of the preorder list, avoiding recursive JSON construction.
-pub(crate) fn nest_rows(rows: &[pdfox_engine::BookmarkRow], pages: &[PageInfo]) -> Vec<Value> {
+pub(crate) fn nest_rows(rows: &[baya_pdf_engine::BookmarkRow], pages: &[PageInfo]) -> Vec<Value> {
     let mut stack: Vec<(usize, Value)> = vec![];
     for row in rows.iter().rev() {
         let level = row.path.len().max(1);
@@ -260,8 +260,8 @@ fn pages(d: &Document, selected: &BTreeSet<usize>) -> Value {
         })
         .collect()
 }
-fn remote(d: &pdfox_render::RemoteDestination) -> Value {
-    use pdfox_render::RemoteDestination::*;
+fn remote(d: &baya_pdf_render::RemoteDestination) -> Value {
+    use baya_pdf_render::RemoteDestination::*;
     match d {
         Named(name) => json!({"kind":"named","name":name}),
         Page { page, view } => json!({"kind":"page","view":format!("{view:?}"),"page":page1(*page)}),
@@ -269,8 +269,8 @@ fn remote(d: &pdfox_render::RemoteDestination) -> Value {
     }
 }
 type LayerNames<'a> = HashMap<(u32, u16), &'a str>;
-fn target(names: &LayerNames<'_>, target: &pdfox_render::LinkTarget) -> Value {
-    use pdfox_render::{LayerOp, LinkTarget::*};
+fn target(names: &LayerNames<'_>, target: &baya_pdf_render::LinkTarget) -> Value {
+    use baya_pdf_render::{LayerOp, LinkTarget::*};
     match target {
         Uri(uri) => json!({"uri":uri}),
         Page(p, _) => json!({"page":page1(*p)}),
@@ -305,7 +305,7 @@ fn target(names: &LayerNames<'_>, target: &pdfox_render::LinkTarget) -> Value {
         }
     }
 }
-fn outline(names: &LayerNames<'_>, items: &[pdfox_render::OutlineItem]) -> Value {
+fn outline(names: &LayerNames<'_>, items: &[baya_pdf_render::OutlineItem]) -> Value {
     items
         .iter()
         .map(|row| {
@@ -317,7 +317,7 @@ fn outline(names: &LayerNames<'_>, items: &[pdfox_render::OutlineItem]) -> Value
         .collect()
 }
 pub(crate) fn info(d: &Document, selected: &BTreeSet<usize>) -> Value {
-    use pdfox_render::{LayerItem, Xfa};
+    use baya_pdf_render::{LayerItem, Xfa};
     let v = &d.info;
     let layers: LayerNames<'_> = v.layers.iter().map(|l| (l.id, l.name.as_str())).collect();
     let mut out = json!({

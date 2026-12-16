@@ -96,7 +96,7 @@ pub fn run_shared_calculations(
     {
         let english = crate::format::printd_english();
         std::thread::scope(|scope| {
-            let worker = std::thread::Builder::new().name("pdfox-js".into()).stack_size(SCRIPT_STACK);
+            let worker = std::thread::Builder::new().name("baya-pdf-js".into()).stack_size(SCRIPT_STACK);
             worker
                 .spawn_scoped(scope, || crate::format::with_english_printd(english, evaluate))
                 .map_err(|e| format!("the script engine could not start: {e}"))

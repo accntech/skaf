@@ -12,7 +12,7 @@ pub(crate) use note::{draw_symbol, note_glyph};
 mod resize;
 use crate::content::handles::{BoxFrame, Control as BoxControl, normalize};
 use controls::Number;
-use pdfox_engine::{NoteIcon, Style, render::Annotation};
+use baya_pdf_engine::{NoteIcon, Style, render::Annotation};
 pub(crate) use resize::measurement;
 use resize::{Frame, SizeFields};
 use ui::color::{color_channels, color_number, hex_color, hex_value};
@@ -90,7 +90,7 @@ impl Appearance {
                 color,
                 width: match tool {
                     Tool::Pen | Tool::Box | Tool::Sign => 2.,
-                    Tool::Note => pdfox_engine::DEFAULT_NOTE_STROKE_WIDTH,
+                    Tool::Note => baya_pdf_engine::DEFAULT_NOTE_STROKE_WIDTH,
                     _ => 1.,
                 },
                 ..Default::default()
@@ -254,7 +254,7 @@ impl Property {
     }
     fn bounds(self, tool: Tool) -> (f64, f64, f64) {
         match self {
-            Self::Width if tool == Tool::Note => (0.5, pdfox_engine::MAX_NOTE_STROKE_WIDTH, 0.5),
+            Self::Width if tool == Tool::Note => (0.5, baya_pdf_engine::MAX_NOTE_STROKE_WIDTH, 0.5),
             Self::Width => (0.5, 24., 0.5),
             Self::Radius => (0., f64::from(f32::MAX), 1.),
             Self::FillOpacity => (0., 100., 5.),

@@ -123,7 +123,7 @@ pub(crate) fn quad_has_area(quad: &[f64; 8]) -> bool {
 
 pub(crate) fn text_of(doc: &Document, dict: &Dict, key: &[u8]) -> Option<String> {
     match doc.resolve(dict.get(key)?).as_ref() {
-        Object::Name(name) => Some(pdfox_forms::name_text(name)),
+        Object::Name(name) => Some(baya_pdf_forms::name_text(name)),
         Object::String(value) => Some(value.to_text()),
         _ => None,
     }

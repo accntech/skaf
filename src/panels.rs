@@ -177,7 +177,7 @@ impl Editor {
 }
 
 fn outlines(
-    items: &[pdfox_engine::render::OutlineItem],
+    items: &[baya_pdf_engine::render::OutlineItem],
     depth: usize,
     list: &mut Vec<(String, usize, usize)>,
 ) {

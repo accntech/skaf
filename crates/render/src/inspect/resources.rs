@@ -227,7 +227,7 @@ impl<'a> Inspector<'a> {
                 };
                 let flags = desc.and_then(|d| self.item(d, b"Flags")).and_then(|v| u32::try_from(v.as_i64().ok()?).ok()).unwrap_or_default();
                 let ordering = cid.and_then(|d| self.child(d, b"CIDSystemInfo")).and_then(|d| self.text(d, b"Ordering"));
-                let choice = pdfox_fonts::fallback::substitute(&pdfox_fonts::fallback::Request {
+                let choice = baya_pdf_fonts::fallback::substitute(&baya_pdf_fonts::fallback::Request {
                     base_font: &name,
                     flags,
                     embedded,

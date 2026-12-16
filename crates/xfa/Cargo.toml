@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-xfa"
+name = "baya-pdf-xfa"
 description = "XFA forms: reads a dynamic form's XDP packets and lays its template out as PDF pages and AcroForm fields"
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 quick-xml = "0.41"
-pdfox-model.workspace = true
-pdfox-fonts.workspace = true
+baya-pdf-model.workspace = true
+baya-pdf-fonts.workspace = true
 base64 = "0.23"
 craft-image-codecs.workspace = true
 sha2 = "0.11"

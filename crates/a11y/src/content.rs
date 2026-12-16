@@ -5,7 +5,7 @@ use craft_pdf::cos::{
     DecodeBudget, Dict, Document, ObjRef, Object,
     content::{Op, ops},
 };
-use pdfox_model::Page;
+use baya_pdf_model::Page;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,

@@ -102,7 +102,7 @@ fn bare_font_size_is_inches_in_template_and_points_in_rich_text_css() {
 /// text is at full width, and a rich-text draw condensed to half by its span style.
 fn scaled_text_template() -> (String, &'static str) {
     const TEXT: &str = "Approving authority name and title";
-    let w = pdfox_fonts::helvetica_width(TEXT, 10.0) * 0.9;
+    let w = baya_pdf_fonts::helvetica_width(TEXT, 10.0) * 0.9;
     let xdp = format!(
         r##"<xdp:xdp xmlns:xdp="http://ns.adobe.com/xdp/"><template xmlns="http://www.xfa.org/schema/xfa-template/3.3/">
 <subform name="form" layout="tb">
@@ -2445,7 +2445,7 @@ fn assert_choice_fields_and_picture_streams() {
     assert_eq!(report.fields, 7, "country, langs, other, pin, sign, photo, summary");
     let bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let doc = Document::open(Arc::new(bytes)).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let field = |n: &str| fields.iter().find(|(name, _)| name == n).map(|(_, d)| d.clone()).unwrap_or_else(|| panic!("no field {n}"));
     let country = field("country");
     assert_eq!(country.name(b"FT"), Some(b"Ch".as_slice()));
@@ -2485,7 +2485,7 @@ fn assert_choice_fields_and_picture_streams() {
 }
 
 /// The terminal field dictionaries by name (one level: this fixture has no hierarchy).
-fn pdfox_forms_free_fields(doc: &Document) -> Vec<(String, craft_pdf::cos::Dict)> {
+fn baya_pdf_forms_free_fields(doc: &Document) -> Vec<(String, craft_pdf::cos::Dict)> {
     let root = doc.get(doc.root().unwrap());
     let acro = doc.resolve(root.as_dict().unwrap().get(b"AcroForm").unwrap());
     let fields = doc.resolve(acro.as_dict().unwrap().get(b"Fields").unwrap()).as_array().unwrap().clone();
@@ -2512,7 +2512,7 @@ fn choice_values_come_from_the_data_as_saved_values_and_several_for_lists() {
     render_into(&mut doc).unwrap();
     let bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let doc = Document::open(Arc::new(bytes)).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let langs = &fields.iter().find(|(n, _)| n == "langs").unwrap().1;
     let v = doc.resolve(langs.get(b"V").unwrap()).as_array().unwrap().clone();
     assert_eq!(v.iter().map(|s| s.as_string().unwrap().to_text()).collect::<Vec<_>>(), vec!["English", "Spanish"]);
@@ -2592,7 +2592,7 @@ fn choice_values_are_saved_values_first_deduplicated_and_defaults_are_saved_valu
     let mut doc = Document::open(Arc::new(shell(&tpl))).unwrap();
     render_into(&mut doc).unwrap();
     let doc = Document::open(Arc::new(write_incremental(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let langs = &fields.iter().find(|(n, _)| n == "langs").unwrap().1;
     let i = doc.resolve(langs.get(b"I").unwrap()).as_array().unwrap().clone();
     assert_eq!(i.iter().map(|o| o.as_int().unwrap()).collect::<Vec<_>>(), vec![0, 2]);
@@ -2857,7 +2857,7 @@ fn positioned(body: &str) -> Vec<Item> {
 #[test]
 fn a_label_without_a_width_is_as_wide_as_its_text() {
     const TEXT: &str = "PERSONNEL ONLY: from date (YYYYMMDD):";
-    let natural = pdfox_fonts::helvetica_width(TEXT, 8.0);
+    let natural = baya_pdf_fonts::helvetica_width(TEXT, 8.0);
     // Right-aligned, with a minimum narrower than the text: the box is as wide as the text and
     // starts where it is placed, so the text does too (not at the far right of the subform).
     let items = positioned(&format!(
@@ -2906,7 +2906,7 @@ fn a_button_without_a_width_is_as_wide_as_its_caption() {
         r#"<field name="help" x="1in" y="0" minW="40pt" minH="12pt"><ui><button/></ui><caption><value><text>{caption}</text></value><font typeface="Arial" size="8pt"/></caption></field>"#
     ));
     let button = items.iter().find_map(|i| if let Item::Widget(w) = i { Some(w) } else { None }).expect("the button");
-    let natural = pdfox_fonts::helvetica_width(caption, 8.0);
+    let natural = baya_pdf_fonts::helvetica_width(caption, 8.0);
     assert!(button.rect.w >= natural && button.rect.w < natural + 10.0, "{} for a caption of {natural}", button.rect.w);
     // A minimum wider than the caption wins.
     let items = positioned(
@@ -4170,7 +4170,7 @@ fn date_fields_are_shown_through_their_display_picture() {
     assert_eq!(shown("none"), None);
     let mut doc = Document::open(Arc::new(shell(xdp))).unwrap();
     render_into(&mut doc).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let action = |n: &str, k: &[u8]| {
         let d = fields.iter().find(|(name, _)| name == n).map(|(_, d)| d.clone()).unwrap();
         let aa = doc.resolve(d.get(b"AA").unwrap()).as_dict().unwrap().clone();
@@ -4249,7 +4249,7 @@ fn taking_the_xfa_out_types_dates_as_they_show() {
     let r = strip(&mut doc).unwrap();
     assert_eq!(r.date_fields, 1, "{r:?}");
     assert!(r.notes().iter().any(|n| n.contains("1 date field(s)")), "{:?}", r.notes());
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let field = |n: &str| fields.iter().find(|(name, _)| name == n).map(|(_, d)| d.clone()).unwrap();
     let action = |n: &str, k: &[u8]| {
         let aa = doc.resolve(field(n).get(b"AA").unwrap()).as_dict().unwrap().clone();
@@ -4291,7 +4291,7 @@ fn template_default_dates_are_held_in_the_edit_pattern() {
     let mut doc = Document::open(Arc::new(shell(xdp))).unwrap();
     render_into(&mut doc).unwrap();
     strip(&mut doc).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let value = |n: &str, key: &[u8]| {
         let d = fields.iter().find(|(name, _)| name == n).map(|(_, d)| d.clone()).unwrap();
         doc.resolve(d.get(key).unwrap()).as_string().unwrap().to_text()
@@ -4353,7 +4353,7 @@ fn signature_fields_are_named_by_their_som_path() {
     assert_eq!(report.fields, 4, "name and the three signature fields");
     let doc = Document::open(Arc::new(write_incremental(&doc, &SaveOptions::default()).unwrap())).unwrap();
     let check = |doc: &Document| {
-        let top: Vec<String> = pdfox_forms_free_fields(doc).into_iter().map(|(name, _)| name).collect();
+        let top: Vec<String> = baya_pdf_forms_free_fields(doc).into_iter().map(|(name, _)| name).collect();
         assert_eq!(top.iter().filter(|n| *n == "form[0]").count(), 1, "one field for the root subform: {top:?}");
         assert!(top.iter().any(|n| n == "name"), "other fields keep their names: {top:?}");
         let named = full_names(doc);
@@ -4381,7 +4381,7 @@ fn signature_fields_are_named_by_their_som_path() {
     strip(&mut doc).unwrap();
     let named = full_names(&doc);
     assert!(named.iter().any(|(name, _)| name == "form[0].end[0].last[0]"), "{named:?}");
-    let top = pdfox_forms_free_fields(&doc);
+    let top = baya_pdf_forms_free_fields(&doc);
     let node = top.iter().find(|(name, _)| name == "form[0]").map(|(_, d)| d.clone()).expect("the root subform's field");
     assert!(!node.contains(NODE_KEY));
 }
@@ -4437,7 +4437,7 @@ fn a_signature_on_a_laid_out_box_survives_a_new_layout() {
     assert!(matches!(&*doc.get(picture), Object::Stream(_)), "which is still in the file");
     assert!(matches!(&*doc.get(sig), Object::Dict(_)), "as is the signature");
     assert_eq!(d.int(b"Ff").unwrap_or(0) & 1, 1, "a signed box is not signed again");
-    let top = pdfox_forms_free_fields(&doc);
+    let top = baya_pdf_forms_free_fields(&doc);
     assert_eq!(top.iter().filter(|(name, _)| name == "form[0]").count(), 1, "the old fields are gone");
 }
 
@@ -4496,7 +4496,7 @@ fn a_signature_field_does_not_repeat_a_name_another_field_has() {
         );
         let mut doc = Document::open(Arc::new(shell(&xdp))).unwrap();
         render_into(&mut doc).unwrap();
-        let mut top: Vec<String> = pdfox_forms_free_fields(&doc).into_iter().map(|(name, _)| name).collect();
+        let mut top: Vec<String> = baya_pdf_forms_free_fields(&doc).into_iter().map(|(name, _)| name).collect();
         assert!(top.iter().any(|n| n == "sign"), "the box keeps its own name: {top:?}");
         top.sort();
         let len = top.len();
@@ -4795,7 +4795,7 @@ fn data_exports_as_datasets_xml_or_an_xdp_and_imports_from_any_of_them() {
         // Laid out again, the form shows the imported value.
         let (t, _) = parse(&with_desc).unwrap();
         rerender(&mut doc, &t).unwrap();
-        let fields = pdfox_forms_free_fields(&doc);
+        let fields = baya_pdf_forms_free_fields(&doc);
         let c = &fields.iter().find(|(n, _)| n == "country").unwrap().1;
         assert_eq!(c.get(b"V").and_then(|v| v.as_string()).map(|s| s.to_text()).as_deref(), Some("CA"), "{file}");
     }
@@ -4860,7 +4860,7 @@ fn a_picture_chosen_for_an_image_field_is_kept_in_the_data_with_its_content_type
     // The image field is a push button marked as one, with no action and nothing drawn.
     let bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let doc = Document::open(Arc::new(bytes)).unwrap();
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     let photo = &fields.iter().find(|(n, _)| n == "photo").unwrap().1;
     assert_eq!(photo.name(b"FT"), Some(b"Btn".as_slice()));
     assert_eq!(photo.int(b"Ff"), Some(1 << 16));
@@ -5075,7 +5075,7 @@ fn assert_stripping_leaves_ordinary_document() {
     let acro = acro.as_dict().unwrap();
     assert!(!acro.contains(b"XFA") && !acro.contains(b"PCXfaLayout") && !acro.contains(b"PCXfaOverrides"));
     // The fields stay, with their values, and without the private keys.
-    let fields = pdfox_forms_free_fields(&doc);
+    let fields = baya_pdf_forms_free_fields(&doc);
     assert_eq!(fields.len(), 7);
     let country = &fields.iter().find(|(n, _)| n == "country").unwrap().1;
     assert_eq!(country.get(b"V").and_then(|v| v.as_string()).map(|s| s.to_text()).as_deref(), Some("JP"));
@@ -5222,7 +5222,7 @@ fn draw_spans(xdp: &str) -> Vec<text::Span> {
 fn a_space_at_the_end_of_a_line_does_not_count_when_fitting_it() {
     // The box is just wide enough for "a. DATE"; the label is written "a. DATE " (as forms
     // often are). The trailing space is never drawn, so the label stays on one line.
-    let w = pdfox_fonts::helvetica_width("a. DATE", 10.0) + 0.01;
+    let w = baya_pdf_fonts::helvetica_width("a. DATE", 10.0) + 0.01;
     let spans = draw_spans(&one_draw("a. DATE ", w, "left"));
     let baselines: std::collections::BTreeSet<i64> = spans.iter().map(|s| (s.baseline * 100.0).round() as i64).collect();
     assert_eq!(baselines.len(), 1, "{spans:?}");
@@ -5244,7 +5244,7 @@ fn a_space_at_the_end_of_a_line_does_not_count_when_fitting_it() {
 #[test]
 fn trailing_spaces_do_not_shift_centered_or_right_aligned_text() {
     let w = 200.0;
-    let ink = pdfox_fonts::helvetica_width("TITLE", 10.0);
+    let ink = baya_pdf_fonts::helvetica_width("TITLE", 10.0);
     let left_edge = |align: &str, text: &str| draw_spans(&one_draw(text, w, align)).first().map(|s| s.x).unwrap();
     // The draw's left edge is the content area's (0.5in); centered and right-aligned text is
     // placed by its drawn width, whatever spaces follow it.
@@ -5730,7 +5730,7 @@ fn rendering_keeps_the_forms_own_font_objects() {
 /// gives: bold and Times are no longer Helvetica scaled, and the horizontal scale still applies.
 #[test]
 fn faces_measure_text_at_their_standard_14_widths() {
-    use pdfox_fonts::Std14;
+    use baya_pdf_fonts::Std14;
     let face = |family: text::Family, bold: bool, italic: bool| text::Face {
         family,
         bold,

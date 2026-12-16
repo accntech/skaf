@@ -1,4 +1,4 @@
-//! pdfox-create — create PDFs from nothing, images, text or (through LibreOffice) Office documents (L4). See the README.
+//! baya-pdf-create — create PDFs from nothing, images, text or (through LibreOffice) Office documents (L4). See the README.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -17,7 +17,7 @@ mod office;
 #[cfg(not(target_arch = "wasm32"))]
 pub use office::libreoffice;
 pub use office::{OFFICE_EXTENSIONS, is_office, office_to_pdf};
-use pdfox_fonts::wrap_with;
+use baya_pdf_fonts::wrap_with;
 use text_font::TextFont;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -430,7 +430,7 @@ fn raster_image(bytes: &[u8], mode: InboundImage) -> Result<Embedded, String> {
             }
             (Format::Gif, bytes.into(), None)
         }
-        InboundImage::Bmp => (Format::Bmp, pdfox_xfa::image::bmp_with_pixel_offset(bytes), None),
+        InboundImage::Bmp => (Format::Bmp, baya_pdf_xfa::image::bmp_with_pixel_offset(bytes), None),
         InboundImage::Pcx => {
             let PcxRaster { source, dpi } = pcx_bytes(bytes)?;
             (Format::Pcx, source, Some(dpi))
@@ -695,7 +695,7 @@ pub fn decode_text(bytes: &[u8]) -> String {
 pub const ESCAPED_NOTE: &str = "Characters Helvetica can't draw are written as [U+XXXX] code points.";
 
 fn standard_supports(character: char) -> bool {
-    matches!(character, '\n' | '\r' | '\u{c}') || pdfox_fonts::first_undrawable(character.encode_utf8(&mut [0; 4])).is_none()
+    matches!(character, '\n' | '\r' | '\u{c}') || baya_pdf_fonts::first_undrawable(character.encode_utf8(&mut [0; 4])).is_none()
 }
 
 fn normalize_inter(text: &str) -> std::borrow::Cow<'_, str> {

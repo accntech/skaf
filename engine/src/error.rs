@@ -24,11 +24,11 @@ pub enum EditError {
     #[error("the document's security settings don't allow {0}; open it with the owner password to make this change")]
     NotPermitted(&'static str),
     #[error("{0}")]
-    Organize(#[from] pdfox_organize::OrganizeError),
+    Organize(#[from] baya_pdf_organize::OrganizeError),
     #[error("{0}")]
-    Bookmark(#[from] pdfox_organize::OutlineError),
+    Bookmark(#[from] baya_pdf_organize::OutlineError),
     #[error("{0}")]
-    Comment(#[from] pdfox_annot::AnnotError),
+    Comment(#[from] baya_pdf_annot::AnnotError),
     #[error(transparent)]
     Measure(#[from] measure::MeasureError),
     #[error("{0}")]
@@ -36,19 +36,19 @@ pub enum EditError {
     #[error("the password is incorrect")]
     WrongPassword,
     #[error("{0}")]
-    Form(#[from] pdfox_forms::FormError),
+    Form(#[from] baya_pdf_forms::FormError),
     #[error(transparent)]
-    Redact(#[from] pdfox_redact::RedactError),
+    Redact(#[from] baya_pdf_redact::RedactError),
     #[error("{0}")]
     Print(String),
     #[error("{0}")]
     Accessibility(String),
     #[error(transparent)]
-    Data(#[from] pdfox_xfdf::DataError),
+    Data(#[from] baya_pdf_xfdf::DataError),
     #[error("{0}")]
-    Edit(#[from] pdfox_edit::EditError),
+    Edit(#[from] baya_pdf_edit::EditError),
     #[error("{0}")]
-    Create(#[from] pdfox_create::CreateError),
+    Create(#[from] baya_pdf_create::CreateError),
     #[error("the edited document could not be written: {0}")]
     Write(String),
     #[error("the edited document could not be reopened: {0}")]
@@ -73,8 +73,8 @@ pub enum EditError {
     Invalid(String),
 }
 
-impl From<pdfox_sign::SignError> for EditError {
-    fn from(e: pdfox_sign::SignError) -> Self {
+impl From<baya_pdf_sign::SignError> for EditError {
+    fn from(e: baya_pdf_sign::SignError) -> Self {
         EditError::Sign(e.to_string())
     }
 }
@@ -84,6 +84,6 @@ impl EditError {
     /// The document is unchanged and the field keeps its value; an interface drops the typing
     /// rather than holding the user in the field.
     pub fn is_rejected_value(&self) -> bool {
-        matches!(self, EditError::Form(pdfox_forms::FormError::Rejected(_)))
+        matches!(self, EditError::Form(baya_pdf_forms::FormError::Rejected(_)))
     }
 }

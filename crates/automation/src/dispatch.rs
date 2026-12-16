@@ -15,7 +15,7 @@ pub enum Content {
 fn invalid(v: impl Into<String>) -> ToolError {
     ToolError::InvalidArgs(v.into())
 }
-fn view_transform_to_user(p: &pdfox_render::PageInfo, [a, b, c, d, e, f]: [f64; 6]) -> Result<[f64; 6]> {
+fn view_transform_to_user(p: &baya_pdf_render::PageInfo, [a, b, c, d, e, f]: [f64; 6]) -> Result<[f64; 6]> {
     let det = a * d - b * c;
     if ![a, b, c, d, e, f, det].iter().all(|v| v.is_finite()) || det.abs() < 1e-9 {
         return Err(invalid("transform needs a finite matrix that keeps an area (a·d − b·c must not be 0)"));
@@ -54,7 +54,7 @@ fn identities(windows: bool) -> Result<Value> {
     let mut unusable: Vec<Value> = vec![];
     #[cfg(target_os = "macos")]
     if !windows {
-        use pdfox_engine::sign::keychain;
+        use baya_pdf_engine::sign::keychain;
         for item in keychain::identities(None).map_err(failed)? {
             let cert = &item.certificate;
             ids.push(json!({"certificate":super::signing::cert_json(cert),"id":keychain::reference(cert)}))
@@ -62,7 +62,7 @@ fn identities(windows: bool) -> Result<Value> {
     }
     #[cfg(target_os = "windows")]
     if windows {
-        use pdfox_engine::sign::windows;
+        use baya_pdf_engine::sign::windows;
         let store = windows::list().map_err(failed)?;
         for item in &store.ids {
             let cert = &item.certificate;
@@ -103,7 +103,7 @@ impl Automation {
         result
     }
     fn run_json(&mut self, name: &str, a: &Args) -> Result<Value> {
-        use pdfox_engine::measure::Kind;
+        use baya_pdf_engine::measure::Kind;
         match name {
             "accessibility_autotag_apply" => self.accessibility_autotag_apply(a),
             "accessibility_autotag_form_fields" => self.accessibility_autotag_form_fields(a),
@@ -339,7 +339,7 @@ impl Automation {
                 )
             }
             "standards_remove_id" => {
-                use pdfox_engine::Standard;
+                use baya_pdf_engine::Standard;
                 let standard = match a.str("standard")? {
                     "pdfx" => Standard::PdfX,
                     "pdfa" => Standard::PdfA,
@@ -399,7 +399,7 @@ impl Automation {
             let file = self.resolve(a.str("path")?, false)?;
             let name = a.opt_str("name")?.map(str::to_owned).unwrap_or_else(|| file.file_name().unwrap_or_default().to_string_lossy().into_owned());
             let change = Edit::AddAttachment {
-                mime: pdfox_engine::mime_for_name(&name).map(String::from),
+                mime: baya_pdf_engine::mime_for_name(&name).map(String::from),
                 name,
                 description: a.opt_str("description")?.map(String::from),
                 bytes: read_input(&file)?,
@@ -415,7 +415,7 @@ impl Automation {
             _ => return Err(invalid("provide exactly one of key or name")),
         };
         let mut matches = self.doc(a)?.info.attachments.iter().filter_map(|file| {
-            let pdfox_render::AttachmentSource::Document { key } = &file.source else { return None };
+            let baya_pdf_render::AttachmentSource::Document { key } = &file.source else { return None };
             (if by_name { file.name == query } else { key == query }).then_some(key)
         });
         let key = matches
@@ -495,7 +495,7 @@ impl Automation {
         self.apply(a, edit)
     }
     fn rotate_selected(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::{PageOrientation as O, PageParity as P, filter_pages};
+        use baya_pdf_engine::{PageOrientation as O, PageParity as P, filter_pages};
         let degrees = a.int("degrees")?;
         if degrees % 90 != 0 {
             return Err(invalid("degrees must be a multiple of 90"));
@@ -524,7 +524,7 @@ impl Automation {
         Ok(result)
     }
     fn number_pages(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_organize::LabelStyle::*;
+        use baya_pdf_organize::LabelStyle::*;
         let max = self.doc(a)?.info.pages.len();
         let check = |k| {
             usize::try_from(a.int(k)?)
@@ -553,7 +553,7 @@ impl Automation {
         Ok(reply)
     }
     fn camera(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::camera_clean::Look;
+        use baya_pdf_engine::camera_clean::Look;
         let page = self.page(a)?;
         let d = self.doc(a)?;
         let id = d.id;
@@ -629,7 +629,7 @@ impl Automation {
     }
 
     fn change_image(&mut self, a: &Args, save: bool) -> Result<Value> {
-        use pdfox_engine::{ArrangeOrder as Z, ImageEdit as I};
+        use baya_pdf_engine::{ArrangeOrder as Z, ImageEdit as I};
         let page = self.page(a)?;
         let d = self.doc(a)?;
         let info = &d.info.pages[page];
@@ -686,7 +686,7 @@ impl Automation {
         self.apply(a, Edit::EditPageImage { index, page, change })
     }
     fn font_files(&self, a: &Args) -> Result<Value> {
-        use pdfox_engine::text_fonts;
+        use baya_pdf_engine::text_fonts;
         let folders = if let Some(v) = a.get("directories") {
             let paths = v.as_array().filter(|arr| arr.len() <= 16).ok_or_else(|| invalid("directories must be at most 16 paths"))?;
             let mut dirs = vec![];
@@ -734,7 +734,7 @@ impl Automation {
             }
             "text_font_import" => {
                 let file = self.resolve(a.str("path")?, false)?;
-                let data = pdfox_engine::input::read_limited(&file, 16 << 20)
+                let data = baya_pdf_engine::input::read_limited(&file, 16 << 20)
                     .map_err(|e| if e.kind() == std::io::ErrorKind::FileTooLarge { invalid("font input exceeds 16 MiB") } else { failed(e) })?;
                 let seen: std::collections::HashSet<_> = d.text_editor_fonts(page).into_iter().map(|f| f.resource).collect();
                 let mut out = self.apply(a, Edit::RegisterTextFont { page, bytes: Arc::new(data) })?;
@@ -768,7 +768,7 @@ impl Automation {
         let k = a.int("paragraph")?;
         let block = self.paragraph_index(id, page, k, &blocks)?;
         let source = blocks.get(block).ok_or_else(|| invalid(format!("paragraph {k} is out of range")))?;
-        let mut style = pdfox_engine::BlockStyle {
+        let mut style = baya_pdf_engine::BlockStyle {
             resource: a.opt_str("font_resource")?.map(String::from),
             size: a.opt_num("size")?,
             width: a.opt_num("width")?,
@@ -800,7 +800,7 @@ impl Automation {
         style.align = a.opt_str("align")?.map(content::parse_align).transpose()?;
         style.aligns = content::opt_aligns(a)?.unwrap_or_default();
         if let Some(font) = a.opt_str("font")? {
-            use pdfox_engine::FontFamily::*;
+            use baya_pdf_engine::FontFamily::*;
             let family = match font {
                 "times" => Times,
                 "courier" => Courier,
@@ -876,7 +876,7 @@ impl Automation {
         Ok(out)
     }
     fn text_script(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::text_script::{Script, toggle};
+        use baya_pdf_engine::text_script::{Script, toggle};
         let name = a.str("script")?;
         let script = match name {
             "subscript" => Script::Sub,
@@ -904,7 +904,7 @@ impl Automation {
         Ok(out)
     }
     fn page_enhance_scan(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::scan_clean::ScanCleanSettings as Settings;
+        use baya_pdf_engine::scan_clean::ScanCleanSettings as Settings;
         let pages = a.get("pages").map(|_| self.pages(a, "pages")).transpose()?.unwrap_or_default();
         let mut opts = match a.opt_int("level")? {
             None => Settings::at(Settings::default().level),

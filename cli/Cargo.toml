@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-cli"
+name = "baya-pdf-cli"
 description = "Inspect, render and edit PDFs from the command line"
 version = "0.1.0"
 edition = "2024"
@@ -12,9 +12,9 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 craft = { workspace = true, features = ["atomic"] }
-pdfox-automation.workspace = true
-pdfox-platform.workspace = true
-pdfox-engine.workspace = true
+baya-pdf-automation.workspace = true
+baya-pdf-platform.workspace = true
+baya-pdf-engine.workspace = true
 serde_json = "1"
 
 [dev-dependencies]

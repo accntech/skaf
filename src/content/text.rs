@@ -2,7 +2,7 @@
 //! Glyph hit testing, the insertion point, selection and handles live in PDF page space.
 use super::*;
 use handles::{BoxFrame, Control, bounds_of, normalize, unit};
-use pdfox_engine::{ParagraphRequest, ParagraphSource, PreparedParagraph, TextFrame};
+use baya_pdf_engine::{ParagraphRequest, ParagraphSource, PreparedParagraph, TextFrame};
 
 type Point2 = [f64; 2];
 
@@ -1890,7 +1890,7 @@ mod tests {
                 let bytes = e.session.create_blank(500., 620., 1).unwrap();
                 let id = e.session.open_new("Page.pdf", bytes).unwrap();
                 e.session
-                    .set_reading_colors(id, pdfox_engine::render::ReadingColors::WHITE_ON_BLACK);
+                    .set_reading_colors(id, baya_pdf_engine::render::ReadingColors::WHITE_ON_BLACK);
                 e.switch(Some(id), cx);
                 e.dispatch(Command::Mode(Tool::Text), w, cx);
                 e.prepare_content_targets(cx);
@@ -2129,7 +2129,7 @@ mod tests {
                     e.edit(
                         Edit::AddText {
                             page: 0,
-                            text: pdfox_engine::AddedText {
+                            text: baya_pdf_engine::AddedText {
                                 rect: [60., y, 260., y + 30.],
                                 text: text.into(),
                                 size: 20.,

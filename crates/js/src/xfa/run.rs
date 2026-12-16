@@ -17,7 +17,7 @@ pub fn run_xfa(script: &str, event: &XfaEvent, doc: &XfaDoc, root: &XfaNode, lim
     }
     #[cfg(not(target_arch = "wasm32"))]
     std::thread::scope(|scope| {
-        let builder = std::thread::Builder::new().name("pdfox-xfa-js".into()).stack_size(crate::SCRIPT_STACK);
+        let builder = std::thread::Builder::new().name("baya-pdf-xfa-js".into()).stack_size(crate::SCRIPT_STACK);
         builder
             .spawn_scoped(scope, execute)
             .map_err(|e| format!("the script engine could not start: {e}"))

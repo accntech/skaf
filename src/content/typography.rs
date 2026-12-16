@@ -4,7 +4,7 @@ use crate::ui::inspector::{NumberControl, checkbox, color_swatch, panel_control}
 use crate::ui::surface::SurfaceExt as _;
 use gpui_base::Popover;
 use gpui_component::{Sizable as _, Size};
-use pdfox_engine::{RangeStyle, text_fonts};
+use baya_pdf_engine::{RangeStyle, text_fonts};
 use std::{collections::VecDeque, fs::File, io::Read as _, ops::Range};
 
 const FONT_FILE_LIMIT: u64 = 16 << 20;
@@ -831,7 +831,7 @@ impl Editor {
                     }))
                 .then(|| actual.face.0.label().to_owned())
             })
-            .unwrap_or_else(|| pdfox_engine::strip_subset_tag(&draft.source.base_font).to_owned());
+            .unwrap_or_else(|| baya_pdf_engine::strip_subset_tag(&draft.source.base_font).to_owned());
         let inset = px(3.);
         let icon_group = || row().flex_1().min_w_0().gap(inset);
         let formatting_icon = |id, label, symbol: &'static str, pressed, change: FormatChange| {
@@ -1191,12 +1191,12 @@ mod tests {
     use super::{
         FontChoice, color_number, hex_color, plain_range, realign, set_typeface, update_ranges,
     };
-    use pdfox_engine::{BlockStyle, FontFamily, RangeStyle};
+    use baya_pdf_engine::{BlockStyle, FontFamily, RangeStyle};
 
     use super::{Draft, FormatChange};
     use crate::{Command, Editor, Preferences, Root, Tool};
     use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
-    use pdfox_engine::{AddedText, Edit};
+    use baya_pdf_engine::{AddedText, Edit};
 
     fn formatting_view(
         cx: &mut TestAppContext,
@@ -1241,7 +1241,7 @@ mod tests {
                             Edit::AddField {
                                 page: 0,
                                 rect: [170., 430., 220., 495.],
-                                kind: pdfox_engine::NewField::Text { multiline: false },
+                                kind: baya_pdf_engine::NewField::Text { multiline: false },
                                 name: Some("Obstacle".into()),
                             },
                         )
@@ -1266,7 +1266,7 @@ mod tests {
     }
 
     fn count_ink(editor: &Editor) -> usize {
-        use pdfox_engine::render::{PageRenderer, RenderRequest};
+        use baya_pdf_engine::render::{PageRenderer, RenderRequest};
         let doc = editor.doc().unwrap();
         let mut renderer = PageRenderer::new(
             doc.display.clone(),

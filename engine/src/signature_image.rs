@@ -4,7 +4,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use image::DynamicImage;
-use pdfox_render::PageInfo;
+use baya_pdf_render::PageInfo;
 
 use crate::{Document, Edit, MarkFile, guard};
 
@@ -13,27 +13,27 @@ use crate::{Document, Edit, MarkFile, guard};
 pub struct ImageSignaturePreview {
     pub image: SignatureImage,
     pub opacity: f32,
-    /// The page `/Rotate` the picture is drawn turned back by (see [`pdfox_annot::picture_rotation`]).
+    /// The page `/Rotate` the picture is drawn turned back by (see [`baya_pdf_annot::picture_rotation`]).
     pub turn: i64,
     page: usize,
     bytes: Arc<Vec<u8>>,
-    config: pdfox_render::RenderConfig,
+    config: baya_pdf_render::RenderConfig,
 }
 
 impl ImageSignaturePreview {
     /// One background worker; the UI reuses its page texture throughout a gesture.
-    pub fn renderer(&self) -> pdfox_render::RenderPool {
-        pdfox_render::RenderPool::new(self.bytes.clone(), 1, self.config.clone())
+    pub fn renderer(&self) -> baya_pdf_render::RenderPool {
+        baya_pdf_render::RenderPool::new(self.bytes.clone(), 1, self.config.clone())
     }
 
     /// Synchronous counterpart for automation, with the renderer's normal pixel limits.
-    pub fn render_background(&self, scale: f32) -> Result<pdfox_render::RenderedPage, String> {
+    pub fn render_background(&self, scale: f32) -> Result<baya_pdf_render::RenderedPage, String> {
         if !scale.is_finite() || scale <= 0.0 {
             return Err("preview scale must be finite and positive".into());
         }
         guard(|| {
-            let mut renderer = pdfox_render::PageRenderer::new(self.bytes.clone(), self.config.clone());
-            let out = renderer.render(pdfox_render::RenderRequest { page: self.page, scale, ..Default::default() });
+            let mut renderer = baya_pdf_render::PageRenderer::new(self.bytes.clone(), self.config.clone());
+            let out = renderer.render(baya_pdf_render::RenderRequest { page: self.page, scale, ..Default::default() });
             if let Some(e) = &out.error {
                 return Err(e.clone());
             }
@@ -48,7 +48,7 @@ impl Document {
     pub fn image_signature_preview(&self, page: usize, index: usize) -> Result<Option<ImageSignaturePreview>, String> {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-            let Some(picture) = pdfox_annot::signature_image(&editor.cos, page, index).map_err(|e| e.to_string())? else { return Ok(None) };
+            let Some(picture) = baya_pdf_annot::signature_image(&editor.cos, page, index).map_err(|e| e.to_string())? else { return Ok(None) };
             let obj = editor.cos.get(picture);
             let craft_pdf::cos::Object::Stream(s) = &*obj else { return Err("the signature image is damaged".into()) };
             let (w, h) = (s.dict.int(b"Width").unwrap_or(0), s.dict.int(b"Height").unwrap_or(0));
@@ -58,13 +58,13 @@ impl Document {
             // Decoded within an allowance sized for the small picture a signature is, not the
             // document's: a stream that inflates past it is refused before it is held whole.
             let (_, bytes) =
-                pdfox_create::image_file_within(&editor.cos, picture, &mut craft_pdf::cos::ImageBudget::with_work(SIGNATURE_IMAGE_WORK))?;
+                baya_pdf_create::image_file_within(&editor.cos, picture, &mut craft_pdf::cos::ImageBudget::with_work(SIGNATURE_IMAGE_WORK))?;
             let image = SignatureImage::from_bytes(&bytes).map_err(|e| e.to_string())?;
             let opacity =
-                pdfox_annot::props(&editor.cos, page, index).map(|p| p.opacity).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
-            let turn = pdfox_annot::picture_rotation(&editor.cos, page, index).map_err(|e| e.to_string())?;
+                baya_pdf_annot::props(&editor.cos, page, index).map(|p| p.opacity).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0) as f32;
+            let turn = baya_pdf_annot::picture_rotation(&editor.cos, page, index).map_err(|e| e.to_string())?;
             let mut cos = editor.cos.clone();
-            pdfox_annot::lift_annotation(&mut cos, page, index).map_err(|e| e.to_string())?;
+            baya_pdf_annot::lift_annotation(&mut cos, page, index).map_err(|e| e.to_string())?;
             let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
             Ok(Some(ImageSignaturePreview { image, opacity, turn, page, bytes, config: self.config.clone() }))
         })?
@@ -80,7 +80,7 @@ pub fn upright_box(rotation: i64, at: [f64; 2], width: f64, height: f64) -> Opti
         return None;
     }
     // Right and up as displayed, as user-space vectors: the page's view matrix without its offset.
-    let [a, b, c, d, ..] = pdfox_model::view_matrix_for(rotation, [0.0; 4]);
+    let [a, b, c, d, ..] = baya_pdf_model::view_matrix_for(rotation, [0.0; 4]);
     let (right, up) = ([a * width, b * width], [c * height / 2.0, d * height / 2.0]);
     Some([
         at[0] + right[0].min(0.0) - up[0].abs(),
@@ -214,10 +214,10 @@ impl SignatureImage {
     }
 
     /// This image as the graphic of a visible digital signature.
-    pub fn graphic(&self) -> pdfox_sign::Graphic {
+    pub fn graphic(&self) -> baya_pdf_sign::Graphic {
         // Sides are at most 4096 pixels; 0 would be refused by the signer, never drawn.
         let side = |v: usize| u32::try_from(v).unwrap_or(0);
-        pdfox_sign::Graphic::Image { width: side(self.size[0]), height: side(self.size[1]), rgba: self.rgba.clone() }
+        baya_pdf_sign::Graphic::Image { width: side(self.size[0]), height: side(self.size[1]), rgba: self.rgba.clone() }
     }
 
     /// The user-space box for the image with its left edge at `at` (a user-space point on `page`),
@@ -375,7 +375,7 @@ mod tests {
         session.apply(id, image.edit(0, &page(0), [20.0, 100.0], false, "Ada").unwrap()).unwrap();
         let doc = session.doc_mut(id).unwrap();
         let cos = &mut doc.editor.as_mut().unwrap().cos;
-        let picture = pdfox_annot::signature_image(cos, 0, 0).unwrap().unwrap();
+        let picture = baya_pdf_annot::signature_image(cos, 0, 0).unwrap().unwrap();
         let craft_pdf::cos::Object::Stream(mut stream) = (*cos.get(picture)).clone() else { panic!() };
         stream.dict.set(b"Width".to_vec(), craft_pdf::cos::Object::Int(i64::MAX));
         cos.set(picture, craft_pdf::cos::Object::Stream(stream));

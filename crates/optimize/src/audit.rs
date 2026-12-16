@@ -246,7 +246,7 @@ impl Classify<'_> {
         let root = doc.root().map(|root| doc.get(root));
         let empty_catalog = Dict::new();
         let catalog = root.as_deref().and_then(Object::as_dict).unwrap_or(&empty_catalog);
-        let pages = pdfox_model::pages(doc);
+        let pages = baya_pdf_model::pages(doc);
         for page in &pages {
             self.resources(&page.dict, b"Resources", 0);
         }

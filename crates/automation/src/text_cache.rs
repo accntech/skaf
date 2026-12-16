@@ -1,8 +1,8 @@
 //! One recency queue for all sessions. Keep version identity once per document.
-use pdfox_engine::DocId;
-use pdfox_render::PageText;
+use baya_pdf_engine::DocId;
+use baya_pdf_render::PageText;
 #[cfg(test)]
-use pdfox_render::TextGlyph;
+use baya_pdf_render::TextGlyph;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Weak};
 const BYTE_BUDGET: usize = 64 << 20;

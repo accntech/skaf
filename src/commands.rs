@@ -1,7 +1,7 @@
 use super::*;
-use pdfox_engine::input;
-use pdfox_engine::render::{OpenError, PageRenderer, RenderRequest, RequestKind};
-use pdfox_engine::{NewAnnotation, Shape};
+use baya_pdf_engine::input;
+use baya_pdf_engine::render::{OpenError, PageRenderer, RenderRequest, RequestKind};
+use baya_pdf_engine::{NewAnnotation, Shape};
 use std::path::Path;
 
 #[derive(Clone, Copy, PartialEq)]
@@ -626,7 +626,7 @@ impl Editor {
                     .get(i)
                     .context("Attachment not found")?;
                 let data =
-                    pdfox_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
+                    baya_pdf_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
                         .map_err(anyhow::Error::msg)?;
                 self.export(
                     document::attachment_name(&att.name),
@@ -691,7 +691,7 @@ impl Editor {
         let style = match &mark {
             Some(mark) => mark.style().clone(),
             None if matches!(shape, Shape::Note { .. }) => self.markup.style(Tool::Note),
-            None => pdfox_engine::Style::default_for(&shape),
+            None => baya_pdf_engine::Style::default_for(&shape),
         };
         let page = self.page();
         let annotation = NewAnnotation {

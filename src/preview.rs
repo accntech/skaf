@@ -2,8 +2,8 @@
 use super::*;
 mod detail;
 pub(crate) use detail::PageView;
-use pdfox_engine::Style;
-use pdfox_engine::render::{RenderRequest, RequestKind};
+use baya_pdf_engine::Style;
+use baya_pdf_engine::render::{RenderRequest, RequestKind};
 use std::cell::RefCell;
 
 type HighlightFactor = [u16; 3];
@@ -667,7 +667,7 @@ mod tests {
     fn add_stroke(editor: &mut Editor, cx: &mut Context<Editor>) {
         editor
             .annotate(
-                pdfox_engine::Shape::Ink {
+                baya_pdf_engine::Shape::Ink {
                     strokes: vec![vec![[12., 24.], [30., 40.]]],
                 },
                 String::new(),
@@ -794,7 +794,7 @@ mod tests {
 
     #[gpui::test]
     fn save_keeps_the_page_thumbnail_and_pending_ink_visible(cx: &mut TestAppContext) {
-        use pdfox_engine::render::Tile;
+        use baya_pdf_engine::render::Tile;
 
         let (editor, mut view) = open_editor(cx);
         let folder = tempfile::tempdir().unwrap();
@@ -849,7 +849,7 @@ mod tests {
 
     #[gpui::test]
     fn zoomed_history_swaps_the_page_and_detail_together(cx: &mut TestAppContext) {
-        use pdfox_engine::render::Tile;
+        use baya_pdf_engine::render::Tile;
 
         cx.update(|cx| {
             let main = RenderRequest::default();

@@ -11,16 +11,16 @@ use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
 use std::time::{Duration, Instant};
 
-use pdfox_render::text::TextFilter;
-use pdfox_render::{PageInfo, PageRenderer, RenderConfig, RenderRequest, RequestKind};
+use baya_pdf_render::text::TextFilter;
+use baya_pdf_render::{PageInfo, PageRenderer, RenderConfig, RenderRequest, RequestKind};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use pdfox_ocr::addons;
-pub use pdfox_ocr::{
+pub use baya_pdf_ocr::addons;
+pub use baya_pdf_ocr::{
     ConfidenceBand, DETECTION_MODEL, LANGUAGES, Line, MergeStrategy, Models, Ocr, OcrError, OcrImage, PlacedWord, RECOGNITION_MODEL, Recognizer,
     StrategyOutcome, Word, band_for, is_suspect, lines_from_json, low_confidence,
 };
-pub use pdfox_ocr::{addon_manifest, languages};
+pub use baya_pdf_ocr::{addon_manifest, languages};
 
 use crate::{DocId, Edit, EditError, Session};
 
@@ -152,7 +152,7 @@ pub struct OcrSettings {
     /// to the review overlay's bands, which use [`band_for`]).
     pub low_confidence_threshold: f32,
     /// Where the Tesseract program lives, when the user configured it (a preference — the
-    /// `PDFOX_TESSERACT` environment variable is the fallback in the engine; never taken
+    /// `BAYA_PDF_TESSERACT` environment variable is the fallback in the engine; never taken
     /// from document data). A configured path must be absolute to an existing, executable
     /// file; an invalid configuration makes the engine unavailable rather than silently
     /// searching the PATH. `None` means the PATH search decides.
@@ -173,7 +173,7 @@ const SHEET: f32 = 842.0;
 
 /// The text of `page`'s own: its glyphs, without the words drawn as outlines or pictures that only
 /// `/ActualText` names.
-pub(crate) fn own_text(r: &mut PageRenderer, page: usize) -> Result<pdfox_render::PageText, String> {
+pub(crate) fn own_text(r: &mut PageRenderer, page: usize) -> Result<baya_pdf_render::PageText, String> {
     r.filtered_text(page, TextFilter { painted: true, ..Default::default() })
 }
 
@@ -252,7 +252,7 @@ impl OcrPage {
     /// skipped words — which is review state, so this reports the indices and the reviewer
     /// filters them.
     pub fn suspects(&self) -> Vec<usize> {
-        self.words.iter().enumerate().filter(|(_, w)| pdfox_ocr::is_suspect(w.confidence)).map(|(i, _)| i).collect()
+        self.words.iter().enumerate().filter(|(_, w)| baya_pdf_ocr::is_suspect(w.confidence)).map(|(i, _)| i).collect()
     }
 }
 
@@ -274,7 +274,7 @@ static ENGINES: Mutex<Option<EngineCache>> = Mutex::new(None);
 /// looks for: the web build downloads the models and loads them with [`Ocr::from_bytes`]. From
 /// then on [`recognizers`] hands it out and the engine counts as available.
 pub fn install(ocr: Ocr) -> Arc<dyn Recognizer> {
-    let ocrs: Arc<dyn Recognizer> = Arc::new(pdfox_ocr::OcrsRecognizer::from_ocr(ocr));
+    let ocrs: Arc<dyn Recognizer> = Arc::new(baya_pdf_ocr::OcrsRecognizer::from_ocr(ocr));
     ENGINES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(|| EngineCache { ocrs: None }).ocrs = Some(ocrs.clone());
     ocrs
 }
@@ -320,7 +320,7 @@ static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 /// static mutex is held while the discovery process runs: the cache is read under the lock,
 /// released for the probe, and the result is written back when it arrives (concurrent probes
 /// of the same location may both run; the last write wins and both answers are valid). A
-/// user-configured path (`settings.tesseract_path`, else the `PDFOX_TESSERACT`
+/// user-configured path (`settings.tesseract_path`, else the `BAYA_PDF_TESSERACT`
 /// environment variable) is validated before any process starts; an invalid configuration is
 /// unavailable rather than a PATH fallback. This waits for the probe: the UI thread uses
 /// [`tesseract_engine_now`].
@@ -332,8 +332,8 @@ fn tesseract_engine(configured: Option<&str>) -> Option<Arc<dyn Recognizer>> {
     let key = configured.map(str::to_string);
     // The probe (a `--list-langs` process, up to the timeout) runs outside every static mutex.
     let found = match configured {
-        Some(path) => pdfox_ocr::tesseract::TesseractCli::at(std::path::PathBuf::from(path)).map(|t| Arc::new(t) as Arc<dyn Recognizer>),
-        None => pdfox_ocr::tesseract::TesseractCli::find().map(|t| Arc::new(t) as Arc<dyn Recognizer>),
+        Some(path) => baya_pdf_ocr::tesseract::TesseractCli::at(std::path::PathBuf::from(path)).map(|t| Arc::new(t) as Arc<dyn Recognizer>),
+        None => baya_pdf_ocr::tesseract::TesseractCli::find().map(|t| Arc::new(t) as Arc<dyn Recognizer>),
     };
     *TESSERACT_PROBE.lock().unwrap_or_else(|e| e.into_inner()) = Some(CachedTesseract { key, found: found.clone(), at: Instant::now() });
     found
@@ -373,7 +373,7 @@ fn tesseract_engine_now(configured: Option<&str>) -> Probe {
     };
     if !PROBING.swap(true, std::sync::atomic::Ordering::AcqRel) {
         let configured = configured.map(str::to_string);
-        let started = std::thread::Builder::new().name("pdfox-tesseract-probe".into()).spawn(move || {
+        let started = std::thread::Builder::new().name("baya-pdf-tesseract-probe".into()).spawn(move || {
             let _ = tesseract_engine(configured.as_deref());
             PROBING.store(false, std::sync::atomic::Ordering::Release);
         });
@@ -453,7 +453,7 @@ fn tesseract_version(program: &str) -> Option<String> {
     }
     // Validated (absolute, existing, executable) before the process starts; run outside the lock.
     let path = std::path::PathBuf::from(program);
-    let version = pdfox_ocr::tesseract::program_is_usable(&path).then(|| pdfox_ocr::tesseract::TesseractCli::new(path).version()).flatten();
+    let version = baya_pdf_ocr::tesseract::program_is_usable(&path).then(|| baya_pdf_ocr::tesseract::TesseractCli::new(path).version()).flatten();
     let mut cache = VERSIONS.lock().unwrap_or_else(|e| e.into_inner());
     if cache.len() < 16 && !cache.iter().any(|(p, _)| p == program) {
         cache.push((program.to_string(), version.clone()));
@@ -472,7 +472,7 @@ fn tesseract_version(program: &str) -> Option<String> {
 pub fn tesseract_program_path(configured: Option<&str>) -> Option<String> {
     match configured {
         Some(p) => Some(p.to_string()),
-        None => pdfox_ocr::tesseract::path_search().map(|p| p.to_string_lossy().into_owned()),
+        None => baya_pdf_ocr::tesseract::path_search().map(|p| p.to_string_lossy().into_owned()),
     }
 }
 
@@ -489,7 +489,7 @@ pub struct EngineStatus {
 
 /// The engines' status, in the order the Engine dropdown lists them: ocrs (built in), then
 /// tesseract (the external program). Tesseract's availability is judged the same way
-/// [`recognizers`] judges it under the default settings: the `PDFOX_TESSERACT` environment
+/// [`recognizers`] judges it under the default settings: the `BAYA_PDF_TESSERACT` environment
 /// variable when set, else the PATH. This waits for the (cached) Tesseract probe; the tools
 /// and tests call it, never the UI thread.
 pub fn engines_status() -> Vec<EngineStatus> {
@@ -538,7 +538,11 @@ fn tesseract_engine(configured: Option<&str>) -> Option<Arc<dyn Recognizer>> {
 /// the fallback (a preference file rarely survives onto another machine). Both are user
 /// choices — this is never taken from document data.
 fn configured_tesseract(settings: &OcrSettings) -> Option<String> {
-    settings.tesseract_path.clone().or_else(|| std::env::var_os("PDFOX_TESSERACT").map(|v| v.to_string_lossy().into_owned()))
+    settings.tesseract_path.clone().or_else(tesseract_from_env)
+}
+
+fn tesseract_from_env() -> Option<String> {
+    baya_pdf_ocr::tesseract_override().map(|path| path.to_string_lossy().into_owned())
 }
 
 /// The engine selector: builds each engine once and hands out the pair `settings.engine`
@@ -576,7 +580,7 @@ fn second_engine_joins(settings: &OcrSettings) -> bool {
 /// Whether Tesseract reads `language` as named (the web build has no Tesseract).
 #[cfg(not(target_arch = "wasm32"))]
 fn tesseract_reads(language: &str) -> bool {
-    pdfox_ocr::tesseract::reads_language(language)
+    baya_pdf_ocr::tesseract::reads_language(language)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -596,7 +600,7 @@ fn built_in_recognizers(settings: &OcrSettings) -> Result<Recognizers, String> {
     let cache = slot.get_or_insert_with(|| EngineCache { ocrs: None });
     if cache.ocrs.is_none() {
         // Cheap to re-attempt while the models are missing; expensive work is cached forever.
-        cache.ocrs = pdfox_ocr::OcrsRecognizer::find().ok().map(|r| Arc::new(r) as Arc<dyn Recognizer>);
+        cache.ocrs = baya_pdf_ocr::OcrsRecognizer::find().ok().map(|r| Arc::new(r) as Arc<dyn Recognizer>);
     }
     let ocrs = cache.ocrs.clone();
     match settings.engine {
@@ -623,9 +627,9 @@ fn tesseract_unavailable() -> String {
 }
 
 /// Why the ocrs engine cannot run, in the end-user wording the UI catalogs translate (the
-/// same text as [`pdfox_ocr::OcrError::NoModels`]: no developer commands in front of users).
+/// same text as [`baya_pdf_ocr::OcrError::NoModels`]: no developer commands in front of users).
 fn models_missing() -> String {
-    pdfox_ocr::OcrError::NoModels.to_string()
+    baya_pdf_ocr::OcrError::NoModels.to_string()
 }
 
 /// Whether recognition can run at all: the ocrs models are installed, or (off the web) a
@@ -633,7 +637,7 @@ fn models_missing() -> String {
 /// waits for it: tools and tests call it; the UI asks [`engine_unavailable_reason`], which
 /// never waits.
 pub fn available() -> bool {
-    let configured = std::env::var_os("PDFOX_TESSERACT").map(|v| v.to_string_lossy().into_owned());
+    let configured = tesseract_from_env();
     ocrs_loaded() || Models::find().is_some() || tesseract_engine(configured.as_deref()).is_some()
 }
 
@@ -651,7 +655,7 @@ pub fn engine_unavailable_reason(engine: EngineChoice) -> Option<String> {
     let ocrs = models_installed_cached();
     #[cfg(not(target_arch = "wasm32"))]
     let tesseract = {
-        let configured = std::env::var_os("PDFOX_TESSERACT").map(|v| v.to_string_lossy().into_owned());
+        let configured = tesseract_from_env();
         match tesseract_engine_now(configured.as_deref()) {
             Probe::Known(Some(_)) => Ok(()),
             Probe::Known(None) => Err(tesseract_unavailable()),
@@ -704,7 +708,7 @@ pub struct OcrJob {
 
 /// A page's "has text" probe for skip-text: at least one non-blank text run. A failed probe
 /// (the text layer could not be read) never enables a skip.
-fn page_has_text(text: Option<&Arc<pdfox_render::PageText>>) -> bool {
+fn page_has_text(text: Option<&Arc<baya_pdf_render::PageText>>) -> bool {
     text.is_some_and(|t| t.glyphs.iter().any(|g| !g.text.trim().is_empty()))
 }
 
@@ -861,7 +865,7 @@ impl OcrSteps {
         if let Some(e) = shot.error {
             return Err(skip(&e));
         }
-        let full = pdfox_ocr::OcrImage::new(shot.width, shot.height, shot.rgba.to_vec()).map_err(|e| skip(&e.to_string()))?;
+        let full = baya_pdf_ocr::OcrImage::new(shot.width, shot.height, shot.rgba.to_vec()).map_err(|e| skip(&e.to_string()))?;
         // The optional region: crop the rendered page, clamped; an empty region skips the
         // page with a named reason (nothing was asked of it).
         let (image, offset) = match settings.region {
@@ -880,10 +884,10 @@ impl OcrSteps {
         // fixed value, and a scan page larger than a sheet is measured on a sheet, as
         // `render_scale` measures it. Measured on its own page, a scan given one point per
         // pixel counted as 72 dpi and was enlarged past `MAX_SIDE`, so the page was skipped.
-        let pre = pdfox_ocr::preprocess::preprocess(
+        let pre = baya_pdf_ocr::preprocess::preprocess(
             image,
             scale * 72.0 / self.job.sheet_fit(page),
-            &pdfox_ocr::preprocess::PreprocessOptions {
+            &baya_pdf_ocr::preprocess::PreprocessOptions {
                 auto_rotate: settings.auto_rotate,
                 deskew: settings.deskew,
                 denoise: settings.denoise,
@@ -900,7 +904,7 @@ impl OcrSteps {
             info,
             existing,
             strategy: settings.strategy,
-            options: pdfox_ocr::RecognizeOptions { language: settings.language.clone() },
+            options: baya_pdf_ocr::RecognizeOptions { language: settings.language.clone() },
             output_mode: settings.output_mode,
         })
     }
@@ -914,7 +918,7 @@ pub struct OcrShot {
     /// preprocessed (`None` once [`OcrShot::take_image`] has handed them on).
     image: Option<OcrImage>,
     /// Processed pixels → the rendered raster's (the exact inverse of preprocessing).
-    inverse: pdfox_ocr::preprocess::InverseTransform,
+    inverse: baya_pdf_ocr::preprocess::InverseTransform,
     /// Where the region crop starts in the rendered raster.
     offset: [f32; 2],
     /// The rendered raster's pixels per point of page view space.
@@ -923,7 +927,7 @@ pub struct OcrShot {
     /// The boxes of the page's own text, in view space.
     existing: Vec<[f32; 4]>,
     strategy: MergeStrategy,
-    options: pdfox_ocr::RecognizeOptions,
+    options: baya_pdf_ocr::RecognizeOptions,
     output_mode: OutputMode,
 }
 
@@ -943,7 +947,7 @@ impl OcrShot {
     pub fn read(&self, recognizers: &Recognizers) -> OcrPage {
         let Some(image) = &self.image else { return self.place(Err("the page's image was handed to another reader".into())) };
         let outcome =
-            pdfox_ocr::recognize_with_strategy(recognizers.primary.as_ref(), recognizers.secondary.as_deref(), self.strategy, image, &self.options);
+            baya_pdf_ocr::recognize_with_strategy(recognizers.primary.as_ref(), recognizers.secondary.as_deref(), self.strategy, image, &self.options);
         self.place(outcome.map_err(|e| e.to_string()))
     }
 
@@ -989,7 +993,7 @@ impl OcrShot {
         // Only visible editable output needs display glyphs. Searchable output preserves
         // every Unicode character with empty Type3 programs and ToUnicode maps.
         if self.output_mode == OutputMode::EditableText && !words.is_empty() {
-            let missing = pdfox_fonts::TextPlan::for_words(words.iter().map(|w| w.text.as_str())).missing();
+            let missing = baya_pdf_fonts::TextPlan::for_words(words.iter().map(|w| w.text.as_str())).missing();
             if missing > 0 {
                 notes.push(format!("{missing} characters had no font that could show them and appear as ? in the output"));
             }
@@ -1001,7 +1005,7 @@ impl OcrShot {
 /// Whether a word's pixel box may reach the content stream: width and height (right − left,
 /// bottom − top) must be positive and finite. Anything else — a zero, negative, NaN or
 /// infinite size — is dropped before placement rather than written into the page.
-fn box_writable(word: &pdfox_ocr::Word) -> bool {
+fn box_writable(word: &baya_pdf_ocr::Word) -> bool {
     let [l, t, r, b] = word.rect;
     let (width, height) = (r - l, b - t);
     width > 0.0 && height > 0.0 && width.is_finite() && height.is_finite()
@@ -1009,7 +1013,7 @@ fn box_writable(word: &pdfox_ocr::Word) -> bool {
 
 /// Crop `[x0, y0, x1, y1]` out of `image` as a new [`OcrImage`] (the sides are already clamped
 /// by [`clamp_region`]).
-fn crop(image: &pdfox_ocr::OcrImage, x0: u32, y0: u32, x1: u32, y1: u32) -> Option<pdfox_ocr::OcrImage> {
+fn crop(image: &baya_pdf_ocr::OcrImage, x0: u32, y0: u32, x1: u32, y1: u32) -> Option<baya_pdf_ocr::OcrImage> {
     let (w, h) = (x1.checked_sub(x0)?, y1.checked_sub(y0)?);
     let stride = image.width() as usize * 4;
     let mut out = Vec::with_capacity((w as usize).checked_mul(h as usize)?.checked_mul(4)?);
@@ -1018,7 +1022,7 @@ fn crop(image: &pdfox_ocr::OcrImage, x0: u32, y0: u32, x1: u32, y1: u32) -> Opti
         let row = image.rgba().get(start..start + (x1 - x0) as usize * 4)?;
         out.extend_from_slice(row);
     }
-    pdfox_ocr::OcrImage::new(w, h, out).ok()
+    baya_pdf_ocr::OcrImage::new(w, h, out).ok()
 }
 
 impl Session {
@@ -1133,14 +1137,14 @@ impl Session {
             })
             .collect();
         layer::validate_words(page_words.iter().flatten()).map_err(|e| e.to_string())?;
-        let mut plan = pdfox_fonts::TextPlan::for_words(page_words.iter().flat_map(|ws| ws.iter().map(|w| w.text.as_str())));
+        let mut plan = baya_pdf_fonts::TextPlan::for_words(page_words.iter().flat_map(|ws| ws.iter().map(|w| w.text.as_str())));
         let pages: Vec<(f64, f64, craft_pdf::cos::Dict, Vec<u8>)> = (0..doc.info.pages.len())
             .map(|p| {
                 let info = doc.info.pages.get(p);
                 (info.map_or(612.0, |i| f64::from(i.width)), info.map_or(792.0, |i| f64::from(i.height)), craft_pdf::cos::Dict::new(), Vec::new())
             })
             .collect();
-        let mut created = pdfox_create::from_contents(&pages).map_err(|e| e.to_string())?;
+        let mut created = baya_pdf_create::from_contents(&pages).map_err(|e| e.to_string())?;
         // One shared Helvetica for every page: added once into the new document, then linked
         // from each page's resources as /PCHelv (the name the text layers draw with). The
         // plan's fonts are linked per page too; their objects are shared.
@@ -1174,9 +1178,9 @@ impl Session {
             // The page's content is written after the fonts carry their resource names, so
             // the runs can reference them.
             if page_words.get(pi).is_some_and(|ws| !ws.is_empty()) {
-                pdfox_edit::add_type3_fonts(&mut created, pi, &mut plan).map_err(|e| e.to_string())?;
+                baya_pdf_edit::add_type3_fonts(&mut created, pi, &mut plan).map_err(|e| e.to_string())?;
                 let word_offset = page_words.iter().take(pi).map(Vec::len).sum();
-                let content = pdfox_ocr::visible_text_layer_at(&page_words[pi], &plan, word_offset);
+                let content = baya_pdf_ocr::visible_text_layer_at(&page_words[pi], &plan, word_offset);
                 let mut dict = craft_pdf::cos::Dict::new();
                 dict.set(b"PCMark".to_vec(), craft_pdf::cos::Object::name("OCR"));
                 let stream = created.add(craft_pdf::cos::Object::Stream(craft_pdf::cos::Stream::flate(dict, &content)));
@@ -1268,7 +1272,7 @@ pub fn low_confidence_pages(pages: &[OcrPage], threshold: f32) -> Option<(usize,
         if p.skipped.is_some() {
             continue;
         }
-        let on_page = p.words.iter().filter(|w| w.confidence.is_some_and(|c| pdfox_ocr::low_confidence(c, threshold))).count();
+        let on_page = p.words.iter().filter(|w| w.confidence.is_some_and(|c| baya_pdf_ocr::low_confidence(c, threshold))).count();
         if on_page > 0 {
             count += on_page;
             page_numbers.push(p.page + 1);
@@ -1378,7 +1382,7 @@ mod tests {
     /// the open path without the recognition models, which the end-to-end test needs.
     #[test]
     fn files_open_for_recognition_with_the_callers_javascript_preference() {
-        let bytes = Arc::new(pdfox_xfa::fixtures::shell(&pdfox_xfa::fixtures::scripted_template()));
+        let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()));
         let qty = |javascript| {
             let (s, id) = open_file("scripted.pdf", bytes.clone(), None, javascript).unwrap();
             s.get(id).unwrap().form.iter().find(|f| f.name == "qty").unwrap().value.clone()
@@ -1446,7 +1450,7 @@ mod tests {
         assert!((0.0..=1.0).contains(&c), "{c}");
     }
     use crate::tests::fixture;
-    use pdfox_render::TextGlyph;
+    use baya_pdf_render::TextGlyph;
 
     fn glyph(text: &str) -> TextGlyph {
         TextGlyph { text: text.into(), rect: [0.0, 0.0, 1.0, 1.0], quad: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], direction: [1.0, 0.0] }
@@ -1456,12 +1460,12 @@ mod tests {
     /// enables a skip.
     #[test]
     fn has_text_probe_needs_one_non_blank_run() {
-        let none: Option<Arc<pdfox_render::PageText>> = None;
+        let none: Option<Arc<baya_pdf_render::PageText>> = None;
         assert!(!page_has_text(none.as_ref()), "a failed probe never enables a skip");
-        assert!(!page_has_text(Some(Arc::new(pdfox_render::PageText::default())).as_ref()));
-        let blank = pdfox_render::PageText { glyphs: vec![glyph(" "), glyph("")], ..Default::default() };
+        assert!(!page_has_text(Some(Arc::new(baya_pdf_render::PageText::default())).as_ref()));
+        let blank = baya_pdf_render::PageText { glyphs: vec![glyph(" "), glyph("")], ..Default::default() };
         assert!(!page_has_text(Some(Arc::new(blank)).as_ref()));
-        let has = pdfox_render::PageText { glyphs: vec![glyph(" "), glyph("a")], ..Default::default() };
+        let has = baya_pdf_render::PageText { glyphs: vec![glyph(" "), glyph("a")], ..Default::default() };
         assert!(page_has_text(Some(Arc::new(has)).as_ref()));
     }
 
@@ -1643,7 +1647,7 @@ mod tests {
     /// non-finite is ever stamped onto the page.
     #[test]
     fn non_finite_and_negative_word_boxes_are_dropped_before_placement() {
-        let word = |rect: [f32; 4]| pdfox_ocr::Word::new("w", rect, "ocrs");
+        let word = |rect: [f32; 4]| baya_pdf_ocr::Word::new("w", rect, "ocrs");
         for (why, rect) in [
             ("NaN width", [f32::NAN, 0.0, 10.0, 10.0]),
             ("NaN height", [0.0, 0.0, 10.0, f32::NAN]),
@@ -1662,7 +1666,7 @@ mod tests {
     /// matter).
     #[test]
     fn crops_take_the_asked_pixels() {
-        let img = pdfox_ocr::OcrImage::new(3, 2, (0..6).flat_map(|p| vec![p as u8; 4]).collect()).unwrap();
+        let img = baya_pdf_ocr::OcrImage::new(3, 2, (0..6).flat_map(|p| vec![p as u8; 4]).collect()).unwrap();
         let c = crop(&img, 1, 0, 3, 2).unwrap();
         assert_eq!((c.width(), c.height()), (2, 2));
         assert_eq!(c.rgba()[0], 1, "the crop starts at x=1");
@@ -1776,7 +1780,7 @@ mod tests {
     fn an_ocrs_only_choice_never_probes_tesseract() {
         use std::os::unix::fs::PermissionsExt;
         let probe = |name: &str| {
-            let dir = std::env::temp_dir().join(format!("pdfox-ocr-probe-{}-{name}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-probe-{}-{name}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
             let program = dir.join("fake-tesseract");
             std::fs::write(&program, "#!/bin/sh\ntouch \"$0.probed\"\nexit 1\n").unwrap();
@@ -1838,9 +1842,9 @@ mod tests {
         fn languages(&self) -> Vec<(String, String)> {
             vec![("en".into(), "English".into())]
         }
-        fn recognize(&self, _image: &pdfox_ocr::OcrImage, _options: &pdfox_ocr::RecognizeOptions) -> Result<Vec<pdfox_ocr::Line>, OcrError> {
+        fn recognize(&self, _image: &baya_pdf_ocr::OcrImage, _options: &baya_pdf_ocr::RecognizeOptions) -> Result<Vec<baya_pdf_ocr::Line>, OcrError> {
             self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-            Ok(vec![pdfox_ocr::Line { words: vec![pdfox_ocr::Word::new("word", [1.0, 1.0, 9.0, 9.0], "fake").with_confidence(95.0)] }])
+            Ok(vec![baya_pdf_ocr::Line { words: vec![baya_pdf_ocr::Word::new("word", [1.0, 1.0, 9.0, 9.0], "fake").with_confidence(95.0)] }])
         }
     }
 
@@ -1938,7 +1942,7 @@ mod tests {
         let mut stepped = Vec::new();
         while let Some(next) = steps.next_page() {
             let shot = next.unwrap();
-            let json = pdfox_ocr::lines_to_json(&fake.recognize(shot.image().unwrap(), &pdfox_ocr::RecognizeOptions::default()).unwrap());
+            let json = baya_pdf_ocr::lines_to_json(&fake.recognize(shot.image().unwrap(), &baya_pdf_ocr::RecognizeOptions::default()).unwrap());
             let lines = lines_from_json(&json, "fake").map_err(|e| e.to_string());
             stepped.push(shot.place(lines.map(|lines| StrategyOutcome { lines, ..Default::default() })));
         }
@@ -2236,7 +2240,7 @@ mod tests {
         let mut out = Session::new();
         let oid = out.open("ocr.pdf", None, bytes, None).unwrap();
         let text = crate::tests::page_texts(&out, oid)[0].clone();
-        if pdfox_fonts::CRAFT_FONTS.is_empty() {
+        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
             assert!(text.contains("??????"), "{text}");
         } else {
             assert!(text.contains("Привет"), "{text}");
@@ -2249,7 +2253,7 @@ mod tests {
     /// the Latin word elsewhere on the page stays.
     #[test]
     fn the_editable_type3_layer_is_redacted_end_to_end() {
-        if pdfox_fonts::CRAFT_FONTS.is_empty() {
+        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -2270,7 +2274,7 @@ mod tests {
         let before = crate::tests::page_texts(&out, oid)[0].clone();
         assert!(before.contains("Привет") && before.contains("Hello"), "{before}");
         let shape = crate::Shape::Redact {
-            quads: vec![pdfox_annot::rect_quad([10.0, 240.0, 110.0, 270.0])],
+            quads: vec![baya_pdf_annot::rect_quad([10.0, 240.0, 110.0, 270.0])],
             overlay: String::new(),
             look: Default::default(),
         };
@@ -2299,7 +2303,7 @@ mod tests {
     /// shows page 1's text.
     #[test]
     fn editable_output_keeps_each_pages_own_words() {
-        if pdfox_fonts::CRAFT_FONTS.is_empty() {
+        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -2344,14 +2348,14 @@ mod tests {
         };
         s.apply(id, Edit::AddOcrText { page: 0, words: vec![word] }).unwrap();
         assert!(crate::tests::page_texts(&s, id)[0].contains("日本語"));
-        let shape = pdfox_annot::Shape::Redact {
-            quads: vec![pdfox_annot::rect_quad([18.0, 248.0, 122.0, 262.0])],
+        let shape = baya_pdf_annot::Shape::Redact {
+            quads: vec![baya_pdf_annot::rect_quad([18.0, 248.0, 122.0, 262.0])],
             overlay: String::new(),
             look: Default::default(),
         };
-        let mark = Edit::AddAnnotation(pdfox_annot::NewAnnotation {
+        let mark = Edit::AddAnnotation(baya_pdf_annot::NewAnnotation {
             page: 0,
-            style: pdfox_annot::Style::default_for(&shape),
+            style: baya_pdf_annot::Style::default_for(&shape),
             shape,
             contents: String::new(),
             author: "Ada".into(),

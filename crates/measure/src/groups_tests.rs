@@ -1,8 +1,8 @@
 use super::*;
 use crate::{Kind, NewMeasurement, Scale, add, distance};
 use craft_pdf::cos::{SaveOptions, write_full};
-use pdfox_annot::Style;
-use pdfox_testkit::Pdf;
+use baya_pdf_annot::Style;
+use baya_pdf_testkit::Pdf;
 use std::sync::Arc;
 
 fn doc(catalog_extra: &str, extra: &[&str]) -> Document {

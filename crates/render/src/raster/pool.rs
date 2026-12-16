@@ -309,7 +309,7 @@ impl RenderPool {
         let options = self.config.clone();
         let shared = self.shared.clone();
         let queue = self.results_tx.clone();
-        let builder = std::thread::Builder::new().name(format!("pdfox-render-{idx}"));
+        let builder = std::thread::Builder::new().name(format!("baya-pdf-render-{idx}"));
         let handle = match builder.spawn(move || worker(idx, data, options, shared, rx, queue, signal)) {
             Ok(thread) => thread,
             Err(error) => {

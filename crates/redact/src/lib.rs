@@ -1,6 +1,6 @@
 //! Redaction (architecture §11.2, execution plan M8.5–M8.7). Layer L4.
 //!
-//! Content is marked for redaction with Redact annotations (§12.5.6.23); `pdfox-annot`
+//! Content is marked for redaction with Redact annotations (§12.5.6.23); `baya-pdf-annot`
 //! creates them. [`apply`] then removes everything under the marks, for good:
 //! - text glyphs (the rest of each line keeps its position), inline images, and paths that the
 //!   marks cover; images and vectors partly under a mark lose the covered part;
@@ -148,9 +148,9 @@ pub enum RedactError {
     #[error("the document can't be redacted safely: {0}; the operation was refused")]
     Refused(String),
     #[error(transparent)]
-    Edit(#[from] pdfox_edit::EditError),
+    Edit(#[from] baya_pdf_edit::EditError),
     #[error(transparent)]
-    Form(#[from] pdfox_forms::FormError),
+    Form(#[from] baya_pdf_forms::FormError),
     #[error(transparent)]
     Cos(#[from] craft_pdf::cos::CosError),
 }
@@ -210,16 +210,16 @@ pub struct Mark {
     pub fill: Option<Rgb>,
     pub overlay: String,
     /// How the overlay text is drawn (`/DA`, `/Q`, `/Repeat`).
-    pub look: pdfox_annot::OverlayLook,
+    pub look: baya_pdf_annot::OverlayLook,
 }
 
 /// The overlay look of a Redact annotation: font, size and colour from `/DA`, alignment from
 /// `/Q`, repetition from `/Repeat`.
-fn overlay_look(doc: &Document, d: &Dict) -> pdfox_annot::OverlayLook {
-    let mut look = pdfox_annot::OverlayLook {
+fn overlay_look(doc: &Document, d: &Dict) -> baya_pdf_annot::OverlayLook {
+    let mut look = baya_pdf_annot::OverlayLook {
         align: d.int(b"Q").unwrap_or(1).clamp(0, 2) as u8,
         repeat: matches!(d.get(b"Repeat"), Some(Object::Bool(true))),
-        ..pdfox_annot::OverlayLook::default()
+        ..baya_pdf_annot::OverlayLook::default()
     };
     if let Some(da) = d.get(b"DA") {
         read_value(doc, da, |value| {
@@ -239,7 +239,7 @@ fn overlay_look(doc: &Document, d: &Dict) -> pdfox_annot::OverlayLook {
                         }
                     }
                     ("Tf", [_, Some(font), Some(size)]) => {
-                        look.font = pdfox_annot::OverlayFont::from_resource(font.trim_start_matches('/'));
+                        look.font = baya_pdf_annot::OverlayFont::from_resource(font.trim_start_matches('/'));
                         look.size = size.parse::<f64>().unwrap_or(0.0).max(0.0);
                     }
                     _ => {}
@@ -310,7 +310,7 @@ fn quad_points(doc: &Document, d: &Dict) -> Vec<[f64; 8]> {
     d.get(b"QuadPoints").map_or_else(Vec::new, |value| {
         read_value(doc, value, |value| {
             let Some(array) = value.as_array() else { return Vec::new() };
-            pdfox_geom::quad_points::usable_quads(array.iter().map(|number| read_value(doc, number, Object::as_f64)))
+            baya_pdf_geom::quad_points::usable_quads(array.iter().map(|number| read_value(doc, number, Object::as_f64)))
         })
     })
 }
@@ -408,7 +408,7 @@ fn named_popup(doc: &Document, d: &Dict) -> Option<ObjRef> {
 /// Every annotation the pages list. Compared before and after a removal, what is no longer listed
 /// leaves the structure tree too ([`tags::drop_object_refs`]).
 pub(crate) fn listed_annotations(doc: &Document) -> HashSet<ObjRef> {
-    pdfox_model::pages(doc).iter().flat_map(|p| annots_of(doc, &p.dict)).filter_map(|a| a.as_ref()).collect()
+    baya_pdf_model::pages(doc).iter().flat_map(|p| annots_of(doc, &p.dict)).filter_map(|a| a.as_ref()).collect()
 }
 
 /// Every redaction mark in the document, page by page.
@@ -419,10 +419,10 @@ pub fn marks(doc: &Document) -> Vec<Mark> {
 /// [`marks`], and the 0-based page of each Redact annotation that has no readable area, which
 /// [`apply`] refuses rather than skipping.
 pub(crate) fn marks_checked(doc: &Document) -> (Vec<Mark>, Vec<usize>) {
-    collect_marks(doc, &pdfox_model::pages(doc))
+    collect_marks(doc, &baya_pdf_model::pages(doc))
 }
 
-fn collect_marks(doc: &Document, pages: &[pdfox_model::Page]) -> (Vec<Mark>, Vec<usize>) {
+fn collect_marks(doc: &Document, pages: &[baya_pdf_model::Page]) -> (Vec<Mark>, Vec<usize>) {
     let mut marks = Vec::new();
     let mut unreadable = Vec::new();
     for (index, page) in pages.iter().enumerate() {
@@ -538,7 +538,7 @@ struct ResourcePin {
 }
 
 fn localize_resources(doc: &mut Document, selected: &[usize]) -> Result<(), craft_pdf::cos::CosError> {
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let selected: HashSet<_> = selected.iter().copied().collect();
     let mut pins = HashMap::<ObjRef, ResourcePin>::new();
     let mut pending = Vec::new();
@@ -642,7 +642,7 @@ fn apply_to(doc: &mut Document, pages: Option<&[usize]>) -> Result<Report, Redac
 
 /// [`apply_to`], its images decoded within `images`.
 fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::cos::ImageBudget) -> Result<Report, RedactError> {
-    let source_pages = pdfox_model::pages(doc);
+    let source_pages = baya_pdf_model::pages(doc);
     let (marks, unreadable) = collect_marks(doc, &source_pages);
     let requested = pages.map(|pages| pages.iter().copied().collect::<HashSet<_>>());
     let selected = |page: usize| requested.as_ref().is_none_or(|pages| pages.contains(&page));
@@ -655,9 +655,9 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
         return Err(RedactError::NothingToApply);
     }
     for mark in &chosen {
-        if let Some(character) = pdfox_fonts::first_undrawable(&mark.overlay) {
+        if let Some(character) = baya_pdf_fonts::first_undrawable(&mark.overlay) {
             let target = format!("the overlay text of a redaction mark on page {}", mark.page + 1);
-            let reason = pdfox_fonts::undrawable_message(&target, character);
+            let reason = baya_pdf_fonts::undrawable_message(&target, character);
             return Err(RedactError::Undrawable(format!(
                 "{reason}; change or clear that mark's overlay text, then apply again (nothing was redacted)"
             )));
@@ -677,7 +677,7 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
     drop(source_pages);
 
     localize_resources(doc, &selected_pages)?;
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let widget_owner = field_widgets(doc);
     let listed_before = listed_annotations(doc);
     let mut run = Applying {
@@ -709,15 +709,15 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
     let after = listed_annotations(doc);
     let gone = listed_before.difference(&after).copied().collect();
     run.report.tags += tags::drop_object_refs(doc, &gone)?;
-    if pdfox_xfa::xfa_shape(doc).is_some() {
-        let stripped = pdfox_xfa::strip(doc).map_err(|error| pdfox_edit::EditError::Invalid(error.to_string()))?;
+    if baya_pdf_xfa::xfa_shape(doc).is_some() {
+        let stripped = baya_pdf_xfa::strip(doc).map_err(|error| baya_pdf_edit::EditError::Invalid(error.to_string()))?;
         run.report.xfa_removed = !stripped.packets.is_empty();
     }
 
     let mut verify = Vec::with_capacity(plans.len());
     for plan in plans {
         if !plan.overlay.is_empty() {
-            run.report.overlays.push(pdfox_edit::stamp_redaction(doc, plan.page, "Redaction", plan.overlay)?);
+            run.report.overlays.push(baya_pdf_edit::stamp_redaction(doc, plan.page, "Redaction", plan.overlay)?);
         }
         verify.push((plan.page, plan.rects));
     }
@@ -752,7 +752,7 @@ impl<'a> PagePlan<'a> {
 
 fn field_widgets(doc: &Document) -> HashMap<ObjRef, ObjRef> {
     let mut owner = HashMap::new();
-    for field in pdfox_forms::fields(doc) {
+    for field in baya_pdf_forms::fields(doc) {
         for widget in field.widgets {
             owner.entry(widget.obj).or_insert(field.obj);
         }
@@ -774,7 +774,7 @@ fn remove_related_elsewhere(doc: &mut Document, run: &mut Applying) -> Result<()
         reply: Option<ObjRef>,
     }
 
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let mut annotations = Vec::with_capacity(pages.len());
     let mut slots = Vec::new();
     let mut followers: HashMap<ObjRef, Vec<usize>> = HashMap::new();
@@ -848,13 +848,13 @@ fn remove_field_copies(doc: &mut Document, run: &mut Applying) -> Result<(), Red
     }
     let doomed: HashSet<_> = run.doomed_fields.iter().copied().collect();
     for &reference in &run.doomed_fields {
-        match pdfox_forms::delete_field_object(doc, reference) {
+        match baya_pdf_forms::delete_field_object(doc, reference) {
             Ok(()) => run.report.fields += 1,
-            Err(pdfox_forms::FormError::NoSuchField(_)) => {}
+            Err(baya_pdf_forms::FormError::NoSuchField(_)) => {}
             Err(error) => return Err(error.into()),
         }
     }
-    for page in pdfox_model::pages(doc) {
+    for page in baya_pdf_model::pages(doc) {
         let mut annotations = annots_of(doc, &page.dict);
         let before = annotations.len();
         annotations.retain(|entry| !matches!(entry, Object::Dict(dict) if dict.reference(b"Parent").is_some_and(|owner| doomed.contains(&owner))));
@@ -873,7 +873,7 @@ fn verify_applied_pages(
     run: &Applying,
     shared_patterns: bool,
 ) -> Result<(), RedactError> {
-    let finished = pdfox_model::pages(doc);
+    let finished = baya_pdf_model::pages(doc);
     let overlays: HashSet<_> = run.report.overlays.iter().copied().collect();
     let mut residue = 0usize;
     for (index, rects) in selected {
@@ -980,9 +980,9 @@ impl Applying {
 
 /// Whether a stream's `/PCHeaderFooter` entry `v` records the same header and footer as one of
 /// the entries taken off redacted streams (`raw`, and those of them that decode, `decoded`).
-fn same_settings(doc: &Document, raw: &[Object], decoded: &[pdfox_edit::HeaderFooter], v: &Object) -> bool {
+fn same_settings(doc: &Document, raw: &[Object], decoded: &[baya_pdf_edit::HeaderFooter], v: &Object) -> bool {
     let value = doc.resolve(v);
-    raw.iter().any(|r| *doc.resolve(r) == *value) || pdfox_edit::recorded_header_footer(doc, v).is_some_and(|hf| decoded.contains(&hf))
+    raw.iter().any(|r| *doc.resolve(r) == *value) || baya_pdf_edit::recorded_header_footer(doc, v).is_some_and(|hf| decoded.contains(&hf))
 }
 
 /// Step 1 for one page: rewrites its content so nothing readable stays under a mark, and cleans the tags it no longer shows.
@@ -990,7 +990,7 @@ fn redact_page_content(
     doc: &mut Document,
     applying: &mut Applying,
     pi: usize,
-    page: &pdfox_model::Page,
+    page: &baya_pdf_model::Page,
     rects: &[[f64; 4]],
 ) -> Result<(), RedactError> {
     let Applying { report, doomed_xobjects, retired_properties, removed_text, removed_cut, removed_room, images, pruned_patterns, .. } = applying;
@@ -1075,7 +1075,7 @@ fn strip_matching_headers(doc: &mut Document, streams: &mut [Object], removed: &
     if removed.is_empty() {
         return;
     }
-    let decoded = removed.iter().filter_map(|value| pdfox_edit::recorded_header_footer(doc, value)).collect::<Vec<_>>();
+    let decoded = removed.iter().filter_map(|value| baya_pdf_edit::recorded_header_footer(doc, value)).collect::<Vec<_>>();
     for reference in streams {
         let Some(mut copy) = read_value(doc, reference, |value| match value {
             Object::Stream(stream) if stream.dict.get(b"PCHeaderFooter").is_some_and(|value| same_settings(doc, removed, &decoded, value)) => {
@@ -1095,7 +1095,7 @@ fn remove_page_annotations(
     doc: &mut Document,
     applying: &mut Applying,
     pi: usize,
-    page: &pdfox_model::Page,
+    page: &baya_pdf_model::Page,
     rects: &[[f64; 4]],
     page_marks: &[&Mark],
 ) -> Result<(), RedactError> {
@@ -1212,16 +1212,16 @@ pub fn clear_marks(doc: &mut Document, pages: Option<&[usize]>) -> Result<usize,
     if targets.is_empty() {
         return Err(RedactError::NothingToApply);
     }
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let listed: Vec<_> = pages.iter().flat_map(|page| annots_of(doc, &page.dict)).collect();
-    let doomed = pdfox_annot::with_replies_and_popups(doc, &listed, targets.iter().copied());
+    let doomed = baya_pdf_annot::with_replies_and_popups(doc, &listed, targets.iter().copied());
     for page in pages {
         // Shared indirect annotation arrays can change as an earlier page is cleaned.
         let entries = annots_of(doc, &page.dict);
-        let kept = entries.iter().filter(|entry| !pdfox_annot::goes_with(doc, entry, &doomed)).cloned().collect();
-        let kept = pdfox_annot::release_members(doc, kept, &doomed)?;
+        let kept = entries.iter().filter(|entry| !baya_pdf_annot::goes_with(doc, entry, &doomed)).cloned().collect();
+        let kept = baya_pdf_annot::release_members(doc, kept, &doomed)?;
         if kept != entries {
-            pdfox_annot::set_annots(doc, page.obj, kept)?;
+            baya_pdf_annot::set_annots(doc, page.obj, kept)?;
         }
     }
     Ok(targets.len())

@@ -100,8 +100,8 @@ impl OptimizeJob {
     fn work(self, progress: &mut dyn FnMut(OptimizeStage) -> bool) -> Result<Optimized, EditError> {
         let OptimizeJob { mut cos, settings, discard, opts } = self;
         // Like every file written, without the values of Password-flag fields (#3926, #3944).
-        pdfox_forms::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
-        pdfox_xfa::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
+        baya_pdf_forms::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
+        baya_pdf_xfa::clear_password_values(&mut cos).map_err(|e| EditError::Write(e.to_string()))?;
         let mut step = |stage| if progress(stage) { Ok(()) } else { Err(EditError::Cancelled) };
         let discarded = if discard.is_empty() {
             Vec::new()
@@ -114,8 +114,8 @@ impl OptimizeJob {
             // the copy by then (an empty outline root goes with bookmarks), so the copy from before
             // is kept instead: nothing is discarded.
             let before = cos.clone();
-            match pdfox_redact::sanitize::remove_hidden(&mut cos, &discard) {
-                Err(pdfox_redact::RedactError::NothingToApply) => {
+            match baya_pdf_redact::sanitize::remove_hidden(&mut cos, &discard) {
+                Err(baya_pdf_redact::RedactError::NothingToApply) => {
                     cos = before;
                     Vec::new()
                 }
@@ -137,7 +137,7 @@ impl OptimizeJob {
         })?;
         step(OptimizeStage::Merging)?;
         let all: Vec<craft_pdf::cos::ObjRef> = cos.object_numbers().into_iter().map(|n| craft_pdf::cos::ObjRef::new(n, cos.generation(n))).collect();
-        let merged = pdfox_organize::dedupe_resources(&mut cos, &all, false);
+        let merged = baya_pdf_organize::dedupe_resources(&mut cos, &all, false);
         step(OptimizeStage::Writing)?;
         let bytes = write_full(&cos, &opts).map_err(|e| EditError::Write(e.to_string()))?;
         Ok((Arc::new(bytes), OptimizeReport { optimize: report, merged, discarded }))

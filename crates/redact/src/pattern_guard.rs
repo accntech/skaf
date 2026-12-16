@@ -428,7 +428,7 @@ fn normalized_stream(doc: &Document, stream: &Stream) -> Result<Stream, PatternP
 }
 
 /// Page-tree nodes a walk of the tree may visit, pages included, before it refuses: the page tree
-/// is walked whole elsewhere too (`pdfox_model::pages`, `unlink_doomed`), so a long document
+/// is walked whole elsewhere too (`baya_pdf_model::pages`, `unlink_doomed`), so a long document
 /// must not refuse here.
 const MAX_TREE_NODES: usize = 1_000_000;
 
@@ -437,7 +437,7 @@ const MAX_TREE_NODES: usize = 1_000_000;
 /// too -- that has `/Resources` of its own and is not one of the document's pages: those are
 /// walked with their effective resources. Cycles are cut by the seen-set. Holders are bounded by
 /// `MAX_OBJECTS`, pages are not.
-fn tree_holders(doc: &Document, pages: &[pdfox_model::Page]) -> Result<Vec<Object>, PatternProblem> {
+fn tree_holders(doc: &Document, pages: &[baya_pdf_model::Page]) -> Result<Vec<Object>, PatternProblem> {
     let Some(top) = doc.root().and_then(|root| doc.get(root).as_dict()?.reference(b"Pages")) else { return Ok(Vec::new()) };
     let leaves = pages.iter().map(|page| page.obj).collect();
     let mut traversal = Holders { leaves, queued: HashSet::new(), refs: Vec::new(), inline: Vec::new(), resources: Vec::new(), left: MAX_TREE_NODES };
@@ -513,7 +513,7 @@ pub(crate) fn check(doc: &Document, selected: &[usize], tree: bool) -> Result<()
     if selected.is_empty() {
         return Ok(());
     }
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     if tree {
         let page = selected[0].saturating_add(1);
         let holders = tree_holders(doc, &pages).map_err(|reason| RedactError::Pattern { page, reason })?;

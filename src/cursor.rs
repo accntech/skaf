@@ -263,7 +263,7 @@ mod mac {
 
         #[test]
         fn every_note_symbol_has_a_distinct_native_cursor_source() {
-            use pdfox_engine::NoteIcon::*;
+            use baya_pdf_engine::NoteIcon::*;
             let mut seen = std::collections::HashSet::new();
             for icon in [Comment, Note, Check, Star, Help, RightArrow] {
                 let glyph = crate::markup::note_glyph(icon);

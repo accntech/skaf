@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-render"
+name = "baya-pdf-render"
 description = "Page rendering (bootstrap: hayro) and document inspection for Baya PDF"
 version.workspace = true
 edition.workspace = true
@@ -10,11 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-pdfox-fonts.workspace = true
+baya-pdf-fonts.workspace = true
 # The usable-quad rule `/QuadPoints` readers share.
-pdfox-geom.workspace = true
+baya-pdf-geom.workspace = true
 craft-pdf = { workspace = true, features = ["raster"] }
-# Picks the face of an installed font collection (the version pdfox-fonts already uses).
+# Picks the face of an installed font collection (the version baya-pdf-fonts already uses).
 skrifa = "0.44"
 lopdf.workspace = true
 kurbo.workspace = true
@@ -26,10 +26,10 @@ serde.workspace = true
 # Reads rendered pixel words as bytes; already in the tree through hayro.
 bytemuck = { version = "1" }
 # Resolves relative URI actions against the catalog's /URI /Base, by the rules the browser uses;
-# already in the tree (pdfox-engine checks document links with it).
+# already in the tree (baya-pdf-engine checks document links with it).
 url = "2.5"
 # Tells combining marks (bidi class NSM: general categories Mn and Me) in extracted text; the
-# version pdfox-fonts already uses.
+# version baya-pdf-fonts already uses.
 unicode-bidi = "0.3"
 
 # lopdf (bootstrap) draws random bytes for encryption; on the web they come from the browser.
@@ -42,6 +42,6 @@ hayro.workspace = true
 hayro-syntax.workspace = true
 # The content crate's parser, compared operator by operator against hayro's in
 # `tests/content_differential.rs` (L3 may depend on L2).
-pdfox-testkit.workspace = true
+baya-pdf-testkit.workspace = true
 # Builds the decompression-bomb streams in the raster tests.
 flate2.workspace = true

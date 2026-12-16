@@ -198,8 +198,8 @@ impl Actions {
 
     fn parse_xfa_time(&self, value: &str, display: &str) -> Option<String> {
         let edit = self.edit_time.as_deref().unwrap_or(display);
-        let canonical = pdfox_model::time_picture::pattern_to_canonical(value, edit);
-        if canonical.is_some() || edit == display { canonical } else { pdfox_model::time_picture::pattern_to_canonical(value, display) }
+        let canonical = baya_pdf_model::time_picture::pattern_to_canonical(value, edit);
+        if canonical.is_some() || edit == display { canonical } else { baya_pdf_model::time_picture::pattern_to_canonical(value, display) }
     }
 
     /// An XFA date field's edit pattern: [`Actions::edit_date`], else its display pattern.

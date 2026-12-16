@@ -432,7 +432,7 @@ impl ScriptSession {
         let executing = self.executing.clone();
         let (sender, jobs) = mpsc::sync_channel::<WorkerJob>(1);
         std::thread::Builder::new()
-            .name("pdfox-document-js".into())
+            .name("baya-pdf-document-js".into())
             .stack_size(crate::run::DOCUMENT_WORKER_STACK)
             .spawn(move || {
                 let _reserved = (permit, lifetime);
@@ -763,7 +763,7 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn persistent_workers_do_not_reserve_a_gibibyte_per_document() {
-        const CHILD: &str = "PDFOX_WORKER_RESERVATION_TEST_CHILD";
+        const CHILD: &str = "BAYA_PDF_WORKER_RESERVATION_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "session::tests::persistent_workers_do_not_reserve_a_gibibyte_per_document", "--nocapture"])
@@ -796,7 +796,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn document_worker_contains_hostile_and_boundary_scripts() {
-        const CHILD: &str = "PDFOX_WORKER_STACK_TEST_CHILD";
+        const CHILD: &str = "BAYA_PDF_WORKER_STACK_TEST_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "session::tests::document_worker_contains_hostile_and_boundary_scripts", "--nocapture"])
@@ -843,7 +843,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn document_worker_bounds_unbracketed_expression_chains() {
-        const CHILD: &str = "PDFOX_EXPRESSION_CHAIN_CHILD";
+        const CHILD: &str = "BAYA_PDF_EXPRESSION_CHAIN_CHILD";
         let Ok(case) = std::env::var(CHILD) else {
             for case in 0..5 {
                 let result = std::process::Command::new(std::env::current_exe().unwrap())
@@ -1017,7 +1017,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn document_worker_capacity_is_bounded_and_reusable() {
-        const CHILD: &str = "PDFOX_WORKER_CAPACITY_CHILD";
+        const CHILD: &str = "BAYA_PDF_WORKER_CAPACITY_CHILD";
         if std::env::var_os(CHILD).is_none() {
             let out = std::process::Command::new(std::env::current_exe().unwrap())
                 .args(["--exact", "session::tests::document_worker_capacity_is_bounded_and_reusable"])

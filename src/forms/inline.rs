@@ -1,7 +1,7 @@
 //! Edit AcroForm widgets at their position on the page.
 use super::*;
 use gpui_component::input::{Copy, Cut, Textarea, TextareaState};
-use pdfox_engine::form_appearance::ListRows;
+use baya_pdf_engine::form_appearance::ListRows;
 
 const MENU_ROW: f32 = 27.;
 const MAX_MENU_HEIGHT: f32 = 216.;
@@ -97,7 +97,7 @@ impl ActiveField {
     }
 }
 
-fn widget_rect(info: &pdfox_engine::render::PageInfo, widget: &FormWidget) -> [f64; 4] {
+fn widget_rect(info: &baya_pdf_engine::render::PageInfo, widget: &FormWidget) -> [f64; 4] {
     let [left, bottom, right, top] = widget.rect;
     let [ax, ay] = info.user_to_view_f64(left, bottom);
     let [bx, by] = info.user_to_view_f64(right, top);

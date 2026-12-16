@@ -60,7 +60,7 @@ impl Paths {
 #[cfg(test)]
 mod tests {
     use super::{BoxFrame, Frame};
-    use pdfox_engine::{Edit, NewAnnotation, Session, Shape, Style};
+    use baya_pdf_engine::{Edit, NewAnnotation, Session, Shape, Style};
 
     #[test]
     fn straight_pencil_line_stays_centered_and_locked_handles_are_inert() {

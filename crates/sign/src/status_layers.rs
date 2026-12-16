@@ -21,8 +21,8 @@ use std::rc::Rc;
 
 use craft_pdf::cos::content::{num, string};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize};
-use pdfox_fonts::source_shaping::ShapedRun;
-use pdfox_fonts::{INTER_REGULAR, embedding, first_non_win_ansi, helvetica_width, win_ansi};
+use baya_pdf_fonts::source_shaping::ShapedRun;
+use baya_pdf_fonts::{INTER_REGULAR, embedding, first_non_win_ansi, helvetica_width, win_ansi};
 
 use crate::pdf::{SignatureInfo, Status, walk_sig_fields};
 
@@ -137,13 +137,13 @@ fn face_for(script: Option<&str>, words: &[&str]) -> Option<&'static [u8]> {
     let covers = |bytes: &[u8]| words.iter().all(|word| embedding::covers(bytes, word));
     let candidate = match script {
         None => Some(INTER_REGULAR),
-        Some("Arab") => pdfox_fonts::document_arabic_font().map(|font| font.bytes),
-        Some("Thai") => pdfox_fonts::document_thai_font().map(|font| font.bytes),
-        Some("Deva") => pdfox_fonts::document_devanagari_font().map(|font| font.bytes),
+        Some("Arab") => baya_pdf_fonts::document_arabic_font().map(|font| font.bytes),
+        Some("Thai") => baya_pdf_fonts::document_thai_font().map(|font| font.bytes),
+        Some("Deva") => baya_pdf_fonts::document_devanagari_font().map(|font| font.bytes),
         Some("Jpan") => {
-            return pdfox_fonts::document_japanese_fonts_for_style(false, false).into_iter().map(|font| font.bytes).find(|bytes| covers(bytes));
+            return baya_pdf_fonts::document_japanese_fonts_for_style(false, false).into_iter().map(|font| font.bytes).find(|bytes| covers(bytes));
         }
-        Some("Telu") => return pdfox_fonts::ui_telugu_fonts().into_iter().map(|font| font.bytes).find(|bytes| covers(bytes)),
+        Some("Telu") => return baya_pdf_fonts::ui_telugu_fonts().into_iter().map(|font| font.bytes).find(|bytes| covers(bytes)),
         Some(_) => None,
     };
     candidate.filter(|bytes| covers(bytes))
@@ -635,7 +635,7 @@ fn text_start(ops: &mut Vec<u8>, size: f64, x: f64, y: f64) {
 /// extracted at most once and the content stream is written as the contours are visited.
 fn outlined_caption(bytes: &[u8], words: &str, rtl: bool, bbox: &[f64; 4]) -> Option<(Dict, Vec<u8>)> {
     use std::collections::hash_map::Entry;
-    let run = pdfox_fonts::source_shaping::shape(bytes, words).ok().filter(|run| !run.glyphs.is_empty())?;
+    let run = baya_pdf_fonts::source_shaping::shape(bytes, words).ok().filter(|run| !run.glyphs.is_empty())?;
     let Some(geometry) = CaptionGeometry::fit(bbox, run.advance, rtl) else { return Some((Dict::new(), Vec::new())) };
     let mut outlines = HashMap::new();
     let mut ops = actual_text(words);
@@ -643,7 +643,7 @@ fn outlined_caption(bytes: &[u8], words: &str, rtl: bool, bbox: &[f64; 4]) -> Op
     for glyph in &run.glyphs {
         let outline = match outlines.entry(glyph.id.to_u32()) {
             Entry::Occupied(cached) => cached.into_mut(),
-            Entry::Vacant(slot) => slot.insert(pdfox_fonts::face_glyph(bytes, glyph.id.to_u32()).ok()?),
+            Entry::Vacant(slot) => slot.insert(baya_pdf_fonts::face_glyph(bytes, glyph.id.to_u32()).ok()?),
         };
         for contour in &outline.contours {
             let mut command = b"m";
@@ -694,7 +694,7 @@ fn caption_resources(font: Object) -> Dict {
 /// Shape `words` in a static face and embed the glyphs that takes, as the edit crate does for
 /// complex scripts: the font object and the shaped run. `None` when either step fails.
 fn shape_caption(doc: &mut Document, bytes: &[u8], family: &str, words: &str) -> Option<(Object, ShapedRun)> {
-    let run = pdfox_fonts::source_shaping::shape(bytes, words).ok().filter(|run| !run.glyphs.is_empty())?;
+    let run = baya_pdf_fonts::source_shaping::shape(bytes, words).ok().filter(|run| !run.glyphs.is_empty())?;
     let mappings: Vec<_> = run.glyphs.iter().map(|g| (g.text.clone(), g.id)).collect();
     let mut fonts = Dict::new();
     let name = embedding::embed_mapping(doc, &mut fonts, bytes, family, &mappings).ok()?;
@@ -1527,7 +1527,7 @@ mod tests {
         assert_eq!(font.name(b"Subtype"), Some(&b"Type0"[..]));
         assert_eq!(font.name(b"BaseFont"), Some(&b"Inter"[..]));
         assert_eq!(actual.as_deref(), Some("Действительность неизвестна"));
-        assert_eq!(pdfox_fonts::pdf::Metrics::from_dict(&doc, &font).decode(&shown), "Действительность неизвестна");
+        assert_eq!(baya_pdf_fonts::pdf::Metrics::from_dict(&doc, &font).decode(&shown), "Действительность неизвестна");
     }
 
     #[test]
@@ -1551,9 +1551,9 @@ mod tests {
             let (shown, actual, font, ops, _) = caption_of(&captions(valid, unknown, invalid), Status::Valid);
             // Decided apart from `face_for`: whether craft-fonts brings a face meant for the script.
             let has_face = match script {
-                "Jpan" => !pdfox_fonts::document_japanese_fonts_for_style(false, false).is_empty(),
+                "Jpan" => !baya_pdf_fonts::document_japanese_fonts_for_style(false, false).is_empty(),
                 "Hani" => false,
-                script => pdfox_fonts::CRAFT_FONTS.iter().any(|f| f.has_script(script)),
+                script => baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.has_script(script)),
             };
             if has_face {
                 assert!(shown.is_empty() && font.is_none(), "{script}: outlines, not text");

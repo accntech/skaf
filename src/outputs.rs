@@ -1,7 +1,7 @@
 //! Desktop output plans. Keep file selection, previews and commits separate so
 //! closing a picker cannot create tabs or write files.
 use super::*;
-use pdfox_engine::export::{ExportSource, Exporter, ImageFormat};
+use baya_pdf_engine::export::{ExportSource, Exporter, ImageFormat};
 use std::{cell::RefCell, io::Write as _, path::Path, sync::atomic::AtomicBool};
 use tempfile::{NamedTempFile, TempPath};
 
@@ -758,7 +758,7 @@ fn output_name(name: &str, ext: &str) -> Result<String> {
     Ok(result)
 }
 
-type EditingJob = Box<dyn FnOnce() -> Result<(Session, DocId), pdfox_engine::EditError> + Send>;
+type EditingJob = Box<dyn FnOnce() -> Result<(Session, DocId), baya_pdf_engine::EditError> + Send>;
 
 enum Snapshot {
     Edit(EditingJob),
@@ -1016,7 +1016,7 @@ mod tests {
     };
     use crate::document;
     use anyhow::Result;
-    use pdfox_engine::{SplitBy, split_ranges};
+    use baya_pdf_engine::{SplitBy, split_ranges};
     use std::fs;
     use std::sync::atomic::AtomicBool;
 
@@ -1128,7 +1128,7 @@ mod tests {
 
     #[test]
     fn static_copy_preserves_source_fields_and_open_password() -> Result<()> {
-        use pdfox_engine::{Edit, FieldValue, Protection};
+        use baya_pdf_engine::{Edit, FieldValue, Protection};
         use std::sync::Arc;
 
         let mut session = document::session();
@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn legacy_encryption_preserves_owner_rights_without_disclosing_credentials() -> Result<()> {
-        use pdfox_engine::{Algorithm, Edit, Protection};
+        use baya_pdf_engine::{Algorithm, Edit, Protection};
         let mut session = document::session();
         let id = session.open_new("Source.pdf", session.create_blank(612., 792., 2)?)?;
         session.apply(

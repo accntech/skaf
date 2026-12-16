@@ -3,9 +3,12 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-dx=${DIOXUS_DX:-"$HOME/.local/share/pdfox-dev/bin/dx"}
+dx=${DIOXUS_DX:-"$HOME/.local/share/baya-pdf-dev/bin/dx"}
 if [ -z "${DIOXUS_DX:-}" ] && [ ! -x "$dx" ]; then
-    dx=dx
+    dx="$HOME/.local/share/pdfox-dev/bin/dx"
+    if [ ! -x "$dx" ]; then
+        dx=dx
+    fi
 fi
 
 case $("$dx" --version 2>/dev/null || true) in
@@ -16,5 +19,5 @@ case $("$dx" --version 2>/dev/null || true) in
         ;;
 esac
 
-CARGO_INCREMENTAL=0 exec "$dx" serve --hot-patch --package pdfox \
+CARGO_INCREMENTAL=0 exec "$dx" serve --hot-patch --package baya-pdf \
     --features hot-reload --locked --open false "$@"

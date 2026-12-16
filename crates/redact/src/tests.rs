@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use craft_pdf::cos::{Document, SaveOptions, write_full, write_incremental};
-use pdfox_annot::{Meta, NewAnnotation, Shape, Style, add_annotation, rect_quad};
-use pdfox_testkit::{Pdf, stream_obj as stream};
+use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style, add_annotation, rect_quad};
+use baya_pdf_testkit::{Pdf, stream_obj as stream};
 
 use super::*;
 
@@ -40,14 +40,14 @@ fn mark(doc: &mut Document, page: usize, rects: &[[f64; 4]], overlay: &str) {
 
 /// The decoded content streams of a page, joined.
 fn content(doc: &Document, page: usize) -> String {
-    let p = &pdfox_model::pages(doc)[page];
+    let p = &baya_pdf_model::pages(doc)[page];
     let (_, data) = page_streams(doc, &p.dict, page).unwrap();
     data.iter().map(|d| String::from_utf8_lossy(d).into_owned()).collect::<Vec<_>>().join("\n")
 }
 
 /// Glyphs (and inline images) of page `page` under `rects` (the verifier's count).
 fn under(doc: &mut Document, page: usize, rects: &[[f64; 4]]) -> usize {
-    let p = pdfox_model::pages(doc).swap_remove(page);
+    let p = baya_pdf_model::pages(doc).swap_remove(page);
     let mut budget = craft_pdf::cos::DecodeBudget::page();
     let (_, data) = page_streams_within(doc, &p.dict, page, &mut budget).unwrap();
     let res = p.dict.get(b"Resources").and_then(|r| doc.resolve(r).as_dict().cloned()).unwrap_or_default();
@@ -237,7 +237,7 @@ fn an_image_drawn_again_in_content_with_parameters_by_reference_stays() {
     assert_eq!(r.images_removed, 1, "{r:?}");
     let doc = reopen(&doc);
     assert!(content(&doc, 0).contains("200 200 cm /Im1 Do"), "{}", content(&doc, 0));
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     // The save numbers objects afresh: the image is told by what it is.
@@ -254,9 +254,9 @@ fn an_image_drawn_by_a_stream_keeping_header_settings_stays() {
     use craft_pdf::cos::{Dict, ObjRef, Object};
     let img = stream("/Type /XObject /Subtype /Image /Width 4 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", [255, 255, 255, 255]);
     let mut doc = one_page(b"q 10 0 0 10 10 270 cm /Im1 Do Q", "/XObject << /Im1 7 0 R >>", vec![img]);
-    let mut hf = pdfox_edit::HeaderFooter::default();
+    let mut hf = baya_pdf_edit::HeaderFooter::default();
     hf.text[1] = "SECRET9".into();
-    pdfox_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfox_edit::Context { date: (2026, 10, 1) }).unwrap();
+    baya_pdf_edit::add_header_footer(&mut doc, &[0], &hf, false, &baya_pdf_edit::Context { date: (2026, 10, 1) }).unwrap();
     let page = doc.resolve(&Object::Ref(ObjRef::new(3, 0))).as_dict().unwrap().clone();
     let mut contents = doc.resolve(page.get(b"Contents").unwrap()).as_array().unwrap().to_vec();
     let settings = contents
@@ -276,7 +276,7 @@ fn an_image_drawn_by_a_stream_keeping_header_settings_stays() {
     assert_eq!(r.images_removed, 1, "{r:?}");
     let doc = reopen(&doc);
     assert!(content(&doc, 0).contains("200 100 cm /Im1 Do"), "{}", content(&doc, 0));
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let Some(Object::Stream(image)) = xo.reference(b"Im1").map(|r| (*doc.get(r)).clone()) else { panic!("no /Im1: {xo:?}") };
@@ -297,7 +297,7 @@ fn a_whole_line_under_a_mark_goes_even_without_widths() {
         stream("", [b"BT /F1 10 Tf 10 100 Td (".as_slice(), text, b") Tj ET"].concat()),
         font.as_bytes().to_vec(),
         b"<< /Type /FontDescriptor /FontName /HouseMono /Flags 32 /Ascent 900 /Descent -200 /FontFile2 7 0 R >>".to_vec(),
-        stream(&format!("/Length1 {}", pdfox_fonts::INTER_REGULAR.len()), pdfox_fonts::INTER_REGULAR),
+        stream(&format!("/Length1 {}", baya_pdf_fonts::INTER_REGULAR.len()), baya_pdf_fonts::INTER_REGULAR),
     ]);
     // Inter draws these 21 narrow glyphs in about 60 pt; Courier's guess would need 126.
     let line = [5.0, 95.0, 90.0, 112.0];
@@ -351,7 +351,7 @@ fn redacted_text_does_not_survive_in_info_or_xmp() {
     assert_eq!((text(b"Author").as_deref(), text(b"Producer").as_deref()), (Some("Ada Lovelace"), Some("Test")));
     let catalog = saved.get(saved.root().unwrap()).as_dict().cloned().unwrap();
     assert!(!catalog.contains(b"Metadata"), "the document XMP named the redacted word");
-    assert!(pdfox_model::pages(&saved)[0].dict.contains(b"Metadata"), "the page XMP didn't, and stays");
+    assert!(baya_pdf_model::pages(&saved)[0].dict.contains(b"Metadata"), "the page XMP didn't, and stays");
 }
 
 /// An `/Info` value that is itself part of the removed text goes, though its words are too short
@@ -566,10 +566,10 @@ fn removed_text_kept_for_the_metadata_check_is_bounded_per_document() {
     };
     let rects = [[5.0, 99.0, 200.0, 102.0]];
     let kept = |a: &Applying| a.removed_text.iter().map(String::len).sum::<usize>();
-    let first = pdfox_model::pages(&doc).swap_remove(0);
+    let first = baya_pdf_model::pages(&doc).swap_remove(0);
     redact_page_content(&mut doc, &mut applying, 0, &first, &rects).unwrap();
     assert_eq!((kept(&applying), applying.removed_cut), (9_216_000, false), "one page fits");
-    let second = pdfox_model::pages(&doc).swap_remove(1);
+    let second = baya_pdf_model::pages(&doc).swap_remove(1);
     redact_page_content(&mut doc, &mut applying, 1, &second, &rects).unwrap();
     assert!(applying.removed_cut, "the second page passes the document's limit");
     assert!(kept(&applying) <= interp::MAX_REMOVED_BYTES, "kept {} bytes", kept(&applying));
@@ -677,7 +677,7 @@ fn a_shorter_value_in_custom_xmp_goes() {
         assert_eq!(r.metadata, expected, "{holder_of_8}: {r:?}");
         let catalog = doc.get(doc.root().unwrap()).as_dict().cloned().unwrap();
         assert!(!catalog.contains(b"Metadata"), "the custom element named him");
-        let page_keeps = pdfox_model::pages(&doc)[0].dict.contains(b"Metadata");
+        let page_keeps = baya_pdf_model::pages(&doc)[0].dict.contains(b"Metadata");
         assert_eq!(page_keeps, holder_of_8 == "9 0 R", "the attribute packet goes, a clean one stays");
         let info = doc.trailer().get(b"Info").and_then(|i| doc.resolve(i).as_dict().cloned()).unwrap();
         assert!(!info.contains(b"Author") && info.contains(b"Subject"), "the author goes, the unrelated subject stays");
@@ -693,7 +693,7 @@ fn removed_text_is_collected_in_runs() {
         "",
         vec![],
     );
-    let page = pdfox_model::pages(&doc).swap_remove(0);
+    let page = baya_pdf_model::pages(&doc).swap_remove(0);
     let (_, data) = page_streams(&doc, &page.dict, 0).unwrap();
     let res = page.dict.get(b"Resources").and_then(|r| doc.resolve(r).as_dict().cloned()).unwrap_or_default();
     let mut rep = Report::default();
@@ -760,9 +760,9 @@ fn a_redacted_header_keeps_no_copy_of_its_text() {
     // A header and footer records its templates in /PCHeaderFooter, on its own stream and, when
     // it shrinks the page, on the shrink's `cm` stream too (#5785).
     let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (AB) Tj ET", "", vec![]);
-    let mut hf = pdfox_edit::HeaderFooter { shrink: true, ..Default::default() };
+    let mut hf = baya_pdf_edit::HeaderFooter { shrink: true, ..Default::default() };
     hf.text[1] = "SECRET9".into();
-    pdfox_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfox_edit::Context { date: (2026, 10, 1) }).unwrap();
+    baya_pdf_edit::add_header_footer(&mut doc, &[0], &hf, false, &baya_pdf_edit::Context { date: (2026, 10, 1) }).unwrap();
     assert!(write_full(&doc, &SaveOptions::default()).unwrap().windows(7).any(|w| w == b"SECRET9"), "the settings are written in the clear");
     mark(&mut doc, 0, &[[0.0, 240.0, 300.0, 300.0]], "");
     apply(&mut doc, None).unwrap();
@@ -774,9 +774,9 @@ fn a_redacted_header_keeps_no_copy_of_its_text() {
 #[test]
 fn a_redacted_header_keeps_no_copy_of_its_text_however_its_streams_store_it() {
     let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (AB) Tj ET", "", vec![]);
-    let mut hf = pdfox_edit::HeaderFooter { shrink: true, ..Default::default() };
+    let mut hf = baya_pdf_edit::HeaderFooter { shrink: true, ..Default::default() };
     hf.text[1] = "SECRET9".into();
-    pdfox_edit::add_header_footer(&mut doc, &[0], &hf, false, &pdfox_edit::Context { date: (2026, 10, 1) }).unwrap();
+    baya_pdf_edit::add_header_footer(&mut doc, &[0], &hf, false, &baya_pdf_edit::Context { date: (2026, 10, 1) }).unwrap();
     // As a rewriting tool may: one stream's settings moved to an object of their own, the
     // other's left in place, so the two entries are no longer the same value.
     let page = doc.resolve(&Object::Ref(ObjRef::new(3, 0))).as_dict().unwrap().clone();
@@ -877,7 +877,7 @@ fn rotated_text_and_composite_fonts() {
         lx.object().unwrap()
     };
     doc.set(font_ref, parsed);
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut res = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut fonts = res.get(b"Font").and_then(Object::as_dict).cloned().unwrap();
@@ -912,7 +912,7 @@ fn vertical_writing_text_under_a_mark_fails_closed() {
             lx.object().unwrap()
         };
         doc.set(font_ref, parsed);
-        let page = pdfox_model::pages(&doc)[0].obj;
+        let page = baya_pdf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut res = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             let mut fonts = res.get(b"Font").and_then(Object::as_dict).cloned().unwrap();
@@ -941,7 +941,7 @@ fn vertical_writing_text_under_a_mark_fails_closed() {
 
     // A Type0 font whose /Subtype is a reference still writes vertically (#6750).
     let mut rdoc = make("Identity-V");
-    let page = pdfox_model::pages(&rdoc)[0].obj;
+    let page = baya_pdf_model::pages(&rdoc)[0].obj;
     let res = rdoc.get(page).as_dict().and_then(|d| d.get(b"Resources")).and_then(Object::as_dict).cloned().unwrap();
     let font_ref = res.get(b"Font").and_then(Object::as_dict).and_then(|f| f.get(b"F2")).and_then(Object::as_ref).unwrap();
     let name_ref = rdoc.add(Object::Name(b"Type0".to_vec()));
@@ -1058,7 +1058,7 @@ fn images_are_removed_or_have_their_pixels_cleared() {
     assert_eq!((r.images_removed, r.images_cleared), (1, 1), "{r:?}");
     let c = content(&doc, 0);
     assert!(!c.contains("/Im1 Do") && !c.contains("/Im2 Do"), "{c}");
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let new = xo.iter().find(|(k, _)| k.starts_with(b"PCRedacted")).map(|(_, v)| v.clone()).expect("a cleared copy");
@@ -1207,7 +1207,7 @@ fn a_pattern_whose_only_painting_was_redacted_leaves_the_page() {
         one_page(content.as_bytes(), "/Pattern << /P0 7 0 R >>", vec![cell])
     }
     let has_pattern = |doc: &Document| {
-        pdfox_model::pages(doc)[0]
+        baya_pdf_model::pages(doc)[0]
             .dict
             .get(b"Resources")
             .and_then(|r| doc.resolve(r).as_dict().cloned())
@@ -1285,8 +1285,8 @@ fn a_page_whose_pruned_pattern_is_still_selected_renders() {
 
     let bytes = write_full(&doc, &SaveOptions::default()).unwrap();
     assert!(!bytes.windows(8).any(|w| w == b"(SECRET)"), "the cell's text is gone from the saved file");
-    let mut r = pdfox_render::PageRenderer::new(std::sync::Arc::new(bytes), pdfox_render::RenderConfig::default());
-    let out = r.render(pdfox_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut r = baya_pdf_render::PageRenderer::new(std::sync::Arc::new(bytes), baya_pdf_render::RenderConfig::default());
+    let out = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(out.error.is_none(), "the page still renders: {:?}, warnings {:?}", out.error, out.warnings);
     assert_eq!((out.width, out.height), (300, 300), "the page box is unchanged");
 
@@ -1592,7 +1592,7 @@ fn redacted_images_and_forms_do_not_survive_a_full_rewrite_save() {
 
     // The unrelated image drawn only on page 2 stays referenced and intact.
     let saved = Document::open(Arc::new(bytes)).unwrap();
-    let keep = pdfox_model::pages(&saved).swap_remove(1);
+    let keep = baya_pdf_model::pages(&saved).swap_remove(1);
     let res = saved.resolve(keep.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = saved.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let kref = xo.get(b"ImKeep").and_then(Object::as_ref).expect("ImKeep still referenced");
@@ -1643,7 +1643,7 @@ fn named_image(doc: &Document, page: usize, name: &[u8]) -> Option<Vec<u8>> {
 
 /// The image a page's (possibly inherited) resources name `name`.
 fn named_stream(doc: &Document, page: usize, name: &[u8]) -> Option<Stream> {
-    let p = pdfox_model::pages(doc).swap_remove(page);
+    let p = baya_pdf_model::pages(doc).swap_remove(page);
     let res = doc.resolve(p.dict.get(b"Resources")?).as_dict().cloned()?;
     let xo = doc.resolve(res.get(b"XObject")?).as_dict().cloned()?;
     match &*doc.get(xo.get(name)?.as_ref()?) {
@@ -2397,7 +2397,7 @@ fn globals_a_redacted_jbig2_image_shares_with_another_page_leave_the_file() {
     let mut doc = build(&image);
     // A page's picture as it is drawn, JBIG2 read with its globals.
     let picture = |doc: &Document, page: usize, name: &[u8]| {
-        let p = pdfox_model::pages(doc).swap_remove(page);
+        let p = baya_pdf_model::pages(doc).swap_remove(page);
         let res = doc.resolve(p.dict.get(b"Resources")?).as_dict().cloned()?;
         let xo = doc.resolve(res.get(b"XObject")?).as_dict().cloned()?;
         match &*doc.get(xo.get(name)?.as_ref()?) {
@@ -2448,7 +2448,7 @@ fn globals_a_redacted_jbig2_image_shares_with_another_page_leave_the_file() {
     // leaves (its page no longer lists it).
     let mut doc = build(&image);
     let before = crate::globals::kept(&doc).unwrap();
-    let first = pdfox_model::pages(&doc)[0].obj;
+    let first = baya_pdf_model::pages(&doc)[0].obj;
     doc.update_dict(first, |d| {
         d.remove(b"Resources");
     })
@@ -2568,7 +2568,7 @@ impl SharedPages {
 
 /// The samples of the image the page draws as `/Im`.
 fn drawn_samples(doc: &Document, page: usize) -> Vec<u8> {
-    let p = pdfox_model::pages(doc).swap_remove(page);
+    let p = baya_pdf_model::pages(doc).swap_remove(page);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     match &*doc.get(xo.get(b"Im").unwrap().as_ref().unwrap()) {
@@ -2881,7 +2881,7 @@ fn a_stored_jbig2_image_is_one_bit_whatever_its_dictionary_said() {
         apply(&mut doc, None).unwrap();
         let saved = reopen(&doc);
         assert_eq!(drawn_samples(&saved, 1), scan.bits, "{bits}");
-        let p = pdfox_model::pages(&saved).swap_remove(1);
+        let p = baya_pdf_model::pages(&saved).swap_remove(1);
         let res = saved.resolve(p.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = saved.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         let image = saved.get(xo.get(b"Im").unwrap().as_ref().unwrap());
@@ -3206,7 +3206,7 @@ fn a_dictionary_pays_for_every_stage_of_its_filters() {
     let image = "/Type /XObject /Subtype /Image /Width 8 /Height 8 /BitsPerComponent 1 /Filter /JBIG2Decode /DecodeParms << /JBIG2Globals 8 0 R >>";
     let mut doc = one_page(b"q 8 0 0 8 0 0 cm /Im Do Q", "/XObject << /Im 7 0 R >>", vec![stream(image, b""), dict()]);
     let before = crate::globals::kept(&doc).unwrap();
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         d.remove(b"Resources");
     })
@@ -3424,7 +3424,7 @@ fn a_refused_removal_of_hidden_information_doesnt_say_nothing_changed() {
         ..SharedPages::new(&scan)
     }
     .build(&scan);
-    let annotations = |doc: &Document| crate::annots_of(doc, &pdfox_model::pages(doc)[0].dict).len();
+    let annotations = |doc: &Document| crate::annots_of(doc, &baya_pdf_model::pages(doc)[0].dict).len();
     assert_eq!(annotations(&doc), 1);
     let refused = crate::sanitize::remove_hidden(&mut doc, &[crate::sanitize::Hidden::Comments]);
     assert!(matches!(refused, Err(RedactError::SharedJbig2Globals(1))));
@@ -4195,13 +4195,13 @@ fn hidden_ocmd_all_on_content_is_removed_before_its_off_group_is_unlinked() {
     })
     .unwrap();
 
-    let before = pdfox_edit::text_lines(&doc, 0).unwrap();
+    let before = baya_pdf_edit::text_lines(&doc, 0).unwrap();
     assert!(before.iter().any(|line| line.text.contains("PUBLIC")));
     assert!(before.iter().any(|line| line.text.contains("SECRET")), "extractor sees source text before sanitization");
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
 
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    let lines = pdfox_edit::text_lines(&saved, 0).unwrap();
+    let lines = baya_pdf_edit::text_lines(&saved, 0).unwrap();
     assert!(lines.iter().any(|line| line.text.contains("PUBLIC")), "visible content remains: {lines:?}");
     assert!(!lines.iter().any(|line| line.text.contains("SECRET")), "hidden text is extractable: {lines:?}");
     assert!(!write_full(&saved, &SaveOptions::default()).unwrap().windows(6).any(|w| w == b"SECRET"));
@@ -4238,7 +4238,7 @@ fn hidden_ocmd_content_in_a_form_and_nested_marked_blocks_is_removed() {
 
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    assert!(!pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
+    assert!(!baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
 }
 
 #[test]
@@ -4259,7 +4259,7 @@ fn hidden_ocmd_alloff_is_sanitized_when_every_group_is_on() {
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
 
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    assert!(!pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
+    assert!(!baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
 }
 
 #[test]
@@ -4276,7 +4276,7 @@ fn hidden_ve_not_is_sanitized_when_its_group_is_on() {
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
 
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    assert!(!pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
+    assert!(!baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
 }
 
 fn all_on_ocmd_xobject(subtype: &str, policy: &str) -> Document {
@@ -4343,10 +4343,10 @@ fn hidden_all_on_ocmd_image_and_form_xobjects_are_counted_and_removed() {
                 failures.push(format!("{subtype} /{policy} Form payload remains in full save"));
             }
             let saved = Document::open(Arc::new(bytes)).unwrap();
-            if pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("PRIVATE_HIDDEN_XOBJECT_FORM")) {
+            if baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("PRIVATE_HIDDEN_XOBJECT_FORM")) {
                 failures.push(format!("{subtype} /{policy} Form text remains extractable"));
             }
-            if !pdfox_edit::page_images(&saved, 0).unwrap().is_empty() {
+            if !baya_pdf_edit::page_images(&saved, 0).unwrap().is_empty() {
                 failures.push(format!("{subtype} /{policy} image remains on the page"));
             }
         }
@@ -4359,7 +4359,7 @@ fn repeated_image_with_direct_alloff_membership_is_counted_per_draw() {
     use crate::sanitize::{Hidden, scan};
 
     let mut doc = all_on_ocmd_xobject("Image", "DirectAllOff");
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     let contents = doc.add(Object::Stream(craft_pdf::cos::Stream::flate(Dict::new(), b"/X Do /X Do /X Do")));
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(contents))).unwrap();
 
@@ -4449,7 +4449,7 @@ fn hidden_ocmd_resolves_an_indirect_policy_name() {
 
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    assert!(pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("VISIBLE")));
+    assert!(baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("VISIBLE")));
 }
 
 #[test]
@@ -4489,7 +4489,7 @@ fn surviving_anyoff_and_not_content_keeps_its_off_group_state() {
             "off group lost for /VE Not={use_not}"
         );
         let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-        assert!(pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("VISIBLE")));
+        assert!(baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("VISIBLE")));
     }
 }
 
@@ -4577,7 +4577,7 @@ fn hidden_ocmd_policy_matches_the_default_configuration() {
 
         remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
         let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-        let has_secret = pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET"));
+        let has_secret = baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET"));
         assert_eq!(has_secret, !should_remove, "policy {policy:?}, malformed={malformed_policy}, VE={visibility:?}");
     }
 }
@@ -4607,7 +4607,7 @@ fn redacting_an_xfa_field_drops_the_xfa_packet_so_its_value_cannot_survive() {
         ),
     ];
     let mut doc = pdf(objs);
-    assert_eq!(pdfox_forms::fields(&doc).len(), 1, "the XFA-bound field is present before");
+    assert_eq!(baya_pdf_forms::fields(&doc).len(), 1, "the XFA-bound field is present before");
     mark(&mut doc, 0, &[[72.0, 200.0, 272.0, 220.0]], "");
     let r = apply(&mut doc, None).unwrap();
     assert!(r.fields >= 1 && r.xfa_removed, "{r:?}");
@@ -4641,7 +4641,7 @@ fn replies_to_a_redacted_comment_go_with_it() {
     mark(&mut doc, 0, &[[10.0, 10.0, 70.0, 40.0]], "");
     let r = apply(&mut doc, None).unwrap();
     assert_eq!(r.annotations, 3, "the highlight and both replies: {r:?}");
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     assert_eq!(annots_of(&doc, &p.dict).len(), 1, "only the unrelated note stays");
     // A classic table, so the objects' strings are plain in the file.
     let bytes = write_full(&doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
@@ -4671,7 +4671,7 @@ fn replies_listed_before_their_parent_and_their_pop_ups_go_too() {
     mark(&mut doc, 0, &[[10.0, 10.0, 70.0, 40.0]], "");
     let r = apply(&mut doc, None).unwrap();
     assert_eq!(r.annotations, 3, "the highlight and both replies: {r:?}");
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let left = annots_of(&doc, &p.dict);
     assert_eq!(left, vec![Object::Ref(ObjRef::new(8, 0))], "only the unrelated note stays, the reply's pop-up goes too");
 }
@@ -4694,12 +4694,12 @@ fn comments_links_and_fields_under_a_mark_go() {
         &Meta::default(),
     )
     .unwrap();
-    pdfox_forms::add_field(&mut doc, 0, [10.0, 50.0, 100.0, 70.0], &pdfox_forms::NewField::Text { multiline: false }, Some("ssn")).unwrap();
+    baya_pdf_forms::add_field(&mut doc, 0, [10.0, 50.0, 100.0, 70.0], &baya_pdf_forms::NewField::Text { multiline: false }, Some("ssn")).unwrap();
     mark(&mut doc, 0, &[[0.0, 0.0, 120.0, 80.0]], "REDACTED");
     let r = apply(&mut doc, None).unwrap();
     assert_eq!((r.annotations, r.fields), (1, 1), "{r:?}");
-    assert!(pdfox_forms::fields(&doc).is_empty());
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    assert!(baya_pdf_forms::fields(&doc).is_empty());
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     assert_eq!(annots_of(&doc, &p.dict).len(), 1, "only the far rectangle stays");
     let c = content(&doc, 0);
     assert!(c.contains("(REDACTED) Tj"), "overlay text: {c}");
@@ -4722,10 +4722,10 @@ fn nothing_to_apply_and_clearing_marks() {
 #[test]
 fn clearing_marks_leaves_the_annotation_list_as_it_was() {
     let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (AB) Tj ET", "", vec![]);
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     let before = doc.get(page);
     mark(&mut doc, 0, &[[0.0, 0.0, 50.0, 50.0]], "");
-    pdfox_annot::add_reply(&mut doc, 0, 0, "a reply", "Tester", &Meta::default()).unwrap();
+    baya_pdf_annot::add_reply(&mut doc, 0, 0, "a reply", "Tester", &Meta::default()).unwrap();
     // And a reply written inline, as a file can.
     let mut inline = Dict::new();
     inline.set(b"Subtype".to_vec(), Object::name("Text"));
@@ -4767,7 +4767,7 @@ fn clearing_marks_releases_a_group_member_of_a_mark() {
     member.set(b"IRT".to_vec(), Object::Ref(m));
     member.set(b"RT".to_vec(), Object::name("Group"));
     let member = doc.add(Object::Dict(member));
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     let mut listed = annots_of(&doc, doc.get(page).as_dict().unwrap());
     listed.push(Object::Ref(member));
     doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(listed))).unwrap();
@@ -4793,7 +4793,7 @@ fn redacted_copies_are_named_with_redacted_before_the_extension() {
 #[test]
 fn unreadable_content_fails_closed() {
     let mut doc = one_page(b"", "", vec![]);
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     let bad = doc.add(Object::Stream(Stream::from_raw(
         {
             let mut d = Dict::new();
@@ -4990,7 +4990,7 @@ fn outline(quads: &[[f32; 8]], rect: [f32; 4]) -> Vec<[f32; 4]> {
         .collect()
 }
 
-/// The outline the comment list draws (`pdfox_annot::summaries`, and the inspector's listing
+/// The outline the comment list draws (`baya_pdf_annot::summaries`, and the inspector's listing
 /// of the saved file) is the area apply removes, for malformed `/QuadPoints` too. The readers
 /// used to disagree: the summaries and the inspector read non-numbers as zeros, apply dropped
 /// them.
@@ -5024,11 +5024,11 @@ fn the_outline_shown_is_the_area_apply_removes() {
         let Some((quads, saved)) = cases(forty).into_iter().nth(i) else { break };
         doc.update_dict(obj, |d| d.set(b"QuadPoints".to_vec(), Object::Array(quads))).unwrap();
         let applied: Vec<[f32; 4]> = marks(&doc)[0].rects.iter().map(|r| r.map(|v| v as f32)).collect();
-        let summary = pdfox_annot::summaries(&doc).into_iter().find(|s| s.subtype == "Redact").unwrap();
+        let summary = baya_pdf_annot::summaries(&doc).into_iter().find(|s| s.subtype == "Redact").unwrap();
         assert_eq!(outline(&summary.quads, summary.rect), applied, "case {i}: comment summaries");
         if saved {
             let bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
-            let info = pdfox_render::inspect(Arc::new(bytes), None).unwrap();
+            let info = baya_pdf_render::inspect(Arc::new(bytes), None).unwrap();
             let listed = info.annotations.iter().find(|a| a.subtype == "Redact").unwrap();
             assert_eq!(outline(&listed.quads, listed.rect), applied, "case {i}: inspector");
         }
@@ -5129,8 +5129,8 @@ fn hidden_information_is_counted_and_removed() {
     for k in [&b"Outlines"[..], b"OpenAction", b"PieceInfo", b"AcroForm", b"Metadata"] {
         assert!(!cat.contains(k), "{}", String::from_utf8_lossy(k));
     }
-    assert!(pdfox_forms::fields(&doc).is_empty());
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    assert!(baya_pdf_forms::fields(&doc).is_empty());
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     assert!(annots_of(&doc, &p.dict).is_empty());
     let shown = doc.object_numbers().into_iter().any(|n| match &*doc.get(ObjRef::new(n, doc.generation(n))) {
         Object::Stream(s) => s.decoded().is_ok_and(|d| d.windows(5).any(|w| w == b"(Ada)")),
@@ -5148,7 +5148,7 @@ fn page_thumbnails_go_with_private_data_and_sanitize() {
     let thumbed = || {
         let thumb = stream("/Width 16 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", MARKER);
         let mut doc = one_page(b"BT /F1 10 Tf 10 10 Td (Visible) Tj ET", "", vec![thumb]);
-        let page = pdfox_model::pages(&doc)[0].obj;
+        let page = baya_pdf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Thumb".to_vec(), Object::Ref(ObjRef::new(7, 0)))).unwrap();
         // A collection item's field may be named Thumb too: that is the producer's data, not a
         // page thumbnail, and stays.
@@ -5174,13 +5174,13 @@ fn page_thumbnails_go_with_private_data_and_sanitize() {
     let mut doc = thumbed();
     assert_eq!(scan_only(&doc, &[Hidden::PrivateData]), [(Hidden::PrivateData, 1)]);
     assert_eq!(remove_hidden(&mut doc, &[Hidden::PrivateData]).unwrap(), [(Hidden::PrivateData, 1)]);
-    assert!(!pdfox_model::pages(&doc)[0].dict.contains(b"Thumb"));
+    assert!(!baya_pdf_model::pages(&doc)[0].dict.contains(b"Thumb"));
     assert!(!holds(&doc), "private data leaves no thumbnail in the saved file");
     assert!(item_keeps_its_field(&doc), "a collection item's Thumb field is not a page thumbnail");
 
     let mut doc = thumbed();
     sanitize(&mut doc).unwrap();
-    assert!(!pdfox_model::pages(&doc)[0].dict.contains(b"Thumb"));
+    assert!(!baya_pdf_model::pages(&doc)[0].dict.contains(b"Thumb"));
     assert!(!holds(&doc), "Sanitize leaves no thumbnail in the saved file");
 }
 
@@ -5196,7 +5196,7 @@ fn a_page_outside_the_page_tree_loses_its_thumbnail() {
     let mut doc = one_page(b"BT /F1 10 Tf 10 10 Td (Visible) Tj ET", "", vec![thumb, orphan]);
     doc.update_dict(doc.root().unwrap(), |d| d.set(b"OpenAction".to_vec(), Object::Array(vec![Object::Ref(ObjRef::new(8, 0)), Object::name("Fit")])))
         .unwrap();
-    assert_eq!(pdfox_model::pages(&doc).len(), 1, "the walk does not reach the orphan");
+    assert_eq!(baya_pdf_model::pages(&doc).len(), 1, "the walk does not reach the orphan");
     let holds = |doc: &Document| {
         let bytes = write_full(doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
         bytes.windows(MARKER.len()).any(|w| w == MARKER)
@@ -5220,7 +5220,7 @@ fn a_typeless_leaf_beyond_the_walk_limit_loses_its_thumbnail() {
         stream("/Width 16 /Height 1 /ColorSpace /DeviceGray /BitsPerComponent 8", MARKER),
         b"<< /Parent 2 0 R /MediaBox [0 0 300 300] /Thumb 3 0 R >>".to_vec(),
     ]);
-    assert!(pdfox_model::pages(&doc).is_empty(), "the walk gives up before the leaf");
+    assert!(baya_pdf_model::pages(&doc).is_empty(), "the walk gives up before the leaf");
     let holds = |doc: &Document| {
         let bytes = write_full(doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
         bytes.windows(MARKER.len()).any(|w| w == MARKER)
@@ -5637,7 +5637,7 @@ fn flattened_widgets_and_far_pop_ups_leave_the_structure_tree() {
     ];
     let mut doc = pdf(objs);
     remove_hidden(&mut doc, &[Hidden::FormFields, Hidden::Comments]).unwrap();
-    let page2 = pdfox_model::pages(&doc)[1].dict.clone();
+    let page2 = baya_pdf_model::pages(&doc)[1].dict.clone();
     let left: Vec<Object> = page2.get(b"Annots").map(|a| doc.resolve(a).as_array().map(|a| a.to_vec()).unwrap_or_default()).unwrap_or_default();
     assert_eq!(left, [Object::Ref(ObjRef::new(16, 0))], "the far pop-up went with its comment");
     let form = doc.get(ObjRef::new(10, 0)).as_dict().cloned().unwrap();
@@ -5991,7 +5991,7 @@ fn removing_comments_keeps_annotations_that_are_not_comments() {
     assert_eq!(counts[&Hidden::Comments], 1, "only the Square");
     assert_eq!(remove_hidden(&mut doc, &[Hidden::Comments]).unwrap(), [(Hidden::Comments, 1)]);
     let doc = reopen(&doc);
-    let p = pdfox_model::pages(&doc).swap_remove(0);
+    let p = baya_pdf_model::pages(&doc).swap_remove(0);
     let left: Vec<String> = annots_of(&doc, &p.dict)
         .iter()
         .filter_map(|a| doc.resolve(a).as_dict().and_then(|d| d.name(b"Subtype")).map(|s| String::from_utf8_lossy(s).into_owned()))
@@ -6002,7 +6002,7 @@ fn removing_comments_keeps_annotations_that_are_not_comments() {
 #[test]
 fn overlay_text_takes_its_font_size_colour_alignment_and_repeats() {
     let mut doc = one_page(b"BT /F1 12 Tf 20 250 Td (Secret salary figures) Tj ET", "", Vec::new());
-    let look = pdfox_annot::OverlayLook { font: pdfox_annot::OverlayFont::Courier, size: 8.0, color: [0.0, 0.0, 1.0], align: 0, repeat: true };
+    let look = baya_pdf_annot::OverlayLook { font: baya_pdf_annot::OverlayFont::Courier, size: 8.0, color: [0.0, 0.0, 1.0], align: 0, repeat: true };
     let shape = Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: "REDACTED".into(), look };
     let style = Style::default_for(&shape);
     add_annotation(&mut doc, &NewAnnotation { page: 0, shape, style, contents: String::new(), author: "T".into() }, &Meta::default()).unwrap();
@@ -6016,7 +6016,7 @@ fn overlay_text_takes_its_font_size_colour_alignment_and_repeats() {
     // 70 pt high at 8 pt × 1.2 leading: several lines, each the word repeated.
     assert!(c.matches(" Tm (REDACTED REDACTED").count() >= 5, "{c}");
     assert!(c.contains("1 0 0 1 11 "), "left aligned at the area's edge: {c}");
-    let p = &pdfox_model::pages(&doc)[0];
+    let p = &baya_pdf_model::pages(&doc)[0];
     let fonts = p
         .dict
         .get(b"Resources")
@@ -6167,7 +6167,7 @@ fn repeated_overlay_timing_probe() {
 #[test]
 fn overlay_text_the_standard_fonts_cannot_draw_is_refused() {
     let mut doc = one_page(b"BT /F1 12 Tf 20 250 Td (Secret salary figures) Tj ET", "", Vec::new());
-    let look = pdfox_annot::OverlayLook::default();
+    let look = baya_pdf_annot::OverlayLook::default();
     let mark = |overlay: &str| Shape::Redact { quads: vec![rect_quad([10.0, 200.0, 290.0, 270.0])], overlay: overlay.into(), look };
     let add = |doc: &mut Document, shape: Shape| {
         let style = Style::default_for(&shape);
@@ -6389,7 +6389,7 @@ fn nested_resource_less_forms_keep_live_resources_after_redacting_another_page()
             let mut saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
             assert_eq!(under(&mut saved, 0, &region), 0);
             assert_eq!(under(&mut saved, 1, &region), surviving);
-            let page = pdfox_model::pages(&saved).swap_remove(1);
+            let page = baya_pdf_model::pages(&saved).swap_remove(1);
             let res = saved.resolve(page.dict.get(b"Resources").unwrap());
             let xo = saved.resolve(res.as_dict().unwrap().get(b"XObject").unwrap());
             let mut holder = xo.as_dict().unwrap().clone();
@@ -6461,7 +6461,7 @@ fn redacting_every_inheriting_page_retires_the_parent_resources() {
     assert_no_secret(&doc, b"SECRET");
     let mut saved = reopen(&doc);
     for page in 0..kids.len() {
-        assert!(pdfox_model::pages(&saved)[page].dict.contains(b"Resources"));
+        assert!(baya_pdf_model::pages(&saved)[page].dict.contains(b"Resources"));
         assert_eq!(under(&mut saved, page, &[[0.0, 190.0, 300.0, 220.0]]), 0);
     }
 }
@@ -6485,7 +6485,7 @@ fn replacement_text_and_property_resources_do_not_survive_redaction() {
     assert_no_secret(&doc, b"LEAK_");
     let saved = reopen(&doc);
     assert!(content(&saved, 0).contains("Public"));
-    let p = pdfox_model::pages(&saved).swap_remove(0);
+    let p = baya_pdf_model::pages(&saved).swap_remove(0);
     assert!(!saved.resolve(p.dict.get(b"Resources").unwrap()).as_dict().unwrap().contains(b"Properties"));
 }
 
@@ -6520,7 +6520,7 @@ fn properties_used_by_unmodified_inheriting_forms_stay() {
     mark(&mut doc, 0, &[[5.0, 195.0, 60.0, 212.0]], "");
     apply(&mut doc, None).unwrap();
     let saved = reopen(&doc);
-    let page = pdfox_model::pages(&saved).swap_remove(0);
+    let page = baya_pdf_model::pages(&saved).swap_remove(0);
     let resources = saved.resolve(page.dict.get(b"Resources").unwrap());
     let properties = saved.resolve(resources.as_dict().unwrap().get(b"Properties").unwrap());
     let property = saved.resolve(properties.as_dict().unwrap().get(b"P0").unwrap());
@@ -6549,7 +6549,7 @@ fn untouched_replacement_descriptions_survive_redaction_and_hidden_text_cleanup(
         assert_no_secret(&doc, b"LEAK_");
         assert_no_secret(&doc, b"SECRET");
         let saved = reopen(&doc);
-        let page = pdfox_model::pages(&saved).swap_remove(0);
+        let page = baya_pdf_model::pages(&saved).swap_remove(0);
         let resources = saved.resolve(page.dict.get(b"Resources").unwrap());
         let properties = saved.resolve(resources.as_dict().unwrap().get(b"Properties").unwrap());
         let property = saved.resolve(properties.as_dict().unwrap().get(b"Public").unwrap());
@@ -6651,7 +6651,7 @@ fn masks_and_alternates_outside_redaction_stay() {
     let report = apply(&mut doc, None).unwrap();
     assert_eq!((report.images_removed, report.images_cleared), (0, 0));
     let saved = reopen(&doc);
-    let page = pdfox_model::pages(&saved).swap_remove(0);
+    let page = baya_pdf_model::pages(&saved).swap_remove(0);
     let resources = saved.resolve(page.dict.get(b"Resources").unwrap());
     let xobjects = saved.resolve(resources.as_dict().unwrap().get(b"XObject").unwrap());
     let image = saved.resolve(xobjects.as_dict().unwrap().get(b"Im").unwrap());
@@ -6665,12 +6665,12 @@ fn stream_boundary_comment_stays_inert_after_unrelated_redaction() {
     for tail in [b"BT /F1 10 Tf 10 200 Td (HIDDEN) Tj ET".as_slice(), b"BT /F1 10 Tf 10 200 Td (HIDDEN) Tj ET\nBT /F1 10 Tf 10 250 Td (LIVE) Tj ET"] {
         let mut doc = one_page(b"BT /F1 10 Tf 10 100 Td (REMOVE) Tj ET % note", "", vec![]);
         let hidden = doc.add(Object::Stream(Stream::from_raw(Dict::new(), tail.to_vec())));
-        let page = pdfox_model::pages(&doc)[0].obj;
+        let page = baya_pdf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Array(vec![Object::Ref(ObjRef::new(4, 0)), Object::Ref(hidden)]))).unwrap();
         mark(&mut doc, 0, &[[9.0, 95.0, 50.0, 110.0]], "");
         assert_eq!(apply(&mut doc, None).unwrap().glyphs, 6);
         let reopened = reopen(&doc);
-        let page = &pdfox_model::pages(&reopened)[0];
+        let page = &baya_pdf_model::pages(&reopened)[0];
         let (_, data) = page_streams(&reopened, &page.dict, 0).unwrap();
         // Independent of Pieces::join: the renderer concatenates streams with spaces.
         let ops = craft_pdf::cos::content::parse(&data.join(&b' ')).ops;
@@ -6687,11 +6687,11 @@ fn rewriting_a_piece_keeps_its_leading_comment_terminator() {
         let mut tail = eol.to_vec();
         tail.extend(b"BT /F1 10 Tf 10 100 Td (REMOVE) Tj ET BT /F1 10 Tf 10 200 Td (KEEP) Tj ET");
         let second = doc.add(Object::Stream(Stream::from_raw(Dict::new(), tail)));
-        let page = pdfox_model::pages(&doc)[0].obj;
+        let page = baya_pdf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Array(vec![Object::Ref(ObjRef::new(4, 0)), Object::Ref(second)]))).unwrap();
         mark(&mut doc, 0, &[[9.0, 95.0, 50.0, 110.0]], "");
         assert_eq!(apply(&mut doc, None).unwrap().glyphs, 6);
-        let p = &pdfox_model::pages(&doc)[0];
+        let p = &baya_pdf_model::pages(&doc)[0];
         let (_, data) = page_streams(&doc, &p.dict, 0).unwrap();
         let ops = craft_pdf::cos::content::parse(&data.join(&b' ')).ops;
         assert_eq!(ops.iter().filter(|o| o.is("BT")).count(), 2, "leading EOL lost; first live operator swallowed");
@@ -6710,7 +6710,7 @@ fn named_hidden_text_descriptions_are_removed_from_saved_bytes() {
     assert_no_secret(&doc, b"SECRET");
     assert_no_secret(&doc, b"LEAK_");
     let saved = reopen(&doc);
-    let page = pdfox_model::pages(&saved).swap_remove(0);
+    let page = baya_pdf_model::pages(&saved).swap_remove(0);
     assert!(!saved.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().contains(b"Properties"));
 }
 
@@ -6767,7 +6767,7 @@ fn unused_descriptions_in_shared_or_inherited_resources_are_retired() {
             let mut saved = reopen(&doc);
             for page_index in 0..2 {
                 assert_eq!(under(&mut saved, page_index, &[[0.0, 90.0, 100.0, 110.0]]), 6);
-                let page = pdfox_model::pages(&saved).swap_remove(page_index);
+                let page = baya_pdf_model::pages(&saved).swap_remove(page_index);
                 let resources = saved.resolve(page.dict.get(b"Resources").unwrap());
                 let properties = saved.resolve(resources.as_dict().unwrap().get(b"Properties").unwrap());
                 assert!(!properties.as_dict().unwrap().contains(b"P0"));
@@ -6898,7 +6898,7 @@ fn removing_form_fields_takes_hidden_widgets_and_their_values_out_of_the_file() 
     doc.update_dict(ObjRef::new(3, 0), |d| d.set(b"Annots".to_vec(), ref_array(&[7, 9]))).unwrap();
     remove_hidden(&mut doc, &[Hidden::FormFields]).unwrap();
     assert_no_secret(&doc, b"LEAK_");
-    assert!(annots_of(&doc, &pdfox_model::pages(&doc).swap_remove(0).dict).is_empty());
+    assert!(annots_of(&doc, &baya_pdf_model::pages(&doc).swap_remove(0).dict).is_empty());
 }
 
 /// F-021: removing form fields on a document with an AcroForm dictionary (even one with no
@@ -6918,7 +6918,7 @@ fn removing_form_fields_removes_acroform_even_without_terminal_fields() {
     let done = remove_hidden(&mut doc, &[Hidden::FormFields]).unwrap();
     assert_eq!(done, [(Hidden::FormFields, 1)]);
     assert!(!doc.get(doc.root().unwrap()).as_dict().is_some_and(|d| d.contains(b"AcroForm")));
-    assert!(annots_of(&doc, &pdfox_model::pages(&doc).swap_remove(0).dict).is_empty());
+    assert!(annots_of(&doc, &baya_pdf_model::pages(&doc).swap_remove(0).dict).is_empty());
     assert!(doc.full_save_required());
 }
 
@@ -7027,7 +7027,7 @@ fn a_resource_named_like_an_owned_entry_is_kept() {
     .unwrap();
     removes_from_every_owner(doc.clone(), crate::sanitize::Hidden::Attachments, b"LEAK_");
     crate::sanitize::remove_hidden(&mut doc, &[crate::sanitize::Hidden::Attachments]).unwrap();
-    let page = pdfox_model::pages(&doc).swap_remove(0);
+    let page = baya_pdf_model::pages(&doc).swap_remove(0);
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     assert!(res.get(b"Font").and_then(|f| f.as_dict()).is_some_and(|f| f.contains(b"AF")));
     assert!(!page.dict.contains(b"AF"));
@@ -7100,7 +7100,7 @@ fn content_and_forms_share_one_budget_per_page() {
 #[test]
 fn a_failure_on_a_later_page_leaves_the_document_unchanged() {
     let mut doc = two_pages_one_resource_dictionary(true, false);
-    let all = pdfox_model::pages(&doc);
+    let all = baya_pdf_model::pages(&doc);
     let (first, second, parent) = (all[0].obj, all[1].obj, doc.get(all[0].obj).as_dict().unwrap().reference(b"Parent").unwrap());
     let mut dct = Dict::new();
     dct.set(b"Filter".to_vec(), Object::name("DCTDecode"));
@@ -7131,7 +7131,7 @@ fn a_reply_and_pop_up_on_another_page_go_with_the_removed_comment() {
     let mut doc = pdf(objs);
     mark(&mut doc, 0, &[[10.0, 10.0, 70.0, 50.0]], "");
     apply(&mut doc, None).unwrap();
-    let second = pdfox_model::pages(&doc).swap_remove(1);
+    let second = baya_pdf_model::pages(&doc).swap_remove(1);
     assert!(annots_of(&doc, &second.dict).is_empty(), "the reply and the pop-up leave page 2");
     let bytes = write_full(&doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
     assert!(!bytes.windows(10).any(|w| w == b"PARENT-NOT"), "the removed comment survived the save");
@@ -7164,13 +7164,13 @@ fn do_acts_on_the_operand_before_the_operator_like_the_renderer() {
 #[test]
 fn hidden_text_removal_drops_the_source_text_of_added_content() {
     let mut doc = one_page(b"BT /F1 12 Tf 3 Tr 20 20 Td (SECRET) Tj ET", "", vec![]);
-    let content_ref = pdfox_model::pages(&doc)[0].dict.get(b"Contents").and_then(Object::as_ref).unwrap();
+    let content_ref = baya_pdf_model::pages(&doc)[0].dict.get(b"Contents").and_then(Object::as_ref).unwrap();
     doc.update_dict(content_ref, |d| {
         d.set(b"PCAdded".to_vec(), Object::Dict(Dict::new()));
     })
     .unwrap();
     sanitize::remove_hidden(&mut doc, &[sanitize::Hidden::HiddenText]).unwrap();
-    let p = &pdfox_model::pages(&doc)[0];
+    let p = &baya_pdf_model::pages(&doc)[0];
     let (list, _) = page_streams(&doc, &p.dict, 0).unwrap();
     assert!(list.iter().all(|o| doc.resolve(o).as_dict().is_some_and(|d| !d.contains(b"PCAdded"))));
 }
@@ -7190,7 +7190,7 @@ fn a_reply_on_another_page_to_a_removed_popup_goes_too() {
     let mut doc = pdf(objs);
     mark(&mut doc, 0, &[[10.0, 10.0, 70.0, 50.0]], "");
     apply(&mut doc, None).unwrap();
-    let second = pdfox_model::pages(&doc).swap_remove(1);
+    let second = baya_pdf_model::pages(&doc).swap_remove(1);
     assert!(annots_of(&doc, &second.dict).is_empty());
     let bytes = write_full(&doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
     for gone in [&b"POPUP-REPLY"[..], b"POPUP-TEXT", b"PARENT-NOTE"] {
@@ -7275,7 +7275,7 @@ fn assert_layer_secret_removed(mut doc: Document) {
     assert!(counts.iter().any(|(h, n)| *h == Hidden::HiddenLayers && *n > 0), "{counts:?}");
     remove_hidden(&mut doc, &[Hidden::HiddenLayers]).unwrap();
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
-    assert!(!pdfox_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
+    assert!(!baya_pdf_edit::text_lines(&saved, 0).unwrap().iter().any(|line| line.text.contains("SECRET")));
 }
 
 #[test]
@@ -7420,7 +7420,7 @@ fn annotations_written_in_place_go_when_covered_or_hanging_off_a_removed_one() {
     mark(&mut doc, 0, &[[10.0, 10.0, 70.0, 40.0]], "");
     let r = apply(&mut doc, None).unwrap();
     assert_eq!(r.annotations, 5, "the highlight, the inline comment and the three replies: {r:?}");
-    let pages = pdfox_model::pages(&doc);
+    let pages = baya_pdf_model::pages(&doc);
     assert_eq!(annots_of(&doc, &pages[0].dict).len(), 1, "only the inline comment elsewhere stays");
     assert!(annots_of(&doc, &pages[1].dict).is_empty(), "the replies leave page 2");
     let bytes = write_full(&doc, &SaveOptions { object_streams: false, ..SaveOptions::default() }).unwrap();
@@ -7474,7 +7474,7 @@ fn a_shared_kids_array_of_repeats_is_refused_not_expanded() {
     let gone: HashSet<ObjRef> = [ObjRef::new(999_999, 0)].into_iter().collect();
     let started = std::time::Instant::now();
     assert!(matches!(crate::tags::drop_object_refs_within(&mut doc, &gone, 10_000), Err(RedactError::Tags)));
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     let changed: HashSet<i64> = [0].into_iter().collect();
     assert!(matches!(crate::tags::clean_within(&mut doc, page, None, &changed, &Default::default(), 10_000), Err(RedactError::Tags)));
     assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());

@@ -4,8 +4,8 @@ use gpui_component::{
     button::{Button as MenuButton, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
-use pdfox_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
-use pdfox_engine::{Markup, Shape};
+use baya_pdf_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
+use baya_pdf_engine::{Markup, Shape};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::AtomicBool,
@@ -723,7 +723,7 @@ impl Editor {
         depth: usize,
         root: Key,
         doc: &Document,
-        note_icon: Option<pdfox_engine::NoteIcon>,
+        note_icon: Option<baya_pdf_engine::NoteIcon>,
         cx: &Context<Self>,
     ) -> Div {
         let c = self.colors();
@@ -892,7 +892,7 @@ fn comment_title(a: &Annotation, reply: bool) -> (&str, &'static str) {
     if a.fill_sign {
         return ("Fill & sign", Tool::Sign.icon());
     }
-    let label = match pdfox_engine::comment_kind(a) {
+    let label = match baya_pdf_engine::comment_kind(a) {
         "Sticky Note" => "Sticky note",
         "Text Box" => "Text box",
         other => other,
@@ -973,8 +973,8 @@ mod tests {
     use super::toolbar_origin;
     use crate::{Command, Edit, Editor, Form, Preferences, Root};
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
-    use pdfox_engine::Shape;
-    use pdfox_engine::render::{PageRenderer, RenderRequest, RequestKind};
+    use baya_pdf_engine::Shape;
+    use baya_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
 
     #[test]
     fn selection_toolbar_stays_on_the_page_near_top_and_side_edges() {
@@ -1086,7 +1086,7 @@ mod tests {
                     .edit(
                         Edit::AddText {
                             page: 1,
-                            text: pdfox_engine::AddedText {
+                            text: baya_pdf_engine::AddedText {
                                 rect: [72., 72., 156., 90.],
                                 text: "Read this".into(),
                                 size: 14.,
@@ -1152,7 +1152,7 @@ mod tests {
                 let id = editor.id().unwrap();
                 editor
                     .edit(
-                        Edit::Protect(pdfox_engine::Protection {
+                        Edit::Protect(baya_pdf_engine::Protection {
                             open_password: Some("fixture-reader".into()),
                             permissions_password: Some("fixture-owner".into()),
                             copy: false,

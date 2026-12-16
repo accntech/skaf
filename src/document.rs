@@ -1,6 +1,6 @@
 //! Desktop file dialogs and persistence for Baya PDF sessions.
 use anyhow::{Context, Result, ensure};
-use pdfox_engine::{DocId, Edit, Session, input};
+use baya_pdf_engine::{DocId, Edit, Session, input};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -12,6 +12,7 @@ use tempfile::NamedTempFile;
 
 pub const EXAMPLE: &str = "Alpine Field Notes.pdf";
 pub const GUIDE: &[u8] = include_bytes!("../assets/Alpine Field Notes.pdf");
+const PREFERENCES_FILE: &str = "baya-pdf/preferences.json";
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Preferences {
@@ -43,28 +44,38 @@ impl Preferences {
     }
 
     #[cfg(not(test))]
-    fn path() -> Option<PathBuf> {
-        Some(dirs::config_dir()?.join("PDFox").join("preferences.json"))
+    fn config_dir() -> Option<PathBuf> {
+        dirs::config_dir()
     }
 
     #[cfg(test)]
-    fn path() -> Option<PathBuf> {
+    fn config_dir() -> Option<PathBuf> {
         // UI tests dispatch real commands. Keep their preferences off the user's profile.
         thread_local! {
             static DIR: tempfile::TempDir = tempfile::tempdir().unwrap();
         }
-        Some(DIR.with(|dir| dir.path().join("preferences.json")))
+        Some(DIR.with(|dir| dir.path().to_path_buf()))
     }
 
     pub fn load() -> Self {
-        Self::path()
-            .and_then(|p| fs::read(p).ok())
+        Self::config_dir()
+            .and_then(|dir| {
+                match fs::read(dir.join(PREFERENCES_FILE)) {
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                        fs::read(dir.join("PDFox/preferences.json"))
+                    }
+                    result => result,
+                }
+                .ok()
+            })
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()
     }
 
     pub fn persist(&self) -> Result<()> {
-        let path = Self::path().context("No settings directory")?;
+        let path = Self::config_dir()
+            .context("No settings directory")?
+            .join(PREFERENCES_FILE);
         fs::create_dir_all(path.parent().context("Invalid settings path")?)?;
         write_file(&path, &serde_json::to_vec_pretty(self)?, true)
     }
@@ -216,6 +227,25 @@ pub fn size_label(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loads_legacy_preferences_until_baya_pdf_saves_them() {
+        let config = Preferences::config_dir().unwrap();
+        let legacy = config.join("PDFox/preferences.json");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        let json = br#"{"recent":[],"dark":true,"comment_author":"Riley"}"#;
+        fs::write(&legacy, json).unwrap();
+
+        let mut preferences = Preferences::load();
+        assert!(preferences.dark);
+        assert_eq!(preferences.comment_author, "Riley");
+        preferences.set_comment_author("Jordan").unwrap();
+
+        assert_eq!(Preferences::load().comment_author, "Jordan");
+        assert_eq!(fs::read(legacy).unwrap(), json);
+        assert!(config.join(PREFERENCES_FILE).is_file());
+    }
+
     #[test]
     fn attachment_names_are_single_file_names() {
         assert_eq!(attachment_name(r"..\foo/..\report.pdf"), "report.pdf");
@@ -266,7 +296,7 @@ mod tests {
     }
     #[test]
     fn extracted_pages_and_annotations_round_trip() -> Result<()> {
-        use pdfox_engine::{NewAnnotation, Shape, Style};
+        use baya_pdf_engine::{NewAnnotation, Shape, Style};
         let mut app = session();
         let original = app.open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?;
         let bytes = app.extract(original, &pages("2-3, 5", 6)?)?;
@@ -309,7 +339,7 @@ mod tests {
             id,
             Edit::SetFieldValue {
                 name,
-                value: pdfox_engine::FieldValue::Text("Fresh snow on the summit".into()),
+                value: baya_pdf_engine::FieldValue::Text("Fresh snow on the summit".into()),
             },
         )?;
         app.apply(
@@ -333,7 +363,7 @@ mod tests {
 
     #[test]
     fn stamped_and_protected_document_requires_password() -> Result<()> {
-        use pdfox_engine::{HeaderFooter, Protection, Watermark};
+        use baya_pdf_engine::{HeaderFooter, Protection, Watermark};
         let mut app = session();
         let blank = app.create_blank(612., 792., 2)?;
         let id = app.open_new("Blank.pdf", blank)?;

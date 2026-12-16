@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-geom"
+name = "baya-pdf-geom"
 description = "Geometry primitives for Baya PDF (points, rects, page transforms)"
 version.workspace = true
 edition.workspace = true

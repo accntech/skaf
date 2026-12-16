@@ -3,7 +3,7 @@ use gpui_component::{
     IndexPath,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
-use pdfox_engine::{SplitBy, split_ranges};
+use baya_pdf_engine::{SplitBy, split_ranges};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SplitMode {
@@ -112,7 +112,7 @@ impl SplitPlan {
             check_cancelled()?;
             (|| {
                 let name = document::name(path);
-                let bytes = pdfox_engine::input::read(path)?;
+                let bytes = baya_pdf_engine::input::read(path)?;
                 let mut session = document::session();
                 let id = session.open(&name, None, Arc::new(bytes), None)?;
                 let (rule, files) = self.parts(&session, id, pattern, false)?;

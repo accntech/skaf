@@ -27,7 +27,7 @@ struct Comment {
 }
 
 impl Catalog {
-    fn load(doc: &Document, pages: &[pdfox_model::Page], threads: bool) -> Self {
+    fn load(doc: &Document, pages: &[baya_pdf_model::Page], threads: bool) -> Self {
         let mut result = Self { comments: Vec::new(), first_reply: HashMap::new(), used_names: HashSet::new() };
         each_annot(doc, pages, |position, entry, dict| {
             let name = text_of(doc, dict, b"NM").filter(|value| !value.is_empty());
@@ -96,7 +96,7 @@ impl Catalog {
     }
 }
 
-fn each_annot(doc: &Document, pages: &[pdfox_model::Page], mut visit: impl FnMut((usize, usize), &Object, &Dict)) {
+fn each_annot(doc: &Document, pages: &[baya_pdf_model::Page], mut visit: impl FnMut((usize, usize), &Object, &Dict)) {
     fn annotations(doc: &Document, page: usize, items: &[Object], visit: &mut impl FnMut((usize, usize), &Object, &Dict)) {
         for (index, entry) in items.iter().enumerate() {
             if let Some(direct) = entry.as_dict() {
@@ -120,11 +120,11 @@ fn each_annot(doc: &Document, pages: &[pdfox_model::Page], mut visit: impl FnMut
 
 #[cfg(test)]
 fn annots_with_replies(doc: &Document, which: &[(usize, usize)]) -> HashSet<(usize, usize)> {
-    Catalog::load(doc, &pdfox_model::pages(doc), true).selection(which)
+    Catalog::load(doc, &baya_pdf_model::pages(doc), true).selection(which)
 }
 
 /// The namespace of Baya PDF's own attributes in XFDF (`pdfox:keys`): other readers skip them.
-pub(crate) const PDFOX_NS: &str = "urn:pdfox:xfdf:1";
+pub(crate) const BAYA_PDF_NS: &str = "urn:pdfox:xfdf:1";
 /// At most this much text in a `pdfox:keys` attribute is read.
 const MAX_OWN_KEYS: usize = 64 * 1024;
 
@@ -205,7 +205,7 @@ fn read_own_keys(node: &craft_xml::El, inherited: &[(String, String)], dict: &mu
             .find(|(name, _)| *name == prefix)
             .map(|(_, uri)| uri)
             .or_else(|| inherited.iter().rev().find_map(|(name, uri)| (name == prefix).then_some(uri.as_str())));
-        (namespace == Some(PDFOX_NS)).then_some(text)
+        (namespace == Some(BAYA_PDF_NS)).then_some(text)
     });
     if let Some(value) = value
         && let Ok(Object::Dict(meta)) = craft_pdf::cos::Lexer::new(value.as_bytes(), 0).object()
@@ -369,7 +369,7 @@ fn xfdf_annots(doc: &Document, out: &mut String, which: Option<&[(usize, usize)]
     if which.is_some_and(<[_]>::is_empty) {
         return;
     }
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     let own = which.is_some();
     let catalog = Catalog::load(doc, &pages, own);
     let selected = which.map(|which| catalog.selection(which));
@@ -577,9 +577,9 @@ pub fn comment_outlines(text: &str) -> Vec<Outline> {
             }
             "stamp" => {
                 if let Some(rect) = rect
-                    && let Some(mark) = node.attr("icon").and_then(|icon| pdfox_annot::FillMark::from_name(icon.as_bytes()))
+                    && let Some(mark) = node.attr("icon").and_then(|icon| baya_pdf_annot::FillMark::from_name(icon.as_bytes()))
                 {
-                    if mark == pdfox_annot::FillMark::Dot {
+                    if mark == baya_pdf_annot::FillMark::Dot {
                         let [l, b, r, t] = rect;
                         let radius = (r - l).min(t - b) * 0.3;
                         let (x, y) = (l.midpoint(r), b.midpoint(t));
@@ -611,7 +611,7 @@ pub fn comment_outlines(text: &str) -> Vec<Outline> {
                 if let Some(appearance) = body("defaultappearance").filter(|value| !value.is_empty()) {
                     settings.set(b"DA".to_vec(), PdfString::literal(appearance.into_bytes()));
                 }
-                let (rgb, size) = pdfox_annot::appearance::parse_da(&settings);
+                let (rgb, size) = baya_pdf_annot::appearance::parse_da(&settings);
                 let text = content.replace("\r\n", "\n").replace('\r', "\n");
                 shapes.push(Outline::Text { rect, text, size, color: Some(rgb) });
             }
@@ -698,7 +698,7 @@ pub fn export_xfdf(doc: &Document, comments: bool, fields: bool, file: &str) -> 
 fn exchange_xml(doc: &Document, file: &str, comments: Option<Option<&[(usize, usize)]>>, fields: bool) -> String {
     let mut output = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xfdf xmlns=\"http://ns.adobe.com/xfdf/\"");
     if comments.flatten().is_some() {
-        attr(&mut output, "xmlns:pdfox", PDFOX_NS);
+        attr(&mut output, "xmlns:pdfox", BAYA_PDF_NS);
     }
     output.push_str(" xml:space=\"preserve\">\n");
     if let Some(selection) = comments {
@@ -718,7 +718,7 @@ fn exchange_xml(doc: &Document, file: &str, comments: Option<Option<&[(usize, us
 }
 
 pub(crate) fn apply_values(doc: &mut Document, input: &[(String, Vec<String>)], report: &mut Report) {
-    let fields = pdfox_forms::fields(doc);
+    let fields = baya_pdf_forms::fields(doc);
     let mut index = HashMap::new();
     for field in &fields {
         index.entry(field.name.as_str()).or_insert(field);
@@ -734,7 +734,7 @@ pub(crate) fn apply_values(doc: &mut Document, input: &[(String, Vec<String>)], 
             FieldKind::Radio => FieldValue::Radio((!matches!(scalar, "" | "Off")).then(|| scalar.to_owned())),
             FieldKind::List | FieldKind::Combo => {
                 let combined = field.kind == FieldKind::List
-                    && field.has(pdfox_forms::flags::MULTI_SELECT)
+                    && field.has(baya_pdf_forms::flags::MULTI_SELECT)
                     && cells.len() == 1
                     && !field.options.iter().any(|(option, _)| option == scalar);
                 let selections = if combined {
@@ -750,14 +750,14 @@ pub(crate) fn apply_values(doc: &mut Document, input: &[(String, Vec<String>)], 
             && field.read_only()
         {
             let original = doc.get(field.obj).as_dict().and_then(|dict| dict.get(b"Ff")).cloned();
-            let flags = field.flags & !pdfox_forms::flags::READ_ONLY;
+            let flags = field.flags & !baya_pdf_forms::flags::READ_ONLY;
             let _ = doc.update_dict(field.obj, |dict| dict.set(b"Ff".to_vec(), Object::Int(i64::from(flags))));
             slot.insert(original);
         }
         updated.push((name.clone(), value));
     }
 
-    match pdfox_forms::set_values(doc, &updated) {
+    match baya_pdf_forms::set_values(doc, &updated) {
         Ok(outcomes) => {
             for ((name, _), outcome) in updated.into_iter().zip(outcomes) {
                 if outcome.is_ok() {
@@ -1055,7 +1055,7 @@ pub(crate) fn place(doc: &mut Document, page: ObjRef, mut annot: Dict) -> Result
         doc.add(annot)
     };
     if redraw
-        && let Err(error) = pdfox_annot::set_appearance(doc, id)
+        && let Err(error) = baya_pdf_annot::set_appearance(doc, id)
         && must_draw
     {
         return Err(DataError::Malformed(format!("a redaction mark could not be drawn, so what it removes would not show ({error})")));
@@ -1118,7 +1118,7 @@ pub(crate) fn import_xfdf_with(
     if root.local() != "xfdf" {
         return Err(DataError::UnknownFormat);
     }
-    let pages = pdfox_model::pages(doc);
+    let pages = baya_pdf_model::pages(doc);
     if let Some(index) = target
         && index >= pages.len()
     {
@@ -1181,7 +1181,7 @@ pub(crate) fn import_xfdf_with(
         if fresh.is_none() {
             let missing: HashSet<_> = unresolved.values().copied().filter(|name| !placed.contains_key(name)).collect();
             if !missing.is_empty() {
-                each_annot(doc, &pdfox_model::pages(doc), |_, entry, dict| {
+                each_annot(doc, &baya_pdf_model::pages(doc), |_, entry, dict| {
                     if let Some(id) = entry.as_ref()
                         && let Some(name) = text_of(doc, dict, b"NM")
                         && let Some(name) = missing.get(name.as_str())
@@ -1207,7 +1207,7 @@ pub(crate) fn import_xfdf_with(
 
 pub(crate) fn find_by_name(doc: &Document, name: &str) -> Option<ObjRef> {
     let mut first = None;
-    each_annot(doc, &pdfox_model::pages(doc), |_, item, dict| {
+    each_annot(doc, &baya_pdf_model::pages(doc), |_, item, dict| {
         if first.is_none() && item.as_ref().is_some() && text_of(doc, dict, b"NM").as_deref() == Some(name) {
             first = item.as_ref();
         }

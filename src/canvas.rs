@@ -1,6 +1,6 @@
 use super::*;
 use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
-use pdfox_engine::{Markup, Shape, Style};
+use baya_pdf_engine::{Markup, Shape, Style};
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, control, rule};
 
@@ -218,7 +218,7 @@ impl Mark {
                     .map(|&[x, y]| (f64::from(x), f64::from(y)))
                     .collect();
                 let point = |(x, y): (f64, f64)| pos([x as f32, y as f32]);
-                for [a, b, end] in pdfox_engine::annot_text::smooth_segments(&pts) {
+                for [a, b, end] in baya_pdf_engine::annot_text::smooth_segments(&pts) {
                     path.cubic_bezier_to(point(end), point(a), point(b));
                 }
                 if let Ok(path) = path.build() {
@@ -1244,7 +1244,7 @@ impl Editor {
                 if let Some(target) = doc.info.links.iter().find_map(|l| {
                     if l.page == page
                         && l.contains(user[0], user[1])
-                        && let pdfox_engine::render::LinkTarget::Page(target, _) = l.target
+                        && let baya_pdf_engine::render::LinkTarget::Page(target, _) = l.target
                     {
                         Some(target)
                     } else {

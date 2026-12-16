@@ -8,7 +8,7 @@
 //! four-ink alternate. The colour bars are process inks and stay DeviceCMYK.
 
 use craft_pdf::cos::{Dict, Document, Object};
-use pdfox_fonts::{literal, win_ansi};
+use baya_pdf_fonts::{literal, win_ansi};
 
 use crate::marks::{MarkKind, n};
 use crate::place::{END, add_resources, begin, check, page_list, place};
@@ -140,7 +140,7 @@ impl PrinterMarks {
             if !self.date.trim().is_empty() {
                 let _ = write!(text, "  {}", self.date.trim());
             }
-            text.retain(pdfox_fonts::win_ansi_encodable);
+            text.retain(baya_pdf_fonts::win_ansi_encodable);
             let label = ascii_literal(&literal(&win_ansi(&text)));
             let _ = writeln!(commands, "BT /PCHelv {} Tf 1 0 0 1 {} {} Tm {label} Tj ET", n(INFO_SIZE), n(base_x), n(bottom - GAP - BAR));
         }
@@ -275,16 +275,16 @@ impl PrinterMarks {
 }
 
 /// Refresh the edited leaf, reusing inherited values already found during the page-tree walk.
-fn page_snapshot(doc: &Document, original: &pdfox_model::Page) -> pdfox_model::Page {
+fn page_snapshot(doc: &Document, original: &baya_pdf_model::Page) -> baya_pdf_model::Page {
     let mut dict = doc.get(original.obj).as_dict().cloned().unwrap_or_default();
-    for key in pdfox_model::INHERITABLE {
+    for key in baya_pdf_model::INHERITABLE {
         if !dict.contains(key)
             && let Some(value) = original.dict.get(key)
         {
             dict.set(key.to_vec(), value.clone());
         }
     }
-    pdfox_model::Page { obj: original.obj, dict }
+    baya_pdf_model::Page { obj: original.obj, dict }
 }
 
 type Rect = [f64; 4];
@@ -298,7 +298,7 @@ struct PageBoxes {
 }
 
 impl PageBoxes {
-    fn read(doc: &Document, page: &pdfox_model::Page) -> Self {
+    fn read(doc: &Document, page: &baya_pdf_model::Page) -> Self {
         let read = |key: &[u8]| {
             let raw = doc.resolve(page.dict.get(key)?);
             let mut numbers = raw.as_array()?.iter().filter_map(|value| doc.resolve(value).as_f64());
@@ -354,7 +354,7 @@ fn intersection(a: Rect, b: Rect) -> Rect {
     [a[0].max(b[0]), a[1].max(b[1]), a[2].min(b[2]), a[3].min(b[3])]
 }
 
-fn update_borders(doc: &mut Document, page: &pdfox_model::Page, boxes: &PageBoxes, wider: Option<Rect>, crop: Rect) -> Result<(), EditError> {
+fn update_borders(doc: &mut Document, page: &baya_pdf_model::Page, boxes: &PageBoxes, wider: Option<Rect>, crop: Rect) -> Result<(), EditError> {
     let pdf_box = |bounds: Rect| Object::Array(bounds.map(Object::Real).to_vec());
     doc.update_dict(page.obj, |dict| {
         if let Some(media) = wider {
@@ -367,7 +367,7 @@ fn update_borders(doc: &mut Document, page: &pdfox_model::Page, boxes: &PageBoxe
     Ok(())
 }
 
-fn install_registration(doc: &mut Document, page: &pdfox_model::Page) -> Result<(), EditError> {
+fn install_registration(doc: &mut Document, page: &baya_pdf_model::Page) -> Result<(), EditError> {
     let mut resources = page.dict.get(b"Resources").and_then(|raw| doc.resolve(raw).as_dict().cloned()).unwrap_or_default();
     let mut colors = resources.get(b"ColorSpace").and_then(|raw| doc.resolve(raw).as_dict().cloned()).unwrap_or_default();
     colors.set(REGISTRATION.as_bytes().to_vec(), registration());

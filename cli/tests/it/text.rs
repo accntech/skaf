@@ -3,7 +3,7 @@
 
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 /// A PDF with `n` 200×300 pt pages reading "Page 1", "Page 2", …
 fn fixture(n: usize) -> Vec<u8> {
@@ -46,7 +46,7 @@ fn fixture(n: usize) -> Vec<u8> {
 }
 
 fn tmp(name: &str) -> std::path::PathBuf {
-    let d = std::env::temp_dir().join(format!("pdfox-cli-text-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("baya-pdf-cli-text-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }
@@ -232,7 +232,7 @@ mod page_argument_tests {
             for _ in 0..128 {
                 let serial = NEXT.fetch_add(1, Ordering::Relaxed);
                 let path = std::env::temp_dir()
-                    .join(format!("pdfox-page-{}-{serial}", std::process::id()));
+                    .join(format!("baya-pdf-page-{}-{serial}", std::process::id()));
                 match std::fs::create_dir(&path) {
                     Ok(()) => return Self(path),
                     Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -256,8 +256,8 @@ mod page_argument_tests {
         let bytes = fixture(3);
         std::fs::write(&path, &bytes).unwrap();
         let missing = dir.0.join("missing.pdf");
-        let bad_page = "pdfox-cli: bad --page: expected a positive page number";
-        let missing_page = "pdfox-cli: text: --page needs a value";
+        let bad_page = "baya-pdf-cli: bad --page: expected a positive page number";
+        let missing_page = "baya-pdf-cli: text: --page needs a value";
         let invalid = [
             (vec!["--page", "0"], bad_page),
             (vec!["--page", ""], bad_page),

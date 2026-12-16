@@ -7,16 +7,16 @@ Baya PDF is a local PDF editor built with Rust and Zed GPUI. The desktop app, CL
 Install Rust with rustup and the native prerequisites for GPUI. The workspace pins Rust 1.100.0. The macOS build uses runtime Metal shaders.
 
 ```sh
-cargo run --locked -p pdfox
-cargo run --locked -p pdfox -- "assets/Alpine Field Notes.pdf"
-cargo run --locked -p pdfox-cli -- --help
+cargo run --locked -p baya-pdf
+cargo run --locked -p baya-pdf -- "assets/Alpine Field Notes.pdf"
+cargo run --locked -p baya-pdf-cli -- --help
 ```
 
-On macOS, `scripts/package-macos.sh` builds a local, ad-hoc-signed release in `dist/Baya PDF.app` and a companion `dist/pdfox-cli`. Pass `debug` for a development build. Xcode 26 or newer adds the native Dock icon. The bundle is for local use and is not notarized.
+On macOS, `scripts/package-macos.sh` builds a local, ad-hoc-signed release in `dist/Baya PDF.app` and a companion `dist/baya-pdf-cli`. Pass `debug` for a development build. Xcode 26 or newer adds the native Dock icon. The bundle is for local use and is not notarized.
 
 ### GPUI hot reload
 
-Use the [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.12) to run the editor with GPUI's Subsecond integration. If the Dioxus `dx` is on your `PATH`, run the script directly. If another tool provides `dx`, set `DIOXUS_DX` to the absolute path of the Dioxus executable or place it at `~/.local/share/pdfox-dev/bin/dx`.
+Use the [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.12) to run the editor with GPUI's Subsecond integration. If the Dioxus `dx` is on your `PATH`, run the script directly. If another tool provides `dx`, set `DIOXUS_DX` to the absolute path of the Dioxus executable or place it at `~/.local/share/baya-pdf-dev/bin/dx`.
 
 ```sh
 ./scripts/dev-hot-reload.sh
@@ -39,10 +39,10 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 - Click a row in **Comments** to bring the mark into view and show its selection while keeping the list open. Replies select their original mark. A lock above a note means its handles are read-only.
 - To lock or unlock a comment, use its **…** menu or select it and click the padlock in the panel header. Select highlights and underlines from **Comments**. You can also click notes, drawings, rectangles and drawn signatures directly on the page with **Select**. Locking prevents moving, resizing, formatting and deleting a mark. You can still reply.
 - For text, images and artwork, select the object in **Edit PDF** and use the padlock in the panel header. Apply any pending changes first. Select a locked object and choose **Unlock** to edit it again. Save to keep the lock. Baya PDF stores these page-content locks by object type and position, so two objects of the same type with identical bounds share the lock. Other PDF editors can ignore these locks.
-- Press **V** and select a Baya PDF sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older PDFox notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
+- Press **V** and select a Baya PDF sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
 - In **Organize pages**, Shift-click to select a range, Command-click to toggle individual pages, and drag to reorder. Double-click a page to read it.
 - In **Organize pages → Split**, choose number of pages, file size, top-level bookmarks, or page dividers. Select dividers between thumbnails to set custom split points. Use **Output options** or **Continue** to choose the destination and filename pattern.
-- The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `PDFox/preferences.json`.
+- The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `baya-pdf/preferences.json`.
 
 | Shortcut on macOS | Action |
 | --- | --- |
@@ -64,13 +64,13 @@ The toolbar, panels and dialogs use short native motion effects. Baya PDF reads 
 ## CLI
 
 ```sh
-dist/pdfox-cli info "assets/Alpine Field Notes.pdf"
-dist/pdfox-cli text "assets/Alpine Field Notes.pdf" --page 2
-dist/pdfox-cli render "assets/Alpine Field Notes.pdf" --page 1 --dpi 144 --out cover.png
-dist/pdfox-cli extract "assets/Alpine Field Notes.pdf" --pages 3-5 --out chapters.pdf
-dist/pdfox-cli edit chapters.pdf --rotate 1:90 --out rotated.pdf
-dist/pdfox-cli combine chapters.pdf rotated.pdf --out combined.pdf
-dist/pdfox-cli split combined.pdf --every 2 --out-dir parts
+dist/baya-pdf-cli info "assets/Alpine Field Notes.pdf"
+dist/baya-pdf-cli text "assets/Alpine Field Notes.pdf" --page 2
+dist/baya-pdf-cli render "assets/Alpine Field Notes.pdf" --page 1 --dpi 144 --out cover.png
+dist/baya-pdf-cli extract "assets/Alpine Field Notes.pdf" --pages 3-5 --out chapters.pdf
+dist/baya-pdf-cli edit chapters.pdf --rotate 1:90 --out rotated.pdf
+dist/baya-pdf-cli combine chapters.pdf rotated.pdf --out combined.pdf
+dist/baya-pdf-cli split combined.pdf --every 2 --out-dir parts
 ```
 
 The CLI also supports `audit`, `check`, `batch`, `tools` and `run`. The last two expose the local tool catalogue and in-process scripts. Use `--help` for arguments. Use trusted scripts and `--root DIR` to constrain script file access.
@@ -93,7 +93,7 @@ cargo test --locked --workspace
 
 Baya PDF is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain their own licenses.
 
-The macOS packaging script uses Python 3 and Cargo to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/pdfox-cli-licenses/` with the standalone `dist/pdfox-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
+The macOS packaging script uses Python 3 and Cargo to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/baya-pdf-cli-licenses/` with the standalone `dist/baya-pdf-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
 
 ## Sources
 

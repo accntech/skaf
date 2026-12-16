@@ -25,7 +25,7 @@ fn close(a: [f64; 4], b: [f64; 4]) -> bool {
 }
 
 fn set_on_page(doc: &mut Document, page: usize, key: &[u8], value: Object) {
-    let obj = pdfox_model::pages(doc)[page].obj;
+    let obj = baya_pdf_model::pages(doc)[page].obj;
     doc.update_dict(obj, |d| d.set(key.to_vec(), value)).unwrap();
 }
 
@@ -82,7 +82,7 @@ fn a_tiny_crop_under_a_large_user_unit_moves_the_listed_box() {
     let doc = reopen(&doc);
     let before = listed(&doc);
     let mut doc = doc;
-    let media = pdfox_model::pages(&doc)[2].crop(&doc);
+    let media = baya_pdf_model::pages(&doc)[2].crop(&doc);
     let crop = Object::Array([media[0] + 0.0005, media[1], media[2], media[3]].map(Object::Real).to_vec());
     set_on_page(&mut doc, 2, b"CropBox", crop);
     let after = listed(&reopen(&doc));
@@ -95,7 +95,7 @@ fn a_tiny_crop_under_a_large_user_unit_moves_the_listed_box() {
 #[test]
 fn a_recorded_user_unit_above_the_largest_is_read_alike_by_the_list_and_a_restyle() {
     let (_, before, after) = restyled_after(|doc| {
-        let huge = pdfox_model::MAX_USER_UNIT * 2.0;
+        let huge = baya_pdf_model::MAX_USER_UNIT * 2.0;
         set_on_page(doc, 2, b"UserUnit", Object::Real(huge));
         let obj = list_added(doc).into_iter().find(|a| a.page == 2).unwrap().obj;
         let Object::Stream(s) = &*doc.get(obj) else { panic!("a stream") };

@@ -28,9 +28,9 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
 };
 use panels::Panel;
-use pdfox_engine::build_info::APP_NAME;
-use pdfox_engine::render::PageText;
-use pdfox_engine::{DocId, Document, Edit, Session};
+use baya_pdf_engine::build_info::APP_NAME;
+use baya_pdf_engine::render::PageText;
+use baya_pdf_engine::{DocId, Document, Edit, Session};
 use preview::Preview;
 use std::{
     cell::Cell,
@@ -484,7 +484,7 @@ fn recovery(reason: String) -> String {
 }
 
 actions!(
-    pdfox,
+    baya_pdf,
     [
         Quit,
         About,
@@ -535,7 +535,7 @@ fn main() {
     )
     .init();
 
-    pdfox_engine::sign::init_crypto();
+    baya_pdf_engine::sign::init_crypto();
     let paths = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))

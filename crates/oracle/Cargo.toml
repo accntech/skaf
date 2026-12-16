@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-oracle"
+name = "baya-pdf-oracle"
 description = "External oracle processes Baya PDF checks its own output against, and the rule that a missing one is loud"
 version.workspace = true
 edition.workspace = true

@@ -4,12 +4,12 @@
 //! colours off, the print's own colours) with only what the print's content choice keeps, made
 //! into an image-only document, and that document is imposed on the paper like any other. The
 //! print is no longer searchable text. With app-managed colour the pictures are converted into
-//! the printer's ICC profile ([`pdfox_print::colour`]).
+//! the printer's ICC profile ([`baya_pdf_print::colour`]).
 
 use craft_pdf::cos::{SaveOptions, write_incremental};
-use pdfox_create::ImageResolution;
-use pdfox_print::{Content, Raster};
-use pdfox_render::{PRINT_TAG, PageRenderer, RenderRequest};
+use baya_pdf_create::ImageResolution;
+use baya_pdf_print::{Content, Raster};
+use baya_pdf_render::{PRINT_TAG, PageRenderer, RenderRequest};
 
 use crate::export::encode_png;
 use crate::{Document, guard, print_layer_states};
@@ -26,9 +26,9 @@ pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Cont
     // Printing is not the View event: a layer the auto state turns off on screen keeps its
     // configured state on paper, as in a print that goes out as vectors.
     config.for_print = true;
-    let (printed, layers) = guard(|| -> Result<(Vec<u8>, Option<Vec<pdfox_render::Layer>>), String> {
+    let (printed, layers) = guard(|| -> Result<(Vec<u8>, Option<Vec<baya_pdf_render::Layer>>), String> {
         let mut cos = craft_pdf::cos::Document::open_with_password(src.bytes.clone(), config.password.as_deref()).map_err(|e| e.to_string())?;
-        pdfox_print::keep_printed(&mut cos, content);
+        baya_pdf_print::keep_printed(&mut cos, content);
         // The layers as the vector print sets them: as shown, then the Print event's auto state.
         let layers = print_layer_states(&cos, &doc.info.layers);
         Ok((write_incremental(&cos, &SaveOptions::default()).map_err(|e| e.to_string())?, layers))
@@ -41,7 +41,7 @@ pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Cont
     let mut used: Option<f64> = None;
     for &page in pages {
         let (w, h) = src.sizes.get(page).copied().ok_or_else(|| format!("page {} does not exist", page + 1))?;
-        let scale = pdfox_render::effective_scale(w, h, (dpi / 72.0) as f32);
+        let scale = baya_pdf_render::effective_scale(w, h, (dpi / 72.0) as f32);
         let page_dpi = f64::from(scale) * 72.0;
         // Every page of the image document shares one resolution, so its pages keep the
         // source's sizes; the lowest a page needed is used for all.
@@ -60,7 +60,7 @@ pub fn rasterize(doc: &Document, pages: &[usize], raster: &Raster, content: Cont
         images.push((format!("page-{}.png", page + 1), encode_png(r.width, r.height, &rgba)?));
     }
     let dpi = used.unwrap_or(dpi);
-    let doc = pdfox_create::from_images_with_resolution(&images, ImageResolution::Dpi(dpi)).map_err(|e| e.to_string())?;
+    let doc = baya_pdf_create::from_images_with_resolution(&images, ImageResolution::Dpi(dpi)).map_err(|e| e.to_string())?;
     craft_pdf::cos::write_full(&doc, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())
 }
 
@@ -109,7 +109,7 @@ pub(crate) fn over_white(rgba: &mut [u8], grayscale: bool) {
 
 #[cfg(test)]
 mod tests {
-    use pdfox_print::Raster;
+    use baya_pdf_print::Raster;
 
     use super::{WHITE_AT, black_only, on_paper};
 

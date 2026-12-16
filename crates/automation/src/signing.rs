@@ -1,6 +1,6 @@
-use pdfox_engine::js::SignEvent;
-use pdfox_engine::sign::{self, Certificate, DigitalId, Modification, Name, PrivateKey};
-use pdfox_engine::{SignOptions, SignatureInfo, SignatureStatus};
+use baya_pdf_engine::js::SignEvent;
+use baya_pdf_engine::sign::{self, Certificate, DigitalId, Modification, Name, PrivateKey};
+use baya_pdf_engine::{SignOptions, SignatureInfo, SignatureStatus};
 use serde_json::{Value, json};
 
 use crate::{Args, Automation, Result, failed, write_atomic};
@@ -9,7 +9,7 @@ use crate::{Args, Automation, Result, failed, write_atomic};
 const EU_LIST: &str = "EU Trusted List";
 
 use super::printing::bad;
-use pdfox_engine::{DocId, Document};
+use baya_pdf_engine::{DocId, Document};
 use std::collections::{BTreeMap, HashSet};
 const MAX_LABEL_CHARS: usize = 200;
 
@@ -58,7 +58,7 @@ fn labels_arg(v: &Value) -> Result<sign::AppearanceLabels> {
         text.clone_into(slot)
     }
     if let Some((key, ch)) = words.first_undrawable() {
-        let why = pdfox_engine::undrawable_message(&format!("the {key} label of the visible signature"), ch);
+        let why = baya_pdf_engine::undrawable_message(&format!("the {key} label of the visible signature"), ch);
         return Err(bad(format!("labels.{key}: {why}")));
     }
     Ok(words)
@@ -185,21 +185,21 @@ impl Automation {
             "image" => {
                 let resolved = self.resolve(raw.as_str().ok_or_else(|| bad("graphic.image must be a path"))?, false)?;
                 let handle = std::fs::File::open(&resolved).map_err(|e| bad(format!("graphic.image {}: {e}", resolved.display())))?;
-                pdfox_engine::SignatureImage::read(handle).map(|image| image.graphic()).map_err(|e| bad(e.to_string()))
+                baya_pdf_engine::SignatureImage::read(handle).map(|image| image.graphic()).map_err(|e| bad(e.to_string()))
             }
             "text" => {
                 let name = raw.as_str().ok_or_else(|| bad("graphic.text must be a string"))?;
-                if let Some(ch) = pdfox_engine::script_missing(name) {
+                if let Some(ch) = baya_pdf_engine::script_missing(name) {
                     return Err(bad(format!(
                         "the signature script font can't draw \"{}\" (U+{:04X}) in graphic.text; type it in Latin, Cyrillic or Greek letters, or pass graphic.image instead",
                         ch.escape_debug(),
                         u32::from(ch)
                     )));
                 }
-                pdfox_engine::typed_signature_graphic(name).ok_or_else(|| {
+                baya_pdf_engine::typed_signature_graphic(name).ok_or_else(|| {
                     bad(format!(
                         "graphic.text {name:?} has nothing the script font can draw (at most {} characters)",
-                        pdfox_engine::MAX_SIGNATURE_CHARS
+                        baya_pdf_engine::MAX_SIGNATURE_CHARS
                     ))
                 })
             }
@@ -296,7 +296,7 @@ impl Automation {
             .session
             .sign(id, &identity, opts)
             .map_err(|err| match err {
-                pdfox_engine::EditError::Sign(why) if why.starts_with("the signature graphic") => bad(why),
+                baya_pdf_engine::EditError::Sign(why) if why.starts_with("the signature graphic") => bad(why),
                 reason => failed(reason),
             })
             .and_then(|pdf| {
@@ -365,7 +365,7 @@ impl Automation {
             Some(Value::Bool(false)) => Some(None),
             Some(Value::String(path)) => {
                 let resolved = self.resolve(path, false)?;
-                let bytes = pdfox_engine::input::read_limited(&resolved, sign::trust::MAX_LIST_BYTES as u64)
+                let bytes = baya_pdf_engine::input::read_limited(&resolved, sign::trust::MAX_LIST_BYTES as u64)
                     .map_err(|e| failed(format!("{}: {e}", resolved.display())))?;
                 let parsed = sign::trust::TrustList::from_bytes(EU_LIST, &bytes).map_err(failed)?;
                 Some(Some(parsed))

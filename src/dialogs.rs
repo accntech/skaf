@@ -1,7 +1,7 @@
 use super::*;
 use gpui_component::{FocusTrapElement as _, label::Label, live_region::LiveRegion};
-use pdfox_engine::Protection;
-use pdfox_engine::input;
+use baya_pdf_engine::Protection;
+use baya_pdf_engine::input;
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, digits_only, labeled, spacer};
 
@@ -253,7 +253,7 @@ impl Editor {
         let (title, detail, action, initial) = match &form {
             Form::About => (
                 "About Baya PDF",
-                format!("Version {}", pdfox_engine::build_info::version()),
+                format!("Version {}", baya_pdf_engine::build_info::version()),
                 "OK",
                 None,
             ),

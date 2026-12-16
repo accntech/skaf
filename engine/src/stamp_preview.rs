@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use craft_pdf::cos::{Dict, Document as CosDocument, Object, SaveOptions, write_incremental};
-use pdfox_render::{PageRenderer, RenderConfig, RenderPool, RenderRequest, RenderedPage};
+use baya_pdf_render::{PageRenderer, RenderConfig, RenderPool, RenderRequest, RenderedPage};
 
 use crate::{Document, guard};
 
@@ -69,13 +69,13 @@ impl Document {
                 return Ok(None);
             }
             let mut stamp = editor.cos.clone();
-            if !pdfox_annot::isolate_annotation(&mut stamp, page, index).map_err(|e| e.to_string())? {
+            if !baya_pdf_annot::isolate_annotation(&mut stamp, page, index).map_err(|e| e.to_string())? {
                 return Ok(None);
             }
             let mut background = editor.cos.clone();
-            pdfox_annot::lift_annotation(&mut background, page, index).map_err(|e| e.to_string())?;
+            baya_pdf_annot::lift_annotation(&mut background, page, index).map_err(|e| e.to_string())?;
             // The page beneath as it is displayed: comments without an appearance get theirs.
-            let background = pdfox_annot::with_missing_appearances(&background).unwrap_or(background);
+            let background = baya_pdf_annot::with_missing_appearances(&background).unwrap_or(background);
             let write = |cos: &craft_pdf::cos::Document| write_incremental(cos, &SaveOptions::default()).map(Arc::new).map_err(|e| e.to_string());
             Ok(Some(StampPreview { page, background: write(&background)?, stamp: write(&stamp)?, config: self.config.clone() }))
         })?
@@ -128,8 +128,8 @@ impl Document {
             if indices.is_empty() || !indices.iter().all(|&i| self.info.annotations.iter().any(|a| a.page == page && a.index == i)) {
                 return Ok(None);
             }
-            let mut alone = pdfox_annot::with_missing_appearances(&editor.cos).unwrap_or_else(|| editor.cos.clone());
-            if !pdfox_annot::isolate_annotations(&mut alone, page, indices).map_err(|e| e.to_string())? {
+            let mut alone = baya_pdf_annot::with_missing_appearances(&editor.cos).unwrap_or_else(|| editor.cos.clone());
+            if !baya_pdf_annot::isolate_annotations(&mut alone, page, indices).map_err(|e| e.to_string())? {
                 return Ok(None);
             }
             let bytes = write_incremental(&alone, &SaveOptions::default()).map(Arc::new).map_err(|e| e.to_string())?;
@@ -181,14 +181,14 @@ impl Document {
                 }
                 let mut background = prepared.clone();
                 let mut overlay = prepared;
-                pdfox_annot::lift_annotation(&mut background, page, index).map_err(|e| e.to_string())?;
+                baya_pdf_annot::lift_annotation(&mut background, page, index).map_err(|e| e.to_string())?;
                 // Lift by the real annotation index before preparing viewer paint order.
                 if let Some(fields) = covered
-                    && let Some(p) = pdfox_model::page_at(&background, page)
+                    && let Some(p) = baya_pdf_model::page_at(&background, page)
                 {
                     crate::viewer::paint_fields_first(&mut background, p.obj, &fields);
                 }
-                if !pdfox_annot::isolate_annotation(&mut overlay, page, index).map_err(|e| e.to_string())? {
+                if !baya_pdf_annot::isolate_annotation(&mut overlay, page, index).map_err(|e| e.to_string())? {
                     return Err("The annotation has no appearance to move.".into());
                 }
                 let bytes = |doc| write_incremental(doc, &SaveOptions::default()).map(Arc::new).map_err(|e| e.to_string());
@@ -237,13 +237,13 @@ impl Document {
                 };
                 // Update the annotation in place before reordering covered form fields.
                 // Keeping the annotation in its original layer preserves overlaps.
-                crate::comments::rectangle::set(&mut draft, page, index, radius, squircle, &pdfox_annot::Meta::default())
+                crate::comments::rectangle::set(&mut draft, page, index, radius, squircle, &baya_pdf_annot::Meta::default())
                     .map_err(|e| e.to_string())?;
                 for reference in tiled {
                     crate::note_icons::appearance(&mut draft, reference).map_err(|e| e.to_string())?;
                 }
                 if let Some(fields) = covered
-                    && let Some(p) = pdfox_model::page_at(&draft, page)
+                    && let Some(p) = baya_pdf_model::page_at(&draft, page)
                 {
                     crate::viewer::paint_fields_first(&mut draft, p.obj, &fields);
                 }
@@ -368,7 +368,7 @@ fn ink_resize_minimum(cos: &CosDocument, dict: &Dict) -> Option<[f64; 2]> {
 }
 
 fn annotation_object(cos: &CosDocument, page: usize, index: usize) -> Option<Arc<Object>> {
-    let pages = pdfox_annot::page_refs(cos).ok()?;
+    let pages = baya_pdf_annot::page_refs(cos).ok()?;
     let page = cos.get(*pages.get(page)?);
     let annots = cos.resolve(page.as_dict()?.get(b"Annots")?);
     Some(cos.resolve(annots.as_array()?.get(index)?))
@@ -579,7 +579,7 @@ fn ink_hit(cos: &CosDocument, dict: &Dict, point: Point, tolerance: f64) -> bool
             &[p] => segment_distance(point, p, (p.0 + 0.01, p.1)) <= radius,
             &[a, b] => segment_distance(point, a, b) <= radius,
             pts => {
-                pts.iter().zip(pdfox_annot::appearance::smooth_segments(pts)).any(|(&from, [a, b, to])| cubic_hit(point, radius, [from, a, b, to], 8))
+                pts.iter().zip(baya_pdf_annot::appearance::smooth_segments(pts)).any(|(&from, [a, b, to])| cubic_hit(point, radius, [from, a, b, to], 8))
             }
         } {
             return true;

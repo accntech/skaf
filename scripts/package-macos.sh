@@ -27,21 +27,22 @@ fi
 app="dist/Baya PDF.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
-cp -c "target/$profile/pdfox" "$bundle/MacOS/Baya PDF.new"
-mv -f "$bundle/MacOS/Baya PDF.new" "$bundle/MacOS/Baya PDF"
-cp -c "target/$profile/pdfox-cli" dist/pdfox-cli.new
-mv -f dist/pdfox-cli.new dist/pdfox-cli
-mkdir -p dist/pdfox-cli-licenses
-cp "$licenses"/* dist/pdfox-cli-licenses/
+cp -c "target/$profile/baya-pdf" "$bundle/MacOS/baya-pdf.new"
+mv -f "$bundle/MacOS/baya-pdf.new" "$bundle/MacOS/baya-pdf"
+rm -f "$bundle/MacOS/Baya PDF"
+cp -c "target/$profile/baya-pdf-cli" dist/baya-pdf-cli.new
+mv -f dist/baya-pdf-cli.new dist/baya-pdf-cli
+mkdir -p dist/baya-pdf-cli-licenses
+cp "$licenses"/* dist/baya-pdf-cli-licenses/
 cp "$licenses"/* assets/BayaPDF.icns "$bundle/Resources/"
 cat > "$bundle/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>Baya PDF</string>
+<key>CFBundleExecutable</key><string>baya-pdf</string>
 <key>CFBundleName</key><string>Baya PDF</string>
 <key>CFBundleDisplayName</key><string>Baya PDF</string>
-<key>CFBundleIdentifier</key><string>app.pdfox.desktop</string>
+<key>CFBundleIdentifier</key><string>app.baya-pdf.desktop</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>2</string>
 <key>CFBundleIconFile</key><string>BayaPDF.icns</string>

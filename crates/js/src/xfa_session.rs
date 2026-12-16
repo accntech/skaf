@@ -65,7 +65,7 @@ pub(crate) fn run_timed(
     }
     let job = Script { source: source.into(), event: event.clone(), root: std::sync::Arc::new(root), formcalc, limits, timeout };
     let info = doc.clone();
-    let worker = if formcalc { "pdfox-formcalc" } else { "pdfox-xfa-js" };
+    let worker = if formcalc { "baya-pdf-formcalc" } else { "baya-pdf-xfa-js" };
     crate::xfa::run_within(worker, timeout, move |started| {
         if job.formcalc {
             started();
@@ -137,7 +137,7 @@ mod native {
             let (reply, from) = channel();
             let (ready, started) = channel();
             std::thread::Builder::new()
-                .name("pdfox-xfa-session".into())
+                .name("baya-pdf-xfa-session".into())
                 .stack_size(crate::SCRIPT_STACK)
                 .spawn(move || {
                     if asking {

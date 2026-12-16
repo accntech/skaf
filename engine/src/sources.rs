@@ -20,7 +20,7 @@ pub struct Combined {
 /// process for seconds, so callers keep it off the frame thread. Desktop only: on the web it
 /// returns an error.
 pub fn office_to_pdf(name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
-    let pdf = Arc::new(pdfox_create::office_to_pdf(name, bytes)?);
+    let pdf = Arc::new(baya_pdf_create::office_to_pdf(name, bytes)?);
     open_source(name, &pdf)?;
     Ok(pdf)
 }
@@ -50,8 +50,8 @@ pub(crate) fn open_source_into(name: &str, bytes: &Arc<Vec<u8>>, dest: &craft_pd
 
 /// Import the comments of `src` onto the pages of `doc` with the same numbers.
 pub(crate) fn import_pdf_comments(doc: &mut craft_pdf::cos::Document, src: &craft_pdf::cos::Document) -> Result<(), EditError> {
-    if pdfox_organize::import_comments(doc, src)? == 0 {
-        return Err(pdfox_xfdf::DataError::NothingImported.into());
+    if baya_pdf_organize::import_comments(doc, src)? == 0 {
+        return Err(baya_pdf_xfdf::DataError::NothingImported.into());
     }
     Ok(())
 }
@@ -121,5 +121,5 @@ pub fn mark_source_check(bytes: &Arc<Vec<u8>>) -> Result<(), SourceProblem> {
 /// its permissions allow; `None` when it can't be read.
 pub fn source_page_count(bytes: &Arc<Vec<u8>>, password: Option<&str>) -> Option<usize> {
     let doc = std::panic::catch_unwind(|| craft_pdf::cos::Document::open_with_password(bytes.clone(), password)).ok()?.ok()?;
-    pdfox_organize::page_count(&doc).ok()
+    baya_pdf_organize::page_count(&doc).ok()
 }

@@ -1,7 +1,7 @@
 //! Read and update measurement groups in the catalog's PieceInfo record.
 use super::{MAX_ANNOTATIONS, MAX_LISTED_WORK, MAX_POINTS, Result, claimed_kind, invalid, put};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
-use pdfox_annot::Meta;
+use baya_pdf_annot::Meta;
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 
@@ -260,7 +260,7 @@ impl PageIndex {
     fn of(doc: &Document) -> Self {
         let mut index = Self::default();
         let mut remaining = MAX_ANNOTATIONS;
-        for (page, p) in pdfox_model::pages(doc).into_iter().enumerate() {
+        for (page, p) in baya_pdf_model::pages(doc).into_iter().enumerate() {
             let Some(resolved) = p.dict.get(b"Annots").map(|o| doc.resolve(o)) else { continue };
             let Some(array) = resolved.as_array() else { continue };
             for (i, object) in array.iter().enumerate() {

@@ -6,7 +6,7 @@
 
 use craft_pdf::cos::{Dict, Document, Object, PdfString, Stream};
 
-pub use pdfox_model::mime_for_name;
+pub use baya_pdf_model::mime_for_name;
 
 use crate::OrganizeError;
 use crate::import::{set_attachments, set_attachments_exact, visit_name_pairs};

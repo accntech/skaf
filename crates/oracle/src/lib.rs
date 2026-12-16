@@ -2,7 +2,7 @@
 //!
 //! ```no_run
 //! # fn main() {
-//! let qpdf = pdfox_oracle::or_skip!(pdfox_oracle::qpdf());
+//! let qpdf = baya_pdf_oracle::or_skip!(baya_pdf_oracle::qpdf());
 //! let result = qpdf.command().arg("--check").arg("sample.pdf").status();
 //! # let _ = result;
 //! # }
@@ -19,7 +19,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 /// Presence of this variable makes missing tools fail their tests.
-pub const REQUIRED_VAR: &str = "PDFOX_ORACLES_REQUIRED";
+pub const REQUIRED_VAR: &str = "BAYA_PDF_ORACLES_REQUIRED";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Oracle {
@@ -90,7 +90,7 @@ impl Drop for Probe {
 /// Capture a single bounded line on a separate thread so one pipe cannot block the other.
 fn report_version(pipe: impl Read + Send + 'static) -> io::Result<mpsc::Receiver<String>> {
     let (send, recv) = mpsc::channel();
-    std::thread::Builder::new().name("pdfox-oracle-version".into()).spawn(move || {
+    std::thread::Builder::new().name("baya-pdf-oracle-version".into()).spawn(move || {
         let mut line = Vec::new();
         let _ = BufReader::new(pipe.take(VERSION_LIMIT)).read_until(b'\n', &mut line);
         let version = String::from_utf8_lossy(&line);
@@ -122,7 +122,11 @@ fn probe_version(mut command: Command, wait: Duration) -> io::Result<String> {
 /// Resolve a tool name through the process search path and check that it can run.
 /// The version is informational. A nonzero exit code can still identify an available tool.
 pub fn find(program: &'static str, version_arg: &str) -> Result<Oracle, Absent> {
-    let absent = |cause| Absent { program, cause, required: std::env::var_os(REQUIRED_VAR).is_some() };
+    let absent = |cause| Absent {
+        program,
+        cause,
+        required: std::env::var_os(REQUIRED_VAR).or_else(|| std::env::var_os("PDFOX_ORACLES_REQUIRED")).is_some(),
+    };
     let valid = !program.is_empty()
         && program.bytes().any(|b| b.is_ascii_alphanumeric())
         && program.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));
@@ -219,12 +223,12 @@ mod tests {
     /// reason names the program.
     #[test]
     fn a_program_that_does_not_exist_is_absent_with_a_reason() {
-        let Err(absent) = find("pdfox-no-such-oracle-binary", "--version") else {
+        let Err(absent) = find("baya-pdf-no-such-oracle-binary", "--version") else {
             panic!("a nonexistent program must not be reported as present");
         };
-        assert_eq!(absent.program(), "pdfox-no-such-oracle-binary");
+        assert_eq!(absent.program(), "baya-pdf-no-such-oracle-binary");
         let text = absent.to_string();
-        assert!(text.contains("pdfox-no-such-oracle-binary"), "{text}");
+        assert!(text.contains("baya-pdf-no-such-oracle-binary"), "{text}");
         assert!(text.contains("not on PATH"), "{text}");
     }
 

@@ -1,8 +1,8 @@
 //! Form tools: list fields, fill them (several at once, one undo step), clear the form, and
 //! prepare a form (add fields one at a time or as a table, change and delete them).
 
-use pdfox_engine::form_scripts::{CalcOp, Calculate, Format, NOTATION_NOT_STORABLE, Validate, notation_storable};
-use pdfox_engine::{CalculationIssue, Edit, FieldProps, FieldValue, FormField, FormFieldKind, NewField, field_flags};
+use baya_pdf_engine::form_scripts::{CalcOp, Calculate, Format, NOTATION_NOT_STORABLE, Validate, notation_storable};
+use baya_pdf_engine::{CalculationIssue, Edit, FieldProps, FieldValue, FormField, FormFieldKind, NewField, field_flags};
 use serde_json::{Value, json};
 
 use crate::{Args, Automation, Result, ToolError, failed};
@@ -61,8 +61,8 @@ fn format_arg(v: &Value) -> Result<Format> {
         _ => return Err(bad(format!("unknown format type {kind:?} (none, number, percent, date, time, zip, zip4, phone, ssn, mask)"))),
     })
 }
-fn look_arg(v: &Value) -> Result<pdfox_engine::FieldLookPatch> {
-    use pdfox_engine::{BorderStyle, FieldFont, FieldLookPatch};
+fn look_arg(v: &Value) -> Result<baya_pdf_engine::FieldLookPatch> {
+    use baya_pdf_engine::{BorderStyle, FieldFont, FieldLookPatch};
     let mut patch = FieldLookPatch::default();
     for (k, val) in v.as_object().ok_or_else(|| bad("appearance must be an object"))? {
         let string = || val.as_str().ok_or_else(|| bad(format!("appearance.{k} must be a string")));
@@ -182,7 +182,7 @@ fn scripts(f: &FormField, row: &mut Value) {
     };
     if let Some(fmt) = summary {
         row["format"] = fmt;
-        row["display"] = json!(f.value.first().map(|s| pdfox_engine::form_scripts::format_value(&actions.format, s)))
+        row["display"] = json!(f.value.first().map(|s| baya_pdf_engine::form_scripts::format_value(&actions.format, s)))
     }
     if let Validate::Range { min, max } = &actions.validate {
         row["validate"] = json!({"max":max,"min":min})
@@ -294,7 +294,7 @@ fn describe(doc: &crate::Document, f: &FormField) -> Value {
         let info = doc.info.pages.get(page?)?;
         Some(crate::comments::rect_to_view(info, w.rect.map(|c| c as f32)))
     });
-    let mut row = json!({"type":name_for(&KINDS,f.kind),"field_id":pdfox_engine::js::field_object_id(f.obj),"name":f.name,"page":page.map(|n|n+1),"rotation":primary.map_or(0,|w|w.rotation),"rect":rect,"read_only":f.read_only(),"required":f.has(flags::REQUIRED)});
+    let mut row = json!({"type":name_for(&KINDS,f.kind),"field_id":baya_pdf_engine::js::field_object_id(f.obj),"name":f.name,"page":page.map(|n|n+1),"rotation":primary.map_or(0,|w|w.rotation),"rect":rect,"read_only":f.read_only(),"required":f.has(flags::REQUIRED)});
     let first = f.value.first();
     row["value"] = match f.kind {
         Kind::CheckBox => json!(first.is_some()),
@@ -349,7 +349,7 @@ fn string_list(a: &Args, key: &str) -> Result<Option<Vec<String>>> {
 fn rect(a: &Args) -> Result<[f64; 4]> {
     a.nums::<4>("rect")?.filter(|v| v.iter().all(|n| (*n as f32).is_finite())).ok_or_else(|| bad("rect must be 4 numbers"))
 }
-fn place(a: &Args, info: &pdfox_render::PageInfo) -> Result<[f64; 4]> {
+fn place(a: &Args, info: &baya_pdf_render::PageInfo) -> Result<[f64; 4]> {
     let r = crate::comments::rect_to_user(info, rect(a)?);
     if r[2] - r[0] >= 1. && r[3] - r[1] >= 1. { Ok(r) } else { Err(bad("rect is empty")) }
 }
@@ -439,7 +439,7 @@ impl Automation {
     }
 
     pub(crate) fn form_add_field_table(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::field_table::{self as grid, FieldTable, MAX_COLUMNS, TableColumn, TableError};
+        use baya_pdf_engine::field_table::{self as grid, FieldTable, MAX_COLUMNS, TableColumn, TableError};
         let doc = self.doc(a)?;
         let page = self.page(a)?;
         let bounds = rect(a)?;
@@ -519,7 +519,7 @@ impl Automation {
                     let after = &self.doc(a)?.form;
                     let own = after.iter().find(|f| f.obj == object).map(|f| &f.name);
                     out["formulas_updated"] =
-                        pdfox_engine::form_calculations_changed(&before, after).into_iter().filter(|n| Some(n) != own).map(Value::String).collect();
+                        baya_pdf_engine::form_calculations_changed(&before, after).into_iter().filter(|n| Some(n) != own).map(Value::String).collect();
                 }
                 Ok(out)
             }
@@ -553,7 +553,7 @@ impl Automation {
         }
     }
     pub(crate) fn form_tab_order(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::TabOrder::*;
+        use baya_pdf_engine::TabOrder::*;
         let pages = self.selection(a, self.doc(a)?.info.pages.len())?;
         let mut result = if let Some(key) = a.opt_str("field")? {
             self.apply(a, Edit::MoveInTabOrder { earlier: earlier(a)?, name: key.into() })?
@@ -661,7 +661,7 @@ impl Automation {
         self.apply(a, edit)
     }
     pub(crate) fn doc_export_data(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::DataFormat;
+        use baya_pdf_engine::DataFormat;
         let target = self.resolve(a.str("path")?, true)?;
         let kind = target
             .extension()
@@ -744,7 +744,7 @@ fn properties(a: &Args, doc: &crate::Document) -> Result<FieldProps> {
     }
     if let Some(style) = a.opt_str("check_style")? {
         props.check_style = Some(
-            pdfox_engine::CheckStyle::ALL
+            baya_pdf_engine::CheckStyle::ALL
                 .into_iter()
                 .find(|item| item.label().eq_ignore_ascii_case(style))
                 .ok_or_else(|| bad(format!("unknown check style {style:?} (check, circle, cross, diamond, square, star)")))?,

@@ -1,4 +1,4 @@
-use pdfox_engine::{ADDED_CHAR_SPACING_LIMIT, AddedContent, AddedText, Edit, FontFamily, TextAlign, TextInk};
+use baya_pdf_engine::{ADDED_CHAR_SPACING_LIMIT, AddedContent, AddedText, Edit, FontFamily, TextAlign, TextInk};
 use serde_json::{Value, json};
 
 use crate::comments::parse_color;
@@ -7,7 +7,7 @@ use crate::{Args, Automation, Result, failed};
 const INK_ARGS: &str = "give one of color (#RRGGBB or a name), gray (0 black to 1 white) and cmyk ([c, m, y, k], each 0 to 1)";
 
 use super::printing::bad;
-use pdfox_engine::{MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget, paragraph_align};
+use baya_pdf_engine::{MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget, paragraph_align};
 type Rect = [f64; 4];
 fn flip([l, t, r, b]: Rect, h: f64) -> Rect {
     [l.min(r), h - t.max(b), l.max(r), h - t.min(b)]
@@ -101,7 +101,7 @@ fn format_text(a: &Args, text: &mut AddedText) -> Result<()> {
     }
     Ok(())
 }
-fn patch_image(a: &Args, photo: &mut pdfox_engine::AddedImage) -> Result<()> {
+fn patch_image(a: &Args, photo: &mut baya_pdf_engine::AddedImage) -> Result<()> {
     if a.get("text").is_some() {
         return Err(bad("images have no text"));
     }
@@ -118,7 +118,7 @@ fn patch_image(a: &Args, photo: &mut pdfox_engine::AddedImage) -> Result<()> {
     photo.flip_h ^= a.opt_bool("flip_h")? == Some(true);
     photo.flip_v ^= a.opt_bool("flip_v")? == Some(true);
     if let Some(trim) = rect_arg(a, "crop")? {
-        if !pdfox_engine::AddedImage::crop_valid(trim) {
+        if !baya_pdf_engine::AddedImage::crop_valid(trim) {
             return Err(bad(
                 "crop takes fractions from 0 to under 1 (left, bottom, right, top); left and right together, and bottom and top together, trim at most 0.95",
             ));
@@ -257,7 +257,7 @@ impl Automation {
         let item = self.item(a)?;
         let dest = if let Some(id) = a.opt_int("to_doc")? {
             let id = u64::try_from(id).map_err(|_| bad("to_doc must be positive"))?;
-            self.session.get(pdfox_engine::DocId(id)).ok_or_else(|| failed(format!("no open document with id {id} (see doc_list)")))?
+            self.session.get(baya_pdf_engine::DocId(id)).ok_or_else(|| failed(format!("no open document with id {id} (see doc_list)")))?
         } else {
             source
         };
@@ -278,9 +278,9 @@ impl Automation {
         let others = dest.added().iter().filter(|it| it.page == page);
         let index = others.clone().count() + 1;
         let rect = if let Some([x, y]) = point(a)? {
-            pdfox_engine::added_paste_rect(item.data.rect(), size, 0, Some([x, size[1] - y]))
+            baya_pdf_engine::added_paste_rect(item.data.rect(), size, 0, Some([x, size[1] - y]))
         } else {
-            pdfox_engine::added_paste_place(others.map(|it| &it.content), item.data, size)
+            baya_pdf_engine::added_paste_place(others.map(|it| &it.content), item.data, size)
         };
         let file = if matches!(item.data, AddedContent::Image(_)) {
             let (ext, data) = source.added_image_file(item.page, item.index).map_err(failed)?;
@@ -357,14 +357,14 @@ impl Automation {
         let doc = self.doc(a)?;
         let cut = a.opt_bool("cut")? == Some(true);
         if cut && !doc.allows_modification() {
-            return Err(failed(pdfox_engine::EditError::NotPermitted("changes")));
+            return Err(failed(baya_pdf_engine::EditError::NotPermitted("changes")));
         }
         let ids = self.object_targets(a, page)?;
         let copied = doc.copy_objects(page, &ids).map_err(failed)?;
         let mut response = if cut { self.apply(a, Edit::delete_objects(page, ids).ok_or_else(|| failed("nothing to cut"))?)? } else { json!({}) };
         response["text"] = json!(copied.text());
         response["copied"] = json!(copied.objects().len());
-        self.objects_clipboard = Some(pdfox_engine::ObjectClipboard::new(copied));
+        self.objects_clipboard = Some(baya_pdf_engine::ObjectClipboard::new(copied));
         Ok(response)
     }
     pub(crate) fn object_paste(&mut self, a: &Args) -> Result<Value> {

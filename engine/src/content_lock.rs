@@ -1,6 +1,6 @@
 //! Baya PDF page-content locks follow the object in user space as inventory indexes change.
 use craft_pdf::cos::{Document as Cos, ObjRef, Object};
-use pdfox_model::page_at;
+use baya_pdf_model::page_at;
 
 use crate::{Document, Edit, EditError, ObjectKind, ObjectTarget};
 
@@ -26,8 +26,8 @@ impl ContentTarget {
 
     fn rect(self, doc: &Cos, page: usize) -> Result<Rect, EditError> {
         let rect = match self {
-            Self::Text(index) => pdfox_edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
-            Self::Image(index) => pdfox_edit::page_images(doc, page)?.get(index).map(|i| i.rect),
+            Self::Text(index) => baya_pdf_edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
+            Self::Image(index) => baya_pdf_edit::page_images(doc, page)?.get(index).map(|i| i.rect),
             Self::Vector(index) => crate::artwork::vector_artwork(doc, page)?.into_iter().find(|v| v.index == index).map(|v| v.rect),
         };
         rect.filter(|r| r.iter().all(|n| n.is_finite() && n.abs() <= 1e9))
@@ -82,7 +82,7 @@ impl Document {
 }
 
 pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool) -> Result<(), EditError> {
-    let (reference, mut entries) = page_locks(doc, page).ok_or(pdfox_edit::EditError::NoSuchPage(page))?;
+    let (reference, mut entries) = page_locks(doc, page).ok_or(baya_pdf_edit::EditError::NoSuchPage(page))?;
     let entry = Entry::new(target.kind(), target.rect(doc, page)?);
     if entries.contains(&entry) == lock {
         return Ok(());
@@ -99,7 +99,7 @@ pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool)
             d.set(KEY.to_vec(), Object::Array(entries.into_iter().map(Entry::object).collect()));
         }
     })
-    .map_err(pdfox_edit::EditError::from)?;
+    .map_err(baya_pdf_edit::EditError::from)?;
     Ok(())
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
             if !entries.iter().any(|entry| entry.kind == 0) {
                 return Ok(());
             }
-            let matches = pdfox_edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
+            let matches = baya_pdf_edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
             return if matches { Err(refuse()) } else { Ok(()) };
         }
         Edit::MoveObjects { page, objects, .. } | Edit::DeleteObjects { page, objects } => return check_objects(doc, *page, objects),
@@ -137,7 +137,7 @@ fn check_objects(doc: &Cos, page: usize, targets: &[ObjectTarget]) -> Result<(),
     if entries.is_empty() {
         return Ok(());
     }
-    let inventory = pdfox_edit::editable_objects(doc, page)?;
+    let inventory = baya_pdf_edit::editable_objects(doc, page)?;
     let contains = |outer: [i64; 4], inner: [i64; 4]| outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
     for item in inventory.into_iter().filter(|item| targets.contains(&item.target)) {
         let kind = match item.target.kind {
@@ -167,7 +167,7 @@ pub(crate) fn text_lock_test(doc: &Cos, page: usize) -> impl Fn(Rect) -> bool + 
 mod tests {
     use super::*;
     use crate::{ImageEdit, Session};
-    use pdfox_testkit::Pdf;
+    use baya_pdf_testkit::Pdf;
     use std::sync::Arc;
 
     #[test]

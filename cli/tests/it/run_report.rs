@@ -1,14 +1,14 @@
-//! `pdfox-cli run --script --report`: one JSON document for the whole run (#1891).
+//! `baya-pdf-cli run --script --report`: one JSON document for the whole run (#1891).
 
 use std::process::{Command, Output};
 
 fn run_script(test: &str, steps: &serde_json::Value, extra: &[&str]) -> Output {
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-{test}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-{test}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let script = dir.join("steps.json");
     std::fs::write(&script, steps.to_string()).unwrap();
-    let out = Command::new(env!("CARGO_BIN_EXE_pdfox-cli"))
+    let out = Command::new(env!("CARGO_BIN_EXE_baya-pdf-cli"))
         .current_dir(&dir)
         .arg("run")
         .arg("--script")
@@ -120,7 +120,7 @@ fn without_the_flag_the_output_is_unchanged() {
 
 #[test]
 fn the_flag_needs_a_script() {
-    let o = Command::new(env!("CARGO_BIN_EXE_pdfox-cli"))
+    let o = Command::new(env!("CARGO_BIN_EXE_baya-pdf-cli"))
         .args(["run", "doc_create", "--report"])
         .output()
         .unwrap();

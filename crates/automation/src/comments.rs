@@ -1,10 +1,10 @@
 //! Display-space annotation commands for Baya PDF. Convert geometry once at the boundary.
 use std::collections::HashMap;
 
-use pdfox_engine::{
+use baya_pdf_engine::{
     BorderShape, Edit, LineEnding, Markup, NewAnnotation, NoteIcon, ReviewState, Rgb, Shape, StampGroup, StampKind, Style, SummarySort,
 };
-use pdfox_render::{Annotation, PageInfo};
+use baya_pdf_render::{Annotation, PageInfo};
 use serde_json::{Value, json};
 
 use crate::{Args, Automation, Content, DEFAULT_DPI, MAX_DPI, Result, ToolError, encode_png, failed};
@@ -127,7 +127,7 @@ fn points(page: &PageInfo, data: &Value, snap: bool) -> Option<Vec<Point>> {
     for item in raw {
         let mut p = numbers(item)?;
         if snap && let Some(prev) = last {
-            p = pdfox_engine::measure::snap::ortho(prev, p)
+            p = baya_pdf_engine::measure::snap::ortho(prev, p)
         }
         coords.push(point(page, p));
         last = Some(p);
@@ -191,11 +191,11 @@ impl Automation {
         let doc = self.doc(a)?;
         let only = a.opt_int("page")?.map(ordinal).transpose()?;
         let entries = &doc.info.annotations;
-        let review = pdfox_render::ReviewStates::new(entries);
-        let roots = pdfox_render::thread_tops(entries);
+        let review = baya_pdf_render::ReviewStates::new(entries);
+        let roots = baya_pdf_render::thread_tops(entries);
         let mut children: HashMap<Key, Vec<&Annotation>> = HashMap::new();
         let mut groups: HashMap<Key, Vec<Value>> = HashMap::new();
-        for (item, leader) in entries.iter().zip(pdfox_render::group_primaries(entries)) {
+        for (item, leader) in entries.iter().zip(baya_pdf_render::group_primaries(entries)) {
             if item.subtype == "Popup" {
                 continue;
             }
@@ -294,7 +294,7 @@ impl Automation {
     }
 
     fn shape(&mut self, a: &Args, page: usize, kind: &str, info: &PageInfo, author: &str) -> Result<Shape> {
-        use pdfox_engine::AttachIcon;
+        use baya_pdf_engine::AttachIcon;
         let [start, end] = a.endings(kind)?;
         let orthogonal = a.opt_bool("ortho")?.unwrap_or(false);
         if orthogonal && !matches!(kind, "line" | "arrow" | "polyline" | "polygon" | "cloud") {
@@ -318,7 +318,7 @@ impl Automation {
                 let from = a.need("from", "a line")?;
                 let mut to = a.need("to", "a line")?;
                 if orthogonal {
-                    to = pdfox_engine::measure::snap::ortho(from, to)
+                    to = baya_pdf_engine::measure::snap::ortho(from, to)
                 }
                 Shape::Line { end, start, to: point(info, to), from: point(info, from) }
             }
@@ -364,7 +364,7 @@ impl Automation {
             "callout" => {
                 let rect = box_for("a callout (its text box)")?;
                 let tip = point(info, a.need("to", "a callout (the point it points at)")?);
-                let knee = a.nums("knee")?.map_or_else(|| pdfox_engine::callout_knee(rect, tip), |k| point(info, k));
+                let knee = a.nums("knee")?.map_or_else(|| baya_pdf_engine::callout_knee(rect, tip), |k| point(info, k));
                 Shape::Callout { point: tip, rect, knee, ending: end, font_size: a.opt_num("font_size")?.unwrap_or(10.) }
             }
             "stamp" => {
@@ -421,7 +421,7 @@ impl Automation {
         Ok(out)
     }
     pub(crate) fn fill_sign_date_format(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::dates::*;
+        use baya_pdf_engine::dates::*;
         let pattern = a.opt_str("format")?;
         if let Some(s) = pattern {
             check_date_format(s).map_err(bad)?;
@@ -437,8 +437,8 @@ impl Automation {
         out["languages"] = DATE_LANGUAGES.iter().map(|choice| json!({"name":choice.name,"code":choice.code})).collect();
         Ok(out)
     }
-    fn signature_image(&self, a: &Args, file: &str, scan: bool) -> Result<pdfox_engine::SignatureImage> {
-        use pdfox_engine::{
+    fn signature_image(&self, a: &Args, file: &str, scan: bool) -> Result<baya_pdf_engine::SignatureImage> {
+        use baya_pdf_engine::{
             SignatureImage, SignaturePhoto,
             signature_scan::{DEFAULT_SENSITIVITY, SCAN_MAX_SIDE},
         };
@@ -456,7 +456,7 @@ impl Automation {
         raw.scan(frame, sensitivity as u8, SCAN_MAX_SIDE).map_err(|e| bad(e.to_string()))
     }
     pub(crate) fn fill_sign_add(&mut self, a: &Args) -> Result<Value> {
-        use pdfox_engine::{FillMark, annot_text, dates};
+        use baya_pdf_engine::{FillMark, annot_text, dates};
         let page = self.page(a)?;
         let info = &self.doc(a)?.info.pages[page];
         let at = point(info, a.need("at", "Fill & Sign")?);
@@ -521,12 +521,12 @@ impl Automation {
                 let width = contents.lines().fold(minimum, |w: f64, row| w.max(8. + annot_text::text_width(row, font_size))).clamp(8., 600.);
                 let count = annot_text::wrap(&contents, font_size, width - 4.).len().max(1);
                 let height = 6. + count as f64 * font_size * 1.2;
-                let [l, b, r, t] = pdfox_engine::text_box_at(rotation, at, width, height).ok_or_else(|| bad("at must be finite"))?;
+                let [l, b, r, t] = baya_pdf_engine::text_box_at(rotation, at, width, height).ok_or_else(|| bad("at must be finite"))?;
                 Shape::Typewriter { font_size, rect: [l - border, b - border, r + border, t + border] }
             }
             "signature" | "initials" => {
                 let text = a.str("text")?;
-                if let Some(c) = pdfox_engine::script_missing(text) {
+                if let Some(c) = baya_pdf_engine::script_missing(text) {
                     return Err(bad(format!(
                         "the signature script font can't draw \"{}\" (U+{:04X}); type the {kind} in Latin, Cyrillic or Greek letters, or pass \x60path\x60 to a PNG or JPEG image of it instead of \x60text\x60",
                         c.escape_debug(),
@@ -534,7 +534,7 @@ impl Automation {
                     )));
                 }
                 let height = if kind == "signature" { 32. } else { 24. };
-                pdfox_engine::typed_signature_shape(at, text, height, rotation).ok_or_else(|| bad("text has nothing to draw"))?
+                baya_pdf_engine::typed_signature_shape(at, text, height, rotation).ok_or_else(|| bad("text has nothing to draw"))?
             }
             _ => {
                 let mark = match kind {
@@ -694,13 +694,13 @@ impl Automation {
     }
     pub(crate) fn comments_paste(&mut self, a: &Args) -> Result<Value> {
         let raw = a.str("xfdf")?;
-        if !pdfox_engine::is_xfdf_comments(raw) {
+        if !baya_pdf_engine::is_xfdf_comments(raw) {
             return Err(bad("xfdf: the text comments_copy returned (XFDF with <annots>)"));
         }
         let page = self.page(a)?;
         let doc = self.doc(a)?;
         let offset = if let Some(center) = a.nums("at")? {
-            let [l, b, r, t] = pdfox_engine::comments_bounds(raw).ok_or_else(|| bad("xfdf: no comment with a rect to place"))?;
+            let [l, b, r, t] = baya_pdf_engine::comments_bounds(raw).ok_or_else(|| bad("xfdf: no comment with a rect to place"))?;
             let [x, y] = point(&doc.info.pages[page], center);
             Some([x - l.midpoint(r), y - b.midpoint(t)])
         } else {
@@ -731,7 +731,7 @@ impl Automation {
         let line = a.opt_str("line")?.filter(|s| !s.trim().is_empty()).map(|s| self.session.stamp_line(s, &author));
         let path = self.resolve(a.str("path")?, false)?;
         let name = a.opt_str("name")?.map(String::from).unwrap_or_else(|| path.file_stem().unwrap_or_default().to_string_lossy().into_owned());
-        let file = pdfox_engine::MarkFile {
+        let file = baya_pdf_engine::MarkFile {
             page: ordinal(a.opt_int("file_page")?.unwrap_or(1))?,
             name: path.file_name().unwrap_or_default().to_string_lossy().into_owned(),
             bytes: crate::read_input(&path)?.into(),

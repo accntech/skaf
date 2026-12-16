@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-annot"
+name = "baya-pdf-annot"
 description = "Annotations (comments): builders, appearance streams and edits, ISO 32000-2 §12.5"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-fonts.workspace = true
+baya-pdf-fonts.workspace = true
 # The usable-quad rule `/QuadPoints` readers share.
-pdfox-geom.workspace = true
-pdfox-model.workspace = true
+baya-pdf-geom.workspace = true
+baya-pdf-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

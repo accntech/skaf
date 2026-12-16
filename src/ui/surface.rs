@@ -134,7 +134,7 @@ pub fn outline(radius: Pixels, width: Pixels, color: impl Into<Hsla>) -> Canvas<
     .inset(-width)
 }
 
-pub const GROUP: &str = "pdfox-control";
+pub const GROUP: &str = "baya-pdf-control";
 
 /// An isolated background layer uses the group's current colors, like a
 /// tinted SVG. GPUI owns hover, press and drag state on the actual control.

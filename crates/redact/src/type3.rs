@@ -617,7 +617,7 @@ pub(crate) fn unlink_type3(doc: &mut Document) -> Result<(), RedactError> {
     }
 
     // Scan all page contents and reachable forms to discover surviving glyph usage.
-    let page_list = pdfox_model::pages(doc);
+    let page_list = baya_pdf_model::pages(doc);
     let mut used_codes: HashMap<_, _> = font_maps.keys().map(|&key| (key, [0; 4])).collect();
     let mut seen_drawn_forms = HashSet::new();
 

@@ -321,10 +321,10 @@ pub enum DiscoveryNote {
     #[error("OCR model folder {} does not exist", .0.display())]
     RootMissing(PathBuf),
     /// A folder's manifest did not parse; the folder was skipped.
-    #[error("skipped {}: {MANIFEST_FILE}: {error}", folder.display())]
+    #[error("skipped {}: {error}", path.display())]
     BadManifest {
-        /// The add-on folder.
-        folder: PathBuf,
+        /// The manifest file.
+        path: PathBuf,
         /// Why.
         error: ManifestError,
     },
@@ -443,8 +443,13 @@ pub fn discover_ocr_models_within(roots: &[PathBuf], mut allowed: impl FnMut(&Pa
             if !scan.seen.insert(identity) {
                 continue;
             }
-            let manifest = folder.join(MANIFEST_FILE);
-            match fs::symlink_metadata(&manifest) {
+            let mut manifest = folder.join(MANIFEST_FILE);
+            let mut metadata = fs::symlink_metadata(&manifest);
+            if metadata.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
+                manifest = folder.join("pdfox-ocr-model.txt");
+                metadata = fs::symlink_metadata(&manifest);
+            }
+            match metadata {
                 Ok(metadata) if metadata.file_type().is_symlink() => scan.link(manifest, &mut allowed),
                 Ok(metadata) if metadata.is_file() => {
                     if !allowed(&manifest) {
@@ -566,7 +571,7 @@ impl Discovery {
                 Some(value)
             }
             Err(error) => {
-                self.report.notes.push(DiscoveryNote::BadManifest { folder: folder.to_path_buf(), error });
+                self.report.notes.push(DiscoveryNote::BadManifest { path: checked.path, error });
                 None
             }
         }
@@ -588,6 +593,19 @@ mod tests {
 
     fn names(found: &OcrModelDiscovery) -> Vec<&str> {
         found.models.iter().map(|m| m.name.as_str()).collect()
+    }
+
+    #[test]
+    fn discovers_legacy_manifests_and_prefers_the_new_name_when_both_exist() {
+        let root = scratch();
+        let folder = root.path().join("example");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("pdfox-ocr-model.txt"), "name = legacy\nengine = ocrs\n").unwrap();
+        let roots = [root.path().to_path_buf()];
+        assert_eq!(names(&discover_ocr_models(&roots)), ["legacy"]);
+
+        addon(&folder, "name = current\nengine = ocrs\n");
+        assert_eq!(names(&discover_ocr_models(&roots)), ["current"]);
     }
 
     #[test]

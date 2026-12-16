@@ -163,7 +163,7 @@ def collect(output):
 
     output.mkdir(parents=True, exist_ok=True)
     with (output / "THIRD-PARTY-NOTICES.txt").open("w", encoding="utf-8") as out:
-        print("Baya PDF and pdfox-cli — third-party licenses and notices\n", file=out)
+        print("Baya PDF and baya-pdf-cli — third-party licenses and notices\n", file=out)
         print("The index includes native build dependencies. Numbers refer to the full", file=out)
         print("texts below. Shared texts appear once. Upstream notices may also describe", file=out)
         print("optional components. See COPYRIGHT-library.html for Rust library credits.\n", file=out)

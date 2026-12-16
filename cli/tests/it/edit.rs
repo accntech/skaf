@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 /// A one-page 200×300 pt PDF.
 fn fixture() -> Vec<u8> {
@@ -36,15 +36,15 @@ fn fixture() -> Vec<u8> {
 }
 
 fn tmp(test: &str, name: &str) -> PathBuf {
-    let d = std::env::temp_dir().join(format!("pdfox-cli-edit-{test}-{}", std::process::id()));
+    let d = std::env::temp_dir().join(format!("baya-pdf-cli-edit-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
     d.join(name)
 }
 
-/// The page rotation `pdfox-cli info` reports for the first page, via the inspector.
+/// The page rotation `baya-pdf-cli info` reports for the first page, via the inspector.
 fn first_page_rotation(path: &std::path::Path) -> u16 {
     let bytes = std::sync::Arc::new(std::fs::read(path).unwrap());
-    pdfox_engine::render::inspect(bytes, None).unwrap().pages[0].rotation
+    baya_pdf_engine::render::inspect(bytes, None).unwrap().pages[0].rotation
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn the_documented_options_still_edit_and_save() {
             String::from_utf8_lossy(&out.stderr)
         );
         assert_eq!(first_page_rotation(&output), 90, "{name}");
-        let info = pdfox_engine::render::inspect(
+        let info = baya_pdf_engine::render::inspect(
             std::sync::Arc::new(std::fs::read(&output).unwrap()),
             None,
         )
@@ -195,7 +195,7 @@ mod one_based_arguments {
             static NEXT: AtomicU64 = AtomicU64::new(0);
             for _ in 0..128 {
                 let path = std::env::temp_dir().join(format!(
-                    "pdfox-cli-one-based-{}-{}",
+                    "baya-pdf-cli-one-based-{}-{}",
                     std::process::id(),
                     NEXT.fetch_add(1, Ordering::Relaxed)
                 ));
@@ -252,7 +252,7 @@ mod one_based_arguments {
                         Some(1),
                         "{command} {input} {option} {value}"
                     );
-                    assert_eq!(out.stderr, format!("pdfox-cli: {diagnostic}\n").as_bytes());
+                    assert_eq!(out.stderr, format!("baya-pdf-cli: {diagnostic}\n").as_bytes());
                     assert!(out.stdout.is_empty());
                     assert_eq!(std::fs::read(dir.0.join("input.pdf")).unwrap(), source);
                     assert_eq!(
@@ -326,7 +326,7 @@ mod one_based_arguments {
             String::from_utf8_lossy(&out.stderr)
         );
         assert!(out.stdout.is_empty() && out.stderr.is_empty());
-        let info = pdfox_engine::render::inspect(
+        let info = baya_pdf_engine::render::inspect(
             std::sync::Arc::new(std::fs::read(dir.0.join("edited.pdf")).unwrap()),
             None,
         )
@@ -402,7 +402,7 @@ fn a_value_an_option_cannot_hold_is_named_before_the_file_is_opened() {
         assert_eq!(out.status.code(), Some(1), "{option} {value}");
         assert_eq!(
             out.stderr,
-            format!("pdfox-cli: {diagnostic}\n").as_bytes(),
+            format!("baya-pdf-cli: {diagnostic}\n").as_bytes(),
             "{option} {value}"
         );
         assert!(out.stdout.is_empty(), "{option} {value}");
@@ -475,7 +475,7 @@ fn a_destination_past_the_end_fails_and_writes_nothing() {
         assert_eq!(out.status.code(), Some(1), "{option} {value}");
         assert_eq!(
             String::from_utf8_lossy(&out.stderr),
-            format!("pdfox-cli: {diagnostic}\n"),
+            format!("baya-pdf-cli: {diagnostic}\n"),
             "{option} {value}"
         );
         assert!(
@@ -512,7 +512,7 @@ fn the_append_destination_and_counts_grown_by_earlier_edits_are_accepted() {
             "{name}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let info = pdfox_engine::render::inspect(
+        let info = baya_pdf_engine::render::inspect(
             std::sync::Arc::new(std::fs::read(&output).unwrap()),
             None,
         )
@@ -579,7 +579,7 @@ fn a_document_whose_page_tree_is_missing_edits_the_pages_the_reader_shows() {
     let input = tmp("no-page-tree", "in.pdf");
     std::fs::write(&input, fixture_without_page_tree()).unwrap();
     let before =
-        pdfox_engine::render::inspect(std::sync::Arc::new(fixture_without_page_tree()), None)
+        baya_pdf_engine::render::inspect(std::sync::Arc::new(fixture_without_page_tree()), None)
             .unwrap();
     assert_eq!(
         before
@@ -612,7 +612,7 @@ fn a_document_whose_page_tree_is_missing_edits_the_pages_the_reader_shows() {
             "{name}: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        let info = pdfox_engine::render::inspect(
+        let info = baya_pdf_engine::render::inspect(
             std::sync::Arc::new(std::fs::read(&output).unwrap()),
             None,
         )
@@ -675,7 +675,7 @@ fn a_page_tree_is_not_rebuilt_when_the_reader_shows_other_pages() {
     let input = tmp("scan-disagrees", "in.pdf");
     std::fs::write(&input, fixture_whose_scan_disagrees()).unwrap();
     let shown =
-        pdfox_engine::render::inspect(std::sync::Arc::new(fixture_whose_scan_disagrees()), None)
+        baya_pdf_engine::render::inspect(std::sync::Arc::new(fixture_whose_scan_disagrees()), None)
             .unwrap();
     assert_eq!(shown.pages.len(), 3);
     assert!(
@@ -697,7 +697,7 @@ fn a_page_tree_is_not_rebuilt_when_the_reader_shows_other_pages() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8_lossy(&out.stderr),
-        "pdfox-cli: the document's page tree lists no pages: the file is damaged\n"
+        "baya-pdf-cli: the document's page tree lists no pages: the file is damaged\n"
     );
     assert!(!output.exists(), "no page may be deleted");
 }

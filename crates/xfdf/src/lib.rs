@@ -7,7 +7,7 @@ use std::fmt::Write as _;
 use std::io::Write as _;
 
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
-use pdfox_forms::{FieldKind, FieldValue};
+use baya_pdf_forms::{FieldKind, FieldValue};
 
 mod appearance;
 mod common;
@@ -96,7 +96,7 @@ pub struct Report {
 type Values = Vec<(String, Vec<String>)>;
 
 fn field_data(doc: &Document) -> impl Iterator<Item = (String, Vec<String>)> {
-    pdfox_forms::fields(doc).into_iter().filter_map(|field| {
+    baya_pdf_forms::fields(doc).into_iter().filter_map(|field| {
         let values = match field.kind {
             FieldKind::PushButton | FieldKind::Signature => return None,
             FieldKind::CheckBox | FieldKind::Radio if field.value.is_empty() => vec![String::from("Off")],

@@ -118,7 +118,7 @@ fn with_resolved<T>(doc: &Document, object: &Object, f: impl FnOnce(&Object) -> 
     }
 }
 
-fn for_each_content_entry(doc: &Document, page: &pdfox_model::Page, mut visit: impl FnMut(&Object)) {
+fn for_each_content_entry(doc: &Document, page: &baya_pdf_model::Page, mut visit: impl FnMut(&Object)) {
     let Some(entry) = page.dict.get(b"Contents") else { return };
     let referenced = entry.as_ref().map(|reference| doc.get(reference));
     let entries = referenced.as_deref().unwrap_or(entry).as_array().map_or(std::slice::from_ref(entry), Vec::as_slice);
@@ -136,13 +136,13 @@ pub fn scan_markers(doc: &Document) -> MarkerScan {
     scan
 }
 
-pub(crate) fn added_at(doc: &Document, index: usize, page: &pdfox_model::Page) -> Vec<Added> {
+pub(crate) fn added_at(doc: &Document, index: usize, page: &baya_pdf_model::Page) -> Vec<Added> {
     let mut scan = MarkerScan::default();
     scan_page(doc, index, page, &mut scan, false);
     scan.added
 }
 
-fn scan_page(doc: &Document, index: usize, page: &pdfox_model::Page, scan: &mut MarkerScan, include_marks: bool) {
+fn scan_page(doc: &Document, index: usize, page: &baya_pdf_model::Page, scan: &mut MarkerScan, include_marks: bool) {
     let unit = page.user_unit(doc);
     let view = std::cell::OnceCell::new();
     for_each_content_entry(doc, page, |entry| {
@@ -263,11 +263,11 @@ fn validate(content: &Content) -> Result<(), EditError> {
     if text.font_resource.is_some() {
         return Ok(());
     }
-    if text.text.chars().any(is_thai) && pdfox_fonts::document_thai_font().is_none() {
+    if text.text.chars().any(is_thai) && baya_pdf_fonts::document_thai_font().is_none() {
         return Err(thai_error(GlyphError::NoFont, &text.text));
     }
-    let missing = if pdfox_fonts::document_arabic_font().is_none() && text.text.chars().any(shaped_arabic) {
-        text.text.chars().find(|&c| c != '\n' && !(shaped_arabic(c) || is_thai(c) && pdfox_fonts::thai_has(c) || pdfox_fonts::win_ansi_encodable(c)))
+    let missing = if baya_pdf_fonts::document_arabic_font().is_none() && text.text.chars().any(shaped_arabic) {
+        text.text.chars().find(|&c| c != '\n' && !(shaped_arabic(c) || is_thai(c) && baya_pdf_fonts::thai_has(c) || baya_pdf_fonts::win_ansi_encodable(c)))
     } else {
         first_undrawable(text)
     };
@@ -275,14 +275,14 @@ fn validate(content: &Content) -> Result<(), EditError> {
 }
 
 /// The /UserUnit an item records it was written for, read as a page's own is: a number from 1 up,
-/// at most [`pdfox_model::MAX_USER_UNIT`]; none (or anything else) is 1. The list and a restyle
+/// at most [`baya_pdf_model::MAX_USER_UNIT`]; none (or anything else) is 1. The list and a restyle
 /// both read it here, so they agree on whether the page's /UserUnit changed since.
 fn written_user_unit(params: &Dict) -> f64 {
-    params.get(b"UserUnit").and_then(Object::as_f64).filter(|u| u.is_finite() && *u >= 1.0).map_or(1.0, |u| u.min(pdfox_model::MAX_USER_UNIT))
+    params.get(b"UserUnit").and_then(Object::as_f64).filter(|u| u.is_finite() && *u >= 1.0).map_or(1.0, |u| u.min(baya_pdf_model::MAX_USER_UNIT))
 }
 
 /// Write an item's stream (new, or replacing `obj`) and make its resources available to the page.
-fn write(doc: &mut Document, page: &pdfox_model::Page, source: &Content, replacement: Option<ObjRef>) -> Result<ObjRef, EditError> {
+fn write(doc: &mut Document, page: &baya_pdf_model::Page, source: &Content, replacement: Option<ObjRef>) -> Result<ObjRef, EditError> {
     let unit = page.user_unit(doc);
     let current_view = page.view_matrix(doc);
     let original_view = replacement.and_then(|reference| {
@@ -349,7 +349,7 @@ pub fn add_content(doc: &mut Document, index: usize, content: &Content) -> Resul
     Ok(slot)
 }
 
-fn find(doc: &Document, page: usize, index: usize) -> Result<(pdfox_model::Page, Added), EditError> {
+fn find(doc: &Document, page: usize, index: usize) -> Result<(baya_pdf_model::Page, Added), EditError> {
     let missing = || EditError::Invalid(format!("page {} has no added item {}", page.saturating_add(1), index.saturating_add(1)));
     let mut pages = page_list(doc);
     if page >= pages.len() {

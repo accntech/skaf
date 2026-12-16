@@ -8,7 +8,7 @@
 //! Helvetica, as before. Symbol and ZapfDingbats are not text faces for this purpose.
 
 use craft_pdf::cos::{Dict, Document, Object};
-use pdfox_fonts::{Std14, Std14Match as Match};
+use baya_pdf_fonts::{Std14, Std14Match as Match};
 
 use crate::Rgb;
 use crate::appearance::parse_da;
@@ -344,7 +344,7 @@ mod tests {
 
     /// Baya PDF writes `/DS` from `/DA` (8-bit colour): `/DA`'s exact colour, size and face stay.
     #[test]
-    fn pdfox_written_ds_matches_da() {
+    fn baya_pdf_written_ds_matches_da() {
         let s = text_style(&dict("0.1 0.2 0.3 rg /Helv 12.5 Tf", Some("font: Helvetica 12.5pt; text-align:left; color:#1A334D")), None);
         assert_eq!(s, TextStyle { face: Std14::Helvetica, size: 12.5, color: [0.1, 0.2, 0.3] });
     }

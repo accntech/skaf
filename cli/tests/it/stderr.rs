@@ -7,7 +7,7 @@ use std::process::{Child, Command, Output, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 struct Scratch(PathBuf);
 impl Scratch {
@@ -15,7 +15,7 @@ impl Scratch {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..128 {
             let path = std::env::temp_dir().join(format!(
-                "pdfox-stderr-{}-{}",
+                "baya-pdf-stderr-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -96,7 +96,7 @@ fn render(pdf: &Path, out: &Path, stderr: Stdio) -> Output {
 #[test]
 fn failing_diagnostics_preserve_render_success_and_real_text_or_file_errors() {
     let dir = Scratch::new();
-    let bytes = pdfox_engine::Session::new()
+    let bytes = baya_pdf_engine::Session::new()
         .create_from_text("Diagnostic test", "Ordinary diagnostic text")
         .unwrap();
     let pdf = dir.0.join("input.pdf");

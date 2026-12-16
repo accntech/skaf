@@ -1,4 +1,4 @@
-//! pdfox-xfa — XFA forms (L3). See the README.
+//! baya-pdf-xfa — XFA forms (L3). See the README.
 //!
 //! A dynamic XFA form is a PDF shell around an XML template; viewers without an XFA engine
 //! show its one placeholder page ("requires Adobe Reader"). This crate reads the template,

@@ -63,16 +63,16 @@ fn rewrite_turned(
 ) -> Result<(), EditError> {
     let Edit::EditTextBlock { page, block, text, style } = edit else { return Err(unsupported()) };
     let page = *page;
-    let blocks = pdfox_edit::text_blocks(doc, page)?;
+    let blocks = baya_pdf_edit::text_blocks(doc, page)?;
     let source = blocks.get(*block).ok_or_else(unsupported)?;
-    let lines = pdfox_edit::text_lines(doc, page)?;
-    let positions = |b: &TextBlock, lines: &[pdfox_edit::TextLine], shift: usize| {
+    let lines = baya_pdf_edit::text_lines(doc, page)?;
+    let positions = |b: &TextBlock, lines: &[baya_pdf_edit::TextLine], shift: usize| {
         b.lines.iter().filter_map(|&i| lines.get(i).map(|l| l.first_paint_pos().1 + shift)).collect::<Vec<_>>()
     };
     // The temporary stream adds one operator. Match paint positions as well as
     // words because reading order changes and a page may repeat the same text.
     let shifted = positions(source, &lines, 1);
-    let p = pdfox_model::pages(doc).into_iter().nth(page).ok_or_else(unsupported)?;
+    let p = baya_pdf_model::pages(doc).into_iter().nth(page).ok_or_else(unsupported)?;
     let current = p.dict.get(b"Contents").ok_or_else(unsupported)?;
     let mut contents = match doc.resolve(current).as_ref() {
         Object::Array(a) => a.clone(),
@@ -84,9 +84,9 @@ fn rewrite_turned(
     let temporary = Object::Stream(Stream::from_raw(Dict::new(), bytes));
     contents.insert(0, temporary.clone());
     let mut working = doc.clone();
-    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).map_err(pdfox_edit::EditError::from)?;
-    let blocks = pdfox_edit::text_blocks(&working, page)?;
-    let lines = pdfox_edit::text_lines(&working, page)?;
+    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).map_err(baya_pdf_edit::EditError::from)?;
+    let blocks = baya_pdf_edit::text_blocks(&working, page)?;
+    let lines = baya_pdf_edit::text_lines(&working, page)?;
     let block = blocks
         .iter()
         .position(|b| b.rotation.abs() < 0.001 && b.editor_text == source.editor_text && positions(b, &lines, 0) == shifted)
@@ -100,7 +100,7 @@ fn rewrite_turned(
         return Err(unsupported());
     }
     let restored = if entries.len() == 2 { entries[1].clone() } else { Object::Array(entries[1..].to_vec()) };
-    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), restored)).map_err(pdfox_edit::EditError::from)?;
+    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), restored)).map_err(baya_pdf_edit::EditError::from)?;
     *doc = working;
     Ok(())
 }
@@ -241,7 +241,7 @@ pub(crate) fn frames(doc: &Document, page: usize, blocks: &[TextBlock]) -> Vec<O
     if !data.windows(10).any(|s| s == b"/PDFoxText") {
         return vec![];
     }
-    let Ok(lines) = pdfox_edit::text_lines(doc, page) else { return vec![] };
+    let Ok(lines) = baya_pdf_edit::text_lines(doc, page) else { return vec![] };
     let mut starts = blocks.iter().enumerate().filter_map(|(i, b)| Some((lines.get(*b.lines.first()?)?.first_paint_pos().1, i))).collect::<Vec<_>>();
     starts.sort_unstable();
     let mut starts = starts.into_iter().peekable();
@@ -271,7 +271,7 @@ pub(crate) fn frames(doc: &Document, page: usize, blocks: &[TextBlock]) -> Vec<O
 mod tests {
     use super::*;
     use crate::{AddedText, BlockStyle, ParagraphRequest, Session};
-    use pdfox_testkit::Pdf;
+    use baya_pdf_testkit::Pdf;
 
     #[test]
     fn a_rotated_paragraph_keeps_regular_and_bold_runs_on_rewrite() {

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pdfox_render::{Layer, LayerOp};
+use baya_pdf_render::{Layer, LayerOp};
 
 use crate::Document;
 

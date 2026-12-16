@@ -5,14 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 struct Workdir(PathBuf);
 
 impl Workdir {
     fn new(test: &str) -> Self {
         let dir =
-            std::env::temp_dir().join(format!("pdfox-cli-check-{test}-{}", std::process::id()));
+            std::env::temp_dir().join(format!("baya-pdf-cli-check-{test}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("input/nested")).unwrap();
         let objects = [
@@ -137,7 +137,7 @@ fn a_bad_timeout_or_dpi_is_refused_before_scanning() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         out.stderr,
-        b"pdfox-cli: bad --timeout: expected a positive whole number of seconds, got \"0\"\n"
+        b"baya-pdf-cli: bad --timeout: expected a positive whole number of seconds, got \"0\"\n"
     );
     for value in ["abc", "0", "-3", "NaN"] {
         let out = Command::new(BIN)
@@ -148,7 +148,7 @@ fn a_bad_timeout_or_dpi_is_refused_before_scanning() {
         assert_eq!(
             out.stderr,
             format!(
-                "pdfox-cli: bad --dpi: expected a positive number of dots per inch, got {value:?}\n"
+                "baya-pdf-cli: bad --dpi: expected a positive number of dots per inch, got {value:?}\n"
             )
             .as_bytes(),
             "--dpi {value}"

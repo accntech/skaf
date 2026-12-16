@@ -1,11 +1,11 @@
 use serde_json::Value;
 use std::process::Command;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 #[test]
 fn cli_batch_reports_partial_failure_and_continues_into_subfolders() {
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-batch-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input/sub")).unwrap();
     std::fs::write(dir.join("input/0.pdf"), b"broken").unwrap();
@@ -57,7 +57,7 @@ fn cli_batch_reports_partial_failure_and_continues_into_subfolders() {
 
 #[test]
 fn cli_batch_writes_the_log_file_only_when_asked() {
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-batch-log-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-log-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input")).unwrap();
     std::fs::write(dir.join("input/broken.pdf"), b"broken").unwrap();
@@ -122,7 +122,7 @@ fn cli_batch_rejects_bad_flags_before_creating_outputs() {
 #[test]
 fn cli_batch_log_reports_and_protects_inputs() {
     let dir = std::env::temp_dir().join(format!(
-        "pdfox-cli-batch-log-regression-{}",
+        "baya-pdf-cli-batch-log-regression-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -214,7 +214,7 @@ fn cli_batch_log_reports_and_protects_inputs() {
 #[test]
 fn cli_batch_log_rejects_planned_output_paths() {
     let dir = std::env::temp_dir().join(format!(
-        "pdfox-cli-batch-log-regression2-{}",
+        "baya-pdf-cli-batch-log-regression2-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -291,7 +291,7 @@ fn cli_batch_log_rejects_planned_output_paths() {
 #[test]
 fn cli_batch_log_rejects_a_directory_and_survives_stdout_closure() {
     let dir = std::env::temp_dir().join(format!(
-        "pdfox-cli-batch-log-regression3-{}",
+        "baya-pdf-cli-batch-log-regression3-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -350,7 +350,7 @@ fn cli_batch_log_rejects_a_directory_and_survives_stdout_closure() {
 
 #[test]
 fn cli_batch_log_accepts_a_case_distinct_path() {
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-batch-log-case-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-log-case-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input")).unwrap();
     std::fs::write(dir.join("input/good.txt"), "Hello world").unwrap();
@@ -412,13 +412,13 @@ fn cli_batch_log_accepts_a_case_distinct_path() {
 
 #[test]
 fn cli_batch_log_cannot_escape_root() {
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-batch-log-root-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-log-root-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input")).unwrap();
     std::fs::write(dir.join("input/good.txt"), "Hello world").unwrap();
 
     // A relative path that climbs out of --root must be rejected and create nothing outside it.
-    let relative_name = format!("pdfox-cli-batch-escape-{}.log", std::process::id());
+    let relative_name = format!("baya-pdf-cli-batch-escape-{}.log", std::process::id());
     let escaped = dir.parent().unwrap().join(&relative_name);
     let _ = std::fs::remove_file(&escaped);
     let output = Command::new(BIN)
@@ -450,7 +450,7 @@ fn cli_batch_log_cannot_escape_root() {
 
     // An absolute path outside --root must be rejected too.
     let absolute = std::env::temp_dir().join(format!(
-        "pdfox-cli-batch-absolute-{}.log",
+        "baya-pdf-cli-batch-absolute-{}.log",
         std::process::id()
     ));
     let _ = std::fs::remove_file(&absolute);

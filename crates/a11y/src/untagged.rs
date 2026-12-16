@@ -117,7 +117,7 @@ struct Patch {
     data: Pieces,
     changes: Wraps,
 }
-fn inspect(doc: &Document, page: &pdfox_model::Page, claims: &Claims) -> Result<Option<Patch>, String> {
+fn inspect(doc: &Document, page: &baya_pdf_model::Page, claims: &Claims) -> Result<Option<Patch>, String> {
     let d = &page.dict;
     if !claims.0.contains_key(&Some(page.obj)) && d.get(b"StructParents").and_then(|v| doc.resolve(v).as_int()).is_none() {
         return Err(NO_TAGS.into());
@@ -150,7 +150,7 @@ fn inspect(doc: &Document, page: &pdfox_model::Page, claims: &Claims) -> Result<
 }
 
 struct Selection {
-    all: Vec<pdfox_model::Page>,
+    all: Vec<baya_pdf_model::Page>,
     todo: std::vec::IntoIter<usize>,
     claims: Claims,
     report: UntaggedArtifacts,
@@ -161,7 +161,7 @@ struct Selection {
 impl Selection {
     fn new(doc: &Document, pages: &[usize]) -> Result<Self, UntaggedError> {
         let tree = tree_root(doc).ok_or(UntaggedError::Untagged)?;
-        let all = pdfox_model::pages(doc);
+        let all = baya_pdf_model::pages(doc);
         let mut seen = vec![false; all.len()];
         let mut todo = Vec::with_capacity(all.len().min(pages.len()));
         if pages.is_empty() {

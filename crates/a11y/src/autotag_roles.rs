@@ -6,7 +6,7 @@ use craft_pdf::cos::{
 };
 #[cfg(test)]
 use heading_levels::MAX_CHARS;
-use pdfox_fonts::pdf::Metrics;
+use baya_pdf_fonts::pdf::Metrics;
 use std::{collections::HashMap, rc::Rc};
 pub(crate) const MAX_KEPT_CHARS: usize = 256;
 pub(crate) const HEADING_SIZE_RATIO: f64 = 1.15;

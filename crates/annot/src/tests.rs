@@ -2984,7 +2984,7 @@ fn drawings_resize_by_scaling_their_strokes() {
 #[test]
 fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     let mut doc = fixture();
-    let mark = |doc: &Document, i: usize| pdfox_fonts::undrawn_mark(&list(doc, 0)[i]);
+    let mark = |doc: &Document, i: usize| baya_pdf_fonts::undrawn_mark(&list(doc, 0)[i]);
     let mut boxed = new(0, Shape::TextBox { rect: [100.0, 600.0, 300.0, 650.0], font_size: 12.0 });
     boxed.contents = "签名 Ada".into();
     let t = add_annotation(&mut doc, &boxed, &meta("t")).unwrap();
@@ -3061,7 +3061,7 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     assert!(shown.get(b).as_dict().unwrap().contains(b"AP"), "displayed anyway");
     assert!(!doc.get(b).as_dict().unwrap().contains(b"AP"), "the document itself is unchanged");
     set_appearance(&mut doc, b).unwrap();
-    assert_eq!(doc.get(b).as_dict().and_then(pdfox_fonts::undrawn_mark), Some('欢'));
+    assert_eq!(doc.get(b).as_dict().and_then(baya_pdf_fonts::undrawn_mark), Some('欢'));
     // Kept through a save.
     let doc = reopen(&doc);
     assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "签名");
@@ -3917,7 +3917,7 @@ fn plain_squares_and_circles_are_drawn_inside_rect_less_rd() {
 /// The circles and rectangles Baya PDF draws write no `/RD`, so their appearance is unchanged by
 /// it: the stroke still sits half its width inside `/Rect`.
 #[test]
-fn pdfox_rectangles_and_ellipses_still_fill_their_rect() {
+fn baya_pdf_rectangles_and_ellipses_still_fill_their_rect() {
     let mut doc = fixture();
     let rect = [10.0, 10.0, 110.0, 60.0];
     for shape in [Shape::Rectangle { rect }, Shape::Oval { rect }] {
@@ -4143,11 +4143,11 @@ fn a_cloud_around_a_rotated_rectangle_bulges_outwards_either_way_round() {
 /// boxes and typewriter text), `/DA /Helv` and a `/DS` that agrees with it, and quadrilaterals:
 /// the default border, `/DA` fonts, `/DS` and the `/Rect` outline leave them exactly as they were.
 #[test]
-fn pdfox_text_boxes_and_redaction_marks_look_as_before() {
+fn baya_pdf_text_boxes_and_redaction_marks_look_as_before() {
     let mut doc = fixture();
     let mut tb = new(0, Shape::TextBox { rect: [100.0, 100.0, 220.0, 160.0], font_size: 12.5 });
     tb.style = Style { color: [0.1, 0.2, 0.3], fill: Some([1.0, 1.0, 0.8]), ..Style::default_for(&tb.shape) };
-    tb.contents = "PDFox text box that wraps onto a second line".into();
+    tb.contents = "Simple text box that wraps onto a second line".into();
     let t = add_annotation(&mut doc, &tb, &meta("t")).unwrap();
     let mut tw = new(0, Shape::Typewriter { rect: [100.0, 300.0, 300.0, 320.0], font_size: 10.0 });
     tw.style = Style::default_for(&tw.shape);
@@ -4159,7 +4159,7 @@ fn pdfox_text_boxes_and_redaction_marks_look_as_before() {
     let all = list(&doc, 0);
     assert_eq!(
         ap_content(&doc, &all[t]),
-        "1 1 0.8 rg\n100 100 120 60 re f\n100 100 120 60 re W n\nBT\n/Helv 12.5 Tf\n0.1 0.2 0.3 rg\n1 0 0 1 102 146.75 Tm (PDFox text box that) Tj\n1 0 0 1 102 131.75 Tm (wraps onto a second) Tj\n1 0 0 1 102 116.75 Tm (line) Tj\nET\n"
+        "1 1 0.8 rg\n100 100 120 60 re f\n100 100 120 60 re W n\nBT\n/Helv 12.5 Tf\n0.1 0.2 0.3 rg\n1 0 0 1 102 146.75 Tm (Simple text box that) Tj\n1 0 0 1 102 131.75 Tm (wraps onto a second) Tj\n1 0 0 1 102 116.75 Tm (line) Tj\nET\n"
     );
     assert_eq!(text(&all[t], b"DS"), "font: Helvetica 12.5pt; text-align:left; color:#1A334D");
     assert_eq!(ap_content(&doc, &all[w]), "100 300 200 20 re W n\nBT\n/Helv 10 Tf\n0 0 0 rg\n1 0 0 1 102 309 Tm (hello) Tj\nET\n");
@@ -4238,10 +4238,10 @@ fn new_text_is_fitted_with_the_border_the_box_is_drawn_with() {
 /// with its widths for wrapping; any other font stays Helvetica.
 #[test]
 fn free_text_da_fonts_draw_in_their_standard_face() {
-    use pdfox_fonts::Std14;
+    use baya_pdf_fonts::Std14;
     let width = 120.0 - 2.0 * 2.0;
     let words = "iiiiiiiiii iiiiiiiiii";
-    let lines = |face: Std14| pdfox_fonts::wrap_with(words, 12.0, width, |s, z| face.text_width(s, z)).len();
+    let lines = |face: Std14| baya_pdf_fonts::wrap_with(words, 12.0, width, |s, z| face.text_width(s, z)).len();
     assert_eq!((lines(Std14::Helvetica), lines(Std14::Courier)), (1, 2), "the case tells the faces apart");
     for (da, base, key, n) in [
         ("0 g /Cour 12 Tf", "Courier", "/Cour 12 Tf", 2),
@@ -4269,7 +4269,7 @@ fn thai_in_a_times_text_box_keeps_times_for_the_rest() {
     let (ap, fonts) = display_of(annot);
     assert!(!ap.contains("/Helv"), "{ap}");
     assert!(base_fonts(&fonts).contains(&"Times-Roman".to_string()), "{fonts:?}");
-    if pdfox_fonts::document_thai_font().is_none() {
+    if baya_pdf_fonts::document_thai_font().is_none() {
         return;
     }
     assert!(ap.contains("/PCTh1 ") && !ap.contains('?'), "the Thai is shaped: {ap}");
@@ -4452,7 +4452,7 @@ fn new_text_refits_the_box_in_its_drawn_face_and_size() {
 /// (ISO 32000-2 Table 177).
 #[test]
 fn a_colour_or_size_change_keeps_the_drawn_face() {
-    use pdfox_fonts::Std14;
+    use baya_pdf_fonts::Std14;
     let doc = |da: &str| {
         let annot = format!("<< /Type /Annot /Subtype /FreeText /Rect [45 500 300 700] /Contents (Hi) /DA ({da}) >>");
         document_of(&[
@@ -4757,7 +4757,7 @@ fn summaries_give_a_callouts_points_and_text_box() {
 }
 
 /// A callout whose text box can't be read (no `/RD`, a negative inset, or no box left inside
-/// `/Rect`) lists no points either, as `pdfox_render::inspect` does: `set_points` refuses it.
+/// `/Rect`) lists no points either, as `baya_pdf_render::inspect` does: `set_points` refuses it.
 #[test]
 fn summaries_give_no_callout_points_without_a_text_box() {
     for rd in [None, Some([-1.0, 0.0, 0.0, 0.0]), Some([0.0, 0.0, 0.0, 1000.0])] {
@@ -5539,7 +5539,7 @@ fn text_markup_whose_quads_reach_past_its_rect_is_drawn_over_them() {
 }
 
 /// The box widens over the quads the markup is drawn over, read as every `/QuadPoints` reader
-/// reads them (`pdfox_geom::quad_points::usable_quads`): an indirect array or entry is
+/// reads them (`baya_pdf_geom::quad_points::usable_quads`): an indirect array or entry is
 /// followed, and a malformed quad or trailing partial one is skipped while the others still widen
 /// the box, so what is drawn is not cut to `/Rect`.
 #[test]
@@ -5874,7 +5874,7 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
         Shape::Typewriter { rect: [100.0, 700.0, 300.0, 716.0], font_size: 24.0 },
         Shape::TextBox { rect: [100.0, 400.0, 400.0, 430.0], font_size: 30.0 },
     ];
-    if pdfox_fonts::document_thai_font().is_none() {
+    if baya_pdf_fonts::document_thai_font().is_none() {
         for shape in shapes {
             let err = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap_err();
             assert!(matches!(&err, AnnotError::Undrawable(m) if m.contains("Thai") && m.contains("CRAFT_FONTS_DIR")), "{err:?}");
@@ -5885,13 +5885,13 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
         assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "hello");
         return;
     }
-    let reach = pdfox_fonts::shaped_text::thai_reach;
+    let reach = baya_pdf_fonts::shaped_text::thai_reach;
     let (lo, hi) = (reach("ฎู").unwrap()[0], reach("น้ำ").unwrap()[1]);
     for (shape, size) in shapes.into_iter().zip([24.0, 30.0]) {
         let t = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap();
         let doc = reopen(&doc);
         let d = &list(&doc, 0)[t];
-        assert_eq!((text(d, b"Contents").as_str(), pdfox_fonts::undrawn_mark(d)), (thai, None));
+        assert_eq!((text(d, b"Contents").as_str(), baya_pdf_fonts::undrawn_mark(d)), (thai, None));
         let content = ap_content(&doc, d);
         assert!(!content.contains('?') && content.contains("/PCTh1 "), "{content}");
         // The glyphs and the text they stand for are objects of the saved file.

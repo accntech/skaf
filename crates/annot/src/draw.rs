@@ -14,7 +14,7 @@ use std::{
 /// A comment whose text the standard fonts can't draw, with an appearance another program drew
 /// (with a font that has those characters), keeps that appearance: redrawing it would put `?` in
 /// their place, so the edit is refused (`AnnotError::Undrawable`). One Baya PDF drew with `?`
-/// (marked `pdfox_fonts::UNDRAWN_MARK`) is redrawn.
+/// (marked `baya_pdf_fonts::UNDRAWN_MARK`) is redrawn.
 pub fn set_appearance(doc: &mut Document, r: ObjRef) -> Result<(), AnnotError> {
     let dict = annot_dict(doc, r);
     refuse_foreign_text(doc, &dict)?;
@@ -69,13 +69,13 @@ fn page_box_listing(doc: &Document, r: ObjRef) -> Option<[f64; 4]> {
     if let Some(page) = doc.get(r).as_dict().and_then(|dict| dict.reference(b"P")).filter(|p| lists(*p)) {
         return Some(page_with_inherited_boxes(doc, page).crop(doc));
     }
-    pdfox_model::pages(doc).into_iter().find(|p| lists(p.obj)).map(|p| p.crop(doc))
+    baya_pdf_model::pages(doc).into_iter().find(|p| lists(p.obj)).map(|p| p.crop(doc))
 }
 
 /// The page `page` with the `/MediaBox` and `/CropBox` it inherits from its ancestors filled in
-/// (ISO 32000-2 §7.7.3.4), enough for [`pdfox_model::Page::crop`]. Follows at most 64
+/// (ISO 32000-2 §7.7.3.4), enough for [`baya_pdf_model::Page::crop`]. Follows at most 64
 /// `/Parent` links and stops at a loop.
-fn page_with_inherited_boxes(doc: &Document, page: ObjRef) -> pdfox_model::Page {
+fn page_with_inherited_boxes(doc: &Document, page: ObjRef) -> baya_pdf_model::Page {
     let mut dict = Dict::new();
     let mut seen = HashSet::new();
     let mut up = Some(page);
@@ -97,7 +97,7 @@ fn page_with_inherited_boxes(doc: &Document, page: ObjRef) -> pdfox_model::Page 
         }
         up = d.reference(b"Parent");
     }
-    pdfox_model::Page { obj: page, dict }
+    baya_pdf_model::Page { obj: page, dict }
 }
 
 /// Draw the appearance for an annotation dictionary on a page whose visible region is `page`
@@ -285,7 +285,7 @@ pub(crate) fn replace_built(doc: &mut Document, r: ObjRef, mut d: Dict, built: B
 fn put_appearance(doc: &mut Document, d: &mut Dict, built: Built) {
     let Built { mut stream, missing, rect, markup_rect } = built;
     // A text box's Thai glyphs are streams of their own.
-    pdfox_fonts::shaped_text::store_streams(doc, &mut stream.dict);
+    baya_pdf_fonts::shaped_text::store_streams(doc, &mut stream.dict);
     let ap = doc.add(Object::Stream(stream));
     // A copy (a shared /AP is left alone) that keeps unknown entries; the old down and rollover
     // appearances would show the previous look on press or hover, so they go with the old /N.
@@ -305,7 +305,7 @@ fn put_appearance(doc: &mut Document, d: &mut Dict, built: Built) {
         d.set(b"Rect".to_vec(), num_array(&rect));
     }
     d.remove(b"AS");
-    pdfox_fonts::set_undrawn_mark(d, missing);
+    baya_pdf_fonts::set_undrawn_mark(d, missing);
 }
 
 /// Display appearances built for annotations without any, reused while the annotation

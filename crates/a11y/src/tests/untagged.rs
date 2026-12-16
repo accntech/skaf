@@ -32,7 +32,7 @@ fn form(data: &str, extra: &str) -> String {
 
 /// The first page's content streams: their objects and decoded text.
 fn contents(doc: &Document) -> Vec<(Option<ObjRef>, String)> {
-    let page = pdfox_model::pages(doc).remove(0);
+    let page = baya_pdf_model::pages(doc).remove(0);
     let entries = match page.dict.get(b"Contents").cloned() {
         Some(Object::Array(a)) => a,
         Some(o) => vec![o],

@@ -1,6 +1,6 @@
 use super::*;
 use gpui_component::input::{Textarea, TextareaState};
-use pdfox_engine::{
+use baya_pdf_engine::{
     BlockStyle, FontFamily, ImageEdit, PageImage, TextAlign, TextBlock, render::PageInfo,
 };
 use std::{collections::VecDeque, path::Path};
@@ -8,7 +8,7 @@ mod components;
 pub(crate) mod handles;
 mod text;
 mod typography;
-use pdfox_engine::{ContentTarget, VectorArtwork};
+use baya_pdf_engine::{ContentTarget, VectorArtwork};
 mod locks;
 use locks::Selection;
 use text::{TextApply, TextDraft};
@@ -28,7 +28,7 @@ pub struct Content {
     inventory_pending: Option<InventoryKey>,
     picture_history: Option<PictureHistory>,
     picture_nudges: VecDeque<[f64; 2]>,
-    fonts: Option<Vec<pdfox_engine::text_fonts::FontFile>>,
+    fonts: Option<Vec<baya_pdf_engine::text_fonts::FontFile>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -61,7 +61,7 @@ impl PendingContentCommand {
 struct Inventory {
     key: InventoryKey,
     blocks: Vec<TextBlock>,
-    frames: Vec<Option<pdfox_engine::TextFrame>>,
+    frames: Vec<Option<baya_pdf_engine::TextFrame>>,
     images: Vec<PageImage>,
     vectors: Vec<VectorArtwork>,
 }
@@ -691,9 +691,9 @@ impl Editor {
         self.grid = false;
         self.selected_text = None;
         let open = cx.background_spawn(async move {
-            let bytes = pdfox_engine::input::read(&path)?;
+            let bytes = baya_pdf_engine::input::read(&path)?;
             let (width, height, rgba) =
-                pdfox_engine::Document::canvas_image_thumbnail(&bytes).map_err(|e| anyhow!(e))?;
+                baya_pdf_engine::Document::canvas_image_thumbnail(&bytes).map_err(|e| anyhow!(e))?;
             let thumbnail = raster(width, height, rgba)?;
             Ok::<_, anyhow::Error>(ImageSource::New {
                 name,
@@ -1857,7 +1857,7 @@ mod tests {
     use std::sync::Arc;
 
     use gpui::{Entity, MouseButton, Pixels, Point};
-    use pdfox_engine::ContentTarget;
+    use baya_pdf_engine::ContentTarget;
 
     fn vector_fixture() -> Arc<Vec<u8>> {
         use std::io::Write as _;
@@ -1931,7 +1931,7 @@ mod tests {
                             Edit::AddField {
                                 page: 0,
                                 rect: [173., 350., 226., 398.],
-                                kind: pdfox_engine::NewField::Text { multiline: false },
+                                kind: baya_pdf_engine::NewField::Text { multiline: false },
                                 name: Some("Form field".into()),
                             },
                         )

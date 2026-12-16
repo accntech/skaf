@@ -299,8 +299,8 @@ pub(super) fn stamp(label: &str, sign_here: bool, rect: [f64; 4], col: Rgb, by: 
         show("Helv", size, x, y0 + height * 0.18, by);
     }
     out.extend_from_slice(b"ET\n");
-    let mut fonts = super::font_resources(pdfox_fonts::Std14::Helvetica);
-    if let Some(bold) = super::font_resources(pdfox_fonts::Std14::HelveticaBold).remove(b"HeBo") {
+    let mut fonts = super::font_resources(baya_pdf_fonts::Std14::Helvetica);
+    if let Some(bold) = super::font_resources(baya_pdf_fonts::Std14::HelveticaBold).remove(b"HeBo") {
         fonts.set(b"HelvB".to_vec(), bold);
     }
     res.set(b"Font".to_vec(), Object::Dict(fonts));

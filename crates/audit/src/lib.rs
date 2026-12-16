@@ -14,7 +14,7 @@ mod path;
 mod tests;
 
 use craft_pdf::cos::Document;
-use pdfox_edit::TextLine;
+use baya_pdf_edit::TextLine;
 use std::collections::HashSet;
 
 type Box2 = [f64; 4];
@@ -54,7 +54,7 @@ pub enum AuditError {
     #[error(transparent)]
     Cos(#[from] craft_pdf::cos::CosError),
     #[error(transparent)]
-    Edit(#[from] pdfox_edit::EditError),
+    Edit(#[from] baya_pdf_edit::EditError),
     #[error("page {0}: {1}")]
     Text(usize, String),
     #[error("content walk exceeded the operator bound")]
@@ -228,9 +228,9 @@ fn audit(doc: &Document, limits: Limits) -> Result<Vec<AuditFinding>, AuditError
     let mut budget = Budget { limits, page_cost: 0, comparisons: 0, covered_text: 0 };
     let copying = doc.permissions().is_none_or(|rights| rights.copy());
     let off = cover::disabled_groups(doc);
-    for (page, source) in pdfox_model::pages(doc).iter().enumerate() {
+    for (page, source) in baya_pdf_model::pages(doc).iter().enumerate() {
         let mut blanks = HashSet::new();
-        let lines = pdfox_edit::glyph_text_lines_with_blank_clips(doc, source, &mut blanks).map_err(|err| AuditError::Text(page, err.to_string()))?;
+        let lines = baya_pdf_edit::glyph_text_lines_with_blank_clips(doc, source, &mut blanks).map_err(|err| AuditError::Text(page, err.to_string()))?;
         budget.start_page(&lines);
         let crop = source.crop(doc);
         // Keep the page's raster commands out of the report. Emit each candidate

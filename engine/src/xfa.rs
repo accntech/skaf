@@ -1,6 +1,6 @@
 //! XFA scripting in the engine: a form's scripted events (initialize and calculate on open,
 //! exit, validate and calculate after a field changes, click for buttons) run through
-//! [`pdfox_js::xfa`] over the live form tree [`pdfox_xfa::form_tree`] builds, and what
+//! [`baya_pdf_js::xfa`] over the live form tree [`baya_pdf_xfa::form_tree`] builds, and what
 //! they change or ask for is applied here: values go to the fields (and so to the datasets),
 //! presence and access changes become overrides kept in the PDF, added or removed rows change
 //! the datasets, and any of those lays the form out again.
@@ -8,10 +8,10 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use pdfox_js::xfa::{XfaDoc, XfaEffect, XfaEvent, XfaKind, XfaNode, XfaProp, XfaProps};
-use pdfox_js::xfa_session::{Script, XfaSession};
-use pdfox_xfa::model::{Prop, Props, Template};
-use pdfox_xfa::{FormNode, LiveForm, NodeKind, ScriptEvent};
+use baya_pdf_js::xfa::{XfaDoc, XfaEffect, XfaEvent, XfaKind, XfaNode, XfaProp, XfaProps};
+use baya_pdf_js::xfa_session::{Script, XfaSession};
+use baya_pdf_xfa::model::{Prop, Props, Template};
+use baya_pdf_xfa::{FormNode, LiveForm, NodeKind, ScriptEvent};
 
 use crate::js::JsOutput;
 use crate::js::Request;
@@ -31,10 +31,10 @@ const EVENT_BUDGET_MS: u64 = 5_000;
 
 /// Engine limits for one script: initialize, calculate and validate scripts run without the
 /// user asking (on open, on every change), so they get fewer loop iterations than a click.
-fn limits_for(activity: &str) -> pdfox_js::Limits {
+fn limits_for(activity: &str) -> baya_pdf_js::Limits {
     match activity {
-        "click" | "change" | "exit" | "enter" => pdfox_js::Limits::default(),
-        _ => pdfox_js::Limits { loop_iterations: 100_000, recursion: 64 },
+        "click" | "change" | "exit" | "enter" => baya_pdf_js::Limits::default(),
+        _ => baya_pdf_js::Limits { loop_iterations: 100_000, recursion: 64 },
     }
 }
 
@@ -173,7 +173,7 @@ pub(crate) struct XfaAnswers {
 /// The script engine's copies of a form's property trees, by the address of the tree each was
 /// made from: made the first time a script of the form needs one, then shared by every later
 /// script and event of that form. They are kept in the form's template
-/// ([`pdfox_xfa::model::TemplateCache`]), so they go with it when the form is closed, and
+/// ([`baya_pdf_xfa::model::TemplateCache`]), so they go with it when the form is closed, and
 /// the lock is the form's own. Each entry holds a weak reference to its tree, which keeps the
 /// address from being reused while the entry exists; entries whose tree is gone (a tree of a
 /// copy of the template, such as one with a script's overrides applied) are dropped each time
@@ -278,7 +278,7 @@ fn to_js_with(n: &FormNode, copies: &HashMap<usize, Arc<XfaProps>>, depth: usize
         index: n.index,
         children: if depth > 256 { Vec::new() } else { n.children.iter().map(|c| to_js_with(c, copies, depth + 1)).collect() },
         props: copies.get(&(Arc::as_ptr(&n.props) as usize)).cloned().unwrap_or_else(|| Arc::new(convert_props(&n.props))),
-        formatted: n.display_picture.as_deref().and_then(|p| pdfox_xfa::formatted_value(p, &n.value)),
+        formatted: n.display_picture.as_deref().and_then(|p| baya_pdf_xfa::formatted_value(p, &n.value)),
     }
 }
 
@@ -352,9 +352,9 @@ fn count_instances(root: &FormNode, parent_som: &str, name: &str) -> usize {
 }
 
 /// An instance SOM (`…table[0].row[2]`) split into its parent's data path (areas left out,
-/// see [`pdfox_xfa::data_path`]) and SOM, its name and its index.
-fn split_instance(tpl: &Template, som: &str) -> Option<(pdfox_xfa::DataPath, String, String, usize)> {
-    let mut path = pdfox_xfa::data_path(tpl, som);
+/// see [`baya_pdf_xfa::data_path`]) and SOM, its name and its index.
+fn split_instance(tpl: &Template, som: &str) -> Option<(baya_pdf_xfa::DataPath, String, String, usize)> {
+    let mut path = baya_pdf_xfa::data_path(tpl, som);
     let (name, index) = path.pop()?;
     let parent_som = som.rsplit_once('.').map(|(p, _)| p).unwrap_or("").to_string();
     Some((path, parent_som, name, index))
@@ -448,7 +448,7 @@ impl ResetTargets {
 /// A generated field as the runner tracks it: kind, value and on state.
 #[derive(Clone)]
 struct FieldInfo {
-    kind: pdfox_forms::FieldKind,
+    kind: baya_pdf_forms::FieldKind,
     value: Vec<String>,
     on_state: String,
     /// List boxes that take several values (one per line in the data).
@@ -463,14 +463,14 @@ fn field_infos(doc: &craft_pdf::cos::Document) -> HashMap<String, FieldInfo> {
     // The SOM path a widget or field records for its XFA object.
     let som_of = |obj: craft_pdf::cos::ObjRef| {
         let object = doc.get(obj);
-        object.as_dict()?.get(pdfox_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string().map(|s| s.to_text())
+        object.as_dict()?.get(baya_pdf_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string().map(|s| s.to_text())
     };
-    pdfox_forms::fields(doc)
+    baya_pdf_forms::fields(doc)
         .into_iter()
         .map(|f| {
             let on_state = f.widgets.first().and_then(|w| w.on_state.clone()).unwrap_or_else(|| "1".into());
-            let multi = f.kind == pdfox_forms::FieldKind::List && f.has(pdfox_forms::flags::MULTI_SELECT);
-            let buttons = if f.kind == pdfox_forms::FieldKind::Radio {
+            let multi = f.kind == baya_pdf_forms::FieldKind::List && f.has(baya_pdf_forms::flags::MULTI_SELECT);
+            let buttons = if f.kind == baya_pdf_forms::FieldKind::Radio {
                 f.widgets.iter().filter_map(|w| Some((w.on_state.clone()?, som_of(w.obj)?))).collect()
             } else {
                 Vec::new()
@@ -483,7 +483,7 @@ fn field_infos(doc: &craft_pdf::cos::Document) -> HashMap<String, FieldInfo> {
 /// The data text of a field's value.
 fn data_text(info: &FieldInfo) -> String {
     match info.kind {
-        pdfox_forms::FieldKind::CheckBox => {
+        baya_pdf_forms::FieldKind::CheckBox => {
             if info.value.is_empty() {
                 String::new()
             } else {
@@ -516,17 +516,17 @@ struct Runner<'a, 'b> {
     relayout_owed: bool,
     dropped_output: usize,
     truncated_warned: bool,
-    data: Option<pdfox_xfa::DataNode>,
-    ov: pdfox_xfa::Overrides,
+    data: Option<baya_pdf_xfa::DataNode>,
+    ov: baya_pdf_xfa::Overrides,
     ov_dirty: bool,
-    pending: Vec<pdfox_xfa::DataOp>,
+    pending: Vec<baya_pdf_xfa::DataOp>,
     /// Field values to write, by name (the last wins).
     field_changes: std::collections::BTreeMap<String, Vec<String>>,
     by_som: Option<HashMap<String, String>>,
     objects_by_som: HashMap<String, craft_pdf::cos::ObjRef>,
     focus_requests: Vec<(usize, Option<String>)>,
     /// Widget names by the data node they bind to (built with `by_som`).
-    by_path: Option<HashMap<pdfox_xfa::DataPath, Vec<String>>>,
+    by_path: Option<HashMap<baya_pdf_xfa::DataPath, Vec<String>>>,
     fields: Option<HashMap<String, FieldInfo>>,
     /// The live form as last built; dropped when a script changed the form.
     cached: Option<LiveForm>,
@@ -550,8 +550,8 @@ struct Runner<'a, 'b> {
 impl<'a, 'b> Runner<'a, 'b> {
     /// A runner for one event on `doc` and its template, its scripts sharing `budget_ms`.
     fn new(doc: &'a mut craft_pdf::cos::Document, tpl: &'a Template, run: &'a mut XfaRun<'b>, budget_ms: u64) -> Self {
-        let data = pdfox_xfa::data_of(doc);
-        let ov = pdfox_xfa::overrides(doc);
+        let data = baya_pdf_xfa::data_of(doc);
+        let ov = baya_pdf_xfa::overrides(doc);
         let budget_ms = budget_ms.saturating_mul(u64::from(run.time_scale));
         Runner {
             doc,
@@ -613,14 +613,14 @@ impl<'a, 'b> Runner<'a, 'b> {
     /// Give the object at `som` the value `text` in the data and in the live form (refreshed
     /// in place, as the tree builder would set it; a value changes nothing else, so the tree
     /// is not rebuilt for it).
-    fn value_op(&mut self, som: &str, path: pdfox_xfa::DataPath, text: String) {
-        let op = pdfox_xfa::DataOp::Value { path, text };
+    fn value_op(&mut self, som: &str, path: baya_pdf_xfa::DataPath, text: String) {
+        let op = baya_pdf_xfa::DataOp::Value { path, text };
         self.data.get_or_insert_with(Default::default).apply(&op);
         self.pending.push(op);
         // The value changes in the live form below: the scripts' copy is made again.
         self.js_root = None;
         let refreshed = match self.cached.as_mut() {
-            Some(live) => pdfox_xfa::refresh_value(&mut live.root, self.tpl, self.data.as_ref(), som).is_some(),
+            Some(live) => baya_pdf_xfa::refresh_value(&mut live.root, self.tpl, self.data.as_ref(), som).is_some(),
             None => true,
         };
         if !refreshed {
@@ -630,13 +630,13 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     fn live(&mut self) -> &LiveForm {
         if self.cached.is_none() {
-            let uses = pdfox_xfa::page_area_uses(self.doc, self.tpl);
-            let live = pdfox_xfa::form_tree_paged(self.tpl, self.data.as_ref(), &self.ov, &uses);
+            let uses = baya_pdf_xfa::page_area_uses(self.doc, self.tpl);
+            let live = baya_pdf_xfa::form_tree_paged(self.tpl, self.data.as_ref(), &self.ov, &uses);
             if live.truncated && !self.truncated_warned {
                 self.truncated_warned = true;
                 self.error(format!(
                     "The form exceeded a limit on its objects ({}), scripted events (20000), or stored values and event text (64 MiB); scripts may see incomplete data",
-                    pdfox_xfa::MAX_FORM_NODES
+                    baya_pdf_xfa::MAX_FORM_NODES
                 ));
             }
             self.cached = Some(live);
@@ -648,13 +648,13 @@ impl<'a, 'b> Runner<'a, 'b> {
         if self.by_som.is_none() {
             let mut by_som = HashMap::new();
             self.objects_by_som.clear();
-            for (som, (name, object)) in pdfox_xfa::field_objects_by_som(self.doc) {
+            for (som, (name, object)) in baya_pdf_xfa::field_objects_by_som(self.doc) {
                 self.objects_by_som.insert(som.clone(), object);
                 by_som.insert(som, name);
             }
-            let mut by_path: HashMap<pdfox_xfa::DataPath, Vec<String>> = HashMap::new();
+            let mut by_path: HashMap<baya_pdf_xfa::DataPath, Vec<String>> = HashMap::new();
             for (som, name) in &by_som {
-                by_path.entry(pdfox_xfa::data_path(self.tpl, som)).or_default().push(name.clone());
+                by_path.entry(baya_pdf_xfa::data_path(self.tpl, som)).or_default().push(name.clone());
             }
             for names in by_path.values_mut() {
                 names.sort();
@@ -666,7 +666,7 @@ impl<'a, 'b> Runner<'a, 'b> {
     }
 
     /// The widgets bound to the data node at `path`, in name order.
-    fn widgets_at(&mut self, path: &pdfox_xfa::DataPath) -> Vec<String> {
+    fn widgets_at(&mut self, path: &baya_pdf_xfa::DataPath) -> Vec<String> {
         self.by_som();
         self.by_path.as_ref().and_then(|m| m.get(path)).cloned().unwrap_or_default()
     }
@@ -708,7 +708,7 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     /// Change the data's structure (and the in-memory copy scripts read): the form is rebuilt
     /// for the next script.
-    fn data_op(&mut self, op: pdfox_xfa::DataOp) {
+    fn data_op(&mut self, op: baya_pdf_xfa::DataOp) {
         self.data.get_or_insert_with(Default::default).apply(&op);
         self.pending.push(op);
         self.invalidate();
@@ -718,11 +718,11 @@ impl<'a, 'b> Runner<'a, 'b> {
     /// that data node (each valued by its own kind: a check box by its on state, a list box by
     /// lines). Returns whether anything changed.
     fn set_value(&mut self, som: &str, value: &str) -> bool {
-        use pdfox_forms::FieldKind as K;
-        let path = pdfox_xfa::data_path(self.tpl, som);
+        use baya_pdf_forms::FieldKind as K;
+        let path = baya_pdf_xfa::data_path(self.tpl, som);
         // A floating field shows the value of its data node in the text that embeds it (XFA 3.3
         // pp. 221–222): a page area's, or one another field shares, as well.
-        let embedded = pdfox_xfa::path_is_embedded(self.tpl, &path);
+        let embedded = baya_pdf_xfa::path_is_embedded(self.tpl, &path);
         let names = self.widgets_at(&path);
         // The data text: the widget at `som` says how its kind writes the value; without one,
         // the first widget bound to the node, else the value itself.
@@ -733,7 +733,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             let Some(info) = self.fields().get(name).cloned() else { continue };
             let new_value: Vec<String> = match info.kind {
                 K::CheckBox => {
-                    if pdfox_xfa::data::is_on(value, &info.on_state) || value == info.on_state {
+                    if baya_pdf_xfa::data::is_on(value, &info.on_state) || value == info.on_state {
                         vec![info.on_state.clone()]
                     } else {
                         Vec::new()
@@ -783,7 +783,7 @@ impl<'a, 'b> Runner<'a, 'b> {
         let mut wrote = false;
         if !self.pending.is_empty() {
             let ops = std::mem::take(&mut self.pending);
-            let r = pdfox_xfa::write_data_ops(self.doc, &ops, self.run.datasets).map_err(|e| e.to_string())?;
+            let r = baya_pdf_xfa::write_data_ops(self.doc, &ops, self.run.datasets).map_err(|e| e.to_string())?;
             if r.stream.is_some() {
                 self.run.datasets = r.stream;
             }
@@ -791,20 +791,20 @@ impl<'a, 'b> Runner<'a, 'b> {
             wrote = true;
         }
         if !self.field_changes.is_empty() {
-            let changes: Vec<pdfox_forms::FieldChange> = std::mem::take(&mut self.field_changes)
+            let changes: Vec<baya_pdf_forms::FieldChange> = std::mem::take(&mut self.field_changes)
                 .into_iter()
-                .map(|(name, value)| pdfox_forms::FieldChange { name, value: Some(value), ..Default::default() })
+                .map(|(name, value)| baya_pdf_forms::FieldChange { name, value: Some(value), ..Default::default() })
                 .collect();
-            pdfox_forms::apply_script_changes(self.doc, &changes, &mut pdfox_forms::NoScripts).map_err(|e| e.to_string())?;
+            baya_pdf_forms::apply_script_changes(self.doc, &changes, &mut baya_pdf_forms::NoScripts).map_err(|e| e.to_string())?;
             self.fields = None;
         }
         if self.ov_dirty {
-            pdfox_xfa::set_overrides(self.doc, &self.ov).map_err(|e| e.to_string())?;
+            baya_pdf_xfa::set_overrides(self.doc, &self.ov).map_err(|e| e.to_string())?;
             self.ov_dirty = false;
         }
         if wrote {
             // What the packet now holds (a value it could not take is reported above).
-            self.data = pdfox_xfa::data_of(self.doc);
+            self.data = baya_pdf_xfa::data_of(self.doc);
             self.invalidate();
         }
         Ok(())
@@ -827,7 +827,7 @@ impl<'a, 'b> Runner<'a, 'b> {
         // Set before the layout: one that fails part way may already have replaced fields.
         self.run.relaid = true;
         self.embedded_changed = false;
-        let report = pdfox_xfa::rerender(self.doc, self.tpl).map_err(|e| e.to_string())?;
+        let report = baya_pdf_xfa::rerender(self.doc, self.tpl).map_err(|e| e.to_string())?;
         if report.pages != self.run.page_count {
             // Later scripts read the new page count (`xfa.layout.pageCount()`) from a new session.
             self.run.page_count = report.pages;
@@ -856,9 +856,9 @@ impl<'a, 'b> Runner<'a, 'b> {
         let unshown: Vec<String> = {
             let live = self.live();
             let mut out = Vec::new();
-            let mut stack: Vec<&pdfox_xfa::FormNode> = vec![&live.root];
+            let mut stack: Vec<&baya_pdf_xfa::FormNode> = vec![&live.root];
             while let Some(n) = stack.pop() {
-                if matches!(n.kind, Some(pdfox_xfa::NodeKind::Field | pdfox_xfa::NodeKind::ExclGroup))
+                if matches!(n.kind, Some(baya_pdf_xfa::NodeKind::Field | baya_pdf_xfa::NodeKind::ExclGroup))
                     && !by_som.contains_key(&n.som)
                     && wanted(&n.som)
                 {
@@ -871,17 +871,17 @@ impl<'a, 'b> Runner<'a, 'b> {
         for som in unshown {
             // A floating field rich text embeds goes back to its default with every row that
             // holds it (below).
-            if pdfox_xfa::field_is_embedded(self.tpl, &som) {
+            if baya_pdf_xfa::field_is_embedded(self.tpl, &som) {
                 continue;
             }
-            let Some(text) = pdfox_xfa::reset_default(self.tpl, &som) else { continue };
-            let path = pdfox_xfa::data_path(self.tpl, &som);
+            let Some(text) = baya_pdf_xfa::reset_default(self.tpl, &som) else { continue };
+            let path = baya_pdf_xfa::data_path(self.tpl, &som);
             self.reset_data(path, text);
         }
         // Names no widget answers to may still name a floating field (below).
         let widgets = !listed.as_ref().is_some_and(Vec::is_empty);
         if widgets {
-            pdfox_forms::reset(self.doc, listed.as_deref()).map_err(|e| e.to_string())?;
+            baya_pdf_forms::reset(self.doc, listed.as_deref()).map_err(|e| e.to_string())?;
         }
         self.fields = None;
         let infos = self.fields().clone();
@@ -891,25 +891,25 @@ impl<'a, 'b> Runner<'a, 'b> {
                 continue;
             }
             let Some(info) = infos.get(name) else { continue };
-            if matches!(info.kind, pdfox_forms::FieldKind::PushButton | pdfox_forms::FieldKind::Signature) {
+            if matches!(info.kind, baya_pdf_forms::FieldKind::PushButton | baya_pdf_forms::FieldKind::Signature) {
                 continue;
             }
-            let path = pdfox_xfa::data_path(self.tpl, som);
+            let path = baya_pdf_xfa::data_path(self.tpl, som);
             self.reset_data(path, data_text(info));
         }
         // A floating field without a widget (a hidden one, as forms place them) goes back to
         // its default too, and the text that embeds it shows that.
-        for (som, default) in pdfox_xfa::embedded_fields(self.tpl) {
+        for (som, default) in baya_pdf_xfa::embedded_fields(self.tpl) {
             if by_som.contains_key(&som) || !wanted(&som) {
                 continue;
             }
             // Every row that holds it, not only the first.
-            let names: Vec<String> = pdfox_xfa::data_path(self.tpl, &som).into_iter().map(|(name, _)| name).collect();
-            let paths = self.data.as_ref().map(|d| d.paths_named(&names, pdfox_xfa::MAX_FORM_NODES)).unwrap_or_default();
+            let names: Vec<String> = baya_pdf_xfa::data_path(self.tpl, &som).into_iter().map(|(name, _)| name).collect();
+            let paths = self.data.as_ref().map(|d| d.paths_named(&names, baya_pdf_xfa::MAX_FORM_NODES)).unwrap_or_default();
             for path in paths {
                 if self.data.as_ref().and_then(|d| d.text_at(&path)).unwrap_or("") != default {
                     self.embedded_changed = true;
-                    self.data_op(pdfox_xfa::DataOp::Value { path, text: default.clone() });
+                    self.data_op(baya_pdf_xfa::DataOp::Value { path, text: default.clone() });
                     self.changes.values += 1;
                 }
             }
@@ -920,10 +920,10 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     /// Put a reset's `text` in the data at `path`, unless it already holds it: a multi-select
     /// list's picks (`value` elements) are compared as its lines (the write replaces them).
-    fn reset_data(&mut self, path: pdfox_xfa::DataPath, text: String) {
+    fn reset_data(&mut self, path: baya_pdf_xfa::DataPath, text: String) {
         if self.data.as_ref().and_then(|d| d.value_at(&path)).unwrap_or_default() != text {
-            self.embedded_changed |= pdfox_xfa::path_is_embedded(self.tpl, &path);
-            self.data_op(pdfox_xfa::DataOp::Value { path, text });
+            self.embedded_changed |= baya_pdf_xfa::path_is_embedded(self.tpl, &path);
+            self.data_op(baya_pdf_xfa::DataOp::Value { path, text });
             self.changes.values += 1;
         }
     }
@@ -986,11 +986,11 @@ impl<'a, 'b> Runner<'a, 'b> {
                     let have = counts.get(&key).copied().unwrap_or(0);
                     if matches!(e, XfaEffect::AddInstance { .. }) {
                         counts.insert(key, have + 1);
-                        self.data_op(pdfox_xfa::DataOp::Instances { parent, name, count: (index + 1).max(have + 1) });
+                        self.data_op(baya_pdf_xfa::DataOp::Instances { parent, name, count: (index + 1).max(have + 1) });
                     } else {
                         // The data holds every shown instance before one is taken out.
                         counts.insert(key, have.saturating_sub(1));
-                        self.data_op(pdfox_xfa::DataOp::Instances { parent: parent.clone(), name: name.clone(), count: have });
+                        self.data_op(baya_pdf_xfa::DataOp::Instances { parent: parent.clone(), name: name.clone(), count: have });
                         // SOM indexes after the removed instance shift down. A focus on
                         // the deleted instance itself must never reach its replacement.
                         if let Some((prefix, removed)) = indexed_som_tail(som) {
@@ -1000,7 +1000,7 @@ impl<'a, 'b> Runner<'a, 'b> {
                         }
                         let mut path = parent;
                         path.push((name, index));
-                        self.data_op(pdfox_xfa::DataOp::Remove(path));
+                        self.data_op(baya_pdf_xfa::DataOp::Remove(path));
                     }
                     self.changes.rows += 1;
                     relayout = true;
@@ -1041,7 +1041,7 @@ impl<'a, 'b> Runner<'a, 'b> {
 
     /// Run one event script against the form as it is now. `None`: it was skipped (the
     /// event's budget is spent).
-    fn run(&mut self, ev: &ScriptEvent, new_text: &str) -> Result<Option<pdfox_js::xfa::XfaOutcome>, String> {
+    fn run(&mut self, ev: &ScriptEvent, new_text: &str) -> Result<Option<baya_pdf_js::xfa::XfaOutcome>, String> {
         if self.runs >= MAX_SCRIPTS_PER_EVENT || self.clock.spent() || self.run.ran_away {
             self.skipped += 1;
             return Ok(None);
@@ -1130,7 +1130,7 @@ impl<'a, 'b> Runner<'a, 'b> {
     /// `None` for other fields, for a group left with no button on, and when the value is still
     /// `before` (set again, not clicked).
     fn clicked(&mut self, name: &str, som: &str, before: Option<&Vec<String>>) -> Option<String> {
-        use pdfox_forms::FieldKind as K;
+        use baya_pdf_forms::FieldKind as K;
         let f = self.fields().get(name)?;
         if before.is_some_and(|b| *b == f.value) {
             return None;
@@ -1167,7 +1167,7 @@ impl<'a, 'b> Runner<'a, 'b> {
             let mut fields = HashSet::new();
             field_soms(&live.root, &mut fields, 0);
             let numbered: HashSet<String> =
-                ready.iter().filter(|e| fields.contains(&e.som) && pdfox_xfa::numbers_pages(&e.script, e.formcalc)).map(|e| e.som.clone()).collect();
+                ready.iter().filter(|e| fields.contains(&e.som) && baya_pdf_xfa::numbers_pages(&e.script, e.formcalc)).map(|e| e.som.clone()).collect();
             (ready, numbered)
         };
         self.numbered = numbered;
@@ -1238,8 +1238,8 @@ impl Runner<'_, '_> {
     #[cfg(test)]
     fn check_live(&mut self) {
         let Some(live) = self.cached.as_ref() else { return };
-        let uses = pdfox_xfa::page_area_uses(self.doc, self.tpl);
-        let fresh = pdfox_xfa::form_tree_paged(self.tpl, self.data.as_ref(), &self.ov, &uses);
+        let uses = baya_pdf_xfa::page_area_uses(self.doc, self.tpl);
+        let fresh = baya_pdf_xfa::form_tree_paged(self.tpl, self.data.as_ref(), &self.ov, &uses);
         let (mut have, mut want) = (Vec::new(), Vec::new());
         collect_fields(&live.root, &mut have, 0);
         collect_fields(&fresh.root, &mut want, 0);
@@ -1275,16 +1275,16 @@ fn collect_fields(n: &FormNode, out: &mut Vec<(String, String, String, String)>,
 pub(crate) fn relayout_changed_text(
     doc: &mut craft_pdf::cos::Document,
     cached: Option<&Template>,
-    before: &[pdfox_forms::Field],
+    before: &[baya_pdf_forms::Field],
 ) -> Result<Option<Vec<String>>, String> {
-    if pdfox_xfa::existing_layout(doc).is_none() {
+    if baya_pdf_xfa::existing_layout(doc).is_none() {
         return Ok(None);
     }
     let current = &*doc;
     let mut changed = before
         .iter()
         .filter(|f| {
-            use pdfox_forms::FieldKind as K;
+            use baya_pdf_forms::FieldKind as K;
             matches!(f.kind, K::Text | K::Combo | K::List | K::CheckBox)
         })
         .filter_map(|f| {
@@ -1293,7 +1293,7 @@ pub(crate) fn relayout_changed_text(
             if value_unchanged(current, f, dict.get(b"V")) {
                 return None;
             }
-            dict.get(pdfox_xfa::SOM_KEY).and_then(|s| current.resolve(s).as_string().map(|s| s.to_text()))
+            dict.get(baya_pdf_xfa::SOM_KEY).and_then(|s| current.resolve(s).as_string().map(|s| s.to_text()))
         })
         .peekable();
     if changed.peek().is_none() {
@@ -1301,14 +1301,14 @@ pub(crate) fn relayout_changed_text(
     }
     let template = match cached {
         Some(tpl) => std::borrow::Cow::Borrowed(tpl),
-        None => std::borrow::Cow::Owned(pdfox_xfa::template_of(current).map_err(|e| e.to_string())?),
+        None => std::borrow::Cow::Owned(baya_pdf_xfa::template_of(current).map_err(|e| e.to_string())?),
     };
-    let reflow = changed.any(|som| pdfox_xfa::field_grows_with_text(&template, &som) || pdfox_xfa::field_is_embedded(&template, &som));
+    let reflow = changed.any(|som| baya_pdf_xfa::field_grows_with_text(&template, &som) || baya_pdf_xfa::field_is_embedded(&template, &som));
     drop(changed);
     if !reflow {
         return Ok(None);
     }
-    let report = pdfox_xfa::rerender(doc, &template).map_err(|e| e.to_string())?;
+    let report = baya_pdf_xfa::rerender(doc, &template).map_err(|e| e.to_string())?;
     crate::xfa_redraw(doc)?;
     Ok(Some(report.warnings))
 }
@@ -1317,9 +1317,9 @@ pub(crate) fn relayout_changed_text(
 /// picks are an array, a check box's state a name (Off for none, as the field's value has
 /// none), and of a text field only the first value counts. Compared in place, so an edit costs
 /// no copy of every field's value.
-fn value_unchanged(doc: &craft_pdf::cos::Document, f: &pdfox_forms::Field, v: Option<&craft_pdf::cos::Object>) -> bool {
+fn value_unchanged(doc: &craft_pdf::cos::Document, f: &baya_pdf_forms::Field, v: Option<&craft_pdf::cos::Object>) -> bool {
     use craft_pdf::cos::Object as O;
-    let text = f.kind == pdfox_forms::FieldKind::Text;
+    let text = f.kind == baya_pdf_forms::FieldKind::Text;
     let first = f.value.first().map_or("", String::as_str);
     // The value is the one string `is` accepts.
     let one = |is: &dyn Fn(&str) -> bool| if text { is(first) } else { matches!(f.value.as_slice(), [old] if is(old)) };
@@ -1547,25 +1547,25 @@ pub(crate) fn on_data_replaced(doc: &mut craft_pdf::cos::Document, tpl: &Templat
 }
 
 /// A text value typed into the laid-out XFA date field `name` by another of its edit picture's
-/// patterns, written in the first ([`pdfox_xfa::typed_date`]); `None` for anything else.
+/// patterns, written in the first ([`baya_pdf_xfa::typed_date`]); `None` for anything else.
 /// `tpl` is the template the scripts use, when they run; otherwise it is read from `doc`.
 pub(crate) fn typed_date(
     doc: &craft_pdf::cos::Document,
     tpl: Option<&Template>,
     name: &str,
-    value: &pdfox_forms::FieldValue,
-) -> Option<pdfox_forms::FieldValue> {
-    let pdfox_forms::FieldValue::Text(text) = value else { return None };
-    let som = pdfox_xfa::fields_by_som(doc).into_iter().find_map(|(som, n)| (n == name).then_some(som))?;
+    value: &baya_pdf_forms::FieldValue,
+) -> Option<baya_pdf_forms::FieldValue> {
+    let baya_pdf_forms::FieldValue::Text(text) = value else { return None };
+    let som = baya_pdf_xfa::fields_by_som(doc).into_iter().find_map(|(som, n)| (n == name).then_some(som))?;
     let read;
     let tpl = match tpl {
         Some(t) => t,
         None => {
-            read = pdfox_xfa::template_of(doc).ok()?;
+            read = baya_pdf_xfa::template_of(doc).ok()?;
             &read
         }
     };
-    pdfox_xfa::typed_date(tpl, &som, text).map(pdfox_forms::FieldValue::Text)
+    baya_pdf_xfa::typed_date(tpl, &som, text).map(baya_pdf_forms::FieldValue::Text)
 }
 
 /// A button's click script (or any event, by SOM path and activity), then calculations.
@@ -1610,10 +1610,10 @@ pub(crate) fn on_focus(doc: &mut craft_pdf::cos::Document, tpl: &Template, som: 
 /// and a field's copies on several pages share one. `None` when the field has no widget
 /// `widget`: the field's own path is only for a widget that records none, so a widget index
 /// out of range never reaches the field (for a radio field, the group).
-pub(crate) fn widget_som(doc: &craft_pdf::cos::Document, field: &pdfox_forms::Field, widget: usize) -> Option<String> {
+pub(crate) fn widget_som(doc: &craft_pdf::cos::Document, field: &baya_pdf_forms::Field, widget: usize) -> Option<String> {
     let som_of = |obj: craft_pdf::cos::ObjRef| {
         let object = doc.get(obj);
-        object.as_dict()?.get(pdfox_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string().map(|s| s.to_text())
+        object.as_dict()?.get(baya_pdf_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string().map(|s| s.to_text())
     };
     let w = field.widgets.get(widget)?;
     som_of(w.obj).or_else(|| som_of(field.obj))
@@ -1622,43 +1622,43 @@ pub(crate) fn widget_som(doc: &craft_pdf::cos::Document, field: &pdfox_forms::Fi
 /// Does the live form give SOM path `som` an `activity` script?
 pub(crate) fn has_event(doc: &craft_pdf::cos::Document, tpl: &Template, som: &str, activity: &str) -> bool {
     // Page-master copies have a SOM path of their own on each page (`master[1]…`).
-    let uses = pdfox_xfa::page_area_uses(doc, tpl);
-    let live = pdfox_xfa::form_tree_paged(tpl, pdfox_xfa::data_of(doc).as_ref(), &pdfox_xfa::overrides(doc), &uses);
+    let uses = baya_pdf_xfa::page_area_uses(doc, tpl);
+    let live = baya_pdf_xfa::form_tree_paged(tpl, baya_pdf_xfa::data_of(doc).as_ref(), &baya_pdf_xfa::overrides(doc), &uses);
     live.events.iter().any(|e| e.som == som && e.activity == activity)
 }
 
 /// The SOM path of a generated field whose template has a click script.
-pub(crate) fn clickable_som(doc: &craft_pdf::cos::Document, tpl: &Template, field: &pdfox_forms::Field) -> Option<String> {
+pub(crate) fn clickable_som(doc: &craft_pdf::cos::Document, tpl: &Template, field: &baya_pdf_forms::Field) -> Option<String> {
     scripted_som(doc, tpl, field, "click")
 }
 
 /// The SOM path of a generated field whose template has an `activity` script.
-pub(crate) fn scripted_som(doc: &craft_pdf::cos::Document, tpl: &Template, field: &pdfox_forms::Field, activity: &str) -> Option<String> {
+pub(crate) fn scripted_som(doc: &craft_pdf::cos::Document, tpl: &Template, field: &baya_pdf_forms::Field, activity: &str) -> Option<String> {
     // The field's own SOM path: each page-master copy has one of its own (`master[1]…`).
     let object = doc.get(field.obj);
-    let som = object.as_dict()?.get(pdfox_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string()?.to_text();
-    let uses = pdfox_xfa::page_area_uses(doc, tpl);
-    let live = pdfox_xfa::form_tree_paged(tpl, pdfox_xfa::data_of(doc).as_ref(), &pdfox_xfa::overrides(doc), &uses);
+    let som = object.as_dict()?.get(baya_pdf_xfa::SOM_KEY).map(|s| doc.resolve(s))?.as_string()?.to_text();
+    let uses = baya_pdf_xfa::page_area_uses(doc, tpl);
+    let live = baya_pdf_xfa::form_tree_paged(tpl, baya_pdf_xfa::data_of(doc).as_ref(), &baya_pdf_xfa::overrides(doc), &uses);
     live.events.iter().any(|e| e.som == som && e.activity == activity).then_some(som)
 }
 
 /// The parsed template of a laid-out XFA form, kept for the document's life, when it has
 /// scripts to run (`None` otherwise: nothing about the form is scripted).
 pub(crate) fn template(doc: &craft_pdf::cos::Document) -> Option<Arc<Template>> {
-    pdfox_xfa::template_of(doc).ok().filter(pdfox_xfa::has_scripts).map(Arc::new)
+    baya_pdf_xfa::template_of(doc).ok().filter(baya_pdf_xfa::has_scripts).map(Arc::new)
 }
 
 /// Push buttons Baya PDF generated for XFA click scripts carry no PDF action (the script is
 /// XFA's, not Acrobat JavaScript): give them one that runs the script by the field's SOM path.
-pub(crate) fn mark_script_buttons(doc: &craft_pdf::cos::Document, fields: &mut [pdfox_forms::Field]) {
+pub(crate) fn mark_script_buttons(doc: &craft_pdf::cos::Document, fields: &mut [baya_pdf_forms::Field]) {
     for f in fields.iter_mut() {
-        if f.kind == pdfox_forms::FieldKind::PushButton
+        if f.kind == baya_pdf_forms::FieldKind::PushButton
             && f.button.is_none()
             && std::iter::once(f.obj)
                 .chain(f.widgets.iter().map(|w| w.obj))
-                .any(|r| doc.get(r).as_dict().is_some_and(|d| d.contains(pdfox_xfa::CLICK_KEY)))
+                .any(|r| doc.get(r).as_dict().is_some_and(|d| d.contains(baya_pdf_xfa::CLICK_KEY)))
         {
-            f.button = Some(pdfox_forms::af::ButtonAction::Script(String::new()));
+            f.button = Some(baya_pdf_forms::af::ButtonAction::Script(String::new()));
         }
     }
 }
@@ -1718,7 +1718,7 @@ mod tests {
     /// Verify that a shared layout name cannot cause a data-binding index to redirect pending focus.
     #[test]
     fn focus_shift_uses_the_som_index_when_data_binding_omits_the_segment() {
-        let (tpl, _) = pdfox_xfa::parse(
+        let (tpl, _) = baya_pdf_xfa::parse(
             r#"<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/">
                 <subform name="form"><area name="row"/><subform name="row"><occur min="1" max="4"/></subform></subform>
             </template>"#,
@@ -1772,13 +1772,13 @@ mod tests {
         let xml = format!(
             r#"<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="form" layout="tb">{fields}</subform></template>"#
         );
-        let (tpl, _) = pdfox_xfa::parse(&xml).unwrap();
-        let live = pdfox_xfa::form_tree(&tpl, None, &Default::default());
+        let (tpl, _) = baya_pdf_xfa::parse(&xml).unwrap();
+        let live = baya_pdf_xfa::form_tree(&tpl, None, &Default::default());
         let a = to_js(&live.root, &tpl);
         let b = to_js(&live.root, &tpl);
         // A tree built again (with a script's overrides) is still the form's: same copies.
-        let copy = pdfox_xfa::apply_overrides(&tpl, &Default::default());
-        let c = to_js(&pdfox_xfa::form_tree(&copy, None, &Default::default()).root, &tpl);
+        let copy = baya_pdf_xfa::apply_overrides(&tpl, &Default::default());
+        let c = to_js(&baya_pdf_xfa::form_tree(&copy, None, &Default::default()).root, &tpl);
         assert_eq!(a.children.len(), 2_000);
         for ((x, y), z) in a.children.iter().zip(&b.children).zip(&c.children) {
             assert!(Arc::ptr_eq(&x.props, &y.props) && Arc::ptr_eq(&x.props, &z.props));
@@ -1795,15 +1795,15 @@ mod tests {
                 r#"<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="form" layout="tb"><field name="{name}"><border><edge/></border></field></subform></template>"#
             )
         };
-        let (closed, _) = pdfox_xfa::parse(&xml("a")).unwrap();
-        let (open, _) = pdfox_xfa::parse(&xml("b")).unwrap();
-        let live = pdfox_xfa::form_tree(&closed, None, &Default::default());
+        let (closed, _) = baya_pdf_xfa::parse(&xml("a")).unwrap();
+        let (open, _) = baya_pdf_xfa::parse(&xml("b")).unwrap();
+        let live = baya_pdf_xfa::form_tree(&closed, None, &Default::default());
         let snapshot = to_js(&live.root, &closed);
         let copy = Arc::downgrade(&snapshot.children[0].props);
         drop(snapshot);
         assert!(copy.upgrade().is_some(), "kept for the form's next snapshot");
         // Another form's snapshot neither keeps nor needs this form's copies.
-        let other = to_js(&pdfox_xfa::form_tree(&open, None, &Default::default()).root, &open);
+        let other = to_js(&baya_pdf_xfa::form_tree(&open, None, &Default::default()).root, &open);
         assert!(!Arc::ptr_eq(&other.children[0].props, &copy.upgrade().unwrap_or_default()));
         drop(live);
         drop(closed);
@@ -1880,14 +1880,14 @@ mod tests {
     #[test]
     fn the_map_does_not_grow_with_trees_that_are_gone() {
         let xml = r#"<template xmlns="http://www.xfa.org/schema/xfa-template/3.3/"><subform name="form" layout="tb"><field name="a"><border><edge/></border></field><field name="b"/></subform></template>"#;
-        let (tpl, _) = pdfox_xfa::parse(xml).unwrap();
-        let live = pdfox_xfa::form_tree(&tpl, None, &Default::default());
+        let (tpl, _) = baya_pdf_xfa::parse(xml).unwrap();
+        let live = baya_pdf_xfa::form_tree(&tpl, None, &Default::default());
         drop(to_js(&live.root, &tpl));
         let own = props_copies(&tpl).map_or(0, |c| c.len());
         assert!(own >= 3, "{own}");
         for _ in 0..500 {
-            let (again, _) = pdfox_xfa::parse(xml).unwrap();
-            drop(to_js(&pdfox_xfa::form_tree(&again, None, &Default::default()).root, &tpl));
+            let (again, _) = baya_pdf_xfa::parse(xml).unwrap();
+            drop(to_js(&baya_pdf_xfa::form_tree(&again, None, &Default::default()).root, &tpl));
         }
         assert_eq!(props_copies(&tpl).map_or(0, |c| c.len()), own);
     }
@@ -1897,7 +1897,7 @@ mod tests {
     /// nothing on the form.
     #[test]
     fn a_click_script_reads_field_properties() {
-        let template = pdfox_xfa::fixtures::scripted_template()
+        let template = baya_pdf_xfa::fixtures::scripted_template()
             .replace(
                 r#"<field name="hello" w="1in" h="0.3in"><ui><button/></ui>"#,
                 r#"<field name="hello" w="1in" h="0.3in"><ui><button/></ui><border><fill><color value="200,200,255"/></fill></border>"#,
@@ -1908,7 +1908,7 @@ mod tests {
             );
         let mut s = crate::Session::new();
         s.set_javascript(true);
-        let id = s.open("props.pdf", None, Arc::new(pdfox_xfa::fixtures::shell(&template)), None).unwrap();
+        let id = s.open("props.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
         let _ = s.take_js_output(id);
         let fields =
             |s: &crate::Session| s.get(id).unwrap().form.iter().map(|f| (f.name.clone(), f.value.clone(), f.read_only())).collect::<Vec<_>>();
@@ -1917,14 +1917,14 @@ mod tests {
         assert!(out.error.is_none(), "{out:?}");
         assert_eq!(
             out.alerts,
-            [pdfox_js::Message::plain("button|200,200,255|visible|numericEdit|Quantity must be 100 or less|error|-1|checkButton|true|false")]
+            [baya_pdf_js::Message::plain("button|200,200,255|visible|numericEdit|Quantity must be 100 or less|error|-1|checkButton|true|false")]
         );
         assert!(s.take_js_output(id).errors.is_empty());
         assert_eq!(fields(&s), before, "a property write changes nothing yet");
     }
 
-    fn field(obj: craft_pdf::cos::ObjRef, kind: pdfox_forms::FieldKind, value: &[&str]) -> pdfox_forms::Field {
-        pdfox_forms::Field {
+    fn field(obj: craft_pdf::cos::ObjRef, kind: baya_pdf_forms::FieldKind, value: &[&str]) -> baya_pdf_forms::Field {
+        baya_pdf_forms::Field {
             name: "f".into(),
             obj,
             kind,
@@ -1939,7 +1939,7 @@ mod tests {
             quadding: 0,
             tooltip: None,
             widgets: Vec::new(),
-            actions: pdfox_forms::af::Actions::default(),
+            actions: baya_pdf_forms::af::Actions::default(),
             button: None,
         }
     }
@@ -1950,14 +1950,14 @@ mod tests {
         if let Some(v) = v {
             d.set(b"V".to_vec(), v);
         }
-        d.set(pdfox_xfa::SOM_KEY.to_vec(), craft_pdf::cos::Object::String(craft_pdf::cos::PdfString::text("form[0].f[0]")));
+        d.set(baya_pdf_xfa::SOM_KEY.to_vec(), craft_pdf::cos::Object::String(craft_pdf::cos::PdfString::text("form[0].f[0]")));
         doc.add(d)
     }
 
     #[test]
     fn changed_values_are_found_in_place() {
         use craft_pdf::cos::{Object as O, PdfString};
-        use pdfox_forms::FieldKind as K;
+        use baya_pdf_forms::FieldKind as K;
         let s = |t: &str| O::String(PdfString::text(t));
         let mut doc = craft_pdf::cos::Document::new_empty();
         let same = |doc: &mut craft_pdf::cos::Document, kind, old: &[&str], v: Option<O>| {
@@ -2002,17 +2002,17 @@ mod tests {
     #[test]
     fn unchanged_values_return_before_the_template_is_read() {
         use craft_pdf::cos::{Object as O, PdfString};
-        use pdfox_forms::FieldKind as K;
+        use baya_pdf_forms::FieldKind as K;
         // Laid out, but with no XFA packets: reading the template fails.
         let mut doc = craft_pdf::cos::Document::new_empty();
         let mut acro = craft_pdf::cos::Dict::new();
-        acro.set(pdfox_xfa::LAYOUT_KEY.to_vec(), craft_pdf::cos::Dict::new());
+        acro.set(baya_pdf_xfa::LAYOUT_KEY.to_vec(), craft_pdf::cos::Dict::new());
         let acro = doc.add(acro);
         let root = doc.root().unwrap_or_else(|| panic!("no catalog"));
         let mut catalog = doc.get(root).as_dict().cloned().unwrap_or_default();
         catalog.set(b"AcroForm".to_vec(), O::Ref(acro));
         doc.set(root, catalog);
-        assert!(pdfox_xfa::existing_layout(&doc).is_some());
+        assert!(baya_pdf_xfa::existing_layout(&doc).is_some());
         let text = field_dict(&mut doc, Some(O::String(PdfString::text("same"))));
         let list = field_dict(&mut doc, Some(O::Array(vec![O::String(PdfString::text("a")), O::String(PdfString::text("b"))])));
         let check = field_dict(&mut doc, Some(O::name("Yes")));

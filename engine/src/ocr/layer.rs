@@ -5,8 +5,8 @@
 use std::collections::BTreeMap;
 
 use craft_pdf::cos::{Dict, Document, Object, Stream};
-use pdfox_edit::EditError;
-use pdfox_ocr::PlacedWord;
+use baya_pdf_edit::EditError;
+use baya_pdf_ocr::PlacedWord;
 
 /// Refuse oversized text or invalid geometry before cloning words or allocating fonts.
 /// These limits apply to the complete input, including all editable export pages.
@@ -38,10 +38,10 @@ pub(crate) fn add_text(doc: &mut Document, page: usize, words: &[PlacedWord]) ->
             .chars()
             .all(|c| matches!(c, '\u{20}'..='\u{7e}' | '\u{a0}'..='\u{ff}' | '€' | '‚' | '„' | '…' | '‘' | '’' | '“' | '”' | '•' | '–' | '—' | '™'))
     }) {
-        pdfox_edit::stamp(doc, page, "OCR", pdfox_ocr::text_layer(words, &pdfox_fonts::TextPlan::default()))?;
+        baya_pdf_edit::stamp(doc, page, "OCR", baya_pdf_ocr::text_layer(words, &baya_pdf_fonts::TextPlan::default()))?;
         return Ok(());
     }
-    let p = pdfox_model::pages(doc).get(page).cloned().ok_or_else(|| EditError::Invalid("OCR page does not exist".into()))?;
+    let p = baya_pdf_model::pages(doc).get(page).cloned().ok_or_else(|| EditError::Invalid("OCR page does not exist".into()))?;
     let mut res = p.dict.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     let mut fonts = res.get(b"Font").map(|f| doc.resolve(f)).and_then(|f| f.as_dict().cloned()).unwrap_or_default();
     let chars: Vec<char> = words.iter().flat_map(|w| w.text.chars()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
@@ -97,7 +97,7 @@ pub(crate) fn add_text(doc: &mut Document, page: usize, words: &[PlacedWord]) ->
     res.set(b"Font".to_vec(), Object::Dict(fonts));
     doc.update_dict(p.obj, |d| d.set(b"Resources".to_vec(), Object::Dict(res)))?;
     // `3 Tr` and the font are graphics state, which `ET` doesn't reset: like
-    // `pdfox_ocr::text_layer` (#3029), the text is drawn inside `q … Q` so the invisible
+    // `baya_pdf_ocr::text_layer` (#3029), the text is drawn inside `q … Q` so the invisible
     // rendering mode cannot leak into later content streams on the page.
     let mut content = String::from("/OCR BMC\nq\nBT\n3 Tr\n");
     for w in words {
@@ -140,6 +140,6 @@ pub(crate) fn add_text(doc: &mut Document, page: usize, words: &[PlacedWord]) ->
         }
     }
     content.push_str("ET\nQ\nEMC\n");
-    pdfox_edit::stamp(doc, page, "OCR", content.into_bytes())?;
+    baya_pdf_edit::stamp(doc, page, "OCR", content.into_bytes())?;
     Ok(())
 }

@@ -2,7 +2,7 @@
 use std::collections::HashSet;
 
 /// The manifest's file name inside an add-on folder.
-pub const MANIFEST_FILE: &str = "pdfox-ocr-model.txt";
+pub const MANIFEST_FILE: &str = "baya-pdf-ocr-model.txt";
 
 /// Largest manifest accepted, in bytes.
 pub const MAX_MANIFEST_BYTES: usize = 16 * 1024;

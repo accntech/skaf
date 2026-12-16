@@ -86,14 +86,14 @@ fn resolve<T>(doc: &Document, object: &Object, read: impl FnOnce(&Object) -> T) 
 
 #[cfg(test)]
 fn exceeded(doc: &Document, objects: &[(ObjRef, Arc<Object>)], content: &HashSet<ObjRef>) -> Exceeded {
-    exceeded_on_pages(doc, objects, content, &pdfox_model::pages(doc))
+    exceeded_on_pages(doc, objects, content, &baya_pdf_model::pages(doc))
 }
 
 pub(crate) fn exceeded_on_pages(
     doc: &Document,
     objects: &[(ObjRef, Arc<Object>)],
     content: &HashSet<ObjRef>,
-    pages: &[pdfox_model::Page],
+    pages: &[baya_pdf_model::Page],
 ) -> Exceeded {
     let mut found = Exceeded::default();
     found.inspect(Visit::Dictionary(doc.trailer()));

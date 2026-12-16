@@ -30,12 +30,19 @@ impl Models {
         let mut paths = vec![exe_dir.join("models")];
         if let Some(root) = exe_dir.parent() {
             paths.push(root.join("Resources/models"));
-            paths.push(root.join("share/pdfox/models"));
+            paths.push(root.join("share/baya-pdf/models"));
+            let legacy = root.join("share/pdfox/models");
+            if legacy.is_dir() {
+                paths.push(legacy);
+            }
         }
         paths
     }
     pub fn search_dirs() -> Vec<PathBuf> {
-        let mut result: Vec<_> = std::env::var_os("PDFOX_MODELS").filter(|d| !d.is_empty()).map(PathBuf::from).into_iter().collect();
+        let override_dir = std::env::var_os("BAYA_PDF_MODELS")
+            .or_else(|| std::env::var_os("PDFOX_MODELS"))
+            .filter(|dir| !dir.is_empty());
+        let mut result: Vec<_> = override_dir.into_iter().map(PathBuf::from).collect();
         if let Ok(path) = std::env::current_exe()
             && let Some(folder) = path.parent()
         {
@@ -322,7 +329,7 @@ mod tests {
         }
     }
 
-    /// Existing source builds and PDFOX_MODELS overrides retain their complete RTEN pair.
+    /// Existing source builds and BAYA_PDF_MODELS overrides retain their complete RTEN pair.
     #[test]
     fn model_discovery_keeps_legacy_only_installations() {
         let dir = tempfile::tempdir().unwrap();

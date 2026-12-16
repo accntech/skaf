@@ -307,8 +307,8 @@ pub(crate) fn rewritten_contents(doc: &mut Document, streams: &[ContentStream], 
     }
     Ok(Object::Array(refs))
 }
-pub(crate) fn page_dict(doc: &Document, page: usize) -> Result<pdfox_model::Page, EditError> {
-    pdfox_model::page_at(doc, page).ok_or(EditError::NoSuchPage(page))
+pub(crate) fn page_dict(doc: &Document, page: usize) -> Result<baya_pdf_model::Page, EditError> {
+    baya_pdf_model::page_at(doc, page).ok_or(EditError::NoSuchPage(page))
 }
 fn fill_color(fill: &[Op]) -> [f64; 3] {
     for op in fill.iter().rev() {
@@ -496,17 +496,17 @@ pub(crate) fn word_lines(doc: &Document, page: usize) -> Result<Vec<TextLine>, E
     extract(doc, &page_dict(doc, page)?, Mode::Word, None)
 }
 /// Return the glyph text even when the author supplied alternative reading text.
-pub fn glyph_text_lines(doc: &Document, page: &pdfox_model::Page) -> Result<Vec<TextLine>, EditError> {
+pub fn glyph_text_lines(doc: &Document, page: &baya_pdf_model::Page) -> Result<Vec<TextLine>, EditError> {
     extract(doc, page, Mode::Glyph, None)
 }
 pub fn glyph_text_lines_with_blank_clips(
     doc: &Document,
-    page: &pdfox_model::Page,
+    page: &baya_pdf_model::Page,
     blank_clips: &mut HashSet<usize>,
 ) -> Result<Vec<TextLine>, EditError> {
     extract(doc, page, Mode::Glyph, Some(blank_clips))
 }
-fn extract(doc: &Document, page: &pdfox_model::Page, mode: Mode, mut blanks: Option<&mut HashSet<usize>>) -> Result<Vec<TextLine>, EditError> {
+fn extract(doc: &Document, page: &baya_pdf_model::Page, mode: Mode, mut blanks: Option<&mut HashSet<usize>>) -> Result<Vec<TextLine>, EditError> {
     let mut owner = None;
     let mut meta = None;
     let empty = Dict::new();

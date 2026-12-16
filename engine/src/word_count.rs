@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 
 use craft_pdf::cos::{Dict, ObjRef, Object};
-use pdfox_render::{PageRenderer, text::TextFilter};
+use baya_pdf_render::{PageRenderer, text::TextFilter};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::export::ExportSource;
@@ -134,7 +134,7 @@ fn exclusions(source: &ExportSource, options: Options) -> Result<(Exclusions, bo
         return Ok((HashMap::new(), options.exclude_tables || options.exclude_code));
     };
     let roles = root.get(b"RoleMap").map(|o| doc.resolve(o)).and_then(|o| o.as_dict().cloned()).unwrap_or_default();
-    let pages = pdfox_model::pages(&doc);
+    let pages = baya_pdf_model::pages(&doc);
     let page_index: HashMap<_, _> = pages.iter().enumerate().map(|(index, page)| (page.obj, index)).collect();
     let mut stack = root.get(b"K").map(|k| vec![(k.clone(), None::<ObjRef>, false, 0usize)]).unwrap_or_default();
     let mut seen = HashSet::new();

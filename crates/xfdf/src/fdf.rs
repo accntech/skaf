@@ -173,7 +173,7 @@ impl<'a> Export<'a> {
 
     fn fields(&mut self) -> Result<Object, DataError> {
         let mut records = Vec::new();
-        for field in pdfox_forms::fields(self.source) {
+        for field in baya_pdf_forms::fields(self.source) {
             if matches!(field.kind, FieldKind::PushButton | FieldKind::Signature) {
                 continue;
             }
@@ -188,7 +188,7 @@ impl<'a> Export<'a> {
             let value = match field.kind {
                 FieldKind::CheckBox | FieldKind::Radio => {
                     let name = field.export_values();
-                    Object::Name(pdfox_forms::name_bytes(name.first().map_or("Off", String::as_str)))
+                    Object::Name(baya_pdf_forms::name_bytes(name.first().map_or("Off", String::as_str)))
                 }
                 FieldKind::List if values.len() > 1 => Object::Array(values.iter().map(|value| PdfString::text(value).into()).collect()),
                 _ => PdfString::text(values.first().map_or("", String::as_str)).into(),
@@ -200,7 +200,7 @@ impl<'a> Export<'a> {
     }
 
     fn annotations(&mut self) -> Result<Object, DataError> {
-        let pages = pdfox_model::pages(self.source);
+        let pages = baya_pdf_model::pages(self.source);
         self.page_ids = pages.iter().map(|page| page.obj).collect();
         let mut arrays = Vec::new();
         let mut reserved = Vec::new();
@@ -347,7 +347,7 @@ pub(crate) fn walk_fdf(
             };
             match resolved.get() {
                 Object::String(text) => push(text.to_text())?,
-                Object::Name(name) => push(pdfox_forms::name_text(name))?,
+                Object::Name(name) => push(baya_pdf_forms::name_text(name))?,
                 Object::Array(items) => {
                     for item in items {
                         budget.spend(1, 0)?;
@@ -460,7 +460,7 @@ pub(crate) fn import_fdf(target: &mut Document, bytes: &[u8]) -> Result<Report, 
         walk_fdf(&source, entries, "", &mut values, 0, &mut Vec::new(), &mut copy.budget)?;
     }
 
-    let pages = pdfox_model::pages(copy.target);
+    let pages = baya_pdf_model::pages(copy.target);
     let mut placed = HashMap::new();
     let mut pending = HashMap::new();
     let mut report = Report::default();

@@ -35,7 +35,7 @@ pub fn extract_images(doc: &Document, pages: &[usize], min_side: u32) -> ImageEx
 }
 
 pub(crate) fn extract_images_within(doc: &Document, pages: &[usize], min_side: u32, budget: &mut ImageBudget, max_bytes: usize) -> ImageExport {
-    let tree = pdfox_model::pages(doc);
+    let tree = baya_pdf_model::pages(doc);
     let mut converter = Decoder { doc, budget };
     let mut found = ImageExport::default();
     let mut remaining = max_bytes;

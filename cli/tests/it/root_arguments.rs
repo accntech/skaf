@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 const CANARY: &[u8] = b"KEEP EXISTING DESTINATION\n";
 
 struct TestDir(PathBuf);
@@ -14,7 +14,7 @@ impl TestDir {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         for _ in 0..128 {
             let path = std::env::temp_dir().join(format!(
-                "pdfox-root-arguments-{}-{}",
+                "baya-pdf-root-arguments-{}-{}",
                 std::process::id(),
                 NEXT.fetch_add(1, Ordering::Relaxed)
             ));
@@ -82,7 +82,7 @@ fn malformed_root_fails_before_a_script_can_overwrite_a_file() {
             );
             assert_eq!(
                 String::from_utf8(out.stderr).unwrap().trim(),
-                format!("pdfox-cli: run: {diagnostic}")
+                format!("baya-pdf-cli: run: {diagnostic}")
             );
             assert!(
                 out.stdout.is_empty(),
@@ -104,7 +104,7 @@ fn malformed_root_fails_before_direct_tool_argument_validation() {
     assert_eq!(out.status.code(), Some(1));
     assert_eq!(
         String::from_utf8(out.stderr).unwrap().trim(),
-        "pdfox-cli: run: --root needs a directory value"
+        "baya-pdf-cli: run: --root needs a directory value"
     );
     assert!(out.stdout.is_empty());
 }

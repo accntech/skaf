@@ -14,13 +14,13 @@ use super::types::{
     Shape, Style, StyleChange, TextReplacement,
 };
 use super::{AnnotError, Dict, Document, HashMap, HashSet, ObjRef, Object, PdfString, appearance};
-use pdfox_fonts::Std14;
+use baya_pdf_fonts::Std14;
 use std::fmt::Write;
 
 /// A comment another program drew, whose text the standard fonts can't draw. Redrawing it would
 /// replace those characters with `?`, so the edit is refused before the dictionary changes.
 pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotError> {
-    if pdfox_fonts::undrawn_mark(d).is_some() {
+    if baya_pdf_fonts::undrawn_mark(d).is_some() {
         return Ok(());
     }
     let Some(appearance) = d.get(b"AP") else { return Ok(()) };
@@ -41,7 +41,7 @@ pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotE
 /// Thai typed into a text box (`free_text`) that this build can't draw (it has no Thai face): refused
 /// with what to do, rather than drawn as `?`.
 pub(crate) fn refuse_undrawable_thai(free_text: bool, text: &str) -> Result<(), AnnotError> {
-    if free_text && let Some(reason) = pdfox_fonts::shaped_text::thai_refusal(text) {
+    if free_text && let Some(reason) = baya_pdf_fonts::shaped_text::thai_refusal(text) {
         return Err(AnnotError::Undrawable(reason));
     }
     Ok(())
@@ -448,7 +448,7 @@ fn fitted_box(doc: &Document, d: &Dict, text: &str) -> Option<[f64; 4]> {
         let longest = text.lines().map(|line| measure(line, size)).fold(0.0, f64::max);
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
-    let lines = pdfox_fonts::wrap_with(text, size, (width - 2.0 * pad).max(1.0), measure);
+    let lines = baya_pdf_fonts::wrap_with(text, size, (width - 2.0 * pad).max(1.0), measure);
     let height = appearance::text_lines_height(&lines, size) + 2.0 * pad + 2.0;
     Some([x, top - height, x + width, top])
 }
@@ -827,7 +827,7 @@ fn text_extent(d: &Dict, wrap: f64) -> [f64; 2] {
     let text = d.get(b"Contents").and_then(Object::as_string).map(PdfString::to_text).unwrap_or_default();
     let style = text_style::text_style(d, None);
     let measure = |text: &str, size| appearance::text_width_in(style.face, text, size);
-    let lines = pdfox_fonts::wrap_with(&text, style.size, wrap.max(1.0), measure);
+    let lines = baya_pdf_fonts::wrap_with(&text, style.size, wrap.max(1.0), measure);
     let height = appearance::text_lines_height(&lines, style.size);
     let width = lines.iter().fold(0.0_f64, |width, line| width.max(measure(line, style.size)));
     [width, height]
@@ -1659,7 +1659,7 @@ fn pair_points(d: &Dict, key: &[u8]) -> Option<Vec<[f64; 2]>> {
 /// /Replace`. The strikeout is its subordinate (`/IRT` to the caret, `/RT /Group`, `/IT
 /// /StrikeOutTextEdit`) with no `/Contents`, since a reader ignores a subordinate's text.
 /// Groups written before this the other way round (the strikeout primary, the text only on
-/// the caret) still list their text: see `pdfox_render::fill_group_text`.
+/// the caret) still list their text: see `baya_pdf_render::fill_group_text`.
 ///
 /// The two annotations need their own `/NM`: XFDF names a reply by the `/NM` of what it replies
 /// to, so one id for both writes `inreplyto` equal to the strikeout's own `name`, and a reader that

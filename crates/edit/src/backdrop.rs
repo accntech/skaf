@@ -116,7 +116,7 @@ impl Paint {
 /// The backdrop `page` (0-based) paints, if any. Finding the page walks the page tree, so to
 /// check many pages use [`page_backdrops`], which walks it once.
 pub fn page_backdrop(doc: &Document, page: usize) -> Result<Option<Backdrop>, EditError> {
-    let all = pdfox_model::pages(doc);
+    let all = baya_pdf_model::pages(doc);
     let p = all.get(page).ok_or(EditError::NoSuchPage(page))?;
     Ok(scan(doc, p, None).map(|(b, _)| b))
 }
@@ -125,7 +125,7 @@ pub fn page_backdrop(doc: &Document, page: usize) -> Result<Option<Backdrop>, Ed
 /// A page past the end has none, and doesn't hide what the others paint: a page count taken
 /// elsewhere (the viewer's) can disagree with the page tree's on a malformed document.
 pub fn page_backdrops(doc: &Document, pages: &[usize]) -> Vec<Option<Backdrop>> {
-    let all = pdfox_model::pages(doc);
+    let all = baya_pdf_model::pages(doc);
     pages.iter().map(|&p| all.get(p).and_then(|page| scan(doc, page, None)).map(|(b, _)| b)).collect()
 }
 
@@ -133,7 +133,7 @@ pub fn page_backdrops(doc: &Document, pages: &[usize]) -> Vec<Option<Backdrop>> 
 /// couldn't turn back on: a tagged copy is still in their content, with no background over it.
 /// They look the same on white paper.
 pub fn backdrops_left_off(doc: &Document) -> Vec<usize> {
-    pdfox_model::pages(doc)
+    baya_pdf_model::pages(doc)
         .iter()
         .enumerate()
         .filter_map(|(number, page)| {
@@ -154,7 +154,7 @@ pub fn backdrops_left_off(doc: &Document) -> Vec<usize> {
 
 /// Replace `page`'s white backdrop fill, if it has one (see the module doc). Returns whether it
 /// did; when it did, `page` no longer matches the document. A picture backdrop is left alone.
-pub(crate) fn replace(doc: &mut Document, page: &pdfox_model::Page) -> Result<bool, EditError> {
+pub(crate) fn replace(doc: &mut Document, page: &baya_pdf_model::Page) -> Result<bool, EditError> {
     let Some((Backdrop::Fill, Some(found))) = scan(doc, page, None) else { return Ok(false) };
     let Some((piece, offset)) = found.place() else { return Ok(false) };
     let Some(&(slot, original)) = found.refs.get(piece) else { return Ok(false) };
@@ -196,7 +196,7 @@ fn copied_stream_dict(source: &Dict) -> Dict {
 /// Turn the fills [`replace`] turned off on `page` back on, where [`restored_copy`] finds that
 /// safe; a copy listed in several slots is restored in each. Returns how many slots it restored.
 /// A copy it can't restore stays as it is, tag and all, so [`backdrops_left_off`] names its page.
-pub(crate) fn restore(doc: &mut Document, page: &pdfox_model::Page) -> Result<usize, EditError> {
+pub(crate) fn restore(doc: &mut Document, page: &baya_pdf_model::Page) -> Result<usize, EditError> {
     let mut entries = crate::place::contents(doc, page)?;
     let mut substitutions = HashMap::new();
     let mut restored = 0;
@@ -232,7 +232,7 @@ fn reusable_backdrop(doc: &Document, reference: ObjRef, bytes: &[u8]) -> bool {
 /// copy, or when turning the fill on could paint over something: the operators before the fill
 /// changed since (their hash no longer matches), or the page would no longer paint the fill
 /// first, covering it. What comes after the fill (an edit, a redaction) is kept as it is.
-fn restored_copy(doc: &Document, page: &pdfox_model::Page, copy: ObjRef) -> Option<(Vec<u8>, Dict, Option<ObjRef>)> {
+fn restored_copy(doc: &Document, page: &baya_pdf_model::Page, copy: ObjRef) -> Option<(Vec<u8>, Dict, Option<ObjRef>)> {
     let object = doc.get(copy);
     let Object::Stream(stream) = object.as_ref() else { return None };
     let fields = doc.resolve(stream.dict.get(TAG)?);
@@ -367,7 +367,7 @@ fn bytes(kind: u8, b: &[u8], h: &mut Sha256) {
 
 /// Find the backdrop, and for a fill, where it is. With `swap`, that stream reads as those bytes
 /// instead of its own (to check a change before making it).
-fn scan(doc: &Document, page: &pdfox_model::Page, swap: Option<(ObjRef, &[u8])>) -> Option<(Backdrop, Option<Found>)> {
+fn scan(doc: &Document, page: &baya_pdf_model::Page, swap: Option<(ObjRef, &[u8])>) -> Option<(Backdrop, Option<Found>)> {
     let contents = page.dict.get(b"Contents")?;
     let object = doc.resolve(contents);
     let entries = object.as_array().map_or(std::slice::from_ref(contents), Vec::as_slice);

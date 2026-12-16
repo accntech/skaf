@@ -1,7 +1,7 @@
 //! Text box and note geometry is measured in page points. Only grip sizes, line thickness
 //! and pointer tolerances are measured in screen pixels.
 use super::*;
-use pdfox_engine::TextFrame;
+use baya_pdf_engine::TextFrame;
 type Point2 = [f64; 2];
 
 #[derive(Clone, Copy, Debug, PartialEq)]

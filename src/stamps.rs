@@ -114,7 +114,7 @@ impl Editor {
             let dy = [0.20, 0., -0.20][settings.layout] * f64::from(shortest);
             Edit::AddWatermark {
                 pages,
-                settings: pdfox_engine::Watermark {
+                settings: baya_pdf_engine::Watermark {
                     text: input.to_string(),
                     opacity: ALPHA[settings.opacity],
                     rotation: [45., 0., -45.][settings.style],
@@ -126,7 +126,7 @@ impl Editor {
             }
         } else {
             let start_number = d.form.parse_number(&input)? as u32;
-            let mut settings_pdf = pdfox_engine::HeaderFooter {
+            let mut settings_pdf = baya_pdf_engine::HeaderFooter {
                 start_number,
                 font_size: 11.,
                 ..Default::default()

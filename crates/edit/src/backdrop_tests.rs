@@ -61,7 +61,7 @@ fn page(pieces: &[&str]) -> Document {
 
 /// The decoded content of a page, stream by stream.
 fn streams(doc: &Document) -> Vec<String> {
-    let p = &pdfox_model::pages(doc)[0];
+    let p = &baya_pdf_model::pages(doc)[0];
     let list = match p.dict.get(b"Contents").map(|c| doc.resolve(c)).as_deref() {
         Some(Object::Array(a)) => a.clone(),
         _ => vec![],
@@ -205,7 +205,7 @@ fn replacing_can_be_turned_off() {
 /// Rewrite the page's backdrop copy (the stream after the background) as another tool would:
 /// Edit text and redaction keep its dictionary and change its bytes.
 fn rewrite_copy(doc: &mut Document, bytes: &str) -> ObjRef {
-    let p = &pdfox_model::pages(doc)[0];
+    let p = &baya_pdf_model::pages(doc)[0];
     let Some(Object::Array(list)) = p.dict.get(b"Contents").cloned() else { panic!("contents") };
     let Object::Ref(copy) = list[1] else { panic!("a reference") };
     let Object::Stream(s) = (*doc.get(copy)).clone() else { panic!("a stream") };
@@ -252,7 +252,7 @@ fn a_fill_that_would_cover_content_painted_before_it_stays_off() {
     // A tool puts a stream of its own before the copy, untagged: turning the fill back on would
     // now paint white over that text.
     let over = doc.add(Object::Stream(Stream::flate(craft_pdf::cos::Dict::new(), b"BT /F1 9 Tf 10 10 Td (Over) Tj ET")));
-    let p = pdfox_model::pages(&doc)[0].clone();
+    let p = baya_pdf_model::pages(&doc)[0].clone();
     let Some(Object::Array(mut list)) = p.dict.get(b"Contents").cloned() else { panic!("contents") };
     list.insert(1, Object::Ref(over));
     doc.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), Object::Array(list))).unwrap();
@@ -441,14 +441,14 @@ fn a_background_over_many_pages_replaces_each_backdrop_and_removing_restores_the
     // are checked against the document as it is after the earlier ones.
     let mut doc = many_pages(4);
     let all = [0, 1, 2, 3];
-    let before: Vec<Object> = pdfox_model::pages(&doc).iter().filter_map(|p| p.dict.get(b"Contents").cloned()).collect();
+    let before: Vec<Object> = baya_pdf_model::pages(&doc).iter().filter_map(|p| p.dict.get(b"Contents").cloned()).collect();
     add_background(&mut doc, &all, &red(), true).unwrap();
     assert_eq!(page_backdrops(&doc, &all), [None; 4]);
     // Update: the backdrops are gone already, so nothing is copied again.
     add_background(&mut doc, &all, &red(), true).unwrap();
     assert_eq!(page_backdrops(&doc, &all), [None; 4]);
     remove_marks(&mut doc, &all, MarkKind::Background).unwrap();
-    let after: Vec<Object> = pdfox_model::pages(&doc).iter().filter_map(|p| p.dict.get(b"Contents").cloned()).collect();
+    let after: Vec<Object> = baya_pdf_model::pages(&doc).iter().filter_map(|p| p.dict.get(b"Contents").cloned()).collect();
     let refs = |list: &[Object]| -> Vec<Vec<Object>> {
         list.iter()
             .map(|c| match &*doc.resolve(c) {
@@ -487,7 +487,7 @@ fn the_backdrop_copy_keeps_the_original_dictionary_less_its_old_encoding() {
     let mut doc = build(&objs);
     add_background(&mut doc, &[0], &red(), false).unwrap();
     let doc = reopen(&doc);
-    let p = &pdfox_model::pages(&doc)[0];
+    let p = &baya_pdf_model::pages(&doc)[0];
     let Some(Object::Array(list)) = p.dict.get(b"Contents").map(|c| (*doc.resolve(c)).clone()) else { panic!("contents") };
     let Object::Stream(copy) = &*doc.resolve(&list[1]) else { panic!("a stream") };
     assert!(copy.dict.get(b"Vendor").is_some(), "unknown entries survive");
@@ -598,7 +598,7 @@ fn compressed_backdrop_content_is_refused_before_expanding_past_the_scan_budget(
     let mut bytes = b"1 g 0 0 300 200 re f\n".to_vec();
     bytes.resize(2 * 1024 * 1024, b' ');
     let source = doc.add(Object::Stream(Stream::flate(Dict::new(), &bytes)));
-    let page = pdfox_model::pages(&doc)[0].obj;
+    let page = baya_pdf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(source))).unwrap();
     assert_eq!(page_backdrop(&doc, 0).unwrap(), None);
     add_background(&mut doc, &[0], &red(), false).unwrap();

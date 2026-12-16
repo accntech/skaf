@@ -26,7 +26,7 @@ pub(crate) fn decoded_contents(doc: &Document, page: &Dict, budget: &mut DecodeB
 }
 
 pub fn keep_printed(doc: &mut Document, content: Content) {
-    for page in pdfox_model::pages(doc) {
+    for page in baya_pdf_model::pages(doc) {
         let retained = page.dict.get(b"Annots").map(|array| {
             doc.resolve(array)
                 .as_array()
@@ -241,7 +241,7 @@ struct Mark {
     promote: bool,
 }
 
-fn markings(doc: &Document, page: &pdfox_model::Page, content: Content, index: usize) -> Result<Vec<Mark>, PrintError> {
+fn markings(doc: &Document, page: &baya_pdf_model::Page, content: Content, index: usize) -> Result<Vec<Mark>, PrintError> {
     let mut result = Vec::new();
     let array = page.dict.get(b"Annots").map(|value| doc.resolve(value));
     for raw in array.as_ref().and_then(|array| array.as_array()).into_iter().flatten() {
@@ -291,7 +291,7 @@ fn real_array(points: &[f64]) -> Object {
 
 pub(crate) fn page_form(
     doc: &mut Document,
-    pages: &[pdfox_model::Page],
+    pages: &[baya_pdf_model::Page],
     index: usize,
     content: Content,
     promoted: &mut HashMap<ObjRef, ObjRef>,
@@ -404,7 +404,7 @@ fn decorations(bytes: &mut Vec<u8>, sheet: &Sheet) {
 
 /// Emit a new catalog and sheet tree. The caller enforces printing permission.
 pub fn impose(source: &Document, settings: &Settings) -> Result<Vec<u8>, PrintError> {
-    let pages = pdfox_model::pages(source);
+    let pages = baya_pdf_model::pages(source);
     #[cfg(test)]
     PAGES_LISTED.with(|counter| counter.set(counter.get() + pages.len()));
     let size: Vec<_> = pages.iter().map(|page| page.display_size(source)).collect();

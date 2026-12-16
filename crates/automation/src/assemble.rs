@@ -4,8 +4,8 @@ use super::paths::{child, read_input, unused, write_atomic};
 use super::{Arc, Automation, CombineSource, Edit, Path, PathBuf, Value, json};
 
 use super::printing::bad;
-use pdfox_engine::{BoxSpec, ImagePage, ImageResolution, PageBox, SourceKind, Transition, TransitionSpec};
-use pdfox_organize::{FieldConflicts, SplitBy};
+use baya_pdf_engine::{BoxSpec, ImagePage, ImageResolution, PageBox, SourceKind, Transition, TransitionSpec};
+use baya_pdf_organize::{FieldConflicts, SplitBy};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 fn image_page(a: &Args) -> Result<ImagePage> {
@@ -79,10 +79,10 @@ impl Automation {
                 } else {
                     let input = a.opt_str("path")?.ok_or_else(|| bad("text needs `text` or `path`"))?;
                     let file = self.resolve(input, false)?;
-                    (stem(&file, ""), Cow::Owned(pdfox_engine::decode_text(&read_input(&file)?)))
+                    (stem(&file, ""), Cow::Owned(baya_pdf_engine::decode_text(&read_input(&file)?)))
                 };
                 let pdf = self.session.create_from_text(&title, &body).map_err(|e| match e {
-                    pdfox_engine::EditError::Create(pdfox_engine::CreateError::Invalid(msg)) => bad(msg),
+                    baya_pdf_engine::EditError::Create(baya_pdf_engine::CreateError::Invalid(msg)) => bad(msg),
                     other => failed(other),
                 })?;
                 (format!("{title}.pdf"), pdf)
@@ -251,7 +251,7 @@ impl Automation {
         }
         Ok(result)
     }
-    fn extract_separate(&self, id: pdfox_engine::DocId, pages: &[usize], dir: &str, title: &str) -> Result<Vec<String>> {
+    fn extract_separate(&self, id: baya_pdf_engine::DocId, pages: &[usize], dir: &str, title: &str) -> Result<Vec<String>> {
         let mut names = Vec::with_capacity(pages.len());
         if pages.is_empty() {
             return Ok(names);

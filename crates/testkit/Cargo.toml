@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-testkit"
+name = "baya-pdf-testkit"
 description = "Synthetic PDF fixtures for Baya PDF's tests: one way to write the bytes, so the tests differ only where they mean to"
 version.workspace = true
 edition.workspace = true

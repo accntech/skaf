@@ -3900,11 +3900,11 @@ fn extract_still_prunes_separate_resources_when_many_pages_share_a_type3_font() 
 
 // Both sides of the comparison go through the same pdftoppm, so the assertion is about our two
 // documents rather than about Poppler's output, and no Poppler version can change the verdict.
-// It skips where pdftoppm is absent and fails where PDFOX_ORACLES_REQUIRED is set.
+// It skips where pdftoppm is absent and fails where BAYA_PDF_ORACLES_REQUIRED is set.
 #[test]
 fn extract_type3_shared_xobjects_matches_poppler_pixels() {
-    let pdftoppm = pdfox_oracle::or_skip!(pdfox_oracle::pdftoppm());
-    let dir = std::env::temp_dir().join(format!("pdfox-type3-extract-{}", std::process::id()));
+    let pdftoppm = baya_pdf_oracle::or_skip!(baya_pdf_oracle::pdftoppm());
+    let dir = std::env::temp_dir().join(format!("baya-pdf-type3-extract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fixtures = [
         doc_type3_shared_xobjects("<< /XObject 6 0 R >>"),

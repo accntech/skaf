@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 use std::sync::Arc;
 
-const BIN: &str = env!("CARGO_BIN_EXE_pdfox-cli");
+const BIN: &str = env!("CARGO_BIN_EXE_baya-pdf-cli");
 
 fn fixture(test: &str) -> PathBuf {
     fixture_with(test, "")
@@ -47,7 +47,7 @@ fn fixture_with(test: &str, event: &str) -> PathBuf {
     bytes.extend_from_slice(
         format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n").as_bytes(),
     );
-    let dir = std::env::temp_dir().join(format!("pdfox-cli-xfa-{test}-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-xfa-{test}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("form.pdf");
     std::fs::write(&path, bytes).unwrap();
@@ -138,10 +138,10 @@ fn text_reads_the_layout_including_a_page_absent_from_the_placeholder() {
 
 #[test]
 fn render_matches_the_engine_layout_on_the_second_page() {
-    use pdfox_engine::render::{PageRenderer, RenderConfig, RenderRequest, RequestKind};
+    use baya_pdf_engine::render::{PageRenderer, RenderConfig, RenderRequest, RequestKind};
     let path = fixture("render");
     let original = std::fs::read(&path).unwrap();
-    let mut session = pdfox_engine::Session::new();
+    let mut session = baya_pdf_engine::Session::new();
     let id = session
         .open("form.pdf", None, Arc::new(original.clone()), None)
         .unwrap();

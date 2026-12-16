@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-create"
+name = "baya-pdf-create"
 description = "Create PDFs: blank documents, from images (PNG, JPEG) and from plain text"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-model.workspace = true
-pdfox-fonts.workspace = true
+baya-pdf-model.workspace = true
+baya-pdf-fonts.workspace = true
 # For `image::bmp_with_pixel_offset`, shared with XFA pictures.
-pdfox-xfa.workspace = true
+baya-pdf-xfa.workspace = true
 craft-image-codecs.workspace = true
 craft-jpeg.workspace = true
 craft-tiff.workspace = true
@@ -25,7 +25,7 @@ thiserror.workspace = true
 encoding_rs = "0.8"
 
 [target.'cfg(unix)'.dependencies]
-# Already in the graph (pdfox-platform, ui-egui); stops a timed-out LibreOffice's whole process
+# Already in the graph (baya-pdf-platform, ui-egui); stops a timed-out LibreOffice's whole process
 # group, soffice.bin included, without unsafe code.
 rustix = { version = "1", features = ["process"] }
 

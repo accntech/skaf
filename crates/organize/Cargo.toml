@@ -1,5 +1,5 @@
 [package]
-name = "pdfox-organize"
+name = "baya-pdf-organize"
 description = "Page and document-structure edits: rotate, delete, move, insert pages; document info"
 version.workspace = true
 edition.workspace = true
@@ -11,9 +11,9 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-pdfox-model.workspace = true
+baya-pdf-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-pdfox-oracle.workspace = true
+baya-pdf-oracle.workspace = true
 hayro-syntax.workspace = true

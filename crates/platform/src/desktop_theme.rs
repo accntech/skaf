@@ -107,7 +107,7 @@ impl DesktopTheme {
         let source = Arc::clone(&shared);
         let (cancel, cancellation) = async_channel::bounded::<()>(1);
         let subscription = std::thread::Builder::new()
-            .name("pdfox-desktop-theme".to_owned())
+            .name("baya-pdf-desktop-theme".to_owned())
             .spawn(move || {
                 futures_lite::future::block_on(futures_lite::future::race(
                     async {
@@ -419,7 +419,7 @@ mod portal {
             let child = Command::new("dbus-daemon")
                 .args(["--session", "--nofork", "--print-address=1"])
                 // Abstract sockets disappear with the daemon, even if a test fails.
-                .arg(format!("--address=unix:abstract=pdfox-theme-test-{}", std::process::id()))
+                .arg(format!("--address=unix:abstract=baya-pdf-theme-test-{}", std::process::id()))
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null())
                 .spawn()
