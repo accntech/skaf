@@ -1,7 +1,7 @@
 //! Motion runs on GPUI's frame clock. Both animation APIs adopt the final
 //! state immediately when the system requests reduced motion.
 use gpui::{Animation, App, Window};
-use gpui_base::{Presence, Transition, TransitionId};
+use gpui_base::{Presence, PresenceSample, Transition, TransitionId};
 use std::time::Duration;
 
 pub(super) fn ease_out(t: f32) -> f32 {
@@ -26,6 +26,12 @@ pub fn tween(
         window,
         cx,
     )
+}
+
+pub fn drawer(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> PresenceSample {
+    Presence::new(id, open)
+        .transition(Transition::new(Duration::from_millis(195)).ease(ease_out))
+        .sample(window, cx)
 }
 
 pub fn dialog(open: bool, window: &mut Window, cx: &mut App) -> f32 {

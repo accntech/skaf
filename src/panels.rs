@@ -216,6 +216,7 @@ impl Editor {
         let tab = |id: &'static str, selected: bool| {
             let c1 = c;
             control(id, id, c)
+                .debug_selector(move || id.into())
                 .h(px(29.))
                 .justify_center()
                 .flex_1()

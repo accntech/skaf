@@ -3,6 +3,70 @@ use gpui::{
     AppContext as _, Focusable as _, Modifiers, MouseButton, Point, TestAppContext,
     VisualTestContext, point, px, size,
 };
+use std::time::Duration;
+
+#[gpui::test]
+fn compact_drawers_slide_in_and_out(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let width = px(320.);
+    let window = cx.open_window(size(width, px(640.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let center = view.debug_bounds(id).unwrap().center();
+        view.simulate_click(center, Modifiers::default());
+        draw(view);
+    };
+    let advance = |view: &mut VisualTestContext, ms| {
+        view.executor().advance_clock(Duration::from_millis(ms));
+        draw(view);
+    };
+    draw(&mut view);
+
+    click(&mut view, "left");
+    assert!(view.debug_bounds("left-drawer").unwrap().right() <= px(0.));
+    advance(&mut view, 45);
+    let left = view.debug_bounds("left-drawer").unwrap();
+    assert!(left.left() < px(0.) && left.right() > px(0.));
+    advance(&mut view, 200);
+    assert_eq!(view.debug_bounds("left-drawer").unwrap().left(), px(0.));
+    assert!(view.debug_bounds("nav-page-0").is_some());
+    click(&mut view, "Bookmarks");
+    assert!(view.debug_bounds("add-bm").is_some());
+
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    advance(&mut view, 45);
+    let left = view.debug_bounds("left-drawer").unwrap();
+    assert!(left.left() < px(0.) && left.right() > px(0.));
+    click(&mut view, "left");
+    assert_eq!(view.debug_bounds("left-drawer").unwrap(), left);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("add-bm").is_some());
+
+    click(&mut view, "tools");
+    assert!(view.debug_bounds("right-drawer").unwrap().left() >= width);
+    advance(&mut view, 45);
+    let right = view.debug_bounds("right-drawer").unwrap();
+    assert!(right.left() < width && right.right() > width);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("left-drawer").is_none());
+    assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), width);
+
+    view.simulate_click(point(px(10.), px(200.)), Modifiers::default());
+    draw(&mut view);
+    advance(&mut view, 45);
+    let right = view.debug_bounds("right-drawer").unwrap();
+    assert!(right.left() < width && right.right() > width);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("right-drawer").is_none());
+}
 
 #[gpui::test]
 fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext) {

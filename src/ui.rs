@@ -931,32 +931,26 @@ impl Editor {
         cx.notify();
     }
 
-    fn compact_drawer(content: impl IntoElement, right: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn compact_drawer(
+        content: impl IntoElement,
+        width: f32,
+        right: bool,
+        progress: f32,
+    ) -> Stateful<Div> {
+        let id = if right { "right-drawer" } else { "left-drawer" };
+        let offset = px(-(width + 16.) * (1. - progress));
         row()
-            .id(if right { "right-drawer" } else { "left-drawer" })
+            .id(id)
+            .debug_selector(move || id.into())
             .absolute()
-            .inset_0()
+            .top_0()
+            .bottom_0()
+            .when(right, |s| s.right(offset))
+            .when(!right, |s| s.left(offset))
+            .occlude()
             .items_stretch()
-            .when(right, |s| s.justify_end())
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .bg(black().opacity(0.24))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, w, cx| this.close_compact_drawers(w, cx)),
-                    ),
-            )
-            .child(
-                row()
-                    .occlude()
-                    .items_stretch()
-                    .flex_none()
-                    .shadow_lg()
-                    .child(content),
-            )
+            .shadow_lg()
+            .child(content)
     }
 }
 
@@ -1017,11 +1011,31 @@ impl Render for Editor {
         };
         let final_width = width - left - right - organizer_width;
         let canvas_width = width - left_space - right_space - organizer_width;
+        let navigation_open =
+            !focus && compact && !inline_organizer && self.compact_navigation_open;
+        let inspector_open =
+            !focus && compact && self.compact_inspector_open && self.panel.is_some();
         if let Some(panel) = self.panel
-            && right > 0.
+            && (right > 0. || inspector_open)
         {
             self.last_panel = panel;
         }
+        let navigation_drawer = motion::drawer(
+            if self.grid {
+                "compact-page-actions"
+            } else {
+                "compact-navigation"
+            },
+            navigation_open,
+            window,
+            cx,
+        );
+        let inspector_drawer = motion::drawer("compact-inspector", inspector_open, window, cx);
+        let navigation_progress =
+            (!focus && compact && !inline_organizer && navigation_drawer.should_render())
+                .then_some(navigation_drawer.progress);
+        let inspector_progress = (!focus && compact && inspector_drawer.should_render())
+            .then_some(inspector_drawer.progress);
         let dock_focus_controls = focus && width < 500.;
         let header_height = if focus {
             FOCUS_TITLEBAR_HEIGHT
@@ -1152,29 +1166,50 @@ impl Render for Editor {
                         )
                     })
                     .when(
-                        !focus && compact && !inline_organizer && self.compact_navigation_open,
+                        navigation_progress.is_some() || inspector_progress.is_some(),
                         |s| {
-                            let content = if !self.grid {
-                                self.navigation(226., body_height, cx).into_any_element()
-                            } else if self.split_setup.is_some() {
-                                self.split_controls(cx).into_any_element()
-                            } else {
-                                self.organizer_panel(cx).into_any_element()
-                            };
-                            s.child(Self::compact_drawer(content, false, cx))
+                            let progress = (navigation_progress.unwrap_or(0.)
+                                + inspector_progress.unwrap_or(0.))
+                            .min(1.);
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(black().opacity(0.24 * progress))
+                                    .when(navigation_open || inspector_open, |s| {
+                                        s.occlude().on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, w, cx| {
+                                                this.close_compact_drawers(w, cx)
+                                            }),
+                                        )
+                                    }),
+                            )
                         },
                     )
-                    .when_some(
-                        self.panel
-                            .filter(|_| !focus && compact && self.compact_inspector_open),
-                        |s, panel| {
-                            s.child(Self::compact_drawer(
-                                self.inspector(inspector_width, panel, cx),
-                                true,
-                                cx,
-                            ))
-                        },
-                    ),
+                    .when_some(navigation_progress, |s, progress| {
+                        let width = if self.grid {
+                            outputs::extract::RAIL_WIDTH
+                        } else {
+                            226.
+                        };
+                        let content = if !self.grid {
+                            self.navigation(width, body_height, cx).into_any_element()
+                        } else if self.split_setup.is_some() {
+                            self.split_controls(cx).into_any_element()
+                        } else {
+                            self.organizer_panel(cx).into_any_element()
+                        };
+                        s.child(Self::compact_drawer(content, width, false, progress))
+                    })
+                    .when_some(inspector_progress, |s, progress| {
+                        s.child(Self::compact_drawer(
+                            self.inspector(inspector_width, self.last_panel, cx),
+                            inspector_width,
+                            true,
+                            progress,
+                        ))
+                    }),
             );
             if dock_focus_controls {
                 root = root.child(
