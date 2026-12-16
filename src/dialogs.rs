@@ -1,11 +1,34 @@
 use super::*;
-use gpui_component::{FocusTrapElement as _, label::Label, live_region::LiveRegion};
 use baya_pdf_engine::Protection;
 use baya_pdf_engine::input;
+use gpui_component::{FocusTrapElement as _, label::Label, live_region::LiveRegion};
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, digits_only, labeled, spacer};
 
 mod new_pdf;
+
+fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
+    let image = window.render_to_image().ok()?;
+    let (width, height) = image.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
+    // Blur a bounded, downsampled copy of the last frame before drawing the dialog.
+    let factor = (0.5 / window.scale_factor()).min(768. / width.max(height) as f32);
+    let reduced = image::imageops::resize(
+        &image,
+        (width as f32 * factor).round().max(1.) as u32,
+        (height as f32 * factor).round().max(1.) as u32,
+        image::imageops::FilterType::Nearest,
+    );
+    let radius = 8. * window.scale_factor() * factor;
+    let mut blurred = image::imageops::fast_blur(&reduced, radius);
+    // GPUI's RenderImage expects BGRA pixels.
+    for pixel in blurred.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new([image::Frame::new(blurred)])))
+}
 
 #[derive(Clone)]
 pub enum Form {
@@ -83,6 +106,7 @@ pub struct Dialog {
     submit: FocusHandle,
     selected: usize,
     scroll: ScrollHandle,
+    backdrop: Option<Arc<RenderImage>>,
 }
 
 fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
@@ -245,6 +269,14 @@ impl Editor {
     }
 
     pub fn show(&mut self, form: Form, w: &mut Window, cx: &mut Context<Self>) {
+        let backdrop = if matches!(form, Form::Commands) {
+            match self.dialog.as_ref().or(self.closing.as_ref()) {
+                Some(dialog) => dialog.backdrop.clone(),
+                None => capture_backdrop(w),
+            }
+        } else {
+            None
+        };
         self.closing = None;
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
         let doc = self.doc();
@@ -438,6 +470,7 @@ impl Editor {
             submit,
             selected: 0,
             scroll: ScrollHandle::new(),
+            backdrop,
             form,
             input,
             title: title.into(),
@@ -861,6 +894,23 @@ impl Editor {
                 )
             })
             .focus_trap("dialog", &d.scope);
+        let shade = div()
+            .id("dialog-backdrop")
+            .absolute()
+            .inset_0()
+            .bg(rgba(if self.prefs.dark {
+                0x00000080
+            } else {
+                0x00000059
+            }))
+            .when(
+                self.dialog.is_some() && matches!(d.form, Form::Commands),
+                |s| {
+                    s.on_click(cx.listener(|editor, _, w, cx| {
+                        editor.dispatch(Command::Dismiss, w, cx);
+                    }))
+                },
+            );
         row()
             .id("shade")
             .absolute()
@@ -868,12 +918,17 @@ impl Editor {
             .px(px(12.))
             .occlude()
             .justify_center()
-            .bg(rgba(if self.prefs.dark {
-                0x00000080
-            } else {
-                0x00000059
-            }))
             .opacity(progress)
+            .when_some(d.backdrop.as_ref(), |s, image| {
+                s.child(
+                    img(image.clone())
+                        .absolute()
+                        .inset_0()
+                        .size_full()
+                        .object_fit(ObjectFit::Fill),
+                )
+            })
+            .child(shade)
             .child(card)
             .when(self.dialog.is_none(), |s| {
                 s.child(div().absolute().inset_0().occlude())
@@ -888,7 +943,9 @@ mod focus_tests;
 mod tests {
     use super::{Command, Editor, Form, Preferences, Root};
     use crate::ui::Colors;
-    use gpui::{AppContext as _, ClipboardItem, Hsla, TestAppContext, VisualTestContext, px, size};
+    use gpui::{
+        AppContext as _, ClipboardItem, Hsla, TestAppContext, VisualTestContext, point, px, size,
+    };
     use gpui_component::input::Paste;
 
     #[test]
@@ -904,6 +961,39 @@ mod tests {
         ));
         assert!(matches!(first("search document"), Command::Search));
         assert!(super::matching_tools(false, "marker").is_empty());
+    }
+
+    #[gpui::test]
+    fn command_palette_dismisses_only_on_backdrop_click(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(400.), px(850.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.dispatch(Command::Ask(Form::Commands), w, cx);
+            });
+            w.draw(cx).clear(cx);
+        });
+
+        let card = view.debug_bounds("dialog-card").unwrap();
+        view.simulate_click(card.origin + point(px(30.), px(28.)), Default::default());
+        view.update(|_, cx| assert!(editor.read(cx).dialog.is_some()));
+
+        view.simulate_click(point(px(6.), px(120.)), Default::default());
+        view.update(|w, cx| {
+            let editor = editor.read(cx);
+            assert!(editor.dialog.is_none());
+            assert!(editor.focus.is_focused(w));
+        });
     }
 
     #[gpui::test]
