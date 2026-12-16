@@ -6,16 +6,18 @@ use ui::{btn, button, control, rule};
 
 mod notes;
 mod page_drag;
+mod reading;
 pub(super) use page_drag::{
     DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
 };
+pub(crate) use reading::PageStack;
 
 pub const THUMB: f32 = 174.;
 const GRID_ROW: f32 = 225.;
 const GRID_COL: f32 = 178.;
 const THUMB_LABEL_GAP: Pixels = px(6.);
 const THUMB_LABEL_HEIGHT: Pixels = px(16.);
-const PAGE_TOOLBAR_CLEARANCE: Pixels = px(64.);
+pub(super) const PAGE_TOOLBAR_CLEARANCE: Pixels = px(64.);
 const PAGE_TOOLBAR_EDGE: Pixels = Scrollbar::width();
 const PAGE_GUTTER: Size<Pixels> = Size {
     width: px(22.),
@@ -30,12 +32,34 @@ fn page_gutter(width: Pixels) -> Pixels {
     }
 }
 
-pub(super) fn page_stage(viewport: Size<Pixels>, paper: Size<Pixels>) -> Size<Pixels> {
+fn page_scale(
+    zoom: Zoom,
+    viewport: Size<Pixels>,
+    clearance: Pixels,
+    [width, height]: [f32; 2],
+) -> f32 {
+    let margin = page_gutter(viewport.width) * 2. + PAGE_TOOLBAR_EDGE;
+    let fit = f32::from(viewport.width - margin).max(60.) / width.max(1.);
+    match zoom {
+        Zoom::Width => fit,
+        Zoom::Fit => fit.min(
+            f32::from(viewport.height - clearance - PAGE_GUTTER.height * 2.).max(60.)
+                / height.max(1.),
+        ),
+        Zoom::Scale(scale) => scale,
+    }
+}
+
+pub(super) fn page_stage(
+    viewport: Size<Pixels>,
+    paper: Size<Pixels>,
+    clearance: Pixels,
+) -> Size<Pixels> {
     size(
         viewport
             .width
             .max(paper.width + page_gutter(viewport.width) * 2.),
-        (viewport.height - PAGE_TOOLBAR_CLEARANCE).max(paper.height + PAGE_GUTTER.height * 2.),
+        (viewport.height - clearance).max(paper.height + PAGE_GUTTER.height * 2.),
     )
 }
 
@@ -49,6 +73,7 @@ pub(super) struct PaintedPage {
 pub(super) struct PageToolbar {
     position: Option<Point<Pixels>>,
     grab: Point<Pixels>,
+    clearance: Option<Pixels>,
 }
 
 struct PageToolbarDrag;
@@ -271,6 +296,10 @@ impl Editor {
         if !cx.has_active_drag() {
             self.dragging_page = None;
         }
+        let stacked = self.continuous() && !self.grid;
+        if stacked {
+            self.update_page_stack(size(px(width), px(height)), cx);
+        }
         if self.grid {
             self.painted_page.set(None);
         }
@@ -294,41 +323,61 @@ impl Editor {
         // Reuse one target raster throughout a panel slide instead of
         // scheduling a different PDF render for each animation frame.
         let zoom = self.tabs.get(&id).map(|v| v.zoom).unwrap_or_default();
-        let scale = |width: f32| {
-            let margin = page_gutter(px(width)) * 2. + PAGE_TOOLBAR_EDGE;
-            let fit = (width - f32::from(margin)).max(60.) / p.width.max(1.);
-            match zoom {
-                Zoom::Width => fit,
-                Zoom::Fit => fit.min(
-                    (height - f32::from(PAGE_TOOLBAR_CLEARANCE + PAGE_GUTTER.height * 2.)).max(60.)
-                        / p.height.max(1.),
-                ),
-                Zoom::Scale(s) => s,
-            }
-        };
-        self.scale = scale(width);
+        let clearance = self.page_toolbar_clearance();
+        let viewport_at = |width: f32| size(px(width), px(height));
+        let scale =
+            |width: f32| page_scale(zoom, viewport_at(width), clearance, [p.width, p.height]);
+        let old_clearance = self.page_toolbar.clearance.replace(clearance);
+        if !stacked
+            && !self.grid
+            && let Some(old_clearance) = old_clearance.filter(|old| *old != clearance)
+        {
+            let paper = size(px(p.width), px(p.height));
+            self.anchor_single_page(
+                paper,
+                viewport_at(width),
+                scale(width),
+                old_clearance,
+                clearance,
+            );
+        }
         let range = if self.grid || left && !self.bookmarks {
             self.visible_thumbs(target_width, height, self.grid)
         } else {
             0..0
         };
-        let view = preview::PageView::new(
-            page,
-            [p.width, p.height],
-            [target_width, height],
-            self.canvas_scroll.offset(),
-            scale(target_width),
-            if self.grid {
-                0.
+        let backing = if self.grid {
+            0.
+        } else {
+            window.scale_factor().max(1.5)
+        };
+        let (scale, view, neighbors) =
+            if let Some(stacked) = stacked.then(|| self.stacked_view(page, backing)).flatten() {
+                (stacked.scale, stacked.page, stacked.neighbors)
             } else {
-                window.scale_factor().max(1.5)
-            },
-        );
+                (
+                    scale(width),
+                    preview::PageView::new(
+                        page,
+                        [p.width, p.height],
+                        [target_width, height],
+                        self.canvas_scroll.offset(),
+                        scale(target_width),
+                        backing,
+                        clearance,
+                    ),
+                    Vec::new(),
+                )
+            };
+        self.scale = scale;
         self.preview.update(
             doc,
             view,
             self.markup.corner_draft(doc, page),
-            range,
+            preview::RenderScope {
+                thumbs: range,
+                neighbors,
+            },
             window,
             cx,
         );
@@ -667,6 +716,43 @@ impl Editor {
         cx.notify();
     }
 
+    fn page_toolbar_clearance(&self) -> Pixels {
+        if self.focus_mode {
+            px(0.)
+        } else {
+            PAGE_TOOLBAR_CLEARANCE
+        }
+    }
+
+    fn anchor_single_page(
+        &self,
+        page: Size<Pixels>,
+        viewport: Size<Pixels>,
+        scale: f32,
+        old_clearance: Pixels,
+        clearance: Pixels,
+    ) {
+        let scroll = &self.canvas_scroll;
+        let offset = scroll.offset();
+        if offset.y >= px(0.) {
+            return;
+        }
+        let paper_at = |zoom| size(page.width * zoom, page.height * zoom);
+        let old_paper = paper_at(self.scale);
+        let old_stage = page_stage(scroll.bounds().size, old_paper, old_clearance);
+        let new_paper = paper_at(scale);
+        let new_stage = page_stage(viewport, new_paper, clearance);
+        let new_max = (new_stage.height + clearance - viewport.height).max(px(0.));
+        let top = if -offset.y >= scroll.max_offset().y - px(0.5) {
+            new_max
+        } else {
+            let old_margin = (old_stage.height - old_paper.height) / 2.;
+            let new_margin = (new_stage.height - new_paper.height) / 2.;
+            (new_margin + (-offset.y - old_margin) * (scale / self.scale)).clamp(px(0.), new_max)
+        };
+        scroll.set_offset(point(offset.x, -top));
+    }
+
     pub(super) fn page_number_field(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
         let count = self.count();
         let digits = count.to_string().len().max(2);
@@ -698,7 +784,6 @@ impl Editor {
         .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
         .tooltip(|_, cx| ui::tooltip("Go to page", cx))
     }
-
 
     fn page_controls(&self, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Positioner {
         let c = self.colors();
@@ -836,6 +921,18 @@ impl Editor {
                                 .selected(fit == Some(Zoom::Width)),
                         )
                     })
+                    .when(!compact, |s| {
+                        s.child(rule(c)).child(
+                            btn(
+                                "page-view",
+                                "list-ordered",
+                                "Page view",
+                                Command::Ask(Form::PageView),
+                                cx,
+                            )
+                            .selected(self.continuous()),
+                        )
+                    })
                     .child(self.alignment_button(compact, cx)),
             )
     }
@@ -894,11 +991,14 @@ impl Editor {
         .inset_0()
     }
 
-    pub fn paper(&self, n: usize, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Div {
+    fn active_paper(
+        &self,
+        n: usize,
+        viewport: Bounds<Pixels>,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
-        let Some(info) = self.doc().and_then(|d| d.info.pages.get(n)) else {
-            return div().flex_1().child("No pages to display");
-        };
+        let info = &self.doc().expect("active document").info.pages[n];
         let z = self.scale;
         let (pw, ph) = (info.width * z, info.height * z);
         let alignment = self.prefs.alignment;
@@ -912,10 +1012,7 @@ impl Editor {
         };
         let bounds = self.page_bounds.clone();
         let painted = self.painted_page.clone();
-        let backdrop = self.preview.previous_page(n).zip(painted.get()).and_then(
-            |((page, image), painted)| (page == painted.number).then_some((painted.bounds, image)),
-        );
-        let remember_paper = self.preview.main_ready(n);
+        let remember_paper = !self.continuous() && self.preview.main_ready(n);
         let text_drag = self.text_drag_mode();
         let custom = cursor::tracks(self.tool)
             && self.dialog.is_none()
@@ -1097,7 +1194,7 @@ impl Editor {
             })
             .children(self.content_overlay(n, cx))
             .when(
-                alignment.grid || moving.is_some(),
+                (alignment.grid && !self.focus_mode) || moving.is_some(),
                 |p| {
                     p.child(
                         gpui::canvas(
@@ -1115,10 +1212,31 @@ impl Editor {
             .children(self.form_overlay(n, cx))
             .children(self.note_preview())
             .children(self.selection_toolbar(n, cx));
-        let paper_size = size(px(pw), px(ph));
-        let stage = page_stage(viewport.size, paper_size);
+        paper
+    }
+
+    pub fn paper(&self, n: usize, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Div {
+        let Some(info) = self.doc().and_then(|d| d.info.pages.get(n)) else {
+            return div().flex_1().child("No pages to display");
+        };
+        if self.continuous() {
+            return self.continuous_paper(viewport, cx);
+        }
+        let c = self.colors();
+        let paper = self.active_paper(n, viewport, cx);
+        let backdrop = self
+            .preview
+            .previous_page(n)
+            .zip(self.painted_page.get())
+            .and_then(|((page, image), painted)| {
+                (page == painted.number).then_some((painted.bounds, image))
+            });
+        let paper_size = size(px(info.width * self.scale), px(info.height * self.scale));
+        let clearance = self.page_toolbar_clearance();
+        let stage = page_stage(viewport.size, paper_size, clearance);
+        let paper_bounds = Bounds::new(Point::from(stage - paper_size) / 2., paper_size);
         // Let the bottom of the page scroll clear of the toolbar's default position.
-        let stage_height = stage.height + PAGE_TOOLBAR_CLEARANCE;
+        let stage_height = stage.height + clearance;
         // With one axis fitted, the page gutter keeps it clear of the other track.
         let track_image = if backdrop.is_none()
             && stage.width > viewport.size.width
@@ -1135,12 +1253,7 @@ impl Editor {
             .relative()
             .bg(c.canvas)
             .child(
-                div()
-                    .id("viewport")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_scroll()
-                    .track_scroll(&self.canvas_scroll)
+                self.scroll_viewport(cx)
                     .when(stage_height <= viewport.size.height + px(0.5), |s| {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
                             let step = this.wheel.turn(e);
@@ -1154,9 +1267,6 @@ impl Editor {
                             }
                         }))
                     })
-                    .on_pinch(cx.listener(|s, e: &PinchEvent, w, cx| {
-                        s.dispatch(Command::Zoom((1. + e.delta).max(0.5)), w, cx)
-                    }))
                     .child(
                         col().w(stage.width).h(stage_height).child(
                             row()
@@ -1167,8 +1277,8 @@ impl Editor {
                                 .child(paper)
                                 .children(self.comment_editor(
                                     viewport.size,
-                                    stage,
-                                    paper_size,
+                                    stage.height,
+                                    paper_bounds,
                                     cx,
                                 )),
                         ),
@@ -1200,19 +1310,39 @@ impl Editor {
                 )
             })
             .child(self.scrollbar_backdrop(track_image, c))
-            .child(
-                Scrollbar::new(&self.canvas_scroll)
-                    .mode(ScrollbarMode::Always)
-                    .styles(|s| {
-                        s.track(|track| {
-                            track
-                                .width(Scrollbar::width())
-                                .bg(Hsla::from(c.tint).opacity(0.75))
-                        })
-                        .thumb(|thumb| thumb.bg(c.muted))
-                    }),
-            )
-            .child(self.page_controls(viewport, cx))
+            .child(self.canvas_scrollbar(c))
+            .when(!self.focus_mode, |s| {
+                s.child(self.page_controls(viewport, cx))
+            })
+    }
+
+    fn scroll_viewport(&self, cx: &Context<Self>) -> Stateful<Div> {
+        div()
+            .id("viewport")
+            .flex_1()
+            .min_h_0()
+            .overflow_scroll()
+            .track_scroll(&self.canvas_scroll)
+            .on_pinch(cx.listener(|s, e: &PinchEvent, w, cx| {
+                s.dispatch(Command::Zoom((1. + e.delta).max(0.5)), w, cx)
+            }))
+    }
+
+    fn canvas_scrollbar(&self, c: Colors) -> Scrollbar {
+        Scrollbar::new(&self.canvas_scroll)
+            .mode(if self.focus_mode {
+                ScrollbarMode::Scrolling
+            } else {
+                ScrollbarMode::Always
+            })
+            .styles(|s| {
+                s.track(|track| {
+                    track
+                        .width(Scrollbar::width())
+                        .bg(Hsla::from(c.tint).opacity(0.75))
+                })
+                .thumb(|thumb| thumb.bg(c.muted))
+            })
     }
 
     pub(crate) fn reveal_page_rect(&self, rect: [f64; 4], gutter: Pixels) {
@@ -1396,6 +1526,9 @@ impl Editor {
         let Some(mut g) = self.gesture.take() else {
             return;
         };
+        if self.continuous() {
+            cx.notify();
+        }
         let page = self.page();
         let Some(info) = self.doc().and_then(|d| d.info.pages.get(page)) else {
             return;

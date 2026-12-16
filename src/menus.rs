@@ -37,6 +37,7 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("-", ZoomOut, None),
         shortcut!("0", FitPage, None),
         shortcut!("l", GoToPage, None),
+        shortcut!("shift-f", ToggleFocusMode, Some("BayaPDF")),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
     ]);
     #[cfg(target_os = "macos")]
@@ -101,6 +102,8 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
         Menu::new("View").items([
             M::action("Toggle Sidebar", ToggleSidebar),
             M::action("Organize Pages", Organize),
+            M::action("Continuous Scrolling", ToggleContinuous),
+            M::action("Focus Mode", ToggleFocusMode),
             M::separator(),
             M::action("Zoom In", ZoomIn),
             M::action("Zoom Out", ZoomOut),
@@ -233,6 +236,8 @@ impl Editor {
                 Find => Command::Search,
                 Organize => Command::Grid,
                 ToggleSidebar => Command::ToggleLeft,
+                ToggleContinuous => Command::ToggleContinuous,
+                ToggleFocusMode => Command::ToggleFocusMode,
                 ZoomIn => Command::Zoom(1.2),
                 ZoomOut => Command::Zoom(1. / 1.2),
                 ActualSize => Command::Actual,

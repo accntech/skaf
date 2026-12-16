@@ -317,8 +317,8 @@ impl Editor {
     pub(crate) fn comment_editor(
         &self,
         viewport: Size<Pixels>,
-        stage: Size<Pixels>,
-        paper: Size<Pixels>,
+        stage_height: Pixels,
+        paper: Bounds<Pixels>,
         cx: &Context<Self>,
     ) -> Option<Stateful<Div>> {
         let draft = self.comment.as_ref()?;
@@ -329,13 +329,9 @@ impl Editor {
             Pending::Edit(_) => "Update comment",
         };
         let enabled = !draft.input.read(cx).value().trim().is_empty();
-        // Use the centered paper's parent so the input stays usable at tiny zoom levels.
-        let origin = point(
-            (stage.width - paper.width) / 2.,
-            (stage.height - paper.height) / 2.,
-        );
+        let origin = paper.origin;
         let visible = Bounds::new(-self.canvas_scroll.offset(), viewport).inset(px(8.));
-        let sheet = Bounds::new(origin, paper).inset(px(6.)).intersect(&visible);
+        let sheet = paper.inset(px(6.)).intersect(&visible);
         let width = px(312.).min(visible.size.width);
         let region = if sheet.size.width >= width {
             sheet
@@ -368,7 +364,7 @@ impl Editor {
                 .left(x)
                 .w(width)
                 .when(up, |s| {
-                    s.bottom(stage.height - above.clamp(vertical.top() + room, vertical.bottom()))
+                    s.bottom(stage_height - above.clamp(vertical.top() + room, vertical.bottom()))
                 })
                 .when(!up, |s| {
                     s.top(below.clamp(vertical.top(), vertical.bottom() - room))

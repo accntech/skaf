@@ -33,6 +33,7 @@ struct Raster {
 pub(super) struct Preview {
     detail: detail::Detail,
     thumbs: HashMap<usize, Raster>,
+    neighbors: HashMap<usize, (RenderRequest, Raster)>,
     page: Option<(RenderRequest, Raster)>,
     next_page: Option<(RenderRequest, Raster)>,
     next_detail: Option<(RenderRequest, Arc<RenderImage>)>,
@@ -42,6 +43,24 @@ pub(super) struct Preview {
     failed: Vec<RenderRequest>,
     queued: Vec<RenderRequest>,
     generation: u64,
+}
+
+pub(super) struct RenderScope {
+    pub thumbs: Range<usize>,
+    pub neighbors: Vec<(usize, f32)>,
+}
+
+fn screen_request(page: usize, density: f32, width: f32, height: f32, tag: u64) -> RenderRequest {
+    let scale = density
+        .min(4050. / width.max(height))
+        .min((12_000_000. / (width * height)).sqrt())
+        .max(0.001);
+    RenderRequest {
+        page,
+        scale,
+        tag,
+        ..Default::default()
+    }
 }
 
 impl Raster {
@@ -181,7 +200,11 @@ impl Preview {
             self.loading_marks.clear();
         }
         let main = self.page.as_mut().map(|(_, raster)| raster);
-        for raster in main.into_iter().chain(self.thumbs.values_mut()) {
+        for raster in main
+            .into_iter()
+            .chain(self.thumbs.values_mut())
+            .chain(self.neighbors.values_mut().map(|(_, raster)| raster))
+        {
             raster.stale = true;
             if !preserve_marks {
                 raster.pending.clear();
@@ -225,14 +248,15 @@ impl Preview {
             .filter(|(r, _)| r.page == page)
             .map(|(_, raster)| raster);
         let thumb = self.thumbs.get_mut(&page);
+        let neighbor = self.neighbors.get_mut(&page).map(|(_, raster)| raster);
         // Drawing can start on a complex page before even a thumbnail arrives.
-        if main.is_none() && thumb.is_none() {
+        if main.is_none() && thumb.is_none() && neighbor.is_none() {
             if let Some(mark) = mark {
                 self.loading_marks.entry(page).or_default().push(mark);
             }
             return;
         }
-        for raster in main.into_iter().chain(thumb) {
+        for raster in main.into_iter().chain(thumb).chain(neighbor) {
             raster.stale = true;
             raster.pending.extend(mark.clone());
         }
@@ -252,6 +276,9 @@ impl Preview {
         }
         for (_, thumb) in self.thumbs.drain() {
             thumb.discard(cx);
+        }
+        for (_, (_, raster)) in self.neighbors.drain() {
+            raster.discard(cx);
         }
         *self = Self {
             generation: self.generation.wrapping_add(1),
@@ -279,7 +306,7 @@ impl Preview {
         doc: &Document,
         view: PageView,
         draft: Option<(usize, [f64; 4], markup::Corners)>,
-        thumbs: Range<usize>,
+        scope: RenderScope,
         window: &mut Window,
         cx: &mut Context<Editor>,
     ) {
@@ -288,18 +315,21 @@ impl Preview {
         let Some(info) = doc.info.pages.get(page) else {
             return;
         };
-        let scale = (density
-            .min(4050. / info.width.max(info.height))
-            .min((12_000_000. / (info.width * info.height)).sqrt()))
-        .max(0.001);
-        let main = RenderRequest {
-            page,
-            scale,
-            tag: self.generation,
-            ..Default::default()
-        };
+        let main = screen_request(page, density, info.width, info.height, self.generation);
+        let RenderScope { thumbs, neighbors } = scope;
+        let neighbors = neighbors
+            .into_iter()
+            .map(|(page, density)| {
+                let info = &doc.info.pages[page];
+                screen_request(page, density, info.width, info.height, self.generation)
+            })
+            .collect::<Vec<_>>();
         if self.error.as_ref().is_some_and(|(r, _)| *r != main) {
             self.error = None;
+        }
+        if self.error.is_none() {
+            // A background failure gets one retry when the sheet becomes active.
+            self.failed.retain(|r| *r != main);
         }
         let detail = self.detail.update(doc, main, view, draft, cx);
         self.next_page.take_if(|(r, _)| *r != main || density <= 0.);
@@ -322,7 +352,7 @@ impl Preview {
                     self.text = Some((page, content));
                 }
                 continue;
-            } else if (!r.preview && r != main && Some(r) != detail)
+            } else if (!r.preview && r != main && Some(r) != detail && !neighbors.contains(&r))
                 || (r.preview && !thumbs.contains(&r.page))
             {
                 continue;
@@ -368,18 +398,36 @@ impl Preview {
                 if let Some(old) = self.thumbs.insert(r.page, raster) {
                     old.discard(cx);
                 }
-            } else {
+            } else if r == main {
                 self.next_page = Some((r, raster));
+            } else {
+                self.loading_marks.remove(&r.page);
+                if let Some((_, old)) = self.neighbors.insert(r.page, (r, raster)) {
+                    old.discard(cx);
+                }
             }
         }
-        self.present_rasters(detail, cx);
+        if self.next_page.is_none() && self.neighbors.get(&page).is_some_and(|(r, _)| *r == main) {
+            self.next_page = self.neighbors.remove(&page);
+        }
+        self.present_rasters(detail, &neighbors, cx);
         // Discard failures from previous pages and zoom levels. Keep current
         // failures so a malformed page does not trigger a render loop.
         self.failed.retain(|r| {
             *r == main
                 || Some(*r) == detail
                 || *r == text
+                || neighbors.contains(r)
                 || (r.preview && thumbs.contains(&r.page))
+        });
+        let keep_active_fallback = density > 0. && !self.main_ready(page);
+        self.neighbors.retain(|n, (_, raster)| {
+            if neighbors.iter().any(|r| r.page == *n) || (*n == page && keep_active_fallback) {
+                true
+            } else {
+                raster.discard(cx);
+                false
+            }
         });
         self.thumbs.retain(|n, thumb| {
             if thumbs.contains(n) {
@@ -404,6 +452,13 @@ impl Preview {
                 queue.push(text);
             }
         }
+        queue.extend(neighbors.into_iter().filter(|request| {
+            !self
+                .neighbors
+                .get(&request.page)
+                .is_some_and(|(r, _)| r == request)
+                && !self.page.as_ref().is_some_and(|(r, _)| r == request)
+        }));
         for n in thumbs {
             if self.thumbs.get(&n).is_some_and(|thumb| !thumb.stale) {
                 continue;
@@ -428,7 +483,12 @@ impl Preview {
         }
     }
 
-    fn present_rasters(&mut self, detail: Option<RenderRequest>, cx: &mut App) {
+    fn present_rasters(
+        &mut self,
+        detail: Option<RenderRequest>,
+        neighbors: &[RenderRequest],
+        cx: &mut App,
+    ) {
         // Present a revision's full page and sharp tile together. Either can
         // finish first, and showing only the new full page would flash blurry.
         let waiting_for_detail = detail.is_some_and(|request| {
@@ -446,8 +506,14 @@ impl Preview {
         if !waiting_for_detail && let Some((request, raster)) = self.next_page.take() {
             self.error = None;
             self.loading_marks.remove(&request.page);
-            if let Some((_, old)) = self.page.replace((request, raster)) {
-                old.discard(cx);
+            if let Some((previous, old)) = self.page.replace((request, raster)) {
+                if neighbors.iter().any(|r| r.page == previous.page)
+                    && !self.neighbors.contains_key(&previous.page)
+                {
+                    self.neighbors.insert(previous.page, (previous, old));
+                } else {
+                    old.discard(cx);
+                }
             }
         }
 
@@ -498,6 +564,9 @@ impl Preview {
             && n == r.page
         {
             return Some(image);
+        }
+        if large && let Some((_, raster)) = self.neighbors.get(&n) {
+            return Some(raster);
         }
         self.thumbs.get(&n)
     }
@@ -692,6 +761,37 @@ mod tests {
             editor.unwrap(),
             VisualTestContext::from_window(window.into(), cx),
         )
+    }
+
+    #[gpui::test]
+    fn continuous_scrolling_reuses_neighbor_rasters_on_page_turn(cx: &mut TestAppContext) {
+        let (editor, mut view) = open_editor(cx);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::ToggleFocusMode, w, cx);
+                e.dispatch(Command::ToggleContinuous, w, cx);
+            });
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                w.draw(cx).clear(cx);
+                let preview = &editor.read(cx).preview;
+                if preview.main_ready(0) && preview.neighbors.contains_key(&1) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "nearby pages did not render");
+                std::thread::yield_now();
+            }
+
+            let first = editor.read(cx).preview.image(0, true).unwrap();
+            let second = editor.read(cx).preview.image(1, true).unwrap();
+            editor.update(cx, |e, cx| e.dispatch(Command::Next(1), w, cx));
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            assert_eq!(e.page(), 1);
+            assert!(e.preview.main_ready(1));
+            assert!(Arc::ptr_eq(&first, &e.preview.image(0, true).unwrap()));
+            assert!(Arc::ptr_eq(&second, &e.preview.image(1, true).unwrap()));
+        });
     }
 
     #[gpui::test]
@@ -891,7 +991,7 @@ mod tests {
                 } else {
                     preview.next_detail = new_detail.take();
                 }
-                preview.present_rasters(Some(detail), cx);
+                preview.present_rasters(Some(detail), &[], cx);
                 assert!(Arc::ptr_eq(&old_image, &preview.image(0, true).unwrap()));
                 assert!(Arc::ptr_eq(
                     &old_detail,
@@ -901,7 +1001,7 @@ mod tests {
 
                 preview.next_page = preview.next_page.take().or(new_page);
                 preview.next_detail = preview.next_detail.take().or(new_detail);
-                preview.present_rasters(Some(detail), cx);
+                preview.present_rasters(Some(detail), &[], cx);
                 assert!(preview.main_ready(0));
                 assert_eq!(preview.page.as_ref().unwrap().0, main);
                 assert_eq!(preview.detail.page.as_ref().unwrap().0, detail);
@@ -924,7 +1024,7 @@ mod tests {
             };
             preview.next_page = Some((main, pixels()));
             preview.failed.push(detail);
-            preview.present_rasters(Some(detail), cx);
+            preview.present_rasters(Some(detail), &[], cx);
             assert!(preview.main_ready(0));
             assert!(preview.detail.page.is_none());
         });

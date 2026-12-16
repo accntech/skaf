@@ -100,6 +100,12 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("save", "Save", Save(false)),
             ("save-all", "Save as…", Save(true)),
             ("search", "Find text", Search),
+            (
+                "list-ordered",
+                "Toggle continuous scrolling",
+                Command::ToggleContinuous,
+            ),
+            ("focus", "Toggle focus mode", Command::ToggleFocusMode),
             ("scan", "Fit page", Fit),
             ("move-horizontal", "Fit width", Width),
             ("zoom-in", "Actual size", Actual),

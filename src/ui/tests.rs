@@ -295,6 +295,153 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
 }
 
 #[gpui::test]
+fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let target = view
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        view.simulate_click(target.center(), Modifiers::default());
+        draw(view);
+    };
+    draw(&mut view);
+    let scroll = view.update(|_, cx| editor.read(cx).canvas_scroll.clone());
+    let original = scroll.bounds();
+
+    click(&mut view, "page-view");
+    view.simulate_keystrokes("down down down down down down enter");
+    draw(&mut view);
+    assert!(view.update(|_, cx| editor.read(cx).continuous()));
+    assert!(scroll.max_offset().y > original.size.height);
+
+    view.simulate_event(gpui::ScrollEvent {
+        position: scroll.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-40.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    draw(&mut view);
+    assert_eq!(scroll.offset().y, px(-40.));
+    assert_eq!(view.update(|_, cx| editor.read(cx).page()), 0);
+    view.simulate_keystrokes("pagedown");
+    draw(&mut view);
+    assert_eq!(view.update(|_, cx| editor.read(cx).page()), 1);
+    let reading_point = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let editor = editor.read(cx);
+            f32::from(scroll.bounds().top() - editor.page_bounds.get().top()) / editor.scale
+        })
+    };
+    let before_focus = reading_point(&mut view);
+
+    view.dispatch_action(crate::ToggleFocusMode);
+    draw(&mut view);
+    assert!(view.debug_bounds("exit-focus").is_some());
+    assert!(view.debug_bounds("tools").is_none());
+    assert!(view.debug_bounds("nav-page-0").is_none());
+    assert!(scroll.bounds().size.width > original.size.width);
+    assert!(scroll.bounds().size.height > original.size.height);
+    assert_eq!(view.update(|_, cx| editor.read(cx).page()), 1);
+    assert!((reading_point(&mut view) - before_focus).abs() < 1.);
+
+    view.dispatch_action(crate::LastPage);
+    draw(&mut view);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(editor.page() + 1, editor.count());
+    });
+    assert!(scroll.offset().y < -original.size.height);
+
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    assert_eq!(scroll.bounds(), original);
+    assert!(view.debug_bounds("tools").is_some());
+    assert!(view.debug_bounds("exit-focus").is_none());
+
+    view.dispatch_action(crate::ToggleContinuous);
+    draw(&mut view);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(!editor.continuous());
+        assert_eq!(editor.page() + 1, editor.count());
+    });
+    assert_eq!(scroll.offset(), Point::default());
+}
+
+#[gpui::test]
+fn focus_controls_stay_outside_the_canvas_at_wide_and_narrow_widths(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1720.), px(1080.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    draw(&mut view);
+    view.dispatch_action(crate::ToggleFocusMode);
+    for continuous in [false, true] {
+        for (width, height) in [(1720., 1080.), (500., 640.), (320., 640.)] {
+            view.simulate_resize(size(px(width), px(height)));
+            draw(&mut view);
+            let controls = view.debug_bounds("focus-controls").unwrap();
+            let exit = view.debug_bounds("exit-focus").unwrap();
+            assert!(view.debug_bounds("page-toolbar").is_none());
+            assert!(controls.left() >= px(0.) && controls.right() <= px(width));
+            view.update(|_, cx| {
+                let editor = editor.read(cx);
+                let canvas = editor.canvas_scroll.bounds();
+                let paper = editor.page_bounds.get();
+                assert_eq!(editor.continuous(), continuous);
+                assert_eq!(editor.canvas_scroll.offset().y, px(0.));
+                assert!(paper.top() >= canvas.top() + px(14.));
+                assert!(paper.bottom() <= canvas.bottom() - px(14.));
+                assert!(exit.bottom() <= canvas.top());
+                if width < 500. {
+                    assert!(
+                        controls.top() >= canvas.bottom(),
+                        "{controls:?} covers {canvas:?}"
+                    );
+                    assert!(controls.bottom() <= px(height));
+                } else {
+                    assert!(controls.bottom() <= canvas.top());
+                    assert!(controls.right() <= exit.left());
+                }
+            });
+            let page_view = view.debug_bounds("page-view").unwrap().center();
+            view.simulate_click(page_view, Modifiers::default());
+            draw(&mut view);
+            assert!(view.debug_bounds("dialog-card").is_some());
+            view.simulate_keystrokes("escape");
+            draw(&mut view);
+        }
+        view.dispatch_action(crate::ToggleContinuous);
+    }
+    let exit = view.debug_bounds("exit-focus").unwrap().center();
+    view.simulate_click(exit, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_some());
+}
+
+#[gpui::test]
 fn organizer_actions_fit_in_the_left_panel(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

@@ -33,6 +33,8 @@ pub enum Command {
     TogglePanel(Panel),
     Theme,
     Fullscreen,
+    ToggleContinuous,
+    ToggleFocusMode,
     Mode(Tool),
     Grid,
     Alignment(alignment::Change),
@@ -163,6 +165,7 @@ impl Editor {
             && matches!(cmd, ToggleLeft)
             && !self.combine_open()
         {
+            self.focus_mode = false;
             self.compact_navigation_open = !self.compact_navigation_open;
             self.compact_inspector_open = false;
             if self.compact_navigation_open && !self.grid {
@@ -372,6 +375,7 @@ impl Editor {
                 self.prefs.persist()?;
             }
             ToggleLeft => {
+                self.focus_mode = false;
                 let width = f32::from(window.viewport_size().width);
                 self.left = !self.show_navigation(width);
                 self.grid = false;
@@ -387,6 +391,7 @@ impl Editor {
             SetCommentLock(change) => self.set_comment_lock(change, window, cx)?,
             FormatMark(page, index) => self.format_existing(page, index, window, cx)?,
             TogglePanel(p) => {
+                self.focus_mode = false;
                 self.exit_markup();
                 let visible = if compact {
                     self.compact_inspector_open
@@ -411,7 +416,29 @@ impl Editor {
                 self.content.clear();
             }
             Fullscreen => window.toggle_fullscreen(),
+            ToggleContinuous => {
+                let id = self.id()?;
+                let view = self.tabs.entry(id).or_default();
+                view.continuous = !view.continuous;
+                self.grid = false;
+                self.painted_page.set(None);
+                self.wheel = Default::default();
+                self.goto(page, cx);
+            }
+            ToggleFocusMode => {
+                self.id()?;
+                self.focus_mode = !self.focus_mode;
+                if self.focus_mode {
+                    self.grid = false;
+                    self.exit_markup();
+                    self.tool = Tool::Select;
+                    self.gesture = None;
+                }
+            }
             Mode(tool) => {
+                if !matches!(tool, Tool::Select | Tool::Pan) {
+                    self.focus_mode = false;
+                }
                 #[cfg(target_os = "macos")]
                 {
                     self.paper_cursor
@@ -441,6 +468,7 @@ impl Editor {
                 self.selected_text = None;
             }
             Grid => {
+                self.focus_mode = false;
                 self.grid = !self.grid;
                 self.goto(page, cx);
                 self.tool = Tool::Select;
@@ -454,7 +482,9 @@ impl Editor {
                     _ => super::Zoom::Scale(1.),
                 };
                 self.tabs.entry(id).or_default().zoom = zoom;
-                self.canvas_scroll.set_offset(Point::default());
+                if !self.continuous() {
+                    self.canvas_scroll.set_offset(Point::default());
+                }
                 self.grid = false;
                 self.reveal_comment_editor(window, cx);
             }
@@ -469,6 +499,7 @@ impl Editor {
                 self.focus_page_input(window, cx);
             }
             Search => {
+                self.focus_mode = false;
                 self.exit_markup();
                 if matches!(
                     self.tool,

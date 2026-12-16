@@ -18,17 +18,38 @@ impl PageView {
         scroll: Point<Pixels>,
         zoom: f32,
         backing: f32,
+        clearance: Pixels,
     ) -> Self {
         let paper = size(px(page[0] * zoom), px(page[1] * zoom));
-        let stage = canvas::page_stage(size(px(viewport[0]), px(viewport[1])), paper);
-        let margin = [stage.width - paper.width, stage.height - paper.height].map(f32::from);
-        let offsets = [f32::from(scroll.x), f32::from(scroll.y)];
-        let start = [0, 1].map(|i| (-offsets[i] - margin[i] / 2.) / zoom);
-        let end = [0, 1].map(|i| (start[i] + viewport[i] / zoom).min(page[i]));
+        let stage = canvas::page_stage(size(px(viewport[0]), px(viewport[1])), paper, clearance);
+        Self::from_bounds(
+            number,
+            Bounds::new(Point::from(stage - paper) / 2., paper),
+            Bounds::new(-scroll, size(px(viewport[0]), px(viewport[1]))),
+            zoom,
+            backing,
+        )
+    }
+
+    pub(crate) fn from_bounds(
+        number: usize,
+        paper: Bounds<Pixels>,
+        viewport: Bounds<Pixels>,
+        zoom: f32,
+        backing: f32,
+    ) -> Self {
+        let top_left = viewport.origin - paper.origin;
+        let bottom_right = viewport.bottom_right().min(&paper.bottom_right()) - paper.origin;
         Self {
             number,
             density: zoom * backing,
-            viewport: [start[0].max(0.), start[1].max(0.), end[0], end[1]],
+            viewport: [
+                top_left.x.max(px(0.)),
+                top_left.y.max(px(0.)),
+                bottom_right.x,
+                bottom_right.y,
+            ]
+            .map(|distance| f32::from(distance) / zoom),
         }
     }
 
@@ -252,6 +273,7 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::{PageView, RenderRequest};
+    use crate::canvas::PAGE_TOOLBAR_CLEARANCE;
     use gpui::{point, px};
 
     #[test]
@@ -269,6 +291,7 @@ mod tests {
             point(px(-991.), px(-1440.)),
             3.5,
             2.,
+            PAGE_TOOLBAR_CLEARANCE,
         );
         let request = view.region(main).unwrap();
         assert_eq!((request.scale, request.page, request.tag), (7., 2, 17));
@@ -301,6 +324,7 @@ mod tests {
             point(px(-2200.), px(-1300.)),
             6.,
             2.,
+            PAGE_TOOLBAR_CLEARANCE,
         );
         let req = view.region(RenderRequest::default()).unwrap();
         let tile = req.tile.unwrap();

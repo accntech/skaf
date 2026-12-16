@@ -153,6 +153,8 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
             ("plus", "Zoom in", Zoom(1.2)),
             ("zoom-in", "Actual size", Actual),
             ("percent", "Set zoom…", Ask(Form::Zoom)),
+            ("list-ordered", "Continuous scrolling", ToggleContinuous),
+            ("focus", "Focus mode", ToggleFocusMode),
         ],
         Form::More => vec![
             ("underline", "Underline    U", Mode(Tool::Underline)),
@@ -781,6 +783,11 @@ impl Editor {
                         })
                         .children(items.into_iter().enumerate().map(
                             |(i, (symbol, title, cmd))| {
+                                let checked = match cmd {
+                                    Command::ToggleContinuous => self.continuous(),
+                                    Command::ToggleFocusMode => self.focus_mode,
+                                    _ => false,
+                                };
                                 ui::control(("run", i), title, c)
                                     .min_h(px(if compact { 44. } else { 36. }))
                                     .w_full()
@@ -790,7 +797,8 @@ impl Editor {
                                         s.surface(c.hover, None).aria_selected(true)
                                     })
                                     .child(icon(symbol, 16.))
-                                    .child(div().min_w_0().child(title))
+                                    .child(div().min_w_0().flex_1().child(title))
+                                    .when(checked, |s| s.child(icon("check", 16.)))
                                     .on_click(cx.listener(move |s, _, w, cx| {
                                         s.run_command(cmd.clone(), w, cx)
                                     }))

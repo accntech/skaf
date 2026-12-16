@@ -59,6 +59,7 @@ enum Zoom {
 struct View {
     page: usize,
     zoom: Zoom,
+    continuous: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -117,6 +118,7 @@ struct Editor {
     compact_navigation_open: bool,
     compact_inspector_open: bool,
     grid: bool,
+    focus_mode: bool,
     split_setup: Option<outputs::SplitSetup>,
     selection: BTreeSet<usize>,
     organizer: outputs::extract::Organizer,
@@ -131,6 +133,7 @@ struct Editor {
     selected_text: Option<Range<usize>>,
     preview: Preview,
     canvas_scroll: ScrollHandle,
+    page_stack: canvas::PageStack,
     page_toolbar: canvas::PageToolbar,
     nav_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
@@ -205,6 +208,7 @@ impl Editor {
             compact_navigation_open: false,
             compact_inspector_open: false,
             grid: false,
+            focus_mode: false,
             split_setup: None,
             selection: BTreeSet::new(),
             organizer: outputs::extract::Organizer::new(window, cx),
@@ -219,6 +223,7 @@ impl Editor {
             selected_text: None,
             preview: Preview::default(),
             canvas_scroll: ScrollHandle::new(),
+            page_stack: Default::default(),
             page_toolbar: Default::default(),
             nav_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
@@ -278,6 +283,8 @@ impl Editor {
     }
 
     fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
+        self.focus_mode = false;
+        self.page_stack = Default::default();
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
         self.inline_field = None;
@@ -325,7 +332,11 @@ impl Editor {
             self.tabs.entry(id).or_default().page = page;
         }
         self.reset_page_selection(page, cx);
-        self.canvas_scroll.set_offset(Point::default());
+        if self.continuous() {
+            self.page_stack.jump();
+        } else {
+            self.canvas_scroll.set_offset(Point::default());
+        }
         self.reveal_page(page);
         cx.notify();
     }
@@ -509,6 +520,8 @@ actions!(
         Palette,
         Organize,
         ToggleSidebar,
+        ToggleContinuous,
+        ToggleFocusMode,
         ToggleTheme,
         ToggleCanvasGrid,
         ToggleGridSnap,
