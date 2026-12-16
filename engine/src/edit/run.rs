@@ -12,7 +12,7 @@ mod added_text;
 /// Whether the opening password allows an edit (§7.6.4.2, Table 22).
 pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> Result<(), EditError> {
     match edit {
-        Edit::DeleteComponents { targets, .. } => {
+        Edit::DeleteComponents { targets, .. } | Edit::MoveComponents { targets, .. } => {
             for target in targets {
                 match target {
                     ComponentTarget::Annotation(_) if !p.annotate() => return Err(EditError::NotPermitted("comments")),
@@ -1115,6 +1115,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::MoveVectorArtwork { page, index, rect } => crate::artwork::move_artwork(doc, *page, *index, *rect)?,
         Edit::DeleteVectorArtwork { page, index } => crate::artwork::delete_artwork(doc, *page, *index)?,
         Edit::DeleteComponents { page, targets } => delete_components(doc, *page, targets, cx)?,
+        Edit::MoveComponents { page, targets, offset } => move_components(doc, *page, targets, *offset, cx)?,
         Edit::MoveObjects { page, objects, offset } => baya_pdf_edit::move_objects(doc, *page, objects, *offset)?,
         Edit::DeleteObjects { page, objects } => crate::object_clip::delete(doc, *page, objects, |doc, edit| run_edit(doc, edit, cx))?,
         Edit::PasteObjects { page, clip, offset } => crate::object_clip::paste(doc, *page, clip, *offset)?,
@@ -1382,23 +1383,53 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
     Ok(())
 }
 
+fn move_components(
+    doc: &mut craft_pdf::cos::Document,
+    page: usize,
+    targets: &[ComponentTarget],
+    offset: [f64; 2],
+    cx: &mut EditCtx,
+) -> Result<(), EditError> {
+    if targets.is_empty() || targets.len() > baya_pdf_edit::MAX_MOVE_OBJECTS || offset == [0.; 2] || !offset.iter().all(|n| n.abs() <= 1e9) {
+        return Err(EditError::Invalid("The selection or move distance is invalid.".into()));
+    }
+    let mut targets = targets.to_vec();
+    targets.sort_unstable();
+    targets.dedup();
+    let (mut annotations, mut text, mut images, mut vectors) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for target in targets {
+        match target {
+            ComponentTarget::Annotation(index) => annotations.push(index),
+            ComponentTarget::Text(index) => text.push(index),
+            ComponentTarget::Image(index) => images.push(index),
+            ComponentTarget::Vector(index) => vectors.push(index),
+        }
+    }
+    crate::text_frame::move_frames(doc, page, &text, offset)?;
+    baya_pdf_edit::objects::move_canvas_content(doc, page, &text, &images, offset)?;
+    crate::artwork::translate_artwork(doc, page, &vectors, offset)?;
+    for index in annotations {
+        let [dx, dy] = offset;
+        crate::comments::move_annotation(doc, page, index, dx, dy, &cx.meta())?;
+    }
+    Ok(())
+}
+
 fn delete_components(doc: &mut craft_pdf::cos::Document, page: usize, targets: &[ComponentTarget], cx: &mut EditCtx) -> Result<(), EditError> {
     let mut targets = targets.to_vec();
     targets.sort_unstable();
     targets.dedup();
     let mut annotations = Vec::new();
     let mut text = Vec::new();
-    let blocks = if targets.iter().any(|target| matches!(target, ComponentTarget::Text(_))) {
-        baya_pdf_edit::text_blocks(doc, page)?
-    } else {
-        Vec::new()
-    };
+    let blocks =
+        if targets.iter().any(|target| matches!(target, ComponentTarget::Text(_))) { baya_pdf_edit::text_blocks(doc, page)? } else { Vec::new() };
     let text_edit = |block| Edit::EditTextBlock { page, block, text: String::new(), style: Default::default() };
     for &target in &targets {
         match target {
             ComponentTarget::Annotation(index) => annotations.push(index),
             ComponentTarget::Text(index) => {
-                let block = blocks.get(index).ok_or_else(|| EditError::Invalid("Select the text again. The previous selection is unavailable.".into()))?;
+                let block =
+                    blocks.get(index).ok_or_else(|| EditError::Invalid("Select the text again. The previous selection is unavailable.".into()))?;
                 crate::content_lock::check(doc, &text_edit(index))?;
                 text.push((index, crate::BlockKey::of(block)));
             }

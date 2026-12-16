@@ -1265,7 +1265,7 @@ fn delete_key_removes_the_selected_rectangle_and_undo_restores_it(cx: &mut TestA
     use gpui::point;
     cx.update(|cx| {
         gpui_component::init(cx);
-        crate::menus::install(cx);
+        crate::menus::install(cx, Default::default());
         cx.set_reduce_motion(true);
     });
     let mut entity = None;

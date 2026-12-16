@@ -6,7 +6,7 @@ pub fn system(tool: Tool) -> CursorStyle {
     match tool {
         Tool::Pan => CursorStyle::OpenHand,
         Tool::Text | Tool::EditText => CursorStyle::IBeam,
-        Tool::Select | Tool::Components | Tool::EditImage => CursorStyle::Arrow,
+        Tool::Select | Tool::Move | Tool::EditImage => CursorStyle::Arrow,
         // Never send a placeholder crosshair to AppKit. The paper owns
         // its native pointer only for the duration of a tool hover.
         #[cfg(target_os = "macos")]
@@ -42,13 +42,12 @@ mod mac {
     // Coordinates in the 24 × 24 icon view box, from the top left.
     fn hotspot(tool: Tool) -> Option<(u8, u8)> {
         Some(match tool {
-            Tool::Pen | Tool::Underline => (2, 22),
+            Tool::Pen | Tool::Underline | Tool::Sign => (2, 22),
             Tool::Highlight => (3, 20),
             Tool::Box => (7, 7),
             Tool::Note => (4, 4),
-            Tool::Sign => (3, 21),
             Tool::Select
-            | Tool::Components
+            | Tool::Move
             | Tool::Text
             | Tool::Pan
             | Tool::EditText
@@ -72,6 +71,8 @@ mod mac {
         // Give Underline a pen tip and a broken line level with its hotspot.
         let (icon, detail) = if glyph == Tool::Underline.icon() {
             ("pen", r#"<path d="M4 16l4 4 M12 22h4.5 M21 22h.5"/>"#)
+        } else if glyph == Tool::Sign.icon() {
+            ("pen-line", "")
         } else {
             (glyph, "")
         };

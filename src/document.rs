@@ -22,6 +22,8 @@ pub struct Preferences {
     pub comment_author: String,
     #[serde(default)]
     pub(super) combine: crate::combine::Options,
+    #[serde(default)]
+    pub(super) alignment: crate::alignment::Settings,
 }
 
 impl Preferences {

@@ -268,10 +268,7 @@ impl PageStreams {
     }
 
     fn target(&self, index: usize) -> Result<Target, EditError> {
-        self.targets()?
-            .into_iter()
-            .nth(index)
-            .ok_or_else(|| unsupported("Select the artwork again. The previous selection is unavailable."))
+        self.targets()?.into_iter().nth(index).ok_or_else(|| unsupported("Select the artwork again. The previous selection is unavailable."))
     }
 }
 
@@ -376,17 +373,41 @@ pub(crate) fn move_artwork(doc: &mut Cos, page: usize, index: usize, to: Rect) -
     }
     let content = page_streams(doc, page)?;
     let target = content.target(index)?;
+    let transform = Matrix(baya_pdf_edit::rect_to_rect(target.artwork.rect, to));
+    if transform == Matrix::IDENTITY {
+        return Ok(());
+    }
+    let bytes = content.pieces.splice(artwork_patches(&target, transform)?);
+    content.replace(doc, bytes, false)
+}
+
+pub(crate) fn translate_artwork(doc: &mut Cos, page: usize, indexes: &[usize], [dx, dy]: [f64; 2]) -> Result<(), EditError> {
+    if indexes.is_empty() {
+        return Ok(());
+    }
+    let content = page_streams(doc, page)?;
+    let targets = content.targets()?;
+    let mut patches = Vec::with_capacity(indexes.len() * 2);
+    for &index in indexes {
+        let target = targets.get(index).ok_or_else(|| unsupported("Select the artwork again. The previous selection is unavailable."))?;
+        let [l, b, r, t] = target.artwork.rect;
+        if !valid_rect([l + dx, b + dy, r + dx, t + dy]) {
+            return Err(unsupported("The artwork move is too large."));
+        }
+        patches.extend(artwork_patches(target, Matrix::translate(dx, dy))?);
+    }
+    let bytes = content.pieces.splice(patches);
+    content.replace(doc, bytes, false)
+}
+
+fn artwork_patches(target: &Target, transform: Matrix) -> Result<[(std::ops::Range<usize>, Vec<u8>); 2], EditError> {
     let matrix = target.matrix;
     let inverse = matrix.invert().ok_or_else(|| unsupported("This artwork has no editable area."))?;
-    let transform = Matrix(baya_pdf_edit::rect_to_rect(target.artwork.rect, to));
     // PDF's cm composes with the current state. Conjugate the requested page-space
     // change into the artwork's local coordinates.
     let local = matrix.then(&transform).then(&inverse);
     if !local.0.iter().all(|&v| valid_coordinate(v)) || local.invert().is_none() {
         return Err(unsupported("The artwork would be too large or too small."));
-    }
-    if transform == Matrix::IDENTITY {
-        return Ok(());
     }
 
     let insertion = serialize_ops(&[Op::new("q", vec![]), Op::new("cm", local.0.map(Object::Real).to_vec())]);
@@ -395,8 +416,7 @@ pub(crate) fn move_artwork(doc: &mut Cos, page: usize, index: usize, to: Rect) -
     let mut before = Vec::with_capacity(insertion.len() + 1);
     before.push(b'\n');
     before.extend(insertion);
-    let bytes = content.pieces.splice([(start..start, before), (end..end, b"\nQ\n".to_vec())]);
-    content.replace(doc, bytes, false)
+    Ok([(start..start, before), (end..end, b"\nQ\n".to_vec())])
 }
 
 pub(crate) fn delete_artwork(doc: &mut Cos, page: usize, index: usize) -> Result<(), EditError> {
@@ -487,6 +507,39 @@ mod tests {
     fn pixel(page: &RenderedPage, x: usize, y: usize) -> [u8; 4] {
         let i = 4 * ((page.height as usize - y - 1) * page.width as usize + x);
         page.rgba[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn component_move_is_atomic_for_shared_paths_and_forms() {
+        let (mut session, id) = open();
+        let original = vectors(&session, id, 0);
+        let rects = |artwork: &[VectorArtwork]| artwork.iter().map(|item| item.rect).collect::<Vec<_>>();
+        let other_page = render(&session, id, 1).rgba;
+        let doc = session.get(id).unwrap();
+        let image = doc.page_images(0)[0].rect;
+        let depth = doc.undo_depth();
+        let edit = Edit::MoveComponents {
+            page: 0,
+            targets: vec![ComponentTarget::Vector(0), ComponentTarget::Vector(1), ComponentTarget::Image(0)],
+            offset: [16., -12.],
+        };
+        session.apply(id, Edit::LockContent { page: 0, target: ContentTarget::Vector(1), locked: true }).unwrap();
+        assert!(session.apply(id, edit.clone()).is_err());
+        assert_eq!(rects(&vectors(&session, id, 0)), rects(&original));
+        assert_eq!(session.get(id).unwrap().page_images(0)[0].rect, image);
+        session.undo(id).unwrap();
+
+        session.apply(id, edit).unwrap();
+        let shift = |[l, b, r, t]: [f64; 4]| [l + 16., b - 12., r + 16., t - 12.];
+        for (before, after) in original.iter().zip(vectors(&session, id, 0)) {
+            assert_eq!(after.rect, shift(before.rect));
+        }
+        let doc = session.get(id).unwrap();
+        assert_eq!(doc.page_images(0)[0].rect, shift(image));
+        assert_eq!(doc.undo_depth(), depth + 1);
+        assert_eq!(render(&session, id, 1).rgba, other_page);
+        session.undo(id).unwrap();
+        assert_eq!(rects(&vectors(&session, id, 0)), rects(&original));
     }
 
     #[test]
@@ -582,10 +635,7 @@ mod tests {
         let (mut session, id) = open();
         let original = render(&session, id, 0).rgba;
         let other_page = render(&session, id, 1).rgba;
-        let delete = |image| Edit::DeleteComponents {
-            page: 0,
-            targets: vec![ComponentTarget::Vector(0), ComponentTarget::Image(image)],
-        };
+        let delete = |image| Edit::DeleteComponents { page: 0, targets: vec![ComponentTarget::Vector(0), ComponentTarget::Image(image)] };
         assert!(session.apply(id, delete(100)).is_err());
         assert_eq!(session.get(id).unwrap().undo_depth(), 0);
         assert_eq!(render(&session, id, 0).rgba, original);

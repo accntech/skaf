@@ -411,7 +411,7 @@ impl Editor {
         let doc = self.doc()?;
         matches!(
             self.tool,
-            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
         )
         .then_some((doc.id, self.page(), doc.edit_generation(), self.tool))
     }
@@ -460,11 +460,11 @@ impl Editor {
             .and_then(|doc| doc.canvas_targets_job(page, false));
         let pictures = self
             .doc()
-            .filter(|_| matches!(tool, Tool::EditImage | Tool::Components))
+            .filter(|_| matches!(tool, Tool::EditImage | Tool::Move))
             .and_then(|doc| doc.canvas_targets_job(page, true));
         let vectors = self
             .doc()
-            .filter(|_| matches!(tool, Tool::EditImage | Tool::Components))
+            .filter(|_| matches!(tool, Tool::EditImage | Tool::Move))
             .and_then(|doc| doc.canvas_vectors_job(page));
         self.content.inventory_pending = Some(key);
         if text.is_none() && pictures.is_none() {
@@ -1224,6 +1224,7 @@ impl Editor {
             return true;
         };
         let size = [f64::from(info.width), f64::from(info.height)];
+        let snap = self.prefs.alignment.snap(size, self.scale);
         if self.content.loading {
             return true;
         }
@@ -1260,7 +1261,7 @@ impl Editor {
                     let ImageSource::New { shape, .. } = &draft.source else {
                         return true;
                     };
-                    let initial = image_box(at, *shape, size);
+                    let initial = image_box(snap.point(at), *shape, size);
                     draft.preview = DraftPreview::default();
                     draft.validated = None;
                     draft.rect = Some(initial);
@@ -1319,7 +1320,39 @@ impl Editor {
             && let Some(size) = size
         {
             let rect = if (at[0] - drag.from[0]).hypot(at[1] - drag.from[1]) > 1. {
-                resized(drag, at, size, freeform)
+                let snap = self.prefs.alignment.snap(size, self.scale);
+                let delta = [at[0] - drag.from[0], at[1] - drag.from[1]];
+                match drag.kind {
+                    DragKind::Move => move_within(
+                        drag.initial,
+                        snap.movement(drag.initial, delta, false),
+                        size,
+                    ),
+                    DragKind::Place => resized(
+                        Drag {
+                            from: snap.point(drag.from),
+                            ..drag
+                        },
+                        snap.point(at),
+                        size,
+                        freeform,
+                    ),
+                    DragKind::Resize(corner) if snap.enabled() => {
+                        let points = corners(drag.initial);
+                        let handle = points[corner];
+                        let opposite = points[3 - corner];
+                        let direction =
+                            (!freeform).then(|| [handle[0] - opposite[0], handle[1] - opposite[1]]);
+                        let snapped = snap.resize_delta(handle, delta, direction);
+                        resized(
+                            drag,
+                            [handle[0] + snapped[0], handle[1] + snapped[1]],
+                            size,
+                            freeform,
+                        )
+                    }
+                    DragKind::Resize(_) => resized(drag, at, size, freeform),
+                }
             } else {
                 drag.initial
             };
@@ -1328,6 +1361,18 @@ impl Editor {
                 draft.validated = None;
                 cx.notify();
             }
+        }
+    }
+
+    pub(super) fn moving_content_bounds(&self) -> Option<Rect> {
+        match self.content.draft.as_ref()? {
+            Draft::Image(draft) => {
+                let drag = draft
+                    .drag
+                    .filter(|drag| matches!(drag.kind, DragKind::Move))?;
+                draft.rect.filter(|&rect| rect != drag.initial)
+            }
+            Draft::Text(draft) => draft.moving_bounds(),
         }
     }
 
@@ -1394,7 +1439,7 @@ impl Draft {
 
 impl Editor {
     pub fn content_overlay(&self, page: usize, cx: &Context<Self>) -> Vec<AnyElement> {
-        if self.tool == Tool::Components && page == self.page() {
+        if self.tool == Tool::Move && page == self.page() {
             return self.component_overlays();
         }
         if page != self.page()
@@ -1542,7 +1587,7 @@ impl Editor {
     }
 
     pub fn content_panel(&self, cx: &Context<Self>) -> Div {
-        if self.tool == Tool::Components {
+        if self.tool == Tool::Move {
             return self.component_panel(cx);
         }
         let color = self.colors();
@@ -1891,7 +1936,7 @@ mod tests {
     fn picture_view(cx: &mut TestAppContext, overlap: bool) -> (Entity<Editor>, VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::menus::install(cx);
+            crate::menus::install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut entity = None;
@@ -2167,7 +2212,7 @@ mod tests {
     fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::menus::install(cx);
+            crate::menus::install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut entity = None;

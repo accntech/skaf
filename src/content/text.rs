@@ -313,6 +313,17 @@ impl TextDraft {
         }
     }
 
+    pub(super) fn moving_bounds(&self) -> Option<[f64; 4]> {
+        match self.drag {
+            Some(TextDrag::Transform {
+                control: Control::Move,
+                start,
+                ..
+            }) if start != self.area => Some(self.area.bounds()),
+            _ => None,
+        }
+    }
+
     fn begin_transform(&mut self, control: Control, from: Point2, start: BoxFrame) -> bool {
         if self.format_pending && self.preview.checking {
             return false;
@@ -826,8 +837,10 @@ impl Editor {
             } else {
                 let width = f64::from(info.width);
                 let height = f64::from(info.height);
-                let x = at[0].min((width - 24.).max(0.));
-                let y = (at[1] - 7.).clamp(0., (height - 17.).max(0.));
+                let snap = self.prefs.alignment.snap([width, height], self.scale);
+                let [x, y] = snap.point([at[0], at[1] - 7.]);
+                let x = x.min((width - 24.).max(0.));
+                let y = y.clamp(0., (height - 17.).max(0.));
                 let rect = [x, y, (x + 220.).min(width), y + 16.8];
                 self.make_draft(None, new_block(view_to_user(info, rect)), info, w, cx);
                 if let Some(Draft::Text(d)) = self.content.draft.as_mut() {
@@ -895,6 +908,7 @@ impl Editor {
             return;
         };
         let page = [f64::from(info.width), f64::from(info.height)];
+        let snap = self.prefs.alignment.snap(page, self.scale);
         match d.drag {
             Some(TextDrag::Select(start)) => select(
                 &d.input,
@@ -905,11 +919,15 @@ impl Editor {
             Some(TextDrag::Start(from)) => {
                 if (at[0] - from[0]).abs() > 8. {
                     let mut rect = d.area.bounds();
-                    rect[0] = from[0].min(at[0]);
-                    rect[2] = from[0].max(at[0]);
-                    if (at[1] - from[1]).abs() > 8. {
-                        rect[1] = from[1].min(at[1]);
-                        rect[3] = from[1].max(at[1]);
+                    let snapped_from = snap.point(from);
+                    let snapped_at = snap.point(at);
+                    if snapped_from[0] != snapped_at[0] {
+                        rect[0] = snapped_from[0].min(snapped_at[0]);
+                        rect[2] = snapped_from[0].max(snapped_at[0]);
+                    }
+                    if (at[1] - from[1]).abs() > 8. && snapped_from[1] != snapped_at[1] {
+                        rect[1] = snapped_from[1].min(snapped_at[1]);
+                        rect[3] = snapped_from[1].max(snapped_at[1]);
                     }
                     d.area = BoxFrame::from_rect(rect);
                     d.framed = true;
@@ -922,6 +940,7 @@ impl Editor {
                 framed,
                 width,
             }) => {
+                let at = snap.frame_pointer(start, control, from, at, shift);
                 let next = start.drag(control, from, at, shift, page);
                 if next == d.area {
                     return;
@@ -931,7 +950,11 @@ impl Editor {
                 if let Control::Resize([x, _]) = control
                     && x != 0
                 {
-                    d.style.width = if next.size[0] == start.size[0] { width } else { None };
+                    d.style.width = if next.size[0] == start.size[0] {
+                        width
+                    } else {
+                        None
+                    };
                 }
                 // Mouse-up schedules the final geometry even if a preview is pending.
                 if !d.preview.checking {
@@ -1672,7 +1695,7 @@ mod tests {
     fn text_toolbar_view(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::menus::install(cx);
+            crate::menus::install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut entity = None;
@@ -2109,7 +2132,7 @@ mod tests {
         use gpui::{Focusable as _, MouseButton};
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::menus::install(cx);
+            crate::menus::install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut entity = None;

@@ -1,7 +1,7 @@
 use super::*;
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 
-pub(super) fn install(cx: &mut App) {
+pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
     macro_rules! shortcut {
         ($key:literal, $action:expr, $context:expr) => {
             KeyBinding::new(
@@ -51,6 +51,10 @@ pub(super) fn install(cx: &mut App) {
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
     cx.on_action(|_: &ShowAllApps, cx| cx.unhide_other_apps());
 
+    set(cx, alignment);
+}
+
+pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
     use MenuItem as M;
     cx.set_menus([
         Menu::new(APP_NAME).items([
@@ -103,6 +107,12 @@ pub(super) fn install(cx: &mut App) {
             M::action("Actual Size", ActualSize),
             M::action("Fit Page", FitPage),
             M::action("Fit Width", FitWidth),
+            M::separator(),
+            M::submenu(Menu::new("Canvas Alignment").items([
+                M::action("Show Grid", ToggleCanvasGrid).checked(alignment.grid),
+                M::action("Snap to Grid", ToggleGridSnap).checked(alignment.snap_grid),
+                M::action("Snap to Page", TogglePageSnap).checked(alignment.snap_page),
+            ])),
             M::separator(),
             M::action("Toggle Dark Mode", ToggleTheme),
             // AppKit adds its own Enter/Exit Full Screen item to View.
@@ -230,7 +240,15 @@ impl Editor {
                 FitWidth => Command::Width,
                 GoToPage => Command::GoToPage,
             );
-            root.when(!self.results.is_empty(), |root| {
+            root.when(!self.grid, |root| {
+                bind!(
+                    root,
+                    ToggleCanvasGrid => Command::Alignment(alignment::Change::ShowGrid),
+                    ToggleGridSnap => Command::Alignment(alignment::Change::SnapGrid),
+                    TogglePageSnap => Command::Alignment(alignment::Change::SnapPage),
+                )
+            })
+            .when(!self.results.is_empty(), |root| {
                 bind!(root, FindNext => Command::Match(false), FindPrevious => Command::Match(true))
             })
             .when(self.page() > 0, |root| {
@@ -294,7 +312,7 @@ mod tests {
     fn menu_actions_track_the_reader_combine_and_home(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            install(cx);
+            install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut editor = None;
@@ -361,7 +379,7 @@ mod tests {
     fn edit_history_follows_text_focus(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            install(cx);
+            install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut editor = None;

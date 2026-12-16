@@ -341,6 +341,7 @@ impl Edit {
             Edit::MoveVectorArtwork { .. } => Label::of("Transform artwork"),
             Edit::DeleteVectorArtwork { .. } => Label::of("Delete artwork"),
             Edit::DeleteComponents { .. } => Label::of("Delete components"),
+            Edit::MoveComponents { targets, .. } => plural("Move component", "Move components", targets.len()),
             Edit::LockContent { locked: true, .. } => Label::of("Lock page object"),
             Edit::LockContent { .. } => Label::of("Unlock page object"),
             Edit::EditPageImage { change, .. } => Label::of(match change {

@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod alignment;
 mod canvas;
 mod combine;
 mod commands;
@@ -64,7 +65,7 @@ struct View {
 enum Tool {
     #[default]
     Select,
-    Components,
+    Move,
     Pan,
     Text,
     Highlight,
@@ -82,7 +83,7 @@ impl Tool {
     fn icon(self) -> &'static str {
         match self {
             Self::Select => "mouse-pointer-2",
-            Self::Components => "mouse-pointer-click",
+            Self::Move => "move",
             Self::Pan => "hand",
             Self::Text => "type",
             Self::Pen => "pencil",
@@ -509,6 +510,9 @@ actions!(
         Organize,
         ToggleSidebar,
         ToggleTheme,
+        ToggleCanvasGrid,
+        ToggleGridSnap,
+        TogglePageSnap,
         ZoomIn,
         ZoomOut,
         FitPage,
@@ -554,7 +558,8 @@ fn main() {
     });
     app.run(move |cx| {
         gpui_component::init(cx);
-        menus::install(cx);
+        let prefs = Preferences::load();
+        menus::install(cx, prefs.alignment);
         let bounds = Bounds::centered(None, size(px(1300.), px(848.)), cx);
         let window = cx.open_window(
             WindowOptions {
@@ -573,7 +578,7 @@ fn main() {
                     while let Ok(mut more) = receive.try_recv() {
                         paths.append(&mut more);
                     }
-                    let editor = Editor::new(paths, Preferences::load(), window, cx);
+                    let editor = Editor::new(paths, prefs, window, cx);
                     cx.spawn_in(window, async move |this, cx| {
                         while let Ok(paths) = receive.recv().await {
                             let _ = cx.update(|window, cx| {

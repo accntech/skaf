@@ -633,6 +633,12 @@ pub enum Edit {
         page: usize,
         targets: Vec<ComponentTarget>,
     },
+    /// Translate selected annotations and page objects in PDF user coordinates as one edit.
+    MoveComponents {
+        page: usize,
+        targets: Vec<ComponentTarget>,
+        offset: [f64; 2],
+    },
     /// Move mixed existing and added objects together. References resolve before any change;
     /// offset is a user-space vector. No retyping, reflow or font substitution is involved.
     MoveObjects {

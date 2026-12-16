@@ -103,6 +103,21 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("scan", "Fit page", Fit),
             ("move-horizontal", "Fit width", Width),
             ("zoom-in", "Actual size", Actual),
+            (
+                "grid-3x3",
+                "Show or hide grid",
+                Alignment(alignment::Change::ShowGrid),
+            ),
+            (
+                "magnet",
+                "Toggle snap to grid",
+                Alignment(alignment::Change::SnapGrid),
+            ),
+            (
+                "scan",
+                "Toggle snap to page",
+                Alignment(alignment::Change::SnapPage),
+            ),
             ("rotate-cw", "Rotate right", Rotate(90)),
             tool_item(Tool::Text, "Add text"),
             tool_item(Tool::Highlight, "Highlight"),
@@ -125,7 +140,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("lock-keyhole", "Remove protection", Unprotect),
             tool_item(Tool::EditText, "Edit existing text"),
             tool_item(Tool::EditImage, "Edit images and artwork"),
-            tool_item(Tool::Components, "Select components"),
+            tool_item(Tool::Move, "Move components"),
             ("user", "Set comment author", Ask(Form::CommentAuthor)),
             ("file-text", "Export text", Text),
         ]);

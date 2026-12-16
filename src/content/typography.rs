@@ -1282,7 +1282,7 @@ mod tests {
     ) -> (Entity<Editor>, VisualTestContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
-            crate::menus::install(cx);
+            crate::menus::install(cx, Default::default());
             cx.set_reduce_motion(true);
         });
         let mut entity = None;

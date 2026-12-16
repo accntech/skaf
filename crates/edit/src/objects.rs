@@ -138,6 +138,9 @@ impl PageObjects {
                 match opens[stream] {
                     None if stream == end && op.is("q") => opens[stream] = Some((index, graphics)),
                     None => return Err(EditError::Invalid("an added item has an unsupported placement".into())),
+                    Some((first, outside)) if first + 1 == index && stream == end && op.is("DP") && op.name(0) == Some(b"PDFoxText") => {
+                        opens[stream] = Some((index, outside));
+                    }
                     Some((first, outside)) if first + 1 == index => {
                         if stream != end || !op.is("cm") {
                             return Err(EditError::Invalid("an added item has an unsupported placement".into()));
@@ -201,6 +204,65 @@ pub fn move_objects(doc: &mut Document, page: usize, targets: &[ObjectTarget], o
     editable_objects(&updated, page)?;
     *doc = updated;
     Ok(())
+}
+
+/// Translate items named by the text and image canvas inventories. The caller owns the working copy.
+pub fn move_canvas_content(doc: &mut Document, page: usize, text: &[usize], images: &[usize], offset: [f64; 2]) -> Result<(), EditError> {
+    if text.is_empty() && images.is_empty() {
+        return Ok(());
+    }
+    let leaf = baya_pdf_model::page_at(doc, page).ok_or(EditError::NoSuchPage(page))?;
+    let added = crate::added::added_at(doc, page, &leaf);
+    if added.is_empty() {
+        crate::text::translate_blocks(doc, page, text, offset)?;
+        return crate::images::translate_images(doc, page, images, offset);
+    }
+    let streams = crate::text::content_streams(doc, &leaf.dict)?;
+    let owner = |stream: usize| {
+        let reference = streams.get(stream)?.entry.as_ref()?;
+        added.iter().position(|item| item.obj == reference)
+    };
+    let mut added_targets = std::collections::BTreeSet::new();
+    let mut native_text = Vec::new();
+    let mut native_images = Vec::new();
+    if !text.is_empty() {
+        let blocks = crate::text_blocks(doc, page)?;
+        let lines = crate::text_lines(doc, page)?;
+        let owners: Vec<Vec<_>> = blocks
+            .iter()
+            .map(|block| block.lines.iter().filter_map(|&line| lines.get(line)).map(|line| owner(line.first_paint_pos().0)).collect())
+            .collect();
+        let unavailable = || EditError::Invalid("a selected paragraph no longer exists".into());
+        let shared = || EditError::Invalid("Select the entire added text box to move it.".into());
+        for &index in text {
+            let source = owners.get(index).ok_or_else(unavailable)?;
+            if let Some(&item) = source.iter().flatten().next() {
+                if source.iter().any(|&other| other != Some(item)) {
+                    return Err(shared());
+                }
+                added_targets.insert(item);
+            } else {
+                native_text.push(index);
+            }
+        }
+        if owners.iter().enumerate().any(|(i, source)| !text.contains(&i) && source.iter().flatten().any(|item| added_targets.contains(item))) {
+            return Err(shared());
+        }
+    }
+    if !images.is_empty() {
+        let page_images = crate::page_images(doc, page)?;
+        for &index in images {
+            let image = page_images.get(index).ok_or_else(|| EditError::Invalid("a selected image no longer exists".into()))?;
+            if let Some(item) = owner(image.stream) {
+                added_targets.insert(item);
+            } else {
+                native_images.push(index);
+            }
+        }
+    }
+    crate::text::translate_blocks(doc, page, &native_text, offset)?;
+    crate::images::translate_images(doc, page, &native_images, offset)?;
+    translate_added(doc, page, &added_targets.into_iter().collect::<Vec<_>>(), offset)
 }
 
 fn shift_rect([left, bottom, right, top]: [f64; 4], [dx, dy]: [f64; 2]) -> [f64; 4] {

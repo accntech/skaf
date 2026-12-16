@@ -2,7 +2,7 @@
 use craft_pdf::cos::{Document as Cos, ObjRef, Object};
 use baya_pdf_model::page_at;
 
-use crate::{Document, Edit, EditError, ObjectKind, ObjectTarget};
+use crate::{ComponentTarget, Document, Edit, EditError, ObjectKind, ObjectTarget};
 
 const KEY: &[u8] = b"PDFoxContentLocks";
 type Rect = [f64; 4];
@@ -122,6 +122,20 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
             return if matches { Err(refuse()) } else { Ok(()) };
         }
         Edit::MoveObjects { page, objects, .. } | Edit::DeleteObjects { page, objects } => return check_objects(doc, *page, objects),
+        Edit::MoveComponents { page, targets, .. } => {
+            for target in targets {
+                let target = match *target {
+                    ComponentTarget::Text(index) => ContentTarget::Text(index),
+                    ComponentTarget::Image(index) => ContentTarget::Image(index),
+                    ComponentTarget::Vector(index) => ContentTarget::Vector(index),
+                    ComponentTarget::Annotation(_) => continue,
+                };
+                if locked(doc, *page, target)? {
+                    return Err(refuse());
+                }
+            }
+            return Ok(());
+        }
         Edit::UpdateContent { page, index, .. } | Edit::DeleteContent { page, index } | Edit::ReplaceImage { page, index, .. } => {
             return check_objects(doc, *page, &[ObjectTarget { kind: ObjectKind::Added, index: *index }]);
         }

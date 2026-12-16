@@ -241,6 +241,46 @@ pub(crate) fn frames(doc: &Document, page: usize, blocks: &[TextBlock]) -> Vec<O
     if !data.windows(10).any(|s| s == b"/PDFoxText") {
         return vec![];
     }
+    frame_markers(doc, page, blocks, data).into_iter().map(|entry| entry.map(|(frame, _)| frame)).collect()
+}
+
+pub(crate) fn move_frames(doc: &mut Document, page: usize, selected: &[usize], [dx, dy]: [f64; 2]) -> Result<(), EditError> {
+    if selected.is_empty() {
+        return Ok(());
+    }
+    let streams = page_streams(doc, page)?;
+    let data = streams.pieces().data();
+    if !data.windows(10).any(|s| s == b"/PDFoxText") {
+        return Ok(());
+    }
+    let blocks = baya_pdf_edit::text_blocks(doc, page)?;
+    let markers = frame_markers(doc, page, &blocks, data);
+    let mut patches = std::collections::BTreeMap::new();
+    for &index in selected {
+        if let Some(Some((frame, span))) = markers.get(index) {
+            let mut frame = *frame;
+            frame.center = [frame.center[0] + dx, frame.center[1] + dy];
+            if !frame.valid() {
+                return Err(unsupported());
+            }
+            patches.insert(span.start, (span.clone(), serialize_ops(&[frame.marker()])));
+        }
+    }
+    if patches.is_empty() {
+        return Ok(());
+    }
+    if markers
+        .iter()
+        .enumerate()
+        .any(|(i, entry)| !selected.contains(&i) && entry.as_ref().is_some_and(|(_, span)| patches.contains_key(&span.start)))
+    {
+        return Err(EditError::Invalid("Select the entire text box to move it.".into()));
+    }
+    let updated = streams.pieces().splice(patches.into_values());
+    streams.replace(doc, updated, false).map_err(Into::into)
+}
+
+fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8]) -> Vec<Option<(TextFrame, std::ops::Range<usize>)>> {
     let Ok(lines) = baya_pdf_edit::text_lines(doc, page) else { return vec![] };
     let mut starts = blocks.iter().enumerate().filter_map(|(i, b)| Some((lines.get(*b.lines.first()?)?.first_paint_pos().1, i))).collect::<Vec<_>>();
     starts.sort_unstable();
@@ -250,14 +290,14 @@ pub(crate) fn frames(doc: &Document, page: usize, blocks: &[TextBlock]) -> Vec<O
     let mut stack = Vec::new();
     for (index, op) in craft_pdf::cos::content::ops(data).enumerate() {
         match op.op.as_slice() {
-            b"q" if stack.len() < 512 => stack.push(active),
+            b"q" if stack.len() < 512 => stack.push(active.clone()),
             b"q" => break,
             b"Q" => active = stack.pop().unwrap_or_default(),
-            b"DP" if op.name(0) == Some(b"PDFoxText") => active = TextFrame::read(&op),
+            b"DP" if op.name(0) == Some(b"PDFoxText") => active = TextFrame::read(&op).map(|frame| (frame, op.span)),
             _ => {}
         }
         while let Some(&(_, i)) = starts.peek().filter(|(at, _)| *at == index) {
-            result[i] = active.filter(|f| (f.rotation - blocks[i].rotation).to_radians().cos() > 0.99999);
+            result[i] = active.clone().filter(|(f, _)| (f.rotation - blocks[i].rotation).to_radians().cos() > 0.99999);
             starts.next();
         }
         if starts.peek().is_none() {
@@ -272,6 +312,29 @@ mod tests {
     use super::*;
     use crate::{AddedText, BlockStyle, ParagraphRequest, Session};
     use baya_pdf_testkit::Pdf;
+
+    #[test]
+    fn moving_an_added_paragraph_moves_its_frame_and_glyphs() {
+        let mut session = Session::new();
+        let blank = session.create_blank(400., 500., 1).unwrap();
+        let id = session.open("frame.pdf", None, blank, None).unwrap();
+        let frame = TextFrame { center: [160., 250.], size: [160., 40.], rotation: 0. };
+        let text = AddedText { rect: [80., 230., 240., 270.], text: "Move this paragraph".into(), ..Default::default() };
+        let edit = Edit::FramedText(FramedText { edit: Box::new(Edit::AddText { page: 0, text }), frame, original_rotation: 0. });
+        session.apply(id, edit).unwrap();
+        let doc = session.get(id).unwrap();
+        let before = doc.text_blocks(0)[0].rect;
+        assert_eq!(doc.added().len(), 1);
+
+        session.apply(id, Edit::MoveComponents { page: 0, targets: vec![crate::ComponentTarget::Text(0)], offset: [24., -12.] }).unwrap();
+        let doc = session.get(id).unwrap();
+        let (blocks, _, frames) = doc.canvas_targets_job(0, false).unwrap()();
+        assert_eq!(doc.added().len(), 1);
+        assert_eq!(frames[0], Some(TextFrame { center: [184., 238.], ..frame }));
+        for ((before, after), offset) in before.into_iter().zip(blocks[0].rect).zip([24., -12., 24., -12.]) {
+            assert!((after - before - offset).abs() < 0.01);
+        }
+    }
 
     #[test]
     fn a_rotated_paragraph_keeps_regular_and_bold_runs_on_rewrite() {

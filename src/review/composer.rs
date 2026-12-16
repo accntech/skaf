@@ -31,11 +31,11 @@ impl Editor {
         // NOTE_SIZE is in PDF user units. Keep the upright icon inside the visible crop.
         let [width, height] =
             content::dimensions(content::user_to_view(info, [0., 0., NOTE_SIZE, NOTE_SIZE]));
-        let anchor = content::move_within(
-            [0., 0., width, height],
-            at.map(f64::from),
-            [info.width.into(), info.height.into()],
-        );
+        let page = [info.width.into(), info.height.into()];
+        let snap = self.prefs.alignment.snap(page, self.scale);
+        let rect = [0., 0., width, height];
+        let anchor =
+            content::move_within(rect, snap.movement(rect, at.map(f64::from), false), page);
         self.compose_comment(
             Pending::Note(info.view_to_user_f64(anchor[0], anchor[1])),
             anchor,

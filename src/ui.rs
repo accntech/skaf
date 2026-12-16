@@ -337,8 +337,8 @@ impl Editor {
         let modes = [
             (Tool::Select, "Select text or move marks  V"),
             (
-                Tool::Components,
-                "Select components · Shift-click to add or remove",
+                Tool::Move,
+                "Move · Drag selection or Shift-click to add or remove  G",
             ),
             (Tool::Pan, "Pan  H"),
             (Tool::Text, "Text · Add, edit or move  T"),
@@ -706,6 +706,9 @@ impl Editor {
             if self.cancel_markup_input(w, cx) {
                 return;
             }
+            if self.cancel_component_drag(cx) {
+                return;
+            }
             if self.clear_component_selection(cx) {
                 w.focus(&self.focus, cx);
             } else if self.markup.moving() {
@@ -755,6 +758,32 @@ impl Editor {
         if ev.keystroke.modifiers.secondary(cx) {
             return;
         }
+        let direction = match key {
+            "left" => Some([-1., 0.]),
+            "right" => Some([1., 0.]),
+            "up" => Some([0., -1.]),
+            "down" => Some([0., 1.]),
+            _ => None,
+        };
+        if self.focus.is_focused(w)
+            && let Some(direction) = direction
+            && self.nudge_component_selection(
+                direction.map(|value| {
+                    value
+                        * if ev.keystroke.modifiers.shift {
+                            10.
+                        } else {
+                            1.
+                        }
+                }),
+                w,
+                cx,
+            )
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if matches!(key, "backspace" | "delete")
             && self.focus.is_focused(w)
             && self.delete_component_selection(w, cx)
@@ -779,6 +808,7 @@ impl Editor {
                 Command::DeleteComponent(page, index)
             }
             "v" => Command::Mode(Tool::Select),
+            "g" => Command::Mode(Tool::Move),
             "h" => Command::Mode(Tool::Pan),
             "t" => Command::Mode(Tool::Text),
             "m" => Command::Mode(Tool::Highlight),

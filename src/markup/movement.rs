@@ -115,7 +115,14 @@ struct Drag {
 }
 
 impl Drag {
-    fn update(&mut self, pointer: [f64; 2], scale: f32, size: [f64; 2], proportional: bool) {
+    fn update(
+        &mut self,
+        pointer: [f64; 2],
+        scale: f32,
+        size: [f64; 2],
+        shift: bool,
+        snap: alignment::Snap,
+    ) {
         let delta = [pointer[0] - self.start[0], pointer[1] - self.start[1]];
         if !self.moved && delta[0].hypot(delta[1]) * f64::from(scale) < 3. {
             return;
@@ -132,12 +139,31 @@ impl Drag {
                 self.hit.bounds
             }
             Some((frame, control)) if frame.symbol.is_some() => {
-                self.symbol = frame.change_symbol(control, self.start, pointer, proportional);
+                let at = frame.symbol.map_or(pointer, |shape| {
+                    snap.frame_pointer(shape, control, self.start, pointer, shift)
+                });
+                self.symbol = frame.change_symbol(control, self.start, at, shift);
                 self.symbol.map_or(self.hit.bounds, BoxFrame::bounds)
             }
-            Some((frame, BoxControl::Resize(dir))) => frame.resize(Grip(dir), delta, proportional),
+            Some((frame, BoxControl::Resize(dir))) => {
+                let grip = Grip(dir);
+                let anchor = std::array::from_fn(|axis| match dir[axis] {
+                    -1 => frame.bounds[axis],
+                    1 => frame.bounds[axis + 2],
+                    _ => (frame.bounds[axis] + frame.bounds[axis + 2]) / 2.,
+                });
+                let direction = (dir.contains(&0) || shift || frame.uniform).then(|| {
+                    let [width, height] = dimensions(frame.bounds);
+                    [width * f64::from(dir[0]), height * f64::from(dir[1])]
+                });
+                frame.resize(grip, snap.resize_delta(anchor, delta, direction), shift)
+            }
             Some(_) => self.hit.bounds,
-            None => content::move_within(self.hit.bounds, delta, size),
+            None => content::move_within(
+                self.hit.bounds,
+                snap.movement(self.hit.bounds, delta, shift && snap.enabled()),
+                size,
+            ),
         };
     }
 }
@@ -192,6 +218,12 @@ impl Markup {
 
     pub(crate) fn moving(&self) -> bool {
         self.movement.drag.is_some()
+    }
+
+    pub(crate) fn moving_bounds(&self) -> Option<Rect> {
+        let drag = self.movement.drag.as_ref()?;
+        let moving = matches!(drag.resize, None | Some((_, BoxControl::Move)));
+        (moving && drag.moved).then_some(drag.bounds)
     }
 
     pub(crate) fn move_cursor(&self) -> CursorStyle {
@@ -362,7 +394,7 @@ impl Editor {
     }
 
     fn mark_at(&self, at: [f64; 2], depth: usize) -> Option<Hit> {
-        if !matches!(self.tool, Tool::Select | Tool::Components)
+        if !matches!(self.tool, Tool::Select | Tool::Move)
             || self.grid
             || self.dialog.is_some()
             || self.inline_field.is_some()
@@ -558,7 +590,7 @@ impl Editor {
         true
     }
 
-    fn move_pointer(&mut self, at: [f64; 2], proportional: bool) {
+    fn move_pointer(&mut self, at: [f64; 2], shift: bool) {
         let size = self
             .doc()
             .and_then(|d| d.info.pages.get(self.page()))
@@ -566,7 +598,8 @@ impl Editor {
         if let Some(d) = self.markup.movement.drag.as_mut()
             && let Some(size) = size
         {
-            d.update(at, self.scale, size, proportional);
+            let snap = self.prefs.alignment.snap(size, self.scale);
+            d.update(at, self.scale, size, shift, snap);
         }
     }
 

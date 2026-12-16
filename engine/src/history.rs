@@ -56,7 +56,7 @@ pub(crate) fn uses_scripts(edit: &Edit) -> bool {
 
 pub(crate) fn scope_of(edit: &Edit) -> Scope {
     match edit {
-        Edit::DeleteComponents { targets, .. } => {
+        Edit::DeleteComponents { targets, .. } | Edit::MoveComponents { targets, .. } => {
             let annotation = |target: &crate::ComponentTarget| matches!(target, crate::ComponentTarget::Annotation(_));
             if targets.iter().all(annotation) {
                 Scope::Comments

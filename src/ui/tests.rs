@@ -30,7 +30,12 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
 
     for (width, height) in [
         (320., 640.),
+        (360., 640.),
         (390., 740.),
+        (400., 740.),
+        (480., 320.),
+        (499., 320.),
+        (500., 320.),
         (568., 320.),
         (720., 405.),
         (780., 530.),
@@ -46,16 +51,24 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
             assert!(bounds.right() <= px(width), "{id} clips at {width}");
             previous_right = bounds.right();
         }
-        view.update(|_, cx| {
-            let canvas = editor.read(cx).canvas_scroll.bounds();
-            assert!(canvas.left() >= px(0.) && canvas.right() <= px(width));
-            if width < 760. {
-                assert_eq!(canvas.size.width, px(width));
-            }
-        });
+        let canvas = view.update(|_, cx| editor.read(cx).canvas_scroll.bounds());
+        assert!(canvas.left() >= px(0.) && canvas.right() <= px(width));
+        if width < 760. {
+            assert_eq!(canvas.size.width, px(width));
+        }
         let toolbar = view.debug_bounds("page-toolbar").unwrap();
-        assert!(toolbar.left() >= px(0.) && toolbar.right() <= px(width));
+        assert!(
+            toolbar.left() >= canvas.left() && toolbar.right() <= canvas.right(),
+            "page toolbar {toolbar:?} clips against canvas {canvas:?} at {width}px"
+        );
         assert!(toolbar.bottom() <= px(height));
+        for id in ["prev", "jump", "next", "zoom", "canvas-alignment"] {
+            let control = view.debug_bounds(id).unwrap();
+            assert!(
+                control.left() >= toolbar.left() && control.right() <= toolbar.right(),
+                "{id} clips against the page toolbar at {width}px"
+            );
+        }
     }
 
     view.simulate_resize(size(px(320.), px(640.)));
@@ -121,6 +134,31 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     click(&mut view, "merge");
     let combine = view.debug_bounds("combine-submit").unwrap();
     assert!(combine.left() >= px(0.) && combine.right() <= px(320.));
+}
+
+#[gpui::test]
+fn phone_page_toolbar_fits_a_four_digit_page_number(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(320.), px(640.)), |w, cx| {
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let pdf = editor.session.create_blank(300., 400., 1000).unwrap();
+            let id = editor.session.open_new("Long document.pdf", pdf).unwrap();
+            editor.switch(Some(id), cx);
+            editor.goto(999, cx);
+            editor
+        });
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let toolbar = view.debug_bounds("page-toolbar").unwrap();
+    assert!(toolbar.left() >= px(0.) && toolbar.right() <= px(320.));
+    let alignment = view.debug_bounds("canvas-alignment").unwrap();
+    assert!(alignment.right() <= toolbar.right());
 }
 
 #[gpui::test]

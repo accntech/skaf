@@ -667,14 +667,50 @@ impl Editor {
         cx.notify();
     }
 
+    pub(super) fn page_number_field(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
+        let count = self.count();
+        let digits = count.to_string().len().max(2);
+        ui::field(&self.page_input, self.page_target(cx).is_none(), |input| {
+            Styled::h(
+                ui::numeric_input(input),
+                px(if compact { 38. } else { 26. }),
+            )
+            .aria_label(format!("Page number, 1 to {count}"))
+            .text_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::MEDIUM)
+            .line_height(px(19.))
+            .py_0()
+            .px(px(4.))
+        })
+        .id("jump")
+        .debug_selector(|| "jump".into())
+        .w(px(14. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
+        .mx(px(-2.))
+        // Select on the first press, before the text editor places its caret.
+        .capture_any_mouse_down(cx.listener(|s, ev: &MouseDownEvent, w, cx| {
+            if ev.button == MouseButton::Left && !s.page_input.focus_handle(cx).is_focused(w) {
+                s.dispatch(Command::GoToPage, w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+        }))
+        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+        .tooltip(|_, cx| ui::tooltip("Go to page", cx))
+    }
+
+
     fn page_controls(&self, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Positioner {
         let c = self.colors();
-        let compact = viewport.size.width < px(445.);
-        let show_fit = viewport.size.width >= px(360.);
+        let boundary = viewport.inset(PAGE_TOOLBAR_EDGE);
         let centered = viewport.bottom_center() - point(px(0.), PAGE_TOOLBAR_EDGE);
         let p = self.page();
         let count = self.count();
         let digits = count.to_string().len().max(2);
+        // Each extra digit needs space in both the page field and the total.
+        let extra_width = px(16. * (digits - 2) as f32);
+        let compact = viewport.size.width < px(500.) + extra_width;
+        let show_fit = viewport.size.width >= px(400.) + extra_width;
         let fit = self
             .active
             .and_then(|id| self.tabs.get(&id))
@@ -717,12 +753,13 @@ impl Editor {
             )
             .child(icon("grip-vertical", 16.));
         Positioner::corner(Anchor::BottomCenter, anchor)
-            .boundary(viewport.inset(PAGE_TOOLBAR_EDGE))
+            .boundary(boundary)
             .on_position(move |position| toolbar_anchor.set(position.bounds.bottom_center()))
             .child(
                 row()
                     .id("page-toolbar")
                     .debug_selector(|| "page-toolbar".into())
+                    .max_w(boundary.size.width)
                     .h(px(if compact { 52. } else { 42. }))
                     .px(px(5.))
                     .gap(px(2.))
@@ -742,40 +779,12 @@ impl Editor {
                         .when(compact, |b| b.size(px(44.)))
                         .enabled(p > 0),
                     )
-                    .child(
-                        ui::field(&self.page_input, self.page_target(cx).is_none(), |input| {
-                            Styled::h(
-                                ui::numeric_input(input),
-                                px(if compact { 38. } else { 26. }),
-                            )
-                            .aria_label(format!("Page number, 1 to {count}"))
-                            .text_center()
-                            .text_size(px(13.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .line_height(px(19.))
-                            .py_0()
-                            .px(px(4.))
-                        })
-                        .id("jump")
-                        .debug_selector(|| "jump".into())
-                        .w(px(14. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
-                        .mx(px(-2.))
-                        // Select on the first press, before the text editor places its caret.
-                        .capture_any_mouse_down(cx.listener(|s, ev: &MouseDownEvent, w, cx| {
-                            if ev.button == MouseButton::Left
-                                && !s.page_input.focus_handle(cx).is_focused(w)
-                            {
-                                s.dispatch(Command::GoToPage, w, cx);
-                                w.prevent_default();
-                                cx.stop_propagation();
-                            }
-                        }))
-                        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-                        .tooltip(|_, cx| ui::tooltip("Go to page", cx)),
-                    )
+                    .child(self.page_number_field(compact, cx))
                     .child(
                         div()
-                            .mx(px(4.))
+                            .min_w_0()
+                            .truncate()
+                            .when(!compact, |s| s.mx(px(4.)))
                             .text_color(c.muted)
                             .child(format!("/  {count}")),
                     )
@@ -784,9 +793,14 @@ impl Editor {
                             .when(compact, |b| b.size(px(44.)))
                             .enabled(p + 1 < count),
                     )
-                    .child(rule(c))
                     .when(!compact, |s| {
-                        s.child(btn("out", "minus", "Zoom out", Command::Zoom(1. / 1.2), cx))
+                        s.child(rule(c)).child(btn(
+                            "out",
+                            "minus",
+                            "Zoom out",
+                            Command::Zoom(1. / 1.2),
+                            cx,
+                        ))
                     })
                     .child(
                         button(
@@ -796,7 +810,7 @@ impl Editor {
                             cx,
                         )
                         .h(px(if compact { 44. } else { 28. }))
-                        .w(px(if compact { 68. } else { 52. }))
+                        .w(px(if compact { 62. } else { 52. }))
                         .gap(px(3.))
                         .justify_center()
                         .font_weight(FontWeight::MEDIUM)
@@ -821,7 +835,8 @@ impl Editor {
                             btn("width", "move-horizontal", "Fit width", Command::Width, cx)
                                 .selected(fit == Some(Zoom::Width)),
                         )
-                    }),
+                    })
+                    .child(self.alignment_button(compact, cx)),
             )
     }
 
@@ -886,6 +901,15 @@ impl Editor {
         };
         let z = self.scale;
         let (pw, ph) = (info.width * z, info.height * z);
+        let alignment = self.prefs.alignment;
+        let moving = if alignment.snap_page {
+            self.markup
+                .moving_bounds()
+                .or_else(|| self.moving_content_bounds())
+                .or_else(|| self.moving_component_bounds())
+        } else {
+            None
+        };
         let bounds = self.page_bounds.clone();
         let painted = self.painted_page.clone();
         let backdrop = self.preview.previous_page(n).zip(painted.get()).and_then(
@@ -913,6 +937,8 @@ impl Editor {
                 CursorStyle::Arrow
             } else if self.tool == Tool::Select {
                 self.markup.move_cursor()
+            } else if self.tool == Tool::Move {
+                self.component_cursor()
             } else {
                 self.text_cursor().unwrap_or_else(|| {
                     if text_drag {
@@ -1070,6 +1096,22 @@ impl Editor {
                 }
             })
             .children(self.content_overlay(n, cx))
+            .when(
+                alignment.grid || moving.is_some(),
+                |p| {
+                    p.child(
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                alignment::paint(alignment, bounds, viewport, z, moving, window);
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                        .size_full(),
+                    )
+                },
+            )
             .children(self.form_overlay(n, cx))
             .children(self.note_preview())
             .children(self.selection_toolbar(n, cx));
@@ -1105,6 +1147,7 @@ impl Editor {
                             if step != 0
                                 && this.gesture.is_none()
                                 && !this.markup.moving()
+                                && !this.component_dragging()
                                 && this.comment.is_none()
                             {
                                 this.dispatch(Command::Next(step), w, cx);
@@ -1195,6 +1238,17 @@ impl Editor {
         ]
     }
 
+    fn rectangle_point(&self, at: [f32; 2]) -> [f32; 2] {
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return at;
+        };
+        self.prefs
+            .alignment
+            .snap([info.width.into(), info.height.into()], self.scale)
+            .point(at.map(f64::from))
+            .map(|value| value as f32)
+    }
+
     fn mouse_down(&mut self, ev: &MouseDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         if self.comment.is_some() {
             return;
@@ -1276,6 +1330,11 @@ impl Editor {
         ) {
             self.clear_notice();
         }
+        let start = if self.tool == Tool::Box {
+            self.rectangle_point(start)
+        } else {
+            start
+        };
         self.gesture = Some(Gesture {
             start,
             last: ev.position,
@@ -1285,7 +1344,10 @@ impl Editor {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.track_move(ev, cx) || self.content_mouse_move(ev, w, cx) {
+        if self.component_mouse_move(ev, cx)
+            || self.track_move(ev, cx)
+            || self.content_mouse_move(ev, w, cx)
+        {
             return;
         }
         let Some(gesture) = self.gesture.as_ref() else {
@@ -1303,6 +1365,11 @@ impl Editor {
                 }
             }
             Tool::Pen | Tool::Box | Tool::Sign => {
+                let at = if self.tool == Tool::Box {
+                    self.rectangle_point(at)
+                } else {
+                    at
+                };
                 if let Some(g) = self.gesture.as_mut() {
                     g.points.push(at);
                 }
@@ -1320,10 +1387,15 @@ impl Editor {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.finish_move(ev, w, cx) || self.content_mouse_up(ev, w, cx) {
+        if self.component_mouse_up(ev, w, cx)
+            || self.finish_move(ev, w, cx)
+            || self.content_mouse_up(ev, w, cx)
+        {
             return;
         }
-        let Some(g) = self.gesture.take() else { return };
+        let Some(mut g) = self.gesture.take() else {
+            return;
+        };
         let page = self.page();
         let Some(info) = self.doc().and_then(|d| d.info.pages.get(page)) else {
             return;
@@ -1341,6 +1413,16 @@ impl Editor {
                 (shape, Mark::Path(g.points.into(), style))
             }
             Tool::Box if g.points.len() > 1 => {
+                if self.prefs.alignment.snap_grid || self.prefs.alignment.snap_page {
+                    let end = self.rectangle_point(self.position(ev.position));
+                    if end[0] == g.start[0] || end[1] == g.start[1] {
+                        cx.notify();
+                        return;
+                    }
+                    if let Some(last) = g.points.last_mut() {
+                        *last = end;
+                    }
+                }
                 let [x, y] = user(g.start);
                 let [a, b] = user(g.points[g.points.len() - 1]);
                 (

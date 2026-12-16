@@ -121,11 +121,7 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
         Form::CompactTools => vec![
             (Tool::Select.icon(), "Select", Mode(Tool::Select)),
             (Tool::Pan.icon(), "Pan", Mode(Tool::Pan)),
-            (
-                Tool::Components.icon(),
-                "Select components",
-                Mode(Tool::Components),
-            ),
+            (Tool::Move.icon(), "Move components  G", Mode(Tool::Move)),
             (Tool::Text.icon(), "Add text", Mode(Tool::Text)),
             (Tool::Highlight.icon(), "Highlight", Mode(Tool::Highlight)),
             (Tool::Underline.icon(), "Underline", Mode(Tool::Underline)),

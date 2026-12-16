@@ -35,6 +35,7 @@ pub enum Command {
     Fullscreen,
     Mode(Tool),
     Grid,
+    Alignment(alignment::Change),
     Zoom(f32),
     Fit,
     Width,
@@ -54,6 +55,7 @@ pub enum Command {
     Duplicate,
     Delete,
     DeleteComponent(usize, usize),
+    DeleteSelectedComponents,
     Move(i32),
     Blank,
     Copy,
@@ -134,7 +136,18 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         use Command::*;
+        if let Alignment(change) = cmd {
+            if self.dialog.is_none() && !self.grid && !self.combine_open() && self.doc().is_some() {
+                let mut updated = self.prefs.clone();
+                updated.alignment.change(change);
+                updated.persist()?;
+                self.prefs = updated;
+                menus::set(cx, self.prefs.alignment);
+            }
+            return Ok(());
+        }
         self.markup.cancel_move(cx);
+        self.cancel_component_drag(cx);
         if self.dialog.is_some()
             && !matches!(
                 cmd,
@@ -275,6 +288,7 @@ impl Editor {
             window.focus(&self.focus, cx);
         }
         match cmd {
+            Alignment(_) => unreachable!("handled before PDF edits"),
             Home => self.switch(None, cx),
             Example => {
                 let id = if let Some(d) = self
@@ -390,7 +404,7 @@ impl Editor {
                     self.gesture = None;
                 } else if matches!(
                     self.tool,
-                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
                 ) {
                     self.tool = Tool::Select;
                 }
@@ -413,7 +427,7 @@ impl Editor {
                 if tool.is_markup()
                     || matches!(
                         tool,
-                        Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                        Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
                     )
                 {
                     self.panel = Some(Panel::Edit);
@@ -458,7 +472,7 @@ impl Editor {
                 self.exit_markup();
                 if matches!(
                     self.tool,
-                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Components
+                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
                 ) {
                     self.tool = Tool::Select;
                     self.content.clear();
@@ -554,6 +568,9 @@ impl Editor {
                     "Annotation deleted",
                     cx,
                 )?;
+            }
+            DeleteSelectedComponents => {
+                self.delete_component_selection(window, cx);
             }
             Move(direction) => {
                 let to = if direction < 0 {
