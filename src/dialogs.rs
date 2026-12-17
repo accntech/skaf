@@ -980,6 +980,12 @@ impl Editor {
             .shadow_lg()
             .child(body)
             .when(!palette && !nested && d.settings.is_none(), |s| {
+                let footer_button = |id, label, cmd| {
+                    labeled(id, "", label, cmd, cx)
+                        .px(px(if inset { 8. } else { 12. }))
+                        .when(printing, |b| b.w(px(if inset { 82. } else { 92. })))
+                        .when(printing && compact, |b| b.h(px(44.)))
+                };
                 let mut footer = row()
                     .flex_none()
                     .border_t_1()
@@ -1022,18 +1028,14 @@ impl Editor {
                         .when(!printing || (narrow && !inset), |s| s.child(spacer()))
                         .when(cancel, |s| {
                             s.child(
-                                labeled("cancel", "", "Cancel", Command::Dismiss, cx)
+                                footer_button("cancel", "Cancel", Command::Dismiss)
                                     .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
-                                    .px(px(if inset { 9. } else { 12. }))
-                                    .when(printing && compact, |b| b.h(px(44.)))
                                     .outline(),
                             )
                         })
                         .child(
-                            labeled("accept", "", action, Command::Accept, cx)
+                            footer_button("accept", action, Command::Accept)
                                 .enabled(enabled)
-                                .when(printing && compact, |b| b.h(px(44.)))
-                                .px(px(if inset { 9. } else { 12. }))
                                 .track_focus(&d.submit)
                                 .primary(),
                         ),
@@ -1058,6 +1060,13 @@ impl Editor {
             .opacity(progress)
             .child(shade)
             .child(card)
+            .when(self.dialog.is_some(), |s| {
+                s.children(
+                    d.print
+                        .as_ref()
+                        .and_then(|p| p.options_popup(viewport, c, compact, cx)),
+                )
+            })
             .when(self.dialog.is_none(), |s| {
                 s.child(div().absolute().inset_0().occlude())
             })

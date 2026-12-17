@@ -227,6 +227,12 @@ impl Button {
         self
     }
 
+    /// Arrow keys move between options. Tab leaves the list as a single control.
+    pub fn list_option(mut self, selected: bool) -> Self {
+        self.base = self.base.role(Role::ListBoxOption).tab_stop(false);
+        self.selected(selected)
+    }
+
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.base = self.base.aria_expanded(expanded);
         self

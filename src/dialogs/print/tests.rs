@@ -50,6 +50,49 @@ fn click(view: &mut VisualTestContext, id: &'static str) {
 }
 
 #[gpui::test]
+fn print_checkbox_label_and_space_toggle_grayscale(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    let bounds = view.debug_bounds("grayscale").unwrap();
+    let label = gpui::point(bounds.left() + px(70.), bounds.center().y);
+    view.simulate_click(label, Default::default());
+    draw(&mut view);
+    view.update(|_, cx| {
+        let print = setup(editor.read(cx));
+        assert!(print.options.grayscale && print.changed);
+        assert!(print.prepared.is_none());
+    });
+    view.simulate_keystrokes("space");
+    view.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("space").unwrap(),
+    });
+    draw(&mut view);
+    view.update(|w, cx| {
+        assert!(!setup(editor.read(cx)).options.grayscale);
+        let scale = w.scale_factor();
+        let center = gpui::point(bounds.left() + px(12.), bounds.center().y).scale(scale);
+        assert!(
+            crate::ui::surface::painted(w).any(|(paint, _)| {
+                paint.bounds.contains(&center)
+                    && paint.bounds.size == size(px(22.), px(22.)).scale(scale)
+            }),
+            "keyboard focus should surround the 16 px checkbox with a 3 px ring"
+        );
+    });
+
+    // Grayscale forces image printing without changing the stored as-image choice.
+    click(&mut view, "grayscale");
+    let scroll = view.update(|_, cx| setup(editor.read(cx)).scroll.clone());
+    scroll.scroll_to_bottom();
+    click(&mut view, "print-more");
+    scroll.scroll_to_bottom();
+    click(&mut view, "as-image");
+    view.update(|_, cx| {
+        let options = &setup(editor.read(cx)).options;
+        assert!(options.grayscale && !options.as_image);
+    });
+}
+
+#[gpui::test]
 fn compact_print_scrolls_all_modes_and_keeps_actions_visible(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx);
     let settings = view.debug_bounds("print-settings").unwrap();
@@ -74,7 +117,9 @@ fn compact_print_scrolls_all_modes_and_keeps_actions_visible(cx: &mut TestAppCon
                 && (count.bottom() <= accept.top() || count.right() <= accept.left())
         );
         assert!(card.contains(&accept.center()) && accept.bottom() <= px(height));
-        assert!(view.debug_bounds("cancel").unwrap().right() < accept.left());
+        let cancel = view.debug_bounds("cancel").unwrap();
+        assert_eq!(cancel.size, accept.size);
+        assert!(cancel.right() < accept.left());
         for label in ["Settings", "Preview", "cancel", "accept"] {
             assert!(view.debug_bounds(label).unwrap().size.height >= px(44.));
         }
@@ -107,6 +152,7 @@ fn compact_print_scrolls_all_modes_and_keeps_actions_visible(cx: &mut TestAppCon
             let expand = view.debug_bounds("print-expand").unwrap();
             let cancel = view.debug_bounds("cancel").unwrap();
             let accept = view.debug_bounds("accept").unwrap();
+            assert_eq!(cancel.size, accept.size);
             assert!(previous.right() <= paper.left() && paper.right() <= next.left());
             for button in [previous, next, expand] {
                 assert!(button.size.width >= px(44.) && button.size.height >= px(44.));
@@ -306,6 +352,10 @@ fn copies_change_totals_and_validate_across_layouts(cx: &mut TestAppContext) {
         view.simulate_resize(size(px(width), px(740.)));
         draw(&mut view);
         let group = view.debug_bounds("number-Copies").unwrap();
+        assert_eq!(
+            view.debug_bounds("cancel").unwrap().size,
+            view.debug_bounds("accept").unwrap().size
+        );
         let field = view.debug_bounds("number-input-Copies").unwrap();
         let less = view.debug_bounds("copies-less").unwrap();
         let more = view.debug_bounds("copies-more").unwrap();
@@ -354,6 +404,83 @@ fn copies_change_totals_and_validate_across_layouts(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn print_popups_stay_anchored_and_dismiss_without_clicking_through(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            add_printer(editor.print_setup().unwrap());
+            cx.notify();
+        })
+    });
+    for (width, height) in [(1100., 820.), (390., 740.), (320., 660.)] {
+        view.simulate_resize(size(px(width), px(height)));
+        draw(&mut view);
+        for id in ["print-destination", "Sides", "Paper"] {
+            let trigger = view.debug_bounds(id).unwrap();
+            let settings = view.debug_bounds("print-settings").unwrap();
+            let accept = view.debug_bounds("accept").unwrap();
+            let preview = view.debug_bounds("print-preview");
+            click(&mut view, id);
+            let popup = view.debug_bounds("print-popup").unwrap();
+            assert_eq!(view.debug_bounds("print-settings"), Some(settings));
+            assert_eq!(view.debug_bounds("print-preview"), preview);
+            assert_eq!(view.debug_bounds("accept"), Some(accept));
+            assert!(view.debug_bounds("print-back").is_none());
+            assert_eq!(popup.left(), trigger.left());
+            assert_eq!(popup.size.width, trigger.size.width);
+            assert!(
+                popup.top() >= trigger.bottom() || popup.bottom() <= trigger.top(),
+                "{popup:?} {trigger:?}"
+            );
+            assert!(popup.top() >= px(0.) && popup.bottom() <= px(height));
+            assert!(popup.size.height >= px(if width < 760. { 88. } else { 64. }));
+            click(&mut view, "cancel");
+            assert!(view.debug_bounds("print-popup").is_none());
+            assert_eq!(view.debug_bounds("print-settings"), Some(settings));
+        }
+        click(&mut view, "Sides");
+        let popup = view.debug_bounds("print-popup").unwrap();
+        view.simulate_click(popup.center(), Default::default());
+        settle(&mut view);
+        assert!(view.debug_bounds("print-popup").is_none());
+        view.update(|w, cx| {
+            let s = setup(editor.read(cx));
+            assert_eq!(s.options.duplex, super::Duplex::LongEdge);
+            assert!(s.trigger("Sides", cx).is_focused(w));
+        });
+        click(&mut view, "Sides");
+        view.simulate_keystrokes("home enter");
+        settle(&mut view);
+    }
+}
+
+#[gpui::test]
+fn paper_popup_flips_above_a_low_trigger_and_keeps_settings_scrolled(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    view.simulate_resize(size(px(320.), px(320.)));
+    draw(&mut view);
+    let area = view.debug_bounds("print-settings").unwrap();
+    let paper = view.debug_bounds("Paper").unwrap();
+    let scroll = view.update(|_, cx| setup(editor.read(cx)).scroll.clone());
+    scroll.set_offset(gpui::point(px(0.), area.bottom() - paper.bottom() - px(2.)));
+    draw(&mut view);
+    let trigger = view.debug_bounds("Paper").unwrap();
+    assert!(area.contains(&trigger.center()));
+    click(&mut view, "Paper");
+    let popup = view.debug_bounds("print-popup").unwrap();
+    assert!(
+        popup.top() >= px(0.) && popup.bottom() <= trigger.top(),
+        "{popup:?} {trigger:?}"
+    );
+    view.simulate_keystrokes("end");
+    draw(&mut view);
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("Paper"), Some(trigger));
+    assert!(view.debug_bounds("print-popup").is_none());
+}
+
+#[gpui::test]
 fn print_picker_and_preview_return_to_trigger(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx);
     for width in [1100., 320.] {
@@ -363,7 +490,7 @@ fn print_picker_and_preview_return_to_trigger(cx: &mut TestAppContext) {
         draw(&mut view);
         view.update(|w, cx| {
             let s = setup(editor.read(cx));
-            assert!(!s.nested() && s.trigger("Paper", cx).is_focused(w));
+            assert!(s.picker.is_none() && s.trigger("Paper", cx).is_focused(w));
         });
         click(&mut view, "Paper");
         view.simulate_keystrokes("home down enter");
@@ -411,6 +538,7 @@ fn capture_print() -> anyhow::Result<()> {
     };
     for (name, width, height, dark, preview) in [
         ("desktop", 1100., 820., false, false),
+        ("checkbox", 1100., 820., true, false),
         ("phone", 320., 660., true, false),
         ("regular", 390., 820., false, false),
         ("invalid", 375., 760., false, false),
@@ -419,6 +547,9 @@ fn capture_print() -> anyhow::Result<()> {
         ("phone-preview", 390., 745., false, true),
         ("modes", 375., 770., false, false),
         ("picker", 320., 660., false, false),
+        ("destination", 1100., 820., false, false),
+        ("destination-mobile", 390., 820., false, false),
+        ("sides", 375., 760., true, false),
         ("zoom", 640., 320., false, true),
         ("long", 320., 660., false, false),
         ("small", 320., 320., false, true),
@@ -438,15 +569,14 @@ fn capture_print() -> anyhow::Result<()> {
         let mut editor = None;
         let window = cx.open_window(size(px(width), px(height)), |w, cx| {
             let view = cx.new(|cx| {
-                Editor::new(
-                    vec![],
-                    Preferences {
-                        dark,
-                        ..Default::default()
-                    },
-                    w,
-                    cx,
-                )
+                let mut prefs = Preferences {
+                    dark,
+                    ..Default::default()
+                };
+                if name == "checkbox" {
+                    prefs.themes.dark.accent = 0xcaa4f5;
+                }
+                Editor::new(vec![], prefs, w, cx)
             });
             editor = Some(view.clone());
             cx.new(|cx| Root::new(view, w, cx))
@@ -457,13 +587,22 @@ fn capture_print() -> anyhow::Result<()> {
                 e.dispatch(Command::Ask(Form::Print), w, cx);
                 let s = e.print_setup().unwrap();
                 s.show_preview = preview;
-                if matches!(
+                if name == "checkbox" {
+                    s.options.grayscale = true;
+                    s.options.mode = Mode::Multiple;
+                    s.options.border = false;
+                    s.options.rotate = true;
+                    e.refresh_print(w, cx);
+                } else if matches!(
                     name,
                     "desktop"
                         | "phone"
                         | "long"
                         | "tablet"
                         | "modes"
+                        | "destination"
+                        | "destination-mobile"
+                        | "sides"
                         | "phone-preview"
                         | "small-dark"
                         | "regular"
@@ -471,6 +610,15 @@ fn capture_print() -> anyhow::Result<()> {
                         | "poster"
                 ) {
                     add_printer(s);
+                    if name.starts_with("destination") {
+                        s.printers[0].description = "EPSON L5290 Series-2BC2AC".into();
+                        s.printers.push(super::Printer {
+                            name: "Office2".into(),
+                            description: "EPSON L5290 Series Office".into(),
+                            default: false,
+                            two_sided: Some(true),
+                        });
+                    }
                     if name == "long" {
                         s.printers[0].description =
                             "Finance Department LaserJet Pro MFP 4101fdw".into();
@@ -492,15 +640,6 @@ fn capture_print() -> anyhow::Result<()> {
                     }
                 } else if matches!(name, "zoom" | "small-zoom") {
                     s.expanded = true;
-                } else if name == "picker" {
-                    s.open_choices(
-                        "Paper",
-                        s.papers.iter().map(|p| p.label.clone()).collect(),
-                        Some(0),
-                        std::rc::Rc::new(|_, _, _, _| {}),
-                        w,
-                        cx,
-                    );
                 }
             });
         })?;
@@ -508,6 +647,49 @@ fn capture_print() -> anyhow::Result<()> {
         cx.advance_clock(Duration::from_millis(250));
         cx.run_until_parked();
         cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        let dropdown = match name {
+            "picker" => Some("Paper"),
+            "destination" | "destination-mobile" => Some("Printer"),
+            "sides" => Some("Sides"),
+            _ => None,
+        };
+        if let Some(label) = dropdown {
+            use gpui::{InputEvent as _, MouseButton, MouseDownEvent, MouseUpEvent};
+            cx.update_window(window.into(), |_, w, cx| {
+                let position = setup(editor.read(cx))
+                    .trigger_info(label, cx)
+                    .bounds
+                    .get()
+                    .center();
+                let button = MouseButton::Left;
+                w.dispatch_event(
+                    MouseDownEvent {
+                        position,
+                        button,
+                        click_count: 1,
+                        first_mouse: false,
+                        modifiers: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+                w.dispatch_event(
+                    MouseUpEvent {
+                        position,
+                        button,
+                        click_count: 1,
+                        modifiers: Default::default(),
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })?;
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| {
+                assert_eq!(setup(editor.read(cx)).picker.as_ref().unwrap().label, label);
+                w.draw(cx).clear(cx)
+            })?;
+        }
         cx.capture_screenshot(window.into())?
             .save(std::path::Path::new(&dir).join(format!("baya-print-{name}.png")))?;
     }

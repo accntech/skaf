@@ -222,7 +222,7 @@ pub(super) struct Setup {
     reverse: bool,
     more: bool,
     picker: Option<picker::Picker>,
-    triggers: std::cell::RefCell<HashMap<&'static str, FocusHandle>>,
+    triggers: std::cell::RefCell<HashMap<&'static str, picker::Trigger>>,
     expanded: bool,
     enlarged: bool,
     invalid: Option<Entity<InputState>>,

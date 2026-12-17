@@ -73,21 +73,28 @@ impl Controls<'_> {
         .justify_center()
     }
 
-    fn toggle(
+    fn checkbox(
         &self,
         id: &'static str,
         title: &'static str,
         value: bool,
-        change: fn(&mut Setup),
-    ) -> ui::Button {
-        self.button(id, title, change, true)
-            .justify_start()
-            .w_full()
-            .px(px(4.))
-            .child(icon(if value { "square-check" } else { "square" }, 16.))
-            .child(title)
-            .selected(value)
-            .without_pressed_fill()
+        change: fn(&mut Setup, bool),
+    ) -> ui::Checkbox {
+        ui::Checkbox::new(
+            id,
+            title,
+            value,
+            self.cx.listener(move |editor, checked: &bool, w, cx| {
+                if let Some(s) = editor.print_setup() {
+                    change(s, *checked);
+                    s.changed = true;
+                    editor.refresh_print(w, cx);
+                }
+            }),
+        )
+        .w_full()
+        .h(self.target())
+        .px(px(4.))
     }
 
     fn choices<T: Copy + PartialEq + 'static>(
@@ -150,6 +157,8 @@ impl Controls<'_> {
                 .unwrap_or_else(|| "Choose a printer".into())
         };
         let enabled = !loading && !names.is_empty();
+        let trigger = self.setup.trigger_info(label, self.cx);
+        let open = self.setup.picker.as_ref().is_some_and(|p| p.label == label);
         let select = std::rc::Rc::new(select);
         let button = ui::action_button(
             if printer { "print-destination" } else { label },
@@ -160,9 +169,9 @@ impl Controls<'_> {
                 }
             }),
         )
-        .track_focus(&self.setup.trigger(label, self.cx))
+        .track_focus(&trigger.focus)
         .enabled(enabled)
-        .expanded(false)
+        .expanded(open)
         .outline()
         .flex_1()
         .min_w_0()
@@ -188,8 +197,16 @@ impl Controls<'_> {
                 .whitespace_normal()
                 .child(value),
         )
-        .child(icon("chevron-down", 14.));
+        .child(icon(if open { "chevron-up" } else { "chevron-down" }, 14.));
         row()
+            .on_children_prepainted(move |children, w, _| {
+                if let Some(bounds) = children.last()
+                    && trigger.bounds.replace(*bounds) != *bounds
+                    && open
+                {
+                    w.refresh();
+                }
+            })
             .gap(px(8.))
             .flex_none()
             .when(!printer, |r| r.child(self.label(label)))
@@ -435,11 +452,12 @@ impl Controls<'_> {
                     Setup::select_paper,
                 ),
             )
-            .child(
-                self.toggle("grayscale", "Print in grayscale", o.grayscale, |s| {
-                    s.options.grayscale ^= true
-                }),
-            )
+            .child(self.checkbox(
+                "grayscale",
+                "Print in grayscale",
+                o.grayscale,
+                |s, checked| s.options.grayscale = checked,
+            ))
             .child(heading("Pages to print"))
             .child(self.choices(
                 &[
@@ -494,7 +512,11 @@ impl Controls<'_> {
             Mode::Poster => fields
                 .child(self.field("Tile scale (%)", &s.fields.tile))
                 .child(self.field("Overlap (mm)", &s.fields.overlap))
-                .child(self.toggle("cut-marks", "Cut marks", o.cuts, |s| s.options.cuts ^= true)),
+                .child(
+                    self.checkbox("cut-marks", "Cut marks", o.cuts, |s, checked| {
+                        s.options.cuts = checked
+                    }),
+                ),
             Mode::Multiple => fields
                 .child(self.picker(
                     "Pages per sheet",
@@ -513,14 +535,17 @@ impl Controls<'_> {
                     o.order,
                     |s, v| s.options.order = v,
                 ))
-                .child(self.toggle("page-border", "Page borders", o.border, |s| {
-                    s.options.border ^= true
-                }))
                 .child(
-                    self.toggle("page-rotate", "Auto-rotate pages", o.rotate, |s| {
-                        s.options.rotate ^= true
+                    self.checkbox("page-border", "Page borders", o.border, |s, checked| {
+                        s.options.border = checked
                     }),
-                ),
+                )
+                .child(self.checkbox(
+                    "page-rotate",
+                    "Auto-rotate pages",
+                    o.rotate,
+                    |s, checked| s.options.rotate = checked,
+                )),
             Mode::Booklet => fields
                 .child(self.picker(
                     "Print sides",
@@ -584,11 +609,12 @@ impl Controls<'_> {
                         s.subset,
                         |s, v| s.subset = v,
                     ))
-                    .child(
-                        self.toggle("reverse-pages", "Reverse pages", s.reverse, |s| {
-                            s.reverse ^= true
-                        }),
-                    )
+                    .child(self.checkbox(
+                        "reverse-pages",
+                        "Reverse pages",
+                        s.reverse,
+                        |s, checked| s.reverse = checked,
+                    ))
                     .child(heading("Comments & forms"))
                     .child(self.picker(
                         "Print",
@@ -602,11 +628,11 @@ impl Controls<'_> {
                         |s, v| s.options.content = v,
                     ))
                     .child(
-                        self.toggle(
+                        self.checkbox(
                             "as-image",
                             "Print as image",
                             o.as_image || o.grayscale,
-                            |s| s.options.as_image ^= true,
+                            |s, checked| s.options.as_image = checked,
                         )
                         .enabled(!o.grayscale),
                     )
@@ -705,8 +731,7 @@ impl Setup {
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
         };
-        if self.nested() {
-            let label = self.picker.as_ref().map_or("Preview", |p| p.label);
+        if self.expanded {
             return row()
                 .flex_none()
                 .gap(px(10.))
@@ -724,35 +749,29 @@ impl Setup {
                     .size(px(if compact { 44. } else { 32. }))
                     .child(icon("arrow-left", 18.)),
                 )
-                .child(title(label))
+                .child(title("Preview"))
                 .child(spacer())
-                .when(self.expanded, |r| {
-                    r.child(
-                        ui::action_button(
-                            "print-zoom",
-                            "Toggle preview zoom",
-                            cx.listener(|e, _, _, cx| {
-                                if let Some(s) = e.print_setup() {
-                                    s.enlarged ^= true;
-                                    cx.notify();
-                                }
-                            }),
-                        )
-                        .min_h(px(if compact { 44. } else { 32. }))
-                        .px(px(10.))
-                        .gap(px(6.))
-                        .outline()
-                        .child(icon(
-                            if self.enlarged { "zoom-out" } else { "zoom-in" },
-                            16.,
-                        ))
-                        .child(if self.enlarged {
-                            "Fit"
-                        } else {
-                            "Zoom in"
+                .child(
+                    ui::action_button(
+                        "print-zoom",
+                        "Toggle preview zoom",
+                        cx.listener(|e, _, _, cx| {
+                            if let Some(s) = e.print_setup() {
+                                s.enlarged ^= true;
+                                cx.notify();
+                            }
                         }),
                     )
-                });
+                    .min_h(px(if compact { 44. } else { 32. }))
+                    .px(px(10.))
+                    .gap(px(6.))
+                    .outline()
+                    .child(icon(
+                        if self.enlarged { "zoom-out" } else { "zoom-in" },
+                        16.,
+                    ))
+                    .child(if self.enlarged { "Fit" } else { "Zoom in" }),
+                );
         }
         let file = div()
             .id("print-file")
@@ -1080,9 +1099,6 @@ impl Setup {
             .flex_1()
             .mt(px(if compact { 8. } else { 16. }))
             .gap(px(8.));
-        if let Some(picker) = &self.picker {
-            return content.child(picker.view(controls.target(), cx));
-        }
         if self.expanded {
             return content
                 .child(self.expanded_preview(c))

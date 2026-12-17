@@ -1,7 +1,14 @@
 use super::*;
+use gpui_base::{Align, Placement, Positioner};
 use std::rc::Rc;
 
 type Select = Rc<dyn Fn(usize, &mut Editor, &mut Window, &mut Context<Editor>)>;
+
+#[derive(Clone)]
+pub(super) struct Trigger {
+    pub(super) focus: FocusHandle,
+    pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
+}
 
 pub(super) struct Picker {
     pub(super) label: &'static str,
@@ -54,21 +61,25 @@ impl Editor {
 
 impl Setup {
     pub(in crate::dialogs) fn nested_label(&self) -> Option<&'static str> {
-        self.picker
-            .as_ref()
-            .map(|p| p.label)
-            .or_else(|| self.expanded.then_some("Preview"))
+        self.expanded.then_some("Preview")
     }
 
     pub(in crate::dialogs) fn nested(&self) -> bool {
-        self.picker.is_some() || self.expanded
+        self.expanded
     }
 
     pub(super) fn trigger(&self, label: &'static str, cx: &App) -> FocusHandle {
+        self.trigger_info(label, cx).focus
+    }
+
+    pub(super) fn trigger_info(&self, label: &'static str, cx: &App) -> Trigger {
         self.triggers
             .borrow_mut()
             .entry(label)
-            .or_insert_with(|| cx.focus_handle().tab_stop(true))
+            .or_insert_with(|| Trigger {
+                focus: cx.focus_handle().tab_stop(true),
+                bounds: Default::default(),
+            })
             .clone()
     }
 
@@ -80,7 +91,11 @@ impl Setup {
     }
 
     fn handle_key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Editor>) -> bool {
-        if key == "escape" && self.nested() {
+        if key == "tab" && self.picker.is_some() {
+            self.back(w, cx);
+            return false;
+        }
+        if key == "escape" && (self.picker.is_some() || self.expanded) {
             self.back(w, cx);
             return true;
         }
@@ -116,10 +131,7 @@ impl Setup {
         if names.is_empty() {
             return;
         }
-        let rows: Vec<_> = names
-            .iter()
-            .map(|_| cx.focus_handle().tab_stop(true))
-            .collect();
+        let rows: Vec<_> = names.iter().map(|_| cx.focus_handle()).collect();
         let scroll = ScrollHandle::new();
         let index = selected.unwrap_or_default();
         w.focus(&rows[index], cx);
@@ -134,18 +146,65 @@ impl Setup {
         });
         cx.notify();
     }
+
+    pub(in crate::dialogs) fn options_popup(
+        &self,
+        viewport: Size<Pixels>,
+        c: Colors,
+        compact: bool,
+        cx: &Context<Editor>,
+    ) -> Option<AnyElement> {
+        let picker = self.picker.as_ref()?;
+        let bounds = self.trigger_info(picker.label, cx).bounds.get();
+        let gap = px(4.);
+        let margin = px(8.);
+        let space = bounds.top().max(viewport.height - bounds.bottom()) - margin - gap;
+        let menu = picker
+            .view(compact, c, cx)
+            .w(bounds.size.width)
+            .max_h(space.clamp(px(54.), px(if compact { 284. } else { 280. })));
+        let popup = Positioner::side(bounds)
+            .placement(Placement::Bottom)
+            .align(Align::Start)
+            .offset(gap)
+            .margin(margin)
+            .occlude()
+            .child(menu);
+        // Consume outside clicks so dismissing a list cannot also print or cancel.
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .child(
+                    div()
+                        .id("print-popup-dismiss")
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .on_click(cx.listener(|editor, _, w, cx| {
+                            if let Some(s) = editor.print_setup() {
+                                s.back(w, cx);
+                            }
+                        })),
+                )
+                .child(deferred(popup).with_priority(gpui_base::POPUP_PRIORITY))
+                .into_any_element(),
+        )
+    }
 }
 
 impl Picker {
-    pub(super) fn view(&self, target: Pixels, cx: &Context<Editor>) -> Div {
+    fn view(&self, compact: bool, c: Colors, cx: &Context<Editor>) -> Div {
+        let target = px(if compact { 44. } else { 32. });
         let list = col()
             .id("print-options")
-            .size_full()
+            .role(Role::ListBox)
+            .aria_label(self.label)
             .min_h_0()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .gap(px(4.))
-            .pr(px(8.))
+            .gap(px(2.))
+            .when(self.names.len() > 5, |list| list.pr(px(8.)))
             .children(self.names.iter().enumerate().map(|(i, name)| {
                 let selected = self.selected == Some(i);
                 ui::action_button(
@@ -156,25 +215,29 @@ impl Picker {
                     }),
                 )
                 .track_focus(&self.rows[i])
-                .min_h(target.max(px(40.)))
-                .py(px(7.))
-                .px(px(12.))
+                .min_h(target)
+                .py(px(5.))
+                .px(px(9.))
                 .gap(px(8.))
                 .w_full()
-                .selected(selected)
+                .list_option(selected)
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
-                        .line_height(px(19.))
+                        .line_height(px(18.))
+                        .whitespace_normal()
                         .child(name.clone()),
                 )
                 .when(selected, |b| b.child(icon("check", 16.)))
             }));
-        div()
+        col()
             .relative()
-            .min_h_0()
-            .flex_1()
+            .debug_selector(|| "print-popup".into())
+            .text_size(px(13.))
+            .p(px(4.))
+            .squircle_frame(px(10.), c.bg, c.line)
+            .shadow_lg()
             .child(list)
             .child(super::view::scrollbar(&self.scroll))
     }
