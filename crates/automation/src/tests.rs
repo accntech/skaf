@@ -552,6 +552,20 @@ fn a_match_text_is_clipped_at_a_character_boundary() {
 }
 
 #[test]
+fn review_text_extract_rejects_total_over_budget() {
+    let mut a = Automation::new();
+    let doc = search_document(&mut a, 1);
+    let args = json!({"doc":doc.0,"pages":vec![1; 16]});
+    let result = a.text_extract_bounded(&Args(&args), usize::MAX, 256);
+    assert!(matches!(result, Err(ref error) if error.to_string().contains("fewer pages")), "{result:?}");
+    assert_eq!(a.text_extract(&Args(&args)).unwrap()["pages"].as_array().unwrap().len(), 16);
+    // Room for bookkeeping, but the serialized HTML and plain-text values must also fit.
+    let one = json!({"doc":doc.0, "format":"html"});
+    let result = a.text_extract_bounded(&Args(&one), usize::MAX, 330);
+    assert!(matches!(result, Err(ref error) if error.to_string().contains("fewer pages")), "{result:?}");
+}
+
+#[test]
 fn text_extract_html_has_one_budget_across_pages() {
     let mut a = Automation::new();
     let id = search_document(&mut a, 3);

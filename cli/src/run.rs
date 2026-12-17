@@ -90,38 +90,49 @@ fn run_script_report(
     auto: &mut baya_pdf_automation::Automation,
     steps: &[serde_json::Value],
 ) -> Result<(), CliError> {
-    let mut report = Vec::with_capacity(steps.len());
+    use std::io::Write;
+    let mut output = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut written = output.write_all(b"{\"steps\":[");
     let mut failure: Option<String> = None;
     for (i, step) in steps.iter().enumerate() {
         let n = i + 1;
         let tool = step["tool"].as_str();
-        if failure.is_some() {
-            report.push(serde_json::json!({ "step": n, "tool": tool, "status": "skipped" }));
-            continue;
-        }
-        let outcome = match tool {
-            None => Err(format!("step {n}: missing \"tool\"")),
-            Some(t) => auto
-                .call(t, &step["args"])
-                .map_err(|e| e.to_string())
-                .and_then(|content| output_values(auto, content, step["out"].as_str()))
-                .map_err(|e| format!("step {n} ({t}): {e}")),
-        };
-        match outcome {
-            Ok(result) => report.push(
-                serde_json::json!({ "step": n, "tool": tool, "status": "ok", "result": result }),
-            ),
-            Err(message) => {
-                report.push(serde_json::json!({ "step": n, "tool": tool, "status": "error", "error": message }));
-                failure = Some(message);
+        let row = if failure.is_some() {
+            serde_json::json!({ "step": n, "tool": tool, "status": "skipped" })
+        } else {
+            let outcome = match tool {
+                None => Err(format!("step {n}: missing \"tool\"")),
+                Some(t) => auto
+                    .call(t, &step["args"])
+                    .map_err(|e| e.to_string())
+                    .and_then(|content| output_values(auto, content, step["out"].as_str()))
+                    .map_err(|e| format!("step {n} ({t}): {e}")),
+            };
+            match outcome {
+                Ok(result) => {
+                    let mut row = serde_json::json!({ "step": n, "tool": tool, "status": "ok" });
+                    row["result"] = serde_json::Value::Array(result);
+                    row
+                }
+                Err(message) => {
+                    let row = serde_json::json!({ "step": n, "tool": tool, "status": "error", "error": message });
+                    failure = Some(message);
+                    row
+                }
             }
-        }
+        };
+        // Report mode executes each step even if the consumer closes its pipe.
+        written = written.and_then(|()| {
+            if i > 0 {
+                output.write_all(b",")?;
+            }
+            write!(output, "{row}")
+        });
     }
-    let document = serde_json::json!({ "ok": failure.is_none(), "steps": report });
-    stdout_line(format_args!(
-        "{}",
-        serde_json::to_string_pretty(&document).unwrap_or_default()
-    ))?;
+    written
+        .and_then(|()| writeln!(output, "],\"ok\":{}}}", failure.is_none()))
+        .and_then(|()| output.flush())
+        .map_err(CliError::Stdout)?;
     failure.map_or(Ok(()), |message| Err(CliError::Message(message)))
 }
 

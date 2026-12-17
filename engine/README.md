@@ -66,6 +66,12 @@ process or bound the total memory of decoded data, edited objects, display
 buffers, additional tabs or external converters. The input limit applies to the
 file reader. Callers that supply in-memory bytes must enforce their own limits.
 
+Desktop text export stages pages on disk before publication. Automation
+`text_extract` limits each response to 64 MiB including an allowance for row
+overhead, with a separate 32 MiB HTML budget. Request smaller page ranges for
+large documents. The CLI writes `run --report` rows incrementally as one JSON
+object, preserving step order and skipped-step reporting.
+
 ## Verification
 
 Run `cargo xtask cargo test --locked --workspace` from the repository root.

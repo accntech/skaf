@@ -28,6 +28,25 @@ pub(crate) const FIND_MAX_MATCH_TEXT_BYTES: usize = 64 << 10;
 pub(crate) const FIND_MAX_RESPONSE_TEXT_BYTES: usize = 8 << 20;
 
 const MAX_EXTRACT_HTML_BYTES: usize = 32 << 20;
+const MAX_EXTRACT_RESPONSE_BYTES: usize = 64 << 20;
+
+// Reserve space for the outer object and for per-row JSON values, even for empty pages.
+const EXTRACT_HEADER_BYTES: usize = 64;
+const EXTRACT_ROW_OVERHEAD: usize = 256;
+
+struct JsonByteBudget(usize);
+
+impl std::io::Write for JsonByteBudget {
+    fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+        self.0 = self.0.checked_sub(bytes.len()).ok_or_else(|| std::io::Error::from(std::io::ErrorKind::FileTooLarge))?;
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
 fn invalid(s: impl Into<String>) -> ToolError {
     ToolError::InvalidArgs(s.into())
 }
@@ -208,6 +227,9 @@ impl Automation {
         self.text_extract_within(a, MAX_EXTRACT_HTML_BYTES)
     }
     pub(crate) fn text_extract_within(&mut self, a: &Args, html_budget: usize) -> Result<Value> {
+        self.text_extract_bounded(a, html_budget, MAX_EXTRACT_RESPONSE_BYTES)
+    }
+    pub(crate) fn text_extract_bounded(&mut self, a: &Args, html_budget: usize, response_budget: usize) -> Result<Value> {
         let html = match a.opt_str("format")? {
             None | Some("text") => false,
             Some("html") => true,
@@ -216,10 +238,13 @@ impl Automation {
         let d = self.doc_to_copy(a)?;
         let id = d.id;
         let ids = self.selection(a, d.info.pages.len())?;
+        let too_large = || invalid("text extraction exceeds the response budget; request fewer pages per call");
+        let overhead = ids.len().saturating_mul(EXTRACT_ROW_OVERHEAD).saturating_add(EXTRACT_HEADER_BYTES);
+        let mut budget = JsonByteBudget(response_budget.checked_sub(overhead).ok_or_else(too_large)?);
         let area = a.nums::<4>("rect")?.map(|r| r.map(|x| x as f32));
         let mut left = Some(html_budget);
         let mut truncated = false;
-        let mut output = Vec::with_capacity(ids.len());
+        let mut output = Vec::new();
         for batch in ids.chunks(FIND_MAX_BATCH) {
             let batch_text = self.page_texts(id, batch)?;
             let d = self.doc(a)?;
@@ -245,6 +270,7 @@ impl Automation {
                     row["html"] = Value::String(copy.html);
                     row["styles_incomplete"] = (copy.styles_incomplete || left.is_none()).into()
                 }
+                serde_json::to_writer(&mut budget, &row).map_err(|_| too_large())?;
                 output.push(row)
             }
         }

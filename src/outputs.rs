@@ -855,17 +855,18 @@ fn run_output(
             }
             Operation::Text(pages) => {
                 let mut exporter = source.for_rendering()?;
-                let mut contents = String::new();
-                for page in pages {
-                    check_cancelled()?;
-                    contents.push_str(&exporter.text(page).map_err(anyhow::Error::msg)?);
-                    contents.push_str("\n\n");
-                }
-                ensure!(
-                    !contents.trim().is_empty(),
-                    "The selected pages have no selectable text."
-                );
-                writer.stage(contents.as_bytes())?;
+                writer.stage_with(|file| {
+                    let mut has_text = false;
+                    for page in pages {
+                        check_cancelled()?;
+                        let text = exporter.text(page).map_err(anyhow::Error::msg)?;
+                        has_text |= !text.trim().is_empty();
+                        file.write_all(text.as_bytes())?;
+                        file.write_all(b"\n\n")?;
+                    }
+                    ensure!(has_text, "The selected pages have no selectable text.");
+                    Ok(())
+                })?;
             }
             Operation::StaticCopy => {
                 let (mut session, id) = source.for_editing()?;
@@ -968,13 +969,17 @@ impl StagedOutput {
     }
 
     fn stage(&mut self, bytes: &[u8]) -> Result<()> {
+        self.stage_with(|file| Ok(file.write_all(bytes)?))
+    }
+
+    fn stage_with(&mut self, write: impl FnOnce(&mut NamedTempFile) -> Result<()>) -> Result<()> {
         let dest = self
             .destinations
             .get(self.staged.len())
             .context("More files were generated than expected.")?;
         let mut file = NamedTempFile::new_in(&self.folder)
             .with_context(|| format!("Couldn’t create {} in this folder", document::name(dest)))?;
-        file.write_all(bytes)?;
+        write(&mut file)?;
         file.as_file().sync_all()?;
         self.staged.push(file.into_temp_path());
         Ok(())
@@ -1101,6 +1106,49 @@ mod tests {
             let bytes = std::sync::Arc::new(fs::read(path.join(format!("Part {i}.pdf")))?);
             assert_eq!(session.page_count_of("Part.pdf", &bytes)?, 1);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn whitespace_only_text_leaves_no_staged_files() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let output = run_output(
+            Plan {
+                operation: Operation::Text(vec![0, 0]),
+                files: vec![file("Empty.txt")],
+            },
+            Some(source(1, super::OutputKind::Text)?),
+            Some(folder.path().to_path_buf()),
+            vec![],
+            &AtomicBool::new(false),
+        );
+        assert!(matches!(output, Err(error) if error.to_string().contains("no selectable text")));
+        assert!(folder.path().read_dir()?.next().is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn staged_text_keeps_repeated_pages_and_separators() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let mut session = document::session();
+        let pdf = session.create_from_text("Greeting", "Hello")?;
+        let id = session.open_new("Greeting.pdf", pdf)?;
+        let snapshot =
+            Snapshot::capture(&session, session.get(id).unwrap(), super::OutputKind::Text)?;
+        run_output(
+            Plan {
+                operation: Operation::Text(vec![0, 0]),
+                files: vec![file("Greeting.txt")],
+            },
+            Some(snapshot),
+            Some(folder.path().to_path_buf()),
+            vec![],
+            &AtomicBool::new(false),
+        )?;
+        assert_eq!(
+            fs::read_to_string(folder.path().join("Greeting.txt"))?,
+            "Hello\n\nHello\n\n"
+        );
         Ok(())
     }
 
