@@ -17,8 +17,6 @@ pub(crate) const TOOL_ICON_SIZE: f32 = 17.;
 const TOUCH_TARGET: f32 = 44.;
 const TITLEBAR_HEIGHT: f32 = 47.;
 const TOOLBAR_HEIGHT: f32 = 52.;
-const FOCUS_TITLEBAR_HEIGHT: f32 = 40.;
-const FOCUS_FOOTER_HEIGHT: f32 = 52.;
 
 pub(super) fn compact_workspace(width: f32) -> bool {
     width < 760.
@@ -329,99 +327,6 @@ impl Editor {
                     cx,
                 ))
             })
-    }
-
-    fn focus_titlebar(&self, dock_controls: bool, cx: &Context<Self>) -> Div {
-        let c = self.colors();
-        let mac = cfg!(target_os = "macos");
-        let drag_region = || {
-            div()
-                .flex_1()
-                .h_full()
-                .on_mouse_down(MouseButton::Left, |ev, w, _| {
-                    if ev.click_count == 2 {
-                        w.zoom_window()
-                    } else {
-                        w.start_window_move()
-                    }
-                })
-        };
-        row()
-            .w_full()
-            .h(px(FOCUS_TITLEBAR_HEIGHT))
-            .flex_none()
-            .px(px(8.))
-            .bg(c.canvas)
-            .when(mac, |s| s.pl(px(84.)))
-            .child(drag_region().when(!dock_controls && !mac, |s| s.pl(px(32.))))
-            .when(!dock_controls, |s| {
-                s.child(self.focus_page_controls(false, cx))
-                    .child(drag_region().when(mac, |s| s.pr(px(44.))))
-            })
-            .child(
-                btn(
-                    "exit-focus",
-                    "minimize-2",
-                    "Exit focus mode  Esc",
-                    Command::ToggleFocusMode,
-                    cx,
-                )
-                .size(px(32.))
-                .text_color(c.muted),
-            )
-    }
-
-    fn focus_page_controls(&self, docked: bool, cx: &Context<Self>) -> Stateful<Div> {
-        let c = self.colors();
-        let page = self.page();
-        let total = self.count();
-        let target = if docked { TOUCH_TARGET } else { 32. };
-        row()
-            .id("focus-controls")
-            .debug_selector(|| "focus-controls".into())
-            .gap(px(4.))
-            .child(
-                btn(
-                    "prev",
-                    "chevron-left",
-                    "Previous page",
-                    Command::Next(-1),
-                    cx,
-                )
-                .size(px(target))
-                .text_color(c.muted)
-                .enabled(page > 0),
-            )
-            .child(self.page_number_field(docked, cx))
-            .child(
-                div()
-                    .flex_none()
-                    .text_color(c.primary)
-                    .child(format!("/ {total}")),
-            )
-            .child(
-                btn("next", "chevron-right", "Next page", Command::Next(1), cx)
-                    .size(px(target))
-                    .text_color(c.muted)
-                    .enabled(page + 1 < total),
-            )
-            .child(rule(c))
-            .child(
-                button(
-                    "page-view",
-                    format!("Page view, {:.0} percent", self.scale * 100.),
-                    Command::Ask(Form::PageView),
-                    cx,
-                )
-                .tip("Page view")
-                .h(px(target))
-                .min_w(px(64.))
-                .gap(px(4.))
-                .justify_center()
-                .text_color(c.primary)
-                .child(format!("{:.0}%", self.scale * 100.))
-                .child(icon("chevron-down", 12.).text_color(c.muted)),
-            )
     }
 
     fn toolbar(&self, width: f32, cx: &Context<Self>) -> Div {
@@ -847,7 +752,7 @@ impl Editor {
                 cx.notify();
             } else if self.dialog.is_some() || self.split_setup.is_some() {
                 self.dispatch(Command::Dismiss, w, cx);
-            } else if self.focus_mode {
+            } else if self.focus_mode.is_some() {
                 self.dispatch(Command::ToggleFocusMode, w, cx);
             } else if compact_workspace(f32::from(w.viewport_size().width))
                 && (self.compact_navigation_open || self.compact_inspector_open)
@@ -933,8 +838,8 @@ impl Editor {
         let cmd = match key {
             "left" | "pageup" | "up" => Command::Next(-1),
             "right" | "pagedown" | "down" => Command::Next(1),
-            "home" => Command::Jump(0),
-            "end" => Command::Jump(self.count().saturating_sub(1)),
+            "home" => Command::ScrollToPage(0),
+            "end" => Command::ScrollToPage(self.count().saturating_sub(1)),
             "backspace" | "delete" if self.grid => Command::Delete,
             "backspace" | "delete" if self.tool == Tool::Select && self.focus.is_focused(w) => {
                 let page = self.page();
@@ -1005,7 +910,6 @@ struct WorkspaceLayout {
     drawer_open: bool,
     navigation_progress: Option<f32>,
     inspector_progress: Option<f32>,
-    dock_focus_controls: bool,
     header_height: f32,
     body_height: f32,
 }
@@ -1015,7 +919,7 @@ impl Editor {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let compact = compact_workspace(width);
-        let focus = self.focus_mode && self.active.is_some() && !self.combine_open();
+        let focus = self.focus_mode.is_some() && self.active.is_some() && !self.combine_open();
         let inline_organizer = self.grid && !compact_organizer(width);
         let show_left = !focus && self.show_navigation(width);
         let nav_width = if self.bookmarks { 226. } else { 184. };
@@ -1075,18 +979,12 @@ impl Editor {
                 .then_some(navigation_drawer.progress);
         let inspector_progress = (!focus && compact && inspector_drawer.should_render())
             .then_some(inspector_drawer.progress);
-        let dock_focus_controls = focus && width < 500.;
         let header_height = if focus {
-            FOCUS_TITLEBAR_HEIGHT
+            0.
         } else {
             TITLEBAR_HEIGHT + TOOLBAR_HEIGHT
         };
-        let footer_height = if dock_focus_controls {
-            FOCUS_FOOTER_HEIGHT
-        } else {
-            0.
-        };
-        let body_height = (height - header_height - footer_height).max(1.);
+        let body_height = (height - header_height).max(1.);
         WorkspaceLayout {
             width,
             focus,
@@ -1101,7 +999,6 @@ impl Editor {
             drawer_open: navigation_open || inspector_open,
             navigation_progress,
             inspector_progress,
-            dock_focus_controls,
             header_height,
             body_height,
         }
@@ -1128,7 +1025,6 @@ impl Editor {
             drawer_open,
             navigation_progress,
             inspector_progress,
-            dock_focus_controls,
             header_height,
             body_height,
         } = layout;
@@ -1150,9 +1046,7 @@ impl Editor {
                 .doc()
                 .map_or_else(String::new, |doc| doc.display_name());
             window.set_window_title(&format!("{title} — {APP_NAME}"));
-            if focus {
-                root = root.child(self.focus_titlebar(dock_focus_controls, cx));
-            } else {
+            if !focus {
                 root = root.child(self.toolbar(width, cx));
             }
             root = root.child(
@@ -1176,7 +1070,7 @@ impl Editor {
                                 .justify_end()
                                 .overflow_hidden()
                                 .w(px(left_space))
-                                .child(self.navigation(nav_width, body_height, cx)),
+                                .child(self.navigation(nav_width, body_height, window, cx)),
                         )
                     })
                     .child(if self.grid {
@@ -1248,7 +1142,8 @@ impl Editor {
                             226.
                         };
                         let content = if !self.grid {
-                            self.navigation(width, body_height, cx).into_any_element()
+                            self.navigation(width, body_height, window, cx)
+                                .into_any_element()
                         } else if self.split_setup.is_some() {
                             self.split_controls(cx).into_any_element()
                         } else {
@@ -1265,15 +1160,8 @@ impl Editor {
                         ))
                     }),
             );
-            if dock_focus_controls {
-                root = root.child(
-                    row()
-                        .flex_none()
-                        .justify_center()
-                        .h(px(FOCUS_FOOTER_HEIGHT))
-                        .bg(self.colors().canvas)
-                        .child(self.focus_page_controls(true, cx)),
-                );
+            if focus {
+                root = self.focus_overlay(root, window, cx);
             }
         } else {
             window.set_window_title(APP_NAME);

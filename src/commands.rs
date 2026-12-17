@@ -54,6 +54,7 @@ pub enum Command {
     Actual,
     Next(i32),
     Jump(usize),
+    ScrollToPage(usize),
     Search,
     GoToPage,
     Match(bool),
@@ -134,6 +135,8 @@ impl Editor {
             self.organizer.inspector_open = false;
             self.organizer.dismiss();
         } else if !grid || selection.as_ref() != Some(&self.selection) {
+            // Split and Extract can open the organizer directly from the reader.
+            self.leave_focus_mode();
             self.sync_organizer_range(window, cx);
         }
         if grid != self.grid {
@@ -187,7 +190,7 @@ impl Editor {
             && matches!(cmd, ToggleLeft)
             && !self.combine_open()
         {
-            self.focus_mode = false;
+            self.leave_focus_mode();
             self.compact_navigation_open = !self.compact_navigation_open;
             self.compact_inspector_open = false;
             if self.compact_navigation_open && !self.grid {
@@ -378,10 +381,10 @@ impl Editor {
             TogglePanel(p) => self.toggle_inspector(p, compact),
             Fullscreen => window.toggle_fullscreen(),
             ToggleContinuous => self.toggle_continuous(page, cx)?,
-            ToggleFocusMode => self.toggle_focus_mode()?,
+            ToggleFocusMode => self.toggle_focus_mode(cx)?,
             Mode(tool) => self.select_editor_tool(tool, compact, window, cx),
             Grid => {
-                self.focus_mode = false;
+                self.leave_focus_mode();
                 self.grid = !self.grid;
                 self.goto(page, cx);
                 self.tool = Tool::Select;
@@ -401,11 +404,14 @@ impl Editor {
                 self.grid = false;
                 self.reveal_comment_editor(window, cx);
             }
-            Next(n) => self.goto(page.saturating_add_signed(n as isize), cx),
-            Jump(n) => {
+            Next(n) => self.goto_with_motion(page.saturating_add_signed(n as isize), true, cx),
+            Jump(n) | ScrollToPage(n) => {
+                let animate = !self.grid
+                    && (matches!(cmd, ScrollToPage(_))
+                        || (self.focus_mode.is_some() && page.abs_diff(n) == 1));
                 self.compact_navigation_open = false;
                 self.grid = false;
-                self.goto(n, cx);
+                self.goto_with_motion(n, animate, cx);
             }
             GoToPage => {
                 self.grid = false;
@@ -626,7 +632,7 @@ impl Editor {
     }
 
     fn toggle_navigation(&mut self, page: usize, window: &mut Window) {
-        self.focus_mode = false;
+        self.leave_focus_mode();
         let width = f32::from(window.viewport_size().width);
         self.left = !self.show_navigation(width);
         self.grid = false;
@@ -638,7 +644,7 @@ impl Editor {
     }
 
     fn toggle_inspector(&mut self, p: Panel, compact: bool) {
-        self.focus_mode = false;
+        self.leave_focus_mode();
         self.exit_markup();
         let visible = if compact {
             self.compact_inspector_open
@@ -665,25 +671,16 @@ impl Editor {
 
     fn toggle_continuous(&mut self, page: usize, cx: &mut Context<Self>) -> Result<()> {
         let id = self.id()?;
-        let view = self.tabs.entry(id).or_default();
-        view.continuous = !view.continuous;
+        let continuous = !self.continuous();
+        if let Some(mode) = &mut self.focus_mode {
+            mode.continuous = continuous;
+        } else {
+            self.tabs.entry(id).or_default().continuous = continuous;
+        }
         self.grid = false;
         self.painted_page.set(None);
         self.wheel = Default::default();
         self.goto(page, cx);
-
-        Ok(())
-    }
-
-    fn toggle_focus_mode(&mut self) -> Result<()> {
-        self.id()?;
-        self.focus_mode = !self.focus_mode;
-        if self.focus_mode {
-            self.grid = false;
-            self.exit_markup();
-            self.tool = Tool::Select;
-            self.gesture = None;
-        }
 
         Ok(())
     }
@@ -696,7 +693,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if !matches!(tool, Tool::Select | Tool::Pan) {
-            self.focus_mode = false;
+            self.leave_focus_mode();
         }
         #[cfg(target_os = "macos")]
         {
@@ -728,7 +725,7 @@ impl Editor {
     }
 
     fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.focus_mode = false;
+        self.leave_focus_mode();
         self.exit_markup();
         if matches!(
             self.tool,

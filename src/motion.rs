@@ -34,6 +34,13 @@ pub fn drawer(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -
         .sample(window, cx)
 }
 
+pub fn focus_toolbar(open: bool, window: &mut Window, cx: &mut App) -> PresenceSample {
+    let duration = Duration::from_millis(if open { 210 } else { 165 });
+    Presence::new("focus-toolbar", open)
+        .transition(Transition::new(duration).easing(gpui_base::Easing::EaseInOut))
+        .sample(window, cx)
+}
+
 pub fn dialog(open: bool, window: &mut Window, cx: &mut App) -> f32 {
     let timing = if open {
         Transition::new(Duration::from_millis(195)).ease(ease_out)

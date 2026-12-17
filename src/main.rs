@@ -120,7 +120,7 @@ struct Editor {
     compact_navigation_open: bool,
     compact_inspector_open: bool,
     grid: bool,
-    focus_mode: bool,
+    focus_mode: Option<canvas::FocusMode>,
     split_setup: Option<outputs::SplitSetup>,
     selection: BTreeSet<usize>,
     organizer: outputs::extract::Organizer,
@@ -139,6 +139,7 @@ struct Editor {
     page_stack: canvas::PageStack,
     page_toolbar: canvas::PageToolbar,
     nav_scroll: ScrollHandle,
+    bookmark_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
     dragging_page: Option<canvas::DragPage>,
     grid_reorder: Option<canvas::GridReorder>,
@@ -216,7 +217,7 @@ impl Editor {
             compact_navigation_open: false,
             compact_inspector_open: false,
             grid: false,
-            focus_mode: false,
+            focus_mode: None,
             split_setup: None,
             selection: BTreeSet::new(),
             organizer: outputs::extract::Organizer::new(window, cx),
@@ -235,6 +236,7 @@ impl Editor {
             page_stack: Default::default(),
             page_toolbar: Default::default(),
             nav_scroll: ScrollHandle::new(),
+            bookmark_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),
             dragging_page: None,
             grid_reorder: None,
@@ -297,7 +299,7 @@ impl Editor {
             return;
         }
         self.switch_preview(id, cx);
-        self.focus_mode = false;
+        self.leave_focus_mode();
         self.page_stack = Default::default();
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
@@ -328,6 +330,7 @@ impl Editor {
         self.toast = None;
         self.grid_scroll.set_offset(Point::default());
         self.nav_scroll.set_offset(Point::default());
+        self.bookmark_scroll.set_offset(Point::default());
         self.ticket += 1;
         if let Some(id) = id {
             self.tabs.entry(id).or_default();
@@ -339,21 +342,38 @@ impl Editor {
     }
 
     fn goto(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.goto_with_motion(page, false, cx);
+    }
+
+    fn goto_with_motion(&mut self, page: usize, animate: bool, cx: &mut Context<Self>) {
         if self.content.is_editing() || self.comment.is_some() {
             self.warn_draft(cx);
             return;
         }
         let page = page.min(self.count().saturating_sub(1));
+        let animate = animate && self.continuous() && !self.grid;
+        // Holding an arrow at the edge must not restart the last page turn.
+        if animate && page == self.page() && self.page_stack.animating_jump() {
+            return;
+        }
         if let Some(id) = self.active {
             self.tabs.entry(id).or_default().page = page;
         }
         self.reset_page_selection(page, cx);
-        if self.continuous() {
+        if animate {
+            self.page_stack.animate_jump(
+                self.canvas_scroll.offset(),
+                self.nav_scroll.offset().y,
+                cx,
+            );
+        } else if self.continuous() {
             self.page_stack.jump();
         } else {
             self.canvas_scroll.set_offset(Point::default());
         }
-        self.reveal_page(page);
+        if !animate {
+            self.reveal_page(page);
+        }
         cx.notify();
     }
 
@@ -375,12 +395,16 @@ impl Editor {
         }
     }
 
-    fn reveal_page(&self, page: usize) {
+    fn thumbnail_offset(&self, page: usize) -> Pixels {
         let height = f32::from(self.nav_scroll.bounds().size.height).max(canvas::THUMB);
         let offset = -f32::from(self.nav_scroll.offset().y);
         let top = page as f32 * canvas::THUMB;
-        let scroll = offset.clamp((top + canvas::THUMB - height).max(0.), top);
-        self.nav_scroll.set_offset(point(px(0.), px(-scroll)));
+        px(-offset.clamp((top + canvas::THUMB - height).max(0.), top))
+    }
+
+    fn reveal_page(&self, page: usize) {
+        self.nav_scroll
+            .set_offset(point(px(0.), self.thumbnail_offset(page)));
     }
 
     fn clear_notice(&mut self) {

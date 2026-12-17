@@ -841,7 +841,7 @@ impl Editor {
                             |(i, (symbol, title, cmd))| {
                                 let checked = match cmd {
                                     Command::ToggleContinuous => self.continuous(),
-                                    Command::ToggleFocusMode => self.focus_mode,
+                                    Command::ToggleFocusMode => self.focus_mode.is_some(),
                                     _ => false,
                                 };
                                 ui::control(("run", i), title, c)

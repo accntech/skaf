@@ -931,7 +931,6 @@ mod tests {
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
                 e.dispatch(Command::ToggleFocusMode, w, cx);
-                e.dispatch(Command::ToggleContinuous, w, cx);
             });
             let deadline = Instant::now() + Duration::from_secs(10);
             loop {

@@ -211,7 +211,13 @@ fn outlines(
 }
 
 impl Editor {
-    pub fn navigation(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
+    pub fn navigation(
+        &self,
+        width: f32,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = self.colors();
         let tab = |id: &'static str, selected: bool| {
             let c1 = c;
@@ -253,18 +259,15 @@ impl Editor {
                 outlines(&doc.info.outline, 0, &mut list);
             }
             let content = col()
-                .id("outline")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
                 .px(px(10.))
                 .when(list.is_empty(), |s| s.child(heading("No bookmarks yet", c)))
                 .children(list.into_iter().enumerate().map(|(i, (label, n, depth))| {
                     active(
-                        bind(("outline", i), label.clone(), Jump(n), cx),
+                        bind(("outline", i), label.clone(), ScrollToPage(n), cx),
                         n == self.page(),
                         c,
                     )
+                    .debug_selector(move || format!("outline-{i}"))
                     .w_full()
                     .gap(px(7.))
                     .pl(px(8. + (depth.min(4) * 10) as f32))
@@ -274,38 +277,33 @@ impl Editor {
                     .child(div().min_w_0().flex_1().truncate().child(label))
                     .child(div().text_size(px(11.)).child((n + 1).to_string()))
                 }));
-            panel = panel.child(content).child(
-                row().p(px(10.)).border_t_1().border_color(c.line).child(
-                    labeled(
-                        "add-bm",
-                        "bookmark-plus",
-                        "Add bookmark",
-                        Ask(Form::Bookmark),
-                        cx,
-                    )
-                    .w_full()
-                    .justify_center()
-                    .outline(),
-                ),
-            );
+            panel = panel
+                .child(self.page_list(canvas::PageList::Bookmarks, content, cx))
+                .child(
+                    row().p(px(10.)).border_t_1().border_color(c.line).child(
+                        labeled(
+                            "add-bm",
+                            "bookmark-plus",
+                            "Add bookmark",
+                            Ask(Form::Bookmark),
+                            cx,
+                        )
+                        .w_full()
+                        .justify_center()
+                        .outline(),
+                    ),
+                );
         } else {
             let range = self.visible_thumbs(width, height, false);
             let count = self.count();
             let before = range.start as f32 * canvas::THUMB;
             let after = count.saturating_sub(range.end) as f32 * canvas::THUMB;
+            let content = col()
+                .child(div().flex_none().h(px(before)))
+                .children(range.map(|n| self.page_thumbnail(n, false, None, window, cx)))
+                .child(div().flex_none().h(px(after)));
             panel = panel
-                .child(
-                    col()
-                        .id("thumbs")
-                        .flex_1()
-                        .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(&self.nav_scroll)
-                        .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                        .child(div().flex_none().h(px(before)))
-                        .children(range.map(|n| self.thumbnail(n, false, cx)))
-                        .child(div().flex_none().h(px(after))),
-                )
+                .child(self.page_list(canvas::PageList::Pages, content, cx))
                 .child(
                     row()
                         .flex_none()

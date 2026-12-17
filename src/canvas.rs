@@ -4,13 +4,15 @@ use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, control, rule};
 
+mod focus;
+pub(super) use focus::FocusMode;
 mod notes;
 mod page_drag;
 mod reading;
 pub(super) use page_drag::{
     DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
 };
-pub(crate) use reading::PageStack;
+pub(crate) use reading::{PageList, PageStack};
 
 pub const THUMB: f32 = 174.;
 const GRID_ROW: f32 = 225.;
@@ -298,8 +300,10 @@ impl Editor {
         }
         let stacked = self.continuous() && !self.grid;
         if stacked {
-            self.update_page_stack(size(px(width), px(height)), cx);
+            self.update_page_stack(size(px(width), px(height)), window, cx);
         }
+        // Preview requests and rendered tiles must use this frame's scroll position.
+        self.update_page_list_scroll(left, window, cx);
         if self.grid {
             self.painted_page.set(None);
         }
@@ -388,17 +392,14 @@ impl Editor {
             .retain_highlights(page, &self.markup.style(Tool::Highlight), cx);
     }
 
-    pub fn thumbnail(&self, n: usize, grid: bool, cx: &Context<Self>) -> ui::Control {
-        self.page_thumbnail(n, grid, None, cx)
-    }
-
-    fn page_thumbnail(
+    pub(super) fn page_thumbnail(
         &self,
         n: usize,
         grid: bool,
         settle: Option<(Point<Pixels>, f32)>,
-        cx: &Context<Self>,
-    ) -> ui::Control {
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let c = self.colors();
         let on = self.selection.contains(&n);
         let (max_w, max_h) = if grid { (143., 175.) } else { (108., 132.) };
@@ -416,10 +417,64 @@ impl Editor {
             && self.dragging_page.is_some_and(|drag| {
                 drag.source == n || (on && self.selection.contains(&drag.source))
             });
-        control((id, n), format!("Page {}", n + 1), c)
+        let (focus, hover, opacity) = window.with_element_namespace((id, n), |w| {
+            let focus = ui::surface::focus_handle("focus".into(), w, cx).tab_stop(true);
+            let hover = w.use_state(cx, |_, _| false);
+            let target = if *hover.read(cx) && !cx.has_active_drag() {
+                1.
+            } else {
+                0.
+            };
+            let opacity = motion::tween("hover", target, 150, w, cx);
+            (focus, hover, opacity)
+        });
+        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+        if focused {
+            // Only reveal on keyboard entry, so scrolling away remains possible.
+            window.use_keyed_state((id, n), cx, |_, _| {
+                if grid {
+                    self.reveal_grid_page(n);
+                } else {
+                    self.reveal_page(n);
+                }
+            });
+        }
+        // The frame's two-pixel layout border holds the selection stroke.
+        // Hover and focus extend another four pixels around the actual paper.
+        let inset = px(-6.);
+        let frame = div()
+            .border_2()
+            .p(px(2.))
+            .child(
+                ui::surface::face(c.tint.opacity(opacity).into(), transparent_black())
+                    .inset(inset)
+                    .group_active(ui::surface::GROUP, |s| s.text_color(c.muted.opacity(0.4))),
+            )
+            .when(focused, |s| {
+                s.child(ui::surface::outline(ui::surface::CONTROL, px(2.), c.muted).inset(inset))
+            })
+            .when(on, |s| {
+                s.child(ui::surface::outline(px(5.), px(2.), c.accent))
+            })
+            .child(page_drag::paper(paper_size, preview.clone()).shadow_sm());
+        col()
+            .id((id, n))
             .debug_selector(move || format!("{id}-{n}"))
-            .flex_col()
+            .group(ui::surface::GROUP)
+            .role(Role::Button)
+            .aria_label(format!("Page {}", n + 1))
+            .track_focus(&focus)
+            .cursor_pointer()
+            .flex_none()
+            .items_center()
             .justify_center()
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |hover, cx| {
+                    *hover = *over;
+                    cx.notify();
+                });
+            })
             .aria_selected(on)
             .h(cell_height)
             .when(grid, |s| s.w(px(GRID_COL)))
@@ -437,18 +492,7 @@ impl Editor {
                             .w(px(max_w + 10.))
                             .h(px(max_h + 10.))
                             .justify_center()
-                            .when(grid && on, |cell| cell.squircle(px(8.), c.tint))
-                            .child(
-                                div()
-                                    .border_2()
-                                    .p(px(2.))
-                                    .when(on, |s| {
-                                        s.child(ui::surface::outline(px(5.), px(2.), c.accent))
-                                    })
-                                    .child(
-                                        page_drag::paper(paper_size, preview.clone()).shadow_sm(),
-                                    ),
-                            ),
+                            .child(frame),
                     )
                     .child(
                         div()
@@ -467,7 +511,11 @@ impl Editor {
                 if this.organizer.busy() {
                     return;
                 }
-                if !grid || e.click_count() > 1 {
+                if !grid {
+                    this.dispatch(Command::ScrollToPage(n), window, cx);
+                    return;
+                }
+                if e.click_count() > 1 {
                     this.dispatch(Command::Jump(n), window, cx);
                     return;
                 }
@@ -627,7 +675,7 @@ impl Editor {
         width: f32,
         height: f32,
         window: &mut Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Div {
         let c = self.colors();
         let split = self.split_setup.as_ref().map(|_| self.split_marks(cx));
@@ -640,33 +688,30 @@ impl Editor {
                 .progress(self.doc()?, window, cx)
                 .map(|t| (reorder, t))
         });
-        col().flex_1().min_w_0().bg(c.canvas).child(
-            col()
-                .id("grid")
-                .min_h_0()
-                .flex_1()
-                .overflow_y_scroll()
-                .track_scroll(&self.grid_scroll)
-                .on_scroll(cx.listener(|_, _, _, cx| cx.notify()))
-                .py(px(16.))
-                .items_center()
-                .child(div().flex_none().h(px(before)))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .flex_none()
-                        .w(px(GRID_COL * cols as f32))
-                        .children(range.map(|n| {
-                            if let Some((manual, marks)) = &split {
-                                return self.split_page(n, *manual, marks, cx).into_any_element();
-                            }
-                            let settle =
-                                reorder.and_then(|(reorder, t)| reorder.thumbnail(n, cols, t));
-                            self.page_thumbnail(n, true, settle, cx).into_any_element()
-                        })),
-                )
-                .child(div().flex_none().h(px(after))),
-        )
+        let content = col()
+            .py(px(16.))
+            .items_center()
+            .child(div().flex_none().h(px(before)))
+            .child(
+                row()
+                    .flex_wrap()
+                    .flex_none()
+                    .w(px(GRID_COL * cols as f32))
+                    .children(range.map(|n| {
+                        if let Some((manual, marks)) = &split {
+                            return self.split_page(n, *manual, marks, cx).into_any_element();
+                        }
+                        let settle = reorder.and_then(|(reorder, t)| reorder.thumbnail(n, cols, t));
+                        self.page_thumbnail(n, true, settle, window, cx)
+                            .into_any_element()
+                    })),
+            )
+            .child(div().flex_none().h(px(after)));
+        col()
+            .flex_1()
+            .min_w_0()
+            .bg(c.canvas)
+            .child(self.page_list(PageList::Grid, content, cx))
     }
 
     fn page_target(&self, cx: &App) -> Option<usize> {
@@ -680,6 +725,7 @@ impl Editor {
     }
 
     pub(super) fn focus_page_input(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.reveal_focus_toolbar(cx);
         self.page_input.update(cx, |field, cx| {
             field.focus(w, cx);
             field.select_all(w, cx);
@@ -706,7 +752,7 @@ impl Editor {
             }
             InputEvent::PressEnter { .. } => {
                 if let Some(page) = self.page_target(cx) {
-                    self.dispatch(Command::Jump(page), w, cx);
+                    self.dispatch(Command::ScrollToPage(page), w, cx);
                 } else {
                     input.update(cx, |field, cx| field.select_all(w, cx));
                 }
@@ -717,7 +763,7 @@ impl Editor {
     }
 
     fn page_toolbar_clearance(&self) -> Pixels {
-        if self.focus_mode {
+        if self.focus_mode.is_some() {
             px(0.)
         } else {
             PAGE_TOOLBAR_CLEARANCE
@@ -785,10 +831,17 @@ impl Editor {
         .tooltip(|_, cx| ui::tooltip("Go to page", cx))
     }
 
-    fn page_controls(&self, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Positioner {
+    fn page_controls(
+        &self,
+        viewport: Bounds<Pixels>,
+        opacity: f32,
+        cx: &Context<Self>,
+    ) -> Positioner {
         let c = self.colors();
+        let focus = self.focus_mode.is_some();
         let boundary = viewport.inset(PAGE_TOOLBAR_EDGE);
-        let centered = viewport.bottom_center() - point(px(0.), PAGE_TOOLBAR_EDGE);
+        let bottom = if focus { px(40.) } else { PAGE_TOOLBAR_EDGE };
+        let centered = viewport.bottom_center() - point(px(0.), bottom);
         let p = self.page();
         let count = self.count();
         let digits = count.to_string().len().max(2);
@@ -800,11 +853,20 @@ impl Editor {
             .active
             .and_then(|id| self.tabs.get(&id))
             .map(|v| v.zoom);
-        let anchor = self
-            .page_toolbar
-            .position
-            .filter(|_| !compact)
-            .map_or(centered, |position| viewport.origin + position);
+        let position = match &self.focus_mode {
+            Some(mode) => mode.position,
+            None => self.page_toolbar.position.filter(|_| !compact),
+        };
+        let anchor = position.map_or(centered, |position| viewport.origin + position);
+        let anchor = anchor + point(px(0.), px(8.) * (1. - opacity));
+        let focus_bounds = self.focus_mode.as_ref().map(|mode| mode.bounds.clone());
+        let target = if compact && focus {
+            px(36.)
+        } else if compact {
+            px(44.)
+        } else {
+            px(32.)
+        };
         let toolbar_anchor = Rc::new(Cell::new(anchor));
         let grip = row()
             .id("page-toolbar-grip")
@@ -831,28 +893,53 @@ impl Editor {
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<PageToolbarDrag>, _, cx| {
                     let origin = this.canvas_scroll.bounds().origin;
-                    this.page_toolbar.position =
-                        Some(event.event.position - this.page_toolbar.grab - origin);
+                    let position = event.event.position - this.page_toolbar.grab - origin;
+                    if let Some(mode) = &mut this.focus_mode {
+                        mode.position = Some(position);
+                        this.reveal_focus_toolbar(cx);
+                    } else {
+                        this.page_toolbar.position = Some(position);
+                    }
                     cx.notify();
                 }),
             )
             .child(icon("grip-vertical", 16.));
         Positioner::corner(Anchor::BottomCenter, anchor)
             .boundary(boundary)
-            .on_position(move |position| toolbar_anchor.set(position.bounds.bottom_center()))
+            .on_position(move |position| {
+                toolbar_anchor.set(position.bounds.bottom_center());
+                if let Some(bounds) = &focus_bounds {
+                    bounds.set(position.bounds);
+                }
+            })
             .child(
                 row()
                     .id("page-toolbar")
                     .debug_selector(|| "page-toolbar".into())
                     .max_w(boundary.size.width)
-                    .h(px(if compact { 52. } else { 42. }))
+                    .h(px(if compact {
+                        52.
+                    } else if focus {
+                        46.
+                    } else {
+                        42.
+                    }))
+                    .opacity(opacity)
+                    .text_color(c.fg)
+                    .when_some(self.focus_mode.as_ref(), |s, mode| {
+                        s.track_focus(&mode.controls)
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                            .on_hover(cx.listener(Self::hover_focus_toolbar))
+                    })
                     .px(px(5.))
                     .gap(px(2.))
                     .squircle_frame(px(11.), c.bg, c.line)
                     .shadow_sm()
-                    .occlude()
+                    .when(focus, |s| s.block_mouse_except_scroll())
+                    .when(!focus, |s| s.occlude())
                     .cursor(CursorStyle::Arrow)
-                    .when(!compact, |s| s.child(grip).child(rule(c)))
+                    .when(focus || !compact, |s| s.child(grip))
+                    .when(!compact, |s| s.child(rule(c)))
                     .child(
                         btn(
                             "prev",
@@ -861,7 +948,7 @@ impl Editor {
                             Command::Next(-1),
                             cx,
                         )
-                        .when(compact, |b| b.size(px(44.)))
+                        .size(target)
                         .enabled(p > 0),
                     )
                     .child(self.page_number_field(compact, cx))
@@ -875,7 +962,7 @@ impl Editor {
                     )
                     .child(
                         btn("next", "chevron-right", "Next page", Command::Next(1), cx)
-                            .when(compact, |b| b.size(px(44.)))
+                            .size(target)
                             .enabled(p + 1 < count),
                     )
                     .when(!compact, |s| {
@@ -911,17 +998,17 @@ impl Editor {
                     .when(show_fit, |s| {
                         s.child(
                             btn("fit", "scan", "Fit page  ⌘0", Command::Fit, cx)
-                                .when(compact, |b| b.size(px(44.)))
-                                .selected(fit == Some(Zoom::Fit)),
+                                .size(target)
+                                .selected(!focus && fit == Some(Zoom::Fit)),
                         )
                     })
-                    .when(!compact, |s| {
+                    .when(!compact && !focus, |s| {
                         s.child(
                             btn("width", "move-horizontal", "Fit width", Command::Width, cx)
                                 .selected(fit == Some(Zoom::Width)),
                         )
                     })
-                    .when(!compact, |s| {
+                    .when(!compact && !focus, |s| {
                         s.child(rule(c)).child(
                             btn(
                                 "page-view",
@@ -933,7 +1020,36 @@ impl Editor {
                             .selected(self.continuous()),
                         )
                     })
-                    .child(self.alignment_button(compact, cx)),
+                    .when(!focus, |s| s.child(self.alignment_button(compact, cx)))
+                    .when(focus, |s| {
+                        s.when(!compact, |s| s.child(rule(c))).child(
+                            button(
+                                "exit-focus",
+                                "Exit focus mode  Esc",
+                                Command::ToggleFocusMode,
+                                cx,
+                            )
+                            .tip("Exit focus mode  Esc")
+                            .h(target)
+                            .min_w(target)
+                            .px(px(5.))
+                            .gap(px(8.))
+                            .justify_center()
+                            .child(icon("minimize-2", 17.))
+                            .when(!compact, |s| {
+                                s.child(
+                                    div()
+                                        .rounded(px(4.))
+                                        .border_1()
+                                        .border_color(c.muted.opacity(0.55))
+                                        .px(px(4.))
+                                        .text_size(px(12.))
+                                        .line_height(px(18.))
+                                        .child("Esc"),
+                                )
+                            }),
+                        )
+                    }),
             )
     }
 
@@ -1195,7 +1311,7 @@ impl Editor {
             })
             .children(self.content_overlay(n, cx))
             .when(
-                (alignment.grid && !self.focus_mode) || moving.is_some(),
+                (alignment.grid && self.focus_mode.is_none()) || moving.is_some(),
                 |p| {
                     p.child(
                         gpui::canvas(
@@ -1312,8 +1428,8 @@ impl Editor {
             })
             .child(self.scrollbar_backdrop(track_image, c))
             .child(self.canvas_scrollbar(c))
-            .when(!self.focus_mode, |s| {
-                s.child(self.page_controls(viewport, cx))
+            .when(self.focus_mode.is_none(), |s| {
+                s.child(self.page_controls(viewport, 1., cx))
             })
     }
 
@@ -1331,7 +1447,7 @@ impl Editor {
 
     fn canvas_scrollbar(&self, c: Colors) -> Scrollbar {
         Scrollbar::new(&self.canvas_scroll)
-            .mode(if self.focus_mode {
+            .mode(if self.focus_mode.is_some() {
                 ScrollbarMode::Scrolling
             } else {
                 ScrollbarMode::Always
