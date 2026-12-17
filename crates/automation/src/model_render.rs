@@ -1,9 +1,9 @@
 //! `model_render`: a page's 3D model (ISO 32000-2 §13.6) drawn to a PNG, without a viewer.
 
-use craft_prc::PrcFile;
 use baya_pdf_engine::model3d::Model3dKind;
 use baya_pdf_prc_render::nav::{Axis, NamedView, Orbit, Upright, reach};
 use baya_pdf_prc_render::{Bounds, Camera, RenderOptions, WorldMesh, assemble, render};
+use craft_prc::PrcFile;
 use serde_json::Value;
 
 use super::Automation;
@@ -28,7 +28,7 @@ impl Automation {
         };
         let (width, height) = (dimension("width")?, dimension("height")?);
         let perspective = a.opt_bool("perspective")? != Some(false);
-        let doc = self.doc(a)?;
+        let doc = self.doc_to_copy(a)?;
         let ids = doc.model_3d_annotations(p).map_err(failed)?;
         let requested = a.opt_int("model")?;
         let n = requested.unwrap_or(1);

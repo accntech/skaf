@@ -104,7 +104,7 @@ impl Automation {
         self.renderers.get_mut(&id).map(|(_, r)| r).ok_or_else(|| failed("no such document"))
     }
     pub(crate) fn page_render(&mut self, a: &Args) -> Result<Vec<Content>> {
-        let d = self.doc(a)?;
+        let d = self.doc_to_copy(a)?;
         let p = self.page(a)?;
         let dpi = a.opt_num("dpi")?.unwrap_or(DEFAULT_DPI);
         if !(1.0..=MAX_DPI).contains(&dpi) {
@@ -135,6 +135,7 @@ impl Automation {
         }
         let id = DocId(doc);
         let Some(d) = self.session.get(id) else { return Err(failed(format!("no open document with id {doc} (see doc_list)"))) };
+        d.check_copying().map_err(failed)?;
         let n = d.info.pages.len();
         let at = page.checked_sub(1).filter(|&v| v < n).ok_or_else(|| invalid(format!("page {page} is out of range: the document has {n} pages")))?;
         let image = checked(self.renderer(id)?.render(request(at, RequestKind::Pixels, scale)), at)?;

@@ -692,6 +692,26 @@ fn comments_and_replies_keep_explicit_names_and_default_to_user() {
 }
 
 #[test]
+fn review_image_outputs_respect_copy_policy() {
+    let mut a = Automation::new();
+    let id = search_document(&mut a, 1);
+    json(&mut a, "doc_protect", json!({"doc": id.0, "permissions_password": "fixture-owner", "copy": false}));
+    let bytes = a.session.save_bytes(id).unwrap();
+    for (password, permitted) in [(None, false), (Some("fixture-owner"), true)] {
+        let doc = a.session.open("sample.pdf", None, bytes.clone(), password).unwrap();
+        assert_eq!(a.session.get(doc).unwrap().allows_copying(), permitted);
+        for tool in ["page_render", "render_preview"] {
+            let reply = a.call(tool, &json!({"doc":doc.0,"page":1}));
+            assert_eq!(reply.is_ok(), permitted, "{tool}");
+            if !permitted {
+                assert!(reply.unwrap_err().to_string().contains("copying"));
+            }
+        }
+        assert_eq!(a.render_pixels(doc.0, 1, 1.).is_ok(), permitted);
+    }
+}
+
+#[test]
 fn review_a_stale_save_preserves_newer_disk_content_and_local_edits() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("book.pdf");

@@ -119,6 +119,7 @@ impl Automation {
             (None, [d]) => d,
             _ => return Err(failed("give doc from doc_list (a single open document is selected automatically)")),
         };
+        doc.check_copying().map_err(failed)?;
         let id = doc.id;
         let side = a.opt_int("max_side")?.unwrap_or(1024);
         if !(1..=4096).contains(&side) {

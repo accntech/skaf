@@ -166,11 +166,10 @@ impl Automation {
         if !(1.0..=MAX_DPI).contains(&dpi) {
             return Err(bad(format!("dpi must be between 1 and {MAX_DPI}")));
         }
-        let doc = self.doc(a)?;
+        let doc = self.doc_to_copy(a)?;
         let layer = a.opt_str("layer")?.unwrap_or("background");
         match layer {
-            "image" => doc.check_copying().map_err(failed)?,
-            "background" => (),
+            "image" | "background" => (),
             _ => return Err(bad("layer must be background or image")),
         }
         let c = self.target(a)?;
