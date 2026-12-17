@@ -181,6 +181,8 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
         let current = doc.path.as_deref();
         let name = explicit.or(current).ok_or_else(|| failed("the document has never been saved: pass a path"))?;
         let file = self.resolve(name, true)?;
+        // Reject known conflicts before flattening or running WillSave actions.
+        self.session.check_save_destination(id, &file).map_err(failed)?;
         let same = explicit.is_none() || current.map(Path::new) == Some(file.as_path());
         let full = a.opt_bool("full")?.unwrap_or(!same);
         if a.opt_bool("flatten_fill_sign")? == Some(true) {
@@ -215,6 +217,7 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
         let size = bytes.len();
         let path = target.to_string_lossy();
         self.session.check_save(id, &bytes).map_err(failed)?;
+        self.session.check_save_destination(id, target).map_err(failed)?;
         write(target, &bytes)?;
         self.session.mark_saved(id, bytes, Some(path.to_string())).map_err(failed)?;
         let current = self.session.get(id).ok_or_else(|| failed("the saved document is no longer open"))?;
@@ -330,7 +333,8 @@ state[stringify!($field)]=Value::Bool(view.$field);
         let mut discard = vec![];
         if let Some(items) = a.get("discard") {
             for entry in items.as_array().ok_or_else(|| bad("discard must be an array"))? {
-                discard.push(entry.as_str().and_then(baya_pdf_engine::Hidden::from_id).ok_or_else(|| bad(format!("unknown discard category {entry}")))?)
+                discard
+                    .push(entry.as_str().and_then(baya_pdf_engine::Hidden::from_id).ok_or_else(|| bad(format!("unknown discard category {entry}")))?)
             }
         }
         if !discard.is_empty() && doc.permissions().is_some_and(|p| !p.modify()) {

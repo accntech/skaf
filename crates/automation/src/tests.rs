@@ -690,3 +690,27 @@ fn comments_and_replies_keep_explicit_names_and_default_to_user() {
     assert_eq!(note["replies"][0]["author"], "User");
     assert_eq!(note["replies"][1]["author"], "June");
 }
+
+#[test]
+fn review_a_stale_save_preserves_newer_disk_content_and_local_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("book.pdf");
+    std::fs::write(&path, numbered_pages(1)).unwrap();
+    let mut a = Automation::new().with_root(dir.path()).unwrap();
+    let first = json(&mut a, "doc_open", json!({"path":"book.pdf"}))["doc"].as_u64().unwrap();
+    let other = json(&mut a, "doc_open", json!({"path":"book.pdf"}))["doc"].as_u64().unwrap();
+    json(&mut a, "doc_set_info", json!({"doc":first, "key":"Title", "value":"First"}));
+    json(&mut a, "doc_save", json!({"doc": first}));
+    let saved = std::fs::read(&path).unwrap();
+    json(&mut a, "doc_set_info", json!({"doc":other, "key":"Author", "value":"Second"}));
+    for args in [json!({"doc":other}), json!({"doc":other, "path":"./book.pdf"})] {
+        let error = a.call("doc_save", &args).unwrap_err();
+        assert!(error.to_string().contains("changed on disk"), "{error}");
+        assert_eq!(std::fs::read(&path).unwrap(), saved);
+        assert!(a.session.get(DocId(other)).unwrap().dirty);
+    }
+    json(&mut a, "doc_save", json!({"doc":other, "path":"new.pdf"}));
+    assert!(dir.path().join("new.pdf").exists());
+    assert!(a.call("doc_save", &json!({"doc":other, "path":"book.pdf"})).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), saved);
+}

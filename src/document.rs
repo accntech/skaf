@@ -138,30 +138,9 @@ pub fn session() -> Session {
 }
 
 pub fn save(session: &mut Session, id: DocId, path: &Path) -> Result<()> {
-    let doc = session.get(id).context("The document was closed")?;
-    if path.exists() {
-        let dest = path.canonicalize()?;
-        for other in session.docs() {
-            if other
-                .path
-                .as_deref()
-                .and_then(|p| fs::canonicalize(p).ok())
-                .as_ref()
-                == Some(&dest)
-            {
-                ensure!(
-                    id == other.id,
-                    "This file is open in another tab. Save under a different name."
-                );
-                ensure!(
-                    doc.matches_saved_file(&dest)?,
-                    "The file changed on disk. Use Save as to keep both versions."
-                );
-            }
-        }
-    }
     let bytes = session.save_bytes(id)?;
     session.check_save(id, &bytes)?;
+    session.check_tab_save_destination(id, path)?;
     write_file(path, bytes.as_slice(), true)?;
     session.mark_saved(id, bytes, Some(path.to_string_lossy().into_owned()))?;
     Ok(())
@@ -285,6 +264,21 @@ mod tests {
         assert!(save(&mut app, id, &path).is_err());
         assert_eq!(fs::read(&path)?, b"newer version");
         Ok(())
+    }
+
+    #[test]
+    fn saving_to_another_open_tab_is_refused_even_if_both_are_current() -> Result<()> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("example.pdf");
+        fs::write(&path, GUIDE)?;
+        let mut app = session();
+        let name = Some(path.to_string_lossy().into_owned());
+        let id = app.open(EXAMPLE, name.clone(), Arc::new(GUIDE.to_vec()), None)?;
+        let other = app.open(EXAMPLE, name, Arc::new(GUIDE.to_vec()), None)?;
+        assert!(save(&mut app, id, &path).is_err());
+        assert_eq!(fs::read(&path)?, GUIDE);
+        app.close(other);
+        save(&mut app, id, &path)
     }
 
     #[test]

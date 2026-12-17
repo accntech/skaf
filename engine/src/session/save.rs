@@ -4,6 +4,36 @@ use super::{
 };
 
 impl Session {
+    /// Check an existing destination immediately before publication. Multiple handles
+    /// to the same file may save only while their own last saved bytes are current.
+    /// Save As must never overwrite a different open document.
+    pub fn check_save_destination(&self, id: DocId, path: &std::path::Path) -> Result<(), EditError> {
+        self.validate_destination(id, path, false)
+    }
+
+    /// Desktop tabs additionally reserve their own paths, including unmodified files.
+    pub fn check_tab_save_destination(&self, id: DocId, path: &std::path::Path) -> Result<(), EditError> {
+        self.validate_destination(id, path, true)
+    }
+
+    fn validate_destination(&self, id: DocId, path: &std::path::Path, exclusive: bool) -> Result<(), EditError> {
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
+        let io = |e: std::io::Error| EditError::Write(e.to_string());
+        if !path.try_exists().map_err(io)? {
+            return Ok(());
+        }
+        let dest = path.canonicalize().map_err(io)?;
+        let same = |other: &Document| other.path.as_deref().and_then(|p| std::fs::canonicalize(p).ok()).as_ref() == Some(&dest);
+        let current = same(doc);
+        if current && !doc.matches_saved_file(&dest).map_err(io)? {
+            return Err(EditError::Write("The file changed on disk. Use Save As to keep both versions.".into()));
+        }
+        if (exclusive || !current) && self.docs().iter().any(|other| other.id != id && same(other)) {
+            return Err(EditError::Write("This file is open in another document. Save under a different name.".into()));
+        }
+        Ok(())
+    }
+
     /// The bytes to write for Save: an incremental update of the file as opened/last saved,
     /// with `/ModDate` stamped. Call `mark_saved` after writing them successfully.
     ///

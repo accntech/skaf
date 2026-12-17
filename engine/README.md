@@ -40,9 +40,11 @@ markers or change its author.
   history can expire sooner for large documents.
 - [File handling](src/input.rs) checks regular files and bounds reads to the
   size observed on the open handle. The desktop, CLI and batch tools limit each
-  source to 512 MiB. The desktop checks for external changes in 64 KiB blocks
-  before replacement. This comparison does not lock the file against a
-  concurrent writer.
+  source to 512 MiB. Desktop and automation [save checks](src/session/save.rs)
+  compare the destination against the handle's saved bytes in 64 KiB blocks.
+  If it has changed, use Save As with a fresh path. The desktop also reserves
+  other open tabs' destinations. A concurrent write can still occur between
+  comparison and replacement.
 - [Combining and splitting](src/session/files.rs) support incremental consumption.
   File-based combine imports one source at a time. The CLI stages each split
   part beside its target and releases its bytes before generating the next.
