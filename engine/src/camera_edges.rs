@@ -117,8 +117,8 @@ fn edges(g: &Grey) -> Vec<Option<Edge>> {
     }
     // The threshold: a share of the 98th percentile, never below a faint-edge floor.
     let mut mags: Vec<f32> = grad.iter().map(|e| e.mag).filter(|m| m.is_finite()).collect();
-    mags.sort_by(f32::total_cmp);
-    let p98 = mags.get(mags.len() * 98 / 100).copied().unwrap_or(0.0);
+    let rank = mags.len() * 98 / 100;
+    let p98 = if mags.is_empty() { 0.0 } else { *mags.select_nth_unstable_by(rank, f32::total_cmp).1 };
     let threshold = (0.25 * p98).max(24.0);
     let mag = |x: isize, y: isize| -> f32 {
         if x < 0 || y < 0 || x >= g.w as isize || y >= g.h as isize {
