@@ -74,7 +74,7 @@ pub enum Command {
     MarkSelection(Tool),
     CommentSelection,
     SelectAll,
-    Png,
+    Images,
     Compress,
     Split,
     StaticCopy,
@@ -355,6 +355,9 @@ impl Editor {
             Quit => self.ask_close(true, window, cx),
             Pick(which) => self.pick(which, window, cx),
             OpenPaths(paths) => self.enqueue(paths, window, cx),
+            Save(true) if self.doc().is_some_and(Document::allows_copying) => {
+                self.open_output(outputs::OutputKind::SaveAs, window, cx)?;
+            }
             Save(as_new) => self.save_dialog(as_new, None, window, cx)?,
             Undo | Redo => {
                 if !self.step_command_history(matches!(cmd, Undo), page, window, cx)? {
@@ -488,7 +491,7 @@ impl Editor {
             }
             CommentSelection => self.comment_selection(window, cx)?,
             Extract => self.show_extraction(window, cx)?,
-            Png => self.open_output(outputs::OutputKind::Png, window, cx)?,
+            Images => self.open_output(outputs::OutputKind::Images, window, cx)?,
             Text => self.open_output(outputs::OutputKind::Text, window, cx)?,
             Split => self.open_split(window, cx)?,
             StaticCopy => self.open_output(outputs::OutputKind::StaticCopy, window, cx)?,
@@ -1215,6 +1218,10 @@ impl Editor {
                                     "That file exists. Include .pdf in the name to confirm replacement."
                                 );
                             }
+                            ensure!(
+                                path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
+                                "Use a .pdf filename. To save images, choose an image format in Save As."
+                            );
                             this.finish_save(id, &path, close, window, cx)
                         });
                         if let Err(e) = result {

@@ -5,13 +5,16 @@ use baya_pdf_engine::export::{ExportSource, Exporter, ImageFormat};
 use std::{cell::RefCell, io::Write as _, path::Path, sync::atomic::AtomicBool};
 use tempfile::{NamedTempFile, TempPath};
 
+mod export;
+use export::ExportOptions;
 pub(super) mod extract;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OutputKind {
     Split,
     Extract,
-    Png,
+    SaveAs,
+    Images,
     Text,
     StaticCopy,
 }
@@ -35,7 +38,7 @@ pub(super) struct OutputForm {
     page_count: usize,
     encrypted: bool,
     range: Option<Entity<InputState>>,
-    dpi: Option<Entity<InputState>>,
+    export: Option<Box<ExportOptions>>,
     split: Option<SplitPlan>,
     options_only: bool,
     name: Entity<InputState>,
@@ -45,7 +48,7 @@ pub(super) struct OutputForm {
 enum Operation {
     Split(SplitPlan, String),
     Extract(Vec<usize>),
-    Png(Vec<usize>, f64),
+    Images(Vec<usize>, f64, ImageFormat),
     Text(Vec<usize>),
     StaticCopy,
 }
@@ -70,8 +73,9 @@ impl OutputForm {
             OutputKind::Split if self.options_only => "Output options",
             OutputKind::Split => "Save split files",
             OutputKind::Extract => "Extract pages",
-            OutputKind::Png => "Export PNG images",
-            OutputKind::Text => "Export TXT",
+            OutputKind::SaveAs => "Save as",
+            OutputKind::Images => "Export pages as images",
+            OutputKind::Text => "Export plain text",
             OutputKind::StaticCopy => "Save flattened copy",
         }
     }
@@ -81,14 +85,13 @@ impl OutputForm {
             OutputKind::Split if self.options_only => "Done",
             OutputKind::Split if self.split.as_ref().is_some_and(SplitPlan::is_manual) => "Save",
             OutputKind::Split => "Split",
-            OutputKind::Png => "Export images",
-            OutputKind::Text => "Export text",
+            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text => "Export…",
             OutputKind::Extract | OutputKind::StaticCopy => "Save PDF",
         }
     }
 
     fn name_label(&self) -> &'static str {
-        if matches!(self.kind, OutputKind::Png | OutputKind::Split) {
+        if self.kind == OutputKind::Split {
             "Filename pattern"
         } else {
             "Filename"
@@ -119,44 +122,14 @@ impl OutputForm {
                 });
                 Operation::Extract(pages)
             }
-            OutputKind::Png => {
-                let mut pages = parse_pages(field(), self.page_count)?;
-                let mut seen = BTreeSet::new();
-                pages.retain(|page| seen.insert(*page));
-                let dpi = self
-                    .dpi
+            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text => {
+                let export = self
+                    .export
                     .as_ref()
-                    .context("Choose a resolution.")?
-                    .read(cx)
-                    .value();
-                let dpi = dpi
-                    .trim()
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|dpi| (18..=1200).contains(dpi))
-                    .context("Enter a resolution between 18 and 1,200 dpi.")?;
-                files = pages
-                    .iter()
-                    .map(|p| {
-                        let page = p + 1;
-                        Ok(OutputFile {
-                            name: output_name(
-                                &pattern.replace("{page}", &page.to_string()),
-                                "png",
-                            )?,
-                            detail: format!("Page {page} · up to {dpi} dpi"),
-                        })
-                    })
-                    .collect::<Result<_>>()?;
-                Operation::Png(pages, f64::from(dpi))
-            }
-            OutputKind::Text => {
-                let pages = parse_pages(field(), self.page_count)?;
-                files.push(OutputFile {
-                    name: output_name(pattern, "txt")?,
-                    detail: format!("Selectable text from {} pages", pages.len()),
-                });
-                Operation::Text(pages)
+                    .context("Open the export dialog again.")?;
+                let plan = export.plan(pattern, self.page_count, cx)?;
+                files = plan.files;
+                plan.operation
             }
             OutputKind::StaticCopy => {
                 files.push(OutputFile {
@@ -197,7 +170,7 @@ impl Editor {
             .and_then(|b| b.to_str())
             .map(safe_default_stem)
             .unwrap_or_else(|| "Document".into());
-        let (range, dpi, name) = match kind {
+        let (range, name) = match kind {
             OutputKind::Split => anyhow::bail!("Open the split workspace first."),
             OutputKind::Extract => {
                 let pages = if self.selection.is_empty() {
@@ -209,21 +182,23 @@ impl Editor {
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
-                (Some(pages), None, format!("{stem} extracted"))
+                (Some(pages), format!("{stem} extracted"))
             }
-            OutputKind::Png => (
-                Some((self.page() + 1).to_string()),
-                Some("144"),
-                format!("{stem} page {{page}}"),
-            ),
-            OutputKind::Text => (Some("All".into()), None, stem),
-            OutputKind::StaticCopy => (None, None, format!("{stem} flattened")),
+            OutputKind::SaveAs | OutputKind::Images => (None, format!("{stem} page {{page}}")),
+            OutputKind::Text => (None, stem),
+            OutputKind::StaticCopy => (None, format!("{stem} flattened")),
         };
         let document = Some((doc.id, doc.edit_generation()));
         let encrypted = doc.info.encrypted;
-        if matches!(kind, OutputKind::Png | OutputKind::Text) {
+        let export = if matches!(
+            kind,
+            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text
+        ) {
             doc.check_copying()?;
-        }
+            Some(Box::new(ExportOptions::new(kind, self.page(), window, cx)))
+        } else {
+            None
+        };
         let form = OutputForm {
             kind,
             document,
@@ -232,7 +207,7 @@ impl Editor {
             range: range.map(|value| output_input(value, window, cx)),
             split: None,
             options_only: false,
-            dpi: dpi.map(|value| output_input(value, window, cx)),
+            export,
             name: output_input(name, window, cx),
             state: Rc::default(),
         };
@@ -256,23 +231,15 @@ impl Editor {
             OutputKind::Extract => {
                 "Enter pages in the order you want them, such as 3, 1-2. Save to a folder or open the result in a new tab."
             }
-            OutputKind::Png => {
-                "Save an image for each selected page. Use {page} in the filename pattern. Large pages may use a lower resolution."
-            }
-            OutputKind::Text => {
-                "Save selectable text in the requested page order. Enter All to include every page."
+            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text => {
+                unreachable!("dedicated export controls")
             }
             OutputKind::StaticCopy => {
                 "Drawn signatures, comments and form entries become part of the page. The original stays editable."
             }
         };
         fields = fields.child(div().text_color(colors.muted).child(details));
-        if form.encrypted
-            && matches!(
-                form.kind,
-                OutputKind::Split | OutputKind::Extract | OutputKind::Png | OutputKind::Text
-            )
-        {
+        if form.encrypted && matches!(form.kind, OutputKind::Split | OutputKind::Extract) {
             fields = fields.child(
                 div()
                     .text_color(colors.muted)
@@ -291,9 +258,6 @@ impl Editor {
                 );
             }
             fields = fields.children(split.source_list(colors));
-        }
-        if let Some(dpi) = &form.dpi {
-            fields = fields.child(input_field("Resolution (dpi)", dpi, colors, false));
         }
         fields = fields.child(input_field(form.name_label(), &form.name, colors, false));
         let choosing = form.clone();
@@ -433,7 +397,14 @@ impl Editor {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Choose output folder".into()),
+            prompt: Some(
+                if form.export.is_some() {
+                    "Export here"
+                } else {
+                    "Choose output folder"
+                }
+                .into(),
+            ),
         });
         cx.spawn_in(window, async move |this, cx| {
             let answer = chosen.await;
@@ -449,6 +420,11 @@ impl Editor {
                                 form.state.borrow_mut().folder = Some(path);
                                 if let Some(dialog) = &mut editor.dialog {
                                     dialog.error = None;
+                                }
+                                if form.export.is_some()
+                                    && let Err(error) = editor.start_output(&form, false, w, cx)
+                                {
+                                    editor.error(error, w, cx);
                                 }
                             }
                         }
@@ -474,6 +450,23 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if form.export.as_deref().is_some_and(ExportOptions::saves_pdf) {
+            // PDF Save As changes the active tab's path and saved revision.
+            let doc = self.doc().context("The source PDF was closed.")?;
+            ensure!(
+                form.document == Some((doc.id, doc.edit_generation())),
+                "The source PDF changed. Open Save As again."
+            );
+            self.close_dialog(w, cx);
+            return self.save_dialog(true, None, w, cx);
+        }
+        if form.export.is_some() {
+            // Enter in a field must respect the same live validation as the button.
+            if form.plan(cx, false).is_ok() {
+                self.choose_output_folder(form, w, cx);
+            }
+            return Ok(());
+        }
         if form.options_only {
             form.plan(cx, false)?;
             let setup = self.split_setup.as_mut().context("Open Split PDF again.")?;
@@ -767,7 +760,10 @@ enum Snapshot {
 
 impl Snapshot {
     fn capture(session: &Session, doc: &Document, kind: OutputKind) -> Result<Self> {
-        if matches!(kind, OutputKind::Png | OutputKind::Text) {
+        if matches!(
+            kind,
+            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text
+        ) {
             doc.check_copying()?;
             return Ok(Self::Render(doc.export_source()));
         }
@@ -843,12 +839,12 @@ fn run_output(
                 let bytes = session.extract(id, &pages)?;
                 writer.stage(&bytes)?;
             }
-            Operation::Png(pages, dpi) => {
+            Operation::Images(pages, dpi, format) => {
                 let mut exporter = source.for_rendering()?;
                 for page in pages {
                     check_cancelled()?;
                     let bytes = exporter
-                        .image(page, dpi, ImageFormat::Png)
+                        .image(page, dpi, format)
                         .map_err(anyhow::Error::msg)?;
                     writer.stage(&bytes)?;
                 }
@@ -1157,10 +1153,10 @@ mod tests {
         let folder = tempfile::tempdir()?;
         run_output(
             Plan {
-                operation: Operation::Png(vec![0, 1], 72.),
+                operation: Operation::Images(vec![0, 1], 72., super::ImageFormat::Png),
                 files: vec![file("1.png"), file("2.png")],
             },
-            Some(source(2, super::OutputKind::Png)?),
+            Some(source(2, super::OutputKind::Images)?),
             Some(folder.path().to_path_buf()),
             vec![],
             &AtomicBool::new(false),

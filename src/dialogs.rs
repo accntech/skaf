@@ -127,6 +127,9 @@ fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
                     "move or resize image edit existing images reposition picture photo vector"
                 }
                 Command::Pick(Pick::Image) => "place insert picture photo",
+                Command::Save(true) => "pdf image png jpg jpeg tif tiff",
+                Command::Images => "png jpg jpeg tif tiff",
+                Command::Text => "txt",
                 Command::Compress => "reduce size optimize shrink",
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
                 Command::Ask(Form::Protect) => "password encrypt security",
@@ -205,7 +208,7 @@ fn document_details(pages: usize, bytes: usize) -> SharedString {
     format!("{pages} {page_label} · {size:.1} {unit}").into()
 }
 
-fn document_summary(name: SharedString, details: SharedString, c: Colors) -> Div {
+pub(super) fn document_summary(name: SharedString, details: SharedString, c: Colors) -> Div {
     row()
         .gap(px(12.))
         .p(px(12.))
@@ -730,6 +733,8 @@ impl Editor {
                     v.opacity(t).relative().top(px((1. - t) * 3.))
                 })
         });
+        let mut action = d.action;
+        let mut enabled = true;
         let mut body = col()
             .id("dialog-body")
             .when(compact && !palette, |s| s.overflow_y_scroll())
@@ -794,7 +799,15 @@ impl Editor {
                 } else {
                     None
                 },
-                |s, f| s.child(self.output_fields(f, cx)),
+                |s, f| {
+                    if let Some((fields, label, valid)) = self.export_fields(f, compact, cx) {
+                        action = label;
+                        enabled = valid;
+                        s.child(fields)
+                    } else {
+                        s.child(self.output_fields(f, cx))
+                    }
+                },
             )
             .children(validation);
 
@@ -907,7 +920,8 @@ impl Editor {
                             )
                         })
                         .child(
-                            labeled("accept", "", d.action, Command::Accept, cx)
+                            labeled("accept", "", action, Command::Accept, cx)
+                                .enabled(enabled)
                                 .px(px(12.))
                                 .track_focus(&d.submit)
                                 .primary(),

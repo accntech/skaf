@@ -48,6 +48,8 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 - Press **V** and select a Baya PDF sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
 - In **Organize pages**, Shift-click to select a range, Command-click to toggle individual pages, and drag to reorder. Double-click a page to read it.
 - In **Organize pages → Split**, choose number of pages, file size, top-level bookmarks, or page dividers. Select dividers between thumbnails to set custom split points. Use **Output options** or **Continue** to choose the destination and filename pattern.
+- Choose **File → Save As** (⇧⌘S) to save the full document as a PDF or export pages as PNG, JPEG or TIFF. Saving a PDF updates the open tab to the new file. Saving images leaves the PDF and its unsaved changes open. If copying is restricted, Save As offers only PDF.
+- Choose **File → Export → Pages as Images** to save one PNG, JPEG or TIFF per page. Select the current page, all pages or a custom range such as `1, 3-5`. Check the pixel dimensions and use **Rename** to adjust the filenames. Choose **Export** and confirm the folder with **Export here**. For a single TXT file containing selectable text, use **File → Export → Plain Text**.
 - The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `baya-pdf/preferences.json`.
 
 | Shortcut on macOS | Action |

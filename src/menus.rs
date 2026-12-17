@@ -79,7 +79,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             M::action("Save", SaveFile),
             M::action("Save As…", SaveAs),
             M::submenu(Menu::new("Export").items([
-                M::action("PNG Images…", ExportPng),
+                M::action("Pages as Images…", ExportImages),
                 M::action("Plain Text…", ExportText),
                 M::action("Flattened PDF…", SaveFlattenedCopy),
             ])),
@@ -274,7 +274,7 @@ impl Editor {
                 bind!(root, SaveFlattenedCopy => Command::StaticCopy)
             })
             .when(doc.allows_copying(), |root| {
-                bind!(root, ExportPng => Command::Png, ExportText => Command::Text).when(
+                bind!(root, ExportImages => Command::Images, ExportText => Command::Text).when(
                     can_edit_pdf && self.selected_text.as_ref().is_some_and(|range| !range.is_empty()),
                     |root| bind!(root, Copy => Command::Copy),
                 )

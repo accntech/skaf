@@ -523,7 +523,7 @@ actions!(
         CombineFiles,
         RecentFiles,
         DocumentInfo,
-        ExportPng,
+        ExportImages,
         ExportText,
         SaveFlattenedCopy,
         SaveFile,

@@ -628,7 +628,7 @@ impl Editor {
                 page_count: setup.pages,
                 encrypted: setup.encrypted,
                 range: None,
-                dpi: None,
+                export: None,
                 split: Some(plan),
                 options_only,
                 name: output_input(setup.name.clone(), w, cx),

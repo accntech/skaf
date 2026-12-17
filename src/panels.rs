@@ -140,7 +140,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("panel-left", "Toggle navigation", ToggleLeft),
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
             ("image-plus", "Add image", Pick(crate::Pick::Image)),
-            ("file-image", "Export PNG images…", Png),
+            ("file-image", "Export pages as images…", Images),
             ("layers-2", "Save flattened copy…", StaticCopy),
             ("folder-open", "Show last output in Finder", RevealOutput),
             ("lock-keyhole", "Remove protection", Unprotect),
@@ -148,7 +148,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             tool_item(Tool::EditImage, "Edit images and artwork"),
             tool_item(Tool::Move, "Move components"),
             ("user", "Set comment author", Ask(Form::CommentAuthor)),
-            ("file-text", "Export text", Text),
+            ("file-text", "Export plain text…", Text),
         ]);
         for (_, _, group) in tools() {
             list.extend(group);
@@ -542,12 +542,12 @@ impl Editor {
     ) -> Stateful<Div> {
         inner.children(
             [
-                ("file-image", "PNG images…", Png),
-                ("file-text", "Text as TXT…", Text),
+                ("file-image", "Pages as images…", Images),
+                ("file-text", "Plain text…", Text),
                 ("copy-plus", "Extract pages…", Extract),
                 ("layers-2", "Save flattened copy…", StaticCopy),
                 ("shrink", "Compress PDF…", Compress),
-                ("save-all", "Save PDF as…", Save(true)),
+                ("save-all", "Save as…", Save(true)),
                 ("folder-open", "Show last output in Finder", RevealOutput),
             ]
             .into_iter()
