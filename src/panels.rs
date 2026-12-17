@@ -84,6 +84,7 @@ pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
             0x13866e,
             vec![
                 ("file-plus", "Create PDF", New),
+                ("printer", "Print", Ask(Form::Print)),
                 ("file-output", "Export PDF", TogglePanel(Panel::Export)),
                 ("shrink", "Compress PDF", Compress),
             ],
@@ -569,6 +570,7 @@ impl Editor {
                 ("layers-2", "Save flattened copy…", StaticCopy),
                 ("shrink", "Compress PDF…", Compress),
                 ("save-all", "Save as…", Save(true)),
+                ("printer", "Print", Ask(Form::Print)),
                 ("folder-open", "Show last output in Finder", RevealOutput),
             ]
             .into_iter()

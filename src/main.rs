@@ -553,6 +553,7 @@ actions!(
         ExportImages,
         ExportText,
         SaveFlattenedCopy,
+        PrintFile,
         SaveFile,
         SaveAs,
         NewFile,

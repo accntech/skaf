@@ -1156,24 +1156,7 @@ impl Editor {
                 this.update(cx, |this, cx| {
                     let res = answer.and_then(|path| {
                         if let Some(path) = path {
-                            let target = path.canonicalize().unwrap_or_else(|_| path.clone());
-                            for open_path in this
-                                .session
-                                .docs()
-                                .iter()
-                                .filter_map(|d| d.path.as_deref())
-                                .map(Path::new)
-                            {
-                                ensure!(
-                                    open_path != path
-                                        && open_path.canonicalize().as_ref().ok() != Some(&target),
-                                    "Choose a different name from the open file."
-                                );
-                            }
-                            document::write_file(&path, &data, true)?;
-                            this.message(format!("Exported {}", document::name(&path)), cx);
-                            this.last_output = Some(path);
-                            this.notice_action = Some(Command::RevealOutput);
+                            this.finish_export(path, &data, cx)?;
                         }
                         Ok(())
                     });
@@ -1184,6 +1167,32 @@ impl Editor {
             });
         })
         .detach();
+    }
+
+    pub(crate) fn finish_export(
+        &mut self,
+        path: PathBuf,
+        data: &[u8],
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let target = path.canonicalize().unwrap_or_else(|_| path.clone());
+        for open_path in self
+            .session
+            .docs()
+            .iter()
+            .filter_map(|d| d.path.as_deref())
+            .map(Path::new)
+        {
+            ensure!(
+                open_path != path && open_path.canonicalize().as_ref().ok() != Some(&target),
+                "Choose a different name from the open file."
+            );
+        }
+        document::write_file(&path, data, true)?;
+        self.message(format!("Exported {}", document::name(&path)), cx);
+        self.last_output = Some(path);
+        self.notice_action = Some(Command::RevealOutput);
+        Ok(())
     }
 
     pub fn save_dialog(

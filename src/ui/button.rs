@@ -196,6 +196,11 @@ impl Button {
         self
     }
 
+    pub fn expanded(mut self, expanded: bool) -> Self {
+        self.base = self.base.aria_expanded(expanded);
+        self
+    }
+
     pub fn without_pressed_fill(mut self) -> Self {
         self.pressed_fill = false;
         self

@@ -24,6 +24,8 @@ pub struct Preferences {
     pub(super) combine: crate::combine::Options,
     #[serde(default)]
     pub(super) alignment: crate::alignment::Settings,
+    #[serde(default)]
+    pub(super) printing: crate::dialogs::PrintDefaults,
 }
 
 impl Preferences {

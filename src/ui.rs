@@ -466,6 +466,15 @@ impl Editor {
                         && (!self.grid || self.organizer.inspector_open),
                 ),
             )
+            .when(width >= 1040., |s| {
+                s.child(btn(
+                    "print",
+                    "printer",
+                    "Print",
+                    Command::Ask(Form::Print),
+                    cx,
+                ))
+            })
             .child(rule(c))
             .child(
                 if icon_actions {
@@ -1307,7 +1316,7 @@ impl Render for Editor {
             self.closing = None;
         }
         if let Some(d) = self.dialog.as_ref().or(self.closing.as_ref()) {
-            root = root.child(self.dialog_view(d, progress, width, cx));
+            root = root.child(self.dialog_view(d, progress, window.viewport_size(), cx));
         }
         root
     }

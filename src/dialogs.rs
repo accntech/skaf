@@ -6,6 +6,8 @@ use ui::surface::SurfaceExt as _;
 use ui::{btn, button, digits_only, labeled, spacer};
 
 mod new_pdf;
+mod print;
+pub(super) use print::PrintDefaults;
 
 fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
     let image = window.render_to_image().ok()?;
@@ -37,6 +39,7 @@ pub enum Form {
     MissingRecent(PathBuf),
     Close(bool),
     New(new_pdf::NewPdf),
+    Print,
     Bookmark,
     CommentAuthor,
     DuplicateFields(Vec<usize>, usize),
@@ -98,6 +101,7 @@ pub struct Dialog {
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
     qr: Option<qr_code::Preview>,
+    print: Option<Box<print::Setup>>,
     pub(super) input: Option<Entity<InputState>>,
     title: String,
     detail: String,
@@ -154,6 +158,7 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
         Form::CompactTools => vec![
             (Tool::Select.icon(), "Select", Mode(Tool::Select)),
             (Tool::Pan.icon(), "Pan", Mode(Tool::Pan)),
+            ("printer", "Print", Ask(Form::Print)),
             (Tool::Move.icon(), "Move components  G", Mode(Tool::Move)),
             (Tool::Text.icon(), "Add text", Mode(Tool::Text)),
             (Tool::Highlight.icon(), "Highlight", Mode(Tool::Highlight)),
@@ -195,6 +200,7 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
             panels::qr_tool(),
             panels::artwork_tool(),
             ("layout-grid", "Organize pages", Grid),
+            ("printer", "Print", Ask(Form::Print)),
         ],
         _ => matching_tools(has_doc, query),
     }
@@ -246,10 +252,15 @@ pub(super) fn document_summary(name: SharedString, details: SharedString, c: Col
 
 impl Editor {
     pub fn modal_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        if self.print_key(key, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         let Some(d) = self.dialog.as_mut() else {
             return;
         };
-        let key = ev.keystroke.key.as_str();
         if d.form.is_picker() && key == "enter" && d.submit.is_focused(w) {
             self.dispatch(Command::Accept, w, cx);
             w.prevent_default();
@@ -335,6 +346,7 @@ impl Editor {
                 "Save",
                 None,
             ),
+            Form::Print => ("Print", String::new(), "Print", None),
             Form::New(_) => ("New PDF", String::new(), "Create PDF", Some("1".into())),
             Form::Bookmark => (
                 "Add bookmark",
@@ -483,6 +495,7 @@ impl Editor {
             },
             stamp: self.make_stamp(&form, w, cx),
             qr: None,
+            print: None,
             return_focus,
             scope: cx.focus_handle(),
             document: if matches!(form, Form::Close(_)) {
@@ -506,11 +519,26 @@ impl Editor {
             action,
             error: None,
         });
+        if matches!(self.dialog.as_ref().map(|d| &d.form), Some(Form::Print))
+            && let Err(error) = self.start_print(w, cx)
+        {
+            self.close_dialog(w, cx);
+            self.show(Form::Error(error.to_string()), w, cx);
+            return;
+        }
         self.refresh_stamp(cx);
         cx.notify();
     }
 
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self
+            .dialog
+            .as_ref()
+            .and_then(|d| d.print.as_ref())
+            .is_some_and(|s| s.submitting)
+        {
+            return;
+        }
         if let Some(dialog) = self.dialog.take() {
             if let Form::Output(f) = &dialog.form {
                 f.cancel();
@@ -588,6 +616,7 @@ impl Editor {
                 cx,
             )?,
 
+            Form::Print => return self.submit_print(w, cx),
             Form::New(settings) => {
                 let count = number()?;
                 let (width, height) = settings.points();
@@ -701,33 +730,66 @@ impl Editor {
         &self,
         d: &Dialog,
         progress: f32,
-        width: f32,
+        viewport: Size<Pixels>,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
         let palette = d.form.is_menu();
-        let compact = width < 600.;
+        let printing = d.print.is_some();
+        let width = f32::from(viewport.width);
+        let compact = if printing {
+            ui::compact_workspace(width)
+        } else {
+            width < 600.
+        };
+        let short = printing && viewport.height < px(460.);
         let padding = px(if compact { 16. } else { 24. });
         let cancel = !palette && !matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
-        let header = row()
-            .flex_none()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(20.))
-                    .line_height(px(28.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(d.title.clone()),
+        let narrow = width < 530.;
+        let nested = d.print.as_ref().is_some_and(|s| s.nested());
+        let preview_layout = if narrow
+            && viewport.height < px(500.)
+            && d.print
+                .as_ref()
+                .is_some_and(|s| s.show_preview && !s.submitting)
+        {
+            print::PreviewLayout::Inset
+        } else if short && compact && width >= 490. {
+            print::PreviewLayout::Beside
+        } else {
+            print::PreviewLayout::Below
+        };
+        let inset = preview_layout == print::PreviewLayout::Inset;
+        let header = if let Some(s) = d.print.as_ref() {
+            s.header(
+                self.doc().map(|doc| doc.name.clone()).unwrap_or_default(),
+                c,
+                compact,
+                narrow,
+                inset,
+                cx,
             )
-            .when(!cancel, |s| {
-                s.child(
-                    btn("dismiss", "x", "Close", Command::Dismiss, cx)
-                        .size(px(28.))
-                        .mr(px(-5.))
-                        .text_color(c.muted),
+        } else {
+            row()
+                .flex_none()
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_size(px(20.))
+                        .line_height(px(28.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(d.title.clone()),
                 )
-            });
+                .when(!cancel, |s| {
+                    s.child(
+                        btn("dismiss", "x", "Close", Command::Dismiss, cx)
+                            .size(px(28.))
+                            .mr(px(-5.))
+                            .text_color(c.muted),
+                    )
+                })
+        };
         let mut validation = d.error.clone().map(|e| {
             div()
                 .id("dialog-validation")
@@ -761,14 +823,20 @@ impl Editor {
         let mut body = col()
             .id("dialog-body")
             .when(
-                (compact && !palette) || matches!(d.form, Form::QrCode),
+                (compact && !palette && !printing) || matches!(d.form, Form::QrCode),
                 |s| s.overflow_y_scroll(),
             )
             .min_h_0()
             .px(padding)
             .pt(padding)
             .pb(if palette { px(16.) } else { padding })
+            .when(printing && compact, |s| s.pb(px(8.)))
+            .when(short, |s| s.py(px(8.)))
             .child(header)
+            .when_some(d.print.as_deref(), |s, setup| {
+                (action, enabled) = setup.action(cx);
+                s.flex_1().child(setup.view(c, compact, preview_layout, cx))
+            })
             .when(!d.detail.is_empty(), |s| {
                 s.child(
                     div()
@@ -900,18 +968,24 @@ impl Editor {
             .id("dialog")
             .debug_selector(|| "dialog-card".into())
             .role(Role::Dialog)
-            .aria_label(d.title.clone())
+            .aria_label(
+                d.print
+                    .as_deref()
+                    .and_then(|s| s.nested_label())
+                    .map_or_else(|| d.title.clone(), str::to_owned),
+            )
             .tab_stop(false)
             .occlude()
             .relative()
             .top(px((1. - progress) * 12.))
             .w_full()
-            .max_w(px(576.))
-            .max_h(relative(0.9))
+            .max_w(px(if printing && !compact { 920. } else { 576. }))
+            .when(printing, |s| s.h(px(700.)))
+            .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
             .squircle_frame(ui::surface::DIALOG, c.bg, c.line)
             .shadow_lg()
             .child(body)
-            .when(!palette, |s| {
+            .when(!palette && !nested, |s| {
                 let mut footer = row()
                     .flex_none()
                     .border_t_1()
@@ -919,7 +993,11 @@ impl Editor {
                     .child(ui::surface::footer(c.footer))
                     .flex_wrap()
                     .px(padding)
-                    .py(px(16.))
+                    .py(px(if short || (printing && compact) {
+                        8.
+                    } else {
+                        16.
+                    }))
                     .gap(px(8.))
                     .text_size(px(14.));
                 if let Form::MissingRecent(path) = &d.form {
@@ -944,18 +1022,24 @@ impl Editor {
                 }
                 s.child(
                     footer
-                        .child(spacer())
+                        .when_some(d.print.as_deref(), |s, p| {
+                            s.child(p.summary(c, narrow, inset, cx))
+                        })
+                        .when(!printing || (narrow && !inset), |s| s.child(spacer()))
                         .when(cancel, |s| {
                             s.child(
                                 labeled("cancel", "", "Cancel", Command::Dismiss, cx)
-                                    .px(px(12.))
+                                    .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
+                                    .px(px(if inset { 9. } else { 12. }))
+                                    .when(printing && compact, |b| b.h(px(44.)))
                                     .outline(),
                             )
                         })
                         .child(
                             labeled("accept", "", action, Command::Accept, cx)
                                 .enabled(enabled)
-                                .px(px(12.))
+                                .when(printing && compact, |b| b.h(px(44.)))
+                                .px(px(if inset { 9. } else { 12. }))
                                 .track_focus(&d.submit)
                                 .primary(),
                         ),

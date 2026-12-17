@@ -21,6 +21,7 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("o", OpenFile, None),
         shortcut!("n", NewFile, None),
         shortcut!("w", CloseTab, None),
+        shortcut!("p", PrintFile, None),
         shortcut!("s", SaveFile, None),
         shortcut!("shift-s", SaveAs, None),
         shortcut!("z", Undo, Some("BayaPDF")),
@@ -84,6 +85,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
                 M::action("Flattened PDF…", SaveFlattenedCopy),
             ])),
             M::separator(),
+            M::action("Print", PrintFile),
             M::action("Document Info", DocumentInfo),
         ]),
         Menu::new("Edit").items([
@@ -232,6 +234,7 @@ impl Editor {
                 root,
                 SaveFile => Command::Save(false),
                 SaveAs => Command::Save(true),
+                PrintFile => Command::Ask(Form::Print),
                 DocumentInfo => Command::TogglePanel(Panel::Properties),
                 Find => Command::Search,
                 Organize => Command::Grid,
