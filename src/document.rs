@@ -14,10 +14,37 @@ pub const EXAMPLE: &str = "Alpine Field Notes.pdf";
 pub const GUIDE: &[u8] = include_bytes!("../assets/Alpine Field Notes.pdf");
 const PREFERENCES_FILE: &str = "baya-pdf/preferences.json";
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum Startup {
+    #[default]
+    Sample,
+    Home,
+    Restore,
+    New,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Preferences {
+    pub startup: Startup,
+    pub open_tabs: Vec<PathBuf>,
+    pub remember_recent: bool,
+    pub recent_limit: usize,
+    pub reading: crate::reading::Settings,
+    pub editing: crate::editing::Settings,
+    pub saving: crate::saving::Settings,
+    pub reduce_motion: bool,
+    pub increase_contrast: bool,
+    pub crosshair: Option<bool>,
+    pub canvas_color: Option<u32>,
+    pub recovery_minutes: u8,
     pub recent: Vec<PathBuf>,
     pub dark: bool,
+    // Older profiles only stored the explicit dark-mode flag.
+    #[serde(default)]
+    pub follow_system: bool,
+    #[serde(default)]
+    pub themes: crate::ui::appearance::Themes,
     #[serde(default)]
     pub comment_author: String,
     #[serde(default)]
@@ -28,18 +55,70 @@ pub struct Preferences {
     pub(super) printing: crate::dialogs::PrintDefaults,
 }
 
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            startup: Startup::Sample,
+            open_tabs: vec![],
+            remember_recent: true,
+            recent_limit: 12,
+            reading: Default::default(),
+            editing: Default::default(),
+            saving: Default::default(),
+            reduce_motion: false,
+            increase_contrast: false,
+            crosshair: None,
+            canvas_color: None,
+            recovery_minutes: 0,
+            recent: vec![],
+            dark: false,
+            follow_system: false,
+            themes: Default::default(),
+            comment_author: String::new(),
+            combine: Default::default(),
+            alignment: Default::default(),
+            printing: Default::default(),
+        }
+    }
+}
+
 impl Preferences {
+    pub fn clear_history(&mut self) {
+        self.recent.clear();
+        self.open_tabs.clear();
+        self.reading.clear_history();
+    }
+
+    pub fn prune_history(&mut self) {
+        self.recent_limit = self.recent_limit.clamp(1, 100);
+        if !self.remember_recent {
+            self.clear_history();
+            if self.startup == Startup::Restore {
+                self.startup = Startup::Home;
+            }
+            return;
+        }
+        self.recent.truncate(self.recent_limit);
+        self.open_tabs.retain(|p| self.recent.contains(p));
+        self.reading.prune_history(&self.recent);
+    }
+
     pub fn annotation_author(&self) -> &str {
         let name = self.comment_author.trim();
         if name.is_empty() { "User" } else { name }
     }
 
-    pub fn set_comment_author(&mut self, name: &str) -> Result<()> {
+    pub fn validate_author(name: &str) -> Result<&str> {
         let name = name.trim();
         ensure!(
             name.chars().count() <= 100 && !name.chars().any(char::is_control),
             "Use a name of up to 100 characters on one line."
         );
+        Ok(name)
+    }
+
+    pub fn set_comment_author(&mut self, name: &str) -> Result<()> {
+        let name = Self::validate_author(name)?;
         let mut updated = self.clone();
         updated.comment_author = name.into();
         updated.persist()?;
@@ -48,12 +127,12 @@ impl Preferences {
     }
 
     #[cfg(not(test))]
-    fn config_dir() -> Option<PathBuf> {
+    pub(crate) fn config_dir() -> Option<PathBuf> {
         dirs::config_dir()
     }
 
     #[cfg(test)]
-    fn config_dir() -> Option<PathBuf> {
+    pub(crate) fn config_dir() -> Option<PathBuf> {
         // UI tests dispatch real commands. Keep their preferences off the user's profile.
         thread_local! {
             static DIR: tempfile::TempDir = tempfile::tempdir().unwrap();
@@ -62,10 +141,15 @@ impl Preferences {
     }
 
     pub fn load() -> Self {
-        Self::config_dir()
+        let mut prefs = Self::config_dir()
             .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
             .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_default()
+            .unwrap_or_else(|| Self {
+                follow_system: true,
+                ..Self::default()
+            });
+        prefs.prune_history();
+        prefs
     }
 
     pub fn persist(&self) -> Result<()> {
@@ -77,9 +161,12 @@ impl Preferences {
     }
 
     pub fn remember(&mut self, path: &Path) {
+        if !self.remember_recent {
+            return;
+        }
         self.recent.retain(|p| p != path);
         self.recent.insert(0, path.into());
-        self.recent.truncate(12);
+        self.prune_history();
         if let Err(error) = self.persist() {
             eprintln!("Could not update recent documents. {error}");
         }

@@ -1,5 +1,6 @@
 //! Save As uses the native file picker for PDFs and the page export workflow for images.
 use super::*;
+use crate::saving::{self, IMAGE_DPI};
 use baya_pdf_engine::render::{device_pixels, effective_scale};
 use gpui_component::live_region::LiveRegion;
 
@@ -24,6 +25,7 @@ pub(super) struct ExportOptions {
     range: Entity<InputState>,
     format: Format,
     dpi: Option<u32>,
+    jpeg_quality: u8,
     custom_dpi: Entity<InputState>,
     rename: bool,
     scroll: ScrollHandle,
@@ -41,15 +43,19 @@ impl ExportOptions {
     pub(super) fn new(
         kind: OutputKind,
         current: usize,
+        defaults: &saving::Settings,
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) -> Self {
         let format = match kind {
             OutputKind::SaveAs => Format::Pdf,
-            OutputKind::Images => Format::Image(ImageFormat::Png),
+            OutputKind::Images => {
+                Format::Image(defaults.image_format.format(defaults.jpeg_quality))
+            }
             OutputKind::Text => Format::Text,
             _ => unreachable!("expected a page export"),
         };
+        let dpi = defaults.dpi.clamp(*IMAGE_DPI.start(), *IMAGE_DPI.end());
         Self {
             current,
             pages: if format == Format::Text {
@@ -59,8 +65,9 @@ impl ExportOptions {
             },
             range: output_input((current + 1).to_string(), w, cx),
             format,
-            dpi: Some(144),
-            custom_dpi: output_input("144", w, cx),
+            dpi: [72, 144, 300].contains(&dpi).then_some(dpi),
+            jpeg_quality: defaults.jpeg_quality.clamp(1, 100),
+            custom_dpi: output_input(dpi.to_string(), w, cx),
             rename: false,
             scroll: ScrollHandle::new(),
         }
@@ -98,7 +105,7 @@ impl ExportOptions {
         let dpi = self
             .dpi
             .or_else(|| self.custom_dpi.read(cx).value().trim().parse().ok())
-            .filter(|dpi| (18..=1200).contains(dpi))
+            .filter(|dpi| IMAGE_DPI.contains(dpi))
             .context("Enter a resolution between 18 and 1,200 dpi.")?;
         let ext = format.extension();
         // Replace a typed PDF or image extension when changing formats.
@@ -250,7 +257,13 @@ impl Editor {
         let plan = form.plan(cx, false);
         let enabled = plan.is_ok() && !state.choosing_folder;
         let preview = self.export_preview(form, export, plan, compact, cx);
-        Some((fields.child(preview), export.action(), enabled))
+        let action = if let Some(folder) = &state.folder {
+            fields = fields.child(self.output_destination(form, Some(folder), cx));
+            export.action().trim_end_matches('…')
+        } else {
+            export.action()
+        };
+        Some((fields.child(preview), action, enabled))
     }
 
     fn export_button(
@@ -320,7 +333,9 @@ impl Editor {
         if export.format != Format::Text {
             let formats = [
                 ImageFormat::Png,
-                ImageFormat::Jpeg { quality: 90 },
+                ImageFormat::Jpeg {
+                    quality: export.jpeg_quality,
+                },
                 ImageFormat::Tiff,
             ];
             fields = fields.child(setting(

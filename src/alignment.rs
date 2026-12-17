@@ -21,7 +21,7 @@ pub(super) enum Spacing {
 }
 
 impl Spacing {
-    const ALL: [(Self, &'static str); 4] = [
+    pub(crate) const ALL: [(Self, &'static str); 4] = [
         (Self::Six, "6 pt"),
         (Self::Twelve, "12 pt"),
         (Self::TwentyFour, "24 pt"),

@@ -1,5 +1,6 @@
 use super::*;
 use std::sync::LazyLock;
+pub(crate) mod appearance;
 mod button;
 pub(crate) mod color;
 mod control;
@@ -32,8 +33,8 @@ pub(super) fn compact_organizer(width: f32) -> bool {
 pub struct Colors {
     dark: bool,
     button_fg: Rgba,
-    button_primary: Rgba,
-    button_primary_fg: Rgba,
+    pub(crate) button_primary: Rgba,
+    pub(crate) button_primary_fg: Rgba,
     pub bg: Rgba,
     pub footer: Rgba,
     pub primary: Rgba,
@@ -79,8 +80,11 @@ impl Colors {
     }
 }
 
-pub fn set_theme(dark: bool, window: &mut Window, cx: &mut App) {
-    let c = Colors::new(dark);
+impl Global for Colors {}
+
+fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
+    let dark = c.dark;
+    cx.set_global(c);
     cx.set_global(gpui_component::menu::MenuSurfaces {
         panel: |cx| {
             let c = palette(cx);
@@ -117,8 +121,6 @@ pub fn set_theme(dark: bool, window: &mut Window, cx: &mut App) {
     } else {
         WindowAppearance::Light
     };
-    // The native macOS title bar draws the traffic lights independently of GPUI.
-    cx.set_window_appearance(Some(appearance));
     Theme::change(appearance, Some(window), cx);
     Theme::update(cx, |theme| {
         let t = &mut theme.colors;
@@ -127,7 +129,12 @@ pub fn set_theme(dark: bool, window: &mut Window, cx: &mut App) {
         t.border = c.line.into();
         t.input = if dark { rgb(0x3a3a3a) } else { c.line }.into();
         t.primary = c.primary.into();
-        t.primary_foreground = c.bg.into();
+        t.primary_foreground = if c.primary == c.button_primary {
+            c.button_primary_fg
+        } else {
+            c.bg
+        }
+        .into();
         t.popover = c.bg.into();
         t.popover_foreground = c.fg.into();
         t.ring = c.ring.into();
@@ -158,7 +165,7 @@ pub fn col() -> Div {
 pub fn spacer() -> Div {
     div().flex_1()
 }
-fn brand_icon(size: f32) -> Img {
+pub(crate) fn brand_icon(size: f32) -> Img {
     static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
         Arc::new(Image::from_bytes(
             ImageFormat::Png,
@@ -183,7 +190,9 @@ pub fn bind(
 }
 fn palette(cx: &App) -> Colors {
     use gpui_component::ActiveTheme;
-    Colors::new(cx.theme().mode.is_dark())
+    cx.try_global::<Colors>()
+        .copied()
+        .unwrap_or_else(|| Colors::new(cx.theme().mode.is_dark()))
 }
 pub fn active(btn: Control, selected: bool, c: Colors) -> Control {
     btn.when(selected, |b| {
@@ -364,6 +373,13 @@ impl Editor {
                     if self.prefs.dark { "sun" } else { "moon" },
                     "Switch theme",
                     Command::Theme,
+                    cx,
+                ))
+                .child(btn(
+                    "titlebar-settings",
+                    "settings",
+                    "Settings",
+                    Command::Ask(Form::Settings(SettingsSection::General)),
                     cx,
                 ))
             })
@@ -1300,6 +1316,8 @@ impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let c = self.colors();
         let precise = window.capslock().on;
+        #[cfg(target_os = "macos")]
+        self.paper_cursor.set_precision(self.prefs.crosshair);
         #[cfg(target_os = "macos")]
         if !cursor::tracks(self.tool)
             || self.combine_open()

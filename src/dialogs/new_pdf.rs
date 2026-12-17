@@ -1,5 +1,6 @@
 //! Blank paper presets. Keep preview proportions and PDF dimensions in sync.
 use super::*;
+use crate::editing::{Paper, Settings};
 
 #[derive(Clone, Copy, PartialEq)]
 enum PaperSize {
@@ -7,59 +8,35 @@ enum PaperSize {
     Millimeters(f64, f64),
 }
 
-#[derive(Clone, Copy, PartialEq)]
-struct Paper {
-    name: &'static str,
-    size: PaperSize,
-}
-
 use PaperSize::{Inches, Millimeters};
 
-const PAPERS: [Paper; 6] = [
-    Paper {
-        name: "Letter",
-        size: Inches(8.5, 11.),
-    },
-    Paper {
-        name: "Long Bond",
-        size: Inches(8.5, 13.),
-    },
-    Paper {
-        name: "Legal",
-        size: Inches(8.5, 14.),
-    },
-    Paper {
-        name: "A5",
-        size: Millimeters(148., 210.),
-    },
-    Paper {
-        name: "A4",
-        size: Millimeters(210., 297.),
-    },
-    Paper {
-        name: "A3",
-        size: Millimeters(297., 420.),
-    },
-];
+fn size_of(paper: Paper) -> PaperSize {
+    match paper {
+        Paper::Letter => Inches(8.5, 11.),
+        Paper::LongBond => Inches(8.5, 13.),
+        Paper::Legal => Inches(8.5, 14.),
+        Paper::A5 => Millimeters(148., 210.),
+        Paper::A4 => Millimeters(210., 297.),
+        Paper::A3 => Millimeters(297., 420.),
+    }
+}
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct NewPdf {
     paper: Paper,
     landscape: bool,
 }
 
-impl Default for NewPdf {
-    fn default() -> Self {
+impl NewPdf {
+    pub(crate) fn from_settings(settings: &Settings) -> Self {
         Self {
-            paper: PAPERS[0],
-            landscape: false,
+            paper: settings.paper,
+            landscape: settings.landscape,
         }
     }
-}
 
-impl NewPdf {
     fn dimensions(self) -> (f64, f64) {
-        let (width, height) = match self.paper.size {
+        let (width, height) = match size_of(self.paper) {
             Inches(w, h) | Millimeters(w, h) => (w, h),
         };
         if self.landscape {
@@ -71,7 +48,7 @@ impl NewPdf {
 
     pub(super) fn points(self) -> (f64, f64) {
         let (w, h) = self.dimensions();
-        let scale = match self.paper.size {
+        let scale = match size_of(self.paper) {
             Inches(..) => 72.,
             Millimeters(..) => 72. / 25.4,
         };
@@ -107,7 +84,7 @@ impl NewPdf {
         let selected = self.paper == paper;
         let option = Self { paper, ..self };
         let (w, h) = option.dimensions();
-        let unit = match paper.size {
+        let unit = match size_of(paper) {
             Inches(..) => "in",
             Millimeters(..) => "mm",
         };
@@ -124,8 +101,8 @@ impl NewPdf {
             .shadow_sm();
         option
             .choice(
-                paper.name,
-                format!("{}, {caption}", paper.name),
+                paper.label(),
+                format!("{}, {caption}", paper.label()),
                 selected,
                 c,
                 cx,
@@ -136,7 +113,7 @@ impl NewPdf {
             .w(px(if compact { 80. } else { 100. }))
             .h(px(98.))
             .child(row().justify_center().h(px(46.)).mb(px(4.)).child(sheet))
-            .child(div().font_weight(FontWeight::MEDIUM).child(paper.name))
+            .child(div().font_weight(FontWeight::MEDIUM).child(paper.label()))
             .child(
                 div()
                     .text_size(px(12.))
@@ -168,7 +145,7 @@ impl NewPdf {
             .aria_label("Paper size")
             .gap(px(8.))
             .child(label("Paper size"))
-            .children(PAPERS.chunks(3).map(|papers| {
+            .children(Paper::ALL.chunks(3).map(|papers| {
                 row().gap(px(8.)).children(
                     papers
                         .iter()
@@ -229,7 +206,7 @@ impl NewPdf {
 mod tests {
     #[cfg(debug_assertions)]
     use super::{Editor, NewFile, Preferences, Root};
-    use super::{NewPdf, PAPERS};
+    use super::{NewPdf, Paper, Settings};
     #[cfg(debug_assertions)]
     use gpui::{
         AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, px, size,
@@ -237,7 +214,7 @@ mod tests {
 
     #[test]
     fn presets_use_pdf_points_and_rotate_without_rounding() {
-        for (paper, (name, width, height)) in PAPERS.into_iter().zip([
+        for (paper, (name, width, height)) in Paper::ALL.into_iter().zip([
             ("Letter", 612., 792.),
             ("Long Bond", 612., 936.),
             ("Legal", 612., 1008.),
@@ -245,18 +222,18 @@ mod tests {
             ("A4", 595.276, 841.890),
             ("A3", 841.890, 1190.551),
         ]) {
-            assert_eq!(paper.name, name);
-            let mut settings = NewPdf {
+            assert_eq!(paper.label(), name);
+            let mut settings = Settings {
                 paper,
-                landscape: false,
+                ..Settings::default()
             };
-            let (w, h) = settings.points();
+            let (w, h) = NewPdf::from_settings(&settings).points();
             assert!(
                 (w - width).abs() < 0.001 && (h - height).abs() < 0.001,
                 "{name}"
             );
             settings.landscape = true;
-            assert_eq!(settings.points(), (h, w));
+            assert_eq!(NewPdf::from_settings(&settings).points(), (h, w));
         }
     }
 

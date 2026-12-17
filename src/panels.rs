@@ -108,6 +108,16 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
         ("file-plus", "New PDF", New),
         ("book-open", "Open sample", Example),
         ("moon", "Switch theme", Theme),
+        (
+            "settings",
+            "Settings",
+            Ask(Form::Settings(SettingsSection::General)),
+        ),
+        (
+            "palette",
+            "Appearance settings",
+            Ask(Form::Settings(SettingsSection::Appearance)),
+        ),
         ("maximize", "Full screen", Fullscreen),
     ];
     if !has_doc {

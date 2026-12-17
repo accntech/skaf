@@ -195,10 +195,17 @@ impl Editor {
             OutputKind::SaveAs | OutputKind::Images | OutputKind::Text
         ) {
             doc.check_copying()?;
-            Some(Box::new(ExportOptions::new(kind, self.page(), window, cx)))
+            Some(Box::new(ExportOptions::new(
+                kind,
+                self.page(),
+                &self.prefs.saving,
+                window,
+                cx,
+            )))
         } else {
             None
         };
+        let folder = self.prefs.saving.folder(doc.path.as_deref().map(Path::new));
         let form = OutputForm {
             kind,
             document,
@@ -209,7 +216,10 @@ impl Editor {
             options_only: false,
             export,
             name: output_input(name, window, cx),
-            state: Rc::default(),
+            state: Rc::new(RefCell::new(OutputSession {
+                folder,
+                ..Default::default()
+            })),
         };
         self.show(Form::Output(form), window, cx);
         Ok(())
@@ -260,43 +270,7 @@ impl Editor {
             fields = fields.children(split.source_list(colors));
         }
         fields = fields.child(input_field(form.name_label(), &form.name, colors, false));
-        let choosing = form.clone();
-        let label = if state.folder.is_some() {
-            "Change folder…"
-        } else {
-            "Choose folder…"
-        };
-        fields = fields.child(
-            row()
-                .w_full()
-                .gap(px(8.))
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(
-                            div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child("Destination folder"),
-                        )
-                        .child(div().text_color(colors.muted).truncate().child(
-                            state.folder.as_ref().map_or_else(
-                                || "Choose where to save the files.".into(),
-                                |path| path.to_string_lossy().into_owned(),
-                            ),
-                        )),
-                )
-                .child(output_button(
-                    "choose-output-folder",
-                    label,
-                    "folder-open",
-                    colors,
-                    cx,
-                    move |this, w, cx| {
-                        this.choose_output_folder(choosing.clone(), w, cx);
-                    },
-                )),
-        );
+        fields = fields.child(self.output_destination(form, state.folder.as_deref(), cx));
         if form.kind == OutputKind::Split {
             fields = fields.child(
                 div()
@@ -380,9 +354,53 @@ impl Editor {
         fields
     }
 
+    fn output_destination(
+        &self,
+        form: &OutputForm,
+        folder: Option<&Path>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let colors = self.colors();
+        let choosing = form.clone();
+        let label = if folder.is_some() {
+            "Change folder…"
+        } else {
+            "Choose folder…"
+        };
+        let location = folder.map_or_else(
+            || "Choose where to save the files.".into(),
+            |path| path.to_string_lossy().into_owned(),
+        );
+        row()
+            .w_full()
+            .gap(px(8.))
+            .child(
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Destination folder"),
+                    )
+                    .child(div().text_color(colors.muted).truncate().child(location)),
+            )
+            .child(output_button(
+                "choose-output-folder",
+                label,
+                "folder-open",
+                colors,
+                cx,
+                move |this, w, cx| {
+                    this.choose_output_folder(choosing.clone(), false, w, cx);
+                },
+            ))
+    }
+
     fn choose_output_folder(
         &mut self,
         form: OutputForm,
+        export_immediately: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -398,7 +416,7 @@ impl Editor {
             directories: true,
             multiple: false,
             prompt: Some(
-                if form.export.is_some() {
+                if export_immediately {
                     "Export here"
                 } else {
                     "Choose output folder"
@@ -421,7 +439,7 @@ impl Editor {
                                 if let Some(dialog) = &mut editor.dialog {
                                     dialog.error = None;
                                 }
-                                if form.export.is_some()
+                                if export_immediately
                                     && let Err(error) = editor.start_output(&form, false, w, cx)
                                 {
                                     editor.error(error, w, cx);
@@ -463,7 +481,10 @@ impl Editor {
         if form.export.is_some() {
             // Enter in a field must respect the same live validation as the button.
             if form.plan(cx, false).is_ok() {
-                self.choose_output_folder(form, w, cx);
+                if form.state.borrow().folder.is_some() {
+                    return self.start_output(&form, false, w, cx);
+                }
+                self.choose_output_folder(form, true, w, cx);
             }
             return Ok(());
         }
@@ -526,6 +547,10 @@ impl Editor {
             dialog.error = None;
         }
         cx.notify();
+        let image_options = match &plan.operation {
+            Operation::Images(_, dpi, format) => Some((*format, *dpi as u32)),
+            _ => None,
+        };
         let task = cx
             .background_executor()
             .spawn(async move { run_output(plan, source, destination, open_files, &cancelled) });
@@ -562,6 +587,23 @@ impl Editor {
                                 },
                                 cx,
                             );
+                            let folder = if count == 1 {
+                                path.parent()
+                            } else {
+                                Some(path.as_path())
+                            };
+                            let folder_changed = this.prefs.saving.record_folder(folder);
+                            let options_changed = image_options.is_some_and(|(format, dpi)| {
+                                this.prefs.saving.record_image(format, dpi)
+                            });
+                            if (folder_changed || options_changed)
+                                && let Err(error) = this.prefs.persist()
+                            {
+                                eprintln!("Could not save the last export settings. {error}");
+                            }
+                            if form.export.is_some() && this.prefs.saving.reveal_export {
+                                cx.reveal_path(&path);
+                            }
                             this.last_output = Some(path);
                             this.notice_action = Some(Command::RevealOutput);
                         }
@@ -1338,7 +1380,7 @@ mod tests {
                 };
                 let form = form.clone();
                 let doc = editor.id().unwrap();
-                editor.choose_output_folder(form.clone(), w, cx);
+                editor.choose_output_folder(form.clone(), false, w, cx);
                 (form, doc)
             })
         });
@@ -1355,7 +1397,7 @@ mod tests {
         let folder = tempfile::tempdir().unwrap();
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
-                editor.choose_output_folder(form.clone(), w, cx)
+                editor.choose_output_folder(form.clone(), false, w, cx)
             })
         });
         cx.simulate_path_prompt_response(|_| Some(vec![folder.path().to_path_buf()]));

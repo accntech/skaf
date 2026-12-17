@@ -1,6 +1,8 @@
 //! Tool preferences outlive a document. A comment draft only belongs to one
 //! document generation and never changes the defaults for the next gesture.
 use super::*;
+use crate::editing::Settings;
+use serde::{Deserialize, Serialize};
 mod controls;
 mod corners;
 pub(crate) use corners::Corners;
@@ -75,6 +77,80 @@ struct Appearance {
     icon: NoteIcon,
     print_icon: bool,
     original_background: bool,
+}
+
+/// The subset of annotation appearance that can be reused for a new mark.
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
+pub(crate) struct SavedAppearance {
+    color: [f64; 3],
+    opacity: f64,
+    width: f64,
+    fill: Option<[f64; 3]>,
+    fill_opacity: Option<f64>,
+    radius: f64,
+    squircle: bool,
+    note_icon: String,
+    print_icon: bool,
+}
+
+fn preference_key(tool: Tool) -> Option<&'static str> {
+    Some(match tool {
+        Tool::Highlight => "highlight",
+        Tool::Underline => "underline",
+        Tool::Pen => "pen",
+        Tool::Box => "rectangle",
+        Tool::Note => "note",
+        Tool::Sign => "signature",
+        _ => return None,
+    })
+}
+
+impl From<&Appearance> for SavedAppearance {
+    fn from(appearance: &Appearance) -> Self {
+        Self {
+            color: appearance.style.color,
+            opacity: appearance.style.opacity,
+            width: appearance.style.width,
+            fill: appearance.style.fill,
+            fill_opacity: appearance.style.fill_opacity,
+            radius: appearance.corners.radius,
+            squircle: appearance.corners.squircle,
+            note_icon: appearance.icon.name().into(),
+            print_icon: appearance.print_icon,
+        }
+    }
+}
+
+impl SavedAppearance {
+    fn restore(&self, tool: Tool) -> Option<Appearance> {
+        let valid_channel = |value: &f64| (0. ..=1.).contains(value);
+        let (min_width, max_width, _) = Property::Width.bounds(tool);
+        if !self
+            .color
+            .iter()
+            .chain(self.fill.iter().flatten())
+            .all(valid_channel)
+            || !(0.01..=1.).contains(&self.opacity)
+            || !(min_width..=max_width).contains(&self.width)
+            || !self.fill_opacity.iter().all(valid_channel)
+            || !(0. ..=f64::from(f32::MAX)).contains(&self.radius)
+        {
+            return None;
+        }
+        let mut appearance = Appearance::initial(tool);
+        appearance.style.color = self.color;
+        appearance.style.opacity = self.opacity;
+        appearance.style.width = self.width;
+        appearance.style.fill = self.fill;
+        appearance.style.fill_opacity = self.fill_opacity;
+        appearance.corners = Corners {
+            radius: self.radius,
+            squircle: self.squircle,
+        };
+        appearance.icon = NoteIcon::from_name(&self.note_icon).unwrap_or_default();
+        appearance.print_icon = self.print_icon;
+        Some(appearance)
+    }
 }
 
 impl Appearance {
@@ -288,6 +364,57 @@ impl Property {
 }
 
 impl Markup {
+    pub(super) fn from_preferences(settings: &Settings) -> Self {
+        Self {
+            defaults: Self::saved_defaults(settings),
+            ..Self::default()
+        }
+    }
+
+    fn saved_defaults(settings: &Settings) -> HashMap<Tool, Appearance> {
+        if !settings.remember_markup_styles {
+            return HashMap::new();
+        }
+        TOOLS
+            .iter()
+            .filter_map(|&(tool, _)| {
+                let saved = settings.markup_styles.get(preference_key(tool)?)?;
+                Some((tool, saved.restore(tool)?))
+            })
+            .collect()
+    }
+
+    pub(super) fn save_preferences(&self, settings: &mut Settings) {
+        settings.clear_markup_styles();
+        if settings.remember_markup_styles {
+            settings
+                .markup_styles
+                .extend(self.defaults.iter().filter_map(|(&tool, appearance)| {
+                    Some((
+                        preference_key(tool)?.into(),
+                        SavedAppearance::from(appearance),
+                    ))
+                }));
+        }
+    }
+
+    pub(super) fn reload_preferences(
+        &mut self,
+        settings: &Settings,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) {
+        self.defaults = Self::saved_defaults(settings);
+        if let Some(tool) = self
+            .inspector
+            .as_ref()
+            .filter(|i| i.target.is_none())
+            .map(|i| i.tool)
+        {
+            self.open(tool, w, cx);
+        }
+    }
+
     pub(super) fn inspected_comment(&self, doc: &Document) -> Option<(usize, usize)> {
         let target = self.inspector.as_ref()?.target.as_ref()?;
         (target.doc == doc.id && target.generation == doc.edit_generation())
@@ -618,17 +745,16 @@ impl Editor {
     // Focus notifications arrive on the next draw. Finish a field before an
     // action can replace its inspector or overwrite its value.
     pub(super) fn finish_pending_markup(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(inspector) = self
-            .markup
-            .inspector
-            .as_ref()
-            .filter(|i| i.target.is_some())
-        else {
+        let Some(inspector) = self.markup.inspector.as_ref() else {
             return;
         };
         let field = inspector.fields.iter().find_map(|(&property, input)| {
-            (input.read(cx).value().as_str() != property.value(&inspector.current))
-                .then(|| (property, input.clone()))
+            let pending = if inspector.target.is_some() {
+                input.read(cx).value().as_str() != property.value(&inspector.current)
+            } else {
+                input.read(cx).focus_handle(cx).is_focused(w)
+            };
+            pending.then(|| (property, input.clone()))
         });
         if let Some((property, field)) = field {
             self.finish_markup_field(property, &field, true, w, cx);
@@ -661,6 +787,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.markup.change(change, w, cx);
+        self.persist_markup_appearance(cx);
         if self
             .markup
             .inspector
@@ -670,6 +797,33 @@ impl Editor {
         {
             self.restore_markup_inputs(w, cx);
             self.error(error, w, cx);
+        }
+    }
+
+    fn persist_markup_appearance(&mut self, cx: &mut Context<Self>) {
+        if !self.prefs.editing.remember_markup_styles {
+            return;
+        }
+        let Some(inspector) = self
+            .markup
+            .inspector
+            .as_ref()
+            .filter(|i| i.target.is_none())
+        else {
+            return;
+        };
+        let Some(key) = preference_key(inspector.tool) else {
+            return;
+        };
+        let saved = SavedAppearance::from(&inspector.current);
+        if self.prefs.editing.markup_styles.get(key) == Some(&saved) {
+            return;
+        }
+        let mut updated = self.prefs.clone();
+        updated.editing.markup_styles.insert(key.into(), saved);
+        match updated.persist() {
+            Ok(()) => self.prefs = updated,
+            Err(_) => self.message("Couldn't save the markup tool settings.", cx),
         }
     }
 

@@ -18,6 +18,7 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
 
     cx.bind_keys([
         shortcut!("q", Quit, None),
+        shortcut!(",", OpenSettings, None),
         shortcut!("o", OpenFile, None),
         shortcut!("n", NewFile, None),
         shortcut!("w", CloseTab, None),
@@ -61,6 +62,8 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
     cx.set_menus([
         Menu::new(APP_NAME).items([
             M::action(format!("About {APP_NAME}"), About),
+            M::separator(),
+            M::action("Settings…", OpenSettings),
             M::separator(),
             M::os_submenu("Services", SystemMenuType::Services),
             M::separator(),
@@ -158,6 +161,11 @@ impl Editor {
             || self.clean_text_format(cx)
             || self.clean_picture_selection();
         let ready = !busy && self.dialog.is_none();
+        let can_show_about = !busy
+            && self
+                .dialog
+                .as_ref()
+                .is_none_or(|d| matches!(d.form, Form::Settings(_)));
         let combine = self.combine_open();
         let can_use_pdf = ready && !combine;
         let doc = self.doc().filter(|_| can_use_pdf);
@@ -197,10 +205,13 @@ impl Editor {
         .when(!busy, |root| {
             bind!(root, Quit => Command::Quit)
         })
+        .when(can_show_about, |root| {
+            bind!(root, About => Command::Ask(Form::Settings(SettingsSection::About)))
+        })
         .when(ready, |root| {
             bind!(
                 root,
-                About => Command::Ask(Form::About),
+                OpenSettings => Command::Ask(Form::Settings(SettingsSection::General)),
                 NewFile => Command::New,
                 OpenFile => Command::Pick(Pick::Open),
                 CombineFiles => Command::Pick(Pick::Combine),

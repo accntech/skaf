@@ -259,3 +259,43 @@ fn restricted_save_as_keeps_pdf_available_without_offering_images(cx: &mut TestA
     let reopened = session.open("Copy.PDF", None, bytes.into(), None).unwrap();
     assert!(!session.get(reopened).unwrap().allows_copying());
 }
+
+#[gpui::test]
+fn configured_image_exports_use_quality_resolution_and_last_folder(cx: &mut TestAppContext) {
+    use crate::saving::{Destination, ImageKind};
+
+    let (mut view, editor) = open(cx, Command::Images);
+    let folder = tempfile::tempdir().unwrap();
+    let folder_path = folder.path().canonicalize().unwrap();
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Dismiss, w, cx);
+            let defaults = &mut editor.prefs.saving;
+            defaults.image_format = ImageKind::Jpeg;
+            defaults.jpeg_quality = 75;
+            defaults.dpi = 180;
+            defaults.destination = Destination::LastUsed;
+            defaults.last_folder = Some(folder_path.clone());
+            defaults.remember_export_options = true;
+            editor.dispatch(Command::Images, w, cx);
+        });
+        let plan = form(editor.read(cx)).plan(cx, false).unwrap();
+        let Operation::Images(_, dpi, format) = plan.operation else {
+            panic!("expected an image export");
+        };
+        assert_eq!(dpi, 180.);
+        assert_eq!(format, ImageFormat::Jpeg { quality: 75 });
+    });
+
+    click(&mut view, "TIFF");
+    click(&mut view, "300 dpi");
+    click(&mut view, "accept");
+    assert!(!cx.did_prompt_for_paths());
+    view.run_until_parked();
+    assert!(folder_path.join("Combined page 3.tif").is_file());
+    let settings = Preferences::load().saving;
+    assert_eq!(settings.image_format, ImageKind::Tiff);
+    assert_eq!(settings.dpi, 300);
+    assert_eq!(settings.jpeg_quality, 75);
+    assert_eq!(settings.last_folder, Some(folder_path));
+}

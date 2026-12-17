@@ -192,6 +192,7 @@ mod mac {
     struct State {
         // A mouse listener can outlive the tool that painted it until the
         // next frame. Reject that listener as soon as a shortcut is handled.
+        precision: Cell<Option<bool>>,
         selected: Cell<Option<Tool>>,
         note_glyph: Cell<Option<&'static str>>,
         active: RefCell<Option<Hover>>,
@@ -202,6 +203,10 @@ mod mac {
     pub struct PaperCursor(Rc<State>);
 
     impl PaperCursor {
+        pub fn set_precision(&self, precision: Option<bool>) {
+            self.0.precision.set(precision);
+        }
+
         pub fn note_glyph(&self, glyph: &'static str) {
             self.0.note_glyph.set(Some(glyph));
         }
@@ -222,6 +227,7 @@ mod mac {
         }
 
         fn show(&self, tool: Tool, precise: bool) {
+            let precise = self.0.precision.get().unwrap_or(precise);
             let Some(mtm) = MainThreadMarker::new() else {
                 return;
             };

@@ -238,6 +238,7 @@ impl Editor {
             && let Some(view) = self.active.and_then(|id| self.tabs.get_mut(&id))
         {
             view.page = page;
+            self.record_reading_position(cx);
             self.reset_page_selection(page, cx);
             self.page_stack.following_thumbnail = Some(self.nav_scroll.offset().y);
         }

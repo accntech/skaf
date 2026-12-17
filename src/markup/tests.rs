@@ -110,7 +110,7 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
             assert_eq!(e.tool, Tool::Select);
             assert!(e.markup.inspector.is_none());
             e.dispatch(Command::Mode(Tool::Box), w, cx);
-            e.markup.change(
+            e.change_markup(
                 |a| {
                     a.style.width = 4.;
                     a.style.fill = Some([0., 1., 0.]);
@@ -120,6 +120,13 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
                 cx,
             );
             let original = e.markup.style(Tool::Box);
+            let prefs = Preferences::load();
+            let restored = super::Markup::from_preferences(&prefs.editing);
+            assert_eq!(restored.style(Tool::Box), original);
+            assert_eq!(
+                restored.style(Tool::Pen),
+                Appearance::initial(Tool::Pen).style
+            );
             e.dispatch(Command::Mode(Tool::Pen), w, cx);
             assert_eq!(e.markup.style(Tool::Pen).width, 2.);
             e.dispatch(Command::Mode(Tool::Box), w, cx);
@@ -166,6 +173,15 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
             assert_eq!(props(e).width, Some(6.));
             e.change_markup(|a| a.style.opacity = 0.5, w, cx);
             assert_eq!(props(e).opacity, 0.5);
+            let mut settings = Preferences::load().editing;
+            let restored = super::Markup::from_preferences(&settings);
+            assert_eq!(restored.style(Tool::Box), original);
+            settings.remember_markup_styles = false;
+            let restored = super::Markup::from_preferences(&settings);
+            assert_eq!(
+                restored.style(Tool::Box),
+                Appearance::initial(Tool::Box).style
+            );
             assert_eq!(
                 e.markup.inspected_comment(e.doc().unwrap()),
                 Some((0, index))

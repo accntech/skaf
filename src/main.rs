@@ -8,6 +8,7 @@ mod content;
 mod cursor;
 mod dialogs;
 mod document;
+mod editing;
 mod forms;
 mod markup;
 mod menus;
@@ -16,7 +17,10 @@ mod outputs;
 mod panels;
 mod preview;
 mod qr_code;
+mod reading;
 mod review;
+mod saving;
+mod settings;
 mod stamps;
 mod ui;
 
@@ -25,7 +29,7 @@ use baya_pdf_engine::build_info::APP_NAME;
 use baya_pdf_engine::render::PageText;
 use baya_pdf_engine::{DocId, Document, Edit, Session};
 use commands::{Command, Pick};
-use dialogs::{Dialog, Form};
+use dialogs::{Dialog, Form, SettingsSection};
 use document::{EXAMPLE, GUIDE, Preferences};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -48,7 +52,8 @@ use std::{
 };
 use ui::{Colors, col, icon, row};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Zoom {
     #[default]
     Fit,
@@ -114,6 +119,11 @@ struct Editor {
     active: Option<DocId>,
     tabs: HashMap<DocId, View>,
     prefs: Preferences,
+    reading_history_save: Option<Task<()>>,
+    quit_tabs: Option<Vec<(DocId, Option<PathBuf>)>>,
+    pub(crate) recovery: crate::settings::Recovery,
+    system_reduce_motion: bool,
+    colors: Colors,
     missing_recents: BTreeSet<PathBuf>,
     recent_check: Option<Task<()>>,
     left: bool,
@@ -174,11 +184,23 @@ struct Editor {
 impl Editor {
     fn new(
         paths: Vec<PathBuf>,
-        prefs: Preferences,
+        mut prefs: Preferences,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        ui::set_theme(prefs.dark, window, cx);
+        let system_reduce_motion = cx.reduce_motion();
+        cx.set_reduce_motion(prefs.reduce_motion || system_reduce_motion);
+        let left = prefs.reading.show_sidebar;
+        let panel = prefs.reading.show_tools.then_some(Panel::Tools);
+        let markup = markup::Markup::from_preferences(&prefs.editing);
+        let colors = ui::appearance::apply(&mut prefs, window, cx);
+        cx.observe_window_appearance(window, |editor, window, cx| {
+            if editor.prefs.follow_system {
+                editor.colors = ui::appearance::sync_system(&mut editor.prefs, window, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         Self::install_input_keys(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
@@ -211,11 +233,16 @@ impl Editor {
             active: None,
             tabs: HashMap::new(),
             prefs,
+            reading_history_save: None,
+            quit_tabs: None,
+            recovery: Default::default(),
+            system_reduce_motion,
+            colors,
             missing_recents: BTreeSet::new(),
             recent_check: None,
-            left: true,
+            left,
             bookmarks: false,
-            panel: Some(Panel::Tools),
+            panel,
             last_panel: Panel::Tools,
             compact_navigation_open: false,
             compact_inspector_open: false,
@@ -227,7 +254,7 @@ impl Editor {
             tool: Tool::Select,
             content: Default::default(),
             review: Default::default(),
-            markup: Default::default(),
+            markup,
             last_output: None,
             notice_action: None,
             no_text: false,
@@ -267,11 +294,31 @@ impl Editor {
             queued: vec![],
             opening: false,
         };
-        if paths.is_empty() && editor.prefs.recent.is_empty() {
-            editor.dispatch(Command::Example, window, cx);
-        } else {
-            editor.refresh_recents(cx);
+        editor.start_recovery(cx);
+        editor.refresh_recents(cx);
+        if !paths.is_empty() {
             editor.enqueue(paths, window, cx);
+        } else {
+            use document::Startup;
+            match editor.prefs.startup {
+                Startup::Sample
+                    if editor.prefs.remember_recent && editor.prefs.recent.is_empty() =>
+                {
+                    editor.dispatch(Command::Example, window, cx);
+                }
+                Startup::New => editor.dispatch(Command::New, window, cx),
+                Startup::Restore if editor.prefs.remember_recent => {
+                    let paths = editor
+                        .prefs
+                        .open_tabs
+                        .iter()
+                        .filter(|p| p.is_file())
+                        .cloned()
+                        .collect();
+                    editor.enqueue(paths, window, cx);
+                }
+                Startup::Home | Startup::Sample | Startup::Restore => {}
+            }
         }
         editor
     }
@@ -294,7 +341,7 @@ impl Editor {
         self.session.docs().iter().any(|doc| doc.dirty)
     }
     fn colors(&self) -> Colors {
-        Colors::new(self.prefs.dark)
+        self.colors
     }
 
     fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
@@ -336,7 +383,10 @@ impl Editor {
         self.bookmark_scroll.set_offset(Point::default());
         self.ticket += 1;
         if let Some(id) = id {
-            self.tabs.entry(id).or_default();
+            if !self.tabs.contains_key(&id) {
+                let view = self.initial_reading_view(id);
+                self.tabs.insert(id, view);
+            }
             if self.panel.is_some() {
                 self.panel = Some(Panel::Tools);
             }
@@ -360,7 +410,11 @@ impl Editor {
             return;
         }
         if let Some(id) = self.active {
-            self.tabs.entry(id).or_default().page = page;
+            let view = self.tabs.entry(id).or_default();
+            if view.page != page {
+                view.page = page;
+                self.record_reading_position(cx);
+            }
         }
         self.reset_page_selection(page, cx);
         if animate {
@@ -547,6 +601,7 @@ actions!(
     [
         Quit,
         About,
+        OpenSettings,
         HideApp,
         HideOthers,
         ShowAllApps,
@@ -667,6 +722,8 @@ fn main() {
                             editor.dispatch(Command::Quit, window, cx);
                             false
                         } else {
+                            editor.flush_reading_history();
+                            editor.remember_open_tabs();
                             true
                         }
                     })

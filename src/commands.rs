@@ -177,6 +177,12 @@ impl Editor {
             return Ok(None);
         }
         if self.dialog.is_some()
+            && let Ask(Form::Settings(section)) = cmd
+        {
+            self.select_settings_section(section, window, cx);
+            return Ok(None);
+        }
+        if self.dialog.is_some()
             && !matches!(
                 cmd,
                 Dismiss | Accept | Discard(_) | Quit | StepStampPreview(_)
@@ -225,7 +231,7 @@ impl Editor {
                 | Fullscreen
                 | Quit
                 | Pick(crate::Pick::Combine)
-                | Ask(Form::Commands | Form::About) => {}
+                | Ask(Form::Commands | Form::Settings(_)) => {}
                 Dismiss | Accept | Discard(_) if self.dialog.is_some() => {}
                 _ => return Ok(None),
             }
@@ -348,12 +354,16 @@ impl Editor {
             Recent(path) => self.enqueue(vec![path], window, cx),
             RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {
-                self.prefs.recent.clear();
+                self.prefs.clear_history();
                 self.missing_recents.clear();
                 self.recent_check = None;
                 self.prefs.persist()?;
             }
-            New => self.show(Form::New(Default::default()), window, cx),
+            New => self.show(
+                Form::New(crate::dialogs::NewPdf::from_settings(&self.prefs.editing)),
+                window,
+                cx,
+            ),
             Switch(id) => self.switch(Some(id), cx),
             Close(id) => self.request_close_tab(id, window, cx),
             Quit => self.ask_close(true, window, cx),
@@ -369,9 +379,10 @@ impl Editor {
                 }
             }
             Theme => {
-                self.prefs.dark = !self.prefs.dark;
-                ui::set_theme(self.prefs.dark, window, cx);
-                self.prefs.persist()?;
+                let mut prefs = self.prefs.clone();
+                prefs.follow_system = false;
+                prefs.dark = !prefs.dark;
+                self.save_appearance(prefs, window, cx)?;
             }
             ToggleLeft => self.toggle_navigation(page, window),
             SelectComment(page, index) => self.select_comment(page, index, window, cx)?,
@@ -402,6 +413,7 @@ impl Editor {
                     _ => super::Zoom::Scale(1.),
                 };
                 self.tabs.entry(id).or_default().zoom = zoom;
+                self.record_reading_position(cx);
                 if !self.continuous() {
                     self.canvas_scroll.set_offset(Point::default());
                 }
@@ -440,6 +452,13 @@ impl Editor {
             StepStampPreview(direction) => self.step_stamp_preview(direction, cx),
             Ask(form) => self.show(form, window, cx),
             Dismiss => {
+                if self
+                    .dialog
+                    .as_ref()
+                    .is_some_and(|d| matches!(d.form, Form::Close(true)))
+                {
+                    self.quit_tabs = None;
+                }
                 if self.dialog.is_none() && self.split_setup.take().is_some() {
                     window.focus(&self.focus, cx);
                 }
@@ -449,7 +468,7 @@ impl Editor {
             Accept => self.accept(window, cx)?,
             Discard(quit) => {
                 self.close_dialog(window, cx);
-                self.close_tab(self.id()?, cx);
+                self.close_after_confirmation(self.id()?, quit, cx);
                 if quit {
                     self.ask_close(true, window, cx);
                 }
@@ -586,6 +605,7 @@ impl Editor {
     fn remove_recent_path(&mut self, path: &Path) -> Result<()> {
         let mut updated = self.prefs.clone();
         updated.recent.retain(|p| p != path);
+        updated.prune_history();
         updated.persist()?;
         self.prefs = updated;
         self.missing_recents.remove(path);
@@ -945,6 +965,7 @@ impl Editor {
 
     fn close_tab(&mut self, id: DocId, cx: &mut Context<Self>) {
         let closing = self.active == Some(id);
+        self.recovery.remove(id);
         self.session.close(id);
         self.tabs.remove(&id);
         self.tab_previews.remove(id);
@@ -953,12 +974,73 @@ impl Editor {
         }
     }
 
+    fn close_after_confirmation(&mut self, id: DocId, quit: bool, cx: &mut Context<Self>) {
+        // Keep the on-disk copy eligible for restoration while closing edited tabs.
+        if quit
+            && let Some(tabs) = &mut self.quit_tabs
+            && let Some((_, path)) = tabs.iter_mut().find(|(tab, _)| *tab == id)
+        {
+            *path = self
+                .session
+                .get(id)
+                .and_then(|doc| doc.path.as_deref())
+                .map(PathBuf::from);
+        }
+        self.close_tab(id, cx);
+    }
+
+    pub(crate) fn restorable_tab_paths(&self) -> Vec<PathBuf> {
+        if !self.prefs.remember_recent {
+            return Vec::new();
+        }
+        let mut paths = Vec::new();
+        let mut include = |path: &Path| {
+            if self.prefs.recent.iter().any(|recent| recent == path)
+                && !paths.iter().any(|existing| existing == path)
+            {
+                paths.push(path.to_path_buf());
+            }
+        };
+        if let Some(tabs) = &self.quit_tabs {
+            for (id, closed_path) in tabs {
+                let path = self
+                    .session
+                    .get(*id)
+                    .and_then(|doc| doc.path.as_deref())
+                    .map(Path::new);
+                if let Some(path) = path.or(closed_path.as_deref()) {
+                    include(path);
+                }
+            }
+        }
+        for path in self
+            .session
+            .docs()
+            .iter()
+            .filter_map(|doc| doc.path.as_deref())
+        {
+            include(Path::new(path));
+        }
+        paths
+    }
+
     pub fn ask_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if quit {
             let Some(d) = self.session.docs().iter().find(|d| d.dirty) else {
+                self.flush_reading_history();
+                self.remember_open_tabs();
                 cx.quit();
                 return;
             };
+            if self.quit_tabs.is_none() {
+                self.quit_tabs = Some(
+                    self.session
+                        .docs()
+                        .iter()
+                        .map(|doc| (doc.id, None))
+                        .collect(),
+                );
+            }
             self.switch(Some(d.id), cx);
         }
         self.show(Form::Close(quit), window, cx);
@@ -1202,6 +1284,14 @@ impl Editor {
             );
         }
         document::write_file(&path, data, true)?;
+        if self.prefs.saving.record_folder(path.parent())
+            && let Err(error) = self.prefs.persist()
+        {
+            eprintln!("Could not save the last output folder. {error}");
+        }
+        if self.prefs.saving.reveal_export {
+            cx.reveal_path(&path);
+        }
         self.message(format!("Exported {}", document::name(&path)), cx);
         self.last_output = Some(path);
         self.notice_action = Some(Command::RevealOutput);
@@ -1219,11 +1309,18 @@ impl Editor {
         let id = doc.id;
         let prev = doc.path.as_deref().map(PathBuf::from);
         if !as_new && let Some(path) = prev.as_ref() {
-            self.finish_save(id, path, close, window, cx)?;
+            if let Err(error) = self.finish_save(id, path, close, window, cx) {
+                if close == Some(true) {
+                    self.quit_tabs = None;
+                }
+                return Err(error);
+            }
         } else {
-            let dir = prev
-                .as_ref()
-                .and_then(|p| p.parent().map(PathBuf::from))
+            let dir = self
+                .prefs
+                .saving
+                .folder(prev.as_deref())
+                .or_else(|| prev.as_deref().and_then(Path::parent).map(PathBuf::from))
                 .or_else(dirs::document_dir)
                 .unwrap_or_default();
             let rx = cx.prompt_for_new_path(&dir, Some(&doc.name));
@@ -1232,7 +1329,12 @@ impl Editor {
                 let _ = cx.update(|window, cx| {
                     this.update(cx, |this, cx| {
                         let result = answer.and_then(|path| {
-                            let Some(mut path) = path else { return Ok(()) };
+                            let Some(mut path) = path else {
+                                if close == Some(true) {
+                                    this.quit_tabs = None;
+                                }
+                                return Ok(());
+                            };
                             if path.extension().is_none() {
                                 path.set_extension("pdf");
                                 ensure!(
@@ -1247,6 +1349,9 @@ impl Editor {
                             this.finish_save(id, &path, close, window, cx)
                         });
                         if let Err(e) = result {
+                            if close == Some(true) {
+                                this.quit_tabs = None;
+                            }
                             this.error(e, window, cx);
                         }
                     })
@@ -1271,18 +1376,25 @@ impl Editor {
             .context("The document was closed")?
             .edit_generation();
         document::save(&mut self.session, id, path)?;
+        self.recovery.remove(id);
         if self.active == Some(id) {
             if let Some(doc) = self.session.get(id) {
                 self.markup.after_save(doc, previous);
             }
             self.preview.refresh_after_save();
         }
+        if self.prefs.saving.record_folder(path.parent())
+            && let Err(error) = self.prefs.persist()
+        {
+            eprintln!("Could not save the last output folder. {error}");
+        }
         self.prefs.remember(path);
+        self.record_reading_position(cx);
         self.last_output = Some(path.to_path_buf());
         self.message(format!("Saved {}", document::name(path)), cx);
         self.notice_action = Some(Command::RevealOutput);
         if let Some(quit) = close {
-            self.close_tab(id, cx);
+            self.close_after_confirmation(id, quit, cx);
             if quit {
                 self.ask_close(true, window, cx);
             }

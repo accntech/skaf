@@ -159,7 +159,8 @@ impl Editor {
         let upper = strength("focus-top-fade", top);
         let lower = strength("focus-bottom-fade", max_scroll - top);
         let canvas = self.colors().canvas;
-        let show = mode.hide_timer.is_some()
+        let show = self.prefs.reading.always_show_focus_toolbar
+            || mode.hide_timer.is_some()
             || mode.hovered
             || cx.has_active_drag()
             || self.page_input.focus_handle(cx).is_focused(window)

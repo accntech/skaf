@@ -5,8 +5,12 @@ use gpui_component::{FocusTrapElement as _, label::Label, live_region::LiveRegio
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, digits_only, labeled, spacer};
 
+mod appearance;
 mod new_pdf;
+mod preferences;
 mod print;
+pub(super) use new_pdf::NewPdf;
+pub(super) use preferences::Section as SettingsSection;
 pub(super) use print::PrintDefaults;
 
 fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
@@ -34,7 +38,7 @@ fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
 
 #[derive(Clone)]
 pub enum Form {
-    About,
+    Settings(SettingsSection),
     Error(String),
     MissingRecent(PathBuf),
     Close(bool),
@@ -99,6 +103,7 @@ pub struct Dialog {
     pub(super) stamp: Option<stamps::Stamp>,
     qr: Option<qr_code::Preview>,
     print: Option<Box<print::Setup>>,
+    settings: Option<Box<preferences::Setup>>,
     pub(super) input: Option<Entity<InputState>>,
     title: String,
     detail: String,
@@ -140,6 +145,9 @@ fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
                 Command::Ask(Form::Protect) => "password encrypt security",
                 Command::Unprotect => "remove password unlock decrypt security",
+                Command::Ask(Form::Settings(SettingsSection::Appearance)) => {
+                    "theme customize colors dark light accent contrast"
+                }
                 Command::Search => "search in document",
                 _ => "",
             };
@@ -296,12 +304,7 @@ impl Editor {
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
-            Form::About => (
-                "About Baya PDF",
-                format!("Version {}", baya_pdf_engine::build_info::version()),
-                "OK",
-                None,
-            ),
+            Form::Settings(_) => ("Settings", String::new(), "Done", None),
             Form::QrCode => (
                 "QR code",
                 "Text or URL".into(),
@@ -458,7 +461,7 @@ impl Editor {
             input
         });
         let submit = cx.focus_handle().tab_stop(true);
-        if input.is_none() {
+        if input.is_none() && !matches!(form, Form::Settings(_)) {
             w.focus(&submit, cx);
         }
         self.dialog = Some(Dialog {
@@ -470,6 +473,16 @@ impl Editor {
             stamp: self.make_stamp(&form, w, cx),
             qr: None,
             print: None,
+            settings: if let Form::Settings(section) = form {
+                Some(Box::new(preferences::Setup::new(
+                    &self.prefs,
+                    section,
+                    w,
+                    cx,
+                )))
+            } else {
+                None
+            },
             return_focus,
             scope: cx.focus_handle(),
             document: if matches!(form, Form::Close(_)) {
@@ -505,6 +518,9 @@ impl Editor {
     }
 
     pub fn close_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Err(error) = self.apply_settings(window, cx) {
+            self.message(format!("Could not save the latest settings. {error}"), cx);
+        }
         if self
             .dialog
             .as_ref()
@@ -570,7 +586,11 @@ impl Editor {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
         }
         match form {
-            Form::About | Form::Error(_) | Form::MissingRecent(_) => {}
+            Form::Settings(_) => {
+                self.save_settings(w, cx);
+                return Ok(());
+            }
+            Form::Error(_) | Form::MissingRecent(_) => {}
             Form::QrCode => {
                 let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
                 self.export("QR code.png".into(), qr.png()?, w, cx);
@@ -868,7 +888,13 @@ impl Editor {
                     }
                 },
             )
-            .children(validation);
+            .when(d.settings.is_none(), |s| s.children(validation.take()));
+
+        if let Some(setup) = &d.settings {
+            body = setup
+                .view(c, width, cx)
+                .children(validation.map(|v| div().mx(px(20.)).mb(px(10.)).flex_none().child(v)));
+        }
 
         if palette {
             let query = d
@@ -937,13 +963,22 @@ impl Editor {
             .relative()
             .top(px((1. - progress) * 12.))
             .w_full()
-            .max_w(px(if printing && !compact { 920. } else { 576. }))
+            .max_w(px(if printing && !compact {
+                920.
+            } else if d.settings.is_some() {
+                892.
+            } else {
+                576.
+            }))
             .when(printing, |s| s.h(px(700.)))
+            .when(d.settings.is_some(), |s| {
+                s.h(px(if width < 700. { 612. } else { 588. }))
+            })
             .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
             .squircle_frame(ui::surface::DIALOG, c.bg, c.line)
             .shadow_lg()
             .child(body)
-            .when(!palette && !nested, |s| {
+            .when(!palette && !nested && d.settings.is_none(), |s| {
                 let mut footer = row()
                     .flex_none()
                     .border_t_1()

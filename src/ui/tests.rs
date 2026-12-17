@@ -1498,7 +1498,7 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
             view.update(|w, cx| {
                 editor.update(cx, |e, cx| {
                     e.prefs.dark = dark;
-                    super::set_theme(dark, w, cx);
+                    e.colors = crate::ui::appearance::apply(&mut e.prefs, w, cx);
                     e.reveal_page(0);
                     e.reveal_grid_page(0);
                     cx.notify();

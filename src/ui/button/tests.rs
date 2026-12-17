@@ -1,4 +1,4 @@
-use super::{Colors, Command, Editor, Preferences, Root, Tool, set_theme};
+use super::{Colors, Command, Editor, Preferences, Root, Tool};
 use gpui::{
     AppContext as _, Hsla, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
     rgb, size,
@@ -97,6 +97,56 @@ fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn settings_sidebar_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let window = cx.open_window(size(px(1040.), px(740.)), |w, cx| {
+        let view = cx.new(|cx| {
+            let prefs = Preferences {
+                dark: true,
+                ..Default::default()
+            };
+            let mut editor = Editor::new(vec![], prefs, w, cx);
+            editor.show(
+                crate::dialogs::Form::Settings(crate::SettingsSection::General),
+                w,
+                cx,
+            );
+            editor
+        });
+        Root::new(view, w, cx)
+    });
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let id = "section-Appearance";
+    let modifiers = Modifiers::default();
+    let colors = Colors::new(true);
+    let hovered = Hsla::from(colors.hover.opacity(0.5));
+    let selected = Hsla::from(colors.tint);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(250));
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    let center = cx.debug_bounds(id).unwrap().center();
+    cx.simulate_mouse_move(center, None, modifiers);
+    cx.update(|w, cx| w.draw(cx).clear(cx));
+    cx.background_executor
+        .advance_clock(Duration::from_millis(150));
+    // Select the row, then press it again while it is already selected.
+    for expected in [hovered, selected] {
+        assert_eq!(fill(&mut cx, id), expected);
+        cx.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        assert_eq!(fill(&mut cx, id), expected);
+        cx.simulate_mouse_up(center, MouseButton::Left, modifiers);
+        assert_eq!(fill(&mut cx, id), expected);
+        cx.background_executor
+            .advance_clock(Duration::from_millis(150));
+        assert_eq!(fill(&mut cx, id), selected);
+    }
+}
+
+#[gpui::test]
 fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -117,7 +167,7 @@ fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
         cx.update(|w, cx| {
             editor.update(cx, |s, cx| {
                 s.prefs.dark = dark;
-                set_theme(dark, w, cx);
+                s.colors = crate::ui::appearance::apply(&mut s.prefs, w, cx);
                 s.dispatch(Command::New, w, cx);
             });
         });
