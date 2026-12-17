@@ -8,6 +8,11 @@ use crate::sources::{comment_source, import_pdf_comments};
 use craft_pdf::cos::content::Matrix;
 
 mod added_text;
+mod annotations;
+mod content;
+mod document;
+mod forms;
+mod pages;
 
 /// Whether the opening password allows an edit (§7.6.4.2, Table 22).
 pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> Result<(), EditError> {
@@ -472,9 +477,12 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                 .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid("the rotation angle must be a finite number".into())))?;
             baya_pdf_edit::ImageChange::Transform(t)
         }
-        ImageEdit::Flip { horizontal } => {
-            baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), 0, *horizontal, !*horizontal))
-        }
+        ImageEdit::Flip { horizontal } => baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(
+            img.visible_rect.unwrap_or(img.rect),
+            0,
+            *horizontal,
+            !*horizontal,
+        )),
         ImageEdit::Replace { name, bytes } => {
             if img.is_form {
                 return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("grouped Form artwork cannot be replaced with a bitmap".into())));
@@ -644,33 +652,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         }
         Edit::SetInfo { key, value } => baya_pdf_organize::set_info(doc, key, value)?,
         Edit::DuplicatePages { pages, at } | Edit::DuplicatePagesIndependent { pages, at } => {
-            // A copy of a page cannot be tied back to the marks an earlier redaction of this edit
-            // applied: text put back under a mark would sit on the copy, unchecked. Fail closed.
-            if !cx.redaction_marks.is_empty() {
-                return Err(EditError::Invalid(
-                    "a batch that applies redactions can't also copy pages: the copies can't be checked against the marks; the document was not changed"
-                        .into(),
-                ));
-            }
-            if matches!(edit, Edit::DuplicatePagesIndependent { .. }) {
-                let mut order = pages.clone();
-                order.sort_unstable();
-                order.dedup();
-                if let Some(last) = order.last() {
-                    let src = doc.clone();
-                    let copied = baya_pdf_organize::import_pages_with(
-                        doc,
-                        &src,
-                        &order,
-                        at.unwrap_or_else(|| last.saturating_add(1)),
-                        baya_pdf_organize::FieldConflicts::Rename,
-                    )?;
-                    cx.renamed_fields = copied.renamed_fields;
-                }
-            } else {
-                baya_pdf_organize::duplicate_pages(doc, pages, *at)?;
-            }
-            invalidate_form_script_snapshot(cx);
+            pages::duplicate_pages(doc, cx, matches!(edit, Edit::DuplicatePagesIndependent { .. }), pages, *at)?
         }
         Edit::SpawnTemplate { name, at, rename } => {
             baya_pdf_organize::spawn_template(doc, name, *at, *rename)?;
@@ -683,16 +665,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::SetPageBox { pages, which, spec } => baya_pdf_organize::set_page_box(doc, pages, *which, *spec)?,
         Edit::SetTransition { pages, spec } => baya_pdf_organize::set_transition(doc, pages, spec)?,
         Edit::InsertPagesFrom { name, bytes, pages, at, field_conflicts } => {
-            let src = crate::sources::open_source_into(name, bytes, doc)?;
-            let pages = match pages {
-                Some(p) => p.clone(),
-                None => (0..baya_pdf_organize::page_count(&src)?).collect(),
-            };
-            // The file's bookmarks come along under one named after it, as in Combine Files.
-            let title = std::path::Path::new(name).file_stem().map_or_else(|| name.clone(), |s| s.to_string_lossy().into_owned());
-            let outcome = baya_pdf_organize::insert_file_pages(doc, &src, &title, &pages, *at, *field_conflicts)?;
-            cx.renamed_fields = outcome.renamed_fields;
-            invalidate_form_script_snapshot(cx);
+            pages::insert_pages_from(doc, cx, name, bytes, pages, *at, *field_conflicts)?
         }
         Edit::AddBookmark { parent, index, title, page, left, top } => {
             baya_pdf_organize::add_bookmark_at(doc, parent, *index, title, *page, *left, *top)?;
@@ -711,26 +684,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::BookmarksFromStructure => {
             baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &crate::suggest_outline::structure_entries(doc).0)?;
         }
-        Edit::BookmarksFromTextStyles { levels } => {
-            if levels.is_empty() {
-                return Err(EditError::Invalid("choose a text style for at least one bookmark level".into()));
-            }
-            // Each line goes to the first level whose style it is in: a style given again, or one
-            // within the size tolerance of an earlier level's, would leave its level empty.
-            for (i, a) in levels.iter().enumerate() {
-                if let Some(j) = levels.iter().skip(i.saturating_add(1)).position(|b| a.matches(b)) {
-                    let (first, second) = (i.saturating_add(1), i.saturating_add(j).saturating_add(2));
-                    return Err(EditError::Invalid(format!(
-                        "bookmark levels {first} and {second} have the same text style: choose a different one for each level"
-                    )));
-                }
-            }
-            let entries = crate::text_style_bookmarks::headings(doc, levels);
-            if entries.is_empty() {
-                return Err(EditError::Invalid("no text is set in the chosen styles".into()));
-            }
-            baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &entries)?;
-        }
+        Edit::BookmarksFromTextStyles { levels } => pages::bookmarks_from_text_styles(doc, levels)?,
         Edit::NumberPages { from, to, style, prefix, first } => baya_pdf_organize::number_pages(doc, *from, *to, *style, prefix, *first)?,
         Edit::AddMeasurement(m) => {
             measure::add(doc, m, &cx.meta())?;
@@ -745,48 +699,12 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::AddRoundedRectangle { annotation, radius, squircle } => {
             crate::comments::rectangle::add(doc, annotation, *radius, *squircle, &cx.meta())?
         }
-        Edit::PasteComments { xfdf, page, offset } => {
-            // Names from the edit's own id generator: unique to this paste within the document.
-            let prefix = cx.meta().id;
-            let report = baya_pdf_xfdf::import_comments(doc, xfdf, Some(*page), Some(&prefix), *offset)?;
-            if report.comments == 0 {
-                return Err(EditError::Invalid("the clipboard holds no comments".into()));
-            }
-            note_skipped(doc, &report);
-            note_actions_dropped(doc, &report);
-        }
+        Edit::PasteComments { xfdf, page, offset } => annotations::paste_comments(doc, cx, xfdf, *page, *offset)?,
         Edit::AddCustomStamp { page, rect, name, file, author, line } => {
-            let src = mark_source(doc, file)?;
-            let line = line.as_deref().map(str::trim).filter(|l| !l.is_empty()).map(|l| l.chars().take(crate::MAX_STAMP_LINE).collect::<String>());
-            let picture = (src.size.0.max(1.0), src.size.1.max(1.0));
-            // A text line adds its band under the picture, and widens the stamp to fit (#1741).
-            let (sw, sh) = baya_pdf_annot::custom_stamp_size(picture, line.as_deref());
-            let natural = rect[2] == rect[0] && rect[3] == rect[1];
-            let rotation = baya_pdf_organize::page_rotation(doc, *page)?;
-            // The picture as displayed: a quarter turn swaps its sides in user space.
-            let (dw, dh) = if matches!(rotation, 90 | 270) { (sh, sw) } else { (sw, sh) };
-            let rect = if natural {
-                let k = (200.0 / sw.max(sh)).min(1.0);
-                let (w, h) = (dw * k, dh * k);
-                [rect[0] - w / 2.0, rect[1] - h / 2.0, rect[0] + w / 2.0, rect[1] + h / 2.0]
-            } else {
-                fit_picture(*rect, dw, dh)
-            };
-            let shape = Shape::CustomStamp { rect, name: name.clone(), picture: src.xobject, image: src.image, size: picture, line };
-            let style = baya_pdf_annot::Style::default_for(&shape);
-            let new = NewAnnotation { page: *page, shape, style, contents: name.clone(), author: author.clone() };
-            let index = baya_pdf_annot::add_annotation(doc, &new, &cx.meta())?;
-            baya_pdf_annot::orient_image_stamp(doc, *page, index, rotation)?;
+            annotations::add_custom_stamp(doc, cx, (*page, *rect), name, file, author, line)?
         }
         Edit::AddModel3d { page, rect, model, poster, activation, name } => {
-            // A file that is not a model is refused before its poster is brought in.
-            baya_pdf_annot::check_model(model)?;
-            let poster = match poster {
-                Some(file) => Some(model_poster(doc, *rect, file)?),
-                None => None,
-            };
-            let new = baya_pdf_annot::NewModel3d { page: *page, rect: *rect, model, activation: *activation, poster, contents: name };
-            baya_pdf_annot::add_3d_model(doc, &new, &cx.meta())?;
+            annotations::add_model3d(doc, cx, (*page, *rect), model, poster, activation, name)?
         }
         Edit::DeleteAnnotation { page, index } => baya_pdf_annot::delete_annotation(doc, *page, *index)?,
         Edit::SetAnnotationContents { page, index, text } => baya_pdf_annot::set_contents(doc, *page, *index, text, &cx.meta())?,
@@ -799,77 +717,19 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::EraseInk { page, index, path, radius } => {
             baya_pdf_annot::erase_ink(doc, *page, *index, path, *radius, &cx.meta())?;
         }
-        Edit::FixHairlines { pages, settings } => {
-            let fixed = baya_pdf_edit::fix_hairlines(doc, pages, settings)?;
-            if fixed.lines == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("no hairlines found on those pages".into())));
-            }
-        }
-        Edit::RenameInk { from, to } => {
-            let done = baya_pdf_edit::rename_ink(doc, from, to)?;
-            if !done.complete {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(format!(
-                    "the rename stopped at a limit or an object it couldn't read, so a colour space may still name the ink {from}; the document was not changed"
-                ))));
-            }
-            if done.spaces == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("no colour space names the ink {from}"))));
-            }
-        }
+        Edit::FixHairlines { pages, settings } => content::fix_hairlines(doc, pages, settings)?,
+        Edit::RenameInk { from, to } => content::rename_ink(doc, from, to)?,
         Edit::AddAttachment { name, bytes, description, mime } => {
             baya_pdf_organize::add_attachment(doc, name, bytes, description.as_deref(), mime.as_deref(), cx.date.as_deref())?;
         }
         Edit::DeleteAttachment { key } => baya_pdf_organize::delete_attachment(doc, key)?,
-        Edit::ConvertColours { pages, settings } => {
-            let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, t: baya_pdf_edit::ColourTarget| {
-                let target = match t {
-                    baya_pdf_edit::ColourTarget::Gray => baya_pdf_optimize::ImageTarget::Gray,
-                    baya_pdf_edit::ColourTarget::Rgb => baya_pdf_optimize::ImageTarget::Rgb,
-                    baya_pdf_edit::ColourTarget::Cmyk => baya_pdf_optimize::ImageTarget::Cmyk,
-                };
-                baya_pdf_optimize::recolour_image(doc, s, target)
-            };
-            let done = baya_pdf_edit::convert_colours(doc, pages, settings, &mut recolour)?;
-            if done.colours == 0 && done.images == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("nothing on those pages needed converting".into())));
-            }
-        }
-        Edit::ConvertSpotsToProcess { inks } => {
-            let done = baya_pdf_edit::convert_spots_to_process(doc, inks)?;
-            if done.converted() == 0 {
-                let why = done.refused.first().map_or_else(
-                    || "no spot ink to convert was found".to_owned(),
-                    |r| {
-                        if r.ink.is_empty() {
-                            format!("nothing was converted: {}", r.reason)
-                        } else {
-                            format!("nothing was converted: {} ({})", r.reason, r.ink)
-                        }
-                    },
-                );
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(why)));
-            }
-        }
+        Edit::ConvertColours { pages, settings } => content::convert_colours(doc, pages, settings)?,
+        Edit::ConvertSpotsToProcess { inks } => content::convert_spots_to_process(doc, inks)?,
         Edit::EditAttachmentDescription { key, description } => {
             baya_pdf_organize::set_attachment_description(doc, key, description.as_deref())?;
         }
         Edit::ReplaceText { page, quads, text, author, strike, caret } => {
-            // One `/NM` each: the strikeout is grouped with the caret, and XFDF names that link by
-            // the caret's `/NM` (#2666).
-            let (strike_meta, caret_meta) = (cx.meta(), cx.meta());
-            baya_pdf_annot::add_text_replacement(
-                doc,
-                baya_pdf_annot::TextReplacement {
-                    page: *page,
-                    quads,
-                    replacement: text,
-                    author,
-                    strike,
-                    caret,
-                    strike_meta: &strike_meta,
-                    caret_meta: &caret_meta,
-                },
-            )?;
+            annotations::replace_text(doc, cx, *page, quads, text, author, (strike, caret))?
         }
         Edit::MarkAnnotation { page, index, marked, author } => {
             baya_pdf_annot::set_marked(doc, *page, *index, *marked, author, &cx.meta())?;
@@ -897,16 +757,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             crate::comments::rectangle::set(doc, *page, *index, *radius, *squircle, &cx.meta())?
         }
         Edit::StyleAnnotation { page, index, color, opacity, width, endings } => {
-            let meta = cx.meta();
-            crate::comments::style_annotation(
-                doc,
-                *page,
-                *index,
-                baya_pdf_annot::StyleChange { color: *color, opacity: *opacity, width: *width, endings: endings.clone() },
-                &meta,
-            )?;
-            crate::comments::underline::apply(doc, *page, *index, None)?;
-            crate::comments::rectangle::apply(doc, *page, *index)?;
+            annotations::style_annotation(doc, cx, (*page, *index), *color, *opacity, *width, endings)?
         }
         Edit::FillAnnotation { page, index, fill } => crate::comments::set_fill(doc, *page, *index, *fill, &cx.meta())?,
         Edit::PartOpacity { page, index, fill, text } => {
@@ -918,118 +769,13 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::BorderColorAnnotation { page, index, color } => baya_pdf_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
         Edit::BorderShapeAnnotation { page, index, shape } => baya_pdf_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
         Edit::SetAnnotationInfo { page, index, author, subject, icon } => {
-            let meta = cx.meta();
-            if icon.is_some() {
-                crate::comments::restyle_note(doc, *page, *index, true, |doc| {
-                    baya_pdf_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), *icon, &meta)
-                })?;
-            } else {
-                baya_pdf_annot::set_info(doc, *page, *index, author.as_deref(), subject.as_deref(), None, &meta)?;
-            }
+            annotations::set_annotation_info(doc, cx, *page, *index, author, subject, *icon)?
         }
-        Edit::SetFieldValue { name, value } => {
-            let mut set = |doc: &mut craft_pdf::cos::Document, value: &FieldValue| match cx.js.as_mut() {
-                Some(js) => baya_pdf_forms::set_value_with(doc, name, value, js),
-                None => baya_pdf_forms::set_value(doc, name, value),
-            };
-            // A date typed by another of an XFA date field's patterns is kept in the first, before
-            // the field's format reads it more loosely (`18OCT16` in a `YYYYMMDD|DDMMMYY` field is
-            // the 18th of October 2016, not a day of 2018).
-            let laid_out = baya_pdf_xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
-            let typed = if laid_out { xfa::typed_date(doc, cx.xfa.as_deref(), name, value) } else { None };
-            set(doc, typed.as_ref().unwrap_or(value))?;
-        }
-        Edit::ApplyScriptChanges { changes } => match cx.js.as_mut() {
-            Some(js) => {
-                js.invalidate_field_snapshots();
-                baya_pdf_forms::apply_script_changes(doc, changes, js)?;
-            }
-            None => baya_pdf_forms::apply_script_changes(doc, changes, &mut baya_pdf_forms::NoScripts)?,
-        },
-        Edit::XfaEvent { som, activity } => {
-            let tpl = cx.xfa.clone().ok_or_else(|| EditError::Invalid("this is not a laid-out XFA form, or JavaScript is off".into()))?;
-            let highlight = cx.highlight();
-            let mut run = xfa::XfaRun {
-                page_count: cx.pages,
-                out: &mut cx.xfa_out,
-                datasets: cx.xfa_datasets,
-                ran_away: false,
-                highlight,
-                time_scale: cx.xfa_time_scale,
-                answers: std::mem::take(&mut cx.xfa_answers),
-                relaid: false,
-            };
-            let ran = if matches!(activity.as_str(), "enter" | "exit") {
-                xfa::on_focus(doc, &tpl, som, activity, &mut run).map(|changes| changes.is_empty())
-            } else {
-                xfa::on_event(doc, &tpl, som, activity, &mut run).map(|()| false)
-            };
-            cx.xfa_datasets = run.datasets;
-            cx.xfa_ran_away |= run.ran_away;
-            // The next XFA run of a batch starts from the page count this one left.
-            cx.pages = run.page_count;
-            cx.xfa_relaid |= run.relaid;
-            // The next edit of a batch reads the highlight this one's scripts set.
-            let on = run.highlight;
-            cx.set_highlight(on);
-            // A form laid out again changed, whatever its scripts counted.
-            cx.xfa_unchanged = ran.map_err(EditError::Invalid)? && !cx.xfa_relaid;
-        }
-        Edit::SetFieldImage { name, image } | Edit::SetFieldImageTarget { name, image, .. } => {
-            let object = match edit {
-                Edit::SetFieldImageTarget { object, .. } => Some(*object),
-                _ => None,
-            };
-            if object.is_some_and(|object| !baya_pdf_forms::fields(doc).iter().any(|f| f.name == *name && f.obj == object)) {
-                return Err(EditError::Invalid("the selected image field is no longer available".into()));
-            }
-            // As filling a value does: a read-only field keeps its picture.
-            let read_only = |f: &baya_pdf_forms::Field| f.name == *name && f.read_only() && object.is_none_or(|object| f.obj == object);
-            if baya_pdf_forms::fields(doc).iter().any(read_only) {
-                return Err(baya_pdf_forms::FormError::ReadOnly(name.clone()).into());
-            }
-            let (img, _) = embed_image(doc, name, image)?;
-            let px = match &*doc.get(img) {
-                craft_pdf::cos::Object::Stream(s) => (s.dict.int(b"Width").unwrap_or(1) as u32, s.dict.int(b"Height").unwrap_or(1) as u32),
-                _ => (1, 1),
-            };
-            // An XFA image field keeps the picture in the data too (as Designer saves it), and a
-            // laid-out form shows it from there: so only pictures the layout can show, and only
-            // for image fields (a laid-out one carries its SOM path; a static form's field name
-            // is its path).
-            let is_xfa = baya_pdf_xfa::read_packets(doc).ok().flatten().is_some();
-            let image_field =
-                is_xfa && baya_pdf_forms::fields(doc).iter().any(|f| f.name == *name && f.button == Some(baya_pdf_forms::af::ButtonAction::ImportIcon));
-            if image_field {
-                let Some(content_type) = image_content_type(image) else {
-                    return Err(EditError::Invalid(format!("{name}: an XFA form keeps a PNG, JPEG, GIF, BMP or TIFF picture; choose one of those")));
-                };
-                baya_pdf_forms::set_button_icon_target(doc, name, object, img, px)?;
-                let som = baya_pdf_xfa::fields_by_som(doc).into_iter().find(|(_, n)| n == name).map(|(s, _)| s).unwrap_or_else(|| name.clone());
-                // Bindings belong to the template and still apply when scripts are disabled.
-                let template = cx.xfa.clone().or_else(|| xfa::template(doc));
-                let path = match template.as_deref() {
-                    Some(tpl) => baya_pdf_xfa::data_path(tpl, &som),
-                    None => baya_pdf_xfa::som_to_path(&som),
-                };
-                let r = baya_pdf_xfa::write_data_image(doc, &path, content_type, image, cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
-                if !r.written && r.warnings.is_empty() {
-                    return Err(EditError::Write(format!("{name}: the picture could not be written into the form's data")));
-                }
-                cx.xfa_datasets = r.stream.or(cx.xfa_datasets);
-                cx.xfa_out.errors.extend(r.warnings);
-                xfa_after_data_change(doc, cx, false)?;
-            } else {
-                baya_pdf_forms::set_button_icon_target(doc, name, object, img, px)?;
-            }
-        }
-        Edit::ResetForm { names } => {
-            if let Some(js) = cx.js.as_mut() {
-                baya_pdf_forms::reset_with_formatting(doc, names.as_deref(), js, !cx.defer_reset_callbacks)?;
-            } else {
-                baya_pdf_forms::reset(doc, names.as_deref())?;
-            }
-        }
+        Edit::SetFieldValue { name, value } => forms::set_field_value(doc, cx, name, value)?,
+        Edit::ApplyScriptChanges { changes } => forms::apply_script_changes(doc, cx, changes)?,
+        Edit::XfaEvent { som, activity } => forms::xfa_event(doc, cx, som, activity)?,
+        Edit::SetFieldImage { name, image } | Edit::SetFieldImageTarget { name, image, .. } => forms::set_field_image(doc, cx, edit, name, image)?,
+        Edit::ResetForm { names } => forms::reset_form(doc, cx, names)?,
         Edit::AddField { page, rect, kind, name } => {
             baya_pdf_forms::add_field(doc, *page, *rect, kind, name.as_deref())?;
             invalidate_form_script_snapshot(cx);
@@ -1038,12 +784,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             baya_pdf_forms::set_props(doc, name, props)?;
             invalidate_form_script_snapshot(cx);
         }
-        Edit::DuplicateField { name, pages } => {
-            if baya_pdf_forms::duplicate_field(doc, name, pages)? == 0 {
-                return Err(EditError::Form(baya_pdf_forms::FormError::Invalid(format!("{name} is already on those pages"))));
-            }
-            invalidate_form_script_snapshot(cx);
-        }
+        Edit::DuplicateField { name, pages } => forms::duplicate_field(doc, cx, name, pages)?,
         Edit::PasteField { name, widgets, page, offset } => {
             baya_pdf_forms::paste_field(doc, name, widgets, *page, *offset)?;
         }
@@ -1062,16 +803,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::SetTabOrder { pages, order } => baya_pdf_forms::set_tab_order(doc, pages, *order)?,
         Edit::MoveInTabOrder { name, earlier } => baya_pdf_forms::move_in_tab_order(doc, name, *earlier)?,
         // As after a script edit: the values the new order gives show at once.
-        Edit::SetCalculationOrder { names } => {
-            baya_pdf_forms::set_calculation_order(doc, names)?;
-            if let Some(js) = cx.js.as_mut() {
-                js.invalidate_calculations();
-            }
-            match cx.js.as_mut() {
-                Some(js) => baya_pdf_forms::recalculate_with(doc, js)?,
-                None => baya_pdf_forms::recalculate(doc)?,
-            };
-        }
+        Edit::SetCalculationOrder { names } => forms::set_calculation_order(doc, cx, names)?,
         Edit::SetInitialView(v) => baya_pdf_organize::set_initial_view(doc, v)?,
         Edit::AutoTagText => {
             a11y::autotag_text(doc).map_err(|e| EditError::Accessibility(e.to_string()))?;
@@ -1092,16 +824,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::EditTextLine { page, line, text } => {
             baya_pdf_edit::replace_line(doc, *page, *line, text)?;
         }
-        Edit::SetFieldScript { name, event, script } => {
-            baya_pdf_forms::set_field_script(doc, name, event, script.as_deref())?;
-            if let Some(js) = cx.js.as_mut() {
-                js.invalidate_calculations();
-            }
-            match cx.js.as_mut() {
-                Some(js) => baya_pdf_forms::recalculate_with(doc, js)?,
-                None => baya_pdf_forms::recalculate(doc)?,
-            };
-        }
+        Edit::SetFieldScript { name, event, script } => forms::set_field_script(doc, cx, name, event, script)?,
         Edit::ConvertPdfA { level } => {
             baya_pdf_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
         }
@@ -1123,15 +846,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::EditTextBlock { page, block, text, style } => {
             added_text::rewrite(doc, *page, *block, text, style)?;
         }
-        Edit::PrepareText { page } => {
-            let result = baya_pdf_edit::text::forms::prepare(doc, *page)?;
-            if result.expanded == 0 && result.repaired_fonts == 0 {
-                return Err(EditError::Invalid(
-                    result.refused.first().cloned().unwrap_or_else(|| "this page has no supported grouped text to prepare".into()),
-                ));
-            }
-            cx.prepared = Some(result);
-        }
+        Edit::PrepareText { page } => content::prepare_text(doc, cx, *page)?,
         Edit::RegisterTextFont { page, bytes } => {
             baya_pdf_edit::text::register_text_font(doc, *page, bytes)?;
         }
@@ -1159,97 +874,19 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             let date = cx.today;
             baya_pdf_edit::update_header_footer(doc, old, pages, settings, &baya_pdf_edit::Context { date })?;
         }
-        Edit::AddWatermark { pages, settings, replace, file } => {
-            let mut s = settings.clone();
-            if let Some(f) = file {
-                s.source = Some(mark_source(doc, f)?);
-            }
-            baya_pdf_edit::add_watermark(doc, pages, &s, *replace)?
-        }
-        Edit::AddBackground { pages, settings, replace, file } => {
-            let mut s = settings.clone();
-            if let Some(f) = file {
-                s.source = Some(mark_source(doc, f)?);
-            }
-            baya_pdf_edit::add_background(doc, pages, &s, *replace)?
-        }
-        Edit::RemoveMarks { kind } => {
-            let n = baya_pdf_model::pages(doc).len();
-            if baya_pdf_edit::remove_marks(doc, &(0..n).collect::<Vec<_>>(), *kind)? == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("there is nothing to remove".into())));
-            }
-        }
-        Edit::RemoveBates => {
-            let n = baya_pdf_model::pages(doc).len();
-            if baya_pdf_edit::remove_bates(doc, &(0..n).collect::<Vec<_>>())? == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(
-                    "there are no marked Bates numbers to remove (ones Baya PDF added as headers and footers without the Bates marker come off with Remove header & footer)"
-                        .into(),
-                )));
-            }
-        }
+        Edit::AddWatermark { pages, settings, replace, file } => content::add_watermark(doc, pages, settings, *replace, file)?,
+        Edit::AddBackground { pages, settings, replace, file } => content::add_background(doc, pages, settings, *replace, file)?,
+        Edit::RemoveMarks { kind } => content::remove_marks(doc, *kind)?,
+        Edit::RemoveBates => content::remove_bates(doc)?,
         Edit::AddText { page, text } => {
             baya_pdf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
         }
-        Edit::AddImage { page, rect, name, bytes } => {
-            let (image, natural) = embed_image(doc, name, bytes)?;
-            let rect = match rect {
-                Some(r) => *r,
-                None => {
-                    let p = baya_pdf_model::pages(doc).swap_remove(*page);
-                    let (pw, ph) = p.display_size(doc);
-                    let k = ((pw * 0.8) / natural.0).min((ph * 0.8) / natural.1).min(1.0);
-                    let (w, h) = (natural.0 * k, natural.1 * k);
-                    [(pw - w) / 2.0, (ph - h) / 2.0, (pw + w) / 2.0, (ph + h) / 2.0]
-                }
-            };
-            baya_pdf_edit::add_content(doc, *page, &AddedContent::Image(baya_pdf_edit::AddedImage::new(rect, image)))?;
-        }
+        Edit::AddImage { page, rect, name, bytes } => content::add_image(doc, *page, *rect, name, bytes)?,
         Edit::UpdateContent { page, index, content } => baya_pdf_edit::update_content(doc, *page, *index, content)?,
         Edit::DeleteContent { page, index } => baya_pdf_edit::delete_content(doc, *page, *index)?,
-        Edit::ReplaceImage { page, index, name, bytes } => {
-            let item = baya_pdf_edit::list_added(doc).into_iter().filter(|a| a.page == *page).nth(*index);
-            let Some(AddedContent::Image(old)) = item.map(|a| a.content) else {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("that item is not an image".into())));
-            };
-            let (image, _) = embed_image(doc, name, bytes)?;
-            baya_pdf_edit::update_content(doc, *page, *index, &AddedContent::Image(baya_pdf_edit::AddedImage { image, ..old }))?;
-        }
-        Edit::PasteContent { page, content, file } => {
-            let content = match content {
-                AddedContent::Text(_) => content.clone(),
-                AddedContent::Image(img) => {
-                    let Some((name, bytes)) = file else {
-                        return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("a pasted image needs its picture".into())));
-                    };
-                    // The same picture in this document (copied here, pasted here before, or an
-                    // identical file): drawn again from the one image object rather than stored twice.
-                    let image = if copy_image::is_picture(doc, img.image, bytes) {
-                        img.image
-                    } else {
-                        match copy_image::added_picture(doc, bytes) {
-                            Some(image) => image,
-                            None => embed_image(doc, name, bytes)?.0,
-                        }
-                    };
-                    AddedContent::Image(baya_pdf_edit::AddedImage { image, ..img.clone() })
-                }
-            };
-            baya_pdf_edit::add_content(doc, *page, &content)?;
-        }
-        Edit::ApplyRedactions { pages } => {
-            let model = baya_pdf_model::pages(doc);
-            cx.redaction_marks.extend(
-                baya_pdf_redact::marks(doc)
-                    .into_iter()
-                    .filter(|m| pages.as_ref().is_none_or(|p| p.contains(&m.page)))
-                    .filter_map(|m| model.get(m.page).map(|p| (p.obj, m))),
-            );
-            let report = baya_pdf_redact::apply(doc, pages.as_deref())?;
-            cx.redaction_overlays.extend(report.overlays);
-            cx.redaction_elsewhere = Some(report.still_holding);
-            cx.redaction_identification = report.identification;
-        }
+        Edit::ReplaceImage { page, index, name, bytes } => content::replace_image(doc, *page, *index, name, bytes)?,
+        Edit::PasteContent { page, content, file } => content::paste_content(doc, *page, content, file)?,
+        Edit::ApplyRedactions { pages } => content::apply_redactions(doc, cx, pages)?,
         Edit::ClearRedactions => {
             baya_pdf_redact::clear_marks(doc, None)?;
         }
@@ -1272,112 +909,21 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             let src = comment_source(bytes).map_err(|p| EditError::Source(format!("{name}: {p}")))?;
             import_pdf_comments(doc, &src)?;
         }
-        Edit::ImportData { name, bytes } => {
-            // An XFA form takes XFA data files (XDP, datasets, or a data document) as its data;
-            // XFDF, FDF, Acrobat's XML and tables go the usual way.
-            let text = (baya_pdf_xfa::read_packets(doc).ok().flatten().is_some()).then(|| decode_data_file(bytes)).flatten();
-            match text {
-                Some(Ok(text)) if is_xfa_data_file(&text) => {
-                    let expect_root = cx.xfa.as_ref().and_then(|t| t.root.common.name.clone());
-                    let r =
-                        baya_pdf_xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
-                    cx.xfa_datasets = r.stream.or(cx.xfa_datasets);
-                    cx.xfa_out.errors.extend(r.warnings);
-                    cx.xfa_out.console.push(format!("Imported XFA data: {} node(s)", r.nodes));
-                    xfa_after_data_change(doc, cx, true)?;
-                }
-                Some(Err(why)) if !bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") => return Err(EditError::Invalid(why)),
-                _ => {
-                    // A PDF with bytes before its header, within the 1,024 the reader allows, is read
-                    // as a PDF when it is not a data file. A file the PDF reader cannot open keeps
-                    // the data importer's error.
-                    let mut data = doc.clone();
-                    match baya_pdf_xfdf::import(&mut data, bytes) {
-                        Ok(report) => {
-                            // The importer hands back what the form refused. When that is all the
-                            // file gave, nothing was imported: say so, and leave the document
-                            // (and its Undo and Redo) as it was.
-                            if report.fields == 0 && report.comments == 0 && !report.rejected.is_empty() {
-                                return Err(baya_pdf_xfdf::DataError::Refused(listed_names(&report.rejected)).into());
-                            }
-                            note_skipped(&mut data, &report);
-                            note_actions_dropped(&mut data, &report);
-                            note_rejected(&mut data, &report);
-                            *doc = data;
-                        }
-                        Err(e) if bytes[..bytes.len().min(1024)].windows(5).any(|w| w == b"%PDF-") => match comment_source(bytes) {
-                            Ok(src) => import_pdf_comments(doc, &src)?,
-                            Err(SourceProblem::Unreadable(_)) => return Err(e.into()),
-                            Err(p) => return Err(EditError::Source(format!("{name}: {p}"))),
-                        },
-                        Err(e) => return Err(e.into()),
-                    }
-                }
-            }
-        }
+        Edit::ImportData { name, bytes } => document::import_data(doc, cx, name, bytes)?,
         Edit::RemoveHidden { which } => {
             baya_pdf_redact::sanitize::remove_hidden(doc, which)?;
         }
         Edit::Sanitize => {
             baya_pdf_redact::sanitize::sanitize(doc)?;
         }
-        Edit::Flatten { comments, fields } => {
-            // An XFA form's fields baked into the pages: the XFA goes too, or Adobe's viewers
-            // would lay the form out again from its template over the baked pages. A dynamic
-            // form that was never laid out keeps its XFA: without it only placeholders remain.
-            let shape = (*fields).then(|| baya_pdf_xfa::xfa_shape(doc)).flatten();
-            let n = baya_pdf_model::pages(doc).len();
-            baya_pdf_edit::flatten(doc, &(0..n).collect::<Vec<_>>(), *comments, *fields)?;
-            match shape {
-                Some(shape) if shape.strippable() => strip_xfa(doc, cx)?,
-                Some(_) => cx.xfa_removed.push("The XFA was kept: this dynamic form was not laid out, so its fields were not baked in".into()),
-                None => {}
-            }
-        }
-        Edit::XfaToStatic => {
-            let Some(shape) = baya_pdf_xfa::xfa_shape(doc) else {
-                return Err(EditError::Invalid("this document is not an XFA form".into()));
-            };
-            if !shape.strippable() {
-                return Err(EditError::Invalid("this dynamic XFA form was not laid out, so there is no static form to keep".into()));
-            }
-            strip_xfa(doc, cx)?;
-        }
+        Edit::Flatten { comments, fields } => document::flatten(doc, cx, *comments, *fields)?,
+        Edit::XfaToStatic => document::xfa_to_static(doc, cx)?,
         Edit::FlattenFillSign => {
             let n = baya_pdf_model::pages(doc).len();
             baya_pdf_edit::flatten_fill_sign(doc, &(0..n).collect::<Vec<_>>())?;
         }
-        Edit::Protect(p) => {
-            p.validate()?;
-            let seed = cx.entropy()?;
-            // Without a permissions password nothing is restricted, so the owner password is a
-            // random one nobody needs.
-            let random_owner = match p.permissions_password {
-                Some(_) => String::new(),
-                None => cx.entropy()?.iter().map(|b| format!("{b:02x}")).collect(),
-            };
-            let params = craft_pdf::cos::NewEncryption {
-                algorithm: p.algorithm,
-                user_password: p.open_password.as_deref().unwrap_or(""),
-                owner_password: p.permissions_password.as_deref().unwrap_or(&random_owner),
-                permissions: p.permission_bits(),
-                encrypt_metadata: p.encrypt_metadata,
-                seed,
-            };
-            // RC4-40 and RC4-128 are refused by `set_encryption` (RFC 7465); the legacy
-            // entry point is only for a file that must stay readable by a reader without AES.
-            if params.algorithm.is_legacy() {
-                doc.set_encryption_legacy(&params).map_err(|e| EditError::Protection(e.to_string()))?;
-            } else {
-                doc.set_encryption(&params).map_err(|e| EditError::Protection(e.to_string()))?;
-            }
-        }
-        Edit::RemoveProtection => {
-            if doc.output_handler().is_none() {
-                return Err(EditError::Protection("the document isn't protected".into()));
-            }
-            doc.remove_encryption();
-        }
+        Edit::Protect(p) => document::protect(doc, cx, p)?,
+        Edit::RemoveProtection => document::remove_protection(doc)?,
         Edit::Batch { edits, .. } => run_batch(doc, edits, cx)?,
     }
     Ok(())

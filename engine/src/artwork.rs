@@ -3,9 +3,9 @@
 
 use std::ops::Range;
 
+use baya_pdf_edit::EditError;
 use craft_pdf::cos::content::{Matrix, Op, Pieces, serialize_ops};
 use craft_pdf::cos::{DecodeBudget, Document as Cos, ObjRef, Object, Stream};
-use baya_pdf_edit::EditError;
 
 use crate::{Document, guard};
 
@@ -400,7 +400,9 @@ pub(crate) fn translate_artwork(doc: &mut Cos, page: usize, indexes: &[usize], [
     content.replace(doc, bytes, false)
 }
 
-fn artwork_patches(target: &Target, transform: Matrix) -> Result<[(std::ops::Range<usize>, Vec<u8>); 2], EditError> {
+type ArtworkPatch = (std::ops::Range<usize>, Vec<u8>);
+
+fn artwork_patches(target: &Target, transform: Matrix) -> Result<[ArtworkPatch; 2], EditError> {
     let matrix = target.matrix;
     let inverse = matrix.invert().ok_or_else(|| unsupported("This artwork has no editable area."))?;
     // PDF's cm composes with the current state. Conjugate the requested page-space
