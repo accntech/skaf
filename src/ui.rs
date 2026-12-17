@@ -1,6 +1,7 @@
 use super::*;
 use std::sync::LazyLock;
 pub(crate) mod appearance;
+mod backdrop;
 mod button;
 pub(crate) mod color;
 mod control;
@@ -10,6 +11,7 @@ mod number;
 pub mod surface;
 #[cfg(all(test, debug_assertions))]
 mod tests;
+pub(crate) use backdrop::dialog_backdrop;
 pub use button::{Button, action_button, btn, button, labeled, tooltip};
 pub use control::{Control, control};
 pub use field::{FIELD_GUTTER, digits_only, field, input_height, numeric_input};
@@ -1367,6 +1369,11 @@ impl Render for Editor {
         window.set_window_edited(self.dirty());
         root = self.workspace_body(root, layout, window, cx);
         root = self.status_overlay(root, cx);
+        // A startup dialog needs one clean frame of the workspace to blur.
+        if self.dialog.is_some() && !self.focus.is_rendered(window) {
+            window.request_animation_frame();
+            return root;
+        }
         let progress = motion::dialog(self.dialog.is_some(), window, cx);
         if self.dialog.is_none() && progress <= 0. {
             self.closing = None;

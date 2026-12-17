@@ -13,7 +13,7 @@ hot-reload = ["gpui/hot-reload", "dep:env_logger"]
 
 [dependencies]
 gpui = "0.3.0"
-# GPUI gates window scene capture for the command palette backdrop behind test-support.
+# GPUI gates window scene capture for dialog backdrops behind test-support.
 gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland", "test-support"] }
 gpui-component = "1.0.0"
 gpui-base = { version = "1.0.0", default-features = false }

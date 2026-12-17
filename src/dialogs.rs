@@ -13,29 +13,6 @@ pub(super) use new_pdf::NewPdf;
 pub(super) use preferences::Section as SettingsSection;
 pub(super) use print::PrintDefaults;
 
-fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
-    let image = window.render_to_image().ok()?;
-    let (width, height) = image.dimensions();
-    if width == 0 || height == 0 {
-        return None;
-    }
-    // Blur a bounded, downsampled copy of the last frame before drawing the dialog.
-    let factor = (0.5 / window.scale_factor()).min(768. / width.max(height) as f32);
-    let reduced = image::imageops::resize(
-        &image,
-        (width as f32 * factor).round().max(1.) as u32,
-        (height as f32 * factor).round().max(1.) as u32,
-        image::imageops::FilterType::Nearest,
-    );
-    let radius = 8. * window.scale_factor() * factor;
-    let mut blurred = image::imageops::fast_blur(&reduced, radius);
-    // GPUI's RenderImage expects BGRA pixels.
-    for pixel in blurred.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new([image::Frame::new(blurred)])))
-}
-
 #[derive(Clone)]
 pub enum Form {
     Settings(SettingsSection),
@@ -115,7 +92,6 @@ pub struct Dialog {
     submit: FocusHandle,
     selected: usize,
     scroll: ScrollHandle,
-    backdrop: Option<Arc<RenderImage>>,
 }
 
 fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
@@ -222,6 +198,19 @@ fn document_details(pages: usize, bytes: usize) -> SharedString {
     format!("{pages} {page_label} · {size:.1} {unit}").into()
 }
 
+fn document_name(name: SharedString) -> Stateful<Div> {
+    div()
+        .id("document-name")
+        .role(Role::Label)
+        .aria_value(name.clone())
+        .truncate()
+        .text_ellipsis_middle()
+        .text_size(px(14.))
+        .line_height(px(20.))
+        .child(name.clone())
+        .tooltip(move |_, cx| ui::tooltip(name.clone(), cx))
+}
+
 pub(super) fn document_summary(name: SharedString, details: SharedString, c: Colors) -> Div {
     row()
         .gap(px(12.))
@@ -233,19 +222,7 @@ pub(super) fn document_summary(name: SharedString, details: SharedString, c: Col
                 .flex_1()
                 .min_w_0()
                 .gap(px(2.))
-                .child(
-                    div()
-                        .id("document-name")
-                        .role(Role::Label)
-                        .aria_value(name.clone())
-                        .truncate()
-                        .text_ellipsis_middle()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_size(px(14.))
-                        .line_height(px(20.))
-                        .child(name.clone())
-                        .tooltip(move |_, cx| ui::tooltip(name.clone(), cx)),
-                )
+                .child(document_name(name).font_weight(FontWeight::SEMIBOLD))
                 .child(
                     Label::new(details)
                         .text_size(px(12.))
@@ -292,14 +269,6 @@ impl Editor {
     }
 
     pub fn show(&mut self, form: Form, w: &mut Window, cx: &mut Context<Self>) {
-        let backdrop = if matches!(form, Form::Commands) {
-            match self.dialog.as_ref().or(self.closing.as_ref()) {
-                Some(dialog) => dialog.backdrop.clone(),
-                None => capture_backdrop(w),
-            }
-        } else {
-            None
-        };
         self.closing = None;
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
         let doc = self.doc();
@@ -393,8 +362,8 @@ impl Editor {
             ),
             Form::Unlock(path) => (
                 "Open protected PDF",
-                format!("Enter the password for {}.", document::name(path)),
-                "Open",
+                format!("Password for {}", document::name(path)),
+                "Open PDF",
                 Some(String::new()),
             ),
             Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
@@ -498,7 +467,6 @@ impl Editor {
             submit,
             selected: 0,
             scroll: ScrollHandle::new(),
-            backdrop,
             form,
             input,
             title: title.into(),
@@ -713,6 +681,7 @@ impl Editor {
     ) -> Stateful<Div> {
         let c = self.colors();
         let palette = d.form.is_menu();
+        let unlocking = matches!(d.form, Form::Unlock(_));
         let printing = d.print.is_some();
         let width = f32::from(viewport.width);
         let compact = if printing {
@@ -738,6 +707,13 @@ impl Editor {
             print::PreviewLayout::Below
         };
         let inset = preview_layout == print::PreviewLayout::Inset;
+        let title = || {
+            div()
+                .text_size(px(20.))
+                .line_height(px(28.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(d.title.clone())
+        };
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
                 self.doc().map(|doc| doc.name.clone()).unwrap_or_default(),
@@ -747,18 +723,29 @@ impl Editor {
                 inset,
                 cx,
             )
+        } else if let Form::Unlock(path) = &d.form {
+            row()
+                .flex_none()
+                .gap(px(12.))
+                .child(
+                    gpui_component::Icon::default()
+                        .data(include_bytes!("../assets/protected-pdf.svg"))
+                        .size(px(48.))
+                        .flex_none()
+                        .text_color(c.accent),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(title())
+                        .child(document_name(document::name(path).into()).text_color(c.muted)),
+                )
         } else {
             row()
                 .flex_none()
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .text_size(px(20.))
-                        .line_height(px(28.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(d.title.clone()),
-                )
+                .child(title().flex_1().min_w_0())
                 .when(!cancel, |s| {
                     s.child(
                         btn("dismiss", "x", "Close", Command::Dismiss, cx)
@@ -778,6 +765,7 @@ impl Editor {
                     matches!(
                         d.form,
                         Form::New(_)
+                            | Form::Unlock(_)
                             | Form::NumberPages
                             | Form::Watermark
                             | Form::QrCode
@@ -785,7 +773,7 @@ impl Editor {
                     ),
                     |s| {
                         s.mt(px(8.))
-                            .max_h(px(32.))
+                            .max_h(px(if unlocking { 48. } else { 32. }))
                             .text_size(px(12.))
                             .line_height(px(16.))
                     },
@@ -815,7 +803,7 @@ impl Editor {
                 (action, enabled) = setup.action(cx);
                 s.flex_1().child(setup.view(c, compact, preview_layout, cx))
             })
-            .when(!d.detail.is_empty(), |s| {
+            .when(!unlocking && !d.detail.is_empty(), |s| {
                 s.child(
                     div()
                         .id("dialog-detail")
@@ -834,7 +822,7 @@ impl Editor {
             .when_some(d.input.as_ref(), |s, i| {
                 let field = ui::field(i, d.error.is_some(), |input| {
                     input
-                        .when(matches!(d.form, Form::Protect | Form::Unlock(_)), |input| {
+                        .when(matches!(d.form, Form::Protect) || unlocking, |input| {
                             input.mask_toggle()
                         })
                         .when(matches!(d.form, Form::New(_)), |input| {
@@ -848,6 +836,19 @@ impl Editor {
                             ui::input_height(i, px(44.))
                         })
                 });
+                if unlocking {
+                    return s.child(
+                        col()
+                            .flex_none()
+                            .mt(px(20.))
+                            .gap(px(8.))
+                            .text_size(px(13.))
+                            .line_height(px(18.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Password")
+                            .child(field.m(px(-ui::FIELD_GUTTER))),
+                    );
+                }
                 if let Form::New(settings) = d.form {
                     // The input emits PressEnter before propagating the action.
                     // Consume it here so Return cannot replace the selected page count.
@@ -1039,23 +1040,14 @@ impl Editor {
                 )
             })
             .focus_trap("dialog", &d.scope);
-        let shade = div()
-            .id("dialog-backdrop")
-            .absolute()
-            .inset_0()
-            .bg(rgba(if self.prefs.dark {
-                0x00000080
-            } else {
-                0x00000059
-            }))
-            .when(
-                self.dialog.is_some() && matches!(d.form, Form::Commands),
-                |s| {
-                    s.on_click(cx.listener(|editor, _, w, cx| {
-                        editor.dispatch(Command::Dismiss, w, cx);
-                    }))
-                },
-            );
+        let shade = ui::dialog_backdrop(c).when(
+            self.dialog.is_some() && matches!(d.form, Form::Commands),
+            |s| {
+                s.on_click(cx.listener(|editor, _, w, cx| {
+                    editor.dispatch(Command::Dismiss, w, cx);
+                }))
+            },
+        );
         row()
             .id("shade")
             .absolute()
@@ -1064,15 +1056,6 @@ impl Editor {
             .occlude()
             .justify_center()
             .opacity(progress)
-            .when_some(d.backdrop.as_ref(), |s, image| {
-                s.child(
-                    img(image.clone())
-                        .absolute()
-                        .inset_0()
-                        .size_full()
-                        .object_fit(ObjectFit::Fill),
-                )
-            })
             .child(shade)
             .child(card)
             .when(self.dialog.is_none(), |s| {
@@ -1117,8 +1100,58 @@ mod tests {
         assert!(super::matching_tools(false, "marker").is_empty());
     }
 
+    #[test]
+    #[ignore = "requires a graphics device for GPUI scene capture"]
+    fn dialogs_reuse_the_original_workspace_snapshot() -> anyhow::Result<()> {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(gpui_kit_assets::AllAssets),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1000.), px(700.)), |w, cx| {
+            let prefs = Preferences {
+                startup: crate::document::Startup::New,
+                ..Default::default()
+            };
+            let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+            editor = Some(view.clone());
+            cx.new(|cx| Root::new(view, w, cx))
+        })?;
+        let editor = editor.unwrap();
+        let mut snapshot = |command: Option<Command>| {
+            cx.update_window(window.into(), |_, w, cx| {
+                if let Some(command) = command {
+                    editor.update(cx, |e, cx| {
+                        if e.dialog.as_ref().is_some_and(|d| d.form.is_menu()) {
+                            e.run_command(command, w, cx);
+                        } else {
+                            e.dispatch(command, w, cx);
+                        }
+                    });
+                }
+                w.draw(cx).clear(cx);
+                w.rendered_scene()
+                    .polychrome_sprites
+                    .iter()
+                    .find(|sprite| sprite.bounds.size == w.viewport_size().scale(w.scale_factor()))
+                    .map(|sprite| sprite.tile)
+            })
+        };
+        assert!(snapshot(None)?.is_some());
+        assert!(snapshot(Some(Command::Dismiss))?.is_none());
+        let palette = snapshot(Some(Command::Ask(Form::Commands)))?.unwrap();
+        let settings = Form::Settings(super::SettingsSection::General);
+        assert_eq!(snapshot(Some(Command::Ask(settings)))?, Some(palette));
+        Ok(())
+    }
+
     #[gpui::test]
-    fn command_palette_dismisses_only_on_backdrop_click(cx: &mut TestAppContext) {
+    fn only_the_command_palette_dismisses_on_backdrop_click(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_reduce_motion(true);
@@ -1138,6 +1171,8 @@ mod tests {
             w.draw(cx).clear(cx);
         });
 
+        let backdrop = view.debug_bounds("dialog-backdrop").unwrap();
+        assert_eq!(backdrop.size, size(px(400.), px(850.)));
         let card = view.debug_bounds("dialog-card").unwrap();
         view.simulate_click(card.origin + point(px(30.), px(28.)), Default::default());
         view.update(|_, cx| assert!(editor.read(cx).dialog.is_some()));
@@ -1147,6 +1182,19 @@ mod tests {
             let editor = editor.read(cx);
             assert!(editor.dialog.is_none());
             assert!(editor.focus.is_focused(w));
+        });
+
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.dispatch(Command::New, w, cx));
+            w.draw(cx).clear(cx);
+        });
+        assert_eq!(view.debug_bounds("dialog-backdrop"), Some(backdrop));
+        view.simulate_click(point(px(6.), px(120.)), Default::default());
+        view.update(|_, cx| {
+            assert!(matches!(
+                editor.read(cx).dialog.as_ref().map(|d| &d.form),
+                Some(Form::New(_))
+            ))
         });
     }
 

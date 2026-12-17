@@ -109,7 +109,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 Form::Info("Title"),
                 Form::Info("Author"),
                 Form::Protect,
-                Form::Unlock("Protected.pdf".into()),
+                Form::Unlock(format!("{}Protected.pdf", "Long file name ".repeat(12)).into()),
                 Form::Commands,
                 Form::Zoom,
                 Form::QrCode,

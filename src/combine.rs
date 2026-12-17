@@ -2235,7 +2235,9 @@ impl Editor {
             .items_center()
             .justify_center()
             .occlude()
-            .when(!source_menu, |backdrop| backdrop.bg(black().opacity(0.32)))
+            // Keep the menu transparent, but capture before it appears so the
+            // Add open files dialog inherits a clean workspace.
+            .child(ui::dialog_backdrop(c).when(source_menu, |layer| layer.opacity(0.)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |editor, _, w, cx| close(editor, w, cx)),
