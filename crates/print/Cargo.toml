@@ -18,9 +18,9 @@ baya-pdf-model.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
-winprint = { version = "0.2.1", git = "https://github.com/storytold/winprint.rs", rev = "5f80b9baf6b58937c401656634e42d33f00ddf49", default-features = false }
+winprint = { version = "0.2.1", git = "https://github.com/storytold/winprint.rs", rev = "953f1ae5e4316d864585b89f69fbf0fab57db7c5", default-features = false }
 
 [dev-dependencies]
 baya-pdf-render.workspace = true
 # Reads the renamed programs back with a parser that isn't ours.
-skrifa = "0.44"
+skrifa = "0.50"

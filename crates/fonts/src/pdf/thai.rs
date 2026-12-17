@@ -302,25 +302,23 @@ impl LegacyThaiFont {
 
     /// Shape into glyphs that are already in this exact source face.
     pub fn shape(&self, text: &str) -> Result<ExistingThaiRun, String> {
-        use crate::source_shaping::{ShapedGlyph, ShapedRun, shape, shape_legacy_thai};
+        use crate::source_shaping::{ShapedGlyph, ShapedRun, shape_line, source_font};
         use skrifa::MetadataProvider as _;
         if text.len() > 262_144 || text.contains(['\n', '\r']) {
             return Err("shape one bounded Thai source row at a time".into());
         }
-        let layout = if self.positioned {
-            shape
-        } else {
+        if !self.positioned {
             let face = skrifa::FontRef::new(&self.bytes).map_err(|e| e.to_string())?;
             require_pua(&face.charmap(), text)?;
-            shape_legacy_thai
-        };
+        }
+        let font = source_font(&self.bytes)?;
         let mut glyphs = Vec::new();
         let mut codes = Vec::new();
         let mut advance = 0.0;
         let mut words = text.split(' ').peekable();
         while let Some(word) = words.next() {
             if !word.is_empty() {
-                let run = layout(&self.bytes, word)?;
+                let run = shape_line(&font, word, !self.positioned)?;
                 for mut glyph in run.glyphs {
                     let code = self
                         .codes

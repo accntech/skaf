@@ -52,7 +52,7 @@ fn checked(data: &[u8]) -> Result<FontRef<'_>, String> {
         if count > MAX_CIDS {
             return Err("too many Unicode mappings for one PDF font".into());
         }
-        if glyph.to_u32() >= u32::from(info.glyph_count) {
+        if glyph.to_u32() >= info.glyph_count {
             return Err("a Unicode entry points outside the font".into());
         }
     }
@@ -225,7 +225,7 @@ fn install(
         }
         budget -= text.len();
         let glyph = u16::try_from(id.to_u32()).map_err(|_| "font glyph limit")?;
-        if glyph == 0 || glyph >= info.glyph_count {
+        if glyph == 0 || u32::from(glyph) >= info.glyph_count {
             return Err("font contains an unavailable shaped glyph".into());
         }
         let width = scaled(metrics.advance_width(*id).unwrap_or_default());

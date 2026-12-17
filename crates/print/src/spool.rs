@@ -64,6 +64,7 @@ impl From<&Job> for craft_print::Job {
             grey_pages: request.grey_pages,
             options: request.options.clone(),
             driver_settings: request.driver_settings.clone(),
+            windows_route: craft_print::WindowsRoute::default(),
         }
     }
 }

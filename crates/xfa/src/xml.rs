@@ -132,8 +132,7 @@ fn valid_char(ch: char) -> bool {
 fn name_start(ch: char) -> bool {
     matches!(ch,'a'..='z'|'A'..='Z'|'_'|'\u{c0}'..='\u{d6}'|'\u{d8}'..='\u{f6}'|'\u{f8}'..='\u{2ff}'|'\u{370}'..='\u{37d}'|'\u{37f}'..='\u{1fff}'|'\u{200c}'..='\u{200d}'|'\u{2070}'..='\u{218f}'|'\u{2c00}'..='\u{2fef}'|'\u{3001}'..='\u{d7ff}'|'\u{f900}'..='\u{fdcf}'|'\u{fdf0}'..='\u{fffd}'|'\u{10000}'..='\u{effff}')
 }
-fn qname(bytes: &[u8]) -> Result<(&str, &str), String> {
-    let name = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
+fn qname(name: &str) -> Result<(&str, &str), String> {
     let valid = |part: &str| {
         let mut chars = part.chars();
         chars.next().is_some_and(name_start)
@@ -191,7 +190,7 @@ impl Builder {
             self.attributes_left -= 1;
             let attr = attr.map_err(|e| e.to_string())?;
             let (prefix, local) = qname(attr.key.0)?;
-            if attr.value.contains(&b'<') {
+            if attr.value.contains('<') {
                 return Err("invalid XML attribute".into());
             }
             let value = attr.normalized_value(XmlVersion::Implicit1_0).map_err(|e| e.to_string())?.into_owned();
@@ -310,7 +309,7 @@ impl Document {
                     builder.text_parent = None;
                 }
                 Event::Text(data) => {
-                    let text = data.xml10_content().map_err(|e| e.to_string())?;
+                    let text = data.xml10_content();
                     if text.contains("]]>") {
                         return Err("invalid XML text".into());
                     }
@@ -320,7 +319,7 @@ impl Document {
                     if builder.stack.is_empty() {
                         return Err("CDATA outside XML element".into());
                     }
-                    builder.text(&data.xml10_content().map_err(|e| e.to_string())?)?;
+                    builder.text(&data.xml10_content())?;
                 }
                 Event::GeneralRef(reference) => {
                     if builder.stack.is_empty() {
@@ -330,11 +329,11 @@ impl Document {
                         ch
                     } else {
                         match reference.as_ref() {
-                            b"lt" => '<',
-                            b"gt" => '>',
-                            b"amp" => '&',
-                            b"quot" => '"',
-                            b"apos" => '\'',
+                            "lt" => '<',
+                            "gt" => '>',
+                            "amp" => '&',
+                            "quot" => '"',
+                            "apos" => '\'',
                             _ => return Err("unknown XML entity".into()),
                         }
                     };
@@ -343,14 +342,14 @@ impl Document {
                 Event::DocType(_) if options.allow_dtd && !doctype && builder.records.is_empty() => doctype = true,
                 Event::DocType(_) => return Err("DOCTYPE is not allowed".into()),
                 Event::Decl(decl) => {
-                    if at != 0 || !matches!(decl.version().map_err(|e| e.to_string())?.as_ref(), b"1.0" | b"1.1") {
+                    if at != 0 || !matches!(decl.version().map_err(|e| e.to_string())?.as_ref(), "1.0" | "1.1") {
                         return Err("invalid XML declaration".into());
                     }
                 }
                 Event::Comment(_) => {}
                 Event::PI(pi) => {
                     let target = pi.target();
-                    if target.eq_ignore_ascii_case(b"xml") {
+                    if target.eq_ignore_ascii_case("xml") {
                         return Err("invalid XML processing instruction".into());
                     }
                     qname(target)?;

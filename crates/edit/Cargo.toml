@@ -25,7 +25,8 @@ kurbo.workspace = true
 unicode-bidi = "0.3"
 # Thai word boundaries for rewrapping and Add text (dictionary data compiled in, no LSTM model);
 # the ICU4X 2.3 crates it builds on are already in the tree.
-icu_segmenter = { version = "2.3", default-features = false, features = ["compiled_data"] }
+# Use the upstream release tag so Craft and Boa can keep their registry ICU 2.3 data.
+icu_segmenter = { version = "2.4.0", git = "https://github.com/unicode-org/icu4x", tag = "icu@2.4.0", default-features = false, features = ["compiled_data"] }
 
 [dev-dependencies]
 hayro-syntax.workspace = true

@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-craft-xfdf = { git = "https://github.com/storytold/craft-libs", rev = "9888a585552d872ec94734daf064f96a0a25c41e", version = "0.1.0" }
+craft-xfdf.workspace = true
 baya-pdf-annot.workspace = true
 baya-pdf-forms.workspace = true
 baya-pdf-model.workspace = true

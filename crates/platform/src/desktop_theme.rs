@@ -143,10 +143,7 @@ mod portal {
     use super::{DesktopAppearance, Shared};
     use futures_lite::StreamExt;
     use std::{sync::Arc, time::Duration};
-    use zbus::{
-        Connection, Message,
-        zvariant::{OwnedValue, Value},
-    };
+    use zbus::{Connection, Message, OwnedVariant, Variant};
 
     const DESTINATION: &str = "org.freedesktop.portal.Desktop";
     const PATH: &str = "/org/freedesktop/portal/desktop";
@@ -169,15 +166,15 @@ mod portal {
             }
         }
 
-        fn preference(self, wire: &Value<'_>) -> Option<Option<DesktopAppearance>> {
+        fn preference(self, wire: &Variant<'_>) -> Option<Option<DesktopAppearance>> {
             use DesktopAppearance::{Dark, Light};
             match (self, wire) {
-                (Self::Desktop, Value::U32(code)) => Some(match code {
+                (Self::Desktop, Variant::U32(code)) => Some(match code {
                     1 => Some(Dark),
                     2 => Some(Light),
                     _ => None,
                 }),
-                (Self::Gnome, Value::Str(code)) => Some(match code.as_str() {
+                (Self::Gnome, Variant::Str(code)) => Some(match code.as_str() {
                     "prefer-dark" => Some(Dark),
                     "prefer-light" => Some(Light),
                     _ => None,
@@ -188,9 +185,9 @@ mod portal {
 
         fn read(self, message: &Message) -> Option<DesktopAppearance> {
             // Portal v1 Read uses a variant inside the reply's variant.
-            let value: OwnedValue = message.body().deserialize().ok()?;
+            let value: OwnedVariant = message.body().deserialize().ok()?;
             match &*value {
-                Value::Value(inner) => self.preference(inner).flatten(),
+                Variant::Variant(inner) => self.preference(inner).flatten(),
                 _ => None,
             }
         }
@@ -204,7 +201,7 @@ mod portal {
 
     fn change(message: &Message) -> Option<(Source, Option<DesktopAppearance>)> {
         let body = message.body();
-        let (namespace, key, value) = body.deserialize::<(&str, &str, OwnedValue)>().ok()?;
+        let (namespace, key, value) = body.deserialize::<(&str, &str, OwnedVariant)>().ok()?;
         let source = match namespace {
             NAMESPACE => Source::Desktop,
             GNOME_NAMESPACE => Source::Gnome,
@@ -241,7 +238,7 @@ mod portal {
 
     pub(super) async fn watch(shared: Arc<Shared>) {
         let result = async {
-            let connection = zbus::connection::Builder::session()?.method_timeout(Duration::from_secs(5)).build().await?;
+            let connection = zbus::connection::Builder::session().method_timeout(Duration::from_secs(5)).build().await?;
             watch_connection(&shared, connection).await
         }
         .await;
@@ -255,13 +252,13 @@ mod portal {
         // and accept both namespaces, checking the source during decoding.
         let rule = zbus::MatchRule::builder()
             .msg_type(zbus::message::Type::Signal)
-            .sender(DESTINATION)?
-            .path(PATH)?
-            .interface(INTERFACE)?
-            .member("SettingChanged")?
-            .arg(1, KEY)?
-            .build();
-        let mut events = zbus::MessageStream::for_match_rule(rule, &connection, Some(64)).await?;
+            .sender(DESTINATION)
+            .path(PATH)
+            .interface(INTERFACE)
+            .member("SettingChanged")
+            .arg(1, KEY)
+            .build()?;
+        let mut events = zbus::MessageStream::for_match_rule(rule, &connection, std::num::NonZeroUsize::new(64)).await?;
         let mut settings = Preferences::default();
         // Subscribe before reading the snapshot. A portal can send a new value
         // while its Read handler is waiting to return an older one.
@@ -304,13 +301,13 @@ mod portal {
     mod tests {
         use super::*;
 
-        fn reply(value: Value<'_>) -> zbus::Message {
-            let call = zbus::Message::method_call(PATH, "Read").unwrap().build(&(NAMESPACE, KEY)).unwrap();
-            zbus::Message::method_return(&call.header()).unwrap().build(&value).unwrap()
+        fn reply(value: Variant<'_>) -> zbus::Message {
+            let call = zbus::Message::method_call(PATH, "Read").build(&(NAMESPACE, KEY)).unwrap();
+            zbus::Message::method_return(&call.header()).build(&value).unwrap()
         }
 
-        fn signal(namespace: &str, key: &str, value: Value<'_>) -> zbus::Message {
-            zbus::Message::signal(PATH, INTERFACE, "SettingChanged").unwrap().build(&(namespace, key, value)).unwrap()
+        fn signal(namespace: &str, key: &str, value: Variant<'_>) -> zbus::Message {
+            zbus::Message::signal(PATH, INTERFACE, "SettingChanged").build(&(namespace, key, value)).unwrap()
         }
 
         #[test]
@@ -318,45 +315,45 @@ mod portal {
             // Keep the native subscription implementation typechecked on non-Linux test hosts.
             let _native_backend = watch;
             for (number, expected) in [(0, None), (1, Some(DesktopAppearance::Dark)), (2, Some(DesktopAppearance::Light)), (u32::MAX, None)] {
-                assert_eq!(read_reply(&reply(Value::Value(Box::new(Value::U32(number))))), expected);
+                assert_eq!(read_reply(&reply(Variant::Variant(Box::new(Variant::U32(number))))), expected);
             }
         }
 
         #[test]
         fn legacy_read_refuses_strings_wrong_types_and_extra_nesting() {
-            assert_eq!(read_reply(&reply(Value::Value(Box::new(Value::from("prefer-dark"))))), None);
-            assert_eq!(read_reply(&reply(Value::Value(Box::new(Value::I32(1))))), None);
-            assert_eq!(read_reply(&reply(Value::Value(Box::new(Value::Value(Box::new(Value::U32(1))))))), None);
-            assert_eq!(read_reply(&reply(Value::U32(1))), None);
+            assert_eq!(read_reply(&reply(Variant::Variant(Box::new(Variant::from("prefer-dark"))))), None);
+            assert_eq!(read_reply(&reply(Variant::Variant(Box::new(Variant::I32(1))))), None);
+            assert_eq!(read_reply(&reply(Variant::Variant(Box::new(Variant::Variant(Box::new(Variant::U32(1))))))), None);
+            assert_eq!(read_reply(&reply(Variant::U32(1))), None);
         }
 
         #[test]
         fn signals_distinguish_no_preference_from_unrelated_or_malformed_updates() {
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::U32(1))), Some(Some(DesktopAppearance::Dark)));
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::U32(2))), Some(Some(DesktopAppearance::Light)));
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::U32(0))), Some(None));
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::U32(1234))), Some(None));
-            assert_eq!(setting_changed(&signal("org.gnome.desktop.interface", KEY, Value::U32(1))), None);
-            assert_eq!(setting_changed(&signal(NAMESPACE, "contrast", Value::U32(1))), None);
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::from("prefer-dark"))), None);
-            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Value::Value(Box::new(Value::U32(1))))), None);
-            let wrong_body = zbus::Message::signal(PATH, INTERFACE, "SettingChanged").unwrap().build(&(NAMESPACE, KEY)).unwrap();
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::U32(1))), Some(Some(DesktopAppearance::Dark)));
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::U32(2))), Some(Some(DesktopAppearance::Light)));
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::U32(0))), Some(None));
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::U32(1234))), Some(None));
+            assert_eq!(setting_changed(&signal("org.gnome.desktop.interface", KEY, Variant::U32(1))), None);
+            assert_eq!(setting_changed(&signal(NAMESPACE, "contrast", Variant::U32(1))), None);
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::from("prefer-dark"))), None);
+            assert_eq!(setting_changed(&signal(NAMESPACE, KEY, Variant::Variant(Box::new(Variant::U32(1))))), None);
+            let wrong_body = zbus::Message::signal(PATH, INTERFACE, "SettingChanged").build(&(NAMESPACE, KEY)).unwrap();
             assert_eq!(setting_changed(&wrong_body), None);
         }
 
         #[test]
         fn the_gnome_schema_answers_when_the_freedesktop_one_states_no_preference() {
             // XFCE's portal proxies only the GSettings schemas; its answer is a string.
-            assert_eq!(read_gnome_reply(&reply(Value::Value(Box::new(Value::from("prefer-dark"))))), Some(DesktopAppearance::Dark));
-            assert_eq!(read_gnome_reply(&reply(Value::Value(Box::new(Value::from("prefer-light"))))), Some(DesktopAppearance::Light));
-            assert_eq!(read_gnome_reply(&reply(Value::Value(Box::new(Value::from("default"))))), None);
-            assert_eq!(read_gnome_reply(&reply(Value::Value(Box::new(Value::U32(1))))), None);
-            assert_eq!(read_gnome_reply(&reply(Value::from("prefer-dark"))), None);
-            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Value::from("prefer-dark"))), Some(Some(DesktopAppearance::Dark)));
-            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Value::from("default"))), Some(None));
-            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, "gtk-theme", Value::from("prefer-dark"))), None);
-            assert_eq!(gnome_setting_changed(&signal(NAMESPACE, KEY, Value::from("prefer-dark"))), None);
-            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Value::U32(1))), None);
+            assert_eq!(read_gnome_reply(&reply(Variant::Variant(Box::new(Variant::from("prefer-dark"))))), Some(DesktopAppearance::Dark));
+            assert_eq!(read_gnome_reply(&reply(Variant::Variant(Box::new(Variant::from("prefer-light"))))), Some(DesktopAppearance::Light));
+            assert_eq!(read_gnome_reply(&reply(Variant::Variant(Box::new(Variant::from("default"))))), None);
+            assert_eq!(read_gnome_reply(&reply(Variant::Variant(Box::new(Variant::U32(1))))), None);
+            assert_eq!(read_gnome_reply(&reply(Variant::from("prefer-dark"))), None);
+            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Variant::from("prefer-dark"))), Some(Some(DesktopAppearance::Dark)));
+            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Variant::from("default"))), Some(None));
+            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, "gtk-theme", Variant::from("prefer-dark"))), None);
+            assert_eq!(gnome_setting_changed(&signal(NAMESPACE, KEY, Variant::from("prefer-dark"))), None);
+            assert_eq!(gnome_setting_changed(&signal(GNOME_NAMESPACE, KEY, Variant::U32(1))), None);
             // The freedesktop answer wins when it states one (KDE answers only that one).
             assert_eq!(combined(Some(DesktopAppearance::Light), Some(DesktopAppearance::Dark)), Some(DesktopAppearance::Light));
             assert_eq!(combined(None, Some(DesktopAppearance::Dark)), Some(DesktopAppearance::Dark));
@@ -386,16 +383,16 @@ mod portal {
             }
             #[zbus::interface(name = "org.freedesktop.portal.Settings")]
             impl Settings {
-                async fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<OwnedValue> {
+                async fn read(&self, namespace: &str, key: &str) -> zbus::fdo::Result<OwnedVariant> {
                     if namespace != NAMESPACE || key != KEY {
                         return Err(zbus::fdo::Error::InvalidArgs("unknown setting".into()));
                     }
                     // Capture Light before a later Dark signal, then deliberately return the
                     // stale snapshot after that signal. Reply ordering cannot date this value.
-                    let snapshot = Value::Value(Box::new(Value::U32(2)));
+                    let snapshot = Variant::Variant(Box::new(Variant::U32(2)));
                     self.captured.send(()).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
                     self.release.recv().await.map_err(|error| zbus::fdo::Error::Failed(error.to_string()))?;
-                    OwnedValue::try_from(snapshot).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
+                    OwnedVariant::try_from(snapshot).map_err(|error| zbus::fdo::Error::Failed(error.to_string()))
                 }
             }
             fn wait_for(tracker: &DesktopTheme, appearance: Option<DesktopAppearance>) {
@@ -411,7 +408,7 @@ mod portal {
                     PATH,
                     INTERFACE,
                     "SettingChanged",
-                    &(NAMESPACE, KEY, OwnedValue::from(number)),
+                    &(NAMESPACE, KEY, OwnedVariant::from(number)),
                 ))
                 .unwrap();
             }
@@ -431,19 +428,12 @@ mod portal {
             let (captured, capture_seen) = mpsc::channel();
             let (release, released) = async_channel::bounded(1);
             let server = futures_lite::future::block_on(
-                zbus::connection::Builder::address(address.trim())
-                    .unwrap()
-                    .name(DESTINATION)
-                    .unwrap()
-                    .serve_at(PATH, Settings { captured, release: released })
-                    .unwrap()
-                    .build(),
+                zbus::connection::Builder::address(address.trim()).name(DESTINATION).serve_at(PATH, Settings { captured, release: released }).build(),
             )
             .unwrap();
-            let client = futures_lite::future::block_on(
-                zbus::connection::Builder::address(address.trim()).unwrap().method_timeout(Duration::from_secs(5)).build(),
-            )
-            .unwrap();
+            let client =
+                futures_lite::future::block_on(zbus::connection::Builder::address(address.trim()).method_timeout(Duration::from_secs(5)).build())
+                    .unwrap();
             let source = Arc::new(OnceLock::<Weak<Shared>>::new());
             let observed = Arc::clone(&source);
             let (wake, woke) = mpsc::channel();

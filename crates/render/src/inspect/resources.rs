@@ -335,7 +335,7 @@ pub(super) fn xfa_packet_text(input: &[u8]) -> String {
 /// Validate closing tags all the way back to the root before publishing it.
 pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
     use quick_xml::{Reader, events::Event};
-    const PATH: [&[u8]; 5] = [b"xdp", b"config", b"acrobat", b"acrobat7", b"dynamicRender"];
+    const PATH: [&str; 5] = ["xdp", "config", "acrobat", "acrobat7", "dynamicRender"];
     let mut reader = Reader::from_str(packet);
     let mut path = vec![Some(0usize)];
     let mut found = None;
@@ -346,7 +346,7 @@ pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
         if candidate {
             candidate = false;
             if let Event::Text(ref text) = event {
-                let raw = text.decode().ok()?;
+                let raw = text.as_ref();
                 let value = raw.trim();
                 if !value.is_empty() {
                     found = Some(value.to_owned());
@@ -364,7 +364,7 @@ pub(super) fn xfa_config_dynamic_render(packet: &str) -> Option<String> {
                 }
                 let name = e.local_name();
                 let matched = path.last().copied().flatten().and_then(|mut index| {
-                    if index == 0 && name.as_ref() == b"config" {
+                    if index == 0 && name.as_ref() == "config" {
                         index = 1
                     }
                     (PATH.get(index).copied() == Some(name.as_ref())).then_some(index + 1)

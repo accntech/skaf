@@ -66,27 +66,25 @@ file reader. Callers that supply in-memory bytes must enforce their own limits.
 
 ## Verification
 
-Run `cargo test --locked --workspace` from the repository root. The test suite
+Run `cargo xtask cargo test --locked --workspace` from the repository root.
+This prepares the [pinned dependencies](../vendor/MAINTENANCE.md) first. The test suite
 uses a synthetic signing identity in `tests/data`. For the optional recognition
 assertions, set `BAYA_PDF_MODELS` to a directory containing `text-detection.onnx`
 and `text-recognition.onnx` matching the [pinned model hashes](../ATTRIBUTION.toml).
 Run `cargo test --locked --workspace -- --ignored --test-threads=1` separately
 for the large form and signed-document timing probes.
 
-### Dependency audit on 15 December 2026
+### Dependency audit on 17 December 2026
 
-Running `cargo audit` against the original and revised lockfiles with the same
-RustSec database produced the same outstanding findings. Neither audit passed.
-Both `baya-pdf-sign` and `craft-pkcs7` pin `rsa` to `=0.10.0-rc.18`.
-[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html)
-lists 0.10.0 and later as patched for a private-key timing issue. The reviewed
-native [signature code](../crates/sign/src/keys.rs)
-and [PKCS#7 code](https://github.com/storytold/craft-libs/blob/9888a585552d872ec94734daf064f96a0a25c41e/crates/pkcs7/src/keys.rs)
-use AWS-LC for RSA private keys. The RustCrypto RSA operation found in
-[verification](https://github.com/storytold/craft-libs/blob/9888a585552d872ec94734daf064f96a0a25c41e/crates/pkcs7/src/rsa_pad.rs)
-uses a public key. Keep the advisory visible until both pins are updated and
-the signing tests pass against a patched release.
+The [local PKCS#7 patch](../vendor/craft-pkcs7/PATCH.md) uses stable `rsa` 0.10.0.
+The signing crate no longer adds its own unused release-candidate dependency.
+The native [signing code](../crates/sign/src/keys.rs) still uses AWS-LC for
+private-key operations. Running `cargo audit` with the 16 December advisory
+database found zero vulnerabilities, resolving the prior
+[RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) finding.
 
-The audit also marked `chrono`, `paste`, `proc-macro-error`, `ttf-parser`,
-`zbus_names`, `zvariant` and `zvariant_derive` as unmaintained.
-These findings cover the complete lockfile, including platform-specific crates.
+The workspace uses [maintenance patches](../vendor/MAINTENANCE.md) for date
+handling, macro diagnostics, font lookup and Linux desktop integration. Run
+`cargo audit --deny unmaintained` against the complete lockfile after updating
+dependencies. Use `cargo tree --locked --target all -i <package>` to trace a finding
+back to the package that requires it.

@@ -1,6 +1,6 @@
 //! OpenType shaping for document fonts and user-selected source faces.
 
-use harfrust::{BufferClusterLevel, Direction, ShapeOptions, ShaperData, UnicodeBuffer};
+use harfrust::{Buffer, ClusterLevel, Direction, Font, ShapeOptions, ShaperFont};
 use skrifa::{FontRef, GlyphId, Tag, raw::TableProvider};
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
@@ -29,7 +29,7 @@ pub fn has_thai_layout(bytes: &[u8]) -> bool {
     FontRef::new(bytes).is_ok_and(|face| thai_positioning(&face))
 }
 
-fn thai_positioning(font: &FontRef) -> bool {
+fn thai_positioning<'a>(font: &impl TableProvider<'a>) -> bool {
     let positioning = || {
         let gpos = font.gpos().ok()?;
         let catalog = gpos.script_list().ok()?;
@@ -52,31 +52,40 @@ fn thai_positioning(font: &FontRef) -> bool {
 }
 
 pub fn shape(bytes: &[u8], text: &str) -> Result<ShapedRun, String> {
-    shape_line(bytes, text, false)
+    check_row(text)?;
+    if text.is_empty() {
+        return Ok(ShapedRun { glyphs: Vec::new(), advance: 0.0 });
+    }
+    let font = source_font(bytes)?;
+    shape_line(&font, text, false)
 }
 
-pub(crate) fn shape_legacy_thai(bytes: &[u8], text: &str) -> Result<ShapedRun, String> {
-    shape_line(bytes, text, true)
+pub(crate) fn source_font(bytes: &[u8]) -> Result<Font, String> {
+    FontRef::new(bytes).map_err(|error| error.to_string())?;
+    // HarfRust's font owns its data. Build it once when shaping multiple words.
+    Font::new(bytes.to_vec(), 0).ok_or_else(|| "could not open the source font for shaping".to_owned())
 }
 
-fn shape_line(bytes: &[u8], text: &str, accept_legacy: bool) -> Result<ShapedRun, String> {
+fn check_row(text: &str) -> Result<(), String> {
     if text.len() > MAX_ROW_BYTES || text.contains(['\r', '\n']) {
         return Err("shape one bounded text row at a time".into());
     }
+    Ok(())
+}
+
+pub(crate) fn shape_line(font: &Font, text: &str, accept_legacy: bool) -> Result<ShapedRun, String> {
+    check_row(text)?;
     let mut result = ShapedRun { glyphs: Vec::new(), advance: 0.0 };
-    if text.is_empty() {
-        return Ok(result);
-    }
-    let face = FontRef::new(bytes).map_err(|error| error.to_string())?;
+    let tables = font.tables();
     let (mut thai_marks, mut contextual) = (false, false);
     for ch in text.chars().map(u32::from) {
         thai_marks |= matches!(ch, 0x0e31 | 0x0e33..=0x0e3a | 0x0e47..=0x0e4e);
         contextual |= matches!(ch, 0x0600..=0x06ff | 0x0750..=0x077f | 0x08a0..=0x0dff | 0x0e80..=0x0fff | 0x1780..=0x17ff);
     }
-    if thai_marks && !accept_legacy && !thai_positioning(&face) {
+    if thai_marks && !accept_legacy && !thai_positioning(&tables) {
         return Err("the source subset has no Thai mark positioning (GPOS mark/mkmk); select its full font".into());
     }
-    if contextual && face.gsub().is_err() {
+    if contextual && tables.gsub().is_err() {
         return Err("the source subset has no contextual substitution tables; select its full font".into());
     }
 
@@ -88,23 +97,22 @@ fn shape_line(bytes: &[u8], text: &str, accept_legacy: bool) -> Result<ShapedRun
         }),
     );
     let (levels, ordered) = bidi.visual_runs(0..text.len());
-    let table = ShaperData::new(&face);
-    let shaper = table.shaper(&face).build();
-    let em = f64::from(shaper.units_per_em().max(1));
-    let mut buffer = UnicodeBuffer::new();
+    let shaper = ShaperFont::new(font);
+    let em = f64::from(font.units_per_em().max(1));
+    let mut buffer = Buffer::new();
     for range in ordered {
         let Some(run) = text.get(range.clone()) else { continue };
-        buffer.set_cluster_level(BufferClusterLevel::MonotoneGraphemes);
+        buffer.set_cluster_level(ClusterLevel::MonotoneGraphemes);
         buffer.set_direction(if levels.get(range.start).is_some_and(Level::is_rtl) { Direction::RightToLeft } else { Direction::LeftToRight });
         buffer.push_str(run);
         buffer.guess_segment_properties();
-        let shaped = shaper.shape(buffer, ShapeOptions::new());
-        if shaped.glyph_infos().len() > MAX_ROW_GLYPHS - result.glyphs.len() {
+        harfrust::shape(&shaper, &mut buffer, ShapeOptions::new()).map_err(|error| error.to_string())?;
+        if buffer.glyph_infos().len() > MAX_ROW_GLYPHS - result.glyphs.len() {
             return Err("shaped row exceeds its geometry budget".into());
         }
-        let ranges = ClusterEnds::new(run.len(), shaped.glyph_infos().iter().map(|glyph| glyph.cluster));
+        let ranges = ClusterEnds::new(run.len(), buffer.glyph_infos().iter().map(|glyph| glyph.cluster));
         let mut previous = None;
-        for (glyph, location) in shaped.glyph_infos().iter().zip(shaped.glyph_positions()) {
+        for (glyph, location) in buffer.glyph_infos().iter().zip(buffer.glyph_positions()) {
             if glyph.glyph_id == 0 {
                 let missing = run.get(glyph.cluster as usize..).and_then(|suffix| suffix.chars().next()).unwrap_or('\u{fffd}');
                 return Err(format!(
@@ -121,7 +129,7 @@ fn shape_line(bytes: &[u8], text: &str, accept_legacy: bool) -> Result<ShapedRun
             });
             result.advance += f64::from(location.x_advance) / em;
         }
-        buffer = shaped.clear();
+        buffer.clear();
     }
     Ok(result)
 }

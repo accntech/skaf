@@ -2,7 +2,7 @@
 
 use std::sync::OnceLock;
 
-use harfrust::{BufferClusterLevel, Direction, ShapeOptions, ShaperData, UnicodeBuffer, script};
+use harfrust::{Buffer, ClusterLevel, Direction, Font, Script, ShapeOptions, ShaperFont};
 use skrifa::{
     FontRef, GlyphId, MetadataProvider,
     instance::{LocationRef, Size},
@@ -29,7 +29,7 @@ pub enum ShapedScript {
 
 struct Face {
     font: FontRef<'static>,
-    tables: ShaperData,
+    shaping: Font,
 }
 
 impl ShapedScript {
@@ -55,9 +55,10 @@ impl ShapedScript {
         static CACHE: [OnceLock<Option<Face>>; 4] = [const { OnceLock::new() }; 4];
         CACHE[self.index()]
             .get_or_init(|| {
-                let font = FontRef::new(self.font()?.bytes).ok()?;
-                let tables = ShaperData::new(&font);
-                Some(Face { font, tables })
+                let bytes = self.font()?.bytes;
+                let font = FontRef::new(bytes).ok()?;
+                let shaping = Font::new(bytes, 0)?;
+                Some(Face { font, shaping })
             })
             .as_ref()
     }
@@ -99,15 +100,15 @@ pub fn shape_latin(text: &str) -> Result<Vec<ShapedCluster>, GlyphError> {
     shape(ShapedScript::Latin, text, false)
 }
 
-fn inter_script(text: &str) -> harfrust::Script {
+fn inter_script(text: &str) -> Script {
     for code in text.chars().map(u32::from) {
         match code {
-            0x0370..=0x03ff | 0x1f00..=0x1fff => return script::GREEK,
-            0x0400..=0x052f | 0x1c80..=0x1c8f | 0x2de0..=0x2dff | 0xa640..=0xa69f => return script::CYRILLIC,
+            0x0370..=0x03ff | 0x1f00..=0x1fff => return Script::GREEK,
+            0x0400..=0x052f | 0x1c80..=0x1c8f | 0x2de0..=0x2dff | 0xa640..=0xa69f => return Script::CYRILLIC,
             _ => {}
         }
     }
-    script::LATIN
+    Script::LATIN
 }
 
 pub(crate) const MAX_ROW_BYTES: usize = 262_144;
@@ -145,25 +146,25 @@ fn shape(kind: ShapedScript, input: &str, rtl: bool) -> Result<Vec<ShapedCluster
     if input.len() > MAX_ROW_BYTES {
         return Err(GlyphError::TooComplex);
     }
-    let shaper = face.tables.shaper(&face.font).build();
-    let mut text = UnicodeBuffer::new();
+    let shaper = ShaperFont::new(&face.shaping);
+    let mut text = Buffer::new();
     text.set_direction(if rtl { Direction::RightToLeft } else { Direction::LeftToRight });
-    text.set_script(match kind {
-        ShapedScript::Arabic => script::ARABIC,
-        ShapedScript::Hebrew => script::HEBREW,
-        ShapedScript::Thai => script::THAI,
+    text.set_script(Some(match kind {
+        ShapedScript::Arabic => Script::ARABIC,
+        ShapedScript::Hebrew => Script::HEBREW,
+        ShapedScript::Thai => Script::THAI,
         ShapedScript::Latin => inter_script(input),
-    });
-    text.set_cluster_level(if kind == ShapedScript::Arabic { BufferClusterLevel::Characters } else { BufferClusterLevel::MonotoneGraphemes });
+    }));
+    text.set_cluster_level(if kind == ShapedScript::Arabic { ClusterLevel::Characters } else { ClusterLevel::MonotoneGraphemes });
     text.push_str(input);
 
-    let run = shaper.shape(text, ShapeOptions::new());
-    let info = run.glyph_infos();
+    harfrust::shape(&shaper, &mut text, ShapeOptions::new()).map_err(|_| GlyphError::Missing)?;
+    let info = text.glyph_infos();
     if info.len() > MAX_ROW_GLYPHS {
         return Err(GlyphError::TooComplex);
     }
-    let geometry = run.glyph_positions();
-    let unit = 1.0 / f64::from(shaper.units_per_em().max(1));
+    let geometry = text.glyph_positions();
+    let unit = 1.0 / f64::from(face.shaping.units_per_em().max(1));
     let ends = ClusterEnds::new(input.len(), info.iter().map(|glyph| glyph.cluster));
     let mut groups = Vec::new();
     let mut used = 0;

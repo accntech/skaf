@@ -12,11 +12,18 @@ fn no_start(c: char) -> bool {
     const CLOSING: &str = ")]}»’”!?.,:;%‰°℃‐–〜‼⁇⁈⁉・　、。〃〆々〻〕〉》」』】〙〗〟〞ぁぃぅぇぉっゃゅょゎゕゖァィゥェォッャュョヮヵヶ゛゜ゝゞ゠ーヽヾ！％），．：；？］｝｠～｡｣､･ｰﾞﾟ";
     matches!(c as u32,0x31f0..=0x31ff|0xff67..=0xff6f) || CLOSING.contains(c)
 }
+fn opening(ch: char) -> bool {
+    "([{«‘“$£¥€〈《「『【〔〖〘〝（［｛｟｢＄￡￥".contains(ch)
+}
+// ICU 2.4 joins a Thai word to following numbers, Latin runs and opening
+// punctuation. Keep the editor's wrap point there, without splitting a number
+// or detaching its Thai unit. U+0E50..U+0E59 are the Thai digits.
+fn after_thai_word(left: char, right: char) -> bool {
+    matches!(left as u32, 0x0e01..=0x0e3a | 0x0e40..=0x0e4e)
+        && (right.is_ascii_alphanumeric() || matches!(right as u32, 0x0e50..=0x0e59) || opening(right))
+}
 fn allowed(left: char, right: char) -> bool {
-    !thai_no_start(right)
-        && !no_start(right)
-        && !(0xe40..=0xe44).contains(&(left as u32))
-        && !"([{«‘“$£¥€〈《「『【〔〖〘〝（［｛｟｢＄￡￥".contains(left)
+    !thai_no_start(right) && !no_start(right) && !(0xe40..=0xe44).contains(&(left as u32)) && !opening(left)
 }
 fn cjk(ch: char) -> bool {
     matches!(ch as u32,0x2e80..=0x2fdf|0x3000..=0x30ff|0x3190..=0x31ff|0x3400..=0x4dbf|0x4e00..=0x9fff|0xf900..=0xfaff|0xfe30..=0xfe4f|0xff00..=0xffef|0x20000..=0x3fffd)
@@ -31,8 +38,10 @@ fn scan(word: &str, mut visit: impl FnMut(usize, bool)) {
         while dictionary.peek().is_some_and(|p| *p < offset) {
             dictionary.next();
         }
-        let cut = previous
-            .is_some_and(|left| between(left, right) || (dictionary.peek() == Some(&offset) && (thai(left) || thai(right)) && allowed(left, right)));
+        let cut = previous.is_some_and(|left| {
+            let thai_cut = dictionary.peek() == Some(&offset) && (thai(left) || thai(right));
+            between(left, right) || ((thai_cut || after_thai_word(left, right)) && allowed(left, right))
+        });
         visit(offset, cut);
         previous = Some(right)
     }
@@ -120,6 +129,16 @@ mod tests {
         assert_eq!(pieces("พ.ศ.2569"), ["พ.ศ.2569"]);
         assert_eq!(pieces("PDF"), ["PDF"]);
         assert_eq!(breaks("ไทย"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn thai_boundary_before_another_run_keeps_the_run_intact() {
+        assert_eq!(pieces("ฉบับPDF"), ["ฉบับ", "PDF"]);
+        assert_eq!(pieces("ภาษาไทย๑๒๓บาท"), ["ภาษา", "ไทย", "๑๒๓บาท"]);
+        assert_eq!(pieces("ไทย2.3ไทย"), ["ไทย", "2.3ไทย"]);
+        assert_eq!(pieces("ไทย[คำ]"), ["ไทย", "[คำ]"]);
+        assert_eq!(pieces("ไทย!"), ["ไทย!"]);
+        assert_eq!(pieces("ไทยๆ100บาท"), ["ไทยๆ", "100บาท"]);
     }
 
     #[test]

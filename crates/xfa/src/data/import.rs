@@ -352,10 +352,10 @@ fn element_markup(src: &str, node: crate::xml::Node) -> Option<String> {
     let mut declarations = std::collections::HashSet::new();
     for attr in tag.attributes() {
         let key = attr.ok()?.key.0;
-        if key == b"xmlns" {
+        if key == "xmlns" {
             declarations.insert(None);
-        } else if let Some(prefix) = key.strip_prefix(b"xmlns:") {
-            declarations.insert(Some(std::str::from_utf8(prefix).ok()?));
+        } else if let Some(prefix) = key.strip_prefix("xmlns:") {
+            declarations.insert(Some(prefix));
         }
     }
     let (name, tail) = xml.split_at_checked(1 + tag.name().0.len())?;

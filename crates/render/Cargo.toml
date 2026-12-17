@@ -15,10 +15,10 @@ baya-pdf-fonts.workspace = true
 baya-pdf-geom.workspace = true
 craft-pdf = { workspace = true, features = ["raster"] }
 # Picks the face of an installed font collection (the version baya-pdf-fonts already uses).
-skrifa = "0.44"
+skrifa = "0.50"
 lopdf.workspace = true
 kurbo.workspace = true
-quick-xml = "0.41"
+quick-xml = "0.42"
 thiserror.workspace = true
 log.workspace = true
 # The reading-colours setting is persisted with the app state and echoed by the automation tool.

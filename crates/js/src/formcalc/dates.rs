@@ -1,21 +1,23 @@
-use chrono::{Datelike, NaiveDate, TimeDelta};
+use time::{Date, Duration, Month, macros::date};
 
 /// 2000-01-01 in the FormCalc calendar, whose first day is 1900-01-01.
 const ANCHOR_DAY: i128 = 36525;
 const CYCLE: i128 = 146097;
 
-fn anchor() -> NaiveDate {
-    NaiveDate::from_ymd_opt(2000, 1, 1).unwrap_or(NaiveDate::MIN)
+const ANCHOR: Date = date!(2000 - 01 - 01);
+
+fn calendar_date(year: i32, month: u32, day: u32) -> Option<Date> {
+    Date::from_calendar_date(year, Month::try_from(u8::try_from(month).ok()?).ok()?, u8::try_from(day).ok()?).ok()
 }
 
 pub(super) fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
     let offset = i128::from(y) - 2000;
     let cycle = offset.div_euclid(400);
     let within = 2000 + offset.rem_euclid(400) as i32;
-    let Some(date) = NaiveDate::from_ymd_opt(within, m, d) else {
+    let Some(date) = calendar_date(within, m, d) else {
         return 0;
     };
-    let distance = (date - anchor()).num_days();
+    let distance = date.to_julian_day() - ANCHOR.to_julian_day();
     i64::try_from(ANCHOR_DAY + cycle * CYCLE + i128::from(distance)).unwrap_or_default()
 }
 
@@ -23,9 +25,9 @@ pub(super) fn civil_from_days(day: i64) -> (i64, u32, u32) {
     let distance = i128::from(day) - ANCHOR_DAY;
     let cycles = distance.div_euclid(CYCLE);
     let offset = distance.rem_euclid(CYCLE) as i64;
-    let date = anchor() + TimeDelta::days(offset);
+    let date = ANCHOR.saturating_add(Duration::days(offset));
     let year = i128::from(date.year()) + cycles * 400;
-    (year as i64, date.month(), date.day())
+    (year as i64, u32::from(u8::from(date.month())), u32::from(date.day()))
 }
 
 /// Day numbers (and years) beyond this are refused rather than computed.
@@ -94,13 +96,13 @@ pub(super) fn parse_date(text: &str, picture: &str) -> Option<(i64, u32, u32)> {
         }
     }
     let year = year?;
-    ((-200_000..=200_000).contains(&year) && chrono::NaiveDate::from_ymd_opt(year as i32, month, day).is_some()).then_some((year, month, day))
+    ((-200_000..=200_000).contains(&year) && calendar_date(year.rem_euclid(400) as i32, month, day).is_some()).then_some((year, month, day))
 }
 
 pub(crate) fn days_in(y: i64, m: u32) -> u32 {
     match m {
         4 | 6 | 9 | 11 => 30,
-        2 if chrono::NaiveDate::from_ymd_opt(y.rem_euclid(400) as i32, 2, 29).is_some() => 29,
+        2 if calendar_date(y.rem_euclid(400) as i32, 2, 29).is_some() => 29,
         2 => 28,
         _ => 31,
     }

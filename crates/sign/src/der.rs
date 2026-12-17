@@ -101,7 +101,11 @@ pub fn time_from_pdf(s: &str) -> Option<Time> {
     if year == 0 {
         return None;
     }
-    chrono::NaiveDate::from_ymd_opt(i32::try_from(year).ok()?, month, day)?.and_hms_opt(hour, minute, second)?;
+    let calendar_month = time::Month::try_from(u8::try_from(month).ok()?).ok()?;
+    time::Date::from_calendar_date(i32::try_from(year).ok()?, calendar_month, u8::try_from(day).ok()?)
+        .ok()?
+        .with_hms(hour.try_into().ok()?, minute.try_into().ok()?, second.try_into().ok()?)
+        .ok()?;
     let clock = Time { year, month, day, hour, minute, second };
     let zone = serialized.get(14..).unwrap_or_default();
     let direction = match zone.as_bytes().first() {
@@ -240,8 +244,8 @@ mod tests {
         assert_eq!(Tlv::parse_all(&far.encode()).unwrap().tag, tag::GENERALIZED_TIME);
         assert_eq!(Time::from_pdf("D:20261002113005+02'00'"), Some(Time { year: 2026, month: 10, day: 2, hour: 9, minute: 30, second: 5 }));
         assert_eq!(Time::from_unix(0), Time { year: 1970, month: 1, day: 1, hour: 0, minute: 0, second: 0 });
-        // Past chrono's ±262143-year range `from_unix` keeps the proleptic Gregorian date the old
-        // hand-rolled converter gave, not the epoch. No real signing time is near this; the `year`
+        // At extreme timestamps `from_unix` keeps the proleptic Gregorian date from the original
+        // converter. No real signing time is near this. The `year`
         // field is a `u32`, so the year wraps exactly as the old `as u32` cast did (values pinned
         // from the old formula). This also covers both i64 extremes so neither div_euclid panics.
         assert_eq!(Time::from_unix(10_000_000_000_000), Time { year: 318857, month: 5, day: 20, hour: 17, minute: 46, second: 40 });

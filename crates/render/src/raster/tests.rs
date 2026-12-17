@@ -576,8 +576,12 @@ fn function_limits_public_construction_work_and_depth() {
     for _ in 0..2 {
         over = format!("<< /FunctionType 3 /Domain [0 1] /Functions [{over}] /Bounds [] /Encode [0 1] >>");
     }
-    // `craft-libs` hayro-syntax caps direct container nesting at 64 levels.
-    assert!(Object::from_bytes(over.as_bytes()).is_none(), "the parser refuses direct nesting past its cap");
+    // Hayro caps direct container nesting at 64. The outer dictionary survives repair,
+    // but the entire over-depth Functions array is absent, so construction still fails.
+    let object = Object::from_bytes(over.as_bytes()).expect("the outer dictionary survives repair");
+    let Object::Dict(dict) = &object else { panic!("expected a function dictionary") };
+    assert!(!dict.contains_key("Functions"), "repair must omit the full over-depth array");
+    assert!(Function::new(&object).is_none(), "an incomplete stitching function must be refused");
 
     // One root plus 10,000 leaves is one node past the common budget. This input remains
     // below a megabyte and does not attempt excessive recursion or an allocation failure.
@@ -4149,7 +4153,7 @@ fn nesting_render(bytes: Vec<u8>) -> RenderedPage {
 /// unused trailer values and content operands. Exercise the vendored patch in workspace CI.
 #[test]
 fn deeply_nested_direct_objects_do_not_overflow_the_stack() {
-    use hayro_syntax::object::Object;
+    use hayro_syntax::object::{FromBytes, Object};
     use hayro_syntax::reader::{Reader, ReaderExt};
     let pdf = |unused: &str, content: &str| nesting_pdf(&format!("/Unused {unused}"), content);
     let paint = "1 0 0 rg 0 0 4 4 re f";
@@ -4161,12 +4165,17 @@ fn deeply_nested_direct_objects_do_not_overflow_the_stack() {
             let value = nested(depth, kind);
             let siblings = format!("{value} [] []");
             let mut reader = Reader::new(siblings.as_bytes());
-            assert_eq!(reader.skip::<Object<'_>>(false).is_some(), depth <= 64, "{kind}: depth {depth}");
-            if depth > 64 {
+            let within_limit = depth <= 64;
+            let repairs_outer_dict = !within_limit && kind != "array";
+            assert_eq!(reader.skip::<Object<'_>>(false).is_some(), within_limit || repairs_outer_dict, "{kind}: depth {depth}");
+            if repairs_outer_dict {
+                let Some(Object::Dict(dict)) = Object::from_bytes(value.as_bytes()) else { panic!("{kind}: outer dictionary should survive") };
+                assert!(!dict.contains_key("N"), "{kind}: no partial nested value");
+            } else if !within_limit {
                 assert_eq!(reader.offset(), 0, "failed skips restore the offset");
                 reader.jump(value.len());
             }
-            // A failed skip must unwind its depth; successful siblings must not accumulate it.
+            // Either repair or refusal must unwind its depth before reading siblings.
             for _ in 0..2 {
                 reader.skip_white_spaces();
                 assert!(reader.skip::<Object<'_>>(false).is_some());
@@ -4430,6 +4439,22 @@ fn jbig2_image_draws_in(stream: &[u8], space: &str) -> bool {
 
 /// [`jbig2_image_draws_in`], with entries for the image's dictionary and more objects, from 6 up.
 fn jbig2_image_draws_with(stream: &[u8], space: &str, entries: &str, objects: &[u8]) -> bool {
+    let pdf = jbig2_pdf(stream, space, entries, objects);
+    // Isolate the image's own work limit from the cumulative page allowance.
+    let config = RenderConfig { jbig2_work: Some(u64::MAX), ..RenderConfig::default() };
+    let mut r = PageRenderer::new(Arc::new(pdf), config);
+    let page = r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale: 1.0, tag: 0, ..Default::default() });
+    assert!(page.error.is_none(), "{:?}", page.error);
+    assert_eq!(&page.rgba[((38 * 40 + 1) * 4)..][..4], &[255, 0, 0, 255], "the rest of the page draws");
+    // Inside the image: top-down rows 15..35.
+    match &page.rgba[((25 * 40 + 15) * 4)..][..4] {
+        [0, 0, 0, 255] => true,
+        [255, 255, 255, 255] => false,
+        other => panic!("neither the image nor the page: {other:?}"),
+    }
+}
+
+fn jbig2_pdf(stream: &[u8], space: &str, entries: &str, objects: &[u8]) -> Vec<u8> {
     let content = b"q 20 0 0 20 5 5 cm /Im1 Do Q 1 0 0 rg 0 0 4 4 re f";
     let mut pdf = b"%PDF-1.7\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 40 40] /Contents 4 0 R /Resources << /XObject << /Im1 5 0 R >> >> >> endobj\n".to_vec();
     pdf.extend_from_slice(format!("4 0 obj << /Length {} >> stream\n", content.len()).as_bytes());
@@ -4443,19 +4468,7 @@ fn jbig2_image_draws_with(stream: &[u8], space: &str, entries: &str, objects: &[
     pdf.extend_from_slice(b"\nendstream endobj\n");
     pdf.extend_from_slice(objects);
     pdf.extend_from_slice(b"trailer << /Root 1 0 R >>\n%%EOF\n");
-    // What one image may take, which the page's allowance, tested on its own, would otherwise reach
-    // first: it is the same size, and the page itself comes out of it.
-    let config = RenderConfig { jbig2_work: Some(u64::MAX), ..RenderConfig::default() };
-    let mut r = PageRenderer::new(Arc::new(pdf), config);
-    let page = r.render(RenderRequest { page: 0, kind: RequestKind::Pixels, tile: None, scale: 1.0, tag: 0, ..Default::default() });
-    assert!(page.error.is_none(), "{:?}", page.error);
-    assert_eq!(&page.rgba[((38 * 40 + 1) * 4)..][..4], &[255, 0, 0, 255], "the rest of the page draws");
-    // Inside the image: top-down rows 15..35.
-    match &page.rgba[((25 * 40 + 15) * 4)..][..4] {
-        [0, 0, 0, 255] => true,
-        [255, 255, 255, 255] => false,
-        other => panic!("neither the image nor the page: {other:?}"),
-    }
+    pdf
 }
 
 /// A `JBIG2Decode` image whose data starts with a JBIG2 file header (ISO 14492 D.4) draws, in
@@ -5280,22 +5293,35 @@ fn jbig2_new_symbols_count_towards_a_pages_bound() {
     assert!(!jbig2_image_draws(&stream(300)), "of 300 rows they don't");
 }
 
-/// New symbols are held to what the page has left, headers included, not to the whole bound. These
-/// two regions leave it 512 words, and the dictionary after them exports nothing, so only that
-/// check can refuse it.
+/// With a small document limit, intermediate regions and unexported symbols can exercise the
+/// same remaining-memory check without allocating large bitmaps.
 #[test]
 fn jbig2_new_symbols_are_held_to_what_a_page_has_left() {
-    let stream = |dictionary: &[u8]| {
+    use hayro_syntax::object::{ObjectIdentifier, Stream, stream::ImageDecodeParams};
+    use hayro_syntax::{DecodeLimits, Pdf};
+
+    let decodes = |dictionary: &[u8], retain_regions: bool| {
         let mut stream = black_jbig2_page();
-        jbig2_segment(&mut stream, 1, 36, &[], &jbig2_white_region(16384, 16384));
-        jbig2_segment(&mut stream, 2, 36, &[], &jbig2_white_region(16384, 16383));
+        if retain_regions {
+            // A width-one region takes a word per row. The page allowance is two
+            // 512-word bitmaps with headers, so these regions leave 144 words.
+            jbig2_segment(&mut stream, 1, 36, &[], &jbig2_white_region(1, 512));
+            jbig2_segment(&mut stream, 2, 36, &[], &jbig2_white_region(1, 368));
+        }
         jbig2_segment(&mut stream, 3, 0, &[], dictionary);
-        stream
+        let pdf = Pdf::new_with_limits(jbig2_pdf(&stream, "/DeviceGray", "", b""), DecodeLimits::default().with_max_image_pixels(512)).unwrap();
+        let image = pdf.xref().get::<Stream<'_>>(ObjectIdentifier::new(5, 0)).unwrap();
+        let params = ImageDecodeParams { width: 16, height: 2, ..Default::default() };
+        image.decoded_image(&params).is_ok()
     };
-    assert!(jbig2_image_draws(&stream(&narrow_jbig2_dictionary(1, 100))), "100 rows fit");
-    assert!(!jbig2_image_draws(&stream(&narrow_jbig2_dictionary(1, 1000))), "1,000 rows don't");
-    assert!(jbig2_image_draws(&stream(&zero_width_jbig2_dictionary(10, false))), "10 headers fit");
-    assert!(!jbig2_image_draws(&stream(&zero_width_jbig2_dictionary(100, false))), "100 headers don't");
+    for (small, large) in [
+        (narrow_jbig2_dictionary(1, 100), narrow_jbig2_dictionary(1, 200)),
+        (zero_width_jbig2_dictionary(1, false), zero_width_jbig2_dictionary(50, false)),
+    ] {
+        assert!(decodes(&large, false), "the dictionary fits by itself");
+        assert!(decodes(&small, true), "the small dictionary fits in the remaining allowance");
+        assert!(!decodes(&large, true), "the larger dictionary exceeds the remaining allowance");
+    }
 }
 
 /// Pattern dictionaries count towards the bound, with no shifted copies to do it for them: at 44
