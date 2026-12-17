@@ -4,6 +4,16 @@ use baya_pdf_engine::render::{OpenError, PageRenderer, RenderRequest, RequestKin
 use baya_pdf_engine::{NewAnnotation, Shape};
 use std::path::Path;
 
+enum FileOpenError {
+    Read(std::io::Error),
+    Document(OpenError),
+}
+
+fn is_missing(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind;
+    matches!(error.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory)
+}
+
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pick {
     Open,
@@ -154,6 +164,14 @@ impl Editor {
         }
         self.markup.cancel_move(cx);
         self.cancel_component_drag(cx);
+        if let Some(Form::MissingRecent(missing)) = self.dialog.as_ref().map(|d| &d.form)
+            && let RemoveRecent(path) = &cmd
+            && path == missing
+        {
+            self.remove_recent_path(path)?;
+            self.dispatch(Dismiss, window, cx);
+            return Ok(None);
+        }
         if self.dialog.is_some()
             && !matches!(
                 cmd,
@@ -324,9 +342,11 @@ impl Editor {
             Home => self.switch(None, cx),
             Example => self.open_example_document(cx)?,
             Recent(path) => self.enqueue(vec![path], window, cx),
-            RemoveRecent(path) => self.remove_recent_path(path)?,
+            RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {
                 self.prefs.recent.clear();
+                self.missing_recents.clear();
+                self.recent_check = None;
                 self.prefs.persist()?;
             }
             New => self.show(Form::New(Default::default()), window, cx),
@@ -512,11 +532,37 @@ impl Editor {
         Ok(())
     }
 
-    fn remove_recent_path(&mut self, path: PathBuf) -> Result<()> {
+    pub(super) fn refresh_recents(&mut self, cx: &mut Context<Self>) {
+        // A disconnected volume can block metadata lookups. Keep them out of render
+        // and replace the previous check so it cannot overwrite a newer result.
+        let paths = self.prefs.recent.clone();
+        if paths.is_empty() {
+            return;
+        }
+        let check = cx.background_spawn(async move {
+            paths
+                .into_iter()
+                .filter(|p| p.metadata().is_err_and(|e| is_missing(&e)))
+                .collect::<BTreeSet<_>>()
+        });
+        self.recent_check = Some(cx.spawn(async move |this, cx| {
+            let mut missing = check.await;
+            let _ = this.update(cx, |this, cx| {
+                missing.retain(|p| this.prefs.recent.contains(p));
+                if this.missing_recents != missing {
+                    this.missing_recents = missing;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn remove_recent_path(&mut self, path: &Path) -> Result<()> {
         let mut updated = self.prefs.clone();
-        updated.recent.retain(|p| p != &path);
+        updated.recent.retain(|p| p != path);
         updated.persist()?;
         self.prefs = updated;
+        self.missing_recents.remove(path);
 
         Ok(())
     }
@@ -935,8 +981,10 @@ impl Editor {
             return;
         }
         while !self.queued.is_empty() {
-            let path = self.queued.remove(0);
-            let path = path.canonicalize().unwrap_or(path);
+            let requested = self.queued.remove(0);
+            let path = requested
+                .canonicalize()
+                .unwrap_or_else(|_| requested.clone());
             if let Some(doc) = self
                 .session
                 .docs()
@@ -950,9 +998,7 @@ impl Editor {
             let context = self.session.open_context();
             let source = path.clone();
             let job = cx.background_spawn(async move {
-                let raw = Arc::new(input::read(&source).map_err(|e| {
-                    OpenError::Invalid(format!("{} ({e})", document::name(&source)))
-                })?);
+                let raw = Arc::new(input::read(&source).map_err(FileOpenError::Read)?);
                 let name = document::name(&source);
                 let pdf = source
                     .extension()
@@ -968,10 +1014,12 @@ impl Editor {
                 } else {
                     let (_, data) = document::session()
                         .convert_to_pdf(&name, &raw)
-                        .map_err(|e| OpenError::Invalid(e.to_string()))?;
+                        .map_err(|e| FileOpenError::Document(OpenError::Invalid(e.to_string())))?;
                     (format!("{name}.pdf"), data)
                 };
-                context.prepare_open(name, file, bytes, None)
+                context
+                    .prepare_open(name, file, bytes, None)
+                    .map_err(FileOpenError::Document)
             });
             cx.spawn_in(window, async move |this, cx| {
                 let result = job.await;
@@ -985,8 +1033,12 @@ impl Editor {
                                 && !this.clean_text_format(cx)
                                 && !this.clean_picture_selection())
                         {
-                            this.queued.insert(0, path);
+                            this.queued.insert(0, requested);
                             return;
+                        }
+                        // A retry can find a restored file even if the PDF itself is invalid.
+                        if result.is_err() && this.prefs.recent.contains(&requested) {
+                            this.refresh_recents(cx);
                         }
                         match result {
                             Ok(prepared) => {
@@ -995,10 +1047,26 @@ impl Editor {
                                 this.prefs.remember(&path);
                                 this.open_next(window, cx);
                             }
-                            Err(OpenError::NeedsPassword | OpenError::WrongPassword) => {
-                                this.show(Form::Unlock(path), window, cx)
+                            Err(FileOpenError::Read(error))
+                                if is_missing(&error) && this.prefs.recent.contains(&requested) =>
+                            {
+                                this.missing_recents.insert(requested.clone());
+                                this.show(Form::MissingRecent(requested), window, cx);
                             }
-                            Err(error) => this.error(error, window, cx),
+                            Err(FileOpenError::Read(error)) => {
+                                this.error(
+                                    OpenError::Invalid(format!(
+                                        "{} ({error})",
+                                        document::name(&path)
+                                    )),
+                                    window,
+                                    cx,
+                                );
+                            }
+                            Err(FileOpenError::Document(
+                                OpenError::NeedsPassword | OpenError::WrongPassword,
+                            )) => this.show(Form::Unlock(path), window, cx),
+                            Err(FileOpenError::Document(error)) => this.error(error, window, cx),
                         }
                         cx.notify();
                     })

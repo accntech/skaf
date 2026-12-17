@@ -34,6 +34,7 @@ fn capture_backdrop(window: &Window) -> Option<Arc<RenderImage>> {
 pub enum Form {
     About,
     Error(String),
+    MissingRecent(PathBuf),
     Close(bool),
     New(new_pdf::NewPdf),
     Bookmark,
@@ -307,6 +308,15 @@ impl Editor {
                 None,
             ),
             Form::Error(msg) => ("Couldn’t complete the action", msg.clone(), "OK", None),
+            Form::MissingRecent(path) => (
+                "File not found",
+                format!(
+                    "Couldn’t find “{}”. Use Open file to locate it again, or reconnect the drive.",
+                    document::name(path)
+                ),
+                "OK",
+                None,
+            ),
             Form::Close(_) => (
                 "Save changes?",
                 "If you discard your changes, they will be lost.".into(),
@@ -540,7 +550,7 @@ impl Editor {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
         }
         match form {
-            Form::About | Form::Error(_) => {}
+            Form::About | Form::Error(_) | Form::MissingRecent(_) => {}
             Form::Watermark | Form::NumberPages => {
                 if form.requires_number() {
                     number()?;
@@ -676,7 +686,7 @@ impl Editor {
         let palette = d.form.is_menu();
         let compact = width < 600.;
         let padding = px(if compact { 16. } else { 24. });
-        let cancel = !palette && !matches!(d.form, Form::Error(_));
+        let cancel = !palette && !matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
         let header = row()
             .flex_none()
             .child(
@@ -866,7 +876,18 @@ impl Editor {
                     .py(px(16.))
                     .gap(px(8.))
                     .text_size(px(14.));
-                if let Form::Close(quit) = d.form {
+                if let Form::MissingRecent(path) = &d.form {
+                    footer = footer.child(
+                        labeled(
+                            "remove-from-list",
+                            "",
+                            "Remove from list",
+                            Command::RemoveRecent(path.clone()),
+                            cx,
+                        )
+                        .outline(),
+                    );
+                } else if let Form::Close(quit) = d.form {
                     footer = footer.child(
                         button("discard", "Discard", Command::Discard(quit), cx)
                             .danger()

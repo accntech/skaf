@@ -111,6 +111,8 @@ struct Editor {
     active: Option<DocId>,
     tabs: HashMap<DocId, View>,
     prefs: Preferences,
+    missing_recents: BTreeSet<PathBuf>,
+    recent_check: Option<Task<()>>,
     left: bool,
     bookmarks: bool,
     panel: Option<Panel>,
@@ -187,8 +189,11 @@ impl Editor {
             }
         })
         .detach();
-        #[cfg(target_os = "macos")]
         cx.observe_window_activation(window, |editor, w, cx| {
+            if w.is_window_active() && editor.active.is_none() {
+                editor.refresh_recents(cx);
+            }
+            #[cfg(target_os = "macos")]
             if !w.is_window_active() {
                 editor.paper_cursor.release();
                 editor.markup.cancel_move(cx);
@@ -202,6 +207,8 @@ impl Editor {
             active: None,
             tabs: HashMap::new(),
             prefs,
+            missing_recents: BTreeSet::new(),
+            recent_check: None,
             left: true,
             bookmarks: false,
             panel: Some(Panel::Tools),
@@ -258,6 +265,7 @@ impl Editor {
         if paths.is_empty() && editor.prefs.recent.is_empty() {
             editor.dispatch(Command::Example, window, cx);
         } else {
+            editor.refresh_recents(cx);
             editor.enqueue(paths, window, cx);
         }
         editor
@@ -299,6 +307,9 @@ impl Editor {
             self.session.suspend_view(old);
         }
         self.active = id;
+        if id.is_none() {
+            self.refresh_recents(cx);
+        }
         self.content.clear();
         self.review = Default::default();
         self.markup.close();

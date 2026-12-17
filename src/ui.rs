@@ -711,21 +711,54 @@ impl Editor {
                             .gap(px(4.))
                             .children(self.prefs.recent.iter().enumerate().map(|(i, p)| {
                                 let name = SharedString::from(document::name(p));
-                                bind(("recent", i), name.clone(), Command::Recent(p.clone()), cx)
+                                let missing = self.missing_recents.contains(p);
+                                let muted = if missing {
+                                    c.muted.opacity(0.6)
+                                } else {
+                                    c.muted
+                                };
+                                let label = if missing {
+                                    format!("{name}, file not found").into()
+                                } else {
+                                    name.clone()
+                                };
+                                bind(("recent", i), label, Command::Recent(p.clone()), cx)
+                                    .debug_selector(move || format!("recent-{i}"))
                                     .w_full()
                                     .h(px(40.))
                                     .pl(px(6.))
                                     .pr(px(7.))
                                     .gap(px(10.))
-                                    .child(icon("file-text", 18.).text_color(c.accent))
-                                    .child(div().min_w_0().truncate().child(name.clone()))
+                                    .child(icon("file-text", 18.).text_color(if missing {
+                                        muted
+                                    } else {
+                                        c.accent
+                                    }))
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .child(name.clone())
+                                            .when(missing, |s| s.text_color(muted)),
+                                    )
+                                    .when(missing, |s| {
+                                        s.child(
+                                            div()
+                                                .debug_selector(move || {
+                                                    format!("missing-recent-{i}")
+                                                })
+                                                .flex_none()
+                                                .text_color(c.muted)
+                                                .child("Not found"),
+                                        )
+                                    })
                                     .child(spacer())
                                     .child(
                                         div()
                                             .min_w_0()
                                             .max_w(px(300.))
                                             .truncate()
-                                            .text_color(c.muted)
+                                            .text_color(muted)
                                             .child(
                                                 p.parent().map(document::name).unwrap_or_default(),
                                             ),
