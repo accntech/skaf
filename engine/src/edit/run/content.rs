@@ -83,6 +83,33 @@ pub(super) fn add_image(
     Ok(())
 }
 
+pub(super) fn set_qr_code(
+    doc: &mut craft_pdf::cos::Document,
+    page: usize,
+    index: Option<usize>,
+    rect: [f64; 4],
+    text: &str,
+    png: &Arc<Vec<u8>>,
+) -> Result<(), EditError> {
+    if let Some(index) = index {
+        let item = baya_pdf_edit::list_added(doc).into_iter().filter(|item| item.page == page).nth(index);
+        if !matches!(item.map(|item| item.content), Some(AddedContent::Image(image)) if image.qr_text.is_some()) {
+            return Err(EditError::Invalid("The selected QR code is unavailable.".into()));
+        }
+    }
+    let (image, _) = embed_image(doc, "QR code.png", png)?;
+    let mut code = baya_pdf_edit::AddedImage::new(rect, image);
+    code.qr_text = Some(text.to_owned());
+    let content = AddedContent::Image(code);
+    match index {
+        Some(index) => baya_pdf_edit::update_content(doc, page, index, &content)?,
+        None => {
+            baya_pdf_edit::add_content(doc, page, &content)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn replace_image(
     doc: &mut craft_pdf::cos::Document,
     page: usize,
@@ -95,7 +122,7 @@ pub(super) fn replace_image(
         return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("that item is not an image".into())));
     };
     let (image, _) = embed_image(doc, name, bytes)?;
-    baya_pdf_edit::update_content(doc, page, index, &AddedContent::Image(baya_pdf_edit::AddedImage { image, ..old }))?;
+    baya_pdf_edit::update_content(doc, page, index, &AddedContent::Image(baya_pdf_edit::AddedImage { image, qr_text: None, ..old }))?;
     Ok(())
 }
 

@@ -319,6 +319,31 @@ impl Document {
 }
 
 impl Document {
+    /// Render the page without the selected images and those placements alone
+    /// on transparency. Both renders use one revision and leave history untouched.
+    pub fn image_drag_job(
+        &self,
+        page: usize,
+        images: Vec<PageImage>,
+        scale: f32,
+    ) -> Option<impl FnOnce() -> Result<(RenderedPage, RenderedPage), String> + Send + 'static> {
+        if images.is_empty() || !scale.is_finite() || scale <= 0. {
+            return None;
+        }
+        let cos = self.editor.as_ref()?.cos.clone();
+        let config = crate::live_scripts::screen_config(self);
+        Some(move || {
+            guard(|| {
+                let (paper, overlay) = baya_pdf_edit::objects::image_drag_layers(cos, page, &images).map_err(|e| e.to_string())?;
+                let render = |doc, transparent| {
+                    let bytes = craft_pdf::cos::write_incremental(doc, &Default::default()).map_err(|e| e.to_string())?;
+                    render_one(&Arc::new(bytes), &RenderConfig { transparent, ..config.clone() }, page, scale)
+                };
+                Ok((render(&paper, false)?, render(&overlay, true)?))
+            })?
+        })
+    }
+
     /// Inventory the source objects on a worker, using the document revision at the time of selection.
     pub fn canvas_targets_job(&self, page: usize, images: bool) -> Option<impl FnOnce() -> CanvasTargets + Send + 'static> {
         let editor = self.editor.as_ref()?;
@@ -492,6 +517,30 @@ mod canvas_tests {
     }
 
     #[test]
+    fn image_drag_reveals_artwork_and_lifts_both_pictures_once() {
+        let mut session = Session::new();
+        let input = session.create_blank(200., 300., 1).unwrap();
+        let id = session.open("layers.pdf", None, input, None).unwrap();
+        for (color, rect) in
+            [([15, 25, 230], [0., 0., 200., 300.]), ([230, 25, 15], [20., 240., 80., 280.]), ([15, 230, 25], [110., 240., 180., 280.])]
+        {
+            let picture = craft_image_codecs::Image::from_u8(2, 2, craft_image_codecs::ChannelLayout::Rgb, color.repeat(4)).unwrap();
+            let bytes = craft_image_codecs::encode(&picture, craft_image_codecs::Format::Png, &Default::default()).unwrap();
+            session.apply(id, Edit::AddImage { page: 0, rect: Some(rect), name: "picture.png".into(), bytes: Arc::new(bytes) }).unwrap();
+        }
+        let doc = session.get(id).unwrap();
+        let (paper, overlay) = doc.image_drag_job(0, doc.page_images(0)[1..].to_vec(), 1.).unwrap()().unwrap();
+        for (x, channel) in [(30, 0), (120, 1)] {
+            let offset = (30 * paper.width as usize + x) * 4;
+            assert!(paper.rgba[offset + 2] > 200 && paper.rgba[offset + channel] < 50);
+            assert!(overlay.rgba[offset + channel] > 200 && overlay.rgba[offset + 2] < 50);
+            assert_eq!(overlay.rgba[offset + 3], 255);
+        }
+        assert_eq!(overlay.rgba[(30 * overlay.width as usize + 95) * 4 + 3], 0);
+        assert_eq!(doc.page_images(0).len(), 3);
+    }
+
+    #[test]
     fn canvas_image_preview_and_saved_move_keep_display_geometry() {
         let mut session = Session::new();
         let input = session.create_blank(200., 300., 1).unwrap();
@@ -505,7 +554,14 @@ mod canvas_tests {
         assert!(rendered.rgba[offset] > 200 && rendered.rgba[offset + 1] < 50);
         assert!(doc.page_images(0).is_empty());
         session.apply(id, edit).unwrap();
-        let first = session.get(id).unwrap().page_images(0)[0].rect;
+        let doc = session.get(id).unwrap();
+        let first = doc.page_images(0)[0].rect;
+        let (paper, overlay) = doc.image_drag_job(0, doc.page_images(0), 1.).unwrap()().unwrap();
+        assert_eq!(&paper.rgba[offset..offset + 4], &[255; 4]);
+        assert!(overlay.rgba[offset] > 200 && overlay.rgba[offset + 1] < 50);
+        assert_eq!(overlay.rgba[offset + 3], 255);
+        assert_eq!(overlay.rgba[3], 0);
+        assert_eq!(doc.page_images(0)[0].rect, first);
         session.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Move([90., 115., 175., 163.]) }).unwrap();
         let bytes = session.save_bytes(id).unwrap();
         let reopened = session.open("moved.pdf", None, bytes, None).unwrap();

@@ -241,6 +241,7 @@ fn new_block(rect: Rect) -> TextBlock {
         italic: false,
         color: [0.; 3],
         rotation: 0.,
+        paint_order: 0,
         lines: vec![],
         rows: vec![],
         editor_text: String::new(),
@@ -741,35 +742,33 @@ impl Editor {
     pub(super) fn text_at(&self, at: Point2, info: &PageInfo) -> Option<(usize, &TextBlock)> {
         let tolerance = 5. / f64::from(self.scale.max(0.1));
         let items = self.inventory()?;
-        items
-            .blocks
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(i, b)| {
-                if let Some(Some(frame)) = items.frames.get(*i) {
-                    let f = BoxFrame::from_pdf(*frame, info);
-                    let local = f.local(at);
-                    if contains(f.rect(), local, 0.6 * tolerance) {
-                        return true;
-                    }
-                    // Only a wrapped row can extend the frame. Ignore the empty
-                    // corners of a tilted paragraph's axis-aligned bounds.
-                    let bounds = user_to_view(info, b.rect);
-                    local[1] > f.size[1]
-                        && contains(bounds, at, 0.)
-                        && self.preview.text(self.page()).is_some_and(|layer| {
-                            let cells = cell_map(&b.editor_text, layer, bounds, f);
-                            contains(fit_rows(f, &cells).rect(), local, 0.6 * tolerance)
-                        })
-                } else {
-                    contains(user_to_view(info, b.rect), at, 0.6 * tolerance)
+        let hits = items.blocks.iter().enumerate().rev().filter(|(i, b)| {
+            if let Some(Some(frame)) = items.frames.get(*i) {
+                let f = BoxFrame::from_pdf(*frame, info);
+                let local = f.local(at);
+                if contains(f.rect(), local, 0.6 * tolerance) {
+                    return true;
                 }
-            })
-            .min_by(|(_, a), (_, b)| {
-                let area = |q: Rect| (q[2] - q[0]) * (q[3] - q[1]);
-                area(a.rect).total_cmp(&area(b.rect))
-            })
+                // Only a wrapped row can extend the frame. Ignore the empty
+                // corners of a tilted paragraph's axis-aligned bounds.
+                let bounds = user_to_view(info, b.rect);
+                local[1] > f.size[1]
+                    && contains(bounds, at, 0.)
+                    && self.preview.text(self.page()).is_some_and(|layer| {
+                        let cells = cell_map(&b.editor_text, layer, bounds, f);
+                        contains(fit_rows(f, &cells).rect(), local, 0.6 * tolerance)
+                    })
+            } else {
+                contains(user_to_view(info, b.rect), at, 0.6 * tolerance)
+            }
+        });
+        if self.tool == Tool::Move {
+            return hits.max_by_key(|(_, block)| block.paint_order);
+        }
+        hits.min_by(|(_, a), (_, b)| {
+            let area = |q: Rect| (q[2] - q[0]) * (q[3] - q[1]);
+            area(a.rect).total_cmp(&area(b.rect))
+        })
     }
 
     pub(super) fn text_down(

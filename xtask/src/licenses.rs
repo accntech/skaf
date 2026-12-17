@@ -213,6 +213,7 @@ fn upstream_notices(repository: Option<&str>) -> &[&str] {
         Some("https://github.com/boa-dev/boa") => &["boa-MIT.txt"],
         Some("https://github.com/DioxusLabs/taffy") => &["taffy-MIT.txt"],
         Some("https://github.com/madsmtm/objc2") => &["objc2-MIT.txt", "objc2-LICENSE.md"],
+        Some("https://github.com/nayuki/QR-Code-generator") => &["qrcodegen-MIT.txt"],
         Some("https://gitlab.redox-os.org/redox-os/seahash") => &["seahash-MIT.txt"],
         _ => &[],
     }

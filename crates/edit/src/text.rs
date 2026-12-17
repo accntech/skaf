@@ -248,6 +248,7 @@ mod tests {
             italic: false,
             color: [0.0; 3],
             rotation: 0.0,
+            paint_order: 0,
             lines: Vec::new(),
             rows: Vec::new(),
             editor_text: text.into(),

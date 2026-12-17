@@ -39,6 +39,8 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 - Open **Canvas alignment** with the magnet in the page toolbar. **Show Grid** and **Snap to Grid** work independently, and grid spacing is measured in PDF points. **Snap to Page** aligns dragged objects to the page edges and centerlines. These settings are saved in your app preferences.
 - Select text on the page and copy it. Drag with Highlight or Underline to annotate text. In Underline, set **Stroke width** from 0.5 to 24 pt. To change an existing underline, edit it in **Comments**. Draw and sign with the pointer. The signature tool creates an ink annotation, without a digital certificate.
 - Choose **Edit PDF** to update existing lines, add an image, watermark a document, number the pages or flatten form fields and comments. Choose **Attachments** to attach a file or save a copy of an embedded file. Choose **Fill & sign** to see fields. Click on a page with the text or note tool to set the insertion point.
+- Choose **Add image** to insert a picture. Click the page to place it or drag to set its size. To adjust existing artwork, choose **Move or resize artwork** in **Edit PDF**.
+- Press **Q** or choose **All tools → QR code**. Click the page and enter text or a URL. To change the data later, click the code with **QR code** active. Codes created this way stay editable when you save and reopen the PDF. Drag the preview to move it or a round corner handle to resize it. Press **Return** or click away to save the code, **Shift+Return** for a new line, or **Escape** to cancel. Save as PDF or use **File → Save As** to export a photo with its code. Use the download button to save just the QR code as a PNG. You can also find **QR code** from Home with ⌘K.
 - Press **T** and select text to show its box. Drag the border to move it, a side handle to resize it, or the circular arrow to rotate it. Corners keep the box proportions. Hold **Shift** to resize a corner freely, constrain movement to one axis, or rotate in 15° steps. Adjusting the width reflows text at its current font size. Choose **Apply** to keep the change or press **Escape** to cancel.
 - Press **P** to draw, then **V** and click the stroke. Drag a round handle to resize the drawing or the circular arrow to rotate it. Corners keep the proportions unless you hold **Shift**. Resizing preserves the stroke width.
 - Press **N** and click the page to write a sticky note. To attach a comment to text, select the passage and choose **Comment on selection**. Press **Return** or click away to save the comment, **Shift+Return** for a new line, or **Escape** to cancel.
@@ -64,7 +66,7 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 | ⇧⌘F | Toggle Focus Mode |
 | V / H / T | Select / pan / insert text |
 | M / U / P / R | Highlight / underline / draw / rectangle |
-| N / S | Sticky note / drawn signature |
+| N / Q / S | Sticky note / QR code / drawn signature |
 | Caps Lock | Toggle a precision crosshair for markup tools on macOS |
 
 On macOS, the pointer over the page shows the active markup tool. For Underline, drag from the tip of the pen beside the dashed line. For other tools, use the pencil tip, marker nib, start of the signature line, or top-left corner of the rectangle or note to place a mark. Turn Caps Lock off to return to the tool pointer.

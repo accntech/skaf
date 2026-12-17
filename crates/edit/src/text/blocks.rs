@@ -19,6 +19,8 @@ pub struct TextBlock {
     pub color: [f64; 3],
     /// Counterclockwise baseline angle in page user space, in degrees.
     pub rotation: f64,
+    /// Last text show operator in the page's joined content streams.
+    pub paint_order: usize,
     /// Indexes into [`text_lines`].
     pub lines: Vec<usize>,
     /// Visual rows; each contains indexes into [`text_lines`], including mixed-style runs.

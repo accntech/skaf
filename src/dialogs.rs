@@ -55,6 +55,7 @@ pub enum Form {
     Unlock(PathBuf),
     Commands,
     Zoom,
+    QrCode,
     Watermark,
     NumberPages,
     Flatten,
@@ -96,6 +97,7 @@ pub struct Dialog {
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
+    qr: Option<qr_code::Preview>,
     pub(super) input: Option<Entity<InputState>>,
     title: String,
     detail: String,
@@ -125,6 +127,9 @@ fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
                 Command::Mode(Tool::EditText) => "change existing text font formatting",
                 Command::Mode(Tool::EditImage) => {
                     "move or resize image edit existing images reposition picture photo vector"
+                }
+                Command::Mode(Tool::QrCode) => {
+                    "qrcode generate add edit update place insert link url png"
                 }
                 Command::Pick(Pick::Image) => "place insert picture photo",
                 Command::Save(true) => "pdf image png jpg jpeg tif tiff",
@@ -162,12 +167,9 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
                 "Edit existing text",
                 Mode(Tool::EditText),
             ),
-            ("image-plus", "Place image…", Pick(crate::Pick::Image)),
-            (
-                Tool::EditImage.icon(),
-                "Edit images and artwork",
-                Mode(Tool::EditImage),
-            ),
+            panels::add_image_tool(),
+            panels::qr_tool(),
+            panels::artwork_tool(),
             ("layout-grid", "Organize pages", Grid),
             ("undo-2", "Undo", Undo),
             ("redo-2", "Redo", Redo),
@@ -189,8 +191,9 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
             (Tool::Box.icon(), review::RECTANGLE_TOOLTIP, Mode(Tool::Box)),
             ("signature", "Draw signature    S", Mode(Tool::Sign)),
             ("file-pen-line", "Edit existing text", Mode(Tool::EditText)),
-            ("image-plus", "Place image…", Pick(crate::Pick::Image)),
-            ("image", "Edit images and artwork", Mode(Tool::EditImage)),
+            panels::add_image_tool(),
+            panels::qr_tool(),
+            panels::artwork_tool(),
             ("layout-grid", "Organize pages", Grid),
         ],
         _ => matching_tools(has_doc, query),
@@ -290,6 +293,12 @@ impl Editor {
                 format!("Version {}", baya_pdf_engine::build_info::version()),
                 "OK",
                 None,
+            ),
+            Form::QrCode => (
+                "QR code",
+                "Text or URL".into(),
+                "Save PNG…",
+                Some(String::new()),
             ),
             Form::Watermark => (
                 "Watermark",
@@ -414,6 +423,8 @@ impl Editor {
                 let state = InputState::new(w, cx)
                     .placeholder(if matches!(form, Form::Commands) {
                         "Search tools and commands"
+                    } else if matches!(form, Form::QrCode) {
+                        "https://example.com"
                     } else {
                         ""
                     })
@@ -438,6 +449,9 @@ impl Editor {
                                 .map(|err| err.to_string());
                         } else {
                             d.error = None;
+                        }
+                        if matches!(d.form, Form::QrCode) {
+                            d.error = qr_code::update(&mut d.qr, &input.read(cx).value(), cx);
                         }
                         if let Some(options) = &mut d.field_options {
                             options.custom_changed();
@@ -468,6 +482,7 @@ impl Editor {
                 None
             },
             stamp: self.make_stamp(&form, w, cx),
+            qr: None,
             return_focus,
             scope: cx.focus_handle(),
             document: if matches!(form, Form::Close(_)) {
@@ -554,6 +569,10 @@ impl Editor {
         }
         match form {
             Form::About | Form::Error(_) | Form::MissingRecent(_) => {}
+            Form::QrCode => {
+                let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
+                self.export("QR code.png".into(), qr.png()?, w, cx);
+            }
             Form::Watermark | Form::NumberPages => {
                 if form.requires_number() {
                     number()?;
@@ -718,7 +737,11 @@ impl Editor {
                 .when(
                     matches!(
                         d.form,
-                        Form::New(_) | Form::NumberPages | Form::Watermark | Form::Output(_)
+                        Form::New(_)
+                            | Form::NumberPages
+                            | Form::Watermark
+                            | Form::QrCode
+                            | Form::Output(_)
                     ),
                     |s| {
                         s.mt(px(8.))
@@ -737,7 +760,10 @@ impl Editor {
         let mut enabled = true;
         let mut body = col()
             .id("dialog-body")
-            .when(compact && !palette, |s| s.overflow_y_scroll())
+            .when(
+                (compact && !palette) || matches!(d.form, Form::QrCode),
+                |s| s.overflow_y_scroll(),
+            )
             .min_h_0()
             .px(padding)
             .pt(padding)
@@ -790,6 +816,10 @@ impl Editor {
                         .m(px(-ui::FIELD_GUTTER))
                         .mt(px(gap - ui::FIELD_GUTTER)),
                 )
+            })
+            .when(matches!(d.form, Form::QrCode), |s| {
+                enabled = d.qr.is_some();
+                s.child(self.qr_preview(d.qr.as_ref()))
             })
             .children(self.form_extra(d, cx))
             .children(self.stamp_controls(d, compact, cx))
@@ -987,6 +1017,15 @@ mod tests {
     fn common_tool_names_find_the_intended_command() {
         use crate::Pick;
         let first = |query| super::matching_tools(true, query).remove(0).2;
+        assert!(matches!(first("add image"), Command::Pick(Pick::Image)));
+        assert!(matches!(
+            first("insert picture"),
+            Command::Pick(Pick::Image)
+        ));
+        assert!(matches!(
+            first("edit qr"),
+            Command::Mode(crate::Tool::QrCode)
+        ));
         assert!(matches!(first("MERGE"), Command::Pick(Pick::Combine)));
         assert!(matches!(first("reorder pages"), Command::Grid));
         assert!(matches!(first("pencil"), Command::Mode(crate::Tool::Pen)));

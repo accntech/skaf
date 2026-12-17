@@ -2,6 +2,52 @@
 //! an AppKit cursor, leaving clipping, hit testing and input delivery to GPUI.
 use super::*;
 
+/// Keep the system arrow's hotspot exact. The preview is painted in screen
+/// pixels, independent of the document zoom, and never intercepts a click.
+pub fn image_preview(image: Arc<RenderImage>) -> impl IntoElement {
+    gpui::canvas(
+        |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |paper, hitbox, w, cx| {
+            let hovered = hitbox.is_hovered(w);
+            w.on_mouse_event(move |_: &MouseMoveEvent, phase, w, _| {
+                if phase == DispatchPhase::Capture && (hovered || hitbox.is_hovered(w)) {
+                    w.refresh();
+                }
+            });
+            if !hovered || !w.is_window_active() || cx.has_active_drag() {
+                return;
+            }
+            let visible = paper.intersect(&w.content_mask().bounds);
+            let pointer = w.mouse_position();
+            let tile = Bounds::new(Point::default(), size(px(48.), px(48.)));
+            let mut bounds = ObjectFit::Contain.get_bounds(tile, image.size(0));
+            // Flip at the visible page edges so the picture stays on the paper.
+            let beside = |p: Pixels, length: Pixels, end: Pixels| {
+                if p + px(16.) + length <= end {
+                    p + px(14.)
+                } else {
+                    p - px(14.) - length
+                }
+            };
+            bounds.origin = point(
+                beside(pointer.x, bounds.size.width, visible.right()),
+                beside(pointer.y, bounds.size.height, visible.bottom()),
+            );
+            w.paint_quad(quad(
+                bounds.dilate(px(2.)),
+                px(2.),
+                white(),
+                px(1.),
+                rgba(0x00000066),
+                BorderStyle::Solid,
+            ));
+            let _ = w.paint_image(bounds, bounds, Corners::default(), image, 0, false);
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 pub fn system(tool: Tool) -> CursorStyle {
     match tool {
         Tool::Pan => CursorStyle::OpenHand,
@@ -19,7 +65,13 @@ pub fn system(tool: Tool) -> CursorStyle {
 pub fn has_icon(tool: Tool) -> bool {
     matches!(
         tool,
-        Tool::Pen | Tool::Highlight | Tool::Underline | Tool::Box | Tool::Note | Tool::Sign
+        Tool::Pen
+            | Tool::Highlight
+            | Tool::Underline
+            | Tool::Box
+            | Tool::Note
+            | Tool::QrCode
+            | Tool::Sign
     )
 }
 
@@ -46,6 +98,7 @@ mod mac {
             Tool::Highlight => (3, 20),
             Tool::Box => (7, 7),
             Tool::Note => (4, 4),
+            Tool::QrCode => (3, 3),
             Tool::Select
             | Tool::Move
             | Tool::Text
@@ -281,6 +334,7 @@ mod mac {
                 Tool::Underline,
                 Tool::Box,
                 Tool::Note,
+                Tool::QrCode,
                 Tool::Sign,
             ] {
                 assert!(super::has_icon(tool));

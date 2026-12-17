@@ -382,6 +382,9 @@ impl Editor {
             Fullscreen => window.toggle_fullscreen(),
             ToggleContinuous => self.toggle_continuous(page, cx)?,
             ToggleFocusMode => self.toggle_focus_mode(cx)?,
+            Mode(Tool::QrCode) if !self.doc().is_some_and(Document::allows_modification) => {
+                self.show(Form::QrCode, window, cx);
+            }
             Mode(tool) => self.select_editor_tool(tool, compact, window, cx),
             Grid => {
                 self.leave_focus_mode();
@@ -662,7 +665,7 @@ impl Editor {
             self.gesture = None;
         } else if matches!(
             self.tool,
-            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
         ) {
             self.tool = Tool::Select;
         }
@@ -685,7 +688,7 @@ impl Editor {
         Ok(())
     }
 
-    fn select_editor_tool(
+    pub(super) fn select_editor_tool(
         &mut self,
         tool: Tool,
         compact: bool,
@@ -710,7 +713,7 @@ impl Editor {
         if tool.is_markup()
             || matches!(
                 tool,
-                Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+                Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
             )
         {
             self.panel = Some(Panel::Edit);
@@ -729,7 +732,7 @@ impl Editor {
         self.exit_markup();
         if matches!(
             self.tool,
-            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
         ) {
             self.tool = Tool::Select;
             self.content.clear();

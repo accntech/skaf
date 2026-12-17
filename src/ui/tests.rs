@@ -6,6 +6,62 @@ use gpui::{
 use std::time::Duration;
 
 #[gpui::test]
+fn add_image_is_the_only_image_button_in_the_toolbar_and_inspector(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |view: &mut VisualTestContext, id| {
+        draw(view);
+        let button = view
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        assert_eq!(button.size, size(px(32.), px(32.)));
+        view.simulate_click(button.center(), Modifiers::default());
+    };
+    for width in [412., 760., 890., 970., 1060.] {
+        view.simulate_resize(size(px(width), px(760.)));
+        draw(&mut view);
+        let preceding = if width < 760. {
+            "more-tools"
+        } else {
+            "Text · Add, edit or move  T"
+        };
+        assert!(view.debug_bounds("edit-images").is_none());
+        let mut right = px(0.);
+        for id in [preceding, "add-image", "search", "save"] {
+            let button = view
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                button.left() >= right && button.right() <= px(width),
+                "{id} at {width}px: {button:?}"
+            );
+            right = button.right();
+        }
+    }
+    click(&mut view, "Text · Add, edit or move  T");
+    for add in ["add-image", "add-content-image"] {
+        draw(&mut view);
+        assert!(view.debug_bounds("select-content-images").is_none());
+        click(&mut view, add);
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| None);
+        view.run_until_parked();
+        view.update(|_, cx| assert_eq!(editor.read(cx).tool, crate::Tool::Text));
+    }
+}
+
+#[gpui::test]
 fn compact_drawers_slide_in_and_out(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

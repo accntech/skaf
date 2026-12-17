@@ -1,9 +1,17 @@
-//! A comment stays attached to its mark while the page moves beneath the editor.
+//! Notes, comments and QR codes share the same anchored text editor.
 use super::*;
 use baya_pdf_engine::{NOTE_SIZE, render::quad_contains};
 use gpui_component::input::{Textarea, TextareaState};
 
+#[derive(Default)]
+struct QrDraft {
+    index: Option<usize>,
+    preview: Option<qr_code::Preview>,
+    drag: Option<content::Drag>,
+}
+
 enum Pending {
+    QrCode(Box<QrDraft>),
     Note([f64; 2]),
     Selection(Box<(Shape, canvas::Mark)>),
     Edit(usize),
@@ -21,6 +29,173 @@ pub(crate) struct CommentDraft {
 }
 
 impl Editor {
+    pub(crate) fn start_qr(&mut self, at: [f32; 2], w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc() else { return };
+        if !doc.allows_modification() {
+            self.message("This document is read-only.", cx);
+            return;
+        }
+        if let Some((index, anchor, text)) = self.qr_at(at.map(f64::from)) {
+            self.begin_qr_edit(index, anchor, cx);
+            let mut qr = QrDraft {
+                index: Some(index),
+                ..Default::default()
+            };
+            let error = qr_code::update(&mut qr.preview, &text, cx);
+            self.compose_comment(Pending::QrCode(Box::new(qr)), anchor, text, w, cx);
+            if let Some(draft) = &mut self.comment {
+                draft.error = error;
+            }
+            return;
+        }
+        let info = &doc.info.pages[self.page()];
+        let page = [f64::from(info.width), f64::from(info.height)];
+        let side = 108_f64.min(0.4 * page[0].min(page[1]));
+        let rect = [0., 0., side, side];
+        let snap = self.prefs.alignment.snap(page, self.scale);
+        let anchor =
+            content::move_within(rect, snap.movement(rect, at.map(f64::from), false), page);
+        self.compose_comment(
+            Pending::QrCode(Default::default()),
+            anchor,
+            String::new(),
+            w,
+            cx,
+        );
+    }
+
+    pub(crate) fn editing_qr_index(&self) -> Option<usize> {
+        match &self.comment.as_ref()?.pending {
+            Pending::QrCode(qr) => qr.index,
+            _ => None,
+        }
+    }
+
+    pub(crate) fn qr_overlay(&self) -> Vec<AnyElement> {
+        let Some(CommentDraft {
+            pending: Pending::QrCode(qr),
+            anchor,
+            ..
+        }) = &self.comment
+        else {
+            return Vec::new();
+        };
+        let Some(page) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return Vec::new();
+        };
+        let mut overlay = Vec::new();
+        let tile = content::frame(*anchor, self.scale)
+            .bg(white())
+            .overflow_hidden();
+        let tile = match &qr.preview {
+            Some(preview) => tile.child(img(preview.image.clone()).size_full()),
+            None => tile
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(icon("qr-code", 28.).text_color(rgb(0x737373))),
+        };
+        overlay.push(tile.into_any_element());
+        overlay.extend(content::picture_controls(
+            *anchor,
+            self.scale,
+            [page.width.into(), page.height.into()],
+            rgb(0x1d73bc),
+            qr.drag,
+        ));
+        overlay
+    }
+
+    fn begin_qr_drag(&mut self, position: Point<Pixels>, cx: &mut Context<Self>) -> bool {
+        if !self.page_bounds.get().contains(&position) {
+            return false;
+        }
+        let at = self.position(position).map(f64::from);
+        let Some(CommentDraft {
+            pending: Pending::QrCode(qr),
+            anchor,
+            ..
+        }) = &mut self.comment
+        else {
+            return false;
+        };
+        qr.drag = content::Drag::pick(*anchor, at, self.scale);
+        if qr.drag.is_some() {
+            cx.notify();
+            return true;
+        }
+        false
+    }
+
+    pub(crate) fn update_qr_drag(
+        &mut self,
+        position: Point<Pixels>,
+        shift: bool,
+        release: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.tool != Tool::QrCode {
+            return false;
+        }
+        let Some(page) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return false;
+        };
+        let size = [page.width.into(), page.height.into()];
+        let at = self.position(position).map(f64::from);
+        let Some(CommentDraft {
+            pending: Pending::QrCode(qr),
+            anchor,
+            input,
+            ..
+        }) = &mut self.comment
+        else {
+            return false;
+        };
+        let Some(drag) = qr.drag else { return false };
+        *anchor = drag.update(
+            at,
+            size,
+            self.prefs.alignment.snap(size, self.scale),
+            shift,
+            true,
+        );
+        if release {
+            qr.drag = None;
+            w.focus(&input.focus_handle(cx), cx);
+        }
+        cx.notify();
+        true
+    }
+
+    fn save_inline_qr(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(draft) = &mut self.comment else {
+            return;
+        };
+        let Pending::QrCode(qr) = &draft.pending else {
+            return;
+        };
+        let Some(preview) = &qr.preview else { return };
+        match preview.png() {
+            Ok(bytes) => {
+                self.dispatch(Command::Dismiss, w, cx);
+                self.export("QR code.png".into(), bytes, w, cx);
+            }
+            Err(error) => {
+                draft.error = Some(error.to_string());
+                cx.notify();
+            }
+        }
+    }
+
+    pub(crate) fn moving_qr_bounds(&self) -> Option<[f64; 4]> {
+        let draft = self.comment.as_ref()?;
+        let Pending::QrCode(qr) = &draft.pending else {
+            return None;
+        };
+        qr.drag?.moving().then_some(draft.anchor)
+    }
+
     pub(crate) fn start_note(&mut self, at: [f32; 2], w: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.doc() else { return };
         if !doc.allows_annotation() {
@@ -159,6 +334,7 @@ impl Editor {
         let Some(doc) = self.doc() else { return };
         let placeholder = match pending {
             Pending::Note(_) => "Write a note…",
+            Pending::QrCode(_) => "Enter text or a URL…",
             _ => "Write a comment…",
         };
         let input = cx.new(|cx| {
@@ -167,11 +343,15 @@ impl Editor {
                 .placeholder(placeholder)
                 .default_value(text)
         });
-        cx.subscribe(&input, |editor, _, event, cx| {
+        cx.subscribe(&input, |editor, input, event, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(draft) = &mut editor.comment
             {
-                draft.error = None;
+                draft.error = if let Pending::QrCode(qr) = &mut draft.pending {
+                    qr_code::update(&mut qr.preview, &input.read(cx).value(), cx)
+                } else {
+                    None
+                };
                 cx.notify();
             }
         })
@@ -246,7 +426,7 @@ impl Editor {
         };
         let text = draft.input.read(cx).value().to_string();
         if !text.trim().is_empty()
-            && let Err(error) = self.apply_comment(&draft, text, cx)
+            && let Err(error) = self.apply_comment(&draft, text, w, cx)
         {
             draft.error = Some(error.to_string());
             w.focus(&draft.input.focus_handle(cx), cx);
@@ -263,6 +443,7 @@ impl Editor {
         &mut self,
         draft: &CommentDraft,
         text: String,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let doc = self.doc().context("Open a PDF first.")?;
@@ -270,9 +451,18 @@ impl Editor {
             doc.id == draft.doc
                 && self.page() == draft.page
                 && doc.edit_generation() == draft.generation,
-            "The document changed. Copy your text and reopen the comment."
+            "The document changed. Copy your text and try again."
         );
         match &draft.pending {
+            Pending::QrCode(qr) => {
+                let preview = qr.preview.as_ref().with_context(|| {
+                    draft
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Enter text or a URL.".into())
+                })?;
+                return self.stage_qr_code(draft.anchor, qr.index, text, preview, w, cx);
+            }
             Pending::Note(at) => {
                 self.annotate(
                     Shape::Note {
@@ -323,12 +513,18 @@ impl Editor {
     ) -> Option<Stateful<Div>> {
         let draft = self.comment.as_ref()?;
         let c = self.colors();
-        let submit = match draft.pending {
+        let is_qr = matches!(draft.pending, Pending::QrCode(_));
+        let submit = match &draft.pending {
+            Pending::QrCode(qr) if qr.index.is_some() => "Update QR code",
+            Pending::QrCode(_) => "Add QR code",
             Pending::Note(_) => "Add note",
             Pending::Selection(_) => "Add comment",
             Pending::Edit(_) => "Update comment",
         };
-        let enabled = !draft.input.read(cx).value().trim().is_empty();
+        let enabled = match &draft.pending {
+            Pending::QrCode(qr) => qr.preview.is_some(),
+            _ => !draft.input.read(cx).value().trim().is_empty(),
+        };
         let origin = paper.origin;
         let visible = Bounds::new(-self.canvas_scroll.offset(), viewport).inset(px(8.));
         let sheet = paper.inset(px(6.)).intersect(&visible);
@@ -359,7 +555,13 @@ impl Editor {
         Some(
             col()
                 .id("comment-editor")
-                .debug_selector(|| "comment-editor".into())
+                .debug_selector(move || {
+                    if is_qr {
+                        "qr-editor".into()
+                    } else {
+                        "comment-editor".into()
+                    }
+                })
                 .absolute()
                 .left(x)
                 .w(width)
@@ -379,6 +581,11 @@ impl Editor {
                     if ev.button != MouseButton::Left || s.comment.is_none() {
                         return;
                     }
+                    if s.begin_qr_drag(ev.position, cx) {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
                     let paper_click = s.page_bounds.get().contains(&ev.position);
                     s.dispatch(Command::Accept, w, cx);
                     if s.comment.is_some() || paper_click {
@@ -393,13 +600,33 @@ impl Editor {
                             div().flex_1().min_w_0().child(
                                 Textarea::new(&draft.input)
                                     .appearance(false)
-                                    .aria_label("Comment")
+                                    .aria_label(if is_qr {
+                                        "QR code text or URL"
+                                    } else {
+                                        "Comment"
+                                    })
                                     .text_size(px(14.))
                                     .line_height(px(20.))
                                     .px(px(6.))
                                     .py_0(),
                             ),
                         )
+                        .when(is_qr, |r| {
+                            r.child(
+                                action_button(
+                                    "save-inline-qr",
+                                    "Save QR code as PNG",
+                                    cx.listener(|e, _, w, cx| {
+                                        cx.stop_propagation();
+                                        e.save_inline_qr(w, cx);
+                                    }),
+                                )
+                                .enabled(enabled)
+                                .size(px(32.))
+                                .tip("Save PNG without changing the document")
+                                .child(icon("download", 16.)),
+                            )
+                        })
                         .child(
                             btn("cancel-comment", "x", "Cancel  Esc", Command::Dismiss, cx)
                                 .text_color(c.muted),
@@ -409,7 +636,7 @@ impl Editor {
                                 .size(px(32.))
                                 .primary()
                                 .enabled(enabled)
-                                .tip("Save comment  Enter")
+                                .tip(format!("{submit}  Enter"))
                                 .child(icon("arrow-up", 16.)),
                         ),
                 )
@@ -433,8 +660,8 @@ mod tests {
     use crate::{Command, Edit, Editor, Panel, Preferences, Root, Tool, content};
     use baya_pdf_engine::{Markup, Shape};
     use gpui::{
-        AppContext as _, Entity, Modifiers, MouseButton, MouseDownEvent, TestAppContext,
-        VisualTestContext, point, px, size,
+        AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent,
+        TestAppContext, VisualTestContext, point, px, size,
     };
 
     fn setup(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
@@ -460,6 +687,209 @@ mod tests {
         });
         view.run_until_parked();
         (editor, view)
+    }
+
+    #[gpui::test]
+    fn qr_inline_png_download_does_not_insert_an_image(cx: &mut TestAppContext) {
+        let (editor, mut view) = setup(cx);
+        view.simulate_keystrokes("q");
+        let center = view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            editor.read(cx).page_bounds.get().center()
+        });
+        view.simulate_click(center, Modifiers::default());
+        view.simulate_input("https://example.com");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let save = view.debug_bounds("save-inline-qr").unwrap().center();
+        view.simulate_click(save, Modifiers::default());
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("code.png");
+        cx.simulate_new_path_selection(|_| Some(path.clone()));
+        view.run_until_parked();
+        assert!(image::open(path).is_ok());
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.comment.is_none());
+            assert!(e.doc().unwrap().page_images(0).is_empty());
+        });
+    }
+
+    #[gpui::test]
+    fn qr_click_edits_in_place_and_survives_reopen(cx: &mut TestAppContext) {
+        let (editor, mut view) = setup(cx);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.edit(
+                    Edit::AddText {
+                        page: 0,
+                        text: baya_pdf_engine::AddedText {
+                            rect: [15., 420., 150., 460.],
+                            text: "Keep this label".into(),
+                            ..Default::default()
+                        },
+                    },
+                    cx,
+                )
+                .unwrap();
+                e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+            });
+        });
+        let center = |view: &mut VisualTestContext| {
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                editor.read(cx).page_bounds.get().center()
+            })
+        };
+        let at = center(&mut view);
+        view.simulate_click(at, Modifiers::default());
+        view.simulate_input("original");
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        let (rect, depth) = view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert_eq!(e.tool, Tool::QrCode);
+            let doc = e.doc().unwrap();
+            (doc.page_images(0)[0].rect, doc.undo_depth())
+        });
+        let hit = at + point(px(20.), px(20.));
+        for cancel in [true, false] {
+            // The original placement point is also a resize grip while selected.
+            view.simulate_click(if cancel { at } else { hit }, Modifiers::default());
+            view.run_until_parked();
+            view.update(|_, cx| {
+                let e = editor.read(cx);
+                let draft = e.comment.as_ref().unwrap();
+                assert_eq!(e.editing_qr_index(), Some(1));
+                assert_eq!(draft.input.read(cx).value().to_string(), "original");
+                assert_eq!(e.doc().unwrap().undo_depth(), depth);
+            });
+            view.simulate_input("Café • 東京");
+            view.simulate_keystrokes(if cancel { "escape" } else { "enter" });
+            view.run_until_parked();
+        }
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let doc = e.doc().unwrap();
+                assert_eq!(doc.undo_depth(), depth + 1);
+                assert_eq!(doc.added().len(), 2);
+                assert_eq!(doc.page_images(0).len(), 1);
+                assert_eq!(doc.page_images(0)[0].rect, rect);
+                assert_eq!(e.qr_at([220., 270.]).unwrap().2, "Café • 東京");
+                let (_, png) = doc.added_image_file(0, 1).unwrap();
+                let expected = crate::qr_code::Preview::new("Café • 東京")
+                    .unwrap()
+                    .png()
+                    .unwrap();
+                assert_eq!(
+                    image::load_from_memory(&png).unwrap().into_luma8(),
+                    image::load_from_memory(&expected).unwrap().into_luma8()
+                );
+                e.dispatch(Command::Undo, w, cx);
+                assert_eq!(e.qr_at([220., 270.]).unwrap().2, "original");
+                e.dispatch(Command::Redo, w, cx);
+                let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
+                let id = e.session.open("reopened.pdf", None, bytes, None).unwrap();
+                e.switch(Some(id), cx);
+                e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+            });
+        });
+        view.run_until_parked();
+        let hit = center(&mut view) + point(px(20.), px(20.));
+        view.simulate_click(hit, Modifiers::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            let draft = e.comment.as_ref().unwrap();
+            assert_eq!(draft.input.read(cx).value().to_string(), "Café • 東京");
+            assert!(e.picture_drag_layers(0).is_some());
+        });
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.comment.is_none());
+            assert_eq!(e.doc().unwrap().undo_depth(), 0);
+        });
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::Mode(Tool::EditImage), w, cx)
+            });
+        });
+        view.run_until_parked();
+        let hit = center(&mut view) + point(px(20.), px(20.));
+        view.simulate_click(hit, Modifiers::default());
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(!e.content.is_editing());
+            assert!(e.comment.is_none());
+        });
+    }
+
+    #[gpui::test]
+    fn qr_inline_drag_resize_cancel_and_click_away(cx: &mut TestAppContext) {
+        let (editor, mut view) = setup(cx);
+        view.simulate_keystrokes("q");
+        let (page, zoom) = view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            assert_eq!(e.tool, Tool::QrCode);
+            assert!(e.dialog.is_none());
+            (e.page_bounds.get(), e.scale)
+        });
+        let pos = |x, y| page.origin + point(px(x * zoom), px(y * zoom));
+        view.simulate_click(pos(395., 495.), Modifiers::default());
+        view.simulate_input("cancel");
+        view.run_until_parked();
+        let popup = view.debug_bounds("qr-editor").unwrap();
+        assert_eq!(popup.intersect(&page), popup);
+        view.simulate_keystrokes("escape");
+        view.update(|w, cx| {
+            let e = editor.read(cx);
+            assert!(e.comment.is_none() && e.focus.is_focused(w));
+            assert!(e.doc().unwrap().page_images(0).is_empty());
+        });
+
+        view.simulate_click(pos(40., 40.), Modifiers::default());
+        view.simulate_keystrokes("q r shift-enter c o d e");
+        let drag = |v: &mut VisualTestContext, from, to, shift| {
+            let modifiers = Modifiers {
+                shift,
+                ..Default::default()
+            };
+            v.simulate_mouse_down(from, MouseButton::Left, modifiers);
+            v.simulate_mouse_move(to, MouseButton::Left, modifiers);
+            v.simulate_mouse_up(to, MouseButton::Left, modifiers);
+            v.run_until_parked();
+        };
+        drag(&mut view, pos(70., 70.), pos(90., 100.), false);
+        // Grab just inside the bottom-right grip. Even Shift must keep the QR square.
+        drag(&mut view, pos(166., 176.), pos(186., 185.), true);
+        view.update(|w, cx| {
+            let e = editor.read(cx);
+            let draft = e.comment.as_ref().unwrap();
+            assert!(draft.input.read(cx).focus_handle(cx).is_focused(w));
+            assert_eq!(draft.input.read(cx).value().to_string(), "qr\ncode");
+            for (v, expect) in draft.anchor.into_iter().zip([60., 70., 188., 198.]) {
+                assert!((v - expect).abs() < 0.1, "{:?}", draft.anchor);
+            }
+            assert!(e.doc().unwrap().page_images(0).is_empty());
+        });
+        view.simulate_click(pos(360., 370.), Modifiers::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.comment.is_none());
+            assert_eq!(e.tool, Tool::QrCode);
+            let doc = e.doc().unwrap();
+            assert_eq!(doc.page_images(0).len(), 1);
+            assert!(doc.info.annotations.is_empty());
+        });
+        drag(&mut view, pos(188., 198.), pos(215., 205.), true);
+        view.update(|_, cx| {
+            let doc = editor.read(cx).doc().unwrap();
+            let [width, height] = content::dimensions(doc.page_images(0)[0].rect);
+            assert!((width - height).abs() < 0.01 && width > 145.);
+        });
     }
 
     #[gpui::test]

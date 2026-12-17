@@ -23,6 +23,8 @@ type Point = [f64; 2];
 #[derive(Debug, Clone)]
 pub struct VectorArtwork {
     pub index: usize,
+    /// Index of the path paint operator in the page's joined content streams.
+    pub paint_order: usize,
     pub rect: Rect,
     geometry: Geometry,
     clip_rect: Rect,
@@ -306,7 +308,7 @@ fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], cl
                     && keyword != b"n"
                     && !marked[pieces.piece_of(start)..=pieces.piece_of(op.span.end.saturating_sub(1))].iter().any(|&m| m)
                     && stack.len() < MAX_GRAPHICS_DEPTH
-                    && let Some(target) = path_target(path, bounds, graphics, keyword, start..op.span.end, targets.len())
+                    && let Some(target) = path_target(path, bounds, graphics, keyword, start..op.span.end, targets.len(), order)
                 {
                     targets.push(target);
                     if targets.len() >= MAX_TARGETS {
@@ -341,7 +343,15 @@ fn inventory(ops: impl Iterator<Item = Op>, pieces: &Pieces, marked: &[bool], cl
     Ok(targets)
 }
 
-fn path_target(geometry: Geometry, bounds: Rect, graphics: GraphicsState, paint: &[u8], span: Range<usize>, index: usize) -> Option<Target> {
+fn path_target(
+    geometry: Geometry,
+    bounds: Rect,
+    graphics: GraphicsState,
+    paint: &[u8],
+    span: Range<usize>,
+    index: usize,
+    paint_order: usize,
+) -> Option<Target> {
     let fill = match paint {
         b"S" | b"s" => None,
         b"b*" | b"B*" | b"f*" => Some(FillRule::EvenOdd),
@@ -361,7 +371,7 @@ fn path_target(geometry: Geometry, bounds: Rect, graphics: GraphicsState, paint:
     };
     let clip_rect = graphics.clip_rect;
     (valid_rect(rect) && valid_rect(intersection(rect, clip_rect))).then_some(Target {
-        artwork: VectorArtwork { index, rect, geometry, clip_rect, fill, stroke_radius: radius },
+        artwork: VectorArtwork { index, paint_order, rect, geometry, clip_rect, fill, stroke_radius: radius },
         span,
         matrix,
     })

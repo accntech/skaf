@@ -34,20 +34,18 @@ impl Content {
                 ))
             }
             Draft::Image(d) => {
-                let ImageSource::Existing {
-                    index,
-                    original,
-                    vector,
-                } = d.source
-                else {
-                    return None;
+                let original = d.committed()?;
+                let target = match original.target {
+                    PictureTarget::Image(index) => ContentTarget::Image(index),
+                    PictureTarget::Vector(index) => ContentTarget::Vector(index),
+                    PictureTarget::Added(_) => return None,
                 };
                 Some((
                     Selection {
-                        target: picture(index, vector),
-                        area: BoxFrame::from_rect(original),
+                        target,
+                        area: BoxFrame::from_rect(original.rect),
                     },
-                    d.rect == Some(original) && d.drag.is_none(),
+                    d.rect == Some(original.rect) && d.drag.is_none(),
                 ))
             }
         }
@@ -92,15 +90,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         self.clear_notice();
-        if !self.select_if_locked(picture(index, vector), BoxFrame::from_rect(original), w, cx) {
-            self.content.draft = Some(
-                PicturePlacement {
-                    index,
-                    rect: original,
-                    vector,
-                }
-                .draft(),
-            );
+        let target = picture(index, vector);
+        if !self.select_if_locked(target, BoxFrame::from_rect(original), w, cx) {
+            self.content.draft =
+                PicturePlacement::from_target(target, original, false).map(PicturePlacement::draft);
         }
     }
 

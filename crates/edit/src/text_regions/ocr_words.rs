@@ -102,6 +102,7 @@ fn fragment(size: f64, lines: &[TextLine], ids: &[usize]) -> Result<TextBlock, E
         rect: bounds,
         spans,
         invisible: true,
+        paint_order: ids.iter().flat_map(|&i| &lines[i].ops).copied().max().unwrap_or_default(),
         rows: vec![ids.to_vec()],
         lines: ids.to_vec(),
         text: full.clone(),

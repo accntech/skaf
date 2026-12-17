@@ -728,6 +728,14 @@ pub enum Edit {
         name: String,
         bytes: Arc<Vec<u8>>,
     },
+    /// Insert a QR code or update the specified page-local added item in place.
+    SetQrCode {
+        page: usize,
+        index: Option<usize>,
+        rect: [f64; 4],
+        text: String,
+        png: Arc<Vec<u8>>,
+    },
     /// Move, resize, retype or reformat an added item (`index` among the page's added items).
     UpdateContent {
         page: usize,

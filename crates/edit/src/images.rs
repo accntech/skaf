@@ -57,6 +57,11 @@ pub struct PageImage {
 }
 
 impl PageImage {
+    /// Index of the drawing operator in the page's joined content streams.
+    pub fn paint_order(&self) -> usize {
+        self.op
+    }
+
     /// Whether an active clip was written by Baya PDF's image crop tool.
     pub fn has_editor_crop(&self) -> bool {
         self.clips.iter().any(|clip| clip.app_crop)
@@ -736,6 +741,8 @@ struct ImageState {
 }
 
 impl ImageState {
+    const MAX_CLIP_ELEMENTS: usize = 16_384;
+
     fn new(matrix: Matrix, clip: [f64; 4], clips: Arc<Vec<ClipPath>>) -> Self {
         Self {
             placement: Placement { matrix, clip, clips },
@@ -777,7 +784,11 @@ impl ImageState {
 
     fn apply(&mut self, op: &Op) -> Result<(), EditError> {
         let name = op.op.as_slice();
-        if self.path.elements().len() > 16384 || self.stack.len() > 4096 || self.placement.clips.len() > 256 {
+        // Only clipping paths affect later images. Stop accumulating oversized artwork
+        // until it is painted or discarded, but never use a partial path as a clip.
+        let oversized = self.path.elements().len() > Self::MAX_CLIP_ELEMENTS;
+        let clipping = self.pending_clip.is_some() || matches!(name, b"W" | b"W*");
+        if (oversized && clipping) || self.stack.len() > 4096 || self.placement.clips.len() > 256 {
             return Err(EditError::Invalid("the image clip or graphics state exceeds its complexity budget".into()));
         }
         if matches!(name, b"cm" | b"m" | b"l" | b"c" | b"v" | b"y" | b"re")
@@ -786,6 +797,7 @@ impl ImageState {
             return Err(EditError::Invalid("the image path contains invalid coordinates".into()));
         }
         match name {
+            b"m" | b"l" | b"c" | b"v" | b"y" | b"re" | b"h" if oversized => {}
             b"q" => self.stack.push(self.placement.clone()),
             b"Q" => {
                 if let Some(saved) = self.stack.pop() {

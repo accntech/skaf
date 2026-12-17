@@ -152,6 +152,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> 
         | Edit::ApplyRedactions { .. }
         | Edit::AddText { .. }
         | Edit::AddImage { .. }
+        | Edit::SetQrCode { .. }
         | Edit::UpdateContent { .. }
         | Edit::MoveObjects { .. }
         | Edit::DeleteObjects { .. }
@@ -882,6 +883,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             baya_pdf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
         }
         Edit::AddImage { page, rect, name, bytes } => content::add_image(doc, *page, *rect, name, bytes)?,
+        Edit::SetQrCode { page, index, rect, text, png } => content::set_qr_code(doc, *page, *index, *rect, text, png)?,
         Edit::UpdateContent { page, index, content } => baya_pdf_edit::update_content(doc, *page, *index, content)?,
         Edit::DeleteContent { page, index } => baya_pdf_edit::delete_content(doc, *page, *index)?,
         Edit::ReplaceImage { page, index, name, bytes } => content::replace_image(doc, *page, *index, name, bytes)?,

@@ -136,7 +136,10 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
             }
             return Ok(());
         }
-        Edit::UpdateContent { page, index, .. } | Edit::DeleteContent { page, index } | Edit::ReplaceImage { page, index, .. } => {
+        Edit::SetQrCode { page, index: Some(index), .. }
+        | Edit::UpdateContent { page, index, .. }
+        | Edit::DeleteContent { page, index }
+        | Edit::ReplaceImage { page, index, .. } => {
             return check_objects(doc, *page, &[ObjectTarget { kind: ObjectKind::Added, index: *index }]);
         }
         _ => return Ok(()),

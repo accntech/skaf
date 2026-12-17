@@ -329,6 +329,11 @@ impl Editor {
             })
     }
 
+    pub(super) fn add_image_button(id: &'static str, cx: &Context<Self>) -> Button {
+        let (icon, label, command) = panels::add_image_tool();
+        btn(id, icon, label, command, cx)
+    }
+
     fn toolbar(&self, width: f32, cx: &Context<Self>) -> Div {
         if compact_workspace(width) {
             return self.compact_toolbar(width, cx);
@@ -350,22 +355,32 @@ impl Editor {
             (Tool::Pen, "Draw  P"),
             (Tool::Box, review::RECTANGLE_TOOLTIP),
             (Tool::Note, "Add note  N"),
+            (Tool::QrCode, "Add or edit QR code  Q"),
             (Tool::Sign, "Draw signature · editable ink  S"),
         ];
         let tools = row().gap(px(3.)).children(
             modes
                 .into_iter()
                 .filter(|(mode, _)| {
-                    !compact || !matches!(mode, Tool::Underline | Tool::Box | Tool::Sign)
+                    !compact
+                        || !matches!(
+                            mode,
+                            Tool::Underline | Tool::Box | Tool::QrCode | Tool::Sign
+                        )
                 })
                 .enumerate()
                 .map(|(i, (mode, tip))| {
                     let on = self.tool == mode && !self.grid;
-                    row().when(i == 3, |s| s.child(rule(c))).child(
-                        btn(tip, mode.icon(), tip, Command::Mode(mode), cx)
-                            .selected(on)
-                            .without_pressed_fill(),
-                    )
+                    row()
+                        .when(i == 3, |s| s.child(rule(c)))
+                        .child(
+                            btn(tip, mode.icon(), tip, Command::Mode(mode), cx)
+                                .selected(on)
+                                .without_pressed_fill(),
+                        )
+                        .when(mode == Tool::Text, |s| {
+                            s.gap(px(3.)).child(Self::add_image_button("add-image", cx))
+                        })
                 }),
         );
         let can_undo = doc.is_some_and(|d| d.can_undo().is_some());
@@ -408,7 +423,7 @@ impl Editor {
                     labeled("more-tools", "", "More", Command::Ask(Form::More), cx)
                         .selected(matches!(
                             self.tool,
-                            Tool::Underline | Tool::Box | Tool::Sign
+                            Tool::Underline | Tool::Box | Tool::QrCode | Tool::Sign
                         ))
                         .px(px(6.))
                         .child(icon("chevron-down", 13.)),
@@ -508,6 +523,9 @@ impl Editor {
                 .gap(px(3.))
                 .child(icon("chevron-down", 12.)),
             )
+            .when(width >= 412., |s| {
+                s.child(Self::add_image_button("add-image", cx).size(px(TOUCH_TARGET)))
+            })
             .child(spacer())
             .child(
                 action("search", "search", "Find", Command::Search)
@@ -859,6 +877,7 @@ impl Editor {
             "p" => Command::Mode(Tool::Pen),
             "r" => Command::Mode(Tool::Box),
             "n" => Command::Mode(Tool::Note),
+            "q" => Command::Mode(Tool::QrCode),
             "s" => Command::Mode(Tool::Sign),
             _ => return,
         };

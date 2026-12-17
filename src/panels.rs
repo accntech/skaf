@@ -40,6 +40,18 @@ fn tool_item(tool: Tool, label: &'static str) -> Item {
     (tool.icon(), label, Mode(tool))
 }
 
+pub(super) fn add_image_tool() -> Item {
+    ("image-plus", "Add image…", Pick(crate::Pick::Image))
+}
+
+pub(super) fn artwork_tool() -> Item {
+    tool_item(Tool::EditImage, "Move or resize artwork")
+}
+
+pub(super) fn qr_tool() -> Item {
+    tool_item(Tool::QrCode, "QR code")
+}
+
 pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
     vec![
         (
@@ -47,6 +59,8 @@ pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
             0x3475df,
             vec![
                 ("file-pen-line", "Edit PDF", TogglePanel(Panel::Edit)),
+                add_image_tool(),
+                qr_tool(),
                 (
                     "message-square-text",
                     "Comments",
@@ -95,7 +109,9 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
         ("moon", "Switch theme", Theme),
         ("maximize", "Full screen", Fullscreen),
     ];
-    if has_doc {
+    if !has_doc {
+        list.push(qr_tool());
+    } else {
         list.extend([
             ("save", "Save", Save(false)),
             ("save-all", "Save as…", Save(true)),
@@ -139,13 +155,12 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("bookmark-plus", "Add bookmark", Ask(Form::Bookmark)),
             ("panel-left", "Toggle navigation", ToggleLeft),
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
-            ("image-plus", "Add image", Pick(crate::Pick::Image)),
             ("file-image", "Export pages as images…", Images),
             ("layers-2", "Save flattened copy…", StaticCopy),
             ("folder-open", "Show last output in Finder", RevealOutput),
             ("lock-keyhole", "Remove protection", Unprotect),
             tool_item(Tool::EditText, "Edit existing text"),
-            tool_item(Tool::EditImage, "Edit images and artwork"),
+            artwork_tool(),
             tool_item(Tool::Move, "Move components"),
             ("user", "Set comment author", Ask(Form::CommentAuthor)),
             ("file-text", "Export plain text…", Text),
@@ -331,7 +346,8 @@ impl Editor {
         let c = self.colors();
 
         let Some(doc) = self.doc() else { return div() };
-        let formatting = self.markup.visible(p, self.tool);
+        let qr = self.tool == Tool::QrCode && p == Panel::Edit;
+        let formatting = qr || self.markup.visible(p, self.tool);
         let lock = match p {
             Panel::Comments => self.selected_comment_lock(cx),
             Panel::Edit if !formatting => self.selected_content_lock(cx),
@@ -375,6 +391,7 @@ impl Editor {
             .pb(px(16.));
         inner = match p {
             Panel::Tools => self.inspector_tools(inner, doc, c, cx),
+            Panel::Edit if qr => inner.child(self.qr_panel(cx)),
             Panel::Edit | Panel::Comments if formatting => inner.child(self.markup_panel(cx)),
             Panel::Edit => self.inspector_edit(inner, c, cx),
             Panel::Pages => self.inspector_pages(inner, c, cx),
@@ -482,15 +499,20 @@ impl Editor {
     }
 
     fn inspector_edit(&self, inner: Stateful<Div>, c: Colors, cx: &Context<Self>) -> Stateful<Div> {
-        inner.child(self.content_panel(cx)).children(
+        let content = self
+            .content_panel(cx)
+            .debug_selector(|| "edit-page-content".into());
+        inner.child(content).children(
             [
                 tool_item(Tool::Text, "Add text"),
+                artwork_tool(),
                 tool_item(Tool::Highlight, "Highlight"),
                 tool_item(Tool::Underline, "Underline"),
                 tool_item(Tool::Box, "Rectangle"),
                 tool_item(Tool::Pen, "Draw"),
                 tool_item(Tool::Note, "Add sticky note"),
                 tool_item(Tool::Sign, "Draw signature"),
+                qr_tool(),
                 ("stamp", "Watermark", Ask(Form::Watermark)),
                 ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
                 ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
@@ -518,6 +540,7 @@ impl Editor {
                 tool_item(Tool::Box, "Rectangle"),
                 tool_item(Tool::Sign, "Draw signature · ink only"),
                 tool_item(Tool::Note, "Add sticky note"),
+                qr_tool(),
                 ("stamp", "Watermark", Ask(Form::Watermark)),
                 ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
                 ("paperclip", "Attach file", Pick(crate::Pick::Attach)),

@@ -376,6 +376,8 @@ impl Edit {
             Edit::AddPrinterMarks { .. } => Label::of("Add printer marks"),
             Edit::AddText { .. } => Label::of("Add text"),
             Edit::AddImage { .. } => Label::of("Add image"),
+            Edit::SetQrCode { index: None, .. } => Label::of("Add QR code"),
+            Edit::SetQrCode { index: Some(_), .. } => Label::of("Edit QR code"),
             Edit::UpdateContent { .. } => Label::of("Edit content"),
             Edit::DeleteContent { .. } | Edit::DeleteObjects { .. } => Label::of("Delete content"),
             Edit::ReplaceImage { .. } => Label::of("Replace image"),

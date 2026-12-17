@@ -1,11 +1,13 @@
 use super::*;
 use baya_pdf_engine::{
-    BlockStyle, FontFamily, ImageEdit, PageImage, TextAlign, TextBlock, render::PageInfo,
+    AddedContent, BlockStyle, FontFamily, ImageEdit, PageImage, TextAlign, TextBlock,
+    render::PageInfo,
 };
 use gpui_component::input::{Textarea, TextareaState};
 use std::{collections::VecDeque, path::Path};
 mod components;
 pub(crate) mod handles;
+mod picture_drag;
 mod text;
 mod typography;
 use baya_pdf_engine::{ContentTarget, VectorArtwork};
@@ -27,6 +29,7 @@ pub struct Content {
     inventory: Option<Inventory>,
     inventory_pending: Option<InventoryKey>,
     picture_history: Option<PictureHistory>,
+    picture_drag: Option<picture_drag::PictureDrag>,
     picture_nudges: VecDeque<[f64; 2]>,
     fonts: Option<Vec<baya_pdf_engine::text_fonts::FontFile>>,
 }
@@ -63,7 +66,27 @@ struct Inventory {
     blocks: Vec<TextBlock>,
     frames: Vec<Option<baya_pdf_engine::TextFrame>>,
     images: Vec<PageImage>,
+    // Keep the engine's image indices intact when hiding codes from artwork tools.
+    qr_images: BTreeSet<usize>,
     vectors: Vec<VectorArtwork>,
+}
+
+impl Inventory {
+    fn images_at(&self, user: [f64; 2]) -> impl Iterator<Item = (usize, &PageImage)> {
+        self.images
+            .iter()
+            .enumerate()
+            .rev()
+            .filter(move |(_, image)| image.contains(user))
+    }
+
+    fn vectors_at(&self, user: [f64; 2], scale: f32) -> impl Iterator<Item = &VectorArtwork> {
+        let tolerance = 2. / f64::from(scale).max(0.1);
+        self.vectors
+            .iter()
+            .rev()
+            .filter(move |path| path.contains(user, tolerance))
+    }
 }
 
 impl Content {
@@ -99,46 +122,79 @@ enum ImageSource {
         thumbnail: Arc<RenderImage>,
         shape: [f64; 2],
     },
-    Existing {
-        index: usize,
-        original: Rect,
-        vector: bool,
+    QrCode {
+        index: Option<usize>,
+        text: String,
+        bytes: Arc<Vec<u8>>,
+        thumbnail: Arc<RenderImage>,
     },
+    Existing(PicturePlacement),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PictureTarget {
+    Image(usize),
+    Vector(usize),
+    // Index among the page's added items, independent of the artwork inventory.
+    Added(usize),
 }
 
 #[derive(Clone, Copy)]
 struct PicturePlacement {
-    index: usize,
+    qr_code: bool,
+    target: PictureTarget,
     rect: Rect,
-    vector: bool,
 }
 
 impl PicturePlacement {
-    fn from_target(target: ContentTarget, rect: Rect) -> Option<Self> {
-        let (index, vector) = match target {
-            ContentTarget::Image(index) => (index, false),
-            ContentTarget::Vector(index) => (index, true),
+    fn from_target(target: ContentTarget, rect: Rect, qr_code: bool) -> Option<Self> {
+        let target = match target {
+            ContentTarget::Image(index) => PictureTarget::Image(index),
+            ContentTarget::Vector(index) => PictureTarget::Vector(index),
             ContentTarget::Text(_) => return None,
         };
         Some(Self {
-            index,
+            qr_code,
+            target,
             rect,
-            vector,
         })
     }
 
     fn draft(self) -> Draft {
         Draft::Image(Box::new(ImageDraft {
-            source: ImageSource::Existing {
-                index: self.index,
-                original: self.rect,
-                vector: self.vector,
-            },
+            qr_code: self.qr_code,
+            source: ImageSource::Existing(self),
             rect: Some(self.rect),
             drag: None,
             preview: DraftPreview::default(),
             validated: None,
         }))
+    }
+}
+
+fn page_codes(
+    doc: &Document,
+    page: usize,
+) -> impl Iterator<Item = (usize, &baya_pdf_engine::AddedImage)> {
+    doc.added()
+        .iter()
+        .filter(move |item| item.page == page)
+        .enumerate()
+        .filter_map(|(index, item)| match &item.content {
+            AddedContent::Image(image) if image.qr_text.is_some() => Some((index, image)),
+            _ => None,
+        })
+}
+
+fn added_image(doc: &Document, page: usize, index: usize) -> Option<&baya_pdf_engine::AddedImage> {
+    let item = doc
+        .added()
+        .iter()
+        .filter(|item| item.page == page)
+        .nth(index)?;
+    match &item.content {
+        AddedContent::Image(image) => Some(image),
+        AddedContent::Text(_) => None,
     }
 }
 
@@ -160,6 +216,7 @@ struct PictureHistory {
 }
 
 struct ImageDraft {
+    qr_code: bool,
     source: ImageSource,
     rect: Option<Rect>,
     drag: Option<Drag>,
@@ -169,19 +226,10 @@ struct ImageDraft {
 
 impl ImageDraft {
     fn committed(&self) -> Option<PicturePlacement> {
-        let ImageSource::Existing {
-            index,
-            original,
-            vector,
-        } = self.source
-        else {
-            return None;
-        };
-        Some(PicturePlacement {
-            index,
-            rect: original,
-            vector,
-        })
+        match self.source {
+            ImageSource::Existing(placement) => Some(placement),
+            ImageSource::New { .. } | ImageSource::QrCode { .. } => None,
+        }
     }
 
     fn clean(&self) -> bool {
@@ -209,10 +257,119 @@ enum DragKind {
 }
 
 #[derive(Clone, Copy)]
-struct Drag {
+pub(super) struct Drag {
     kind: DragKind,
     from: [f64; 2],
     initial: Rect,
+}
+
+impl Drag {
+    pub(super) fn pick(initial: Rect, from: [f64; 2], zoom: f32) -> Option<Self> {
+        let kind = match picture_corner(initial, from, 9. / f64::from(zoom.max(0.1))) {
+            Some(corner) => DragKind::Resize(corner),
+            None if contains(initial, from, 0.) => DragKind::Move,
+            None => return None,
+        };
+        Some(Self {
+            kind,
+            from,
+            initial,
+        })
+    }
+
+    pub(super) fn update(
+        self,
+        at: [f64; 2],
+        size: [f64; 2],
+        snap: alignment::Snap,
+        shift: bool,
+        qr: bool,
+    ) -> Rect {
+        let delta = [at[0] - self.from[0], at[1] - self.from[1]];
+        if delta[0].hypot(delta[1]) <= 1. {
+            return self.initial;
+        }
+        match self.kind {
+            DragKind::Move => move_within(
+                self.initial,
+                snap.movement(self.initial, delta, shift),
+                size,
+            ),
+            DragKind::Place => resized(
+                Self {
+                    from: snap.point(self.from),
+                    ..self
+                },
+                snap.point(at),
+                size,
+                shift,
+            ),
+            DragKind::Resize(corner) => {
+                // Measure from the pointer-down position, even when the grab was off-center.
+                let points = corners(self.initial);
+                let handle = points[corner];
+                let opposite = points[3 - corner];
+                let freeform = shift && !qr;
+                let direction =
+                    (!freeform).then(|| [handle[0] - opposite[0], handle[1] - opposite[1]]);
+                let snapped = snap.resize_delta(handle, delta, direction);
+                let target = [handle[0] + snapped[0], handle[1] + snapped[1]];
+                resized(self, target, size, freeform)
+            }
+        }
+    }
+
+    pub(super) fn moving(self) -> bool {
+        matches!(self.kind, DragKind::Move)
+    }
+}
+
+pub(super) fn picture_controls(
+    rect: Rect,
+    zoom: f32,
+    page: [f64; 2],
+    accent: Rgba,
+    drag: Option<Drag>,
+) -> Vec<AnyElement> {
+    let active = drag.map(|drag| drag.kind);
+    let mut controls = vec![
+        frame(rect, zoom)
+            .border_1()
+            .border_color(accent)
+            .cursor(if matches!(active, Some(DragKind::Move)) {
+                CursorStyle::ClosedHand
+            } else {
+                CursorStyle::OpenHand
+            })
+            .into_any_element(),
+    ];
+    for (i, [x, y]) in corners(rect).into_iter().enumerate() {
+        let cursor = if i == 0 || i == 3 {
+            CursorStyle::ResizeUpLeftDownRight
+        } else {
+            CursorStyle::ResizeUpRightDownLeft
+        };
+        // Keep the whole grip visible even when the image is flush with a page edge.
+        let center = |v: f64, limit: f64| {
+            let extent = limit as f32 * zoom;
+            let radius = 4.0_f32.min(extent / 2.);
+            px((v as f32 * zoom).clamp(radius, extent - radius))
+        };
+        let at = point(center(x, page[0]), center(y, page[1]));
+        let pressed = matches!(active, Some(DragKind::Resize(corner)) if corner == i);
+        let hit = px(9.);
+        controls.push(
+            div()
+                .absolute()
+                .left(at.x - hit)
+                .top(at.y - hit)
+                .size(hit * 2.)
+                .child(handles::resize_handle(point(hit, hit), accent, pressed))
+                .cursor(cursor)
+                .into_any_element(),
+        );
+    }
+    controls
 }
 
 const SIZE_MIN: f64 = 4.;
@@ -230,7 +387,7 @@ pub(crate) fn view_to_user(page: &PageInfo, rect: Rect) -> Rect {
     normalized([x1, y1], [x2, y2])
 }
 
-// The engine's added-content coordinates start at the displayed page's bottom-left.
+// The same flip converts between top-left view and bottom-left added-content coordinates.
 fn view_to_added(page: &PageInfo, [left, top, right, bottom]: Rect) -> Rect {
     let height = f64::from(page.height);
     [left, height - bottom, right, height - top]
@@ -275,9 +432,11 @@ pub(crate) fn move_within(rect: Rect, delta: [f64; 2], page_size: [f64; 2]) -> R
 }
 
 fn picture_corner(rect: Rect, at: [f64; 2], tolerance: f64) -> Option<usize> {
+    let [width, height] = dimensions(rect);
+    let radius = tolerance.min(0.45 * width.min(height));
     corners(rect)
         .iter()
-        .position(|corner| (at[0] - corner[0]).hypot(at[1] - corner[1]) < tolerance)
+        .position(|corner| (at[0] - corner[0]).hypot(at[1] - corner[1]) < radius)
 }
 
 fn resized(drag: Drag, at: [f64; 2], page_size: [f64; 2], freeform: bool) -> Rect {
@@ -367,7 +526,7 @@ fn image_box(place: [f64; 2], natural: [f64; 2], page_size: [f64; 2]) -> Rect {
     move_within([0., 0., size[0], size[1]], place, page_size)
 }
 
-fn frame(rect: Rect, scale: f32) -> Div {
+pub(super) fn frame(rect: Rect, scale: f32) -> Div {
     let p = |v| px((v * f64::from(scale)) as f32);
     let [w, h] = dimensions(rect);
     div()
@@ -411,7 +570,7 @@ impl Editor {
         let doc = self.doc()?;
         matches!(
             self.tool,
-            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
         )
         .then_some((doc.id, self.page(), doc.edit_generation(), self.tool))
     }
@@ -424,21 +583,29 @@ impl Editor {
             .filter(|inventory| inventory.key == key)
     }
 
+    pub(super) fn qr_at(&self, at: [f64; 2]) -> Option<(usize, Rect, String)> {
+        let doc = self.doc()?;
+        let page = self.page();
+        let info = doc.info.pages.get(page)?;
+        let (index, image) = page_codes(doc, page)
+            .filter(|(_, image)| contains(view_to_added(info, image.rect), at, 0.))
+            .last()?;
+        Some((
+            index,
+            view_to_added(info, image.rect),
+            image.qr_text.clone()?,
+        ))
+    }
+
     fn picture_at(&self, at: [f64; 2], info: &PageInfo) -> Option<(usize, Rect, bool)> {
         let inventory = self.inventory()?;
         let user = info.view_to_user_f64(at[0], at[1]);
         let pictures = inventory
-            .images
-            .iter()
-            .enumerate()
-            .rev()
-            .filter(|(_, image)| image.contains(user))
+            .images_at(user)
+            .filter(|(index, _)| !inventory.qr_images.contains(index))
             .map(|(index, image)| (index, user_to_view(info, image.rect), false));
         let paths = inventory
-            .vectors
-            .iter()
-            .rev()
-            .filter(|path| path.contains(user, 2. / f64::from(self.scale).max(0.1)))
+            .vectors_at(user, self.scale)
             .map(|path| (path.index, user_to_view(info, path.rect), true));
         pictures.chain(paths).min_by(|a, b| {
             let area = |rect| dimensions(rect).into_iter().product::<f64>();
@@ -456,11 +623,11 @@ impl Editor {
         let (_, page, _, tool) = key;
         let text = self
             .doc()
-            .filter(|_| tool != Tool::EditImage)
+            .filter(|_| matches!(tool, Tool::Text | Tool::EditText | Tool::Move))
             .and_then(|doc| doc.canvas_targets_job(page, false));
         let pictures = self
             .doc()
-            .filter(|_| matches!(tool, Tool::EditImage | Tool::Move))
+            .filter(|_| matches!(tool, Tool::EditImage | Tool::QrCode | Tool::Move))
             .and_then(|doc| doc.canvas_targets_job(page, true));
         let vectors = self
             .doc()
@@ -474,18 +641,31 @@ impl Editor {
                 blocks: vec![],
                 frames: vec![],
                 images: vec![],
+                qr_images: BTreeSet::new(),
                 vectors: vec![],
             });
             return;
         }
+        let codes: std::collections::HashSet<_> = self
+            .doc()
+            .into_iter()
+            .filter(|_| tool == Tool::EditImage)
+            .flat_map(|doc| page_codes(doc, page).map(|(_, code)| code.image))
+            .collect();
         let work = cx.background_spawn(async move {
             let (blocks, _, frames) = text.map(|job| job()).unwrap_or_default();
             let (_, images, _) = pictures.map(|job| job()).unwrap_or_default();
+            let qr_images = images
+                .iter()
+                .enumerate()
+                .filter(|(_, image)| image.object.is_some_and(|id| codes.contains(&id)))
+                .map(|(index, _)| index)
+                .collect();
             let vectors = vectors.map(|job| job()).unwrap_or_default();
-            (blocks, frames, images, vectors)
+            (blocks, frames, images, qr_images, vectors)
         });
         cx.spawn(async move |editor, cx| {
-            let (blocks, frames, images, vectors) = work.await;
+            let (blocks, frames, images, qr_images, vectors) = work.await;
             let _ = editor.update(cx, |editor, cx| {
                 if editor.content.inventory_pending == Some(key) {
                     editor.content.inventory_pending = None;
@@ -495,9 +675,11 @@ impl Editor {
                             blocks,
                             frames,
                             images,
+                            qr_images,
                             vectors,
                         });
-                        editor.finish_component_clicks();
+                        editor.finish_component_clicks(cx);
+                        editor.prepare_selected_picture(cx);
                     }
                     cx.notify();
                 }
@@ -524,25 +706,39 @@ impl Editor {
                         name: name.clone(),
                         bytes: bytes.clone(),
                     },
-                    ImageSource::Existing {
-                        index,
-                        original,
-                        vector,
-                    } => {
-                        if *original == rect {
+                    ImageSource::QrCode {
+                        index, text, bytes, ..
+                    } => Edit::SetQrCode {
+                        page,
+                        index: *index,
+                        rect: view_to_added(info, rect),
+                        text: text.clone(),
+                        png: bytes.clone(),
+                    },
+                    ImageSource::Existing(original) => {
+                        if original.rect == rect {
                             return None;
                         }
-                        if *vector {
-                            return Some(Edit::MoveVectorArtwork {
+                        match original.target {
+                            PictureTarget::Vector(index) => Edit::MoveVectorArtwork {
                                 page,
-                                index: *index,
+                                index,
                                 rect: view_to_user(info, rect),
-                            });
-                        }
-                        Edit::EditPageImage {
-                            page,
-                            index: *index,
-                            change: ImageEdit::Move(view_to_user(info, rect)),
+                            },
+                            PictureTarget::Image(index) => Edit::EditPageImage {
+                                page,
+                                index,
+                                change: ImageEdit::Move(view_to_user(info, rect)),
+                            },
+                            PictureTarget::Added(index) => {
+                                let mut image = added_image(self.doc()?, page, index)?.clone();
+                                image.rect = view_to_added(info, rect);
+                                Edit::UpdateContent {
+                                    page,
+                                    index,
+                                    content: AddedContent::Image(image),
+                                }
+                            }
                         }
                     }
                 })
@@ -639,7 +835,7 @@ impl Editor {
                             draft.validated = Some(PictureValidation {
                                 key,
                                 placement: placement.and_then(|(target, rect)| {
-                                    PicturePlacement::from_target(target, user_to_view(&info, rect))
+                                    PicturePlacement::from_target(target, user_to_view(&info, rect), draft.qr_code)
                                 }),
                             });
                             editor.apply_picture_adjustment(false, cx);
@@ -669,27 +865,79 @@ impl Editor {
         cx.notify();
     }
 
+    fn begin_image_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(
+            !self.content.is_editing() || self.clean_picture_selection(),
+            "Finish the current edit before adding another image."
+        );
+        self.clear_notice();
+        self.select_editor_tool(
+            Tool::EditImage,
+            ui::compact_workspace(window.viewport_size().width.into()),
+            window,
+            cx,
+        );
+        Ok(())
+    }
+
+    fn place_new_image(&mut self, source: ImageSource, rect: Option<Rect>) {
+        self.content.draft = Some(Draft::Image(Box::new(ImageDraft {
+            qr_code: matches!(source, ImageSource::QrCode { .. }),
+            source,
+            rect,
+            drag: None,
+            preview: Default::default(),
+            validated: None,
+        })));
+    }
+
+    pub(super) fn stage_qr_code(
+        &mut self,
+        rect: Rect,
+        index: Option<usize>,
+        text: String,
+        qr: &qr_code::Preview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.doc().is_some_and(Document::allows_modification),
+            "This document is read-only."
+        );
+        if let Some(index) = index {
+            let doc = self.doc().context("Open a PDF first.")?;
+            let old =
+                added_image(doc, self.page(), index).context("The QR code is unavailable.")?;
+            if old.qr_text.as_ref() == Some(&text)
+                && view_to_added(&doc.info.pages[self.page()], old.rect) == rect
+            {
+                return Ok(());
+            }
+        }
+        self.place_new_image(
+            ImageSource::QrCode {
+                index,
+                text,
+                bytes: qr.png()?,
+                thumbnail: qr.image.clone(),
+            },
+            Some(rect),
+        );
+        self.refresh_draft(window, cx);
+        Ok(())
+    }
+
     pub fn stage_image(
         &mut self,
         path: &Path,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        ensure!(
-            !self.content.is_editing() || self.clean_picture_selection(),
-            "Finish the current edit before adding another image."
-        );
-        self.content.clear();
+        self.begin_image_placement(window, cx)?;
         let path = path.to_owned();
         let name = document::name(&path);
         let ticket = self.content.ticket.fetch_add(1, Ordering::Relaxed) + 1;
-        self.clear_notice();
-        self.content.locked = None;
         self.content.loading = true;
-        self.tool = Tool::EditImage;
-        self.panel = Some(Panel::Edit);
-        self.grid = false;
-        self.selected_text = None;
         let open = cx.background_spawn(async move {
             let bytes = baya_pdf_engine::input::read(&path)?;
             let (width, height, rgba) = baya_pdf_engine::Document::canvas_image_thumbnail(&bytes)
@@ -711,15 +959,7 @@ impl Editor {
                     }
                     editor.content.loading = false;
                     match result {
-                        Ok(source) => {
-                            editor.content.draft = Some(Draft::Image(Box::new(ImageDraft {
-                                source,
-                                rect: None,
-                                drag: None,
-                                preview: Default::default(),
-                                validated: None,
-                            })))
-                        }
+                        Ok(source) => editor.place_new_image(source, None),
                         Err(error) => editor.error(error, window, cx),
                     }
                     cx.notify();
@@ -764,6 +1004,11 @@ impl Editor {
             .map_or(0, |rect| self.overlapping_fields(rect))
     }
 
+    pub(super) fn begin_qr_edit(&mut self, index: usize, rect: Rect, cx: &mut Context<Self>) {
+        self.content.draft = None;
+        self.prepare_picture_drag(vec![PictureTarget::Added(index)], rect, cx);
+    }
+
     pub(super) fn clean_picture_selection(&self) -> bool {
         matches!(self.content.draft.as_ref(), Some(Draft::Image(draft)) if draft.clean())
     }
@@ -786,12 +1031,50 @@ impl Editor {
         let Some(edit) = self.draft_edit(cx) else {
             return;
         };
-        let step = PictureStep {
+        let mut step = PictureStep {
             before: draft.committed(),
             after: validated.placement,
         };
-        let image = draft.preview.image.clone();
+        // QR codes always use the added item so that resizing retains their text.
+        // Regular pictures also use it when clipping prevents inventory lookup.
         let (id, page, _, _) = key;
+        let Some(doc) = self.doc() else { return };
+        let added = if step.after.is_none() {
+            match &edit {
+                Edit::AddImage { .. } | Edit::SetQrCode { index: None, .. } => {
+                    Some(doc.added().iter().filter(|item| item.page == page).count())
+                }
+                Edit::SetQrCode {
+                    index: Some(index), ..
+                } => {
+                    step.before = added_image(doc, page, *index).map(|image| PicturePlacement {
+                        qr_code: true,
+                        target: PictureTarget::Added(*index),
+                        rect: view_to_added(&doc.info.pages[page], image.rect),
+                    });
+                    Some(*index)
+                }
+                Edit::UpdateContent { index, .. } => Some(*index),
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let qr_code = draft.qr_code;
+        let image = draft.preview.image.clone();
+        let placed = match &draft.source {
+            ImageSource::New { thumbnail, .. }
+            | ImageSource::QrCode {
+                index: None,
+                thumbnail,
+                ..
+            } if self.preview.main_ready(page) => self
+                .preview
+                .image(page, true)
+                .map(|paper| (paper, thumbnail.clone())),
+            _ => None,
+        };
+        let replaces_code = matches!(edit, Edit::SetQrCode { index: Some(_), .. });
         if let Err(error) = self.session.apply(id, edit) {
             if let Some(Draft::Image(draft)) = self.content.draft.as_mut() {
                 draft.preview.error = Some(error.to_string());
@@ -801,6 +1084,16 @@ impl Editor {
             return;
         }
 
+        if let Some(index) = added
+            && let Some(doc) = self.doc()
+            && let Some(image) = added_image(doc, page, index)
+        {
+            step.after = Some(PicturePlacement {
+                qr_code,
+                target: PictureTarget::Added(index),
+                rect: view_to_added(&doc.info.pages[page], image.rect),
+            });
+        }
         if let Some(next_key) = self.inventory_key() {
             let mut history = self
                 .content
@@ -812,6 +1105,13 @@ impl Editor {
                     undo: Vec::new(),
                     redo: Vec::new(),
                 });
+            if let (Some(placement), Some((paper, thumbnail))) = (step.after, placed) {
+                self.remember_placement(next_key, placement, paper, thumbnail, cx);
+            } else if replaces_code {
+                self.discard_picture_drag(cx);
+            } else {
+                self.follow_placement(key, next_key, step);
+            }
             history.key = next_key;
             self.content.draft = step.after.map(PicturePlacement::draft);
             history.undo.push(step);
@@ -1083,6 +1383,7 @@ impl Editor {
                 blocks: after.blocks,
                 frames: after.frames,
                 images: vec![],
+                qr_images: BTreeSet::new(),
                 vectors: vec![],
             });
             self.preview.text = after.layer.map(|layer| (key.1, layer));
@@ -1118,17 +1419,17 @@ impl Editor {
                 )
             }
             Some(Draft::Image(draft)) => {
-                let ImageSource::Existing { index, vector, .. } = draft.source else {
+                let Some(original) = draft.committed() else {
                     return false;
                 };
-                let edit = if vector {
-                    Edit::DeleteVectorArtwork { page, index }
-                } else {
-                    Edit::EditPageImage {
+                let edit = match original.target {
+                    PictureTarget::Vector(index) => Edit::DeleteVectorArtwork { page, index },
+                    PictureTarget::Image(index) => Edit::EditPageImage {
                         page,
                         index,
                         change: ImageEdit::Delete,
-                    }
+                    },
+                    PictureTarget::Added(index) => Edit::DeleteContent { page, index },
                 };
                 (edit, "Object deleted")
             }
@@ -1210,7 +1511,10 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(self.tool, Tool::Text | Tool::EditText | Tool::EditImage) {
+        if !matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode
+        ) {
             return false;
         }
         w.prevent_default();
@@ -1242,13 +1546,17 @@ impl Editor {
             }
             let tolerance = 9. / f64::from(self.scale).max(0.1);
             if draft.clean()
-                && self.inventory().is_some()
+                && (self.tool == Tool::QrCode || self.inventory().is_some())
                 && draft.rect.is_some_and(|rect| {
                     !contains(rect, at, 0.) && picture_corner(rect, at, tolerance).is_none()
                 })
             {
                 self.content.draft = None;
             }
+        }
+        if self.tool == Tool::QrCode && self.content.draft.is_none() {
+            // Let the canvas open the anchored QR editor instead of picking artwork.
+            return false;
         }
         if self.content.draft.is_none()
             && let Some((index, original, vector)) = self.picture_at(at, &info)
@@ -1271,23 +1579,11 @@ impl Editor {
                         initial,
                     })
                 }
-                Some(initial) => {
-                    let tolerance = 9. / f64::from(self.scale).max(0.1);
-                    let handle = picture_corner(initial, at, tolerance);
-                    let kind = if let Some(corner) = handle {
-                        Some(DragKind::Resize(corner))
-                    } else {
-                        contains(initial, at, 0.).then_some(DragKind::Move)
-                    };
-                    kind.map(|kind| Drag {
-                        kind,
-                        from: at,
-                        initial,
-                    })
-                }
+                Some(initial) => Drag::pick(initial, at, self.scale),
             };
             draft.drag = drag;
         }
+        self.prepare_selected_picture(cx);
         cx.notify();
         true
     }
@@ -1298,7 +1594,10 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(self.tool, Tool::Text | Tool::EditText | Tool::EditImage) {
+        if !matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode
+        ) {
             return false;
         }
         let at = self.position(ev.position).map(f64::from);
@@ -1319,43 +1618,8 @@ impl Editor {
             && let Some(drag) = draft.drag
             && let Some(size) = size
         {
-            let rect = if (at[0] - drag.from[0]).hypot(at[1] - drag.from[1]) > 1. {
-                let snap = self.prefs.alignment.snap(size, self.scale);
-                let delta = [at[0] - drag.from[0], at[1] - drag.from[1]];
-                match drag.kind {
-                    DragKind::Move => move_within(
-                        drag.initial,
-                        snap.movement(drag.initial, delta, false),
-                        size,
-                    ),
-                    DragKind::Place => resized(
-                        Drag {
-                            from: snap.point(drag.from),
-                            ..drag
-                        },
-                        snap.point(at),
-                        size,
-                        freeform,
-                    ),
-                    DragKind::Resize(corner) if snap.enabled() => {
-                        let points = corners(drag.initial);
-                        let handle = points[corner];
-                        let opposite = points[3 - corner];
-                        let direction =
-                            (!freeform).then(|| [handle[0] - opposite[0], handle[1] - opposite[1]]);
-                        let snapped = snap.resize_delta(handle, delta, direction);
-                        resized(
-                            drag,
-                            [handle[0] + snapped[0], handle[1] + snapped[1]],
-                            size,
-                            freeform,
-                        )
-                    }
-                    DragKind::Resize(_) => resized(drag, at, size, freeform),
-                }
-            } else {
-                drag.initial
-            };
+            let snap = self.prefs.alignment.snap(size, self.scale);
+            let rect = drag.update(at, size, snap, freeform, draft.qr_code);
             if draft.rect != Some(rect) {
                 draft.rect = Some(rect);
                 draft.validated = None;
@@ -1382,7 +1646,10 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !matches!(self.tool, Tool::Text | Tool::EditText | Tool::EditImage) {
+        if !matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode
+        ) {
             return false;
         }
         if matches!(self.tool, Tool::Text | Tool::EditText) {
@@ -1409,7 +1676,12 @@ impl Editor {
             {
                 draft.rect = Some(drag.initial);
             }
-            self.refresh_draft(w, cx);
+            // A click can land on a corner grip, especially at low zoom.
+            if draft.qr_code && draft.clean() && contains(drag.initial, drag.from, 0.) {
+                self.start_qr(drag.from.map(|x| x as f32), w, cx);
+            } else {
+                self.refresh_draft(w, cx);
+            }
         }
         true
     }
@@ -1443,7 +1715,10 @@ impl Editor {
             return self.component_overlays();
         }
         if page != self.page()
-            || !matches!(self.tool, Tool::Text | Tool::EditText | Tool::EditImage)
+            || !matches!(
+                self.tool,
+                Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode
+            )
         {
             return vec![];
         }
@@ -1479,7 +1754,10 @@ impl Editor {
                     let needs_thumbnail = draft.drag.is_some()
                         || draft.preview.checking
                         || draft.preview.image.is_none();
-                    if needs_thumbnail && let ImageSource::New { thumbnail, .. } = &draft.source {
+                    if needs_thumbnail
+                        && let ImageSource::New { thumbnail, .. }
+                        | ImageSource::QrCode { thumbnail, .. } = &draft.source
+                    {
                         overlay.push(
                             frame(rect, scale)
                                 .overflow_hidden()
@@ -1491,10 +1769,13 @@ impl Editor {
                                 .into_any_element(),
                         );
                     }
-                    // Clip the current page to the original image for an immediate drag ghost.
-                    // The final preview is rendered by the PDF engine after release.
+                    // Vector artwork still uses a clipped page preview.
                     if needs_thumbnail
-                        && let ImageSource::Existing { original, .. } = draft.source
+                        && let Some(PicturePlacement {
+                            rect: original,
+                            target: PictureTarget::Vector(_),
+                            ..
+                        }) = draft.committed()
                         && rect != original
                         && let Some(page_image) = self.preview.image(page, true)
                     {
@@ -1523,40 +1804,33 @@ impl Editor {
                     } else {
                         blue
                     };
-                    overlay.push(
-                        frame(rect, scale)
-                            .border_1()
-                            .border_color(border)
-                            .cursor(CursorStyle::OpenHand)
-                            .into_any_element(),
-                    );
-                    for (index, [x, y]) in corners(rect).into_iter().enumerate() {
-                        let radius = 4. / f64::from(scale).max(0.01);
-                        let cursor = if index == 0 || index == 3 {
-                            CursorStyle::ResizeUpLeftDownRight
-                        } else {
-                            CursorStyle::ResizeUpRightDownLeft
-                        };
-                        overlay.push(
-                            frame([x - radius, y - radius, x + radius, y + radius], scale)
-                                .bg(white())
-                                .border_1()
-                                .border_color(border)
-                                .cursor(cursor)
-                                .into_any_element(),
-                        );
-                    }
+                    overlay.extend(picture_controls(
+                        rect,
+                        scale,
+                        [info.width.into(), info.height.into()],
+                        border,
+                        draft.drag,
+                    ));
+                } else if let ImageSource::New { thumbnail, .. } = &draft.source
+                    && self.dialog.is_none()
+                    && self.comment.is_none()
+                {
+                    overlay.push(cursor::image_preview(thumbnail.clone()).into_any_element());
                 }
             }
             None => {
                 // Outline the editable items to make the click targets discoverable.
-                if let Some(items) = self.inventory() {
+                if self.tool != Tool::QrCode
+                    && let Some(items) = self.inventory()
+                {
                     let page_box = [0., 0., f64::from(info.width), f64::from(info.height)];
                     let bounds = items.blocks.iter().map(|block| block.rect).chain(
                         items
                             .images
                             .iter()
-                            .map(|image| image.rect)
+                            .enumerate()
+                            .filter(|(index, _)| !items.qr_images.contains(index))
+                            .map(|(_, image)| image.rect)
                             .chain(items.vectors.iter().map(|v| v.rect)),
                     );
                     let cursor = if matches!(self.tool, Tool::Text | Tool::EditText)
@@ -1608,18 +1882,14 @@ impl Editor {
         let action =
             |id: &'static str,
              label: &'static str,
-             selected,
              press: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
-                ui::inspector::panel_control(id, label, selected, color, cx, press)
+                ui::inspector::panel_control(id, label, false, color, cx, press)
                     .w_full()
                     .h(px(31.))
-                    .aria_selected(selected)
-                    .surface(
-                        if selected { color.tint } else { color.bg },
-                        Some(color.line),
-                    )
+                    .surface(color.bg, Some(color.line))
                     .child(label)
             };
+        let add_image = || Self::add_image_button("add-content-image", cx);
         let text_tool = matches!(self.tool, Tool::Text | Tool::EditText);
         let mut side = ui::inspector::panel();
         if let Some(selection) = self.content.locked {
@@ -1648,12 +1918,7 @@ impl Editor {
             return side
                 .child(title("Add image"))
                 .child(line("Loading the image preview…".into()))
-                .child(action(
-                    "cancel-image-load",
-                    "Cancel",
-                    false,
-                    Self::cancel_draft,
-                ));
+                .child(action("cancel-image-load", "Cancel", Self::cancel_draft));
         }
         match self.content.draft.as_ref() {
             Some(Draft::Text(draft)) => {
@@ -1670,31 +1935,31 @@ impl Editor {
                     .children(self.text_draft_validation(draft, cx));
             }
             Some(Draft::Image(draft)) => {
-                let label = if matches!(draft.source, ImageSource::New { .. }) {
-                    "Place image"
-                } else {
-                    "Adjust image or artwork"
-                };
-                side = side.child(title(label));
+                if !draft.qr_code {
+                    side = side.child(title(if matches!(draft.source, ImageSource::New { .. }) {
+                        "Add image"
+                    } else {
+                        "Move or resize artwork"
+                    }));
+                }
                 if draft.rect.is_none() {
                     side = side
-                        .child(line("Click or drag on the page to place the image.".into()))
+                        .child(line("Click to place or drag to set the size.".into()))
                         .child(action(
                             "place-image-center",
                             "Center on page",
-                            false,
                             Self::center_image,
                         ));
                 } else if let Some(rect) = draft.rect {
                     let [width, height] = dimensions(rect);
                     side = side
                         .child(line(format!("{width:.1} × {height:.1} pt")))
-                        .child(line(
-                            "Drag or use arrow keys to move. Drag a corner to resize. \
-                             Hold Shift to change proportions."
-                                .into(),
-                        ))
-                        .when(matches!(draft.source, ImageSource::Existing { .. }), |p| {
+                        .child(line(if draft.qr_code {
+                            "Use the arrow keys to move the code.".into()
+                        } else {
+                            "Drag or use arrow keys to move. Drag a corner to resize. Hold Shift to change proportions.".into()
+                        }))
+                        .when(draft.committed().is_some(), |p| {
                             p.child(line("Press Delete to remove the selected object.".into()))
                         });
                 }
@@ -1735,7 +2000,12 @@ impl Editor {
             }
             None => {
                 side = side
-                    .child(title("Edit page content"))
+                    .child(
+                        row()
+                            .justify_between()
+                            .child(title("Edit page content"))
+                            .child(add_image()),
+                    )
                     .when_else(
                         text_tool,
                         |p| p.child(self.text_mode_controls(cx)),
@@ -1743,75 +2013,53 @@ impl Editor {
                             p.child(action(
                                 "select-content-text",
                                 "Edit existing text",
-                                false,
                                 |editor, w, cx| {
                                     editor.dispatch(Command::Mode(Tool::EditText), w, cx)
                                 },
                             ))
                         },
-                    )
-                    .child(action(
-                        "select-content-images",
-                        "Edit images and artwork",
-                        self.tool == Tool::EditImage,
-                        |editor, w, cx| editor.dispatch(Command::Mode(Tool::EditImage), w, cx),
-                    ))
-                    .child(action(
-                        "add-content-image",
-                        "Add image…",
-                        false,
-                        |editor, w, cx| editor.dispatch(Command::Pick(Pick::Image), w, cx),
-                    ));
+                    );
+                // Page-specific hints would shift the tools below on every scroll
+                // across a page boundary and again when target discovery finishes.
+                let continuous = self.continuous();
                 if text_tool {
-                    let message = if self.inventory().is_none() {
-                        "Finding editable text…"
-                    } else if self
-                        .inventory()
-                        .is_some_and(|inventory| inventory.blocks.is_empty())
-                    {
-                        if self.text_drag_mode() {
-                            "No existing text here. Switch to Edit text to add some."
-                        } else {
-                            "No existing text here. Click the page to start typing."
+                    let message = match self.inventory() {
+                        None if !continuous => "Finding editable text…",
+                        Some(items) if !continuous && items.blocks.is_empty() => {
+                            if self.text_drag_mode() {
+                                "No existing text here. Switch to Edit text to add some."
+                            } else {
+                                "No existing text here. Click the page to start typing."
+                            }
                         }
-                    } else if self.text_drag_mode() {
-                        "Click text to select it, or drag it to move it."
-                    } else {
-                        "Click text to edit or blank space to type. Drag across words to select them. Click away to finish editing."
+                        _ if self.text_drag_mode() => {
+                            "Click text to select it, or drag it to move it."
+                        }
+                        _ => {
+                            "Click text to edit or blank space to type. Drag across words to select them. Click away to finish editing."
+                        }
                     };
                     side = side.child(line(message.into()));
                 } else if self.tool == Tool::EditImage {
                     let message = match self.inventory() {
-                        None => "Finding artwork…",
+                        None if !continuous => "Finding artwork…",
                         Some(inventory)
-                            if inventory.images.is_empty() && inventory.vectors.is_empty() =>
+                            if !continuous
+                                && inventory.images.len() == inventory.qr_images.len()
+                                && inventory.vectors.is_empty() =>
                         {
                             "No editable artwork here. You can add an image."
                         }
-                        Some(_) => "Click an image, group or path to move or resize it.",
+                        _ => "Click an image, group or path to move or resize it.",
                     };
                     side = side.child(line(message.into()));
                 }
             }
         }
-        if self.content.draft.is_some() {
-            side = side
-                .when(self.tool != Tool::EditImage, |side| {
-                    side.child(action(
-                        "select-content-images",
-                        "Edit images and artwork",
-                        false,
-                        |editor, w, cx| editor.dispatch(Command::Mode(Tool::EditImage), w, cx),
-                    ))
-                })
-                .child(action(
-                    "add-content-image",
-                    "Add image…",
-                    false,
-                    |editor, w, cx| editor.dispatch(Command::Pick(Pick::Image), w, cx),
-                ));
-        }
-        side
+        side.when(
+            self.tool != Tool::QrCode && self.content.draft.is_some(),
+            |side| side.child(add_image()),
+        )
     }
 
     fn text_mode_controls(&self, cx: &Context<Self>) -> Div {
@@ -1904,9 +2152,61 @@ mod tests {
     use baya_pdf_engine::ContentTarget;
     use gpui::{Entity, MouseButton, Pixels, Point};
 
-    fn vector_fixture() -> Arc<Vec<u8>> {
+    #[cfg(debug_assertions)]
+    #[gpui::test]
+    fn continuous_scroll_keeps_edit_tools_in_place(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1100.), px(780.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.dispatch_action(crate::ToggleContinuous);
+        for tool in [Tool::EditText, Tool::EditImage, Tool::Move] {
+            view.update(|w, cx| {
+                editor.update(cx, |e, cx| e.dispatch(Command::Mode(tool), w, cx));
+                w.draw(cx).clear(cx);
+            });
+            view.run_until_parked();
+            let page = view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                let e = editor.read(cx);
+                assert!(e.inventory().is_some());
+                e.page()
+            });
+            let before = view.debug_bounds("edit-page-content").unwrap();
+            view.update(|w, cx| {
+                let scroll = &editor.read(cx).canvas_scroll;
+                let y = if page == 0 {
+                    -scroll.max_offset().y
+                } else {
+                    px(0.)
+                };
+                scroll.set_offset(point(px(0.), y));
+                editor.update(cx, |_, cx| cx.notify());
+                w.draw(cx).clear(cx);
+                let e = editor.read(cx);
+                assert_ne!(e.page(), page);
+                assert!(e.inventory().is_none());
+            });
+            assert_eq!(view.debug_bounds("edit-page-content").unwrap(), before);
+            view.run_until_parked();
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                assert!(editor.read(cx).inventory().is_some());
+            });
+            assert_eq!(view.debug_bounds("edit-page-content").unwrap(), before);
+        }
+    }
+
+    fn page_fixture(path: &str) -> Arc<Vec<u8>> {
         use std::io::Write as _;
-        let path = "0 0 1 rg 240 200 100 80 re f";
         let stream = format!("<< /Length {} >>\nstream\n{path}\nendstream", path.len());
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>",
@@ -1952,7 +2252,10 @@ mod tests {
             editor.update(cx, |e, cx| {
                 let id = e
                     .session
-                    .open_new("Picture edits.pdf", vector_fixture())
+                    .open_new(
+                        "Picture edits.pdf",
+                        page_fixture("0 0 1 rg 240 200 100 80 re f"),
+                    )
                     .unwrap();
                 let mut png = std::io::Cursor::new(Vec::new());
                 image::RgbImage::new(40, 30)
@@ -2011,10 +2314,10 @@ mod tests {
         };
         assert!(draft.clean());
         let placement = draft.committed().unwrap();
-        let target = if placement.vector {
-            ContentTarget::Vector(placement.index)
-        } else {
-            ContentTarget::Image(placement.index)
+        let target = match placement.target {
+            super::PictureTarget::Image(index) => ContentTarget::Image(index),
+            super::PictureTarget::Vector(index) => ContentTarget::Vector(index),
+            super::PictureTarget::Added(_) => panic!("expected a page inventory target"),
         };
         let info = &editor.doc().unwrap().info.pages[0];
         (target, super::view_to_user(info, placement.rect))
@@ -2063,7 +2366,12 @@ mod tests {
         let release = screen_at(&mut view, &editor, [150., 380.]);
         view.simulate_mouse_down(start, MouseButton::Left, Default::default());
         view.simulate_mouse_move(intermediate, MouseButton::Left, Default::default());
-        view.update(|_, cx| assert_eq!(editor.read(cx).doc().unwrap().undo_depth(), depth));
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert_eq!(e.doc().unwrap().undo_depth(), depth);
+            assert!(e.picture_drag_layers(0).is_some());
+        });
         view.simulate_mouse_up(release, MouseButton::Left, Default::default());
         view.run_until_parked();
         let moved = [100., 340., 200., 420.];
@@ -2127,6 +2435,294 @@ mod tests {
     }
 
     #[gpui::test]
+    fn move_tool_selects_imported_image_and_qr_on_guide_cover(cx: &mut TestAppContext) {
+        let (editor, mut view) = picture_view(cx, false);
+        let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+        image::RgbImage::new(160, 160)
+            .write_to(file.as_file_mut(), image::ImageFormat::Png)
+            .unwrap();
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::Example, w, cx);
+                e.stage_image(file.path(), w, cx).unwrap();
+            });
+        });
+        view.run_until_parked();
+        let position = screen_at(&mut view, &editor, [100., 452.]);
+        view.simulate_click(position, Default::default());
+        view.run_until_parked();
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+            });
+        });
+        let position = screen_at(&mut view, &editor, [288., 456.]);
+        view.simulate_click(position, Default::default());
+        view.simulate_input("https://example.com");
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        view.simulate_keystrokes("g");
+        view.run_until_parked();
+        let images = view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert_eq!(e.tool, Tool::Move);
+            let images = &e.inventory().unwrap().images;
+            assert_eq!(images.len(), 2);
+            [images[0].rect, images[1].rect]
+        });
+        for (index, [l, b, r, t]) in images.into_iter().enumerate() {
+            let hit = screen_at(&mut view, &editor, [(l + r) / 2., (b + t) / 2.]);
+            view.simulate_click(hit, Default::default());
+            view.run_until_parked();
+            view.update(|_, cx| assert_eq!(editor.read(cx).component_overlays().len(), 2));
+            view.simulate_keystrokes("right");
+            view.run_until_parked();
+            view.update(|_, cx| {
+                let e = editor.read(cx);
+                check_rect(
+                    e.inventory().unwrap().images[index].rect,
+                    [l + 1., b, r + 1., t],
+                );
+            });
+        }
+
+        // Reopen the saved cover, then Shift-select and drag both objects together.
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
+                let id = e.session.open("cover.pdf", None, bytes, None).unwrap();
+                e.switch(Some(id), cx);
+                e.dispatch(Command::Mode(Tool::Move), w, cx);
+            });
+        });
+        view.run_until_parked();
+        let logo = screen_at(&mut view, &editor, [180., 372.]);
+        let qr = screen_at(&mut view, &editor, [342., 402.]);
+        let end = screen_at(&mut view, &editor, [200., 362.]);
+        view.simulate_click(logo, Default::default());
+        view.simulate_click(
+            qr,
+            gpui::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+        );
+        view.simulate_mouse_down(logo, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.picture_drag_layers(0).is_some());
+            for (image, [l, b, r, t]) in e.doc().unwrap().page_images(0).iter().zip(images) {
+                check_rect(image.rect, [l + 1., b, r + 1., t]);
+            }
+        });
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let moved = editor.read(cx).doc().unwrap().page_images(0);
+            assert_eq!(moved.len(), 2);
+            for (image, [l, b, r, t]) in moved.iter().zip(images) {
+                check_rect(image.rect, [l + 21., b - 10., r + 21., t - 10.]);
+            }
+        });
+    }
+
+    #[gpui::test]
+    fn move_tool_picks_qr_over_smaller_page_items(cx: &mut TestAppContext) {
+        let (editor, mut view) = picture_view(cx, false);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.edit(
+                    Edit::AddText {
+                        page: 0,
+                        text: baya_pdf_engine::AddedText {
+                            rect: [165., 290., 230., 320.],
+                            text: "Label".into(),
+                            size: 14.,
+                            ..Default::default()
+                        },
+                    },
+                    cx,
+                )
+                .unwrap();
+                e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+            });
+        });
+        let position = screen_at(&mut view, &editor, [144., 360.]);
+        view.simulate_click(position, Default::default());
+        view.simulate_input("https://example.com");
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        let (qr, label) = view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::Mode(Tool::Move), w, cx);
+                let doc = e.doc().unwrap();
+                let [l, b, r, t] = doc.text_blocks(0)[0].rect;
+                (doc.page_images(0)[1].rect, [(l + r) / 2., (b + t) / 2.])
+            })
+        });
+        view.run_until_parked();
+        // The QR covers part of the image and vector, plus the entire label.
+        for at in [[150., 350.], [246., 270.], label] {
+            let hit = screen_at(&mut view, &editor, at);
+            view.simulate_click(hit, Default::default());
+            view.simulate_keystrokes("right");
+            view.run_until_parked();
+            view.update(|_, cx| {
+                let doc = editor.read(cx).doc().unwrap();
+                check_rect(
+                    doc.page_images(0)[1].rect,
+                    [qr[0] + 1., qr[1], qr[2] + 1., qr[3]],
+                );
+            });
+            view.dispatch_action(gpui_component::input::Undo);
+            view.run_until_parked();
+        }
+
+        // Move still treats a reopened QR as a single page component.
+        let underlying = view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
+                let id = e.session.open("saved.pdf", None, bytes, None).unwrap();
+                e.switch(Some(id), cx);
+                e.dispatch(Command::Mode(Tool::Move), w, cx);
+                e.doc().unwrap().page_images(0)[0].rect
+            })
+        });
+        view.run_until_parked();
+        let start = screen_at(&mut view, &editor, [150., 350.]);
+        let end = screen_at(&mut view, &editor, [170., 340.]);
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_move(end, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let images = editor.read(cx).doc().unwrap().page_images(0);
+            check_rect(images[0].rect, underlying);
+            check_rect(
+                images[1].rect,
+                [qr[0] + 20., qr[1] - 10., qr[2] + 20., qr[3] - 10.],
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn qr_placement_survives_pdf_reopen_and_image_export(cx: &mut TestAppContext) {
+        const LINK: &str = "https://example.com/path?q=42";
+        let (editor, mut view) = picture_view(cx, false);
+        for image_input in [false, true] {
+            let depth = view.update(|w, cx| {
+                editor.update(cx, |e, cx| {
+                    if image_input {
+                        let mut input = std::io::Cursor::new(Vec::new());
+                        image::RgbImage::from_pixel(600, 600, image::Rgb([120, 140, 160]))
+                            .write_to(&mut input, image::ImageFormat::Png)
+                            .unwrap();
+                        let (_, pdf) = e
+                            .session
+                            .convert_to_pdf("photo.png", &Arc::new(input.into_inner()))
+                            .unwrap();
+                        let id = e.session.open_new("photo.png.pdf", pdf).unwrap();
+                        e.switch(Some(id), cx);
+                    }
+                    e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+                    e.doc().unwrap().undo_depth()
+                })
+            });
+            let position = screen_at(&mut view, &editor, [60., 160.]);
+            view.simulate_click(position, Default::default());
+            view.simulate_input(LINK);
+            view.simulate_keystrokes("enter");
+            view.run_until_parked();
+            view.update(|w, cx| {
+                editor.update(cx, |e, cx| {
+                    let doc = e.doc().unwrap();
+                    assert_eq!(doc.undo_depth(), depth + 1);
+                    let bytes = e.session.save_bytes(doc.id).unwrap();
+                    let mut verify = crate::document::session();
+                    let id = verify.open("saved.pdf", None, bytes, None).unwrap();
+                    let saved = verify.get(id).unwrap();
+                    assert_eq!(saved.page_images(0).len(), 2);
+                    let rect =
+                        super::user_to_view(&saved.info.pages[0], saved.page_images(0)[1].rect);
+                    let [width, height] = dimensions(rect);
+                    assert!((width - height).abs() < 0.01);
+                    let png = baya_pdf_engine::export::Exporter::new(saved)
+                        .png(0, 144.)
+                        .unwrap();
+                    let page = image::load_from_memory(&png).unwrap().into_luma8();
+                    let code =
+                        qrcodegen::QrCode::encode_text(LINK, qrcodegen::QrCodeEcc::Medium).unwrap();
+                    let modules = code.size() + 8;
+                    for y in 0..modules {
+                        for x in 0..modules {
+                            let center = |origin, n| {
+                                (2. * (origin + (f64::from(n) + 0.5) * width / f64::from(modules)))
+                                    as u32
+                            };
+                            let pixel = page.get_pixel(center(rect[0], x), center(rect[1], y));
+                            assert_eq!(
+                                pixel[0] < 128,
+                                code.get_module(x - 4, y - 4),
+                                "module {x}, {y}"
+                            );
+                        }
+                    }
+                    e.dispatch(Command::Undo, w, cx);
+                    assert_eq!(e.doc().unwrap().page_images(0).len(), 1);
+                });
+            });
+        }
+    }
+
+    #[gpui::test]
+    fn placed_image_stays_editable_without_an_artwork_inventory(cx: &mut TestAppContext) {
+        let (editor, mut view) = picture_view(cx, false);
+        // A valid page that exceeds the image inventory's clip budget.
+        let clips = "0 0 500 580 re W n\n".repeat(257);
+        let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+        image::RgbImage::new(40, 30)
+            .write_to(file.as_file_mut(), image::ImageFormat::Png)
+            .unwrap();
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let pdf = page_fixture(&format!("q\n{clips}Q"));
+                let id = e.session.open_new("Clipped.pdf", pdf).unwrap();
+                e.switch(Some(id), cx);
+                e.stage_image(file.path(), w, cx).unwrap();
+            });
+        });
+        view.run_until_parked();
+        let start = screen_at(&mut view, &editor, [60., 360.]);
+        let end = screen_at(&mut view, &editor, [140., 300.]);
+        view.simulate_mouse_down(start, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(end, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.doc().unwrap().page_images(0).is_empty());
+            assert!(e.clean_picture_selection());
+        });
+        let resized = screen_at(&mut view, &editor, [180., 270.]);
+        view.simulate_mouse_down(end, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(resized, MouseButton::Left, Default::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            let doc = e.doc().unwrap();
+            assert_eq!(doc.added().len(), 1);
+            check_rect(
+                super::added_image(doc, 0, 0).unwrap().rect,
+                [60., 270., 180., 360.],
+            );
+            assert!(e.clean_picture_selection());
+        });
+        view.simulate_keystrokes("delete");
+        view.update(|_, cx| assert!(editor.read(cx).doc().unwrap().added().is_empty()));
+    }
+
+    #[gpui::test]
     fn placing_an_imported_image_applies_once_and_redo_reselects_it(cx: &mut TestAppContext) {
         let (editor, mut view) = picture_view(cx, false);
         let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
@@ -2135,16 +2731,70 @@ mod tests {
             .unwrap();
         let depth = view.update(|w, cx| {
             editor.update(cx, |e, cx| {
-                e.stage_image(file.path(), w, cx).unwrap();
+                e.dispatch(Command::Pick(crate::Pick::Image), w, cx);
                 e.doc().unwrap().undo_depth()
             })
         });
+        cx.simulate_path_prompt_response(|_| Some(vec![file.path().to_owned()]));
         view.run_until_parked();
         let position = screen_at(&mut view, &editor, [65., 160.]);
+        let thumbnail = |view: &mut VisualTestContext| {
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                w.rendered_scene()
+                    .polychrome_sprites
+                    .iter()
+                    .find_map(|sprite| {
+                        let bounds = sprite.bounds.map(|v| px(v.0 / w.scale_factor()));
+                        (bounds.size == size(px(48.), px(36.))).then_some(bounds)
+                    })
+            })
+        };
+        view.simulate_mouse_move(position, None, Default::default());
+        let preview = thumbnail(&mut view).expect("thumbnail beside the pointer");
+        assert!(preview.left() > position.x && preview.top() > position.y);
+        let delta = point(px(20.), px(12.));
+        view.simulate_mouse_move(position + delta, None, Default::default());
+        assert_eq!(thumbnail(&mut view).unwrap().origin, preview.origin + delta);
+        view.simulate_mouse_move(point(px(1.), px(1.)), None, Default::default());
+        assert!(thumbnail(&mut view).is_none());
+        view.update(|_, cx| assert_eq!(editor.read(cx).doc().unwrap().undo_depth(), depth));
         view.simulate_click(position, Default::default());
+        view.run_until_parked();
+        assert!(thumbnail(&mut view).is_none());
+        let grip = view.update(|w, _| {
+            let outlines: Vec<_> = w
+                .rendered_scene()
+                .quads
+                .iter()
+                .filter(|q| q.border_color == gpui::Hsla::from(gpui::rgb(0x1d73bc)))
+                .map(|q| q.bounds.map(|v| px(v.0 / w.scale_factor())))
+                .collect();
+            let frame = outlines.iter().find(|b| b.size.width > px(8.)).unwrap();
+            assert!((frame.origin - position).magnitude() < 2.);
+            // GPUI may split a single border into several masked quads.
+            for corner in [
+                frame.origin,
+                frame.top_right(),
+                frame.bottom_left(),
+                frame.bottom_right(),
+            ] {
+                assert!(
+                    outlines
+                        .iter()
+                        .any(|b| b.size == size(px(8.), px(8.)) && b.contains(&corner))
+                );
+            }
+            frame.bottom_right()
+        });
+        view.simulate_mouse_down(grip, MouseButton::Left, Default::default());
+        view.simulate_mouse_up(grip + delta, MouseButton::Left, Default::default());
         view.run_until_parked();
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
+                assert!(dimensions(selected_picture(e).1)[0] > 40.);
+                assert_eq!(e.doc().unwrap().undo_depth(), depth + 2);
+                e.dispatch(Command::Undo, w, cx);
                 let before = e.doc().unwrap().page_images(0);
                 assert_eq!(before.len(), 2);
                 assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
@@ -2265,11 +2915,10 @@ mod tests {
             };
             assert!(matches!(
                 draft.source,
-                ImageSource::Existing {
-                    index: 0,
-                    vector: false,
+                ImageSource::Existing(super::PicturePlacement {
+                    target: super::PictureTarget::Image(0),
                     ..
-                }
+                })
             ));
         });
         view.simulate_keystrokes("delete");

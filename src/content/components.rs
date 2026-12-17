@@ -86,7 +86,7 @@ impl Editor {
         self.content.components.pressed = (!shift).then_some(ev.position);
         self.content.components.pending.push((at, shift));
         self.prepare_content_targets(cx);
-        self.finish_component_clicks();
+        self.finish_component_clicks(cx);
         cx.notify();
         true
     }
@@ -123,15 +123,13 @@ impl Editor {
                 Some((ComponentTarget::Text(index), user_to_view(info, block.rect)))
             }
             Some(Draft::Image(image)) => {
-                let ImageSource::Existing {
-                    index,
-                    vector,
-                    original,
-                } = image.source
-                else {
-                    return None;
+                let original = image.committed()?;
+                let target = match original.target {
+                    PictureTarget::Image(index) => ComponentTarget::Image(index),
+                    PictureTarget::Vector(index) => ComponentTarget::Vector(index),
+                    PictureTarget::Added(_) => return None,
                 };
-                Some((picture_target(index, vector), original))
+                Some((target, original.rect))
             }
             None if self.tool == Tool::Select => {
                 let doc = self.doc()?;
@@ -165,21 +163,29 @@ impl Editor {
             return None;
         }
         let info = doc.info.pages.get(page)?;
+        let inventory = self.inventory()?;
+        let user = info.view_to_user_f64(at[0], at[1]);
+        // The image and path inventories are in paint order. Compare their foremost
+        // hits with the text hit using operator positions shared across all three.
+        let image = inventory
+            .images_at(user)
+            .find(|(_, image)| doc.image_shows_at(image, user))
+            .map(|(index, image)| (ContentTarget::Image(index), image.rect, image.paint_order()));
+        let vector = inventory.vectors_at(user, self.scale).next().map(|path| {
+            (
+                ContentTarget::Vector(path.index),
+                path.rect,
+                path.paint_order,
+            )
+        });
         let text = self
             .text_at(at, info)
-            .map(|(index, block)| (ContentTarget::Text(index), user_to_view(info, block.rect)));
-        let picture = self.picture_at(at, info).map(|(index, bounds, vector)| {
-            let target = if vector {
-                ContentTarget::Vector(index)
-            } else {
-                ContentTarget::Image(index)
-            };
-            (target, bounds)
-        });
-        let (target, bounds) = text.into_iter().chain(picture).min_by(|a, b| {
-            let area = |rect| dimensions(rect).into_iter().product::<f64>();
-            area(a.1).total_cmp(&area(b.1))
-        })?;
+            .map(|(index, block)| (ContentTarget::Text(index), block.rect, block.paint_order));
+        let (target, rect, _) = [image, vector, text]
+            .into_iter()
+            .flatten()
+            .max_by_key(|hit| hit.2)?;
+        let bounds = user_to_view(info, rect);
         if doc.content_locked(page, target) {
             return None;
         }
@@ -191,7 +197,7 @@ impl Editor {
         Some((target, bounds))
     }
 
-    pub(super) fn finish_component_clicks(&mut self) {
+    pub(super) fn finish_component_clicks(&mut self, cx: &mut Context<Self>) {
         if self.tool != Tool::Move
             || self.content.components.key != self.inventory_key()
             || self.inventory().is_none()
@@ -205,6 +211,9 @@ impl Editor {
                     items.push(item);
                 }
             }
+        }
+        if self.content.components.pending.is_empty() {
+            return;
         }
         let mut clicks = std::mem::take(&mut self.content.components.pending)
             .into_iter()
@@ -244,6 +253,23 @@ impl Editor {
                     offset: [0.; 2],
                 });
             }
+        }
+        self.prepare_component_pictures(cx);
+    }
+
+    fn prepare_component_pictures(&mut self, cx: &mut Context<Self>) {
+        let pictures = self
+            .component_items()
+            .iter()
+            .map(|(target, _)| match target {
+                ComponentTarget::Image(i) => Some(PictureTarget::Image(*i)),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>();
+        if let (Some(targets), Some(bounds)) = (pictures, self.component_bounds()) {
+            self.prepare_picture_drag(targets, bounds, cx);
+        } else {
+            self.discard_picture_drag(cx);
         }
     }
 
@@ -335,6 +361,7 @@ impl Editor {
                     .components
                     .items
                     .retain(|(current, _)| *current == target);
+                self.prepare_component_pictures(cx);
             }
             cx.notify();
         }
@@ -411,6 +438,10 @@ impl Editor {
         let Some(doc) = self.doc() else { return };
         let page = self.page();
         let id = doc.id;
+        let drop_preview = self.inventory_key().zip(
+            self.component_bounds()
+                .map(|bounds| translated(bounds, delta)),
+        );
         let moved: Vec<_> = self
             .component_items()
             .iter()
@@ -442,6 +473,9 @@ impl Editor {
                 .map_err(|error| error.to_string())
         }) {
             Ok(()) => {
+                if let Some((key, to)) = drop_preview {
+                    self.hold_picture_drop(key, to);
+                }
                 self.preview.invalidate();
                 self.refresh_after_change(cx);
                 self.content.components = Selection {
@@ -561,7 +595,7 @@ impl Editor {
                     .text_color(self.colors().muted)
                     .child(message),
             )
-            .when(self.inventory().is_none(), |p| {
+            .when(!self.continuous() && self.inventory().is_none(), |p| {
                 p.child(
                     div()
                         .text_size(px(12.))
@@ -662,14 +696,6 @@ fn bounded_offset(bounds: Rect, delta: [f64; 2], size: [f64; 2]) -> [f64; 2] {
             (size[axis] - bounds[axis + 2]).max(0.),
         )
     })
-}
-
-fn picture_target(index: usize, vector: bool) -> ComponentTarget {
-    if vector {
-        ComponentTarget::Vector(index)
-    } else {
-        ComponentTarget::Image(index)
-    }
 }
 
 #[cfg(test)]

@@ -488,6 +488,9 @@ pub(super) fn params(c: &Content, rect: Option<[f64; 4]>) -> Dict {
         Content::Image(i) => {
             d.set(b"Kind".to_vec(), Object::name("Image"));
             d.set(b"Image".to_vec(), Object::Ref(i.image));
+            if let Some(text) = &i.qr_text {
+                d.set(b"QRText".to_vec(), PdfString::text(text));
+            }
             d.set(b"Rect".to_vec(), arr(&norm(i.rect)));
             if i.rotation % 4 != 0 {
                 d.set(b"Rotate".to_vec(), Object::Int(i64::from(i.rotation % 4) * 90));

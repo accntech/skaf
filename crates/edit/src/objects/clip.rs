@@ -57,7 +57,7 @@ pub fn copy_objects(doc: &Document, page: usize, targets: &[ObjectTarget]) -> Re
     if targets.is_empty() || targets.len() > MAX_MOVE_OBJECTS {
         return Err(EditError::Invalid("select between 1 and 1000 objects to copy".into()));
     }
-    let source = super::PageObjects::read(doc, page, true)?;
+    let source = super::PageObjects::read(doc, page, super::ReadFor::Copy)?;
     let mut inventory: BTreeMap<_, _> = source.inventory(doc, page)?.into_iter().map(|o| (o.target, o)).collect();
     let mut objects = Vec::with_capacity(targets.len());
     for target in targets.iter().collect::<BTreeSet<_>>() {
@@ -70,7 +70,7 @@ pub fn copy_objects(doc: &Document, page: usize, targets: &[ObjectTarget]) -> Re
     let indexes = |kind| objects.iter().filter(|o| o.target.kind == kind).map(|o| o.target.index).collect::<Vec<_>>();
     let streams = &source.streams;
     let pieces = &source.content;
-    let ops = &source.operators;
+    let ops = &pieces.parse().ops;
     let mut keep = crate::text::paragraph_ops(doc, page, &indexes(ObjectKind::Text), false)?;
     keep.extend(crate::images::image_ops(doc, page, &indexes(ObjectKind::Image))?);
     // Added content owns its stream: everything that stream paints is the item.
@@ -94,6 +94,62 @@ pub fn copy_objects(doc: &Document, page: usize, targets: &[ObjectTarget]) -> Re
     let drawn = replay(ops, &keep, &shows)?;
     let rect = objects.iter().map(|o| o.rect).reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])]).unwrap_or_default();
     Ok(CopiedObjects { resources: used_resources(doc, &res, &drawn), content: serialize_ops(&drawn), rect, objects })
+}
+
+/// Split a preview snapshot into the paper and the selected image placements. The
+/// images must come from this page and revision. Shared XObjects stay available to
+/// other placements, even when two images use the same underlying pixel data.
+pub fn image_drag_layers(mut paper: Document, page: usize, images: &[crate::PageImage]) -> Result<(Document, Document), EditError> {
+    if images.is_empty() || images.len() > MAX_MOVE_OBJECTS {
+        return Err(EditError::Invalid("select between 1 and 1000 images to move".into()));
+    }
+    let leaf = crate::images::page_of(&paper, page)?;
+    let mut overlay = paper.clone();
+    let entries = crate::contents(&mut paper, &leaf)?;
+    let owned: BTreeSet<_> = crate::added::added_at(&paper, page, &leaf)
+        .into_iter()
+        .filter(|item| matches!(item.content, crate::Content::Image(_)))
+        .map(|item| item.obj)
+        .collect();
+    let selected: BTreeSet<_> = images.iter().map(|image| image.stream).collect();
+    let (background, foreground) =
+        if selected.len() == images.len() && selected.iter().all(|&i| entries.get(i).and_then(Object::as_ref).is_some_and(|r| owned.contains(&r))) {
+            // Each inserted image or QR owns a self-contained stream. Keep the rest of
+            // the page compressed, especially on covers with thousands of vector paths.
+            let mut kept = Vec::new();
+            let mut lifted = Vec::new();
+            for (i, entry) in entries.into_iter().enumerate() {
+                if selected.contains(&i) {
+                    lifted.push(entry);
+                } else {
+                    kept.push(entry);
+                }
+            }
+            (Object::Array(kept), Object::Array(lifted))
+        } else {
+            // An existing PDF can put several placements and unrelated artwork in a
+            // single stream. Remove just the chosen Do operators from the paper.
+            let streams = crate::text::content_streams(&paper, &leaf.dict)?;
+            let pieces = crate::text::joined(&streams);
+            let ops = pieces.parse().ops;
+            let keep: BTreeSet<_> = images.iter().map(crate::PageImage::paint_order).collect();
+            if keep.len() != images.len() || keep.iter().any(|&i| !ops.get(i).is_some_and(|op| op.is("Do"))) {
+                return Err(EditError::Invalid("the selected images have changed".into()));
+            }
+            let lifted = replay(&ops, &keep, &HashMap::new())?;
+            let changed = pieces.splice(keep.iter().map(|&i| (ops[i].span.clone(), vec![b' '])));
+            let background = crate::text::rewritten_contents(&mut paper, &streams, changed)?;
+            let stream = Stream::flate(Dict::new(), &serialize_ops(&lifted));
+            (background, Object::Ref(overlay.add(Object::Stream(stream))))
+        };
+    paper.update_dict(leaf.obj, |dict| {
+        dict.set(b"Contents".to_vec(), background);
+    })?;
+    overlay.update_dict(leaf.obj, |dict| {
+        dict.set(b"Contents".to_vec(), foreground);
+        dict.remove(b"Annots");
+    })?;
+    Ok((paper, overlay))
 }
 
 /// Whether `op` paints (rather than sets state or builds a path).

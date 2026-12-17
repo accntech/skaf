@@ -373,6 +373,7 @@ fn build(rows: &[Row], lines: &[TextLine]) -> TextBlock {
         size: first.size,
         rotation: first.rotation(),
         invisible: true,
+        paint_order: 0,
         rect: rows[0].bounds,
         spans: Vec::with_capacity(n),
         lines: Vec::with_capacity(n),
@@ -399,6 +400,9 @@ fn build(rows: &[Row], lines: &[TextLine]) -> TextBlock {
             s.push_str(&l.text);
             block.spans.push((from..s.len(), id));
             block.invisible &= hidden(l);
+            if let Some(&order) = l.ops.iter().max() {
+                block.paint_order = block.paint_order.max(order);
+            }
         }
         if block.text.ends_with('-') {
             block.text.pop();

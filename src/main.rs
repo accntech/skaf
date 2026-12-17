@@ -15,6 +15,7 @@ mod motion;
 mod outputs;
 mod panels;
 mod preview;
+mod qr_code;
 mod review;
 mod stamps;
 mod ui;
@@ -73,6 +74,7 @@ enum Tool {
     Underline,
     Pen,
     Note,
+    QrCode,
     Box,
     Sign,
     EditText,
@@ -92,9 +94,10 @@ impl Tool {
             Self::Underline => "underline",
             Self::Box => "rectangle-tool",
             Self::Note => "sticky-note",
+            Self::QrCode => "qr-code",
             Self::Sign => "signature",
             Self::EditText => "file-pen-line",
-            Self::EditImage => "image",
+            Self::EditImage => "maximize-2",
         }
     }
 }

@@ -106,6 +106,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 Form::Unlock("Protected.pdf".into()),
                 Form::Commands,
                 Form::Zoom,
+                Form::QrCode,
                 Form::Watermark,
                 Form::NumberPages,
             ] {

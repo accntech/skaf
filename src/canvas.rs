@@ -385,6 +385,7 @@ impl Editor {
             window,
             cx,
         );
+        self.expire_picture_drag(cx);
         if self.preview.main_ready(page) || self.preview.error().is_some() {
             self.markup.clear_move_preview(cx);
         }
@@ -1121,6 +1122,7 @@ impl Editor {
         let moving = if alignment.snap_page {
             self.markup
                 .moving_bounds()
+                .or_else(|| self.moving_qr_bounds())
                 .or_else(|| self.moving_content_bounds())
                 .or_else(|| self.moving_component_bounds())
         } else {
@@ -1135,7 +1137,8 @@ impl Editor {
             && self.comment.is_none()
             && !text_drag
             && !self.content.is_editing();
-        let moved_background = self.markup.move_background();
+        let (picture_background, pictures) = self.picture_drag_layers(n).unzip();
+        let moved_background = self.markup.move_background().or(picture_background);
         let moving_layers = moved_background.is_some();
         let mut paper = div()
             .id("paper")
@@ -1309,6 +1312,7 @@ impl Editor {
                     p
                 }
             })
+            .children(pictures)
             .children(self.content_overlay(n, cx))
             .when(
                 (alignment.grid && self.focus_mode.is_none()) || moving.is_some(),
@@ -1328,6 +1332,7 @@ impl Editor {
             )
             .children(self.form_overlay(n, cx))
             .children(self.note_preview())
+            .children(self.qr_overlay())
             .children(self.selection_toolbar(n, cx));
         paper
     }
@@ -1530,6 +1535,10 @@ impl Editor {
                 );
                 return;
             }
+            Tool::QrCode => {
+                self.start_qr(start, w, cx);
+                return;
+            }
             Tool::Note => {
                 self.start_note(start, w, cx);
                 return;
@@ -1591,7 +1600,8 @@ impl Editor {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.component_mouse_move(ev, cx)
+        if self.update_qr_drag(ev.position, ev.modifiers.shift, false, w, cx)
+            || self.component_mouse_move(ev, cx)
             || self.track_move(ev, cx)
             || self.content_mouse_move(ev, w, cx)
         {
@@ -1634,7 +1644,8 @@ impl Editor {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if self.component_mouse_up(ev, w, cx)
+        if self.update_qr_drag(ev.position, ev.modifiers.shift, true, w, cx)
+            || self.component_mouse_up(ev, w, cx)
             || self.finish_move(ev, w, cx)
             || self.content_mouse_up(ev, w, cx)
         {

@@ -44,6 +44,7 @@ fn parse(doc: &Document, d: &Dict) -> Option<Content> {
         b"Image" => Some(Content::Image(AddedImage {
             rect,
             image: d.reference(b"Image")?,
+            qr_text: d.get(b"QRText").and_then(Object::as_string).map(PdfString::to_text),
             rotation: (d.int(b"Rotate").unwrap_or_default().rem_euclid(360) / 90) as u8,
             flip_h: matches!(d.get(b"FlipH"), Some(Object::Bool(true))),
             flip_v: matches!(d.get(b"FlipV"), Some(Object::Bool(true))),

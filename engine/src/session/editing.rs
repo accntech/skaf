@@ -669,6 +669,7 @@ impl Session {
                 Edit::AddText { .. }
                     | Edit::FramedText(_) | Edit::EditTextBlock { .. }
                     | Edit::AddImage { .. }
+                    | Edit::SetQrCode { .. }
                     | Edit::UpdateContent { .. }
                     | Edit::DeleteContent { .. }
                     | Edit::ReplaceImage { .. }

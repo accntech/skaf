@@ -8,7 +8,7 @@ use crate::text::ContentStream;
 use crate::{Content, EditError};
 
 mod clip;
-pub use clip::{CopiedObjects, copy_objects, paste_objects};
+pub use clip::{CopiedObjects, copy_objects, image_drag_layers, paste_objects};
 
 /// Private marked-content point shared by paragraph writing and object placement.
 pub const TEXT_FRAME_NAME: &str = "BayaPDFText";
@@ -16,6 +16,9 @@ pub const TEXT_FRAME_NAME: &str = "BayaPDFText";
 pub const MAX_MOVE_OBJECTS: usize = 1_000;
 const MAX_PAGE_OBJECTS: usize = 10_000;
 const MAX_COORDINATE: f64 = 1e9;
+const MAX_GROUP_OPERATORS: usize = 100_000;
+// Placement edits scan operators one at a time and retain only the added items' matrix spans.
+const MAX_PLACEMENT_OPERATORS: usize = 1_000_000;
 const MAX_CONTENT_BYTES: usize = 128 * 1024 * 1024;
 
 /// The source inventory of an editable item. Indexes are zero-based within that inventory.
@@ -57,7 +60,7 @@ fn valid_rect([left, bottom, right, top]: [f64; 4]) -> bool {
 }
 
 pub fn editable_objects(doc: &Document, page: usize) -> Result<Vec<EditableObject>, EditError> {
-    let source = PageObjects::read(doc, page, false)?;
+    let source = PageObjects::read(doc, page, ReadFor::Inventory)?;
     source.inventory(doc, page)
 }
 
@@ -65,30 +68,31 @@ fn too_many_objects() -> EditError {
     EditError::Invalid("this page has too many objects to select together".into())
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReadFor {
+    Inventory,
+    Copy,
+    MoveAdded,
+}
+
 struct PageObjects {
     page: baya_pdf_model::Page,
     streams: Vec<ContentStream>,
     added: Vec<crate::Added>,
     content: Pieces,
-    operators: Vec<Op>,
 }
 
 impl PageObjects {
-    fn read(doc: &Document, index: usize, capture_operators: bool) -> Result<Self, EditError> {
+    fn read(doc: &Document, index: usize, purpose: ReadFor) -> Result<Self, EditError> {
         let page = baya_pdf_model::pages(doc).into_iter().nth(index).ok_or(EditError::NoSuchPage(index))?;
-        let streams = read_streams(doc, &page)?;
+        let limit = if purpose == ReadFor::MoveAdded { MAX_PLACEMENT_OPERATORS } else { MAX_GROUP_OPERATORS };
+        let streams = read_streams(doc, &page, limit)?;
         let added = crate::added::added_at(doc, index, &page);
         if added.len() > MAX_PAGE_OBJECTS {
             return Err(too_many_objects());
         }
-        let (content, operators) = if capture_operators || !added.is_empty() {
-            let content = crate::text::joined(&streams);
-            let operators = content.parse().ops;
-            (content, operators)
-        } else {
-            (Pieces::default(), Vec::new())
-        };
-        Ok(Self { page, streams, added, content, operators })
+        let content = if purpose == ReadFor::Copy || !added.is_empty() { crate::text::joined(&streams) } else { Pieces::default() };
+        Ok(Self { page, streams, added, content })
     }
 
     fn inventory(&self, doc: &Document, page: usize) -> Result<Vec<EditableObject>, EditError> {
@@ -134,8 +138,11 @@ impl PageObjects {
         let mut placements = Vec::with_capacity(self.added.len());
         let mut graphics = Matrix::IDENTITY;
         let mut stack = Vec::new();
-        for (index, op) in self.operators.iter().enumerate() {
-            let (stream, end) = self.content.pieces_of(op);
+        for (index, op) in craft_pdf::cos::content::ops(self.content.data()).enumerate() {
+            if index >= MAX_PLACEMENT_OPERATORS {
+                return Err(EditError::Invalid("this page has too many content operations to locate added items".into()));
+            }
+            let (stream, end) = self.content.pieces_of(&op);
             let tagged = self.streams.get(stream).and_then(|item| item.entry.as_ref()).filter(|object| owned.contains(object));
             if let Some(reference) = tagged {
                 match opens[stream] {
@@ -150,7 +157,7 @@ impl PageObjects {
                         if stream != end || !op.is("cm") {
                             return Err(EditError::Invalid("an added item has an unsupported placement".into()));
                         }
-                        placements.push(AddedGeometry::read(doc, reference, stream, index, outside, op)?);
+                        placements.push(AddedGeometry::read(doc, reference, stream, outside, &op)?);
                     }
                     Some(_) => {}
                 }
@@ -281,12 +288,12 @@ struct AddedGeometry {
     outside: Matrix,
     current: Matrix,
     stream: usize,
-    op: usize,
+    span: std::ops::Range<usize>,
     params: Dict,
 }
 
 impl AddedGeometry {
-    fn read(doc: &Document, reference: craft_pdf::cos::ObjRef, stream: usize, op: usize, outside: Matrix, placement: &Op) -> Result<Self, EditError> {
+    fn read(doc: &Document, reference: craft_pdf::cos::ObjRef, stream: usize, outside: Matrix, placement: &Op) -> Result<Self, EditError> {
         let invalid = || EditError::Invalid("an added item has invalid geometry".into());
         let current = placement.nums::<6>().map(Matrix).ok_or_else(invalid)?;
         let object = doc.get(reference);
@@ -307,7 +314,7 @@ impl AddedGeometry {
             return Err(invalid());
         }
         let rect = origin.then(&outside).bbox(local_rect);
-        Ok(Self { rect, local_rect, origin, outside, current, stream, op, params })
+        Ok(Self { rect, local_rect, origin, outside, current, stream, span: placement.span.clone(), params })
     }
 
     fn translated(&self, offset: [f64; 2]) -> Result<(Op, Dict), EditError> {
@@ -339,19 +346,18 @@ fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [
     if indexes.is_empty() {
         return Ok(());
     }
-    let source = PageObjects::read(doc, page, true)?;
+    let source = PageObjects::read(doc, page, ReadFor::MoveAdded)?;
     let placements = source.placements(doc)?;
     let mut edits = Vec::with_capacity(indexes.len());
     let mut pending = Vec::with_capacity(indexes.len());
     for &index in indexes {
         let item = placements.get(index).ok_or_else(|| EditError::Invalid("a selected added item no longer exists".into()))?;
         let (operator, params) = item.translated(offset)?;
-        let original = source.operators.get(item.op).ok_or_else(|| EditError::Invalid("an added item placement is missing".into()))?;
         let mut bytes = craft_pdf::cos::content::serialize_ops(&[operator]);
         if bytes.last() == Some(&b'\n') {
             bytes.pop();
         }
-        edits.push((original.span.clone(), bytes));
+        edits.push((item.span.clone(), bytes));
         pending.push((item.stream, params));
     }
     edits.sort_unstable_by_key(|(span, _)| span.start);
@@ -365,7 +371,7 @@ fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [
     Ok(())
 }
 
-fn read_streams(doc: &Document, page: &baya_pdf_model::Page) -> Result<Vec<ContentStream>, EditError> {
+fn read_streams(doc: &Document, page: &baya_pdf_model::Page, limit: usize) -> Result<Vec<ContentStream>, EditError> {
     let Some(contents) = page.dict.get(b"Contents") else { return Ok(Vec::new()) };
     let resolved = contents.as_ref().map(|_| doc.resolve(contents));
     let entries = resolved.as_deref().unwrap_or(contents).as_array().map_or(std::slice::from_ref(contents), Vec::as_slice);
@@ -390,12 +396,11 @@ fn read_streams(doc: &Document, page: &baya_pdf_model::Page) -> Result<Vec<Conte
         }
         byte_count =
             byte_count.checked_sub(decoded.len()).ok_or_else(|| EditError::Invalid("the page content is too large for group selection".into()))?;
-        let operators = craft_pdf::cos::content::parse(&decoded).ops;
-        operation_count = operation_count.saturating_add(operators.len());
-        if operation_count > 100_000 {
-            return Err(EditError::Invalid("this page has too many content operations for group selection".into()));
-        }
-        for op in operators {
+        for op in craft_pdf::cos::content::ops(&decoded) {
+            operation_count += 1;
+            if operation_count > limit {
+                return Err(EditError::Invalid("this page has too many content operations for group selection".into()));
+            }
             match op.op.as_slice() {
                 b"q" => depth += 1,
                 b"Q" => depth = depth.saturating_sub(1),

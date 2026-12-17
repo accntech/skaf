@@ -3,6 +3,66 @@ use ui::inspector::{self, panel_control};
 use ui::{action_button, labeled, spacer};
 
 impl Editor {
+    pub(crate) fn markup_tool_strip(&self, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let tool = self.tool;
+        inspector::strip(c).children(TOOLS.into_iter().chain([(Tool::QrCode, "QR code")]).map(
+            |(t, name)| {
+                panel_control(
+                    ("markup-tool", t as usize),
+                    name,
+                    tool == t,
+                    c,
+                    cx,
+                    move |e, w, cx| e.dispatch(Command::Mode(t), w, cx),
+                )
+                .aria_toggled((tool == t).into())
+                .flex_1()
+                .min_w_0()
+                .px_0()
+                .justify_center()
+                .child(icon(t.icon(), 16.))
+            },
+        ))
+    }
+
+    pub(crate) fn qr_panel(&self, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let hint = "Click the page to add a QR code, or click a code to edit its text or URL. Drag to move it or drag a corner to resize. Press Enter to save or Escape to cancel.";
+        inspector::panel()
+            .flex_none()
+            .text_size(px(13.))
+            .child(self.markup_tool_strip(cx))
+            .child(
+                row()
+                    .gap(px(7.))
+                    .child(icon("qr-code", 18.))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child("QR code")),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(c.muted)
+                    .child(hint),
+            )
+            .when(self.content.is_editing(), |p| {
+                p.child(self.content_panel(cx))
+            })
+            .when(self.comment.is_none(), |p| {
+                p.child(
+                    labeled(
+                        "qr-png",
+                        "download",
+                        "Create PNG…",
+                        Command::Ask(Form::QrCode),
+                        cx,
+                    )
+                    .outline(),
+                )
+            })
+    }
+
     pub(crate) fn markup_panel(&self, cx: &Context<Self>) -> Div {
         let Some(i) = &self.markup.inspector else {
             return div();
@@ -27,22 +87,7 @@ impl Editor {
         };
         let mut panel = inspector::panel().flex_none().text_size(px(13.));
         if !existing {
-            panel = panel.child(inspector::strip(c).children(TOOLS.map(|(t, name)| {
-                panel_control(
-                    ("markup-tool", t as usize),
-                    name,
-                    tool == t,
-                    c,
-                    cx,
-                    move |e, w, cx| e.dispatch(Command::Mode(t), w, cx),
-                )
-                .aria_toggled((tool == t).into())
-                .flex_1()
-                .min_w_0()
-                .px_0()
-                .justify_center()
-                .child(icon(t.icon(), 16.))
-            })));
+            panel = panel.child(self.markup_tool_strip(cx));
         }
         panel = panel.child(
             row()

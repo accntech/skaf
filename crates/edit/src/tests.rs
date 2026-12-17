@@ -5649,6 +5649,20 @@ fn image_page_with(content: &str) -> Document {
     Document::open(Arc::new(out)).unwrap()
 }
 
+#[test]
+fn image_drag_lifts_one_placement_of_a_shared_xobject() {
+    let doc = image_page_with("q 80 0 0 40 10 20 cm /Im0 Do Q 0 0 20 20 re f q 40 0 0 20 150 90 cm /Im0 Do Q");
+    let images = page_images(&doc, 0).unwrap();
+    assert_eq!(images.len(), 2);
+    let (paper, overlay) = objects::image_drag_layers(doc, 0, &images[1..]).unwrap();
+    let kept = page_images(&paper, 0).unwrap();
+    let lifted = page_images(&overlay, 0).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(lifted.len(), 1);
+    assert_eq!(kept[0].rect, images[0].rect);
+    assert_eq!(lifted[0].rect, images[1].rect);
+}
+
 fn stencil_page_with(content: &str) -> Document {
     let objs: Vec<String> = vec![
         "<< /Type /Catalog /Pages 2 0 R >>".into(),
@@ -10857,6 +10871,22 @@ fn centered_mixed_size_title_keeps_three_rows_when_changed() {
     for row in &blocks[0].rows {
         let line = &lines[row[0]];
         assert!(((line.rect[0] + line.rect[2]) / 2.0 - 150.0).abs() < 0.01);
+    }
+}
+
+#[test]
+fn oversized_painted_paths_do_not_hide_images_or_weaken_clips() {
+    let path = "0 0 m 1 1 l ".repeat(9_500);
+    let draw = "20 30 40 50 re W n 100 0 0 100 0 0 cm /Im0 Do";
+    let doc = two_stream_image_page(&path, &format!("S {draw}"));
+    let images = images::page_images(&doc, 0).unwrap();
+    assert_eq!(images[0].visible_rect, Some([20., 30., 60., 80.]));
+    assert!(images[0].contains([40., 55.]));
+    assert!(!images[0].contains([10., 10.]));
+
+    for clip in ["W", "W*"] {
+        let doc = two_stream_image_page(&path, &format!("{clip} n {draw}"));
+        assert!(images::page_images(&doc, 0).is_err());
     }
 }
 
