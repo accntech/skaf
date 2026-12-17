@@ -18,6 +18,7 @@ const CARD_HEIGHT: f32 = 218.;
 const LIST_HEIGHT: f32 = 64.;
 const GAP: f32 = 16.;
 const INSET: f32 = 24.;
+const DROP_AREA: &str = "combine-drop-area";
 
 /// 160 thumbnails at up to 321 × 321 plus four detail previews at up to
 /// 1,441 × 1,441 bound cached 32-bit pixels to about 95 MiB.
@@ -64,11 +65,11 @@ enum InputFile {
     Open(CopyJob),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 enum FileLogo {
-    Word,
-    Excel,
-    PowerPoint,
+    Word(SharedString),
+    Excel(SharedString),
+    PowerPoint(SharedString),
     Pdf,
     Image,
     Text,
@@ -78,18 +79,18 @@ impl FileLogo {
     fn for_source(name: &str, kind: Option<SourceKind>) -> Self {
         match kind {
             Some(SourceKind::Office) => {
+                // Office detection has already verified the suffix against OFFICE_EXTENSIONS.
                 let extension = name
                     .rsplit_once('.')
-                    .map(|(_, suffix)| suffix.to_ascii_lowercase());
-                match extension.as_deref() {
-                    Some("xls" | "xlsx" | "xlsm" | "xlt" | "xltx" | "xltm" | "ods" | "ots") => {
-                        Self::Excel
+                    .map_or("", |(_, suffix)| suffix)
+                    .to_ascii_uppercase();
+                match extension.as_str() {
+                    "XLS" | "XLSX" | "XLSM" | "XLT" | "XLTX" | "XLTM" | "ODS" | "OTS" => {
+                        Self::Excel(extension.into())
                     }
-                    Some(
-                        "ppt" | "pptx" | "pptm" | "pot" | "potx" | "potm" | "pps" | "ppsx" | "ppsm"
-                        | "odp" | "otp",
-                    ) => Self::PowerPoint,
-                    _ => Self::Word,
+                    "PPT" | "PPTX" | "PPTM" | "POT" | "POTX" | "POTM" | "PPS" | "PPSX" | "PPSM"
+                    | "ODP" | "OTP" => Self::PowerPoint(extension.into()),
+                    _ => Self::Word(extension.into()),
                 }
             }
             Some(SourceKind::Image) => Self::Image,
@@ -99,51 +100,12 @@ impl FileLogo {
         }
     }
 
-    fn view(self, list: bool, dark: bool) -> Div {
+    fn view(&self, list: bool, dark: bool) -> Div {
         let side = if list { 25. } else { 46. };
         let (label, accent, paper, rule) = match self {
-            Self::Word => {
-                return catppuccin_icon(
-                    side,
-                    dark,
-                    (
-                        include_bytes!("../assets/catppuccin/latte/ms-word.svg"),
-                        0x1e66f5,
-                    ),
-                    (
-                        include_bytes!("../assets/catppuccin/mocha/ms-word.svg"),
-                        0x89b4fa,
-                    ),
-                );
-            }
-            Self::Excel => {
-                return catppuccin_icon(
-                    side,
-                    dark,
-                    (
-                        include_bytes!("../assets/catppuccin/latte/ms-excel.svg"),
-                        0x40a02b,
-                    ),
-                    (
-                        include_bytes!("../assets/catppuccin/mocha/ms-excel.svg"),
-                        0xa6e3a1,
-                    ),
-                );
-            }
-            Self::PowerPoint => {
-                return catppuccin_icon(
-                    side,
-                    dark,
-                    (
-                        include_bytes!("../assets/catppuccin/latte/ms-powerpoint.svg"),
-                        0xfe640b,
-                    ),
-                    (
-                        include_bytes!("../assets/catppuccin/mocha/ms-powerpoint.svg"),
-                        0xfab387,
-                    ),
-                );
-            }
+            Self::Word(ext) => return file_extension_icon(ext, 0x066fd1, list, dark),
+            Self::Excel(ext) => return file_extension_icon(ext, 0x00852f, list, dark),
+            Self::PowerPoint(ext) => return file_extension_icon(ext, 0xc34c00, list, dark),
             Self::Pdf => (Some("PDF"), 0xb13737, 0xffe2e2, 0xe3a1a1),
             Self::Image => (None, 0x6041a5, 0xece4fb, 0xb9a3e3),
             Self::Text => (Some("TXT"), 0x475569, 0xe2e8f0, 0xaebad0),
@@ -202,19 +164,56 @@ impl FileLogo {
     }
 }
 
-fn catppuccin_icon(
-    side: f32,
-    dark: bool,
-    latte: (&'static [u8], u32),
-    mocha: (&'static [u8], u32),
-) -> Div {
-    let (svg, tint) = if dark { mocha } else { latte };
-    div().flex_none().size(px(side)).child(
-        gpui_component::Icon::default()
-            .data(svg)
-            .size(px(side))
-            .text_color(rgb(tint)),
-    )
+fn unsupported_extension(name: &str) -> SharedString {
+    Path::new(name)
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .filter(|ext| !ext.is_empty() && ext.chars().all(char::is_alphanumeric))
+        .map_or_else(|| "FILE".into(), |ext| ext.to_uppercase().into())
+}
+
+// Tabler UI file-icon proportions. GPUI tints SVGs as masks, so draw the paper
+// and its outline separately and keep the extension as native text.
+fn file_extension_icon(extension: &SharedString, accent: u32, list: bool, dark: bool) -> Div {
+    let side = if list { 30. } else { 49. };
+    let long = extension.chars().count() > 4;
+    let font_size = side * if long { 0.21 } else { 0.25 };
+    let layer = |data: &'static [u8], color| {
+        svg()
+            .data(data)
+            .absolute()
+            .inset_0()
+            .size_full()
+            .text_color(color)
+    };
+    div()
+        .relative()
+        .flex_none()
+        .size(px(side))
+        .child(layer(
+            include_bytes!("../assets/tabler/file-paper.svg"),
+            rgb(if dark { 0x171717 } else { 0xffffff }),
+        ))
+        .child(layer(
+            include_bytes!("../assets/tabler/file-outline.svg"),
+            rgb(if dark { 0x525252 } else { 0xd4d4d4 }),
+        ))
+        .child(
+            row()
+                .absolute()
+                .left(px(if long { -0.13 * side } else { 0. }))
+                .bottom(px(side * 0.15))
+                .max_w(px(if long { 1.26 * side } else { side }))
+                .px(px(side * 0.10))
+                .h(px(side * 0.35))
+                .rounded(px(side * 0.10))
+                .bg(rgb(accent))
+                .text_color(rgb(0xffffff))
+                .font_weight(FontWeight::BOLD)
+                .text_size(px(font_size))
+                .line_height(px(side * 0.35))
+                .child(div().min_w_0().truncate().child(extension.clone())),
+        )
 }
 
 struct Ready {
@@ -280,7 +279,12 @@ enum SourceStatus {
     Loading,
     QueuedOffice(FileLogo),
     Ready(Ready),
-    Failed(String),
+    Failed(SourceFailure),
+}
+
+struct SourceFailure {
+    message: String,
+    unsupported_extension: Option<SharedString>,
 }
 
 struct Source {
@@ -504,7 +508,10 @@ impl Workspace {
                 }
                 status
             }
-            Err(error) => SourceStatus::Failed(format!("{error:#}")),
+            Err(error) => SourceStatus::Failed(SourceFailure {
+                message: format!("{error:#}"),
+                unsupported_extension: None,
+            }),
         };
     }
 
@@ -887,7 +894,16 @@ fn prepare(name: &str, file: InputFile) -> Result<SourceStatus> {
                 return Ok(SourceStatus::QueuedOffice(logo));
             }
             let mut session = document::session();
-            let bytes = session.as_pdf_inline(name, &raw)?;
+            // Let the engine try headerless PDFs before classifying an unknown format.
+            let bytes = match session.as_pdf_inline(name, &raw) {
+                Err(error) if kind.is_none() => {
+                    return Ok(SourceStatus::Failed(SourceFailure {
+                        message: format!("{error:#}"),
+                        unsupported_extension: Some(unsupported_extension(name)),
+                    }));
+                }
+                result => result?,
+            };
             combine_source_check(&bytes, None).map_err(|error| anyhow!("{error}"))?;
             let id = session.open(name, None, bytes, None)?;
             (session, id, logo)
@@ -1528,7 +1544,8 @@ impl Editor {
 
         let has_open = self.session.docs().iter().any(|doc| !ws.has_open_doc(doc));
         let body = col()
-            .id("combine-drop-area")
+            .id(DROP_AREA)
+            .group(DROP_AREA)
             .flex_1()
             .min_h_0()
             .relative()
@@ -1544,7 +1561,14 @@ impl Editor {
                 cx.stop_propagation();
             }))
             .child(if ws.items.is_empty() {
-                combine_empty(has_open, locked || ws.choosing, c, compact, cx).into_any_element()
+                combine_empty(
+                    has_open,
+                    locked || ws.choosing,
+                    self.prefs.dark,
+                    compact,
+                    cx,
+                )
+                .into_any_element()
             } else {
                 self.combine_items(width, cx).into_any_element()
             });
@@ -1752,12 +1776,15 @@ impl Editor {
                 }
                 Pages::Page(page) => format!("Page {}", page + 1),
             },
-            SourceStatus::Failed(error) => error.clone(),
+            SourceStatus::Failed(error) if error.unsupported_extension.is_some() => {
+                "Unsupported format".into()
+            }
+            SourceStatus::Failed(error) => error.message.clone(),
             SourceStatus::Loading => "Preparing preview…".into(),
             SourceStatus::QueuedOffice(_) => "Converts when you combine".into(),
         };
         let description: SharedString = match &source.status {
-            SourceStatus::Failed(error) => format!("{} — {error}", source.name).into(),
+            SourceStatus::Failed(error) => format!("{} — {}", source.name, error.message).into(),
             _ => label.clone().into(),
         };
         let art = item
@@ -1942,6 +1969,11 @@ impl Editor {
                 None => {
                     let size = if list { 17. } else { 32. };
                     match status {
+                        SourceStatus::Failed(SourceFailure {
+                            unsupported_extension: Some(ext),
+                            ..
+                        }) => file_extension_icon(ext, 0x626b77, list, self.prefs.dark)
+                            .into_any_element(),
                         SourceStatus::Failed(_) => icon("triangle-alert", size)
                             .text_color(c.danger)
                             .into_any_element(),
@@ -2514,106 +2546,104 @@ impl Editor {
 fn combine_empty(
     unadded_open_files: bool,
     locked: bool,
-    c: Colors,
+    dark: bool,
     compact: bool,
     cx: &Context<Editor>,
-) -> Div {
-    col()
-        .size_full()
-        .items_center()
+) -> Stateful<Div> {
+    let c = Colors::new(dark);
+    let formats = row()
+        .gap(px(if compact { 5. } else { 8. }))
+        .children(
+            [
+                FileLogo::Word("DOCX".into()),
+                FileLogo::Excel("XLSX".into()),
+                FileLogo::PowerPoint("PPTX".into()),
+            ]
+            .map(|logo| logo.view(compact, dark)),
+        )
+        .child(icon("arrow-right", if compact { 16. } else { 21. }).text_color(c.muted))
+        .child(file_extension_icon(&"PDF".into(), 0xc43232, compact, dark));
+    let actions = row()
+        .w_full()
+        .flex_wrap()
         .justify_center()
-        .p(px(if compact { 8. } else { INSET }))
+        .gap(px(8.))
+        .child(
+            combine_button(
+                "combine-empty-add",
+                "Add files",
+                "plus",
+                cx,
+                |editor, w, cx| editor.choose_combine_paths(false, w, cx),
+            )
+            .primary()
+            .enabled(!locked),
+        )
+        .child(
+            combine_button(
+                "combine-empty-open",
+                "Add open files",
+                "files",
+                cx,
+                |editor, w, cx| editor.show_combine_overlay(Overlay::OpenFiles, w, cx),
+            )
+            .outline()
+            .enabled(!locked && unadded_open_files),
+        );
+    let card = col()
+        // The card needs a hitbox for GPUI to apply the parent’s drag-over style.
+        .group("combine-drop-card")
+        .debug_selector(|| "combine-drop-card".to_string())
+        .w_full()
+        .max_w(px(556.))
+        .flex_none()
+        .items_center()
+        .gap(px(if compact { 10. } else { 22. }))
+        .px(px(if compact { 12. } else { 28. }))
+        .py(px(if compact { 12. } else { 44. }))
+        .rounded(px(16.))
+        .border_1()
+        .border_dashed()
+        .border_color(c.ring)
+        .bg(c.bg)
+        .when(!locked, |card| {
+            card.group_drag_over::<ExternalPaths>(DROP_AREA, |s| {
+                s.border_color(rgb(0xea580c))
+                    .bg(rgb(if dark { 0x301f16 } else { 0xfff7ed }))
+            })
+        })
+        .child(formats)
         .child(
             col()
                 .w_full()
-                .max_w(px(490.))
                 .items_center()
-                .justify_center()
-                .gap(px(12.))
-                .px(px(if compact { 12. } else { 24. }))
-                .py(px(if compact { 12. } else { 42. }))
-                .rounded(px(13.))
-                .border_1()
-                .border_color(c.line)
-                .bg(c.bg)
+                .gap(px(4.))
                 .child(
                     div()
-                        .relative()
-                        .w(px(65.))
-                        .h(px(60.))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(8.))
-                                .top(px(2.))
-                                .w(px(40.))
-                                .h(px(49.))
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(c.line)
-                                .bg(c.footer),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .bottom_0()
-                                .right(px(7.))
-                                .w(px(40.))
-                                .h(px(48.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(6.))
-                                .border_1()
-                                .border_color(c.line)
-                                .bg(c.bg)
-                                .child(icon("files", 22.).text_color(rgb(0xea580c))),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(20.))
-                        .line_height(px(26.))
+                        .text_size(px(if compact { 17. } else { 21. }))
+                        .line_height(px(if compact { 22. } else { 28. }))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Drop files here"),
                 )
-                .child(div().text_color(c.muted).text_center().child(
-                    "Arrange PDFs, Office documents, text files, and images into a single PDF.",
-                ))
                 .child(
-                    row()
-                        .flex_wrap()
-                        .justify_center()
-                        .gap(px(8.))
-                        .pt(px(4.))
-                        .child(
-                            combine_button(
-                                "combine-empty-open",
-                                "Add open files",
-                                "files",
-                                cx,
-                                |editor, w, cx| {
-                                    editor.show_combine_overlay(Overlay::OpenFiles, w, cx);
-                                },
-                            )
-                            .outline()
-                            .enabled(!locked && unadded_open_files),
-                        )
-                        .child(
-                            combine_button(
-                                "combine-empty-add",
-                                "Add files",
-                                "plus",
-                                cx,
-                                |editor, w, cx| {
-                                    editor.choose_combine_paths(false, w, cx);
-                                },
-                            )
-                            .primary()
-                            .enabled(!locked),
-                        ),
+                    div()
+                        .w_full()
+                        .text_center()
+                        .text_color(c.muted)
+                        .line_height(px(18.))
+                        .child("Combine PDFs, images, text, and Office files into one PDF."),
                 ),
         )
+        .child(actions);
+    col()
+        .id("combine-empty-scroll")
+        .size_full()
+        .overflow_y_scroll()
+        .items_center()
+        .p(px(if compact { 8. } else { INSET }))
+        .child(ui::spacer())
+        .child(card)
+        .child(ui::spacer())
 }
 
 fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {

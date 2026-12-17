@@ -30,11 +30,13 @@ fn click(view: &mut VisualTestContext, id: &'static str) {
 #[test]
 fn file_logos_distinguish_office_families_and_use_the_detected_preview_type() {
     for (name, expected) in [
-        ("Letter.RTF", FileLogo::Word),
-        ("Budget.XLSX", FileLogo::Excel),
-        ("Report.ods", FileLogo::Excel),
-        ("Slides.PPSM", FileLogo::PowerPoint),
-        ("Slides.odp", FileLogo::PowerPoint),
+        ("Letter.RTF", FileLogo::Word("RTF".into())),
+        ("Draft.v2.DoCx", FileLogo::Word("DOCX".into())),
+        ("Budget.XLSX", FileLogo::Excel("XLSX".into())),
+        ("Report.ods", FileLogo::Excel("ODS".into())),
+        ("Slides.pptx", FileLogo::PowerPoint("PPTX".into())),
+        ("Slides.PPSM", FileLogo::PowerPoint("PPSM".into())),
+        ("Slides.odp", FileLogo::PowerPoint("ODP".into())),
     ] {
         assert_eq!(
             FileLogo::for_source(name, Some(SourceKind::Office)),
@@ -55,19 +57,11 @@ fn file_logos_distinguish_office_families_and_use_the_detected_preview_type() {
     );
 }
 
-#[gpui::test]
-fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppContext) {
+fn open_combine_workspace(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
     });
-    let folder = tempfile::tempdir().unwrap();
-    let word = folder.path().join("Letter.rtf");
-    std::fs::write(&word, br"{\rtf1\ansi A letter for Combine Files.\par}").unwrap();
-    let pdf = folder.path().join("Document.pdf");
-    let blank = document::session().create_blank(410., 720., 1).unwrap();
-    std::fs::write(&pdf, blank.as_slice()).unwrap();
-
     let mut editor = None;
     let window = cx.open_window(size(px(900.), px(630.)), |w, cx| {
         let entity = cx.new(|cx| {
@@ -79,7 +73,116 @@ fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppCon
         Root::new(entity, w, cx)
     });
     let editor = editor.unwrap();
-    let mut view = VisualTestContext::from_window(window.into(), cx);
+    (editor, VisualTestContext::from_window(window.into(), cx))
+}
+
+#[gpui::test]
+fn add_files_uses_each_office_files_final_extension(cx: &mut TestAppContext) {
+    let (editor, mut view) = open_combine_workspace(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let cases = [
+        ("Report.v2.PpTx", FileLogo::PowerPoint("PPTX".into())),
+        ("Report.pptx.docx", FileLogo::Word("DOCX".into())),
+        ("Report.XLSX", FileLogo::Excel("XLSX".into())),
+        ("Report.xlsm", FileLogo::Excel("XLSM".into())),
+    ];
+    let paths = cases
+        .iter()
+        .map(|(name, _)| {
+            let path = folder.path().join(name);
+            // All four formats have the same ZIP signature. Conversion is deferred.
+            std::fs::write(&path, b"PK\x03\x04").unwrap();
+            path
+        })
+        .collect();
+    click(&mut view, "combine-empty-add");
+    cx.simulate_path_prompt_response(|_| Some(paths));
+    view.run_until_parked();
+    draw(&mut view);
+    view.update(|_, cx| {
+        let ws = editor.read(cx).combine.as_ref().unwrap();
+        assert_eq!(ws.items.len(), cases.len());
+        for (item, (name, expected)) in ws.items.iter().zip(cases) {
+            let source = &ws.sources[&item.source];
+            assert_eq!(source.name, name);
+            let SourceStatus::QueuedOffice(logo) = &source.status else {
+                panic!("Expected a queued Office file for {name}");
+            };
+            assert_eq!(logo, &expected);
+        }
+    });
+}
+
+#[gpui::test]
+fn unsupported_formats_show_extensions_and_stay_out_of_the_merge(cx: &mut TestAppContext) {
+    let (editor, mut view) = open_combine_workspace(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let files = [
+        ("Archive.v2.ZiP", Some("ZIP")),
+        ("Clip.mp4", Some("MP4")),
+        ("Project.sketch", Some("SKETCH")),
+        ("README", Some("FILE")),
+        (".hidden", Some("FILE")),
+        ("Broken.PDF", None),
+        ("Missing.zip", None),
+    ];
+    let mut paths = Vec::new();
+    for (name, _) in files {
+        let path = folder.path().join(name);
+        if name != "Missing.zip" {
+            std::fs::write(&path, b"unknown file contents").unwrap();
+        }
+        paths.push(path);
+    }
+    let pdf = folder.path().join("Renamed.zip");
+    let blank = document::session().create_blank(410., 720., 1).unwrap();
+    std::fs::write(&pdf, blank.as_slice()).unwrap();
+    paths.push(pdf);
+    draw(&mut view);
+    let position = view.debug_bounds("combine-drop-card").unwrap().center();
+    view.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(paths.into_iter().collect()),
+    });
+    view.simulate_event(FileDropEvent::Submit { position });
+    view.simulate_event(FileDropEvent::Ended);
+    view.run_until_parked();
+    click(&mut view, "combine-list-0");
+    draw(&mut view);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            let ws = editor.combine.as_mut().unwrap();
+            for (index, (name, expected)) in files.into_iter().enumerate() {
+                let SourceStatus::Failed(error) = &ws.sources[&index].status else {
+                    panic!("Expected {name} to be unavailable");
+                };
+                assert_eq!(error.unsupported_extension.as_deref(), expected, "{name}");
+                assert!(!error.message.is_empty());
+            }
+            assert!(matches!(
+                ws.sources[&files.len()].status,
+                SourceStatus::Ready(_)
+            ));
+            assert!(!ws.can_combine());
+            ws.options.skip_unavailable = true;
+            assert!(ws.can_combine());
+            let plan = ws.merge_plan();
+            assert_eq!(plan.skipped, files.len());
+            assert_eq!(plan.inputs.len(), 1);
+        });
+    });
+}
+
+#[gpui::test]
+fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppContext) {
+    let (editor, mut view) = open_combine_workspace(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let word = folder.path().join("Letter.rtf");
+    std::fs::write(&word, br"{\rtf1\ansi A letter for Combine Files.\par}").unwrap();
+    let pdf = folder.path().join("Document.pdf");
+    let blank = document::session().create_blank(410., 720., 1).unwrap();
+    std::fs::write(&pdf, blank.as_slice()).unwrap();
+
     let original_doc = view.update(|_, cx| editor.read(cx).doc().map(|doc| doc.id));
     click(&mut view, "combine-empty-add");
     cx.simulate_path_prompt_response(|options| {
@@ -92,7 +195,7 @@ fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppCon
         let ws = editor.read(cx).combine.as_ref().unwrap();
         assert!(matches!(
             ws.sources[&0].status,
-            SourceStatus::QueuedOffice(FileLogo::Word)
+            SourceStatus::QueuedOffice(FileLogo::Word(ref ext)) if ext.as_ref() == "RTF"
         ));
         assert!(matches!(ws.sources[&1].status, SourceStatus::Ready(_)));
         assert!(ws.items[0].pages.included().is_empty());
@@ -129,7 +232,7 @@ fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppCon
         assert_eq!(ws.items.len(), 1);
         assert!(matches!(
             ws.sources[&0].status,
-            SourceStatus::QueuedOffice(FileLogo::Word)
+            SourceStatus::QueuedOffice(FileLogo::Word(ref ext)) if ext.as_ref() == "RTF"
         ));
         assert!(ws.can_combine(), "an Office-only queue can be combined");
     });

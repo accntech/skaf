@@ -475,10 +475,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         "Lucide and Feather icons",
         [root.join("assets/LICENSE-LUCIDE")],
     )?;
-    notices.add(
-        "Catppuccin VSCode file icons",
-        [root.join("assets/catppuccin/LICENSE")],
-    )?;
+    notices.add("Tabler UI file icon", [root.join("assets/tabler/LICENSE")])?;
     let craft_fonts = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from);
     for (family, path) in font_notices(root, craft_fonts.as_deref())? {
         notices.add(&format!("Font • {family}"), [path])?;
