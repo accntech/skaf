@@ -375,106 +375,12 @@ impl Editor {
             .overflow_y_scroll()
             .px(px(9.))
             .pb(px(16.));
-        let info = &doc.info;
-        let plain = |text: &str| {
-            div()
-                .p(px(10.))
-                .text_color(c.muted)
-                .text_size(px(13.))
-                .child(text.to_string())
-        };
-        match p {
-            Panel::Tools => {
-                for (i, (label, color, items)) in tools().into_iter().enumerate() {
-                    let group = col()
-                        .flex_none()
-                        .when(i > 0, |s| {
-                            s.mt(px(9.)).pt(px(11.)).border_t_1().border_color(c.line)
-                        })
-                        .child(heading(label, c))
-                        .children(items.into_iter().map(|mut item| {
-                            if item.1 == "Protect PDF" && doc.security_summary().is_some() {
-                                item = ("lock-open", "Remove protection", Unprotect);
-                            }
-                            if self.grid && item.1 == "Organize pages" {
-                                item = ("book-open", "Return to reader", Grid);
-                            }
-                            let color = if self.prefs.dark {
-                                rgb(color).blend(rgba(0xffffff55))
-                            } else {
-                                rgb(color)
-                            };
-                            let is_panel = matches!(item.2, TogglePanel(_));
-                            self.entry(item, color, cx).when(is_panel, |e| {
-                                e.child(spacer())
-                                    .child(icon("chevron-right", 14.).text_color(c.muted))
-                            })
-                        }));
-                    inner = inner.child(group);
-                }
-            }
-            Panel::Edit | Panel::Comments if formatting => {
-                inner = inner.child(self.markup_panel(cx));
-            }
-            Panel::Edit => {
-                inner = inner.child(self.content_panel(cx)).children(
-                    [
-                        tool_item(Tool::Text, "Add text"),
-                        tool_item(Tool::Highlight, "Highlight"),
-                        tool_item(Tool::Underline, "Underline"),
-                        tool_item(Tool::Box, "Rectangle"),
-                        tool_item(Tool::Pen, "Draw"),
-                        tool_item(Tool::Note, "Add sticky note"),
-                        tool_item(Tool::Sign, "Draw signature"),
-                        ("stamp", "Watermark", Ask(Form::Watermark)),
-                        ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
-                        ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
-                        ("files", "Page tools", TogglePanel(Panel::Pages)),
-                    ]
-                    .into_iter()
-                    .map(|item| self.entry(item, c.accent, cx)),
-                );
-            }
-            Panel::Pages => {
-                inner = inner.children(
-                    [
-                        ("rotate-ccw", "Rotate left", Rotate(-90)),
-                        ("rotate-cw", "Rotate right", Rotate(90)),
-                        tool_item(Tool::Text, "Add text"),
-                        tool_item(Tool::Highlight, "Highlight"),
-                        tool_item(Tool::Underline, "Underline"),
-                        tool_item(Tool::Pen, "Draw"),
-                        tool_item(Tool::Box, "Rectangle"),
-                        tool_item(Tool::Sign, "Draw signature · ink only"),
-                        tool_item(Tool::Note, "Add sticky note"),
-                        ("stamp", "Watermark", Ask(Form::Watermark)),
-                        ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
-                        ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-                        ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
-                        ("copy", "Duplicate page", Duplicate),
-                        ("file-plus", "Insert blank page", Blank),
-                        ("file-input", "Insert from file", Pick(crate::Pick::Insert)),
-                        ("trash", "Delete page", Delete),
-                    ]
-                    .into_iter()
-                    .map(|item| self.entry(item, c.accent, cx)),
-                )
-            }
-            Panel::Export => {
-                inner = inner.children(
-                    [
-                        ("file-image", "PNG images…", Png),
-                        ("file-text", "Text as TXT…", Text),
-                        ("copy-plus", "Extract pages…", Extract),
-                        ("layers-2", "Save flattened copy…", StaticCopy),
-                        ("shrink", "Compress PDF…", Compress),
-                        ("save-all", "Save PDF as…", Save(true)),
-                        ("folder-open", "Show last output in Finder", RevealOutput),
-                    ]
-                    .into_iter()
-                    .map(|item| self.entry(item, c.accent, cx)),
-                )
-            }
+        inner = match p {
+            Panel::Tools => self.inspector_tools(inner, doc, c, cx),
+            Panel::Edit | Panel::Comments if formatting => inner.child(self.markup_panel(cx)),
+            Panel::Edit => self.inspector_edit(inner, c, cx),
+            Panel::Pages => self.inspector_pages(inner, c, cx),
+            Panel::Export => self.inspector_export(inner, c, cx),
             Panel::Comments => {
                 let (list, count) = self.review_panel(cx);
                 head = head.child(
@@ -484,173 +390,17 @@ impl Editor {
                         .text_color(c.muted)
                         .child(count.to_string()),
                 );
-                inner = inner.child(list);
+                inner.child(list)
             }
-            Panel::Search => {
-                if self.no_text {
-                    inner = inner.child(plain("No searchable text in this PDF. For scanned pages, run OCR on a copy, then reopen it to find or select text."))
-                        .child(self.entry(tool_item(Tool::Text,"Add text"),c.accent,cx));
-                }
-                inner = inner.track_scroll(&self.search_scroll).children(
-                    self.results.iter().enumerate().map(|(i, (page, _, text))| {
-                        let page = *page;
-                        active(control(("result", i), text.clone(), c), i == self.result, c)
-                            .w_full()
-                            .p(px(9.))
-                            .child(
-                                col()
-                                    .w_full()
-                                    .gap(px(3.))
-                                    .child(
-                                        div()
-                                            .font_weight(FontWeight::SEMIBOLD)
-                                            .child(format!("Page {}", page + 1)),
-                                    )
-                                    .child(div().child(text.clone())),
-                            )
-                            .on_click(cx.listener(move |s, _, w, cx| {
-                                s.dispatch(SelectSearchResult { page, index: i }, w, cx);
-                            }))
-                    }),
-                );
-            }
-            Panel::Layers => {
-                inner = inner.child(plain("Visibility changes affect this view only. Saving keeps the PDF’s original layer settings."));
-                if info.layers.is_empty() {
-                    inner = inner.child(plain("This PDF has no optional layers."));
-                }
-                inner = inner.children(info.layers.iter().enumerate().map(|(i, l)| {
-                    bind(("layer", i), l.name.clone(), Layer(i), cx)
-                        .w_full()
-                        .p(px(9.))
-                        .gap(px(8.))
-                        .child(icon(if l.visible { "eye" } else { "eye-off" }, 16.))
-                        .child(div().truncate().child(l.name.clone()))
-                }));
-            }
-            Panel::Fields => {
-                inner = inner
-                    .child(self.entry(tool_item(Tool::Sign, "Draw signature · ink only"), c.accent, cx))
-                    .child(plain("Drawn signatures are editable ink. They don’t certify identity. Flatten a copy to make marks and form answers part of the page."))
-                    .child(self.entry(("layers-2","Save flattened copy…",StaticCopy),c.accent,cx))
-                    .child(self.entry(tool_item(Tool::Text, "Add text"), c.accent, cx));
-                if !self.has_form_rows() {
-                    inner = inner.child(plain(
-                        "No form fields. Select Add text to write on the page.",
-                    ));
-                }
-                inner = inner.child(self.form_rows(cx));
-                if self.has_form_rows() {
-                    inner = inner.child(self.entry(
-                        ("rotate-ccw", "Reset fields", ResetForm),
-                        c.muted,
-                        cx,
-                    ));
-                }
-            }
-            Panel::Files => {
-                inner = inner.child(self.entry(
-                    ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-                    c.accent,
-                    cx,
-                ));
-                if info.attachments.is_empty() {
-                    inner = inner.child(plain("No files attached to this PDF."));
-                }
-                inner = inner.children(info.attachments.iter().enumerate().map(|(i, a)| {
-                    let kind = std::path::Path::new(&a.name)
-                        .extension()
-                        .and_then(|ext| ext.to_str())
-                        .unwrap_or("File")
-                        .to_uppercase();
-                    let size = a
-                        .size
-                        .map(document::size_label)
-                        .unwrap_or_else(|| "Size unknown".into());
-                    col()
-                        .flex_none()
-                        .p(px(10.))
-                        .gap(px(4.))
-                        .border_t_1()
-                        .border_color(c.line)
-                        .child(
-                            div()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(a.name.clone()),
-                        )
-                        .child(div().text_color(c.muted).child(format!("{kind} · {size}")))
-                        .child(
-                            button(("file", i), format!("Save {}", a.name), Attachment(i), cx)
-                                .outline()
-                                .gap(px(6.))
-                                .h(px(30.))
-                                .child(icon("download", 14.))
-                                .child("Save attachment…"),
-                        )
-                }));
-            }
-            Panel::Properties => {
-                inner = inner.child(plain(
-                    "Save the PDF to write title and author changes to the file.",
-                ));
-                for (key, value) in [
-                    ("File", doc.display_name()),
-                    ("Title", info.title.clone().unwrap_or_default()),
-                    ("Author", info.author.clone().unwrap_or_default()),
-                    ("Pages", self.count().to_string()),
-                    ("Size", format!("{:.1} KB", doc.bytes.len() as f64 / 1024.)),
-                    ("PDF version", info.pdf_version.clone()),
-                    (
-                        "Security",
-                        doc.security_summary()
-                            .map_or_else(|| "None".into(), |s| s.method),
-                    ),
-                ] {
-                    inner =
-                        inner
-                            .child(heading(key, c))
-                            .child(div().px(px(10.)).pb(px(14.)).child(if value.is_empty() {
-                                "—".into()
-                            } else {
-                                value
-                            }));
-                }
-                inner = inner
-                    .child(self.entry(
-                        ("pencil", "Edit title", Ask(Form::Info("Title"))),
-                        c.accent,
-                        cx,
-                    ))
-                    .child(self.entry(
-                        ("user", "Edit author", Ask(Form::Info("Author"))),
-                        c.accent,
-                        cx,
-                    ));
-            }
-        }
+            Panel::Search => self.inspector_search(inner, c, cx),
+            Panel::Layers => self.inspector_layers(inner, doc, c, cx),
+            Panel::Fields => self.inspector_fields(inner, c, cx),
+            Panel::Files => self.inspector_files(inner, doc, c, cx),
+            Panel::Properties => self.inspector_properties(inner, doc, c, cx),
+        };
         let has_matches = !self.results.is_empty();
-        let inner = if p == Panel::Search && has_matches {
-            // Keep the rows as direct children of the scroll container for scroll_to_item.
-            let search_version = self.search_version.load(Ordering::Relaxed);
-            col()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .child(
-                    inner
-                        .debug_selector(|| "find-results".into())
-                        .with_animation(
-                            ("find-results-in", search_version),
-                            motion::enter(180),
-                            |list, progress| {
-                                list.relative()
-                                    .top(px(10. * (1. - progress)))
-                                    .opacity(0.65 + 0.35 * progress)
-                            },
-                        ),
-                )
-                .into_any_element()
+        let inner = if p == Panel::Search {
+            self.animate_search_results(inner, has_matches)
         } else {
             inner.into_any_element()
         };
@@ -692,73 +442,382 @@ impl Editor {
             })
             // Scroll only the results, never the focused field or its controls.
             .when(p == Panel::Search, |s| {
-                let status = if self.searching {
-                    "Searching…".into()
-                } else if has_matches {
-                    format!(
-                        "{} of {}{}",
-                        self.result + 1,
-                        self.results.len(),
-                        if self.results.len() >= 1000 { "+" } else { "" }
-                    )
-                } else if self.no_text {
-                    "No text layer".into()
-                } else if self.query.is_empty() {
-                    String::new()
-                } else {
-                    "No matches".into()
-                };
-                s.child(
-                    col()
-                        .flex_none()
-                        .px(px(9.))
-                        .child(ui::field(&self.search, false, |input| {
-                            input.aria_label("Find in document").cleanable(true)
-                        }))
-                        .child(
-                            row()
-                                .pl(px(7.))
-                                .pb(px(8.))
-                                .text_color(c.muted)
-                                .when(self.searching, |row| {
-                                    row.child(
-                                        div()
-                                            .debug_selector(|| "find-spinner".into())
-                                            .flex_none()
-                                            .mr(px(6.))
-                                            .child(
-                                                Spinner::new()
-                                                    .with_size(px(14.))
-                                                    .color(c.muted.into())
-                                                    .ease(gpui::linear),
-                                            ),
-                                    )
-                                })
-                                .child(LiveRegion::new("find-status", status))
-                                .child(spacer())
-                                .child(
-                                    btn(
-                                        "prev-find",
-                                        "chevron-up",
-                                        "Previous match",
-                                        Match(true),
-                                        cx,
-                                    )
-                                    .enabled(has_matches),
-                                )
-                                .child(
-                                    btn(
-                                        "next-find",
-                                        "chevron-down",
-                                        "Next match",
-                                        Match(false),
-                                        cx,
-                                    )
-                                    .enabled(has_matches),
-                                ),
-                        ),
-                )
+                s.child(self.inspector_search_controls(has_matches, c, cx))
             })
             .child(inner)
     }
+    fn inspector_tools(
+        &self,
+        mut inner: Stateful<Div>,
+        doc: &Document,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        for (i, (label, color, items)) in tools().into_iter().enumerate() {
+            let group = col()
+                .flex_none()
+                .when(i > 0, |s| {
+                    s.mt(px(9.)).pt(px(11.)).border_t_1().border_color(c.line)
+                })
+                .child(heading(label, c))
+                .children(items.into_iter().map(|mut item| {
+                    if item.1 == "Protect PDF" && doc.security_summary().is_some() {
+                        item = ("lock-open", "Remove protection", Unprotect);
+                    }
+                    if self.grid && item.1 == "Organize pages" {
+                        item = ("book-open", "Return to reader", Grid);
+                    }
+                    let color = if self.prefs.dark {
+                        rgb(color).blend(rgba(0xffffff55))
+                    } else {
+                        rgb(color)
+                    };
+                    let is_panel = matches!(item.2, TogglePanel(_));
+                    self.entry(item, color, cx).when(is_panel, |e| {
+                        e.child(spacer())
+                            .child(icon("chevron-right", 14.).text_color(c.muted))
+                    })
+                }));
+            inner = inner.child(group);
+        }
+        inner
+    }
+
+    fn inspector_edit(&self, inner: Stateful<Div>, c: Colors, cx: &Context<Self>) -> Stateful<Div> {
+        inner.child(self.content_panel(cx)).children(
+            [
+                tool_item(Tool::Text, "Add text"),
+                tool_item(Tool::Highlight, "Highlight"),
+                tool_item(Tool::Underline, "Underline"),
+                tool_item(Tool::Box, "Rectangle"),
+                tool_item(Tool::Pen, "Draw"),
+                tool_item(Tool::Note, "Add sticky note"),
+                tool_item(Tool::Sign, "Draw signature"),
+                ("stamp", "Watermark", Ask(Form::Watermark)),
+                ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
+                ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
+                ("files", "Page tools", TogglePanel(Panel::Pages)),
+            ]
+            .into_iter()
+            .map(|item| self.entry(item, c.accent, cx)),
+        )
+    }
+
+    fn inspector_pages(
+        &self,
+        inner: Stateful<Div>,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        inner.children(
+            [
+                ("rotate-ccw", "Rotate left", Rotate(-90)),
+                ("rotate-cw", "Rotate right", Rotate(90)),
+                tool_item(Tool::Text, "Add text"),
+                tool_item(Tool::Highlight, "Highlight"),
+                tool_item(Tool::Underline, "Underline"),
+                tool_item(Tool::Pen, "Draw"),
+                tool_item(Tool::Box, "Rectangle"),
+                tool_item(Tool::Sign, "Draw signature · ink only"),
+                tool_item(Tool::Note, "Add sticky note"),
+                ("stamp", "Watermark", Ask(Form::Watermark)),
+                ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
+                ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
+                ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
+                ("copy", "Duplicate page", Duplicate),
+                ("file-plus", "Insert blank page", Blank),
+                ("file-input", "Insert from file", Pick(crate::Pick::Insert)),
+                ("trash", "Delete page", Delete),
+            ]
+            .into_iter()
+            .map(|item| self.entry(item, c.accent, cx)),
+        )
+    }
+
+    fn inspector_export(
+        &self,
+        inner: Stateful<Div>,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        inner.children(
+            [
+                ("file-image", "PNG images…", Png),
+                ("file-text", "Text as TXT…", Text),
+                ("copy-plus", "Extract pages…", Extract),
+                ("layers-2", "Save flattened copy…", StaticCopy),
+                ("shrink", "Compress PDF…", Compress),
+                ("save-all", "Save PDF as…", Save(true)),
+                ("folder-open", "Show last output in Finder", RevealOutput),
+            ]
+            .into_iter()
+            .map(|item| self.entry(item, c.accent, cx)),
+        )
+    }
+
+    fn inspector_search(
+        &self,
+        mut inner: Stateful<Div>,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        if self.no_text {
+            inner = inner.child(inspector_note(c, "No searchable text in this PDF. For scanned pages, run OCR on a copy, then reopen it to find or select text."))
+                .child(self.entry(tool_item(Tool::Text,"Add text"),c.accent,cx));
+        }
+        inner
+            .track_scroll(&self.search_scroll)
+            .children(self.results.iter().enumerate().map(|(i, (page, _, text))| {
+                let page = *page;
+                active(control(("result", i), text.clone(), c), i == self.result, c)
+                    .w_full()
+                    .p(px(9.))
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("Page {}", page + 1)),
+                            )
+                            .child(div().child(text.clone())),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.dispatch(SelectSearchResult { page, index: i }, w, cx);
+                    }))
+            }))
+    }
+
+    fn inspector_layers(
+        &self,
+        mut inner: Stateful<Div>,
+        doc: &Document,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let info = &doc.info;
+        inner = inner.child(inspector_note(c, "Visibility changes affect this view only. Saving keeps the PDF’s original layer settings."));
+        if info.layers.is_empty() {
+            inner = inner.child(inspector_note(c, "This PDF has no optional layers."));
+        }
+        inner.children(info.layers.iter().enumerate().map(|(i, l)| {
+            bind(("layer", i), l.name.clone(), Layer(i), cx)
+                .w_full()
+                .p(px(9.))
+                .gap(px(8.))
+                .child(icon(if l.visible { "eye" } else { "eye-off" }, 16.))
+                .child(div().truncate().child(l.name.clone()))
+        }))
+    }
+
+    fn inspector_fields(
+        &self,
+        mut inner: Stateful<Div>,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        inner = inner
+            .child(self.entry(tool_item(Tool::Sign, "Draw signature · ink only"), c.accent, cx))
+            .child(inspector_note(c, "Drawn signatures are editable ink. They don’t certify identity. Flatten a copy to make marks and form answers part of the page."))
+            .child(self.entry(("layers-2","Save flattened copy…",StaticCopy),c.accent,cx))
+            .child(self.entry(tool_item(Tool::Text, "Add text"), c.accent, cx));
+        if !self.has_form_rows() {
+            inner = inner.child(inspector_note(
+                c,
+                "No form fields. Select Add text to write on the page.",
+            ));
+        }
+        inner = inner.child(self.form_rows(cx));
+        if self.has_form_rows() {
+            inner = inner.child(self.entry(("rotate-ccw", "Reset fields", ResetForm), c.muted, cx));
+        }
+        inner
+    }
+
+    fn inspector_files(
+        &self,
+        mut inner: Stateful<Div>,
+        doc: &Document,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let info = &doc.info;
+        inner = inner.child(self.entry(
+            ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
+            c.accent,
+            cx,
+        ));
+        if info.attachments.is_empty() {
+            inner = inner.child(inspector_note(c, "No files attached to this PDF."));
+        }
+        inner.children(info.attachments.iter().enumerate().map(|(i, a)| {
+            let kind = std::path::Path::new(&a.name)
+                .extension()
+                .and_then(|ext| ext.to_str())
+                .unwrap_or("File")
+                .to_uppercase();
+            let size = a
+                .size
+                .map(document::size_label)
+                .unwrap_or_else(|| "Size unknown".into());
+            col()
+                .flex_none()
+                .p(px(10.))
+                .gap(px(4.))
+                .border_t_1()
+                .border_color(c.line)
+                .child(
+                    div()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(a.name.clone()),
+                )
+                .child(div().text_color(c.muted).child(format!("{kind} · {size}")))
+                .child(
+                    button(("file", i), format!("Save {}", a.name), Attachment(i), cx)
+                        .outline()
+                        .gap(px(6.))
+                        .h(px(30.))
+                        .child(icon("download", 14.))
+                        .child("Save attachment…"),
+                )
+        }))
+    }
+
+    fn inspector_properties(
+        &self,
+        mut inner: Stateful<Div>,
+        doc: &Document,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let info = &doc.info;
+        inner = inner.child(inspector_note(
+            c,
+            "Save the PDF to write title and author changes to the file.",
+        ));
+        for (key, value) in [
+            ("File", doc.display_name()),
+            ("Title", info.title.clone().unwrap_or_default()),
+            ("Author", info.author.clone().unwrap_or_default()),
+            ("Pages", self.count().to_string()),
+            ("Size", format!("{:.1} KB", doc.bytes.len() as f64 / 1024.)),
+            ("PDF version", info.pdf_version.clone()),
+            (
+                "Security",
+                doc.security_summary()
+                    .map_or_else(|| "None".into(), |s| s.method),
+            ),
+        ] {
+            inner = inner
+                .child(heading(key, c))
+                .child(div().px(px(10.)).pb(px(14.)).child(if value.is_empty() {
+                    "—".into()
+                } else {
+                    value
+                }));
+        }
+        inner
+            .child(self.entry(
+                ("pencil", "Edit title", Ask(Form::Info("Title"))),
+                c.accent,
+                cx,
+            ))
+            .child(self.entry(
+                ("user", "Edit author", Ask(Form::Info("Author"))),
+                c.accent,
+                cx,
+            ))
+    }
+
+    fn animate_search_results(&self, inner: Stateful<Div>, has_matches: bool) -> AnyElement {
+        if has_matches {
+            // Keep the rows as direct children of the scroll container for scroll_to_item.
+            let search_version = self.search_version.load(Ordering::Relaxed);
+            col()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .child(
+                    inner
+                        .debug_selector(|| "find-results".into())
+                        .with_animation(
+                            ("find-results-in", search_version),
+                            motion::enter(180),
+                            |list, progress| {
+                                list.relative()
+                                    .top(px(10. * (1. - progress)))
+                                    .opacity(0.65 + 0.35 * progress)
+                            },
+                        ),
+                )
+                .into_any_element()
+        } else {
+            inner.into_any_element()
+        }
+    }
+
+    fn inspector_search_controls(&self, has_matches: bool, c: Colors, cx: &Context<Self>) -> Div {
+        let status = if self.searching {
+            "Searching…".into()
+        } else if has_matches {
+            format!(
+                "{} of {}{}",
+                self.result + 1,
+                self.results.len(),
+                if self.results.len() >= 1000 { "+" } else { "" }
+            )
+        } else if self.no_text {
+            "No text layer".into()
+        } else if self.query.is_empty() {
+            String::new()
+        } else {
+            "No matches".into()
+        };
+        col()
+            .flex_none()
+            .px(px(9.))
+            .child(ui::field(&self.search, false, |input| {
+                input.aria_label("Find in document").cleanable(true)
+            }))
+            .child(
+                row()
+                    .pl(px(7.))
+                    .pb(px(8.))
+                    .text_color(c.muted)
+                    .when(self.searching, |row| {
+                        row.child(
+                            div()
+                                .debug_selector(|| "find-spinner".into())
+                                .flex_none()
+                                .mr(px(6.))
+                                .child(
+                                    Spinner::new()
+                                        .with_size(px(14.))
+                                        .color(c.muted.into())
+                                        .ease(gpui::linear),
+                                ),
+                        )
+                    })
+                    .child(LiveRegion::new("find-status", status))
+                    .child(spacer())
+                    .child(
+                        btn("prev-find", "chevron-up", "Previous match", Match(true), cx)
+                            .enabled(has_matches),
+                    )
+                    .child(
+                        btn("next-find", "chevron-down", "Next match", Match(false), cx)
+                            .enabled(has_matches),
+                    ),
+            )
+    }
+}
+
+fn inspector_note(c: Colors, text: &str) -> Div {
+    div()
+        .p(px(10.))
+        .text_color(c.muted)
+        .text_size(px(13.))
+        .child(text.to_string())
 }

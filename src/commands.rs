@@ -94,6 +94,10 @@ impl Command {
 
 impl Editor {
     pub fn dispatch(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
+        // Reselecting the visible PDF must not finish drafts or reset the viewport.
+        if matches!(cmd, Command::Switch(id) if self.active == Some(id)) && !self.combine_open() {
+            return;
+        }
         if self.organizer.busy() {
             return;
         }
@@ -131,12 +135,12 @@ impl Editor {
         cx.notify();
     }
 
-    fn execute(
+    fn prepare_command(
         &mut self,
-        mut cmd: Command,
+        cmd: Command,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Result<()> {
+    ) -> Result<Option<(Command, bool)>> {
         use Command::*;
         if let Alignment(change) = cmd {
             if self.dialog.is_none() && !self.grid && !self.combine_open() && self.doc().is_some() {
@@ -146,7 +150,7 @@ impl Editor {
                 self.prefs = updated;
                 menus::set(cx, self.prefs.alignment);
             }
-            return Ok(());
+            return Ok(None);
         }
         self.markup.cancel_move(cx);
         self.cancel_component_drag(cx);
@@ -156,7 +160,7 @@ impl Editor {
                 Dismiss | Accept | Discard(_) | Quit | StepStampPreview(_)
             )
         {
-            return Ok(());
+            return Ok(None);
         }
         let width = f32::from(window.viewport_size().width);
         let compact = ui::compact_workspace(width);
@@ -173,11 +177,11 @@ impl Editor {
             } else if !self.compact_navigation_open {
                 window.focus(&self.focus, cx);
             }
-            return Ok(());
+            return Ok(None);
         }
         if matches!(cmd, Ask(Form::PageView)) {
             self.show(Form::PageView, window, cx);
-            return Ok(());
+            return Ok(None);
         }
         if self.combine_open() {
             match &cmd {
@@ -193,7 +197,7 @@ impl Editor {
                 }
                 Dismiss if self.dialog.is_none() => {
                     self.combine_escape(window, cx);
-                    return Ok(());
+                    return Ok(None);
                 }
                 Theme
                 | Fullscreen
@@ -201,11 +205,23 @@ impl Editor {
                 | Pick(crate::Pick::Combine)
                 | Ask(Form::Commands | Form::About) => {}
                 Dismiss | Accept | Discard(_) if self.dialog.is_some() => {}
-                _ => return Ok(()),
+                _ => return Ok(None),
             }
         }
+        Ok(self
+            .finish_command_drafts(cmd, window, cx)
+            .map(|command| (command, compact)))
+    }
+
+    fn finish_command_drafts(
+        &mut self,
+        mut cmd: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Command> {
+        use Command::*;
         if !self.finish_inline_field_for_command(&cmd, window, cx) {
-            return Ok(());
+            return None;
         }
         if self.comment.is_some() {
             match cmd {
@@ -213,20 +229,20 @@ impl Editor {
                     if matches!(cmd, Dismiss) {
                         self.cancel_comment(window, cx);
                     } else if !self.finish_comment(window, cx) {
-                        return Ok(());
+                        return None;
                     }
                     self.open_next(window, cx);
-                    return Ok(());
+                    return None;
                 }
-                Copy | SelectAll | Undo | Redo => return Ok(()),
+                Copy | SelectAll | Undo | Redo => return None,
                 Fit | Width | Actual | Zoom(_) | Theme | Fullscreen => (),
-                _ if !self.finish_comment(window, cx) => return Ok(()),
+                _ if !self.finish_comment(window, cx) => return None,
                 _ => (),
             }
         }
         if self.content.is_editing() && matches!(cmd, Mode(tool) if tool == self.tool) {
             self.content.cancel_pending_command();
-            return Ok(());
+            return None;
         }
         if self.content.is_editing()
             && !self.clean_text_format(cx)
@@ -244,7 +260,7 @@ impl Editor {
             )
             && !self.finish_content_for_command(&mut cmd, window, cx)
         {
-            return Ok(());
+            return None;
         }
         let clean_selection = self.clean_text_format(cx) || self.clean_picture_selection();
         if clean_selection
@@ -262,17 +278,11 @@ impl Editor {
         {
             self.content.clear();
         }
-        let page = self.page();
-        if self.dialog.is_none() {
-            let before = self.doc().map(|doc| (doc.id, doc.edit_generation()));
-            self.finish_pending_markup(window, cx);
-            if let (Some(before), Some(doc)) = (before, self.doc()) {
-                cmd.follow_page_edit(before, doc);
-            }
-        }
-        let pages = self.selection.iter().copied().collect::<Vec<_>>();
-        let first = pages.first().copied().unwrap_or(page);
-        let last = pages.last().copied().unwrap_or(page);
+        Some(cmd)
+    }
+
+    fn focus_for_command(&self, cmd: &Command, window: &mut Window, cx: &mut Context<Self>) {
+        use Command::*;
         if self.comment.is_none()
             && !(matches!(cmd, Undo | Redo) && self.can_step_text_format(matches!(cmd, Undo), cx))
             && !matches!(
@@ -290,83 +300,45 @@ impl Editor {
         {
             window.focus(&self.focus, cx);
         }
+    }
+
+    fn execute(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        use Command::*;
+        let Some((mut cmd, compact)) = self.prepare_command(cmd, window, cx)? else {
+            return Ok(());
+        };
+        let page = self.page();
+        if self.dialog.is_none() {
+            let before = self.doc().map(|doc| (doc.id, doc.edit_generation()));
+            self.finish_pending_markup(window, cx);
+            if let (Some(before), Some(doc)) = (before, self.doc()) {
+                cmd.follow_page_edit(before, doc);
+            }
+        }
+        let pages = self.selection.iter().copied().collect::<Vec<_>>();
+        let first = pages.first().copied().unwrap_or(page);
+        let last = pages.last().copied().unwrap_or(page);
+        self.focus_for_command(&cmd, window, cx);
         match cmd {
             Alignment(_) => unreachable!("handled before PDF edits"),
             Home => self.switch(None, cx),
-            Example => {
-                let id = if let Some(d) = self
-                    .session
-                    .docs()
-                    .iter()
-                    .find(|d| d.path.is_none() && d.name == EXAMPLE)
-                {
-                    d.id
-                } else {
-                    self.session
-                        .open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?
-                };
-                self.switch(Some(id), cx);
-            }
+            Example => self.open_example_document(cx)?,
             Recent(path) => self.enqueue(vec![path], window, cx),
-            RemoveRecent(path) => {
-                let mut updated = self.prefs.clone();
-                updated.recent.retain(|p| p != &path);
-                updated.persist()?;
-                self.prefs = updated;
-            }
+            RemoveRecent(path) => self.remove_recent_path(path)?,
             ClearRecent => {
                 self.prefs.recent.clear();
                 self.prefs.persist()?;
             }
             New => self.show(Form::New(Default::default()), window, cx),
             Switch(id) => self.switch(Some(id), cx),
-            Close(id) => {
-                if self.session.get(id).is_some_and(|d| d.dirty) {
-                    self.switch(Some(id), cx);
-                    self.ask_close(false, window, cx);
-                } else {
-                    self.close_tab(id, cx);
-                }
-            }
+            Close(id) => self.request_close_tab(id, window, cx),
             Quit => self.ask_close(true, window, cx),
             Pick(which) => self.pick(which, window, cx),
             OpenPaths(paths) => self.enqueue(paths, window, cx),
             Save(as_new) => self.save_dialog(as_new, None, window, cx)?,
             Undo | Redo => {
-                let undo = matches!(cmd, Undo);
-                if self.can_step_text_format(undo, cx) {
-                    return self.step_text_format(undo, window, cx);
-                }
-                if self.step_picture_history(undo, cx)? {
+                if !self.step_command_history(matches!(cmd, Undo), page, window, cx)? {
                     return Ok(());
-                }
-                let doc = self.doc().context("Open a PDF first.")?;
-                let id = doc.id;
-                let inspected = self.markup.inspected_comment(doc);
-                let (same_pages, label) = if matches!(cmd, Undo) {
-                    if doc.can_undo().is_none() {
-                        return Ok(());
-                    }
-                    let same_pages = doc.undo_preserves_pages();
-                    (same_pages, self.session.undo(id)?)
-                } else {
-                    if doc.can_redo().is_none() {
-                        return Ok(());
-                    }
-                    let same_pages = doc.redo_preserves_pages();
-                    (same_pages, self.session.redo(id)?)
-                };
-                if same_pages {
-                    self.preview.invalidate();
-                    self.reset_page_selection(page, cx);
-                    if label.as_str() == markup::FORMAT_MARKUP_LABEL
-                        && let Some((page, index)) = inspected
-                    {
-                        self.format_existing(page, index, window, cx)?;
-                    }
-                    self.refresh_after_change(cx);
-                } else {
-                    self.changed(page, cx);
                 }
             }
             Theme => {
@@ -374,99 +346,17 @@ impl Editor {
                 ui::set_theme(self.prefs.dark, window, cx);
                 self.prefs.persist()?;
             }
-            ToggleLeft => {
-                self.focus_mode = false;
-                let width = f32::from(window.viewport_size().width);
-                self.left = !self.show_navigation(width);
-                self.grid = false;
-                if self.left && width < 945. {
-                    self.exit_markup();
-                    self.panel = None;
-                }
-                self.reveal_page(page);
-            }
+            ToggleLeft => self.toggle_navigation(page, window),
             SelectComment(page, index) => self.select_comment(page, index, window, cx)?,
             EditComment(target) => self.edit_comment(target, window, cx)?,
             SetContentLock(locked) => self.set_content_lock(locked, window, cx)?,
             SetCommentLock(change) => self.set_comment_lock(change, window, cx)?,
             FormatMark(page, index) => self.format_existing(page, index, window, cx)?,
-            TogglePanel(p) => {
-                self.focus_mode = false;
-                self.exit_markup();
-                let visible = if compact {
-                    self.compact_inspector_open
-                } else {
-                    !self.grid || self.organizer.inspector_open
-                };
-                self.panel = (!visible || self.panel != Some(p)).then_some(p);
-                self.compact_navigation_open = false;
-                self.compact_inspector_open = self.panel.is_some();
-                self.organizer.inspector_open = self.grid && self.panel.is_some();
-                if self.panel == Some(Panel::Edit) {
-                    self.grid = false;
-                    self.tool = Tool::EditText;
-                    self.selected_text = None;
-                    self.gesture = None;
-                } else if matches!(
-                    self.tool,
-                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
-                ) {
-                    self.tool = Tool::Select;
-                }
-                self.content.clear();
-            }
+            TogglePanel(p) => self.toggle_inspector(p, compact),
             Fullscreen => window.toggle_fullscreen(),
-            ToggleContinuous => {
-                let id = self.id()?;
-                let view = self.tabs.entry(id).or_default();
-                view.continuous = !view.continuous;
-                self.grid = false;
-                self.painted_page.set(None);
-                self.wheel = Default::default();
-                self.goto(page, cx);
-            }
-            ToggleFocusMode => {
-                self.id()?;
-                self.focus_mode = !self.focus_mode;
-                if self.focus_mode {
-                    self.grid = false;
-                    self.exit_markup();
-                    self.tool = Tool::Select;
-                    self.gesture = None;
-                }
-            }
-            Mode(tool) => {
-                if !matches!(tool, Tool::Select | Tool::Pan) {
-                    self.focus_mode = false;
-                }
-                #[cfg(target_os = "macos")]
-                {
-                    self.paper_cursor
-                        .note_glyph(markup::note_glyph(self.markup.note_icon()));
-                    self.paper_cursor.tool_changed(tool, window.capslock().on);
-                }
-                self.content.clear();
-                self.tool = tool;
-                self.markup.close();
-                if tool.is_markup() {
-                    self.markup.open(tool, window, cx);
-                }
-                if tool.is_markup()
-                    || matches!(
-                        tool,
-                        Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
-                    )
-                {
-                    self.panel = Some(Panel::Edit);
-                }
-                if compact {
-                    self.compact_inspector_open = false;
-                    self.compact_navigation_open = false;
-                }
-                self.grid = false;
-                self.gesture = None;
-                self.selected_text = None;
-            }
+            ToggleContinuous => self.toggle_continuous(page, cx)?,
+            ToggleFocusMode => self.toggle_focus_mode()?,
+            Mode(tool) => self.select_editor_tool(tool, compact, window, cx),
             Grid => {
                 self.focus_mode = false;
                 self.grid = !self.grid;
@@ -498,28 +388,7 @@ impl Editor {
                 self.grid = false;
                 self.focus_page_input(window, cx);
             }
-            Search => {
-                self.focus_mode = false;
-                self.exit_markup();
-                if matches!(
-                    self.tool,
-                    Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
-                ) {
-                    self.tool = Tool::Select;
-                    self.content.clear();
-                }
-                self.panel = Some(Panel::Search);
-                self.compact_navigation_open = false;
-                self.compact_inspector_open = true;
-                self.grid = false;
-                self.search.update(cx, |s, cx| {
-                    s.focus(window, cx);
-                    s.select_all(window, cx);
-                });
-                if self.query.is_empty() {
-                    self.find(self.search.read(cx).value().to_string(), true, cx);
-                }
-            }
+            Search => self.focus_search(window, cx),
             Match(back) => self.next_result(back, cx),
             SelectSearchResult { page, index } => {
                 if self
@@ -571,28 +440,8 @@ impl Editor {
                 )?;
                 self.goto(last + 1, cx);
             }
-            Blank => {
-                let p = &self.doc().context("No document")?.info.pages[page];
-                self.edit(
-                    Edit::InsertBlankPage {
-                        at: page + 1,
-                        width: p.width as f64,
-                        height: p.height as f64,
-                    },
-                    cx,
-                )?;
-                self.goto(page + 1, cx);
-            }
-            Delete => {
-                ensure!(
-                    pages.len() < self.count(),
-                    "Keep at least one page in the document."
-                );
-                self.edit(Edit::DeletePages { pages }, cx)?;
-                self.goto(first, cx);
-                self.message("Pages deleted", cx);
-                self.notice_action = Some(Undo);
-            }
+            Blank => self.insert_blank_after(page, cx)?,
+            Delete => self.delete_command_pages(pages, first, cx)?,
             DeleteComponent(page, index) => {
                 self.apply_canvas_deletion(
                     Edit::DeleteAnnotation { page, index },
@@ -611,23 +460,8 @@ impl Editor {
                 };
                 self.move_pages(pages, to, cx)?;
             }
-            SelectAll => {
-                if self.grid {
-                    self.selection = (0..self.count()).collect();
-                    self.sync_organizer_range(window, cx);
-                } else if let Some(t) = self.preview.text(page) {
-                    self.selected_text = Some(0..t.glyphs.len());
-                }
-            }
-            Copy => {
-                self.doc().context("No document")?.check_copying()?;
-                if let (Some(t), Some(range)) =
-                    (self.preview.text(page), self.selected_text.clone())
-                {
-                    cx.write_to_clipboard(ClipboardItem::new_string(t.text_of(range)));
-                    self.message("Text copied", cx);
-                }
-            }
+            SelectAll => self.select_page_or_text(page, window, cx),
+            Copy => self.copy_selected_text(page, cx)?,
             MarkSelection(tool) => {
                 let (shape, mark) = self.selection_markup(tool)?;
                 self.annotate(shape, String::new(), Some(mark), cx)?;
@@ -639,50 +473,9 @@ impl Editor {
             Split => self.open_split(window, cx)?,
             StaticCopy => self.open_output(outputs::OutputKind::StaticCopy, window, cx)?,
             RevealOutput => self.reveal_output(cx)?,
-            Compress => {
-                let id = self.id()?;
-                let old = self.doc().context("No document")?.bytes.len();
-                let (data, _, _) = self.session.reduced_bytes(id)?;
-                if data.len() >= old {
-                    self.message(
-                        format!(
-                            "Already compact · {} before, {} after. No copy saved.",
-                            document::size_label(old),
-                            document::size_label(data.len())
-                        ),
-                        cx,
-                    );
-                } else {
-                    self.show(Form::Compressed(data, old), window, cx);
-                }
-            }
-            Layer(i) => {
-                let doc = self.doc().context("No document")?;
-                let layer = doc.info.layers.get(i).context("Layer not found")?;
-                ensure!(
-                    self.session.set_layer_visible(doc.id, i, !layer.visible),
-                    "The layer could not be changed."
-                );
-                self.changed(page, cx);
-            }
-            Attachment(i) => {
-                let doc = self.doc().context("No document")?;
-                doc.check_copying()?;
-                let att = doc
-                    .info
-                    .attachments
-                    .get(i)
-                    .context("Attachment not found")?;
-                let data =
-                    baya_pdf_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
-                        .map_err(anyhow::Error::msg)?;
-                self.export(
-                    document::attachment_name(&att.name),
-                    Arc::new(data),
-                    window,
-                    cx,
-                );
-            }
+            Compress => self.compress_document(window, cx)?,
+            Layer(i) => self.toggle_layer(i, page, cx)?,
+            Attachment(i) => self.export_attachment(i, window, cx)?,
             RemoveNote(page, index) => self.confirm_deletion(page, index, window, cx)?,
             Field(n) => self.open_form_field(n, window, cx)?,
             Unprotect => {
@@ -699,6 +492,322 @@ impl Editor {
         {
             self.split_setup = None;
         }
+        Ok(())
+    }
+
+    fn open_example_document(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        let id = if let Some(d) = self
+            .session
+            .docs()
+            .iter()
+            .find(|d| d.path.is_none() && d.name == EXAMPLE)
+        {
+            d.id
+        } else {
+            self.session
+                .open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?
+        };
+        self.switch(Some(id), cx);
+
+        Ok(())
+    }
+
+    fn remove_recent_path(&mut self, path: PathBuf) -> Result<()> {
+        let mut updated = self.prefs.clone();
+        updated.recent.retain(|p| p != &path);
+        updated.persist()?;
+        self.prefs = updated;
+
+        Ok(())
+    }
+
+    fn request_close_tab(&mut self, id: DocId, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.get(id).is_some_and(|d| d.dirty) {
+            self.switch(Some(id), cx);
+            self.ask_close(false, window, cx);
+        } else {
+            self.close_tab(id, cx);
+        }
+    }
+
+    fn step_command_history(
+        &mut self,
+        undo: bool,
+        page: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<bool> {
+        if self.can_step_text_format(undo, cx) {
+            self.step_text_format(undo, window, cx)?;
+            return Ok(false);
+        }
+        if self.step_picture_history(undo, cx)? {
+            return Ok(false);
+        }
+        let doc = self.doc().context("Open a PDF first.")?;
+        let id = doc.id;
+        let inspected = self.markup.inspected_comment(doc);
+        let (same_pages, label) = if undo {
+            if doc.can_undo().is_none() {
+                return Ok(false);
+            }
+            let same_pages = doc.undo_preserves_pages();
+            (same_pages, self.session.undo(id)?)
+        } else {
+            if doc.can_redo().is_none() {
+                return Ok(false);
+            }
+            let same_pages = doc.redo_preserves_pages();
+            (same_pages, self.session.redo(id)?)
+        };
+        if same_pages {
+            self.preview.invalidate();
+            self.reset_page_selection(page, cx);
+            if label.as_str() == markup::FORMAT_MARKUP_LABEL
+                && let Some((page, index)) = inspected
+            {
+                self.format_existing(page, index, window, cx)?;
+            }
+            self.refresh_after_change(cx);
+        } else {
+            self.changed(page, cx);
+        }
+
+        Ok(true)
+    }
+
+    fn toggle_navigation(&mut self, page: usize, window: &mut Window) {
+        self.focus_mode = false;
+        let width = f32::from(window.viewport_size().width);
+        self.left = !self.show_navigation(width);
+        self.grid = false;
+        if self.left && width < 945. {
+            self.exit_markup();
+            self.panel = None;
+        }
+        self.reveal_page(page);
+    }
+
+    fn toggle_inspector(&mut self, p: Panel, compact: bool) {
+        self.focus_mode = false;
+        self.exit_markup();
+        let visible = if compact {
+            self.compact_inspector_open
+        } else {
+            !self.grid || self.organizer.inspector_open
+        };
+        self.panel = (!visible || self.panel != Some(p)).then_some(p);
+        self.compact_navigation_open = false;
+        self.compact_inspector_open = self.panel.is_some();
+        self.organizer.inspector_open = self.grid && self.panel.is_some();
+        if self.panel == Some(Panel::Edit) {
+            self.grid = false;
+            self.tool = Tool::EditText;
+            self.selected_text = None;
+            self.gesture = None;
+        } else if matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+        ) {
+            self.tool = Tool::Select;
+        }
+        self.content.clear();
+    }
+
+    fn toggle_continuous(&mut self, page: usize, cx: &mut Context<Self>) -> Result<()> {
+        let id = self.id()?;
+        let view = self.tabs.entry(id).or_default();
+        view.continuous = !view.continuous;
+        self.grid = false;
+        self.painted_page.set(None);
+        self.wheel = Default::default();
+        self.goto(page, cx);
+
+        Ok(())
+    }
+
+    fn toggle_focus_mode(&mut self) -> Result<()> {
+        self.id()?;
+        self.focus_mode = !self.focus_mode;
+        if self.focus_mode {
+            self.grid = false;
+            self.exit_markup();
+            self.tool = Tool::Select;
+            self.gesture = None;
+        }
+
+        Ok(())
+    }
+
+    fn select_editor_tool(
+        &mut self,
+        tool: Tool,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(tool, Tool::Select | Tool::Pan) {
+            self.focus_mode = false;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.paper_cursor
+                .note_glyph(markup::note_glyph(self.markup.note_icon()));
+            self.paper_cursor.tool_changed(tool, window.capslock().on);
+        }
+        self.content.clear();
+        self.tool = tool;
+        self.markup.close();
+        if tool.is_markup() {
+            self.markup.open(tool, window, cx);
+        }
+        if tool.is_markup()
+            || matches!(
+                tool,
+                Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+            )
+        {
+            self.panel = Some(Panel::Edit);
+        }
+        if compact {
+            self.compact_inspector_open = false;
+            self.compact_navigation_open = false;
+        }
+        self.grid = false;
+        self.gesture = None;
+        self.selected_text = None;
+    }
+
+    fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus_mode = false;
+        self.exit_markup();
+        if matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::Move
+        ) {
+            self.tool = Tool::Select;
+            self.content.clear();
+        }
+        self.panel = Some(Panel::Search);
+        self.compact_navigation_open = false;
+        self.compact_inspector_open = true;
+        self.grid = false;
+        self.search.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
+        if self.query.is_empty() {
+            self.find(self.search.read(cx).value().to_string(), true, cx);
+        }
+    }
+
+    fn insert_blank_after(&mut self, page: usize, cx: &mut Context<Self>) -> Result<()> {
+        let p = &self.doc().context("No document")?.info.pages[page];
+        self.edit(
+            Edit::InsertBlankPage {
+                at: page + 1,
+                width: p.width as f64,
+                height: p.height as f64,
+            },
+            cx,
+        )?;
+        self.goto(page + 1, cx);
+
+        Ok(())
+    }
+
+    fn delete_command_pages(
+        &mut self,
+        pages: Vec<usize>,
+        first: usize,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            pages.len() < self.count(),
+            "Keep at least one page in the document."
+        );
+        self.edit(Edit::DeletePages { pages }, cx)?;
+        self.goto(first, cx);
+        self.message("Pages deleted", cx);
+        self.notice_action = Some(Command::Undo);
+
+        Ok(())
+    }
+
+    fn select_page_or_text(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.grid {
+            self.selection = (0..self.count()).collect();
+            self.sync_organizer_range(window, cx);
+        } else if let Some(t) = self.preview.text(page) {
+            self.selected_text = Some(0..t.glyphs.len());
+        }
+    }
+
+    fn copy_selected_text(&mut self, page: usize, cx: &mut Context<Self>) -> Result<()> {
+        self.doc().context("No document")?.check_copying()?;
+        if let (Some(t), Some(range)) = (self.preview.text(page), self.selected_text.clone()) {
+            cx.write_to_clipboard(ClipboardItem::new_string(t.text_of(range)));
+            self.message("Text copied", cx);
+        }
+
+        Ok(())
+    }
+
+    fn compress_document(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        let id = self.id()?;
+        let old = self.doc().context("No document")?.bytes.len();
+        let (data, _, _) = self.session.reduced_bytes(id)?;
+        if data.len() >= old {
+            self.message(
+                format!(
+                    "Already compact · {} before, {} after. No copy saved.",
+                    document::size_label(old),
+                    document::size_label(data.len())
+                ),
+                cx,
+            );
+        } else {
+            self.show(Form::Compressed(data, old), window, cx);
+        }
+
+        Ok(())
+    }
+
+    fn toggle_layer(&mut self, i: usize, page: usize, cx: &mut Context<Self>) -> Result<()> {
+        let doc = self.doc().context("No document")?;
+        let layer = doc.info.layers.get(i).context("Layer not found")?;
+        ensure!(
+            self.session.set_layer_visible(doc.id, i, !layer.visible),
+            "The layer could not be changed."
+        );
+        self.changed(page, cx);
+
+        Ok(())
+    }
+
+    fn export_attachment(
+        &mut self,
+        i: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let doc = self.doc().context("No document")?;
+        doc.check_copying()?;
+        let att = doc
+            .info
+            .attachments
+            .get(i)
+            .context("Attachment not found")?;
+        let data =
+            baya_pdf_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
+                .map_err(anyhow::Error::msg)?;
+        self.export(
+            document::attachment_name(&att.name),
+            Arc::new(data),
+            window,
+            cx,
+        );
+
         Ok(())
     }
 
@@ -776,6 +885,7 @@ impl Editor {
         let closing = self.active == Some(id);
         self.session.close(id);
         self.tabs.remove(&id);
+        self.tab_previews.remove(id);
         if closing {
             self.switch(self.session.docs().last().map(|d| d.id), cx);
         }

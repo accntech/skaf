@@ -189,7 +189,10 @@ impl Editor {
             .pr(px(4.))
             .text_color(if on { c.fg } else { c.muted })
             .font_weight(FontWeight::MEDIUM)
-            .when(on, |s| s.surface(c.bg, Some(c.line)))
+            .when(on, |s| {
+                s.debug_selector(|| "active-tab".into())
+                    .surface(c.bg, Some(c.line))
+            })
             .child(icon("file-text", 15.).text_color(if on { c.file_icon } else { c.muted }))
             .child(div().min_w_0().truncate().child(name))
             .when(doc.dirty, |s| {
@@ -954,25 +957,28 @@ impl Editor {
     }
 }
 
-impl Render for Editor {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = self.colors();
-        let precise = window.capslock().on;
-        #[cfg(target_os = "macos")]
-        if !cursor::tracks(self.tool)
-            || self.combine_open()
-            || self.comment.is_some()
-            || self.content.is_editing()
-            || self.text_drag_mode()
-            || self.dialog.is_some()
-            || self.grid
-            || self
-                .doc()
-                .and_then(|doc| doc.info.pages.get(self.page()))
-                .is_none()
-        {
-            self.paper_cursor.clear();
-        }
+/// Measurements shared by the canvas and its animated side panels for one frame.
+struct WorkspaceLayout {
+    width: f32,
+    focus: bool,
+    inline_organizer: bool,
+    show_left: bool,
+    nav_width: f32,
+    inspector_width: f32,
+    left_space: f32,
+    right_space: f32,
+    final_width: f32,
+    canvas_width: f32,
+    drawer_open: bool,
+    navigation_progress: Option<f32>,
+    inspector_progress: Option<f32>,
+    dock_focus_controls: bool,
+    header_height: f32,
+    body_height: f32,
+}
+
+impl Editor {
+    fn workspace_layout(&mut self, window: &mut Window, cx: &mut Context<Self>) -> WorkspaceLayout {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let compact = compact_workspace(width);
@@ -1048,36 +1054,51 @@ impl Render for Editor {
             0.
         };
         let body_height = (height - header_height - footer_height).max(1.);
-        let mut root = col()
-            .id("editor")
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .bg(c.bg)
-            .text_color(c.fg)
-            .text_size(px(13.))
-            .line_height(px(19.))
-            .track_focus(&self.focus)
-            .key_context("BayaPDF")
-            .capture_key_down(cx.listener(|editor, event, w, cx| {
-                if !editor.text_format_key(event, w, cx) {
-                    editor.modal_key(event, w, cx);
-                }
-            }))
-            .on_key_down(cx.listener(Self::key))
-            .on_modifiers_changed(cx.listener(move |s, ev: &ModifiersChangedEvent, _, cx| {
-                if ev.capslock.on != precise && cursor::has_icon(s.tool) {
-                    cx.notify();
-                }
-            }))
-            .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
-                if !s.combine_open() {
-                    s.open_paths(paths.paths().to_vec(), w, cx);
-                }
-            }))
-            .when(!focus, |s| s.child(self.titlebar(width, cx)));
-        root = self.menu_actions(root, window, cx);
-        window.set_window_edited(self.dirty());
+        WorkspaceLayout {
+            width,
+            focus,
+            inline_organizer,
+            show_left,
+            nav_width,
+            inspector_width,
+            left_space,
+            right_space,
+            final_width,
+            canvas_width,
+            drawer_open: navigation_open || inspector_open,
+            navigation_progress,
+            inspector_progress,
+            dock_focus_controls,
+            header_height,
+            body_height,
+        }
+    }
+
+    fn workspace_body(
+        &mut self,
+        mut root: Stateful<Div>,
+        layout: WorkspaceLayout,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let WorkspaceLayout {
+            width,
+            focus,
+            inline_organizer,
+            show_left,
+            nav_width,
+            inspector_width,
+            left_space,
+            right_space,
+            final_width,
+            canvas_width,
+            drawer_open,
+            navigation_progress,
+            inspector_progress,
+            dock_focus_controls,
+            header_height,
+            body_height,
+        } = layout;
         if self.combine_open() {
             window.set_window_title(&format!("Combine files — {APP_NAME}"));
             root = root.child(self.combine_view(width, cx));
@@ -1176,7 +1197,7 @@ impl Render for Editor {
                                     .absolute()
                                     .inset_0()
                                     .bg(black().opacity(0.24 * progress))
-                                    .when(navigation_open || inspector_open, |s| {
+                                    .when(drawer_open, |s| {
                                         s.occlude().on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, w, cx| {
@@ -1217,7 +1238,7 @@ impl Render for Editor {
                         .flex_none()
                         .justify_center()
                         .h(px(FOCUS_FOOTER_HEIGHT))
-                        .bg(c.canvas)
+                        .bg(self.colors().canvas)
                         .child(self.focus_page_controls(true, cx)),
                 );
             }
@@ -1229,6 +1250,11 @@ impl Render for Editor {
                 |view, t| view.opacity(t).relative().top(px(7. * (1. - t))),
             ));
         }
+        root
+    }
+
+    fn status_overlay(&self, mut root: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
+        let c = self.colors();
         if self.opening || self.toast.is_some() {
             let message = if self.opening {
                 "Opening document…".into()
@@ -1277,6 +1303,63 @@ impl Render for Editor {
                     ),
             );
         }
+        root
+    }
+}
+
+impl Render for Editor {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = self.colors();
+        let precise = window.capslock().on;
+        #[cfg(target_os = "macos")]
+        if !cursor::tracks(self.tool)
+            || self.combine_open()
+            || self.comment.is_some()
+            || self.content.is_editing()
+            || self.text_drag_mode()
+            || self.dialog.is_some()
+            || self.grid
+            || self
+                .doc()
+                .and_then(|doc| doc.info.pages.get(self.page()))
+                .is_none()
+        {
+            self.paper_cursor.clear();
+        }
+        let layout = self.workspace_layout(window, cx);
+        let (focus, width) = (layout.focus, layout.width);
+        let mut root = col()
+            .id("editor")
+            .size_full()
+            .relative()
+            .overflow_hidden()
+            .bg(c.bg)
+            .text_color(c.fg)
+            .text_size(px(13.))
+            .line_height(px(19.))
+            .track_focus(&self.focus)
+            .key_context("BayaPDF")
+            .capture_key_down(cx.listener(|editor, event, w, cx| {
+                if !editor.text_format_key(event, w, cx) {
+                    editor.modal_key(event, w, cx);
+                }
+            }))
+            .on_key_down(cx.listener(Self::key))
+            .on_modifiers_changed(cx.listener(move |s, ev: &ModifiersChangedEvent, _, cx| {
+                if ev.capslock.on != precise && cursor::has_icon(s.tool) {
+                    cx.notify();
+                }
+            }))
+            .on_drop(cx.listener(|s, paths: &ExternalPaths, w, cx| {
+                if !s.combine_open() {
+                    s.open_paths(paths.paths().to_vec(), w, cx);
+                }
+            }))
+            .when(!focus, |s| s.child(self.titlebar(width, cx)));
+        root = self.menu_actions(root, window, cx);
+        window.set_window_edited(self.dirty());
+        root = self.workspace_body(root, layout, window, cx);
+        root = self.status_overlay(root, cx);
         let progress = motion::dialog(self.dialog.is_some(), window, cx);
         if self.dialog.is_none() && progress <= 0. {
             self.closing = None;

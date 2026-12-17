@@ -20,6 +20,9 @@ mod stamps;
 mod ui;
 
 use anyhow::{Context as _, Result, anyhow, ensure};
+use baya_pdf_engine::build_info::APP_NAME;
+use baya_pdf_engine::render::PageText;
+use baya_pdf_engine::{DocId, Document, Edit, Session};
 use commands::{Command, Pick};
 use dialogs::{Dialog, Form};
 use document::{EXAMPLE, GUIDE, Preferences};
@@ -29,9 +32,6 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
 };
 use panels::Panel;
-use baya_pdf_engine::build_info::APP_NAME;
-use baya_pdf_engine::render::PageText;
-use baya_pdf_engine::{DocId, Document, Edit, Session};
 use preview::Preview;
 use std::{
     cell::Cell,
@@ -132,6 +132,7 @@ struct Editor {
     gesture: Option<Gesture>,
     selected_text: Option<Range<usize>>,
     preview: Preview,
+    tab_previews: preview::TabPreviews,
     canvas_scroll: ScrollHandle,
     page_stack: canvas::PageStack,
     page_toolbar: canvas::PageToolbar,
@@ -222,6 +223,7 @@ impl Editor {
             gesture: None,
             selected_text: None,
             preview: Preview::default(),
+            tab_previews: Default::default(),
             canvas_scroll: ScrollHandle::new(),
             page_stack: Default::default(),
             page_toolbar: Default::default(),
@@ -283,6 +285,10 @@ impl Editor {
     }
 
     fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
+        if id.is_some() && id == self.active {
+            return;
+        }
+        self.switch_preview(id, cx);
         self.focus_mode = false;
         self.page_stack = Default::default();
         self.compact_navigation_open = false;
@@ -304,7 +310,6 @@ impl Editor {
         self.dragging_page = None;
         self.grid_reorder = None;
         self.tool = Tool::Select;
-        self.preview.clear(cx);
         self.painted_page.set(None);
         self.gesture = None;
         self.reset_search();

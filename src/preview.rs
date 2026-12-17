@@ -1,9 +1,9 @@
 //! GPUI displays textures from the engine's asynchronous, cancellable render pool.
 use super::*;
 mod detail;
-pub(crate) use detail::PageView;
 use baya_pdf_engine::Style;
 use baya_pdf_engine::render::{RenderRequest, RequestKind};
+pub(crate) use detail::PageView;
 use std::cell::RefCell;
 
 type HighlightFactor = [u16; 3];
@@ -45,6 +45,97 @@ pub(super) struct Preview {
     generation: u64,
 }
 
+/// Keep only the last painted page and thumbnails for recent tabs. The renderer,
+/// GPU textures, temporary overlays and in-flight work still go away on switch.
+struct TabSnapshot {
+    id: DocId,
+    revision: u64,
+    request: RenderRequest,
+    image: Arc<RenderImage>,
+    thumbs: HashMap<usize, Arc<RenderImage>>,
+    bytes: usize,
+}
+
+#[derive(Default)]
+pub(super) struct TabPreviews {
+    recent: std::collections::VecDeque<TabSnapshot>,
+}
+
+impl TabPreviews {
+    pub(super) fn remove(&mut self, id: DocId) {
+        self.take(id);
+    }
+
+    fn take(&mut self, id: DocId) -> Option<TabSnapshot> {
+        let index = self.recent.iter().position(|tab| tab.id == id)?;
+        self.recent.remove(index)
+    }
+
+    fn save(&mut self, doc: &Document, page: usize, preview: &Preview) {
+        let Some((request, raster)) = &preview.page else {
+            return;
+        };
+        if request.page != page || raster.stale {
+            return;
+        }
+        let thumbs: HashMap<_, _> = preview
+            .thumbs
+            .iter()
+            .filter(|(_, thumb)| !thumb.stale)
+            .map(|(&page, thumb)| (page, thumb.image.clone()))
+            .collect();
+        let bytes = std::iter::once(&raster.image)
+            .chain(thumbs.values())
+            .map(|image| image.as_bytes(0).expect("single-frame PDF raster").len())
+            .sum::<usize>();
+        const BUDGET: usize = 64 * 1024 * 1024;
+        if bytes > BUDGET {
+            return;
+        }
+        let mut total = bytes;
+        self.recent.retain(|tab| {
+            total += tab.bytes;
+            total <= BUDGET
+        });
+        self.recent.push_front(TabSnapshot {
+            id: doc.id,
+            revision: doc.edit_generation(),
+            request: *request,
+            image: raster.image.clone(),
+            thumbs,
+            bytes,
+        });
+    }
+}
+
+impl Editor {
+    pub(super) fn switch_preview(&mut self, next: Option<DocId>, cx: &mut App) {
+        // Take the destination first so a large outgoing page cannot evict it.
+        let saved = next.and_then(|id| self.tab_previews.take(id));
+        let page = self.page();
+        if let Some(doc) = self.active.and_then(|id| self.session.get(id)) {
+            self.tab_previews.save(doc, page, &self.preview);
+        }
+        self.preview.clear(cx);
+        if let Some(mut tab) = saved
+            && let Some(doc) = self.session.get(tab.id)
+            && doc.edit_generation() == tab.revision
+            && self
+                .tabs
+                .get(&tab.id)
+                .is_some_and(|view| view.page == tab.request.page)
+        {
+            tab.request.tag = self.preview.generation;
+            self.preview.page = Some((tab.request, Raster::new(tab.image)));
+            self.preview.thumbs = tab
+                .thumbs
+                .into_iter()
+                .map(|(page, image)| (page, Raster::new(image)))
+                .collect();
+        }
+    }
+}
+
 pub(super) struct RenderScope {
     pub thumbs: Range<usize>,
     pub neighbors: Vec<(usize, f32)>,
@@ -64,6 +155,16 @@ fn screen_request(page: usize, density: f32, width: f32, height: f32, tag: u64) 
 }
 
 impl Raster {
+    fn new(image: Arc<RenderImage>) -> Self {
+        Self {
+            image,
+            highlights: Default::default(),
+            scrollbar_backdrop: Default::default(),
+            stale: false,
+            pending: Vec::new(),
+        }
+    }
+
     fn discard(&self, cx: &mut App) {
         let image = self.image.clone();
         let scrollbar_backdrop = self.scrollbar_backdrop.take();
@@ -225,11 +326,8 @@ impl Preview {
             ..Default::default()
         };
         let raster = Raster {
-            image,
-            highlights: Default::default(),
-            scrollbar_backdrop: Default::default(),
             stale: true,
-            pending: Vec::new(),
+            ..Raster::new(image)
         };
         if let Some((_, old)) = self.page.replace((request, raster)) {
             old.discard(cx);
@@ -386,13 +484,7 @@ impl Preview {
                 self.next_detail = Some((r, image));
                 continue;
             }
-            let raster = Raster {
-                image,
-                highlights: Default::default(),
-                scrollbar_backdrop: Default::default(),
-                stale: false,
-                pending: Vec::new(),
-            };
+            let raster = Raster::new(image);
             if r.preview {
                 self.loading_marks.remove(&r.page);
                 if let Some(old) = self.thumbs.insert(r.page, raster) {
@@ -592,15 +684,9 @@ mod tests {
     use std::collections::BTreeSet;
 
     fn pixels() -> Raster {
-        Raster {
-            image: Arc::new(RenderImage::new([image::Frame::new(
-                image::RgbaImage::new(2, 2),
-            )])),
-            highlights: Default::default(),
-            scrollbar_backdrop: Default::default(),
-            stale: false,
-            pending: Vec::new(),
-        }
+        Raster::new(Arc::new(RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(2, 2),
+        )])))
     }
 
     #[test]
@@ -761,6 +847,82 @@ mod tests {
             editor.unwrap(),
             VisualTestContext::from_window(window.into(), cx),
         )
+    }
+
+    #[gpui::test]
+    fn clicking_the_active_tab_keeps_the_page_and_tool(cx: &mut TestAppContext) {
+        let (editor, mut view) = open_editor(cx);
+        let image = view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.dispatch(Command::Mode(Tool::Pan), w, cx));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !editor.read(cx).preview.main_ready(0) {
+                assert!(Instant::now() < deadline, "first page did not render");
+                w.draw(cx).clear(cx);
+                std::thread::yield_now();
+            }
+            let e = editor.read(cx);
+            e.preview.image(0, true).unwrap()
+        });
+        let tab = view.debug_bounds("active-tab").unwrap();
+        view.simulate_click(tab.center(), Modifiers::default());
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            assert_eq!(e.tool, Tool::Pan);
+            assert!(Arc::ptr_eq(&image, &e.preview.image(0, true).unwrap()));
+        });
+    }
+
+    #[gpui::test]
+    fn selecting_the_pdf_under_combine_reveals_its_existing_preview(cx: &mut TestAppContext) {
+        let (editor, mut view) = open_editor(cx);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let id = e.active.unwrap();
+                e.preview.page = Some((RenderRequest::default(), pixels()));
+                let image = e.preview.image(0, true).unwrap();
+                e.dispatch(Command::Pick(crate::Pick::Combine), w, cx);
+                assert!(e.combine_open());
+                e.dispatch(Command::Switch(id), w, cx);
+                assert!(!e.combine_open());
+                assert!(Arc::ptr_eq(&image, &e.preview.image(0, true).unwrap()));
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn returning_to_a_tab_reuses_only_its_unchanged_page_and_thumbnails(cx: &mut TestAppContext) {
+        let (editor, mut view) = open_editor(cx);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let first = e.active.unwrap();
+                let second = e
+                    .session
+                    .open_new("Second.pdf", Arc::new(crate::GUIDE.to_vec()))
+                    .unwrap();
+                e.preview.page = Some((RenderRequest::default(), pixels()));
+                e.preview.thumbs.insert(0, pixels());
+                let image = e.preview.image(0, true).unwrap();
+                let thumb = e.preview.image(0, false).unwrap();
+
+                e.dispatch(Command::Switch(second), w, cx);
+                assert!(e.preview.image(0, true).is_none());
+                e.preview.page = Some((RenderRequest::default(), pixels()));
+                let other = e.preview.image(0, true).unwrap();
+                e.dispatch(Command::Switch(first), w, cx);
+                assert!(Arc::ptr_eq(&image, &e.preview.image(0, true).unwrap()));
+                assert!(Arc::ptr_eq(&thumb, &e.preview.image(0, false).unwrap()));
+
+                e.dispatch(Command::Switch(second), w, cx);
+                assert!(Arc::ptr_eq(&other, &e.preview.image(0, true).unwrap()));
+                e.session
+                    .apply(first, crate::Edit::DeletePages { pages: vec![0] })
+                    .unwrap();
+                e.dispatch(Command::Switch(first), w, cx);
+                assert!(e.preview.image(0, true).is_none());
+                assert!(e.preview.image(0, false).is_none());
+            });
+        });
     }
 
     #[gpui::test]

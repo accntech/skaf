@@ -1,6 +1,6 @@
 use super::*;
-use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
 use baya_pdf_engine::{Markup, Shape, Style};
+use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, control, rule};
 
@@ -1104,6 +1104,7 @@ impl Editor {
                 (mark, highlight)
             })
             .collect();
+        #[cfg(target_os = "macos")]
         let tool = self.tool;
         #[cfg(target_os = "macos")]
         let paper_cursor = {
