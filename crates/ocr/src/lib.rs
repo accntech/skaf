@@ -26,7 +26,7 @@ pub const MAX_SIDE: u32 = 10_000;
 pub const MAX_PIXELS: u32 = 64_000_000;
 
 pub fn tesseract_override() -> Option<std::ffi::OsString> {
-    std::env::var_os("BAYA_PDF_TESSERACT").or_else(|| std::env::var_os("PDFOX_TESSERACT"))
+    std::env::var_os("BAYA_PDF_TESSERACT")
 }
 
 #[derive(Debug, thiserror::Error)]

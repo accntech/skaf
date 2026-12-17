@@ -14,14 +14,11 @@ Use `BAYA_PDF_MODELS` for the OCR model directory, `BAYA_PDF_TESSERACT` for a cu
 Tesseract executable and `BAYA_PDF_SOFFICE` for LibreOffice. The OCR add-on manifest
 is named `baya-pdf-ocr-model.txt`. Set `BAYA_PDF_SYSTEM_FONTS=0` to disable rendering
 with installed fonts. Set `BAYA_PDF_BUILD_LABEL` at compile time to label a build.
-Existing installations using the earlier names need to rename those settings.
 
-Baya PDF uses its own markers for new image crops and content wrappers, and
-`urn:pdfox:xfdf:1` for private XFDF clipboard attributes. Standard PDF graphics
-and XFDF comments remain readable. Earlier private crop markers may no longer
-offer Reset Crop, and a clipboard transfer from an earlier build can lose
-app-specific appearance settings. Opening a document does not rewrite those
-markers or change its author.
+Baya PDF uses its own markers for image crops, text frames, page wrappers and
+content locks. Clipboard transfers use the `urn:baya-pdf:xfdf:1` namespace for
+private XFDF attributes. Earlier private markers and settings are no longer
+recognized. Opening a document leaves its existing content and author intact.
 
 ## Document lifecycle
 

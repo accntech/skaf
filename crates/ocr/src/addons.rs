@@ -443,13 +443,8 @@ pub fn discover_ocr_models_within(roots: &[PathBuf], mut allowed: impl FnMut(&Pa
             if !scan.seen.insert(identity) {
                 continue;
             }
-            let mut manifest = folder.join(MANIFEST_FILE);
-            let mut metadata = fs::symlink_metadata(&manifest);
-            if metadata.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::NotFound) {
-                manifest = folder.join("pdfox-ocr-model.txt");
-                metadata = fs::symlink_metadata(&manifest);
-            }
-            match metadata {
+            let manifest = folder.join(MANIFEST_FILE);
+            match fs::symlink_metadata(&manifest) {
                 Ok(metadata) if metadata.file_type().is_symlink() => scan.link(manifest, &mut allowed),
                 Ok(metadata) if metadata.is_file() => {
                     if !allowed(&manifest) {
@@ -596,16 +591,16 @@ mod tests {
     }
 
     #[test]
-    fn discovers_legacy_manifests_and_prefers_the_new_name_when_both_exist() {
+    fn only_the_baya_pdf_manifest_identifies_an_addon() {
         let root = scratch();
         let folder = root.path().join("example");
         std::fs::create_dir(&folder).unwrap();
-        std::fs::write(folder.join("pdfox-ocr-model.txt"), "name = legacy\nengine = ocrs\n").unwrap();
+        let manifest = folder.join("model.txt");
+        std::fs::write(&manifest, "name = example\nengine = ocrs\n").unwrap();
         let roots = [root.path().to_path_buf()];
-        assert_eq!(names(&discover_ocr_models(&roots)), ["legacy"]);
-
-        addon(&folder, "name = current\nengine = ocrs\n");
-        assert_eq!(names(&discover_ocr_models(&roots)), ["current"]);
+        assert!(discover_ocr_models(&roots).models.is_empty());
+        std::fs::rename(manifest, folder.join("baya-pdf-ocr-model.txt")).unwrap();
+        assert_eq!(names(&discover_ocr_models(&roots)), ["example"]);
     }
 
     #[test]

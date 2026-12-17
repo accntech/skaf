@@ -119,29 +119,19 @@ pub(crate) fn add_page_resources(
     })
 }
 
-pub(crate) const WRAP_OPEN: &[u8] = b"q %PDFox\n";
+pub(crate) const WRAP_OPEN: &[u8] = b"q %Baya PDF\n";
 
-/// Starts with an end of line, so a comment left open at the end of the content before it
-/// can't swallow the `Q`. Older files have the close without it.
-pub(crate) const WRAP_CLOSE: &[u8] = b"\nQ %PDFox\n";
+/// The leading newline keeps a trailing comment in the original content from swallowing the `Q`.
+pub(crate) const WRAP_CLOSE: &[u8] = b"\nQ %Baya PDF\n";
 
-pub(crate) const OLD_WRAP_CLOSE: &[u8] = b"Q %PDFox\n";
-
-/// Whether `bytes` are a wrapper's close: canonical `EMC` closures, then the existing
-/// graphics closures. Legacy closes without the leading newline remain valid on their own.
+/// Only accept the exact wrapper with any extra marked-content and graphics closures in order.
 pub(crate) fn is_wrap_close(bytes: &[u8]) -> bool {
-    let check = |sequence: &[u8]| {
-        let (pairs, tail) = sequence.as_chunks::<2>();
-        tail.is_empty() && pairs.iter().all(|chunk| chunk == b"\nQ")
-    };
-    if let Some(mut sequence) = bytes.strip_suffix(WRAP_CLOSE) {
-        while let Some(tail) = sequence.strip_prefix(b"\nEMC") {
-            sequence = tail;
-        }
-        check(sequence)
-    } else {
-        bytes.strip_suffix(OLD_WRAP_CLOSE).is_some_and(check)
+    let Some(mut sequence) = bytes.strip_suffix(WRAP_CLOSE) else { return false };
+    while let Some(tail) = sequence.strip_prefix(b"\nEMC") {
+        sequence = tail;
     }
+    let (pairs, tail) = sequence.as_chunks::<2>();
+    tail.is_empty() && pairs.iter().all(|chunk| chunk == b"\nQ")
 }
 
 /// A `Wrap`-tagged stream's role from its exact bytes: `Some(true)` for an open, `Some(false)`

@@ -137,7 +137,7 @@ fn header_and_footer_are_drawn_in_display_space_and_wrap_the_original_content() 
     // q-wrapper, original, Q-wrapper, header/footer.
     assert_eq!(s0.len(), 4, "{s0:?}");
     // The close starts on a new line, so a comment the original ends in can't swallow it.
-    assert_eq!((s0[0].as_str(), s0[2].as_str()), ("q %PDFox\n", "\nQ %PDFox\n"));
+    assert_eq!((s0[0].as_str(), s0[2].as_str()), ("q %Baya PDF\n", "\nQ %Baya PDF\n"));
     let mark = &s0[3];
     assert!(mark.contains("/PCMark /HeaderFooter") && mark.contains("(Page 1 of 3) Tj") && mark.contains("(Confidential \\(draft\\)) Tj"), "{mark}");
     assert!(mark.contains("1 0 0 1 0 0 cm"), "upright page: identity");
@@ -335,12 +335,12 @@ fn a_header_and_bates_numbers_with_shrink_on_a_page_with_an_unclosed_text_object
     add_header_footer(&mut doc, &[0], &shrinking("CONFIDENTIAL", "<<Bates Number#6#1#X-#>>"), false, &cx()).unwrap();
     let s = streams(&reopen(&doc), 0);
     let at = |needle: &str| s.iter().position(|x| x.contains(needle)).unwrap_or_else(|| panic!("{needle} missing: {s:?}"));
-    let wrapper = |open: bool| s.iter().position(|x| x.trim() == if open { "q %PDFox" } else { "Q %PDFox" });
+    let wrapper = |open: bool| s.iter().position(|x| x.trim() == if open { "q %Baya PDF" } else { "Q %Baya PDF" });
     let (open, close) = (wrapper(true).expect("a wrapper opens"), wrapper(false).expect("a wrapper closes"));
     let shrink = s.iter().position(|x| x.contains(" cm") && !x.contains("/PCMark")).expect("a shrink");
     assert!(open < shrink && shrink < close, "the shrink is inside the wrapper: {s:?}");
     assert!(close < at("(CONFIDENTIAL)") && close < at("X-000001"), "the header and the numbers draw after it: {s:?}");
-    assert_eq!(s.iter().filter(|x| x.trim() == "q %PDFox").count(), 1, "the page is wrapped once: {s:?}");
+    assert_eq!(s.iter().filter(|x| x.trim() == "q %Baya PDF").count(), 1, "the page is wrapped once: {s:?}");
 }
 
 #[test]
@@ -773,7 +773,7 @@ fn shrink_scales_the_original_content_into_the_band_between_header_and_footer() 
     let s = streams(&doc, 0);
     // q-wrapper, shrink, original, Q-wrapper, header, Bates footer.
     assert_eq!(s.len(), 6, "{s:?}");
-    assert_eq!((s[0].as_str(), s[3].as_str()), ("q %PDFox\n", "\nQ %PDFox\n"));
+    assert_eq!((s[0].as_str(), s[3].as_str()), ("q %Baya PDF\n", "\nQ %Baya PDF\n"));
     assert!(s[2].contains("(Hi) Tj"), "the original content follows the shrink: {s:?}");
     let m = first_cm(&s[1]);
     let k = (800.0 - 48.0 - 46.4) / 800.0;
@@ -8756,7 +8756,7 @@ fn an_image_whose_scope_closes_past_a_stream_not_read_whole_moves_alone() {
     let shift = images::ImageChange::Transform([1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
     for damaged in [false, true] {
         for split in [false, true] {
-            for clip in ["", "0 0 1 1 re W n ", "/PDFoxImageCrop MP 0 0 1 1 re W n "] {
+            for clip in ["", "0 0 1 1 re W n ", "/BayaPDFImageCrop MP 0 0 1 1 re W n "] {
                 let what = format!("damaged: {damaged}, split: {split}, clip: {clip:?}");
                 let mut doc = page(clip, damaged, split);
                 let later = later_streams(&doc);
@@ -8772,7 +8772,7 @@ fn an_image_whose_scope_closes_past_a_stream_not_read_whole_moves_alone() {
                 let first = first_stream(&doc);
                 assert!(first.starts_with("q 100 0 0 100 50 50 cm"), "{what}: nothing put at the scope's start: {first}");
 
-                if clip.contains("PDFoxImageCrop") {
+                if clip.contains("BayaPDFImageCrop") {
                     let mut doc = page(clip, damaged, split);
                     let listed = contents(&doc);
                     let refused = images::change_image(&mut doc, 0, 0, &images::ImageChange::RemoveCrop).unwrap_err();
@@ -11953,9 +11953,9 @@ fn new_marks_isolate_state_appended_after_old_wrappers() {
     for dirt in ["0.5 0 0 0.5 0 0 cm", "0 0 200 200 re W n", "50 Tz", "5 Tc 20 Tw", "3 Tr", "/Pattern cs"] {
         for tag in ["", "OCR", "Wrap"] {
             let mut doc = isolation_fixture(&[
-                ("Wrap", "q %PDFox\n"),
+                ("Wrap", "q %Baya PDF\n"),
                 ("", "2 0 0 2 0 0 cm"),
-                ("Wrap", "Q %PDFox\n"),
+                ("Wrap", "\nQ %Baya PDF\n"),
                 ("Added", "q /PCProbe Do Q"),
                 (tag, dirt),
             ]);
@@ -12007,7 +12007,7 @@ fn new_marks_wrap_unbalanced_graphics_state_whole_without_changing_it() {
         place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
         let after = streams(&doc, 0);
         assert_eq!(after.len(), 4, "{data}: {after:?}");
-        assert_eq!((after[0].as_str(), after[1].as_str()), ("q %PDFox\n", data), "{data}");
+        assert_eq!((after[0].as_str(), after[1].as_str()), ("q %Baya PDF\n", data), "{data}");
         // A `q` the content leaves open is closed after it, so the mark starts clean. A stray
         // `Q` pops the wrapper itself: nothing placed after it can undo that.
         let probe = probe_states_lenient(&doc);
@@ -12046,9 +12046,9 @@ fn new_marks_preserve_cross_stream_operands_and_q_pairs() {
 #[test]
 fn removing_marks_keeps_wrappers_needed_by_later_external_content() {
     let mut doc = isolation_fixture(&[
-        ("Wrap", "q %PDFox\n"),
+        ("Wrap", "q %Baya PDF\n"),
         ("", "2 0 0 2 0 0 cm"),
-        ("Wrap", "Q %PDFox\n"),
+        ("Wrap", "\nQ %Baya PDF\n"),
         ("HeaderFooter", "q /PCProbe Do Q"),
         ("", "/PCProbe Do"),
     ]);
@@ -12064,7 +12064,7 @@ fn new_marks_wrap_unfinished_text_paths_and_operands_whole() {
         let page = page_list(&doc).remove(0);
         place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
         // The behind-mark stays outside the wrapper and the content itself is untouched.
-        assert_eq!(streams(&doc, 0), ["q Q", "q %PDFox\n", data, "\nQ %PDFox\n", "q /PCProbe Do Q"], "{data}");
+        assert_eq!(streams(&doc, 0), ["q Q", "q %Baya PDF\n", data, "\nQ %Baya PDF\n", "q /PCProbe Do Q"], "{data}");
     }
 }
 
@@ -12095,11 +12095,11 @@ fn removing_marks_does_not_strip_arbitrary_wrap_tagged_content() {
 #[test]
 fn removing_marks_strips_nested_trailing_wrapper_pairs() {
     let mut doc = isolation_fixture(&[
-        ("Wrap", "q %PDFox\n"),
-        ("Wrap", "q %PDFox\n"),
+        ("Wrap", "q %Baya PDF\n"),
+        ("Wrap", "q %Baya PDF\n"),
         ("", "2 0 0 2 0 0 cm"),
-        ("Wrap", "Q %PDFox\n"),
-        ("Wrap", "Q %PDFox\n"),
+        ("Wrap", "\nQ %Baya PDF\n"),
+        ("Wrap", "\nQ %Baya PDF\n"),
         ("HeaderFooter", "q Q"),
     ]);
     assert_eq!(remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 1);
@@ -15134,7 +15134,7 @@ fn remove_crop_preserves_cm_before_extgstate() {
     let bytes = page_content_bytes(&doc, 0);
     let s = String::from_utf8_lossy(&bytes);
     assert!(s.contains("W n"), "the author clipping path must remain: {s}");
-    assert!(!s.contains("PDFoxImageCrop"), "the editor crop must be removed: {s}");
+    assert!(!s.contains("BayaPDFImageCrop"), "the editor crop must be removed: {s}");
     // Verify that the initial cm appears before /GS0 gs
     let cm_pos = s.find("2 0 0 2 0 0 cm").expect("cm must be preserved");
     let gs_pos = s.find("/GS0 gs").expect("gs must be preserved");
@@ -16446,6 +16446,7 @@ fn removing_a_crop_preserves_author_clips_and_works_under_outer_clip() {
         let mut doc = image_page_with(content);
         let original = images::page_images(&doc, 0).unwrap()[0].clone();
         crop(&mut doc, 0, 0, [52.0, 52.0, 55.0, 55.0]).unwrap();
+        assert!(streams(&doc, 0).concat().contains("/BayaPDFImageCrop MP"));
         let mut doc = reopen(&doc);
         remove_crop(&mut doc, 0, 0).unwrap();
         let mut doc = reopen(&doc);
@@ -16470,7 +16471,7 @@ fn remove_crop_refuses_an_unmarked_author_clip_without_changes() {
 /// be removed, not that none exists.
 #[test]
 fn remove_crop_reports_a_recorded_crop_it_cannot_strip() {
-    let mut doc = image_page_with("q /PDFoxImageCrop MP 100 100 50 50 re W q Q n 200 0 0 100 100 100 cm /Im0 Do Q");
+    let mut doc = image_page_with("q /BayaPDFImageCrop MP 100 100 50 50 re W q Q n 200 0 0 100 100 100 cm /Im0 Do Q");
     assert!(images::page_images(&doc, 0).unwrap()[0].has_editor_crop());
     let before = page_content_bytes(&doc, 0);
     let err = remove_crop(&mut doc, 0, 0).unwrap_err().to_string();
@@ -16940,13 +16941,13 @@ fn image_editing_frame_keeps_page_edge_outside_explicit_clips() {
     for (prefix, expected) in [
         ("", [-30.0, -20.0, 70.0, 80.0]),
         ("-10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
-        ("/PDFoxImageCrop MP -10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
+        ("/BayaPDFImageCrop MP -10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
     ] {
         let doc = image_page_with(&format!("q {prefix}100 0 0 100 -30 -20 cm /Im0 Do Q"));
         for doc in [&doc, &reopen(&doc)] {
             let im = images::page_images(doc, 0).unwrap().remove(0);
             assert_eq!(im.frame_rect(), Some(expected));
-            assert_eq!(im.has_editor_crop(), prefix.starts_with("/PDFoxImageCrop"));
+            assert_eq!(im.has_editor_crop(), prefix.starts_with("/BayaPDFImageCrop"));
             assert_eq!(im.visible_rect.unwrap()[0..2], [0.0, 0.0]);
             assert!(!im.contains([-5.0, 10.0]), "out-of-page pixels stay unselectable");
             assert!(im.contains([10.0, 10.0]));

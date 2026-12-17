@@ -2,6 +2,7 @@
 //! The PDF graphics matrix turns the actual glyphs. A marked-content point records
 //! the empty space around them for subsequent edits in Baya PDF.
 use crate::{Edit, EditError, TextBlock, artwork::page_streams};
+use baya_pdf_edit::objects::TEXT_FRAME_NAME;
 use craft_pdf::cos::content::{Matrix, Op, Pieces, serialize_ops};
 use craft_pdf::cos::{Dict, Document, Object, Stream};
 
@@ -27,13 +28,10 @@ impl TextFrame {
         let [w, h] = self.size;
         let mut dict = Dict::new();
         dict.set(b"Box".to_vec(), Object::Array([x, y, w, h, self.rotation].map(Object::Real).to_vec()));
-        Op::new("DP", vec![Object::name("PDFoxText"), Object::Dict(dict)])
+        Op::new("DP", vec![Object::name(TEXT_FRAME_NAME), Object::Dict(dict)])
     }
 
     fn read(op: &Op) -> Option<Self> {
-        if op.name(0)? != b"PDFoxText" {
-            return None;
-        }
         let [x, y, w, h, a] = op.operands.get(1)?.as_dict()?.get(b"Box")?.as_array()?.as_slice() else { return None };
         let frame = Self { center: [x.as_f64()?, y.as_f64()?], size: [w.as_f64()?, h.as_f64()?], rotation: a.as_f64()? };
         frame.valid().then_some(frame)
@@ -233,12 +231,16 @@ impl FramedText {
     }
 }
 
+fn may_have_text_frames(data: &[u8]) -> bool {
+    data.split(|&byte| byte == b'/').skip(1).any(|part| part.starts_with(TEXT_FRAME_NAME.as_bytes()))
+}
+
 // Associate each paragraph with the innermost marker enclosing its first show.
 // The check on the angle filters stale markers after other content edits.
 pub(crate) fn frames(doc: &Document, page: usize, blocks: &[TextBlock]) -> Vec<Option<TextFrame>> {
     let Ok(streams) = page_streams(doc, page) else { return vec![] };
     let data = streams.pieces().data();
-    if !data.windows(10).any(|s| s == b"/PDFoxText") {
+    if !may_have_text_frames(data) {
         return vec![];
     }
     frame_markers(doc, page, blocks, data).into_iter().map(|entry| entry.map(|(frame, _)| frame)).collect()
@@ -250,7 +252,7 @@ pub(crate) fn move_frames(doc: &mut Document, page: usize, selected: &[usize], [
     }
     let streams = page_streams(doc, page)?;
     let data = streams.pieces().data();
-    if !data.windows(10).any(|s| s == b"/PDFoxText") {
+    if !may_have_text_frames(data) {
         return Ok(());
     }
     let blocks = baya_pdf_edit::text_blocks(doc, page)?;
@@ -293,7 +295,7 @@ fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8])
             b"q" if stack.len() < 512 => stack.push(active.clone()),
             b"q" => break,
             b"Q" => active = stack.pop().unwrap_or_default(),
-            b"DP" if op.name(0) == Some(b"PDFoxText") => active = TextFrame::read(&op).map(|frame| (frame, op.span)),
+            b"DP" if op.name(0) == Some(TEXT_FRAME_NAME.as_bytes()) => active = TextFrame::read(&op).map(|frame| (frame, op.span)),
             _ => {}
         }
         while let Some(&(_, i)) = starts.peek().filter(|(at, _)| *at == index) {
@@ -312,6 +314,14 @@ mod tests {
     use super::*;
     use crate::{AddedText, BlockStyle, ParagraphRequest, Session};
     use baya_pdf_testkit::Pdf;
+
+    #[test]
+    fn frame_marker_uses_the_baya_pdf_name() {
+        let frame = TextFrame { center: [50., 80.], size: [30., 10.], rotation: 0. };
+        let marker = frame.marker();
+        assert_eq!(marker.name(0), Some(b"BayaPDFText".as_slice()));
+        assert!(may_have_text_frames(&serialize_ops(&[marker])));
+    }
 
     #[test]
     fn moving_an_added_paragraph_moves_its_frame_and_glyphs() {

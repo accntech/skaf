@@ -4,7 +4,7 @@ use craft_pdf::cos::{Document as Cos, ObjRef, Object};
 
 use crate::{ComponentTarget, Document, Edit, EditError, ObjectKind, ObjectTarget};
 
-const KEY: &[u8] = b"PDFoxContentLocks";
+const KEY: &[u8] = b"BayaPDFContentLocks";
 type Rect = [f64; 4];
 
 /// An existing page object, indexed by the same inventory as its editing tool.
@@ -183,6 +183,16 @@ mod tests {
     use crate::{ImageEdit, Session};
     use baya_pdf_testkit::Pdf;
     use std::sync::Arc;
+
+    #[test]
+    fn page_locks_use_the_baya_pdf_key() {
+        let mut doc = Cos::open(Arc::new(crate::tests::fixture(1))).unwrap();
+        let target = ContentTarget::Text(0);
+        set(&mut doc, 0, target, true).unwrap();
+        assert!(page_at(&doc, 0).unwrap().dict.contains(b"BayaPDFContentLocks"));
+        set(&mut doc, 0, target, false).unwrap();
+        assert!(!page_at(&doc, 0).unwrap().dict.contains(b"BayaPDFContentLocks"));
+    }
 
     #[test]
     fn content_locks_survive_index_changes_save_and_undo() {

@@ -84,7 +84,7 @@ impl Catalog {
                 names.insert(reference, name);
             } else if self.first_reply.contains_key(&reference) || selected.is_some_and(|set| set.contains(&comment.position)) {
                 let (page, index) = comment.position;
-                let mut candidate = format!("pdfox-{page}-{index}");
+                let mut candidate = format!("baya-pdf-{page}-{index}");
                 while self.used_names.contains(&candidate) {
                     candidate.push('x');
                 }
@@ -123,9 +123,9 @@ fn annots_with_replies(doc: &Document, which: &[(usize, usize)]) -> HashSet<(usi
     Catalog::load(doc, &baya_pdf_model::pages(doc), true).selection(which)
 }
 
-/// The namespace of Baya PDF's own attributes in XFDF (`pdfox:keys`): other readers skip them.
-pub(crate) const BAYA_PDF_NS: &str = "urn:pdfox:xfdf:1";
-/// At most this much text in a `pdfox:keys` attribute is read.
+/// The namespace of Baya PDF's own attributes in XFDF (`baya-pdf:keys`): other readers skip them.
+pub(crate) const BAYA_PDF_NS: &str = "urn:baya-pdf:xfdf:1";
+/// At most this much text in a `baya-pdf:keys` attribute is read.
 const MAX_OWN_KEYS: usize = 64 * 1024;
 
 /// Include only document-independent values. The same bound limits importing and exporting
@@ -446,7 +446,7 @@ fn xfdf_annots(doc: &Document, out: &mut String, which: Option<&[(usize, usize)]
             attr(out, "inreplyto", parent);
         }
         if own && let Some(meta) = own_keys(dict) {
-            attr(out, "pdfox:keys", &meta);
+            attr(out, "baya-pdf:keys", &meta);
         }
         out.push('>');
         let appearance = rect.is_some_and(|[l, b, r, t]| l != r && b != t) && kind != b"Redact" && (own || kind == b"Stamp");
@@ -698,7 +698,7 @@ pub fn export_xfdf(doc: &Document, comments: bool, fields: bool, file: &str) -> 
 fn exchange_xml(doc: &Document, file: &str, comments: Option<Option<&[(usize, usize)]>>, fields: bool) -> String {
     let mut output = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<xfdf xmlns=\"http://ns.adobe.com/xfdf/\"");
     if comments.flatten().is_some() {
-        attr(&mut output, "xmlns:pdfox", BAYA_PDF_NS);
+        attr(&mut output, "xmlns:baya-pdf", BAYA_PDF_NS);
     }
     output.push_str(" xml:space=\"preserve\">\n");
     if let Some(selection) = comments {

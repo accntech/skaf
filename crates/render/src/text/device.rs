@@ -366,8 +366,7 @@ pub(super) fn ligature_letters(text: String) -> String {
     }
     value
 }
-static TRACE: std::sync::LazyLock<bool> =
-    std::sync::LazyLock::new(|| std::env::var_os("BAYA_PDF_TEXT_DEBUG").or_else(|| std::env::var_os("PDFOX_TEXT_DEBUG")).is_some());
+static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("BAYA_PDF_TEXT_DEBUG").is_some());
 
 impl<'a> Device<'a> for TextDevice {
     fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}

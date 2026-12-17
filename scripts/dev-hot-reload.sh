@@ -5,10 +5,7 @@ cd "$(dirname "$0")/.."
 
 dx=${DIOXUS_DX:-"$HOME/.local/share/baya-pdf-dev/bin/dx"}
 if [ -z "${DIOXUS_DX:-}" ] && [ ! -x "$dx" ]; then
-    dx="$HOME/.local/share/pdfox-dev/bin/dx"
-    if [ ! -x "$dx" ]; then
-        dx=dx
-    fi
+    dx=dx
 fi
 
 case $("$dx" --version 2>/dev/null || true) in

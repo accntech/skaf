@@ -10,6 +10,9 @@ use crate::{Content, EditError};
 mod clip;
 pub use clip::{CopiedObjects, copy_objects, paste_objects};
 
+/// Private marked-content point shared by paragraph writing and object placement.
+pub const TEXT_FRAME_NAME: &str = "BayaPDFText";
+
 pub const MAX_MOVE_OBJECTS: usize = 1_000;
 const MAX_PAGE_OBJECTS: usize = 10_000;
 const MAX_COORDINATE: f64 = 1e9;
@@ -138,7 +141,9 @@ impl PageObjects {
                 match opens[stream] {
                     None if stream == end && op.is("q") => opens[stream] = Some((index, graphics)),
                     None => return Err(EditError::Invalid("an added item has an unsupported placement".into())),
-                    Some((first, outside)) if first + 1 == index && stream == end && op.is("DP") && op.name(0) == Some(b"PDFoxText") => {
+                    Some((first, outside))
+                        if first + 1 == index && stream == end && op.is("DP") && op.name(0) == Some(TEXT_FRAME_NAME.as_bytes()) =>
+                    {
                         opens[stream] = Some((index, outside));
                     }
                     Some((first, outside)) if first + 1 == index => {

@@ -2586,7 +2586,7 @@ fn replies_to_a_selected_comment_without_a_name_follow_it_into_the_copy() {
     direct.set(b"Type".to_vec(), Object::name("Annot"));
     direct.set(b"Subtype".to_vec(), Object::name("Square"));
     direct.set(b"Rect".to_vec(), arr(&[100.0, 100.0, 150.0, 140.0]));
-    direct.set(b"NM".to_vec(), PdfString::text(&format!("pdfox-0-{index}")));
+    direct.set(b"NM".to_vec(), PdfString::text(&format!("baya-pdf-0-{index}")));
     let page = baya_pdf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |p| {
         if let Some(Object::Array(annots)) = p.get_mut(b"Annots") {
@@ -2595,7 +2595,7 @@ fn replies_to_a_selected_comment_without_a_name_follow_it_into_the_copy() {
     })
     .unwrap();
     let xfdf = export_xfdf_comments(&doc, &[(0, index)], "x.pdf");
-    let given = format!("pdfox-0-{index}x");
+    let given = format!("baya-pdf-0-{index}x");
     assert!(xfdf.contains(&format!("name=\"{given}\"")) && xfdf.contains(&format!("inreplyto=\"{given}\"")), "{xfdf}");
     let mut dst = blank();
     import_comments(&mut dst, &xfdf, Some(0), Some("p"), None).unwrap();
@@ -2756,6 +2756,7 @@ fn copies_keep_their_intent_cloud_and_baya_pdf_keys() {
     .unwrap();
     let which: Vec<(usize, usize)> = summaries(&src).iter().map(|c| (c.page, c.index)).collect();
     let xfdf = export_xfdf_comments(&src, &which, "src.pdf");
+    assert!(xfdf.contains(r#"xmlns:baya-pdf="urn:baya-pdf:xfdf:1""#) && xfdf.contains("baya-pdf:keys="), "{xfdf}");
     assert!(xfdf.contains("intent=\"FreeTextTypeWriter\"") && xfdf.contains("style=\"cloudy\""), "{xfdf}");
     let mut dst = blank();
     import_comments(&mut dst, &xfdf, Some(1), Some("p"), Some([5.0, -5.0])).unwrap();
@@ -2774,14 +2775,18 @@ fn copies_keep_their_intent_cloud_and_baya_pdf_keys() {
     assert_eq!(square.get(b"PCAngle").and_then(Object::as_f64), Some(30.0));
     assert!(square.get(b"PCBox").and_then(Object::as_array).is_some_and(|b| b.len() == 4));
     assert!(square.get(b"PCElsewhere").is_none(), "a reference into the source stays behind: {square:?}");
+    let foreign = xfdf.replace(BAYA_PDF_NS, "urn:example:xfdf:1");
+    let mut other = blank();
+    import_comments(&mut other, &foreign, Some(1), Some("p"), None).unwrap();
+    assert!(annots(&other, 1).iter().all(|d| d.get(b"PCAngle").is_none()));
     // File ▸ Export comments writes the standard attributes only.
     let exported = export_xfdf(&src, true, false, "src.pdf");
-    assert!(exported.contains("intent=\"FreeTextTypeWriter\"") && !exported.contains("pdfox:keys"), "{exported}");
+    assert!(exported.contains("intent=\"FreeTextTypeWriter\"") && !exported.contains("baya-pdf:keys"), "{exported}");
     // A hand-made attribute: only Baya PDF keys with values of their own are taken.
     let crafted = format!(
-        "<xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xmlns:pdfox=\"{BAYA_PDF_NS}\"><annots>\
-         <square page=\"0\" rect=\"10,10,50,50\" pdfox:keys=\"&lt;&lt; /PCAngle 45 /Subtype /Ink /PCRef 3 0 R &gt;&gt;\"/>\
-         <square page=\"0\" rect=\"60,10,90,50\" pdfox:keys=\"&lt;&lt; /PCAngle\"/></annots></xfdf>"
+        "<xfdf xmlns=\"http://ns.adobe.com/xfdf/\" xmlns:baya-pdf=\"{BAYA_PDF_NS}\"><annots>\
+         <square page=\"0\" rect=\"10,10,50,50\" baya-pdf:keys=\"&lt;&lt; /PCAngle 45 /Subtype /Ink /PCRef 3 0 R &gt;&gt;\"/>\
+         <square page=\"0\" rect=\"60,10,90,50\" baya-pdf:keys=\"&lt;&lt; /PCAngle\"/></annots></xfdf>"
     );
     let mut third = blank();
     import_comments(&mut third, &crafted, Some(0), Some("q"), None).unwrap();

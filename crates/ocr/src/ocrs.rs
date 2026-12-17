@@ -31,15 +31,11 @@ impl Models {
         if let Some(root) = exe_dir.parent() {
             paths.push(root.join("Resources/models"));
             paths.push(root.join("share/baya-pdf/models"));
-            let legacy = root.join("share/pdfox/models");
-            if legacy.is_dir() {
-                paths.push(legacy);
-            }
         }
         paths
     }
     pub fn search_dirs() -> Vec<PathBuf> {
-        let override_dir = std::env::var_os("BAYA_PDF_MODELS").or_else(|| std::env::var_os("PDFOX_MODELS")).filter(|dir| !dir.is_empty());
+        let override_dir = std::env::var_os("BAYA_PDF_MODELS").filter(|dir| !dir.is_empty());
         let mut result: Vec<_> = override_dir.into_iter().map(PathBuf::from).collect();
         if let Ok(path) = std::env::current_exe()
             && let Some(folder) = path.parent()

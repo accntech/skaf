@@ -656,7 +656,7 @@ fn missing_recent_document_can_be_kept_retried_or_removed(cx: &mut TestAppContex
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         assert!(editor.active.is_some());
-        assert_eq!(editor.prefs.recent, [keep.clone()]);
+        assert_eq!(editor.prefs.recent, std::slice::from_ref(&keep));
         assert_eq!(Preferences::load().recent, [keep]);
     });
 }

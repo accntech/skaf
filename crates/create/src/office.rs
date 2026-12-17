@@ -107,7 +107,7 @@ mod native {
     const FILENAMES: &[&str] = &["soffice", "libreoffice"];
 
     pub(super) fn locate() -> Option<PathBuf> {
-        let configured = std::env::var_os("BAYA_PDF_SOFFICE").or_else(|| std::env::var_os("PDFOX_SOFFICE"));
+        let configured = std::env::var_os("BAYA_PDF_SOFFICE");
         candidates(configured, std::env::var_os("PATH"), default_locations(&|name| std::env::var_os(name))).into_iter().find(|path| path.is_file())
     }
 

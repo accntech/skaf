@@ -61,15 +61,7 @@ impl Preferences {
 
     pub fn load() -> Self {
         Self::config_dir()
-            .and_then(|dir| {
-                match fs::read(dir.join(PREFERENCES_FILE)) {
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                        fs::read(dir.join("PDFox/preferences.json"))
-                    }
-                    result => result,
-                }
-                .ok()
-            })
+            .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default()
     }
@@ -210,21 +202,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn loads_legacy_preferences_until_baya_pdf_saves_them() {
-        let config = Preferences::config_dir().unwrap();
-        let legacy = config.join("PDFox/preferences.json");
-        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
-        let json = br#"{"recent":[],"dark":true,"comment_author":"Riley"}"#;
-        fs::write(&legacy, json).unwrap();
-
-        let mut preferences = Preferences::load();
-        assert!(preferences.dark);
-        assert_eq!(preferences.comment_author, "Riley");
+    fn saves_and_loads_baya_pdf_preferences() {
+        let path = Preferences::config_dir()
+            .unwrap()
+            .join("baya-pdf/preferences.json");
+        let mut preferences = Preferences {
+            dark: true,
+            ..Default::default()
+        };
         preferences.set_comment_author("Jordan").unwrap();
-
-        assert_eq!(Preferences::load().comment_author, "Jordan");
-        assert_eq!(fs::read(legacy).unwrap(), json);
-        assert!(config.join(PREFERENCES_FILE).is_file());
+        assert!(path.is_file());
+        let saved = Preferences::load();
+        assert!(saved.dark);
+        assert_eq!(saved.comment_author, "Jordan");
     }
 
     #[test]

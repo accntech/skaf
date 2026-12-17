@@ -2231,7 +2231,7 @@ fn scan_image_scopes(
     Ok(out)
 }
 
-const CROP_MARKER: &[u8] = b"PDFoxImageCrop";
+const CROP_MARKER: &[u8] = b"BayaPDFImageCrop";
 
 /// A marked-content point identifies only the clipping path written by this editor.
 /// It does not open a marked-content sequence or change the document's structure tags.
