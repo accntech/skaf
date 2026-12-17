@@ -1,0 +1,83 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 28764c0..5af30b1 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,25 +1,16 @@
+ [package]
+ name = "craft-metadata"
+ description = "Photo metadata: EXIF, IPTC-IIM, XMP packets (read, write, merge) and GPX track logs, the blocks that carry them in JPEG, PNG, WebP, TIFF and CR3 files, and one model they all read into."
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
+-rust-version.workspace = true
+-repository.workspace = true
+-
+-[lints]
+-workspace = true
++version = "0.1.0"
++edition = "2024"
++license = "MIT OR Apache-2.0"
++rust-version = "1.95"
++repository = "https://github.com/storytold/craft-libs"
+ 
+ [dependencies]
+-craft-tiff = { workspace = true }
+-serde = { workspace = true }
++craft-tiff = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++serde = { version = "1", features = ["derive"] }
+ quick-xml = "0.41"
+-chrono = { workspace = true }
++time = { version = "0.3.55", features = ["large-dates"] }
+ # JPEG XL `brob` metadata boxes
+ brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
+-
+-[dev-dependencies]
+-proptest = { workspace = true }
+-serde_json = { workspace = true }
+-# writes the `brob` boxes of the JPEG XL tests
+-brotli = { version = "9", default-features = false, features = ["std"] }
+diff --git a/src/datetime.rs b/src/datetime.rs
+index 9089ad4..28d919f 100644
+--- a/src/datetime.rs
++++ b/src/datetime.rs
+@@ -1,6 +1,7 @@
+ //! Capture date/time with optional UTC offset (Exif `DateTimeOriginal` + `OffsetTimeOriginal`, ISO 8601 in XMP).
+ 
+ use serde::{Deserialize, Serialize};
++use time::{Date, Month, OffsetDateTime};
+ 
+ /// A civil date-time as recorded by the camera; `offset_minutes` is the UTC offset when known.
+ #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+@@ -48,13 +49,17 @@ fn num(s: &str) -> Option<u32> {
+ }
+ 
+ impl DateTime {
++    fn date(self) -> Option<Date> {
++        Date::from_calendar_date(i32::from(self.year), Month::try_from(self.month).ok()?, self.day).ok()
++    }
++
+     fn valid(self) -> Option<Self> {
+         // A timestamp must represent a real Gregorian calendar day, not just
+         // numbers in the range 1..=31. Invalid dates would otherwise be
+         // accepted from EXIF/XMP and silently normalized during time arithmetic.
+-        // chrono rejects impossible days (leap years and all); the time is checked
+-        // by hand so a leap second (`second == 60`) stays acceptable.
+-        let day_ok = self.year > 0 && chrono::NaiveDate::from_ymd_opt(i32::from(self.year), u32::from(self.month), u32::from(self.day)).is_some();
++        // Validate the date through the calendar. Keep accepting leap seconds
++        // (`second == 60`) when checking the time fields.
++        let day_ok = self.year > 0 && self.date().is_some();
+         let ok = day_ok && self.hour < 24 && self.minute < 60 && self.second < 61 && self.offset_minutes.is_none_or(|o| o.unsigned_abs() <= 18 * 60);
+         ok.then_some(self)
+     }
+@@ -227,10 +232,7 @@ impl DateTime {
+     pub fn unix_seconds(&self) -> i64 {
+         // Every `DateTime` reaching here is a real calendar day (`valid()` ran in the parsers);
+         // an out-of-range one (built by hand) reads as the epoch rather than panicking.
+-        let days = chrono::NaiveDate::from_ymd_opt(i32::from(self.year), u32::from(self.month), u32::from(self.day))
+-            .zip(chrono::NaiveDate::from_ymd_opt(1970, 1, 1))
+-            .map(|(d, epoch)| (d - epoch).num_days())
+-            .unwrap_or(0);
++        let days = self.date().map_or(0, |d| i64::from(d.to_julian_day() - OffsetDateTime::UNIX_EPOCH.to_julian_day()));
+         days * 86400 + self.hour as i64 * 3600 + self.minute as i64 * 60 + self.second as i64 - self.offset_minutes.unwrap_or(0) as i64 * 60
+     }
+ }

@@ -4,9 +4,14 @@ Baya PDF is a local PDF editor built with Rust and Zed GPUI. The desktop app, CL
 
 ## Run
 
-Install Rust with rustup and the native prerequisites for GPUI. The workspace pins Rust 1.100.0. The macOS build uses runtime Metal shaders.
+Install Rust with rustup, Git and the native prerequisites for GPUI. The workspace pins Rust 1.100.0. The macOS build uses runtime Metal shaders.
+
+Run `cargo xtask build` from the repository root to prepare the [dependency patches](vendor/MAINTENANCE.md) and build both the editor and CLI. Add `--release` for an optimized build.
+
+To use rust-analyzer or Cargo directly, run `cargo xtask prepare` once after cloning and again whenever the patches change.
 
 ```sh
+cargo xtask prepare
 cargo run --locked -p baya-pdf
 cargo run --locked -p baya-pdf -- "assets/Alpine Field Notes.pdf"
 cargo run --locked -p baya-pdf-cli -- --help
@@ -85,17 +90,22 @@ Document JavaScript starts disabled in desktop, CLI and automation sessions. Tru
 This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI exposes additional engine capabilities.
 
 ```sh
-cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets
+cargo fmt --manifest-path xtask/Cargo.toml --check
+cargo test --locked --manifest-path xtask/Cargo.toml
+cargo xtask cargo fmt --all --check
+cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace
+cargo audit --deny unmaintained  # requires cargo-audit
 ```
+
+Run `cargo xtask --help` for the full task list. On macOS or Linux, `cargo xtask benchmark` measures the engine and writes `target/benchmark.json`. Use `cargo xtask focused --baseline /path/to/previous/source` to compare word matching and OCR against a prepared source snapshot. Both commands use `/usr/bin/time` to measure peak memory.
 
 ## License
 
 Baya PDF is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain their own licenses.
 
-The macOS packaging script uses Python 3 and Cargo to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/baya-pdf-cli-licenses/` with the standalone `dist/baya-pdf-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
+The macOS packaging script uses `cargo xtask licenses` to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/baya-pdf-cli-licenses/` with the standalone `dist/baya-pdf-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
 
 ## Sources
 
-See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and the bundled Lucide icons from GPUI Kit. The editor has its own baya weaver mark and an original sample document. Rebuild the latter with Python and ReportLab using `python3 scripts/guide/make_alpine.py`.
+See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and the bundled Lucide icons from GPUI Kit. The editor has its own baya weaver mark and an original sample document. Rebuild the latter with `cargo xtask guide`.

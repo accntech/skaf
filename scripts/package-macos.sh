@@ -9,14 +9,14 @@ case "$profile" in
   *) echo 'Choose debug or release.' >&2; exit 2 ;;
 esac
 if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
-  cargo build --locked --workspace ${flags[@]+"${flags[@]}"}
+  cargo xtask build ${flags[@]+"${flags[@]}"}
 fi
 # Generate the notices and icons before replacing either executable.
 staging="$(mktemp -d "${TMPDIR:-/tmp}/baya-pdf-package.XXXXXX")"
 trap 'rm -rf "$staging"' EXIT
 licenses="$staging/licenses"
 icons="$staging/icons"
-python3 scripts/package-licenses.py "$licenses"
+cargo xtask licenses "$licenses"
 xcode_major="$(xcrun xcodebuild -version 2>/dev/null | sed -nE 's/^Xcode ([0-9]+).*$/\1/p')" || xcode_major=0
 if [[ "${xcode_major:-0}" -ge 26 ]]; then
   mkdir "$icons"

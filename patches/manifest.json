@@ -1,0 +1,231 @@
+{
+  "packages": [
+    {
+      "name": "gpui-base",
+      "version": "1.0.0",
+      "source": "crates.io",
+      "sha256": "4c7a05a747520b5773fdb405b8b22aec17148831864905274dae850125d58783",
+      "include": [
+        "Cargo.toml",
+        "LICENSE-APACHE",
+        "README.md",
+        "src"
+      ],
+      "tree": "d37f237b227c9470f0848edbc37885ff263dc4d311f16e0727cb3f0f65118d8a",
+      "patch_sha256": "7d6168c2caf9d970f9ea026d930835af76b968ce1f6b7192225d161a773882f8"
+    },
+    {
+      "name": "gpui-component",
+      "version": "1.0.0",
+      "source": "crates.io",
+      "sha256": "9f7120d6584a1008974c4cd47085dc7e3a418db22dc499fa2fac062961300339",
+      "include": [
+        ".cargo_vcs_info.json",
+        "Cargo.toml",
+        "LICENSE-APACHE",
+        "README.md",
+        "build.rs",
+        "locales",
+        "src",
+        "tests"
+      ],
+      "tree": "f114ec0a81a01255e101c18db3c2662915cd55ac9e740d81cd2fd78268749b5f",
+      "patch_sha256": "5d40d1b1cfc5b3d0e34b0299250a3ff5d7267b178526dc9e35f0842e72a991a6"
+    },
+    {
+      "name": "rav1e",
+      "version": "0.8.1",
+      "source": "crates.io",
+      "sha256": "43b6dd56e85d9483277cde964fd1bdb0428de4fec5ebba7540995639a21cb32b",
+      "include": [
+        ".cargo_vcs_info.json",
+        "Cargo.toml",
+        "LICENSE",
+        "PATENTS",
+        "README.md",
+        "build.rs",
+        "cbindgen.toml",
+        "src"
+      ],
+      "tree": "40e602e512ad6594d118e95127f23b18a0cd2da6ecdef13ddaa708e59e92d326",
+      "patch_sha256": "2cbc73b411eab134d3fd1fa28d8defe680c3e924ec1c94256639899fa15f4c18"
+    },
+    {
+      "name": "accesskit_unix",
+      "version": "0.24.2",
+      "source": "crates.io",
+      "sha256": "f3306042385f495780540ed0689c8caf3b976b13a6caccda93be9b745417060e",
+      "include": [
+        ".cargo_vcs_info.json",
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "87b5523f3748e84341f1064520f2760b1d645bb7adb8201c7f055ce2f5b8f07d",
+      "patch_sha256": "32204105aaf560801a505ae25ef5e5cf634d04ecd35150d90bba026bac7c3a27"
+    },
+    {
+      "name": "nexaccess-atspi-proxies",
+      "version": "0.3.0",
+      "source": "crates.io",
+      "sha256": "806a8c76f1b5fb59fff1f2d37d15a8db8220ef802f54f6f16104f7278c2611e0",
+      "include": [
+        ".cargo_vcs_info.json",
+        "Cargo.toml",
+        "LICENSE-APACHE2.txt",
+        "LICENSE-MIT.txt",
+        "NOTICE.md",
+        "README.md",
+        "src"
+      ],
+      "tree": "95bf884d089d92e17cf825b65447f24ab8705f6fdf53af17ad57099a019d2bd5",
+      "patch_sha256": "fbfb1d4e9b84f4bbd191f35f3fcc2bbfc0838672dbd9d3bbe915df1328018bb2"
+    },
+    {
+      "name": "craft-docx",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/docx",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "d26d1e15f8666a87776efdb023eb1f4d45e61c36833ba9eab1d8a0d8d65dc4fb",
+      "patch_sha256": "b760c5a40ca33571c13e791a2e051a938ec021ff58322bcf48dc2ff4add90eab"
+    },
+    {
+      "name": "craft-drawingml",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/drawingml",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "0c5e5aeda6126ef1261e0dad28d4eff72be80d8d25a5f498c344d310013e1721",
+      "patch_sha256": "74b88b4b84d416bed591124e1c1713bfb0d7b6f9e76facb1a2aed67b891aee07"
+    },
+    {
+      "name": "craft-i18n",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/i18n",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "build.rs",
+        "data",
+        "src"
+      ],
+      "tree": "98c71e25480b0a5fd5fa448afbcfb139db25f3ed3e893346d5696f164d7fdb5a",
+      "patch_sha256": "4f0289a7ca11e3ed13e93d5e42c5eca8c294b8b5ad4e8f57b1761d0f7f1c0e49"
+    },
+    {
+      "name": "craft-metadata",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/metadata",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "c52e82e7915eccd197cf27144eb4e98069b7762ead71533447213a4659611f58",
+      "patch_sha256": "3808a3c4835fb48385006164dfe1408dc5c31f33931b6f235051e038dcff7956"
+    },
+    {
+      "name": "craft-mime",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/mime",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "0aa6d5618a152ef5b2e63f62bf88888082086f54e2a757d41f925e4dc0b89a79",
+      "patch_sha256": "0b9f9cd1535df52f3b3e3dfb31020cf0a38f93b740abd42cbd19aa6972dd0a73"
+    },
+    {
+      "name": "craft-pdf",
+      "version": "0.1.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/craft-libs",
+      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
+      "path": "crates/pdf",
+      "include": [
+        "Cargo.toml",
+        "README.md",
+        "src"
+      ],
+      "tree": "b7529213399fbe753f2567234969346e34f7a129b581698aa3a39f3c14cd589a",
+      "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
+    }
+  ],
+  "watch": [
+    {
+      "name": "fmt-derive",
+      "version": "0.1.3",
+      "source": "git",
+      "repository": "https://github.com/danielschemmel/fmt-derive",
+      "rev": "5d7457b49112f3096dc62592b0e48e5809a6f261",
+      "registry_baseline": "0.1.2"
+    },
+    {
+      "name": "gpui",
+      "version": "0.3.0",
+      "source": "git",
+      "repository": "https://github.com/zed-industries/gpui",
+      "rev": "5c1b0816df924172b8130752ab0aec4a1bfc09a2",
+      "registry_baseline": "0.3.0"
+    },
+    {
+      "name": "gpui_platform",
+      "version": "0.3.0",
+      "source": "git",
+      "repository": "https://github.com/zed-industries/gpui",
+      "rev": "5c1b0816df924172b8130752ab0aec4a1bfc09a2",
+      "registry_baseline": "0.3.0"
+    },
+    {
+      "name": "fontdb",
+      "version": "0.23.0",
+      "source": "git",
+      "repository": "https://github.com/RazrFalcon/fontdb",
+      "rev": "aaf5220300454ce30d07fb88d9722927521b7799",
+      "registry_baseline": "0.24.0"
+    },
+    {
+      "name": "cosmic-text",
+      "version": "0.19.0",
+      "source": "crates.io"
+    },
+    {
+      "name": "nexaccess-atspi",
+      "source": "crates.io",
+      "version": "0.3.0"
+    },
+    {
+      "name": "nexaccess-atspi-adapter",
+      "source": "crates.io",
+      "version": "0.3.1"
+    },
+    {
+      "name": "nexaccess-atspi-common",
+      "source": "crates.io",
+      "version": "0.2.1"
+    }
+  ]
+}

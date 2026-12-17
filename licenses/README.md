@@ -1,8 +1,8 @@
 # Baya PDF release notices
 
-Run `python3 scripts/package-licenses.py target/notices` to inspect the files without rebuilding the app. The macOS packaging script runs the same collector before signing. It reads the active Rust toolchain, Cargo's locked native dependency tree and the local sources. The app and CLI share one set of notices, including build dependencies. Crate license expressions in the index describe upstream choices. A single Apache 2.0 text covers packages distributed under that option when their archives omit a license file.
+Run `cargo xtask licenses target/notices` to inspect the files without rebuilding the app. The macOS packaging script runs the same collector before signing. It reads the active Rust toolchain, Cargo's locked native dependency tree and the local sources. The app and CLI share one set of notices, including build dependencies. Crate license expressions in the index describe upstream choices. A single Apache 2.0 text covers packages distributed under that option when their archives omit a license file.
 
-When dependencies change, review new licenses and nested data files, especially fonts, copied code, and packages with multiple simultaneous obligations. Check `EXTRA` and `UPSTREAM` in the collector against the new revisions. The generator includes the license paths from optional Craft font manifests when `CRAFT_FONTS_DIR` is set. The OCR models in `ATTRIBUTION.toml` are separate downloads and are absent from the app and CLI packages.
+When dependencies change, review new licenses and nested data files, especially fonts, copied code, and packages with multiple simultaneous obligations. Check `extra_notices` and `upstream_notices` in the [collector](../xtask/src/licenses.rs) against the new revisions. The generator includes the license paths from optional Craft font manifests when `CRAFT_FONTS_DIR` is set. The OCR models in `ATTRIBUTION.toml` are separate downloads and are absent from the app and CLI packages.
 
 ## Supplementary files
 

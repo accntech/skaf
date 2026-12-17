@@ -1,0 +1,113 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 4da7f60..ed764c5 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,38 +1,24 @@
+ [package]
+ name = "craft-docx"
+ description = "DOCX (OOXML WordprocessingML) reader and writer on the craft-wordmodel document model, with Word XML (Flat OPC) and Word 2003 XML, password-protected packages and Restrict Editing hashes."
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
+-rust-version.workspace = true
+-repository.workspace = true
+-
+-[lints]
+-workspace = true
++version = "0.1.0"
++edition = "2024"
++license = "MIT OR Apache-2.0"
++rust-version = "1.95"
++repository = "https://github.com/storytold/craft-libs"
+ 
+ [dependencies]
+-craft-drawingml = { workspace = true }
+-craft-math = { workspace = true }
+-craft-offcrypto = { workspace = true }
+-craft-opc = { workspace = true }
+-craft-wordmodel = { workspace = true }
+-craft-xml = { workspace = true }
++craft-drawingml = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++craft-math = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++craft-offcrypto = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++craft-opc = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++craft-wordmodel = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
++craft-xml = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
+ base64 = "0.23"
+-chrono = { version = "0.4.45", default-features = false, features = ["std"] }
++time = { version = "0.3.55" }
+ log = "0.4"
+ # The streaming readers of the Flat OPC file and of kept parts (not yet on craft-xml's pull reader).
+ quick-xml = { version = "0.41", default-features = false }
+-thiserror = { workspace = true }
++thiserror = { version = "2" }
+ unicode-bidi = "0.3"
+ zeroize = "1"
+-
+-[dev-dependencies]
+-craft-flow = { workspace = true }
+-craft-cfb = { workspace = true }
+-craft-testkit = { workspace = true }
+-craft-opc = { workspace = true, features = ["test-support"] }
+-craft-wordmodel = { workspace = true, features = ["test-support"] }
+-image = { version = "0.25", default-features = false, features = ["png"] }
+-proptest = "1"
+-serde_json = "1"
+-zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+diff --git a/src/read/chart/format.rs b/src/read/chart/format.rs
+index 5b3a2f0..fb59b40 100644
+--- a/src/read/chart/format.rs
++++ b/src/read/chart/format.rs
+@@ -189,23 +189,19 @@ pub(super) fn excel_stamp(serial: f64, date1904: bool) -> Option<Stamp> {
+ /// Calendar date (year, month, day) of day `n` counted from 30 December 1899 (an Excel serial
+ /// day number). Serial `n` is `n - 25_569` days from 1970-01-01.
+ ///
+-/// The caller's serial guard keeps `n` inside chrono's range, but the Gregorian calendar repeats
+-/// every 400 years (146_097 days), so this stays exact for any `n` without hand-rolled calendar
+-/// math: chrono converts the day within its cycle and whole cycles go back into the year (an
+-/// i128 so the extremes can't overflow). 1970-01-01 is `num_days_from_ce` 719_163, so serial `n`
+-/// is CE day `n - 25_569 + 719_163`.
++/// The Gregorian calendar repeats every 400 years (146_097 days). Convert a day within
++/// one cycle with the calendar library and account for whole cycles in the year.
+ pub(super) fn civil(n: i64) -> (i64, u32, u32) {
+-    use chrono::Datelike;
+-    // CE day of serial `n`, in i128 so no `n` overflows.
+-    let from_ce = i128::from(n) - 25_569 + 719_163;
+-    let (cycles, rest) = (from_ce.div_euclid(146_097), from_ce.rem_euclid(146_097));
+-    match i32::try_from(rest).ok().and_then(chrono::NaiveDate::from_num_days_from_ce_opt) {
+-        Some(date) => {
++    let from_epoch = i128::from(n) - 25_569;
++    let (cycles, rest) = (from_epoch.div_euclid(146_097), from_epoch.rem_euclid(146_097));
++    let epoch = time::OffsetDateTime::UNIX_EPOCH.to_julian_day();
++    match time::Date::from_julian_day(epoch + rest as i32) {
++        Ok(date) => {
+             let y = i128::from(date.year()) + cycles * 400;
+-            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), date.month(), date.day())
++            (i64::try_from(y).unwrap_or(if y < 0 { i64::MIN } else { i64::MAX }), u32::from(u8::from(date.month())), u32::from(date.day()))
+         }
+-        // Unreachable: every `rest` in 0..146_097 is a valid CE day.
+-        None => (1900, 1, 1),
++        // Each lookup is between 1970 and 2369.
++        Err(_) => (1900, 1, 1),
+     }
+ }
+ 
+diff --git a/src/read/chart/tests.rs b/src/read/chart/tests.rs
+index 22a0b5c..15439ce 100644
+--- a/src/read/chart/tests.rs
++++ b/src/read/chart/tests.rs
+@@ -431,11 +431,11 @@ fn axis_format_code_length_is_capped() {
+ }
+ 
+ #[test]
+-fn civil_is_exact_beyond_chronos_range() {
++fn civil_is_exact_across_many_gregorian_cycles() {
+     // Serial 1 is 1899-12-31, serial 60 Excel's phantom 1900-02-29 handled by `excel_stamp`.
+     assert_eq!(civil(1), (1899, 12, 31));
+-    // Past `NaiveDate`'s ±262143 the 400-year cycles carry the year, exactly, both sides of
+-    // the epoch; values from the pre-chrono proleptic Gregorian formula.
++    // The 400-year cycles carry the year on both sides of the epoch. Expected values
++    // come from the original Gregorian conversion.
+     assert_eq!(civil(100_000_000), (275_690, 9, 11));
+     assert_eq!(civil(-100_000_000), (-271_891, 4, 18));
+     // The extremes must not overflow or panic (i128 intermediates).

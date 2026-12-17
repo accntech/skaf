@@ -1,0 +1,87 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index eaef80d..7f38669 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -56,36 +56,6 @@ name = "gpui_base"
+ path = "src/lib.rs"
+ doctest = false
+ 
+-[[test]]
+-name = "block_surface"
+-path = "tests/block_surface.rs"
+-
+-[[test]]
+-name = "element_ext"
+-path = "tests/element_ext.rs"
+-
+-[[test]]
+-name = "html_paragraph_ids"
+-path = "tests/html_paragraph_ids.rs"
+-
+-[[test]]
+-name = "selection_focus"
+-path = "tests/selection_focus.rs"
+-
+-[[test]]
+-name = "text_host"
+-path = "tests/text_host.rs"
+-
+-[[bench]]
+-name = "motion"
+-path = "benches/motion.rs"
+-harness = false
+-
+-[[bench]]
+-name = "text_view_scroll"
+-path = "benches/text_view_scroll.rs"
+-harness = false
+-
+ [dependencies.aho-corasick]
+ version = "1.1.3"
+ 
+@@ -251,7 +221,7 @@ version = "1.0"
+ features = ["js"]
+ 
+ [target.'cfg(target_os = "linux")'.dependencies.ashpd]
+-version = "0.13"
++version = "0.14.3"
+ features = [
+     "async-io",
+     "settings",
+diff --git a/src/global_state.rs b/src/global_state.rs
+index fccb190..ba4d50c 100644
+--- a/src/global_state.rs
++++ b/src/global_state.rs
+@@ -7,7 +7,7 @@ use std::{
+ #[cfg(target_family = "wasm")]
+ use web_time::Instant;
+ 
+-use gpui::{App, Bounds, Entity, Global, OwnedMenu, Pixels, Point};
++use gpui::{App, Bounds, Entity, Global, Menu, Pixels, Point};
+ 
+ use crate::text::TextViewState;
+ 
+@@ -20,7 +20,7 @@ pub struct DeferredPopover(Rc<()>);
+ 
+ /// Application-wide state shared by Base behaviors.
+ pub struct GlobalState {
+-    app_menus: Vec<OwnedMenu>,
++    app_menus: Vec<Menu>,
+     deferred_popovers: Vec<Weak<()>>,
+     suppress_text_selection: bool,
+     /// The text views being prepainted or painted, innermost last. Kept
+@@ -131,12 +131,12 @@ impl GlobalState {
+     pub fn begin_selection_frame(&self) {}
+ 
+     /// Returns the application menus.
+-    pub fn app_menus(&self) -> &[OwnedMenu] {
++    pub fn app_menus(&self) -> &[Menu] {
+         &self.app_menus
+     }
+ 
+     /// Replaces the application menus.
+-    pub fn set_app_menus(&mut self, menus: Vec<OwnedMenu>) {
++    pub fn set_app_menus(&mut self, menus: Vec<Menu>) {
+         self.app_menus = menus;
+     }
+ 

@@ -19,5 +19,6 @@ case $("$dx" --version 2>/dev/null || true) in
         ;;
 esac
 
+cargo xtask prepare
 CARGO_INCREMENTAL=0 exec "$dx" serve --hot-patch --package baya-pdf \
     --features hot-reload --locked --open false "$@"

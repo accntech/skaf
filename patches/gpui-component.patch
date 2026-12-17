@@ -1,0 +1,169 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 9e093ad..195f027 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -293,6 +293,9 @@ path = "tests/integration/main.rs"
+ name = "table_bench"
+ path = "tests/table_bench.rs"
+ 
++[dependencies]
++pastey = "0.2.3"
++
+ [dependencies.anyhow]
+ version = "1"
+ 
+@@ -349,9 +352,6 @@ version = "0.2"
+ [dependencies.once_cell]
+ version = "1.19.0"
+ 
+-[dependencies.paste]
+-version = "1"
+-
+ [dependencies.regex]
+ version = "1"
+ 
+diff --git b/PATCH.md b/PATCH.md
+new file mode 100644
+index 0000000..b5305e2
+--- /dev/null
++++ b/PATCH.md
+@@ -0,0 +1,4 @@
++# Local GPUI Component patch
++
++Based on [gpui-component 1.0.0](https://crates.io/crates/gpui-component/1.0.0), upstream commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`.
++Use pastey in the color palette macros. Remove this override when the upstream release migrates away from paste. The pinned GPUI revision also uses typed font tags and the Menu API.
+diff --git a/src/menu/app_menu_bar.rs b/src/menu/app_menu_bar.rs
+index 513bad2..f861fda 100644
+--- a/src/menu/app_menu_bar.rs
++++ b/src/menu/app_menu_bar.rs
+@@ -10,7 +10,7 @@ use crate::{
+ };
+ use gpui::{
+     App, AppContext as _, ClickEvent, Context, DismissEvent, Entity, FocusHandle, Focusable,
+-    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, OwnedMenu, ParentElement,
++    InteractiveElement as _, IntoElement, KeyBinding, MouseButton, Menu, ParentElement,
+     Render, Role, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Subscription,
+     Window, anchored, deferred, div, prelude::FluentBuilder, px,
+ };
+@@ -50,7 +50,7 @@ impl AppMenuBar {
+     /// Reload the menus from the app.
+     pub fn reload(&mut self, cx: &mut Context<Self>) {
+         let menu_bar = cx.entity();
+-        let menus: Vec<OwnedMenu> = GlobalState::global(cx)
++        let menus: Vec<Menu> = GlobalState::global(cx)
+             .app_menus()
+             .iter()
+             .cloned()
+@@ -149,7 +149,7 @@ pub(super) struct AppMenu {
+     menu_bar: Entity<AppMenuBar>,
+     ix: usize,
+     name: SharedString,
+-    menu: OwnedMenu,
++    menu: Menu,
+     popup_menu: Option<Entity<PopupMenu>>,
+ 
+     _subscription: Option<Subscription>,
+@@ -158,7 +158,7 @@ pub(super) struct AppMenu {
+ impl AppMenu {
+     pub(super) fn new(
+         ix: usize,
+-        menu: &OwnedMenu,
++        menu: &Menu,
+         menu_bar: Entity<AppMenuBar>,
+         cx: &mut App,
+     ) -> Entity<Self> {
+diff --git a/src/menu/popup_menu.rs b/src/menu/popup_menu.rs
+index 235aa01..ef2827f 100644
+--- a/src/menu/popup_menu.rs
++++ b/src/menu/popup_menu.rs
+@@ -13,7 +13,7 @@ use gpui::{
+     StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
+     prelude::FluentBuilder, px, rems,
+ };
+-use gpui::{ClickEvent, Half, MouseDownEvent, OwnedMenuItem, Point, Subscription};
++use gpui::{ClickEvent, Half, MouseDownEvent, MenuItem, Point, Subscription};
+ use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
+ 
+ use std::collections::HashSet;
+@@ -888,11 +888,11 @@ impl PopupMenu {
+         cx: &mut Context<Self>,
+     ) -> Self
+     where
+-        I: Into<OwnedMenuItem>,
++        I: Into<MenuItem>,
+     {
+         for item in items {
+             match item.into() {
+-                OwnedMenuItem::Action {
++                MenuItem::Action {
+                     name,
+                     action,
+                     checked,
+@@ -908,15 +908,15 @@ impl PopupMenu {
+                             .checked(checked),
+                     )
+                 }
+-                OwnedMenuItem::Separator => {
++                MenuItem::Separator => {
+                     self = self.separator();
+                 }
+-                OwnedMenuItem::Submenu(submenu) => {
++                MenuItem::Submenu(submenu) => {
+                     self = self.submenu(submenu.name, window, cx, move |menu, window, cx| {
+                         menu.with_menu_items(submenu.items.clone(), window, cx)
+                     })
+                 }
+-                OwnedMenuItem::SystemMenu(_) => {}
++                MenuItem::SystemMenu(_) => {}
+             }
+         }
+ 
+diff --git a/src/theme/color.rs b/src/theme/color.rs
+index 2e98390..68ac6b7 100644
+--- a/src/theme/color.rs
++++ b/src/theme/color.rs
+@@ -604,7 +604,7 @@ where
+ 
+ macro_rules! color_method {
+     ($color:tt, $scale:tt) => {
+-        paste::paste! {
++        pastey::paste! {
+             #[inline]
+             #[allow(unused)]
+             pub fn [<$color _ $scale>]() -> Hsla {
+@@ -620,7 +620,7 @@ macro_rules! color_method {
+ 
+ macro_rules! color_methods {
+     ($color:tt) => {
+-        paste::paste! {
++        pastey::paste! {
+             /// Get color by scale number.
+             ///
+             /// The possible scale numbers are:
+diff --git a/src/time/time_field.rs b/src/time/time_field.rs
+index 59d3932..60321c2 100644
+--- a/src/time/time_field.rs
++++ b/src/time/time_field.rs
+@@ -1,6 +1,3 @@
+-#[cfg(not(feature = "gpui-fast"))]
+-use std::sync::Arc;
+-
+ use gpui::{
+     App, ElementId, Entity, Focusable as _, FontFeatures, IntoElement, ParentElement as _,
+     RenderOnce, StyleRefinement, Styled, Window, div, prelude::FluentBuilder as _,
+@@ -17,14 +14,7 @@ pub use gpui_base::{HourCycle, TimeFieldEvent, TimeFieldState, TimePrecision, Ti
+ /// Digits of equal width (OpenType `tnum`), so a value that changes while it
+ /// is edited keeps its width instead of shifting with each digit.
+ pub(crate) fn tabular_figures() -> FontFeatures {
+-    #[cfg(feature = "gpui-fast")]
+-    {
+-        FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
+-    }
+-    #[cfg(not(feature = "gpui-fast"))]
+-    {
+-        FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
+-    }
++    FontFeatures::new([(gpui::FontFeatureTag::expect_valid(*b"tnum"), 1)])
+ }
+ 
+ /// Both period labels stacked in one grid cell, the inactive one transparent,

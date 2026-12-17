@@ -1,0 +1,2 @@
+# Patches are SHA-256 verified and include literal upstream whitespace.
+patches/*.patch -text -whitespace
