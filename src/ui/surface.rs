@@ -176,6 +176,23 @@ pub fn painted(window: &Window) -> impl Iterator<Item = (PathPaint, Vec<PathCurv
     })
 }
 
+#[cfg(test)]
+pub fn assert_menu_contours(view: &mut gpui::VisualTestContext) {
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    for selector in ["menu-panel", "menu-highlight"] {
+        let bounds = view
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
+        view.update(|w, _| {
+            let expected = bounds.scale(w.scale_factor());
+            assert!(
+                painted(w).any(|(paint, curves)| paint.bounds == expected && curves.len() >= 32),
+                "{selector} must paint a continuous contour at {expected:?}"
+            );
+        });
+    }
+}
+
 #[test]
 fn corners_meet_the_edge_tangentially_without_overshooting() {
     for (width, height, radius) in [

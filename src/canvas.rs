@@ -848,7 +848,7 @@ impl Editor {
         let digits = count.to_string().len().max(2);
         // Each extra digit needs space in both the page field and the total.
         let extra_width = px(16. * (digits - 2) as f32);
-        let compact = viewport.size.width < px(500.) + extra_width;
+        let compact = viewport.size.width < px(if focus { 500. } else { 504. }) + extra_width;
         let show_fit = viewport.size.width >= px(400.) + extra_width;
         let fit = self
             .active
@@ -1021,7 +1021,7 @@ impl Editor {
                             .selected(self.continuous()),
                         )
                     })
-                    .when(!focus, |s| s.child(self.alignment_button(compact, cx)))
+                    .when(!focus, |s| s.child(self.alignment_button(target, cx)))
                     .when(focus, |s| {
                         s.when(!compact, |s| s.child(rule(c))).child(
                             button(

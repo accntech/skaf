@@ -1,15 +1,11 @@
 //! Canvas alignment uses displayed page coordinates in PDF points.
 use crate::content::handles::{BoxFrame, Control};
-use crate::{Command, Editor, icon};
+use crate::{Command, Editor, icon, ui};
 use gpui::{
     Anchor, Bounds, Context, IntoElement, Pixels, Rgba, Window, fill, point, prelude::*, px, rgba,
     size,
 };
-use gpui_component::{
-    Selectable as _,
-    button::{Button, ButtonVariants as _},
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use serde::{Deserialize, Serialize};
 
 type Point = [f64; 2];
@@ -277,7 +273,7 @@ pub(super) fn paint(
 impl Editor {
     pub(super) fn alignment_button(
         &self,
-        compact: bool,
+        target: Pixels,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let settings = self.prefs.alignment;
@@ -287,17 +283,11 @@ impl Editor {
         } else {
             "Canvas alignment, snapping off"
         };
-        Button::new("canvas-alignment")
-            .debug_selector(|| "canvas-alignment".into())
-            .ghost()
-            .size(px(if compact { 40. } else { 28. }))
-            .flex_none()
-            .p_0()
-            .tooltip("Canvas alignment")
-            .accessibility_label(label)
-            .child(icon("magnet", 16.))
+        ui::action_button("canvas-alignment", label, |_, _, cx| cx.stop_propagation())
+            .size(target)
+            .tip("Canvas alignment")
+            .child(icon("magnet", ui::TOOL_ICON_SIZE))
             .selected(settings.grid || settings.snap_grid || settings.snap_page)
-            .on_click(|_, _, cx| cx.stop_propagation())
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
                 let item = |name: &'static str, change, selected| {
                     let editor = editor.clone();

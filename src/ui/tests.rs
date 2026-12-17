@@ -156,6 +156,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         (480., 320.),
         (499., 320.),
         (500., 320.),
+        (504., 320.),
         (568., 320.),
         (720., 405.),
         (780., 530.),
@@ -182,6 +183,10 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
             "page toolbar {toolbar:?} clips against canvas {canvas:?} at {width}px"
         );
         assert!(toolbar.bottom() <= px(height));
+        if let Some(fit) = view.debug_bounds("fit") {
+            let snap = view.debug_bounds("canvas-alignment").unwrap();
+            assert_eq!(snap.size, fit.size, "Snap and Fit differ at {width}px");
+        }
         for id in ["prev", "jump", "next", "zoom", "canvas-alignment"] {
             let control = view.debug_bounds(id).unwrap();
             assert!(

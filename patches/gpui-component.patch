@@ -24,14 +24,14 @@ index 9e093ad..195f027 100644
  
 diff --git b/PATCH.md b/PATCH.md
 new file mode 100644
-index 0000000..b5305e2
+index 0000000..c7270b6
 --- /dev/null
 +++ b/PATCH.md
 @@ -0,0 +1,4 @@
 +# Local GPUI Component patch
 +
 +Based on [gpui-component 1.0.0](https://crates.io/crates/gpui-component/1.0.0), upstream commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`.
-+Use pastey in the color palette macros. Remove this override when the upstream release migrates away from paste. The pinned GPUI revision also uses typed font tags and the Menu API.
++Use pastey in the color palette macros. The optional MenuSurfaces hook lets the application paint dropdown panels and row highlights. Retire the hook when upstream supports custom menu backgrounds. The pinned GPUI revision also uses typed font tags and the Menu API.
 diff --git a/src/menu/app_menu_bar.rs b/src/menu/app_menu_bar.rs
 index 513bad2..f861fda 100644
 --- a/src/menu/app_menu_bar.rs
@@ -72,11 +72,80 @@ index 513bad2..f861fda 100644
          menu_bar: Entity<AppMenuBar>,
          cx: &mut App,
      ) -> Entity<Self> {
+diff --git a/src/menu/menu_item.rs b/src/menu/menu_item.rs
+index 6e6c468..760922c 100644
+--- a/src/menu/menu_item.rs
++++ b/src/menu/menu_item.rs
+@@ -171,9 +171,24 @@ impl RenderOnce for MenuItemElement {
+                 // element before registering its group, and that fallback keeps
+                 // the pointer's item lit after a key moves the highlight away.
+                 this.when(self.danger, |this| this.text_color(cx.theme().danger))
+-                    .hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
+-                    .when(self.selected, |this| {
+-                        this.bg(highlight_bg).text_color(highlight_fg)
++                    .map(|this| {
++                        if let Some(surfaces) = cx.try_global::<super::MenuSurfaces>() {
++                            // PopupMenu already moves selection on pointer hover or arrow keys.
++                            this.when(self.selected, |this| {
++                                let color = if self.danger {
++                                    cx.theme().danger.opacity(0.12)
++                                } else {
++                                    cx.theme().accent
++                                };
++                                this.child((surfaces.highlight)(color, true))
++                                    .text_color(highlight_fg)
++                            })
++                        } else {
++                            this.hover(|this| this.bg(highlight_bg).text_color(highlight_fg))
++                                .when(self.selected, |this| {
++                                    this.bg(highlight_bg).text_color(highlight_fg)
++                                })
++                        }
+                     })
+                     .when_some(self.on_click, |this, on_click| {
+                         this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
+diff --git a/src/menu/mod.rs b/src/menu/mod.rs
+index a693ede..aad55a6 100644
+--- a/src/menu/mod.rs
++++ b/src/menu/mod.rs
+@@ -1,4 +1,26 @@
+-use gpui::App;
++use crate::ThemeStyled as _;
++use gpui::{AnyElement, App, Hsla, ParentElement, Styled};
++
++/// Optional background layers for menu panels and rows. The host paints
++/// these behind the existing controls, leaving layout and input to GPUI.
++pub struct MenuSurfaces {
++    pub panel: fn(&App) -> AnyElement,
++    pub highlight: fn(color: Hsla, selected: bool) -> AnyElement,
++}
++
++impl gpui::Global for MenuSurfaces {}
++
++pub(crate) fn panel_style<T: Styled + ParentElement>(panel: T, cx: &App) -> T {
++    if let Some(surfaces) = cx.try_global::<MenuSurfaces>() {
++        use crate::ActiveTheme as _;
++        panel
++            .relative()
++            .text_color(cx.theme().popover_foreground)
++            .child((surfaces.panel)(cx))
++    } else {
++        panel.popover_style(cx)
++    }
++}
+ 
+ mod app_menu_bar;
+ mod context_menu;
 diff --git a/src/menu/popup_menu.rs b/src/menu/popup_menu.rs
-index 235aa01..ef2827f 100644
+index 235aa01..34874ff 100644
 --- a/src/menu/popup_menu.rs
 +++ b/src/menu/popup_menu.rs
-@@ -13,7 +13,7 @@ use gpui::{
+@@ -1,4 +1,3 @@
+-use crate::ThemeStyled as _;
+ use crate::actions::{Cancel, Confirm, SelectDown, SelectUp};
+ use crate::actions::{SelectLeft, SelectRight};
+ use crate::beyond_window::ExtendBeyondWindow as _;
+@@ -13,7 +12,7 @@ use gpui::{
      StatefulInteractiveElement, Styled, WeakEntity, Window, anchored, canvas, deferred, div,
      prelude::FluentBuilder, px, rems,
  };
@@ -85,7 +154,7 @@ index 235aa01..ef2827f 100644
  use gpui_base::{LayoutDirection, LogicalStyledExt as _, TestSupportExt as _};
  
  use std::collections::HashSet;
-@@ -888,11 +888,11 @@ impl PopupMenu {
+@@ -888,11 +887,11 @@ impl PopupMenu {
          cx: &mut Context<Self>,
      ) -> Self
      where
@@ -99,7 +168,7 @@ index 235aa01..ef2827f 100644
                      name,
                      action,
                      checked,
-@@ -908,15 +908,15 @@ impl PopupMenu {
+@@ -908,15 +907,15 @@ impl PopupMenu {
                              .checked(checked),
                      )
                  }
@@ -118,6 +187,67 @@ index 235aa01..ef2827f 100644
              }
          }
  
+@@ -1779,7 +1778,7 @@ impl Render for PopupMenu {
+             .on_action(cx.listener(Self::confirm))
+             .on_action(cx.listener(Self::dismiss))
+             .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
+-            .popover_style(cx)
++            .map(|this| crate::menu::panel_style(this, cx))
+             .text_color(cx.theme().popover_foreground)
+             .relative()
+             .occlude()
+diff --git a/src/searchable_list/item.rs b/src/searchable_list/item.rs
+index 55bcd04..baa5e56 100644
+--- a/src/searchable_list/item.rs
++++ b/src/searchable_list/item.rs
+@@ -111,17 +111,25 @@ impl RenderOnce for SearchableListItemElement {
+             .input_text_size(self.size)
+             .list_size(self.size)
+             .refine_style(&self.style)
+-            .when(!self.disabled, |this| {
+-                this.when(!self.selected, |this| {
+-                    this.hover(|this| {
+-                        this.bg(cx.theme().accent.opacity(0.7))
+-                            .text_color(cx.theme().accent_foreground)
++            .map(|this| {
++                let surfaces = cx.try_global::<crate::menu::MenuSurfaces>();
++                let hover = cx.theme().accent.opacity(0.7);
++                this.when(!self.disabled, |this| {
++                    this.when_some(surfaces, |this, surfaces| {
++                        let color = if self.selected { cx.theme().accent } else { hover };
++                        this.child((surfaces.highlight)(color, self.selected))
++                    })
++                    .when(!self.selected, |this| {
++                        this.hover(|this| {
++                            let this = this.text_color(cx.theme().accent_foreground);
++                            if surfaces.is_none() { this.bg(hover) } else { this }
++                        })
+                     })
+                 })
+-            })
+-            .when(self.selected, |this| {
+-                this.bg(cx.theme().tokens.accent)
+-                    .text_color(cx.theme().accent_foreground)
++                .when(self.selected, |this| {
++                    this.when(surfaces.is_none(), |this| this.bg(cx.theme().tokens.accent))
++                        .text_color(cx.theme().accent_foreground)
++                })
+             })
+             .when(self.disabled, |this| {
+                 this.cursor_not_allowed()
+diff --git a/src/select.rs b/src/select.rs
+index 142a75d..01b8ac4 100644
+--- a/src/select.rs
++++ b/src/select.rs
+@@ -642,7 +642,7 @@ where
+                                     Length::Auto => this.w(bounds.size.width),
+                                     Length::Definite(w) => this.w(w),
+                                 })
+-                                .popover_style(cx)
++                                .map(|this| crate::menu::panel_style(this, cx))
+                                 .child(
+                                     List::new(&self.state.list)
+                                         .when_some(
 diff --git a/src/theme/color.rs b/src/theme/color.rs
 index 2e98390..68ac6b7 100644
 --- a/src/theme/color.rs

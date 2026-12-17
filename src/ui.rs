@@ -81,6 +81,37 @@ impl Colors {
 
 pub fn set_theme(dark: bool, window: &mut Window, cx: &mut App) {
     let c = Colors::new(dark);
+    cx.set_global(gpui_component::menu::MenuSurfaces {
+        panel: |cx| {
+            let c = palette(cx);
+            // The menu insets its rows by 4 px. Nest the two contours.
+            div()
+                .id("menu-panel")
+                .debug_selector(|| "menu-panel".into())
+                .absolute()
+                .inset_0()
+                .squircle_frame(surface::CONTROL + px(4.), c.bg, c.line)
+                .shadow_md()
+                .into_any_element()
+        },
+        highlight: |color, selected| {
+            if selected {
+                div()
+                    .id("menu-highlight")
+                    .debug_selector(|| "menu-highlight".into())
+                    .absolute()
+                    .inset_0()
+                    .squircle(surface::CONTROL, color)
+                    .into_any_element()
+            } else {
+                // Searchable selects track pointer hover separately from keyboard selection.
+                surface::face(transparent_black(), transparent_black())
+                    .inset_0()
+                    .hover(move |s| s.text_color(color))
+                    .into_any_element()
+            }
+        },
+    });
     let appearance = if dark {
         WindowAppearance::Dark
     } else {
@@ -97,6 +128,8 @@ pub fn set_theme(dark: bool, window: &mut Window, cx: &mut App) {
         t.input = if dark { rgb(0x3a3a3a) } else { c.line }.into();
         t.primary = c.primary.into();
         t.primary_foreground = c.bg.into();
+        t.popover = c.bg.into();
+        t.popover_foreground = c.fg.into();
         t.ring = c.ring.into();
         t.danger = c.danger.into();
         t.muted = c.footer.into();

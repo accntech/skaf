@@ -760,7 +760,9 @@ mod tests {
             assert!(editor.read(cx).split_setup.as_ref().unwrap().mode(cx) == SplitMode::Count);
         });
         view.simulate_click(dropdown, Modifiers::default());
-        view.simulate_keystrokes("down down down enter");
+        view.simulate_keystrokes("down");
+        crate::ui::surface::assert_menu_contours(&mut view);
+        view.simulate_keystrokes("down down enter");
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
                 let setup = editor.split_setup.as_mut().unwrap();

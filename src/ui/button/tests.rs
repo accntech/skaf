@@ -14,11 +14,27 @@ fn fill(cx: &mut VisualTestContext, id: &'static str) -> Hsla {
         crate::ui::surface::painted(w)
             .find(|(q, _)| {
                 q.bounds.contains(&center)
-                    && q.bounds.size.height == px(32.).scale(w.scale_factor())
+                    && q.bounds.size.height == bounds.size.height.scale(w.scale_factor())
             })
             .and_then(|(q, _)| q.color.as_solid())
             .unwrap_or_else(|| panic!("missing {id} fill"))
     })
+}
+
+#[gpui::test]
+fn selected_snap_and_fit_share_the_same_fill(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(1100.), px(530.)), |w, cx| {
+        let mut prefs = Preferences::default();
+        prefs.alignment.snap_grid = true;
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    assert_eq!(fill(&mut view, "canvas-alignment"), fill(&mut view, "fit"));
 }
 
 #[gpui::test]

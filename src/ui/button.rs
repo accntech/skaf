@@ -68,6 +68,30 @@ impl Styled for Button {
     }
 }
 
+// Dropdown triggers use the same painted face, hover state and focus contour
+// as action buttons. The menu owns the activation and expanded state.
+impl InteractiveElement for Button {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.base.interactivity()
+    }
+}
+
+impl gpui_component::Selectable for Button {
+    fn selected(self, selected: bool) -> Self {
+        self.selected(selected)
+    }
+
+    fn is_selected(&self) -> bool {
+        matches!(self.variant, Variant::Selected)
+    }
+
+    fn open(self, open: bool) -> Self {
+        self.expanded(open)
+    }
+}
+
+impl gpui_component::menu::DropdownMenu for Button {}
+
 impl ParentElement for Button {
     fn extend(&mut self, children: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(children);
@@ -95,20 +119,27 @@ pub fn action_button(
     label: impl Into<SharedString>,
     listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    let id = id.into();
-    let base = gpui_base::Button::new(id.clone())
-        .debug_selector(|| id.to_string())
-        .accessibility_label(label)
-        .flex_none()
-        .border_1()
-        .on_click(listener);
-    Button {
-        id,
-        base,
-        variant: Variant::Ghost,
-        pressed_fill: true,
-        focus: None,
-        children: vec![],
+    let mut button = Button::new(id, label);
+    button.base = button.base.on_click(listener);
+    button
+}
+
+impl Button {
+    pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
+        let id = id.into();
+        let base = gpui_base::Button::new(id.clone())
+            .debug_selector(|| id.to_string())
+            .accessibility_label(label)
+            .flex_none()
+            .border_1();
+        Button {
+            id,
+            base,
+            variant: Variant::Ghost,
+            pressed_fill: true,
+            focus: None,
+            children: vec![],
+        }
     }
 }
 
