@@ -463,9 +463,13 @@ impl Editor {
         self.preview.invalidate();
         self.reset_page_selection(page, cx);
         self.refresh_after_change(cx);
+        self.message_with_undo(message, cx);
+        Ok(())
+    }
+
+    fn message_with_undo(&mut self, message: &'static str, cx: &mut Context<Self>) {
         self.message(message, cx);
         self.notice_action = Some(Command::Undo);
-        Ok(())
     }
 
     fn message(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {

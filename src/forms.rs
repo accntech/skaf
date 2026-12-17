@@ -1003,7 +1003,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Edit, Editor, FieldValue, Panel, Root};
+    use super::{Command, Edit, Editor, FieldValue, Panel, Root};
     use crate::document::Preferences;
     use baya_pdf_engine::{Changes, FieldProps, NewField, Protection};
     use gpui::{
@@ -1011,6 +1011,85 @@ mod tests {
         size,
     };
     use gpui_component::input::{Copy, Cut};
+
+    #[gpui::test]
+    fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
+            let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(entity.clone());
+            Root::new(entity, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|_, cx| {
+            editor.update(cx, |e, cx| {
+                let name = e.doc().unwrap().info.fields[0].name.clone();
+                e.edit(
+                    Edit::SetFieldValue {
+                        name,
+                        value: FieldValue::Text("Fresh snow".into()),
+                    },
+                    cx,
+                )
+                .unwrap();
+                e.annotate(
+                    baya_pdf_engine::Shape::Note {
+                        at: [80., 300.],
+                        icon: Default::default(),
+                    },
+                    "Check forecast".into(),
+                    None,
+                    cx,
+                )
+                .unwrap();
+            });
+        });
+        for (command, message) in [
+            (Command::ResetForm, "Fields reset"),
+            (Command::Flatten, "PDF flattened"),
+        ] {
+            view.update(|w, cx| {
+                editor.update(cx, |e, cx| {
+                    let flatten = matches!(command, Command::Flatten);
+                    e.dispatch(command, w, cx);
+                    assert!(e.dialog.is_none());
+                    assert_eq!(e.toast.as_ref().unwrap().1, message);
+                    assert!(matches!(e.notice_action, Some(Command::Undo)));
+                    let info = &e.doc().unwrap().info;
+                    if flatten {
+                        assert!(info.fields.is_empty());
+                        assert!(
+                            !info
+                                .annotations
+                                .iter()
+                                .any(|a| a.contents.as_deref() == Some("Check forecast"))
+                        );
+                    } else {
+                        assert_ne!(info.fields[0].value.as_deref(), Some("Fresh snow"));
+                    }
+                });
+                w.draw(cx).clear(cx);
+            });
+            let undo = view.debug_bounds("toast-action").unwrap();
+            view.simulate_click(undo.center(), Modifiers::default());
+            view.update(|_, cx| {
+                let e = editor.read(cx);
+                let info = &e.doc().unwrap().info;
+                assert_eq!(info.fields[0].value.as_deref(), Some("Fresh snow"));
+                assert!(
+                    info.annotations
+                        .iter()
+                        .any(|a| a.contents.as_deref() == Some("Check forecast"))
+                );
+                assert!(e.toast.is_none() && e.notice_action.is_none());
+            });
+        }
+    }
 
     #[gpui::test]
     fn form_choices_and_tab_navigation_work_without_a_mouse(cx: &mut TestAppContext) {

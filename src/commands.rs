@@ -89,10 +89,11 @@ pub enum Command {
     SetCommentLock(review::CommentTarget),
     SetContentLock(bool),
     FormatMark(usize, usize),
-    RemoveNote(usize, usize),
+    RemoveNote(review::CommentTarget),
     Field(usize),
     Unprotect,
     ResetForm,
+    Flatten,
 }
 
 impl Command {
@@ -508,13 +509,26 @@ impl Editor {
             Compress => self.compress_document(window, cx)?,
             Layer(i) => self.toggle_layer(i, page, cx)?,
             Attachment(i) => self.export_attachment(i, window, cx)?,
-            RemoveNote(page, index) => self.confirm_deletion(page, index, window, cx)?,
+            RemoveNote(target) => self.delete_comment(target, cx)?,
             Field(n) => self.open_form_field(n, window, cx)?,
             Unprotect => {
                 self.edit(Edit::RemoveProtection, cx)?;
                 self.message("Protection removed. Save to apply.", cx);
             }
-            ResetForm => self.show(Form::ResetFields, window, cx),
+            ResetForm => {
+                self.edit(Edit::ResetForm { names: None }, cx)?;
+                self.message_with_undo("Fields reset", cx);
+            }
+            Flatten => {
+                self.edit(
+                    Edit::Flatten {
+                        comments: true,
+                        fields: true,
+                    },
+                    cx,
+                )?;
+                self.message_with_undo("PDF flattened", cx);
+            }
         }
         if !self.grid
             || self
@@ -777,8 +791,7 @@ impl Editor {
         );
         self.edit(Edit::DeletePages { pages }, cx)?;
         self.goto(first, cx);
-        self.message("Pages deleted", cx);
-        self.notice_action = Some(Command::Undo);
+        self.message_with_undo("Pages deleted", cx);
 
         Ok(())
     }

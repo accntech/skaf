@@ -152,7 +152,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("stamp", "Watermark", Ask(Form::Watermark)),
             ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
             ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-            ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
+            ("layers-2", "Flatten PDF", Flatten),
             ("bookmark-plus", "Add bookmark", Ask(Form::Bookmark)),
             ("panel-left", "Toggle navigation", ToggleLeft),
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
@@ -186,23 +186,19 @@ fn heading(title: &str, c: Colors) -> Div {
 impl Editor {
     fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ui::Control {
         let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid);
-        let rectangle = matches!(cmd, Mode(Tool::Box));
+        let tip = match cmd {
+            Mode(Tool::Box) => Some(review::RECTANGLE_TOOLTIP),
+            Flatten => Some("Flatten PDF · Merge comments and form fields into each page."),
+            ResetForm => Some("Reset fields · Restore the PDF’s default form values."),
+            _ => None,
+        };
         active(
-            bind(
-                title,
-                if rectangle {
-                    review::RECTANGLE_TOOLTIP
-                } else {
-                    title
-                },
-                cmd,
-                cx,
-            ),
+            bind(title, tip.unwrap_or(title), cmd, cx),
             selected,
             self.colors(),
         )
-        .when(rectangle, |entry| {
-            entry.tooltip(|_, cx| ui::tooltip(review::RECTANGLE_TOOLTIP, cx))
+        .when_some(tip, |entry, text| {
+            entry.tooltip(move |_, cx| ui::tooltip(text, cx))
         })
         .w_full()
         .gap(px(11.))
@@ -516,7 +512,7 @@ impl Editor {
                 qr_tool(),
                 ("stamp", "Watermark", Ask(Form::Watermark)),
                 ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
-                ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
+                ("layers-2", "Flatten PDF", Flatten),
                 ("files", "Page tools", TogglePanel(Panel::Pages)),
             ]
             .into_iter()
@@ -545,7 +541,7 @@ impl Editor {
                 ("stamp", "Watermark", Ask(Form::Watermark)),
                 ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
                 ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-                ("layers-2", "Flatten PDF", Ask(Form::Flatten)),
+                ("layers-2", "Flatten PDF", Flatten),
                 ("copy", "Duplicate page", Duplicate),
                 ("file-plus", "Insert blank page", Blank),
                 ("file-input", "Insert from file", Pick(crate::Pick::Insert)),

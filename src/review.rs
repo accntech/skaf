@@ -371,32 +371,19 @@ impl Editor {
         Ok(())
     }
 
-    pub(super) fn confirm_deletion(
+    pub(super) fn delete_comment(
         &mut self,
-        page: usize,
-        index: usize,
-        w: &mut Window,
+        target: CommentTarget,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let mut structure =
-            Threads::new(&self.doc().context("Open a PDF first.")?.info.annotations);
-        let root = structure
-            .items
-            .iter()
-            .find(|a| key(a) == (page, index))
-            .context("This comment no longer exists.")?;
-        ensure!(!root.locked, "This comment is locked.");
-        // PDF deletion follows reply references in this page's annotation array.
-        structure.children.retain(|(parent_page, _), children| {
-            children.retain(|a| a.page == page);
-            *parent_page == page
-        });
-        let count = structure
-            .branch(root, &mut HashSet::new())
-            .len()
-            .saturating_sub(1);
-        self.show(Form::DeleteThread(page, index, count), w, cx);
-        Ok(())
+        let annotation = target.resolve(self.doc().context("Open a PDF first.")?)?;
+        ensure!(!annotation.locked, "This comment is locked.");
+        let (page, index) = target.key;
+        self.apply_canvas_deletion(
+            Edit::DeleteAnnotation { page, index },
+            "Comment deleted",
+            cx,
+        )
     }
 
     fn excerpt(&self, a: &Annotation) -> Option<String> {
@@ -963,14 +950,14 @@ fn comment_menu(
             })
             .item(item("Lock", "lock", change.lock_command()))
             .separator()
-            .item(item("Delete comment", "trash", Command::RemoveNote(page, index)).danger())
+            .item(item("Delete comment", "trash", Command::RemoveNote(change)).danger())
         },
     )
 }
 
 #[cfg(test)]
 mod tests {
-    use super::toolbar_origin;
+    use super::{CommentTarget, toolbar_origin};
     use crate::{Command, Edit, Editor, Form, Preferences, Root};
     use baya_pdf_engine::Shape;
     use baya_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
@@ -1178,7 +1165,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn deletion_warns_about_replies_and_undo_clears_the_notice(cx: &mut TestAppContext) {
+    fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut TestAppContext) {
         cx.update(|cx| {
             gpui_component::init(cx);
             cx.set_reduce_motion(true);
@@ -1206,6 +1193,24 @@ mod tests {
                         cx,
                     )
                     .unwrap();
+                let delete_and_undo =
+                    |editor: &mut Editor, w: &mut gpui::Window, cx: &mut gpui::Context<Editor>| {
+                        let doc = editor.doc().unwrap();
+                        let target = CommentTarget::for_row(doc, &doc.info.annotations[0]);
+                        editor.dispatch(Command::RemoveNote(target), w, cx);
+                        assert!(editor.dialog.is_none());
+                        assert!(editor.doc().unwrap().info.annotations.is_empty());
+                        assert!(matches!(&editor.notice_action, Some(Command::Undo)));
+                        editor.dispatch(Command::Undo, w, cx);
+                        assert_eq!(
+                            editor.doc().unwrap().info.annotations[0]
+                                .contents
+                                .as_deref(),
+                            Some("Question")
+                        );
+                        assert!(editor.toast.is_none() && editor.notice_action.is_none());
+                    };
+                delete_and_undo(editor, w, cx);
                 let index = editor.doc().unwrap().info.annotations[0].index;
                 for reply in ["First", "Second"] {
                     editor
@@ -1220,15 +1225,7 @@ mod tests {
                         )
                         .unwrap();
                 }
-                editor.dispatch(Command::RemoveNote(0, index), w, cx);
-                assert!(matches!(
-                    editor.dialog.as_ref().map(|d| &d.form),
-                    Some(Form::DeleteThread(0, _, 2))
-                ));
-                editor.dispatch(Command::Accept, w, cx);
-                assert!(editor.doc().unwrap().info.annotations.is_empty());
-                assert!(matches!(&editor.notice_action, Some(Command::Undo)));
-                editor.dispatch(Command::Undo, w, cx);
+                delete_and_undo(editor, w, cx);
                 assert_eq!(
                     editor
                         .doc()
@@ -1240,7 +1237,6 @@ mod tests {
                         .count(),
                     2
                 );
-                assert!(editor.toast.is_none() && editor.notice_action.is_none());
             })
         });
     }

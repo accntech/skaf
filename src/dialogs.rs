@@ -43,8 +43,6 @@ pub enum Form {
     Bookmark,
     CommentAuthor,
     DuplicateFields(Vec<usize>, usize),
-    ResetFields,
-    DeleteThread(usize, usize, usize),
     More,
     CompactTools,
     PageView,
@@ -61,7 +59,6 @@ pub enum Form {
     QrCode,
     Watermark,
     NumberPages,
-    Flatten,
 }
 
 impl Form {
@@ -323,13 +320,6 @@ impl Editor {
                 "Add",
                 Some("1".into()),
             ),
-            Form::Flatten => (
-                "Flatten PDF?",
-                "Merge comments and fields into each page. Save a copy to keep the original."
-                    .into(),
-                "Flatten",
-                None,
-            ),
             Form::Error(msg) => ("Couldn’t complete the action", msg.clone(), "OK", None),
             Form::MissingRecent(path) => (
                 "File not found",
@@ -369,22 +359,6 @@ impl Editor {
                 "Duplicate pages",
                 "Choose how answers on copied pages relate to the originals.".into(),
                 "Make independent copies",
-                None,
-            ),
-            Form::ResetFields => (
-                "Reset form fields?",
-                "Restore the PDF’s default values. You can undo this.".into(),
-                "Reset fields",
-                None,
-            ),
-            Form::DeleteThread(_, _, count) => (
-                "Delete comment?",
-                match count {
-                    0 => "This removes the selected comment. You can undo this.".into(),
-                    1 => "This also deletes one reply. You can undo this.".into(),
-                    n => format!("This also deletes {n} replies. You can undo this."),
-                },
-                "Delete",
                 None,
             ),
             Form::More => ("More tools", String::new(), "Run", None),
@@ -608,14 +582,6 @@ impl Editor {
                 let (_, edit) = self.stamp_edit(d, cx)?;
                 self.edit(edit, cx)?;
             }
-            Form::Flatten => self.edit(
-                Edit::Flatten {
-                    comments: true,
-                    fields: true,
-                },
-                cx,
-            )?,
-
             Form::Print => return self.submit_print(w, cx),
             Form::New(settings) => {
                 let count = number()?;
@@ -672,14 +638,6 @@ impl Editor {
                 self.apply_field(i, options.as_ref(), text, cx)?;
             }
             Form::DuplicateFields(pages, at) => self.copy_form_pages(pages, at, true, cx)?,
-            Form::ResetFields => self.edit(Edit::ResetForm { names: None }, cx)?,
-            Form::DeleteThread(page, index, _) => {
-                self.apply_canvas_deletion(
-                    Edit::DeleteAnnotation { page, index },
-                    "Comment deleted",
-                    cx,
-                )?;
-            }
             Form::Output(f) => {
                 self.accept_output(f, w, cx)?;
                 return Ok(());
