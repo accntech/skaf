@@ -5,6 +5,32 @@ use gpui::{
 };
 use std::time::Duration;
 
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn fullscreen_titlebar_reclaims_the_window_controls_space(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let positions = |view: &mut VisualTestContext| {
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        ["home", "active-tab"].map(|id| view.debug_bounds(id).unwrap().left())
+    };
+    for (width, padding) in [(1060., 14.), (500., 8.)] {
+        view.simulate_resize(size(px(width), px(760.)));
+        let normal = positions(&mut view);
+        assert_eq!(normal[0], px(84.));
+        view.dispatch_action(crate::ToggleFullscreen);
+        let [home, tab] = positions(&mut view);
+        assert_eq!(home, px(padding));
+        assert_eq!(tab - home, normal[1] - normal[0]);
+        view.dispatch_action(crate::ToggleFullscreen);
+        assert_eq!(positions(&mut view), normal);
+    }
+}
+
 #[gpui::test]
 fn add_image_is_the_only_image_button_in_the_toolbar_and_inspector(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -966,8 +992,8 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
     };
     let before_focus = reading_point(&mut view);
 
-    view.dispatch_action(crate::ToggleFocusMode);
-    draw(&mut view);
+    click(&mut view, "titlebar-focus");
+    assert!(view.debug_bounds("titlebar-focus").is_none());
     assert!(view.debug_bounds("exit-focus").is_some());
     assert!(view.debug_bounds("focus-fade-top").is_some());
     assert!(view.debug_bounds("focus-fade-bottom").is_some());
@@ -996,7 +1022,9 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
 
     view.simulate_keystrokes("escape");
     draw(&mut view);
+    assert!(!view.update(|w, _| w.is_fullscreen()));
     assert_eq!(scroll.bounds(), original);
+    assert!(view.debug_bounds("titlebar-focus").is_some());
     assert!(view.debug_bounds("tools").is_some());
     assert!(view.debug_bounds("exit-focus").is_none());
     assert!(view.debug_bounds("focus-fade-top").is_none());
@@ -1027,6 +1055,19 @@ fn focus_motion_view(cx: &mut TestAppContext) -> (VisualTestContext, gpui::Entit
     view.dispatch_action(crate::ToggleFocusMode);
     view.update(|w, cx| w.draw(cx).clear(cx));
     (view, editor.unwrap())
+}
+
+#[gpui::test]
+fn escape_from_focus_mode_returns_to_a_normal_window(cx: &mut TestAppContext) {
+    let (mut view, editor) = focus_motion_view(cx);
+    view.dispatch_action(crate::ToggleFullscreen);
+    assert!(view.update(|w, _| w.is_fullscreen()));
+
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| {
+        assert!(editor.read(cx).focus_mode.is_none());
+        assert!(!w.is_fullscreen());
+    });
 }
 
 #[gpui::test]

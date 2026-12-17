@@ -199,10 +199,11 @@ impl Editor {
         }
     }
 
-    fn titlebar(&self, width: f32, cx: &Context<Self>) -> Div {
+    fn titlebar(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let compact = compact_workspace(width);
         let phone = width < 520.;
+        let document = self.doc().filter(|_| !self.combine_open());
         let tabs = self.session.docs().iter().map(|doc| {
             let on = self.active == Some(doc.id) && !self.combine_open();
             let id = doc.id;
@@ -253,7 +254,9 @@ impl Editor {
             .gap(px(if compact { 4. } else { 8. }))
             .border_b_1()
             .border_color(c.line)
-            .when(cfg!(target_os = "macos"), |s| s.pl(px(84.)))
+            .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |s| {
+                s.pl(px(84.))
+            })
             .child(
                 btn("home", "house", "Home", Command::Home, cx)
                     .when(compact, |b| b.size(px(TOUCH_TARGET))),
@@ -301,29 +304,18 @@ impl Editor {
                     }),
             )
             .when_some(
-                self.doc().filter(|_| !self.combine_open() && !compact),
+                document.filter(|doc| !compact && doc.security_pending()),
                 |s, doc| {
-                    let status = if doc.security_pending() {
-                        if doc.security_summary().is_some() {
-                            "Save to protect"
-                        } else {
-                            "Save to remove protection"
-                        }
-                    } else if doc.dirty || doc.path.is_none() {
-                        "Unsaved"
-                    } else {
-                        "Saved"
-                    };
                     s.child(
                         div()
                             .flex_none()
                             .text_size(px(12.))
-                            .text_color(if doc.security_pending() {
-                                c.accent
+                            .text_color(c.accent)
+                            .child(if doc.security_summary().is_some() {
+                                "Save to protect"
                             } else {
-                                c.muted
-                            })
-                            .child(status),
+                                "Save to remove protection"
+                            }),
                     )
                 },
             )
@@ -352,6 +344,19 @@ impl Editor {
                     )
                     .size(px(TOUCH_TARGET)),
                 )
+            })
+            .when(!phone && document.is_some(), |s| {
+                s.child(btn(
+                    "titlebar-focus",
+                    "focus",
+                    if cfg!(target_os = "macos") {
+                        "Focus mode  ⇧⌘F"
+                    } else {
+                        "Focus mode  Ctrl+Shift+F"
+                    },
+                    Command::ToggleFocusMode,
+                    cx,
+                ))
             })
             .when(!phone, |s| {
                 s.child(btn(
@@ -1339,7 +1344,7 @@ impl Render for Editor {
                     s.open_paths(paths.paths().to_vec(), w, cx);
                 }
             }))
-            .when(!focus, |s| s.child(self.titlebar(width, cx)));
+            .when(!focus, |s| s.child(self.titlebar(width, window, cx)));
         root = self.menu_actions(root, window, cx);
         window.set_window_edited(self.dirty());
         root = self.workspace_body(root, layout, window, cx);

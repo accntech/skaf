@@ -20,10 +20,17 @@ pub(crate) struct FocusMode {
 }
 
 impl Editor {
-    pub(crate) fn toggle_focus_mode(&mut self, cx: &mut Context<Self>) -> Result<()> {
+    pub(crate) fn toggle_focus_mode(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         self.id()?;
         if self.focus_mode.is_some() {
             self.leave_focus_mode();
+            if window.is_fullscreen() {
+                window.toggle_fullscreen();
+            }
             return Ok(());
         }
         if !self.continuous() || self.grid {
