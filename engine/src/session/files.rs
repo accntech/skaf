@@ -16,6 +16,14 @@ enum Office {
     Refuse,
 }
 
+/// A PDF source and its positions in a grouped combine operation.
+pub struct GroupedCombineSource<'a> {
+    pub title: String,
+    pub bytes: Arc<Vec<u8>>,
+    pub password: Option<&'a str>,
+    pub runs: Vec<(usize, Option<String>)>,
+}
+
 impl Session {
     /// The page count of another PDF (Replace Pages, Insert Pages dialogs).
     pub fn page_count_of(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<usize, EditError> {
@@ -574,6 +582,54 @@ impl Session {
         let out = baya_pdf_organize::combine_grouped_with(&runs, field_conflicts)?;
         let bytes = self.write_new(&out.doc)?;
         Ok(Combined { bytes, renamed_fields: out.renamed_fields })
+    }
+
+    /// Import grouped sources without keeping all PDF bytes in memory. Each
+    /// source starts at its first run and can occur again at later positions.
+    pub fn combine_grouped_each<'a, I, E>(&self, sources: I) -> Result<Option<Arc<Vec<u8>>>, E>
+    where
+        I: IntoIterator<Item = Result<GroupedCombineSource<'a>, E>>,
+        E: From<EditError>,
+    {
+        enum GroupError<E> {
+            Load(E),
+            Import(baya_pdf_organize::OrganizeError),
+        }
+        impl<E> From<baya_pdf_organize::OrganizeError> for GroupError<E> {
+            fn from(error: baya_pdf_organize::OrganizeError) -> Self {
+                Self::Import(error)
+            }
+        }
+
+        let mut sources = sources.into_iter().peekable();
+        if sources.peek().is_none() {
+            return Ok(None);
+        }
+        let loaded = sources.map(|source| {
+            let GroupedCombineSource { title, bytes, password, runs } = source?;
+            let document = open_source_with(&title, &bytes, password)?;
+            let n = baya_pdf_organize::page_count(&document).map_err(EditError::from)?;
+            let runs = runs
+                .into_iter()
+                .map(|(position, range)| {
+                    let range = range.as_deref().map(str::trim).filter(|r| !r.is_empty());
+                    let pages = range
+                        .map(|r| {
+                            baya_pdf_print::select_pages(n, Some(r), &[], baya_pdf_print::Subset::All, false)
+                                .map_err(|e| EditError::Print(format!("{title}: {e}")))
+                        })
+                        .transpose()?;
+                    Ok::<_, EditError>((position, pages))
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok::<_, E>(baya_pdf_organize::CombineGroup { document, title, runs })
+        });
+        let loaded = loaded.map(|group| group.map_err(GroupError::Load));
+        let out = baya_pdf_organize::combine_ordered_groups(loaded, baya_pdf_organize::FieldConflicts::Rename).map_err(|error| match error {
+            GroupError::Load(error) => error,
+            GroupError::Import(error) => E::from(EditError::from(error)),
+        })?;
+        Ok(Some(self.write_new(&out.doc)?))
     }
 
     /// Capture working bytes and their editing credential for an output job.

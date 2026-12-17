@@ -293,78 +293,107 @@ pub fn combine_grouped(runs: &[Run<'_>]) -> Result<Document, OrganizeError> {
 
 /// [`combine_grouped`] reporting what the conflict resolution renamed.
 pub fn combine_grouped_with(runs: &[Run<'_>], conflicts: FieldConflicts) -> Result<CombineOutcome, OrganizeError> {
-    // Each group has one position in first-appearance order. A run borrows its selected
-    // range from that group's page list.
-    struct File<'a> {
-        title: &'a str,
-        src: &'a Document,
-        pages: Vec<usize>,
-        count: usize,
-    }
     let mut group_index = HashMap::new();
-    let mut files = Vec::new();
-    let mut slices = Vec::with_capacity(runs.len());
-    for &(group, title, src, chosen) in runs {
-        let at = match group_index.entry(group) {
-            std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                let at = files.len();
-                files.push(File { title, src, pages: Vec::new(), count: crate::page_count(src)? });
-                *entry.insert(at)
-            }
-        };
-        let file = &mut files[at];
-        let start = file.pages.len();
-        if let Some(chosen) = chosen {
-            if let Some(&bad) = chosen.iter().find(|&&index| index >= file.count) {
-                return Err(OrganizeError::NoSuchPage(bad));
-            }
-            file.pages.extend_from_slice(chosen);
-        } else {
-            file.pages.extend(0..file.count);
-        }
-        slices.push((at, start..file.pages.len()));
+    let mut files: Vec<CombineGroup<&Document>> = Vec::new();
+    for (position, &(group, title, document, chosen)) in runs.iter().enumerate() {
+        let at = *group_index.entry(group).or_insert_with(|| {
+            let at = files.len();
+            files.push(CombineGroup { title: title.to_owned(), document, runs: Vec::new() });
+            at
+        });
+        files[at].runs.push((position, chosen.map(<[usize]>::to_vec)));
     }
+    combine_ordered_groups(files.into_iter().map(Ok), conflicts)
+}
+
+/// One document's selected runs. Each run holds its position in the final order
+/// and its page selection. Supply documents in first-run order for bookmark and
+/// field-conflict ordering.
+pub struct CombineGroup<D> {
+    pub title: String,
+    pub document: D,
+    pub runs: Vec<(usize, Option<Vec<usize>>)>,
+}
+
+/// Import each document once, retaining only copied pages and the metadata needed
+/// for final ordering. The first source can remain alive for its output intents.
+pub fn combine_ordered_groups<D, E>(
+    files: impl IntoIterator<Item = Result<CombineGroup<D>, E>>,
+    conflicts: FieldConflicts,
+) -> Result<CombineOutcome, E>
+where
+    D: std::borrow::Borrow<Document>,
+    E: From<OrganizeError>,
+{
+    struct ImportedFile {
+        copies: Vec<ObjRef>,
+        selection: Vec<usize>,
+        labels: crate::labels::SourceLabels,
+    }
+
     let mut out = Document::new_empty();
     let mut marks = Vec::new();
     let mut attachments = Vec::new();
-    let mut copies: Vec<Vec<ObjRef>> = Vec::with_capacity(files.len());
+    let mut imported_files = Vec::new();
     let mut renamed_fields = Vec::new();
-    let mut standard: Option<(crate::pdfx::PrintStandard, &Document, HashMap<ObjRef, ObjRef>)> = None;
-    let mut agreed = true;
+    let mut agreement = Agreement::Empty;
+    let mut slices = Vec::new();
     let mut at = 0;
-    for file in &files {
-        let imported = import_pages_mapped(&mut out, file.src, &file.pages, at, conflicts)?;
+    for file in files {
+        let CombineGroup { title, document, runs } = file?;
+        let src = document.borrow();
+        let count = crate::page_count(src)?;
+        let mut selection = Vec::new();
+        let file_index = imported_files.len();
+        for (ordinal, chosen) in runs {
+            let start = selection.len();
+            if let Some(chosen) = chosen {
+                if let Some(&bad) = chosen.iter().find(|&&index| index >= count) {
+                    return Err(OrganizeError::NoSuchPage(bad).into());
+                }
+                selection.extend(chosen);
+            } else {
+                selection.extend(0..count);
+            }
+            slices.push((ordinal, file_index, start..selection.len()));
+        }
+        let imported = import_pages_mapped(&mut out, src, &selection, at, conflicts)?;
         at += imported.pages.len();
         renamed_fields.extend(imported.renamed_fields);
         if let Some(&first) = imported.pages.first() {
-            marks.push(Mark { title: file.title.to_string(), page: first, outline: source_outline(file.src, imported.page_map, true) });
+            marks.push(Mark { title, page: first, outline: source_outline(src, imported.page_map, true) });
         }
-        copies.push(imported.pages);
-        if file.pages.iter().copied().collect::<HashSet<_>>().len() == file.count {
-            collect_attachments(&mut out, file.src, &mut attachments)?;
+        if selection.iter().copied().collect::<HashSet<_>>().len() == count {
+            collect_attachments(&mut out, src, &mut attachments)?;
         }
-        if agreed {
-            let declared = crate::pdfx::PrintStandard::of(file.src);
-            match &standard {
-                None => standard = Some((declared, file.src, imported.objects)),
-                Some((first, _, _)) => agreed = first.same_as(&declared),
+        imported_files.push(ImportedFile { copies: imported.pages, selection, labels: crate::labels::SourceLabels::read(src) });
+        match &agreement {
+            Agreement::Empty => {
+                let declared = crate::pdfx::PrintStandard::of(src);
+                let source = declared.declares_output_intents().then(|| src.clone());
+                agreement = Agreement::Shared(Box::new(Standard { declared, objects: imported.objects, source }));
             }
+            Agreement::Shared(first) if !first.declared.same_as(&crate::pdfx::PrintStandard::of(src)) => {
+                agreement = Agreement::Different;
+            }
+            Agreement::Shared(_) | Agreement::Different => {}
         }
     }
-    // The pages in the runs' order. A file's first run comes before its others, and its pages
-    // were copied in run order, so its bookmark (its first copied page) is its first page shown.
-    let mut order: Vec<(ObjRef, Dict)> = Vec::new();
+    // A file's first run comes before its others, and its pages were copied in
+    // run order, so its top-level bookmark targets its first page shown.
+    slices.sort_unstable_by_key(|(ordinal, _, _)| *ordinal);
+    let mut order: Vec<(ObjRef, Dict)> = Vec::with_capacity(at);
     let mut labels = Vec::new();
     let mut has_labels = false;
-    for (file, slice) in slices {
+    for (_, file, slice) in slices {
         let at = order.len();
-        order.extend(copies[file][slice.clone()].iter().map(|&page| (page, Dict::new())));
-        crate::labels::collect_page_labels(files[file].src, &files[file].pages[slice], at, &mut labels, &mut has_labels)?;
+        let imported = &imported_files[file];
+        order.extend(imported.copies[slice.clone()].iter().map(|&page| (page, Dict::new())));
+        imported.labels.collect(&imported.selection[slice], at, &mut labels, &mut has_labels)?;
     }
     rebuild(&mut out, &order)?;
-    if let Some((declared, src, objects)) = standard.filter(|_| agreed) {
-        crate::pdfx::carry(&mut out, Some(src), &declared, objects)?;
+    if let Agreement::Shared(first) = agreement {
+        crate::pdfx::carry(&mut out, first.source.as_ref(), &first.declared, first.objects)?;
     }
     let all: Vec<ObjRef> = out.object_numbers().into_iter().map(|n| ObjRef::new(n, out.generation(n))).collect();
     crate::dedupe::dedupe_resources(&mut out, &all, false);

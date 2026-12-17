@@ -46,7 +46,10 @@ markers or change its author.
   other open tabs' destinations. A concurrent write can still occur between
   comparison and replacement.
 - [Combining and splitting](src/session/files.rs) support incremental consumption.
-  File-based combine imports one source at a time. The CLI stages each split
+  Desktop Combine stores private temporary copies so edits to the source path
+  cannot change the previewed PDF. It imports one source group at a time and
+  keeps enough information to interleave pages. The destination PDF still
+  grows with the imported content. The CLI stages each split
   part beside its target and releases its bytes before generating the next.
   A staging failure leaves the targets alone. A final rename failure can leave
   a partial set and is reported. Desktop splitting keeps the requested result

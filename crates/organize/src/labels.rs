@@ -564,44 +564,66 @@ pub(crate) fn collect_page_labels(
     if pages.is_empty() {
         return Ok(());
     }
-    let mut ranges = checked_ranges(src).unwrap_or_default();
-    *has_labels |= !ranges.is_empty();
-    for label in &mut ranges {
-        if label.style == LabelStyle::None && label.prefix.is_empty() {
-            *label = source_physical_range(label.start, label.start);
+    SourceLabels::read(src).collect(pages, dst_start, out, has_labels)
+}
+
+/// Normalized label ranges can outlive the source document when assembling interleaved pages.
+pub(crate) struct SourceLabels {
+    ranges: Vec<LabelRange>,
+    explicit: bool,
+}
+
+impl SourceLabels {
+    pub(crate) fn read(src: &Document) -> Self {
+        let mut ranges = checked_ranges(src).unwrap_or_default();
+        let explicit = !ranges.is_empty();
+        for label in &mut ranges {
+            if label.style == LabelStyle::None && label.prefix.is_empty() {
+                *label = source_physical_range(label.start, label.start);
+            }
         }
-    }
-    if ranges.first().is_none_or(|first| first.start != 0) {
-        ranges.insert(0, default_range());
+        if ranges.first().is_none_or(|first| first.start != 0) {
+            ranges.insert(0, default_range());
+        }
+
+        Self { ranges, explicit }
     }
 
-    let mut budget = MAX_PREFIX_TOTAL_BYTES.saturating_sub(out.iter().map(|label| label.prefix.len()).sum());
-    let mut destination = dst_start;
-    for run in pages.chunk_by(|from, to| from.checked_add(1) == Some(*to)) {
-        let Some(&first) = run.first() else { continue };
-        let end = first.saturating_add(run.len());
-        let mut index = ranges.partition_point(|label| label.start <= first).saturating_sub(1);
-        let mut source = first;
-        while let Some(label) = ranges.get(index) {
-            let segment_end = ranges.get(index + 1).map_or(end, |next| end.min(next.start));
-            let length = segment_end.saturating_sub(source);
-            let mapped = match label.number(source) {
-                Ok(first) => LabelRange { start: destination, style: label.style, prefix: label.prefix.clone(), first },
-                Err(_) => source_physical_range(destination, source),
-            };
-            let range = if range_writable(&mapped, destination.saturating_add(length)) { mapped } else { source_physical_range(destination, source) };
-            push_merged_range(out, &mut budget, range)?;
-            destination = destination.saturating_add(length);
-            if segment_end == end {
-                break;
-            }
-            source = segment_end;
-            index += 1;
+    pub(crate) fn collect(&self, pages: &[usize], dst_start: usize, out: &mut Vec<LabelRange>, has_labels: &mut bool) -> Result<(), OrganizeError> {
+        if pages.is_empty() {
+            return Ok(());
         }
-        // Saturated physical indices may represent fewer pages than the input run.
-        destination = destination.saturating_add(run.len().saturating_sub(end.saturating_sub(first)));
+        *has_labels |= self.explicit;
+        let ranges = &self.ranges;
+        let mut budget = MAX_PREFIX_TOTAL_BYTES.saturating_sub(out.iter().map(|label| label.prefix.len()).sum());
+        let mut destination = dst_start;
+        for run in pages.chunk_by(|from, to| from.checked_add(1) == Some(*to)) {
+            let Some(&first) = run.first() else { continue };
+            let end = first.saturating_add(run.len());
+            let mut index = ranges.partition_point(|label| label.start <= first).saturating_sub(1);
+            let mut source = first;
+            while let Some(label) = ranges.get(index) {
+                let segment_end = ranges.get(index + 1).map_or(end, |next| end.min(next.start));
+                let length = segment_end.saturating_sub(source);
+                let mapped = match label.number(source) {
+                    Ok(first) => LabelRange { start: destination, style: label.style, prefix: label.prefix.clone(), first },
+                    Err(_) => source_physical_range(destination, source),
+                };
+                let range =
+                    if range_writable(&mapped, destination.saturating_add(length)) { mapped } else { source_physical_range(destination, source) };
+                push_merged_range(out, &mut budget, range)?;
+                destination = destination.saturating_add(length);
+                if segment_end == end {
+                    break;
+                }
+                source = segment_end;
+                index += 1;
+            }
+            // Saturated physical indices may represent fewer pages than the input run.
+            destination = destination.saturating_add(run.len().saturating_sub(end.saturating_sub(first)));
+        }
+        Ok(())
     }
-    Ok(())
 }
 
 /// Write collected page label ranges to `dst` when at least one source carried `/PageLabels`.

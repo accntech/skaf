@@ -487,3 +487,114 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     click(&mut view, "combine-preview-next-0");
     assert_preview(&mut view, 2, 2);
 }
+
+#[test]
+fn combine_releases_an_independent_conversion_before_loading_the_next() {
+    use super::{MergeFile, MergePlan, Options};
+    use std::sync::Arc;
+    let plan = MergePlan {
+        inputs: ["First.rtf", "Second.rtf"]
+            .into_iter()
+            .enumerate()
+            .map(|(index, name)| {
+                (
+                    index as u64,
+                    MergeFile::Office {
+                        name: name.into(),
+                        path: name.into(),
+                    },
+                )
+            })
+            .collect(),
+        skipped: 0,
+        options: Options::default(),
+    };
+    let mut first = None;
+    let (merged, skipped) = plan
+        .run_with_office(&AtomicBool::new(false), |name, _| {
+            let bytes = document::session().create_blank(410., 720., 1)?;
+            if name == "First.rtf" {
+                first = Some(Arc::downgrade(&bytes));
+            } else {
+                assert!(
+                    first.as_ref().unwrap().upgrade().is_none(),
+                    "the prior source PDF was still retained during conversion"
+                );
+            }
+            Ok(bytes)
+        })
+        .unwrap();
+    assert_eq!(skipped, 0);
+    let mut session = document::session();
+    let id = session.open_new("Combined.pdf", merged).unwrap();
+    assert_eq!(session.get(id).unwrap().info.pages.len(), 2);
+}
+
+#[test]
+fn combine_uses_the_previewed_disk_revision_after_the_source_is_replaced() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Draft.pdf");
+    let mut session = document::session();
+    let original = session.create_blank(400., 720., 1).unwrap();
+    std::fs::write(&path, original.as_slice()).unwrap();
+    let super::SourceStatus::Ready(ready) =
+        super::prepare("Draft.pdf", super::InputFile::Disk(path.clone())).unwrap()
+    else {
+        panic!("the first revision should be ready to combine");
+    };
+    let replacement = session.create_blank(420., 720., 1).unwrap();
+    std::fs::write(&path, replacement.as_slice()).unwrap();
+    let (bytes, skipped) = super::MergePlan {
+        inputs: vec![(
+            0,
+            super::MergeFile::Ready {
+                name: "Draft.pdf".into(),
+                snapshot: ready.snapshot,
+                range: None,
+                password: ready.password,
+            },
+        )],
+        skipped: 0,
+        options: super::Options::default(),
+    }
+    .run(&AtomicBool::new(false))
+    .unwrap();
+    assert_eq!(skipped, 0);
+    let id = session.open_new("Combined.pdf", bytes).unwrap();
+    assert_eq!(
+        session.get(id).unwrap().export_source().sizes,
+        [(400., 720.)]
+    );
+}
+
+#[gpui::test]
+fn combine_evicts_excess_thumbnails_even_when_all_are_visible(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut editor = None;
+    let window = cx.open_window(size(px(900.), px(630.)), |w, cx| {
+        let entity = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            editor.dispatch(Command::Pick(Pick::Combine), w, cx);
+            editor
+        });
+        editor = Some(entity.clone());
+        Root::new(entity, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let keys: Vec<_> = (0..256)
+                .map(|page| PreviewKey {
+                    source: 0,
+                    page,
+                    size: PreviewSize::Thumbnail,
+                })
+                .collect();
+            let ws = editor.combine.as_mut().unwrap();
+            ws.images.extend(keys.iter().map(|&key| (key, None)));
+            editor.queue_combine_previews(keys, w, cx);
+            assert!(editor.combine.as_ref().unwrap().images.len() <= 160);
+        });
+    });
+}

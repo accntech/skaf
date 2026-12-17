@@ -34,8 +34,8 @@ mod fields;
 use carry::{Mark, bookmark_for_file, source_outline};
 pub(crate) use carry::{set_attachments, set_attachments_exact};
 pub use combine::{
-    CombineOutcome, Combiner, Run, SplitBy, combine, combine_grouped, combine_grouped_with, combine_selected, combine_selected_with, combine_with,
-    extract_pages, split, split_ranges,
+    CombineGroup, CombineOutcome, Combiner, Run, SplitBy, combine, combine_grouped, combine_grouped_with, combine_ordered_groups, combine_selected,
+    combine_selected_with, combine_with, extract_pages, split, split_ranges,
 };
 pub(crate) use copy::{Copier, copy_object};
 use copy::{MAX_COPY_DEPTH, SKIP_ON_PAGE};

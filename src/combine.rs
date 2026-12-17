@@ -1,21 +1,27 @@
 use super::*;
 use baya_pdf_engine::{
-    CombineSource, OfficeMerge, SourceKind, combine_source_check,
-    export::ExportSource,
-    input,
-    render::{PageRenderer, RenderRequest},
+    FieldConflicts, GroupedCombineSource, OfficeMerge, SourceKind, combine_source_check, input,
+    render::{PageRenderer, RenderConfig, RenderRequest},
     source_kind,
 };
 use canvas::{DRAG_SOURCE_OPACITY, PageDragPreview, ReorderMotion};
 use gpui::ObjectFit;
 use gpui_component::FocusTrapElement as _;
-use std::{path::Path, sync::atomic::AtomicBool};
+use std::{
+    io::{Read, Write},
+    path::Path,
+    sync::atomic::AtomicBool,
+};
 
 const CARD_WIDTH: f32 = 166.;
 const CARD_HEIGHT: f32 = 218.;
 const LIST_HEIGHT: f32 = 64.;
 const GAP: f32 = 16.;
 const INSET: f32 = 24.;
+
+/// 160 thumbnails at up to 321 × 321 plus four detail previews at up to
+/// 1,441 × 1,441 bound cached 32-bit pixels to about 95 MiB.
+const MAX_COMBINE_THUMBNAILS: usize = 160;
 
 type CopyJob = Box<dyn FnOnce() -> Result<(Session, DocId), baya_pdf_engine::EditError> + Send>;
 
@@ -212,10 +218,62 @@ fn catppuccin_icon(
 }
 
 struct Ready {
-    bytes: Arc<Vec<u8>>,
+    snapshot: Arc<Snapshot>,
     password: Option<String>,
-    render: ExportSource,
+    render: PreviewSource,
     logo: FileLogo,
+}
+
+/// A private temporary file preserves the revision the user previewed, even if
+/// a file on disk or an open tab changes before Combine is pressed.
+struct Snapshot {
+    path: tempfile::TempPath,
+    length: usize,
+}
+
+impl Snapshot {
+    fn new(bytes: &[u8]) -> std::io::Result<Arc<Self>> {
+        let mut file = tempfile::NamedTempFile::new()?;
+        file.write_all(bytes)?;
+        Ok(Arc::new(Self {
+            path: file.into_temp_path(),
+            length: bytes.len(),
+        }))
+    }
+
+    fn read(&self) -> std::io::Result<Arc<Vec<u8>>> {
+        let mut file = std::fs::File::open(&self.path)?;
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(self.length)
+            .map_err(std::io::Error::other)?;
+        Read::by_ref(&mut file)
+            .take(self.length as u64)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() != self.length || file.read(&mut [0])? != 0 {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "the staged PDF changed size",
+            ));
+        }
+        Ok(Arc::new(bytes))
+    }
+}
+
+#[derive(Clone)]
+struct PreviewSource {
+    snapshot: Arc<Snapshot>,
+    config: RenderConfig,
+    sizes: Arc<[(f32, f32)]>,
+}
+
+impl PreviewSource {
+    fn renderer(&self) -> std::io::Result<PageRenderer> {
+        Ok(PageRenderer::new(
+            self.snapshot.read()?,
+            self.config.clone(),
+        ))
+    }
 }
 
 enum SourceStatus {
@@ -279,6 +337,21 @@ impl Item {
 struct DropPosition {
     item: usize,
     after: bool,
+}
+
+struct CombineItemDrag {
+    workspace: u64,
+    index: usize,
+    columns: usize,
+    preview_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pickup_image: Option<Arc<RenderImage>>,
+}
+
+fn item_label(item: &Item, source: &Source) -> String {
+    match item.pages {
+        Pages::File(_) => source.name.clone(),
+        Pages::Page(page) => format!("{} · page {}", source.name, page + 1),
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -427,7 +500,7 @@ impl Workspace {
                 if let SourceStatus::Ready(ready) = &status
                     && let Some(item) = self.items.iter_mut().find(|item| item.source == source)
                 {
-                    item.pages = Pages::File((0..ready.render.pages).collect());
+                    item.pages = Pages::File((0..ready.render.sizes.len()).collect());
                 }
                 status
             }
@@ -535,7 +608,7 @@ impl Workspace {
         self.error = None;
     }
 
-    fn retain_images(&mut self, predicate: impl Fn(&PreviewKey) -> bool, cx: &mut App) {
+    fn retain_images(&mut self, mut predicate: impl FnMut(&PreviewKey) -> bool, cx: &mut App) {
         for (_, image) in self.images.extract_if(|key, _| !predicate(key)) {
             if let Some(image) = image {
                 cx.drop_image(image, None);
@@ -578,7 +651,7 @@ impl Workspace {
             [requested.page.checked_add(1), requested.page.checked_sub(1)]
                 .into_iter()
                 .flatten()
-                .filter(|&page| page < ready.render.pages)
+                .filter(|&page| page < ready.render.sizes.len())
                 .map(|page| PreviewKey { page, ..requested }),
         );
         keys
@@ -611,11 +684,13 @@ impl Workspace {
                     let pages = self.items[start..index]
                         .iter()
                         .flat_map(|item| item.pages.included().iter().copied());
-                    let range = page_range(pages, ready.render.pages);
-                    MergeFile::Ready(
-                        (source.name.clone(), ready.bytes.clone(), range),
-                        ready.password.clone(),
-                    )
+                    let range = page_range(pages, ready.render.sizes.len());
+                    MergeFile::Ready {
+                        name: source.name.clone(),
+                        snapshot: ready.snapshot.clone(),
+                        range,
+                        password: ready.password.clone(),
+                    }
                 }
                 SourceStatus::QueuedOffice(_) => MergeFile::Office {
                     name: source.name.clone(),
@@ -653,8 +728,16 @@ fn page_range(pages: impl Iterator<Item = usize>, total: usize) -> Option<String
 }
 
 enum MergeFile {
-    Ready(CombineSource, Option<String>),
-    Office { name: String, path: PathBuf },
+    Ready {
+        name: String,
+        snapshot: Arc<Snapshot>,
+        range: Option<String>,
+        password: Option<String>,
+    },
+    Office {
+        name: String,
+        path: PathBuf,
+    },
 }
 
 struct MergePlan {
@@ -676,47 +759,106 @@ impl MergePlan {
         cancelled: &AtomicBool,
         mut convert: impl FnMut(&str, &Path) -> Result<Arc<Vec<u8>>>,
     ) -> Result<(Arc<Vec<u8>>, usize)> {
-        let mut sources = Vec::new();
-        let mut groups = Vec::new();
-        let mut passwords = Vec::new();
         let mut skipped = self.skipped;
         let mut first_unavailable = None;
-        for (group, file) in self.inputs {
+        let mut load = |file: &MergeFile| {
             ensure!(!cancelled.load(Ordering::Relaxed), "Combine cancelled.");
-            let (source, password) = match file {
-                MergeFile::Ready(source, password) => (source, password),
+            let result = match file {
+                MergeFile::Ready { name, snapshot, .. } => snapshot
+                    .read()
+                    .with_context(|| format!("Couldn’t read the staged copy of {name}.")),
                 MergeFile::Office { name, path } => {
-                    match convert(&name, &path).with_context(|| format!("Couldn’t convert {name}."))
-                    {
-                        Ok(bytes) => ((name, bytes, None), None),
-                        Err(error) if self.options.skip_unavailable => {
-                            skipped += 1;
-                            first_unavailable.get_or_insert(error);
-                            continue;
-                        }
-                        Err(error) => return Err(error),
-                    }
+                    convert(name, path).with_context(|| format!("Couldn’t convert {name}."))
                 }
             };
-            sources.push(source);
-            groups.push(group);
-            passwords.push(password);
-        }
-        ensure!(!cancelled.load(Ordering::Relaxed), "Combine cancelled.");
-        if sources.is_empty() {
-            return Err(
-                first_unavailable.unwrap_or_else(|| anyhow!("No files are available to combine."))
-            );
-        }
+            match result {
+                Ok(bytes) => Ok(Some(bytes)),
+                Err(error) if self.options.skip_unavailable => {
+                    skipped += 1;
+                    first_unavailable.get_or_insert(error);
+                    Ok(None)
+                }
+                Err(error) => Err(error),
+            }
+        };
         let mut session = document::session();
-        let passwords = passwords.iter().map(Option::as_deref).collect::<Vec<_>>();
-        let bytes = session.combine_grouped(&sources, &groups, &passwords)?;
+        let runs = grouped_runs(&self.inputs);
+        let combined = if runs.iter().all(|group| group.len() == 1) {
+            let sources = self.inputs.iter().filter_map(|(_, file)| match load(file) {
+                Ok(Some(bytes)) => {
+                    let (name, range, password) = file.selection();
+                    Some(Ok(((name.to_owned(), bytes, range), password)))
+                }
+                Ok(None) => None,
+                Err(error) => Some(Err(error)),
+            });
+            session
+                .combine_each_reporting(sources, FieldConflicts::Rename)?
+                .map(|result| result.bytes)
+        } else {
+            let sources = runs.into_iter().filter_map(|group| {
+                let (position, file) = group[0];
+                match load(file) {
+                    Ok(Some(bytes)) => {
+                        let (name, range, password) = file.selection();
+                        let runs = std::iter::once((position, range))
+                            .chain(
+                                group[1..]
+                                    .iter()
+                                    .map(|&(at, file)| (at, file.selection().1)),
+                            )
+                            .collect();
+                        Some(Ok(GroupedCombineSource {
+                            title: name.to_owned(),
+                            bytes,
+                            password,
+                            runs,
+                        }))
+                    }
+                    Ok(None) => None,
+                    Err(error) => Some(Err(error)),
+                }
+            });
+            session.combine_grouped_each(sources)?
+        };
+        ensure!(!cancelled.load(Ordering::Relaxed), "Combine cancelled.");
+        let bytes = combined.ok_or_else(|| {
+            first_unavailable.unwrap_or_else(|| anyhow!("No files are available to combine."))
+        })?;
         if self.options.reduce_size && !cancelled.load(Ordering::Relaxed) {
             let id = session.open_new("Combined.pdf", bytes)?;
             return Ok((session.reduced_bytes(id)?.0, skipped));
         }
         Ok((bytes, skipped))
     }
+}
+
+impl MergeFile {
+    fn selection(&self) -> (&str, Option<String>, Option<&str>) {
+        match self {
+            Self::Ready {
+                name,
+                range,
+                password,
+                ..
+            } => (name, range.clone(), password.as_deref()),
+            Self::Office { name, .. } => (name, None, None),
+        }
+    }
+}
+
+fn grouped_runs(inputs: &[(u64, MergeFile)]) -> Vec<Vec<(usize, &MergeFile)>> {
+    let mut index = HashMap::new();
+    let mut groups: Vec<Vec<_>> = Vec::new();
+    for (position, (key, file)) in inputs.iter().enumerate() {
+        let at = *index.entry(key).or_insert_with(|| {
+            let at = groups.len();
+            groups.push(Vec::new());
+            at
+        });
+        groups[at].push((position, file));
+    }
+    groups
 }
 
 fn convert_office(office: &mut OfficeMerge, name: &str, path: &Path) -> Result<Arc<Vec<u8>>> {
@@ -758,38 +900,52 @@ fn prepare(name: &str, file: InputFile) -> Result<SourceStatus> {
     }
     let render = doc.export_source();
     ensure!(render.pages > 0, "This file has no pages.");
+    let snapshot = Snapshot::new(&doc.bytes).context("Couldn’t stage the source PDF")?;
+    let display = if Arc::ptr_eq(&doc.bytes, &render.bytes) {
+        snapshot.clone()
+    } else {
+        Snapshot::new(&render.bytes).context("Couldn’t stage the preview PDF")?
+    };
     Ok(SourceStatus::Ready(Ready {
-        bytes: doc.bytes.clone(),
+        snapshot,
         password: doc.password.clone(),
-        render,
+        render: PreviewSource {
+            snapshot: display,
+            config: render.config,
+            sizes: render.sizes.into(),
+        },
         logo,
     }))
 }
 
 fn render_previews(
-    requests: Vec<(PreviewKey, ExportSource)>,
+    requests: Vec<(PreviewKey, PreviewSource)>,
 ) -> Vec<(PreviewKey, Option<Arc<RenderImage>>)> {
-    let mut renderers = HashMap::new();
+    // Keep one renderer across adjacent requests from the same source. Drop
+    // its decoded objects before opening a different source.
+    let mut current = None;
     requests
         .into_iter()
-        .map(|(key, export)| {
-            let (width, height) = export.sizes[key.page];
+        .map(|(key, source)| {
+            let (width, height) = source.sizes[key.page];
             let longest = match key.size {
-                PreviewSize::Thumbnail => 320.,
-                PreviewSize::Detail => 1440.,
+                PreviewSize::Thumbnail => 320,
+                PreviewSize::Detail => 1440,
             };
-            let renderer = renderers
-                .entry(key.source)
-                .or_insert_with(|| PageRenderer::new(export.bytes, export.config));
+            if !current.as_ref().is_some_and(|(id, _)| *id == key.source) {
+                drop(current.take());
+                current = Some((key.source, source.renderer().ok()));
+            }
+            let Some((_, Some(renderer))) = &mut current else {
+                return (key, None);
+            };
             let result = renderer.render(RenderRequest {
                 page: key.page,
-                scale: longest / width.max(height).max(1.),
+                scale: longest as f32 / width.max(height).max(1.),
                 preview: key.size == PreviewSize::Thumbnail,
                 ..Default::default()
             });
-            let image = result
-                .error
-                .is_none()
+            let image = (result.error.is_none() && result.width.max(result.height) <= longest + 1)
                 .then(|| content::raster(result.width, result.height, result.rgba.to_vec()).ok())
                 .flatten();
             (key, image)
@@ -982,13 +1138,25 @@ impl Editor {
         let id = ws.id;
         let detail = ws.detail_preview_keys();
         let presented = ws.presented_preview;
-        let trim_thumbnails = ws.images.len() > 180;
+        let mut visible = std::collections::HashSet::new();
+        keys.retain(|key| visible.insert(*key));
+        // Leave room for a thumbnail shown while the replacement detail loads.
+        let reserved = usize::from(presented.is_some_and(|key| key.size == PreviewSize::Thumbnail));
+        keys.truncate(MAX_COMBINE_THUMBNAILS - reserved);
+        visible.clear();
+        visible.extend(keys.iter().copied());
+        let mut idle_slots = MAX_COMBINE_THUMBNAILS - keys.len() - reserved;
         ws.retain_images(
             |key| {
-                Some(*key) == presented
-                    || detail.contains(key)
-                    || (key.size == PreviewSize::Thumbnail
-                        && (!trim_thumbnails || keys.contains(key)))
+                if Some(*key) == presented || detail.contains(key) || visible.contains(key) {
+                    true
+                } else if key.size == PreviewSize::Thumbnail && idle_slots > 0 {
+                    // Use spare slots for previously visible tiles until new requests need them.
+                    idle_slots -= 1;
+                    true
+                } else {
+                    false
+                }
             },
             cx,
         );
@@ -1210,7 +1378,7 @@ fn folder_files(folders: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
     let mut paths = Vec::new();
     for folder in folders {
         let mut files = std::fs::read_dir(&folder)?.collect::<std::io::Result<Vec<_>>>()?;
-        files.sort_by_key(|entry| entry.file_name());
+        files.sort_by_cached_key(|entry| entry.file_name());
         paths.extend(files.into_iter().filter_map(|entry| {
             let path = entry.path();
             let name = entry.file_name();
@@ -1572,10 +1740,7 @@ impl Editor {
         let focus_id = item.key();
         let moving = cx.has_active_drag() && ws.dragging == Some(index);
         let workspace = ws.id;
-        let label = match item.pages {
-            Pages::File(_) => source.name.clone(),
-            Pages::Page(page) => format!("{} · page {}", source.name, page + 1),
-        };
+        let label = item_label(item, source);
         let caption = match &source.status {
             SourceStatus::Ready(_) => match &item.pages {
                 Pages::File(pages) => {
@@ -1604,8 +1769,6 @@ impl Editor {
             ..key
         });
         let display_name = source.name.clone();
-        let preview_title = label.clone();
-        let expanding = matches!(item.pages, Pages::File(_));
         let pickup_image = art.clone();
         let preview_bounds = Rc::new(Cell::<Option<Bounds<Pixels>>>::default());
         let measured_bounds = preview_bounds.clone();
@@ -1630,57 +1793,7 @@ impl Editor {
                     .aria_selected(selected)
                     .when(list, |control| control.px(px(9.)).gap(px(12.)))
                     .when(!list, |control| control.flex_col().items_stretch())
-                    .child(
-                        div()
-                            .relative()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(c.footer)
-                            .overflow_hidden()
-                            .when(list, |art| {
-                                art.flex_none().w(px(44.)).h(px(35.)).rounded(px(3.))
-                            })
-                            .when(!list, |art| {
-                                art.flex_1().min_h_0().m(px(7.)).rounded(px(4.)).p(px(7.))
-                            })
-                            .child(match art {
-                                Some(art) => img(art)
-                                    .size_full()
-                                    .object_fit(ObjectFit::Contain)
-                                    .into_any_element(),
-                                None => {
-                                    let size = if list { 17. } else { 32. };
-                                    match &source.status {
-                                        SourceStatus::Failed(_) => icon("triangle-alert", size)
-                                            .text_color(c.danger)
-                                            .into_any_element(),
-                                        SourceStatus::Loading => icon("loader", size)
-                                            .text_color(c.muted)
-                                            .into_any_element(),
-                                        SourceStatus::Ready(ready) => ready
-                                            .logo
-                                            .view(list, self.prefs.dark)
-                                            .into_any_element(),
-                                        SourceStatus::QueuedOffice(logo) => {
-                                            logo.view(list, self.prefs.dark).into_any_element()
-                                        }
-                                    }
-                                }
-                            })
-                            .child(
-                                canvas(
-                                    move |bounds, _, _| measured_bounds.set(Some(bounds)),
-                                    |_, _, _, _| {},
-                                )
-                                .absolute()
-                                .inset(px(if list {
-                                    0.
-                                } else {
-                                    7.
-                                })),
-                            ),
-                    )
+                    .child(self.combine_item_art(&source.status, list, art, measured_bounds))
                     .child(
                         col()
                             .min_w_0()
@@ -1746,99 +1859,7 @@ impl Editor {
                     })),
             )
             .when(!locked, |card| {
-                card.child(
-                    row()
-                        .gap(px(2.))
-                        .when(list, |s| s.flex_none().mr(px(8.)))
-                        .when(!list, |s| {
-                            s.absolute()
-                                .top(px(10.))
-                                .right(px(10.))
-                                .rounded(px(5.))
-                                .bg(c.bg)
-                                .border_1()
-                                .border_color(c.line)
-                        })
-                        .when(ws.can_toggle(index), |actions| {
-                            actions.child(item_action(
-                                index,
-                                "expand",
-                                if expanding {
-                                    "Expand pages"
-                                } else {
-                                    "Collapse pages"
-                                },
-                                if expanding {
-                                    "maximize-2"
-                                } else {
-                                    "minimize-2"
-                                },
-                                cx,
-                                move |editor, _, _| {
-                                    if let Some(ws) = editor.combine_workspace(workspace) {
-                                        ws.toggle_pages(index);
-                                    }
-                                },
-                            ))
-                        })
-                        .when_some(preview_key, |actions, key| {
-                            actions.child(item_action(
-                                index,
-                                "preview",
-                                format!("Preview {preview_title}"),
-                                "zoom-in",
-                                cx,
-                                move |editor, w, cx| {
-                                    editor.show_combine_overlay(Overlay::Preview(key), w, cx);
-                                },
-                            ))
-                        })
-                        .when(list, |actions| {
-                            actions
-                                .child(
-                                    item_action(
-                                        index,
-                                        "move-up",
-                                        "Move up",
-                                        "arrow-up",
-                                        cx,
-                                        move |editor, _, _| {
-                                            if let Some(ws) = editor.combine_workspace(workspace) {
-                                                ws.move_item(index, index.saturating_sub(1));
-                                            }
-                                        },
-                                    )
-                                    .enabled(index > 0),
-                                )
-                                .child(
-                                    item_action(
-                                        index,
-                                        "move-down",
-                                        "Move down",
-                                        "arrow-down",
-                                        cx,
-                                        move |editor, _, _| {
-                                            if let Some(ws) = editor.combine_workspace(workspace) {
-                                                ws.move_item(index, index + 2);
-                                            }
-                                        },
-                                    )
-                                    .enabled(index + 1 < ws.items.len()),
-                                )
-                        })
-                        .child(item_action(
-                            index,
-                            "remove",
-                            "Remove",
-                            "trash",
-                            cx,
-                            move |editor, _, cx| {
-                                if let Some(ws) = editor.combine_workspace(workspace) {
-                                    ws.remove(index, cx);
-                                }
-                            },
-                        )),
-                )
+                card.child(self.combine_item_actions(ws, index, preview_key, cx))
             });
         let card = row()
             .id(focus_id.clone())
@@ -1879,6 +1900,198 @@ impl Editor {
         if locked {
             return card;
         }
+        self.attach_combine_drag(
+            card,
+            CombineItemDrag {
+                workspace,
+                index,
+                columns,
+                preview_bounds,
+                pickup_image,
+            },
+            cx,
+        )
+    }
+
+    fn combine_item_art(
+        &self,
+        status: &SourceStatus,
+        list: bool,
+        art: Option<Arc<RenderImage>>,
+        measured_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
+    ) -> Div {
+        let c = self.colors();
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(c.footer)
+            .overflow_hidden()
+            .when(list, |art| {
+                art.flex_none().w(px(44.)).h(px(35.)).rounded(px(3.))
+            })
+            .when(!list, |art| {
+                art.flex_1().min_h_0().m(px(7.)).rounded(px(4.)).p(px(7.))
+            })
+            .child(match art {
+                Some(art) => img(art)
+                    .size_full()
+                    .object_fit(ObjectFit::Contain)
+                    .into_any_element(),
+                None => {
+                    let size = if list { 17. } else { 32. };
+                    match status {
+                        SourceStatus::Failed(_) => icon("triangle-alert", size)
+                            .text_color(c.danger)
+                            .into_any_element(),
+                        SourceStatus::Loading => {
+                            icon("loader", size).text_color(c.muted).into_any_element()
+                        }
+                        SourceStatus::Ready(ready) => {
+                            ready.logo.view(list, self.prefs.dark).into_any_element()
+                        }
+                        SourceStatus::QueuedOffice(logo) => {
+                            logo.view(list, self.prefs.dark).into_any_element()
+                        }
+                    }
+                }
+            })
+            .child(
+                canvas(
+                    move |bounds, _, _| measured_bounds.set(Some(bounds)),
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset(px(if list { 0. } else { 7. })),
+            )
+    }
+
+    fn combine_item_actions(
+        &self,
+        ws: &Workspace,
+        index: usize,
+        preview_key: Option<PreviewKey>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let workspace = ws.id;
+        let item = &ws.items[index];
+        let source = &ws.sources[&item.source];
+        let preview_title = item_label(item, source);
+        let expanding = matches!(item.pages, Pages::File(_));
+        let list = ws.mode == ViewMode::List;
+        let c = self.colors();
+        row()
+            .gap(px(2.))
+            .when(list, |s| s.flex_none().mr(px(8.)))
+            .when(!list, |s| {
+                s.absolute()
+                    .top(px(10.))
+                    .right(px(10.))
+                    .rounded(px(5.))
+                    .bg(c.bg)
+                    .border_1()
+                    .border_color(c.line)
+            })
+            .when(ws.can_toggle(index), |actions| {
+                actions.child(item_action(
+                    index,
+                    "expand",
+                    if expanding {
+                        "Expand pages"
+                    } else {
+                        "Collapse pages"
+                    },
+                    if expanding {
+                        "maximize-2"
+                    } else {
+                        "minimize-2"
+                    },
+                    cx,
+                    move |editor, _, _| {
+                        if let Some(ws) = editor.combine_workspace(workspace) {
+                            ws.toggle_pages(index);
+                        }
+                    },
+                ))
+            })
+            .when_some(preview_key, |actions, key| {
+                actions.child(item_action(
+                    index,
+                    "preview",
+                    format!("Preview {preview_title}"),
+                    "zoom-in",
+                    cx,
+                    move |editor, w, cx| {
+                        editor.show_combine_overlay(Overlay::Preview(key), w, cx);
+                    },
+                ))
+            })
+            .when(list, |actions| {
+                actions
+                    .child(
+                        item_action(
+                            index,
+                            "move-up",
+                            "Move up",
+                            "arrow-up",
+                            cx,
+                            move |editor, _, _| {
+                                if let Some(ws) = editor.combine_workspace(workspace) {
+                                    ws.move_item(index, index.saturating_sub(1));
+                                }
+                            },
+                        )
+                        .enabled(index > 0),
+                    )
+                    .child(
+                        item_action(
+                            index,
+                            "move-down",
+                            "Move down",
+                            "arrow-down",
+                            cx,
+                            move |editor, _, _| {
+                                if let Some(ws) = editor.combine_workspace(workspace) {
+                                    ws.move_item(index, index + 2);
+                                }
+                            },
+                        )
+                        .enabled(index + 1 < ws.items.len()),
+                    )
+            })
+            .child(item_action(
+                index,
+                "remove",
+                "Remove",
+                "trash",
+                cx,
+                move |editor, _, cx| {
+                    if let Some(ws) = editor.combine_workspace(workspace) {
+                        ws.remove(index, cx);
+                    }
+                },
+            ))
+    }
+
+    fn attach_combine_drag(
+        &self,
+        card: Stateful<Div>,
+        drag: CombineItemDrag,
+        cx: &Context<Self>,
+    ) -> Stateful<Div> {
+        let CombineItemDrag {
+            workspace,
+            index,
+            columns,
+            preview_bounds,
+            pickup_image,
+        } = drag;
+        let c = self.colors();
+        let list = self
+            .combine
+            .as_ref()
+            .is_some_and(|ws| ws.mode == ViewMode::List);
         let editor = cx.weak_entity();
         card.on_drag(DragItem { workspace, index }, move |drag, grab, w, cx| {
             let _ = editor.update(cx, |editor, cx| {
@@ -1975,248 +2188,12 @@ impl Editor {
         };
         let ws = self.combine.as_ref().unwrap();
         let max_width = width - 24.;
-        let content =
-            match overlay {
-                Overlay::Sources => col()
-                    .w(px(280.))
-                    .gap(px(4.))
-                    .p(px(12.))
-                    .child(
-                        combine_button(
-                            "combine-menu-file",
-                            "Add files…",
-                            "file-plus",
-                            cx,
-                            |editor, w, cx| editor.choose_combine_paths(false, w, cx),
-                        )
-                        .justify_start(),
-                    )
-                    .child(
-                        combine_button(
-                            "combine-menu-folder",
-                            "Add folders…",
-                            "folder-open",
-                            cx,
-                            |editor, w, cx| editor.choose_combine_paths(true, w, cx),
-                        )
-                        .justify_start(),
-                    )
-                    .child(
-                        combine_button(
-                            "combine-menu-open",
-                            "Add open files…",
-                            "files",
-                            cx,
-                            |editor, w, cx| editor.show_combine_overlay(Overlay::OpenFiles, w, cx),
-                        )
-                        .justify_start()
-                        .enabled(self.session.docs().iter().any(|doc| !ws.has_open_doc(doc))),
-                    )
-                    .into_any_element(),
-                Overlay::Options => col()
-                    .w(px(440_f32.min(max_width)))
-                    .child(overlay_heading("Combine options", cx))
-                    .child(
-                        col()
-                            .id("combine-option-fields")
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .gap(px(10.))
-                            .p(px(20.))
-                            .child(option_row(
-                                "combine-reduce",
-                                "Reduce file size",
-                                "Compress the merged PDF after combining.",
-                                ws.options.reduce_size,
-                                c,
-                                cx,
-                                |editor| {
-                                    if let Some(ws) = editor.combine.as_mut() {
-                                        ws.options.reduce_size = !ws.options.reduce_size;
-                                    }
-                                },
-                            ))
-                            .child(option_row(
-                                "combine-skip",
-                                "Skip unavailable files",
-                                "Combine the remaining files if an input can’t be opened.",
-                                ws.options.skip_unavailable,
-                                c,
-                                cx,
-                                |editor| {
-                                    if let Some(ws) = editor.combine.as_mut() {
-                                        ws.options.skip_unavailable = !ws.options.skip_unavailable;
-                                    }
-                                },
-                            )),
-                    )
-                    .child(overlay_footer(c).child(
-                        combine_button("combine-options-done", "Done", "", cx, close).primary(),
-                    ))
-                    .into_any_element(),
-                Overlay::OpenFiles => col()
-                    .w(px(470_f32.min(max_width)))
-                    .child(overlay_heading("Add open files", cx))
-                    .child(
-                        col()
-                            .id("combine-open-documents")
-                            .min_h_0()
-                            .max_h(px(270.))
-                            .overflow_y_scroll()
-                            .gap(px(3.))
-                            .p(px(16.))
-                            .children(
-                                self.session
-                                    .docs()
-                                    .iter()
-                                    .filter(|doc| !ws.has_open_doc(doc))
-                                    .map(|doc| {
-                                        let id = doc.id;
-                                        let checked = ws.open_selection.contains(&id);
-                                        let name = doc.display_name();
-                                        ui::action_button(
-                                            ("combine-open-doc", id.0),
-                                            name.clone(),
-                                            cx.listener(move |editor, _, _, cx| {
-                                                if let Some(ws) = editor.combine.as_mut()
-                                                    && !ws.open_selection.remove(&id)
-                                                {
-                                                    ws.open_selection.insert(id);
-                                                }
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .w_full()
-                                        .justify_start()
-                                        .h(px(37.))
-                                        .px(px(8.))
-                                        .gap(px(8.))
-                                        .selected(checked)
-                                        .child(icon(
-                                            if checked { "square-check" } else { "square" },
-                                            15.,
-                                        ))
-                                        .child(div().min_w_0().truncate().child(name))
-                                    }),
-                            ),
-                    )
-                    .child(
-                        overlay_footer(c)
-                            .child(combine_button(
-                                "combine-open-cancel",
-                                "Cancel",
-                                "",
-                                cx,
-                                close,
-                            ))
-                            .child(
-                                combine_button(
-                                    "combine-open-confirm",
-                                    "Add files",
-                                    "",
-                                    cx,
-                                    |editor, w, cx| editor.add_open_sources(w, cx),
-                                )
-                                .primary()
-                                .enabled(!ws.open_selection.is_empty()),
-                            ),
-                    )
-                    .into_any_element(),
-                Overlay::Preview(key) => {
-                    let source = &ws.sources[&key.source];
-                    let SourceStatus::Ready(ready) = &source.status else {
-                        unreachable!("preview is available for ready files only")
-                    };
-                    let page = key.page;
-                    let page_count = ready.render.pages;
-                    let presented = ws.presented_preview;
-                    let preview = match presented.and_then(|shown| ws.images.get(&shown)) {
-                        Some(Some(image)) => img(image.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain)
-                            .into_any_element(),
-                        Some(None) => div()
-                            .text_color(c.muted)
-                            .child("Couldn’t display this page.")
-                            .into_any_element(),
-                        None => div()
-                            .text_color(c.muted)
-                            .child("Loading preview…")
-                            .into_any_element(),
-                    };
-                    col()
-                        .w(relative(0.84))
-                        .max_w(px(850.))
-                        .h(relative(0.90))
-                        .min_h_0()
-                        .bg(c.bg)
-                        .rounded(px(10.))
-                        .overflow_hidden()
-                        .child(overlay_heading(&source.name, cx))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_h_0()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .p(px(16.))
-                                .bg(c.canvas)
-                                .child(preview),
-                        )
-                        .child(
-                            row()
-                                .h(px(52.))
-                                .flex_none()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(12.))
-                                .child(
-                                    combine_icon(
-                                        "combine-preview-prev",
-                                        "Previous page",
-                                        "chevron-left",
-                                        cx,
-                                        move |editor, w, cx| {
-                                            editor.show_combine_overlay(
-                                                Overlay::Preview(PreviewKey {
-                                                    page: page.saturating_sub(1),
-                                                    ..key
-                                                }),
-                                                w,
-                                                cx,
-                                            );
-                                        },
-                                    )
-                                    .enabled(page > 0),
-                                )
-                                .child(format!(
-                                    "Page {} of {page_count}",
-                                    presented.map_or(page, |shown| shown.page) + 1
-                                ))
-                                .child(
-                                    combine_icon(
-                                        "combine-preview-next",
-                                        "Next page",
-                                        "chevron-right",
-                                        cx,
-                                        move |editor, w, cx| {
-                                            editor.show_combine_overlay(
-                                                Overlay::Preview(PreviewKey {
-                                                    page: page + 1,
-                                                    ..key
-                                                }),
-                                                w,
-                                                cx,
-                                            );
-                                        },
-                                    )
-                                    .enabled(page + 1 < page_count),
-                                ),
-                        )
-                        .into_any_element()
-                }
-            };
+        let content = match overlay {
+            Overlay::Sources => self.combine_sources_menu(ws, cx),
+            Overlay::Options => self.combine_options_content(ws, max_width, c, cx),
+            Overlay::OpenFiles => self.combine_open_files_content(ws, max_width, c, cx),
+            Overlay::Preview(key) => self.combine_preview_content(ws, key, c, cx),
+        };
         let source_menu = overlay == Overlay::Sources;
         div()
             .id("combine-overlay")
@@ -2260,6 +2237,277 @@ impl Editor {
                     )
                     .focus_trap("combine-options-focus", &ws.overlay_focus),
             )
+    }
+
+    fn combine_sources_menu(&self, ws: &Workspace, cx: &Context<Self>) -> AnyElement {
+        col()
+            .w(px(280.))
+            .gap(px(4.))
+            .p(px(12.))
+            .child(
+                combine_button(
+                    "combine-menu-file",
+                    "Add files…",
+                    "file-plus",
+                    cx,
+                    |editor, w, cx| editor.choose_combine_paths(false, w, cx),
+                )
+                .justify_start(),
+            )
+            .child(
+                combine_button(
+                    "combine-menu-folder",
+                    "Add folders…",
+                    "folder-open",
+                    cx,
+                    |editor, w, cx| editor.choose_combine_paths(true, w, cx),
+                )
+                .justify_start(),
+            )
+            .child(
+                combine_button(
+                    "combine-menu-open",
+                    "Add open files…",
+                    "files",
+                    cx,
+                    |editor, w, cx| editor.show_combine_overlay(Overlay::OpenFiles, w, cx),
+                )
+                .justify_start()
+                .enabled(self.session.docs().iter().any(|doc| !ws.has_open_doc(doc))),
+            )
+            .into_any_element()
+    }
+
+    fn combine_options_content(
+        &self,
+        ws: &Workspace,
+        max_width: f32,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
+            editor.dismiss_combine_overlay(w, cx);
+        };
+        col()
+            .w(px(440_f32.min(max_width)))
+            .child(overlay_heading("Combine options", cx))
+            .child(
+                col()
+                    .id("combine-option-fields")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(10.))
+                    .p(px(20.))
+                    .child(option_row(
+                        "combine-reduce",
+                        "Reduce file size",
+                        "Compress the merged PDF after combining.",
+                        ws.options.reduce_size,
+                        c,
+                        cx,
+                        |editor| {
+                            if let Some(ws) = editor.combine.as_mut() {
+                                ws.options.reduce_size = !ws.options.reduce_size;
+                            }
+                        },
+                    ))
+                    .child(option_row(
+                        "combine-skip",
+                        "Skip unavailable files",
+                        "Combine the remaining files if an input can’t be opened.",
+                        ws.options.skip_unavailable,
+                        c,
+                        cx,
+                        |editor| {
+                            if let Some(ws) = editor.combine.as_mut() {
+                                ws.options.skip_unavailable = !ws.options.skip_unavailable;
+                            }
+                        },
+                    )),
+            )
+            .child(
+                overlay_footer(c)
+                    .child(combine_button("combine-options-done", "Done", "", cx, close).primary()),
+            )
+            .into_any_element()
+    }
+
+    fn combine_open_files_content(
+        &self,
+        ws: &Workspace,
+        max_width: f32,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
+            editor.dismiss_combine_overlay(w, cx);
+        };
+        col()
+            .w(px(470_f32.min(max_width)))
+            .child(overlay_heading("Add open files", cx))
+            .child(
+                col()
+                    .id("combine-open-documents")
+                    .min_h_0()
+                    .max_h(px(270.))
+                    .overflow_y_scroll()
+                    .gap(px(3.))
+                    .p(px(16.))
+                    .children(
+                        self.session
+                            .docs()
+                            .iter()
+                            .filter(|doc| !ws.has_open_doc(doc))
+                            .map(|doc| {
+                                let id = doc.id;
+                                let checked = ws.open_selection.contains(&id);
+                                let name = doc.display_name();
+                                ui::action_button(
+                                    ("combine-open-doc", id.0),
+                                    name.clone(),
+                                    cx.listener(move |editor, _, _, cx| {
+                                        if let Some(ws) = editor.combine.as_mut()
+                                            && !ws.open_selection.remove(&id)
+                                        {
+                                            ws.open_selection.insert(id);
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .w_full()
+                                .justify_start()
+                                .h(px(37.))
+                                .px(px(8.))
+                                .gap(px(8.))
+                                .selected(checked)
+                                .child(icon(if checked { "square-check" } else { "square" }, 15.))
+                                .child(div().min_w_0().truncate().child(name))
+                            }),
+                    ),
+            )
+            .child(
+                overlay_footer(c)
+                    .child(combine_button(
+                        "combine-open-cancel",
+                        "Cancel",
+                        "",
+                        cx,
+                        close,
+                    ))
+                    .child(
+                        combine_button(
+                            "combine-open-confirm",
+                            "Add files",
+                            "",
+                            cx,
+                            |editor, w, cx| editor.add_open_sources(w, cx),
+                        )
+                        .primary()
+                        .enabled(!ws.open_selection.is_empty()),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn combine_preview_content(
+        &self,
+        ws: &Workspace,
+        key: PreviewKey,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let source = &ws.sources[&key.source];
+        let SourceStatus::Ready(ready) = &source.status else {
+            unreachable!("preview is available for ready files only")
+        };
+        let page = key.page;
+        let page_count = ready.render.sizes.len();
+        let presented = ws.presented_preview;
+        let preview = match presented.and_then(|shown| ws.images.get(&shown)) {
+            Some(Some(image)) => img(image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            Some(None) => div()
+                .text_color(c.muted)
+                .child("Couldn’t display this page.")
+                .into_any_element(),
+            None => div()
+                .text_color(c.muted)
+                .child("Loading preview…")
+                .into_any_element(),
+        };
+        col()
+            .w(relative(0.84))
+            .max_w(px(850.))
+            .h(relative(0.90))
+            .min_h_0()
+            .bg(c.bg)
+            .rounded(px(10.))
+            .overflow_hidden()
+            .child(overlay_heading(&source.name, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .bg(c.canvas)
+                    .child(preview),
+            )
+            .child(
+                row()
+                    .h(px(52.))
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .child(
+                        combine_icon(
+                            "combine-preview-prev",
+                            "Previous page",
+                            "chevron-left",
+                            cx,
+                            move |editor, w, cx| {
+                                editor.show_combine_overlay(
+                                    Overlay::Preview(PreviewKey {
+                                        page: page.saturating_sub(1),
+                                        ..key
+                                    }),
+                                    w,
+                                    cx,
+                                );
+                            },
+                        )
+                        .enabled(page > 0),
+                    )
+                    .child(format!(
+                        "Page {} of {page_count}",
+                        presented.map_or(page, |shown| shown.page) + 1
+                    ))
+                    .child(
+                        combine_icon(
+                            "combine-preview-next",
+                            "Next page",
+                            "chevron-right",
+                            cx,
+                            move |editor, w, cx| {
+                                editor.show_combine_overlay(
+                                    Overlay::Preview(PreviewKey {
+                                        page: page + 1,
+                                        ..key
+                                    }),
+                                    w,
+                                    cx,
+                                );
+                            },
+                        )
+                        .enabled(page + 1 < page_count),
+                    ),
+            )
+            .into_any_element()
     }
 }
 
