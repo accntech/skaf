@@ -24,7 +24,6 @@ fn highlight_factor(style: &Style) -> HighlightFactor {
 struct Raster {
     image: Arc<RenderImage>,
     highlights: RefCell<HashMap<HighlightFactor, Arc<RenderImage>>>,
-    scrollbar_backdrop: RefCell<Option<Arc<RenderImage>>>,
     stale: bool,
     pending: Vec<canvas::Mark>,
 }
@@ -159,7 +158,6 @@ impl Raster {
         Self {
             image,
             highlights: Default::default(),
-            scrollbar_backdrop: Default::default(),
             stale: false,
             pending: Vec::new(),
         }
@@ -167,7 +165,6 @@ impl Raster {
 
     fn discard(&self, cx: &mut App) {
         let image = self.image.clone();
-        let scrollbar_backdrop = self.scrollbar_backdrop.take();
         let highlights: Vec<_> = self
             .highlights
             .borrow_mut()
@@ -176,37 +173,10 @@ impl Raster {
             .collect();
         cx.defer(move |cx| {
             cx.drop_image(image, None);
-            if let Some(backdrop) = scrollbar_backdrop {
-                cx.drop_image(backdrop, None);
-            }
             for highlight in highlights {
                 cx.drop_image(highlight, None);
             }
         });
-    }
-
-    fn scrollbar_backdrop(&self) -> Arc<RenderImage> {
-        self.scrollbar_backdrop
-            .borrow_mut()
-            .get_or_insert_with(|| {
-                let size = self.image.size(0);
-                let (width, height): (u32, u32) = (size.width.into(), size.height.into());
-                let pixels = self.image.as_bytes(0).expect("single-frame PDF raster");
-                let source =
-                    image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(width, height, pixels)
-                        .expect("unchanged PDF raster dimensions");
-                // Bound the work even on a high-resolution page. Scrolling reuses this texture.
-                let longest = width.max(height);
-                let limit = longest.min(512);
-                let w = (width * limit / longest).max(1);
-                let h = (height * limit / longest).max(1);
-                let reduced = image::RgbaImage::from_fn(w, h, |x, y| {
-                    *source.get_pixel(x * width / w, y * height / h)
-                });
-                let blurred = image::imageops::fast_blur(&reduced, 1.5);
-                Arc::new(RenderImage::new([image::Frame::new(blurred)]))
-            })
-            .clone()
     }
 
     // PDF highlights use Multiply. Tint the raster once per style and clip
@@ -646,10 +616,6 @@ impl Preview {
         self.raster(n, large).map(|raster| raster.image.clone())
     }
 
-    pub fn scrollbar_backdrop(&self, n: usize) -> Option<Arc<RenderImage>> {
-        self.raster(n, true).map(Raster::scrollbar_backdrop)
-    }
-
     fn raster(&self, n: usize, large: bool) -> Option<&Raster> {
         if large
             && let Some((r, image)) = &self.page
@@ -687,23 +653,6 @@ mod tests {
         Raster::new(Arc::new(RenderImage::new([image::Frame::new(
             image::RgbaImage::new(2, 2),
         )])))
-    }
-
-    #[test]
-    fn scrollbar_backdrop_softens_page_edges_and_reuses_the_texture() {
-        let mut raster = pixels();
-        let edge = image::RgbaImage::from_fn(32, 16, |x, _| {
-            let shade = if x < 16 { 0 } else { 255 };
-            image::Rgba([shade, shade, shade, 255])
-        });
-        raster.image = Arc::new(RenderImage::new([image::Frame::new(edge)]));
-
-        let backdrop = raster.scrollbar_backdrop();
-        let pixels = backdrop.as_bytes(0).unwrap();
-        assert_eq!(pixels[0], 0);
-        assert!((1..255).contains(&pixels[15 * 4]));
-        assert_eq!(pixels[31 * 4], 255);
-        assert!(Arc::ptr_eq(&backdrop, &raster.scrollbar_backdrop()));
     }
 
     fn stroke() -> canvas::Mark {

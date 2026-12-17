@@ -1054,60 +1054,6 @@ impl Editor {
             )
     }
 
-    fn scrollbar_backdrop(&self, image: Option<Arc<RenderImage>>, c: Colors) -> Canvas<()> {
-        let scroll = self.canvas_scroll.clone();
-        let paper = self.page_bounds.clone();
-        let shadow =
-            BoxShadow::new(px(0.), px(0.), Hsla::from(c.fg).opacity(0.12)).blur_radius(px(3.));
-        gpui::canvas(
-            |_, _, _| (),
-            move |_, _, window, _| {
-                let viewport = scroll.bounds();
-                let overflow = scroll.max_offset();
-                let width = Scrollbar::width();
-                let right = viewport.right() - width;
-                let bottom = viewport.bottom() - width;
-                let horizontal_width = if overflow.y > px(0.) {
-                    viewport.size.width - width
-                } else {
-                    viewport.size.width
-                };
-                let horizontal = Bounds::new(
-                    point(viewport.left(), bottom),
-                    size(horizontal_width, width),
-                );
-                let vertical = Bounds::new(
-                    point(right, viewport.top()),
-                    size(width, viewport.size.height),
-                );
-                window.with_content_mask(Some(ContentMask { bounds: viewport }), |window| {
-                    for (overflow, track) in [(overflow.x, horizontal), (overflow.y, vertical)] {
-                        if overflow <= px(0.) {
-                            continue;
-                        }
-                        window.paint_drop_shadows(
-                            track,
-                            Corners::default(),
-                            std::slice::from_ref(&shadow),
-                        );
-                        if let Some(image) = &image {
-                            let _ = window.paint_image(
-                                track,
-                                paper.get(),
-                                Corners::default(),
-                                image.clone(),
-                                0,
-                                false,
-                            );
-                        }
-                    }
-                });
-            },
-        )
-        .absolute()
-        .inset_0()
-    }
-
     fn active_paper(
         &self,
         n: usize,
@@ -1359,15 +1305,6 @@ impl Editor {
         let paper_bounds = Bounds::new(Point::from(stage - paper_size) / 2., paper_size);
         // Let the bottom of the page scroll clear of the toolbar's default position.
         let stage_height = stage.height + clearance;
-        // With one axis fitted, the page gutter keeps it clear of the other track.
-        let track_image = if backdrop.is_none()
-            && stage.width > viewport.size.width
-            && stage_height > viewport.size.height
-        {
-            self.preview.scrollbar_backdrop(n)
-        } else {
-            None
-        };
         col()
             .flex_1()
             .min_w_0()
@@ -1431,7 +1368,6 @@ impl Editor {
                         ),
                 )
             })
-            .child(self.scrollbar_backdrop(track_image, c))
             .child(self.canvas_scrollbar(c))
             .when(self.focus_mode.is_none(), |s| {
                 s.child(self.page_controls(viewport, 1., cx))
@@ -1461,7 +1397,8 @@ impl Editor {
                 s.track(|track| {
                     track
                         .width(Scrollbar::width())
-                        .bg(Hsla::from(c.tint).opacity(0.75))
+                        .bg(transparent_black())
+                        .border_color(transparent_black())
                 })
                 .thumb(|thumb| thumb.bg(c.muted))
             })
