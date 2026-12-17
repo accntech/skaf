@@ -9,9 +9,9 @@ pub mod groups;
 pub mod length;
 pub mod number_format;
 pub mod snap;
+use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use number_format::{Formats, NumberFormat};
-use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style};
 use serde::Serialize;
 
 pub type Point = [f64; 2];

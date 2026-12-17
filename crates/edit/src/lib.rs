@@ -24,8 +24,8 @@
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 use baya_pdf_fonts::helvetica_width;
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {

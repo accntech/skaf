@@ -1,5 +1,5 @@
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 use baya_pdf_annot::{AnnotError, Meta, NewAnnotation, Shape};
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 
 const RADIUS: &[u8] = b"POXCornerRadius";
 const SQUIRCLE: &[u8] = b"POXCornerSquircle";

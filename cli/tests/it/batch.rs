@@ -350,7 +350,10 @@ fn cli_batch_log_rejects_a_directory_and_survives_stdout_closure() {
 
 #[test]
 fn cli_batch_log_accepts_a_case_distinct_path() {
-    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-log-case-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "baya-pdf-cli-batch-log-case-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input")).unwrap();
     std::fs::write(dir.join("input/good.txt"), "Hello world").unwrap();
@@ -412,7 +415,10 @@ fn cli_batch_log_accepts_a_case_distinct_path() {
 
 #[test]
 fn cli_batch_log_cannot_escape_root() {
-    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-batch-log-root-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "baya-pdf-cli-batch-log-root-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(dir.join("input")).unwrap();
     std::fs::write(dir.join("input/good.txt"), "Hello world").unwrap();

@@ -49,7 +49,9 @@ impl Spec {
                     "redact_mark" => {
                         schema["properties"]["pattern"]["enum"] = baya_pdf_engine::REDACT_PATTERNS.iter().map(|p| Value::from(p.id())).collect()
                     }
-                    "sign_id_create" => schema["properties"]["password"]["minLength"] = Value::from(baya_pdf_engine::sign::pkcs12::MIN_PASSWORD_CHARS),
+                    "sign_id_create" => {
+                        schema["properties"]["password"]["minLength"] = Value::from(baya_pdf_engine::sign::pkcs12::MIN_PASSWORD_CHARS)
+                    }
                     _ => {}
                 }
                 Some(ToolDef {

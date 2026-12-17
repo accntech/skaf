@@ -1,11 +1,11 @@
 //! Page operations, font encodings, and metadata checks.
 use crate::{Finding, MAX_FINDINGS, Rule};
 use Rule::*;
+use baya_pdf_model::Page;
 use craft_pdf::cos::{
     DecodeBudget, Dict, Document, ObjRef, Object,
     content::{Op, ops},
 };
-use baya_pdf_model::Page;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,

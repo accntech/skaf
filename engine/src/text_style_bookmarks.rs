@@ -7,8 +7,8 @@
 //! subsets of one font), the size the text is shown at, and whether it is bold and italic.
 //! Lines are taken in reading order down each page: top to bottom, then left to right.
 
-use craft_pdf::cos::Document;
 use baya_pdf_organize::OutlineEntry;
+use craft_pdf::cos::Document;
 
 /// How a line of text looks.
 #[derive(Clone, Debug, PartialEq)]

@@ -7,8 +7,8 @@
 //! bold, italic and bold italic, in WinAnsiEncoding): a font that isn't one of them is drawn in
 //! Helvetica, as before. Symbol and ZapfDingbats are not text faces for this purpose.
 
-use craft_pdf::cos::{Dict, Document, Object};
 use baya_pdf_fonts::{Std14, Std14Match as Match};
+use craft_pdf::cos::{Dict, Document, Object};
 
 use crate::Rgb;
 use crate::appearance::parse_da;

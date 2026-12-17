@@ -1,9 +1,9 @@
 use super::*;
+use baya_pdf_engine::{SplitBy, split_ranges};
 use gpui_component::{
     IndexPath,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
-use baya_pdf_engine::{SplitBy, split_ranges};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SplitMode {

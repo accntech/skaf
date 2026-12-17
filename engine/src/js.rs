@@ -383,7 +383,11 @@ pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &baya_pd
 }
 
 /// The changes a script made, against the fields as they were.
-fn changes(before: &[baya_pdf_js::FieldState], after: &[baya_pdf_js::FieldState], formatted: &std::collections::BTreeSet<String>) -> Vec<FieldChange> {
+fn changes(
+    before: &[baya_pdf_js::FieldState],
+    after: &[baya_pdf_js::FieldState],
+    formatted: &std::collections::BTreeSet<String>,
+) -> Vec<FieldChange> {
     if after.is_empty() {
         return Vec::new();
     }
@@ -1129,7 +1133,8 @@ impl Session {
         }
         let Some(doc) = self.get(id).filter(|d| d.info.xfa.is_none()) else { return };
         let has_document_scripts = !doc.document_scripts().is_empty();
-        let opens = doc.editor.as_ref().map(|e| baya_pdf_forms::document_action_scripts(&e.cos, baya_pdf_forms::DocumentTrigger::Open)).unwrap_or_default();
+        let opens =
+            doc.editor.as_ref().map(|e| baya_pdf_forms::document_action_scripts(&e.cos, baya_pdf_forms::DocumentTrigger::Open)).unwrap_or_default();
         if !has_document_scripts && opens.is_empty() {
             return;
         }
@@ -1507,7 +1512,8 @@ impl Session {
                 let own = crate::ocr::own_text(&mut r, page).ok();
                 self.detect_on_scan(id, &mut r, page, own.as_ref(), &existing, &taken)
             } else {
-                let res = r.render(baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
+                let res =
+                    r.render(baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
                 let words = res.text.map(|t| detection_words(&t, info)).unwrap_or_default();
                 (baya_pdf_forms::detect::detect(&words, &shapes, &existing, &taken), 0)
             };
@@ -1693,7 +1699,12 @@ mod review_tests {
         let actual = changes(&before, std::slice::from_ref(&second), &formatted);
         assert_eq!(
             actual,
-            vec![FieldChange { name: "duplicate".into(), value: Some(second.value), display: Some(baya_pdf_js::DISPLAY_HIDDEN), ..Default::default() }]
+            vec![FieldChange {
+                name: "duplicate".into(),
+                value: Some(second.value),
+                display: Some(baya_pdf_js::DISPLAY_HIDDEN),
+                ..Default::default()
+            }]
         );
         let outcome = baya_pdf_js::run_shared(
             "event.value = getField('duplicate').value; getField('duplicate').value = 'updated';",
@@ -2435,7 +2446,14 @@ mod icon_mixed_review_tests {
             let fields = vec![before.clone()];
             let script =
                 if icon.is_some() { "getField('go').buttonSetIcon(getField('go').buttonGetIcon());" } else { "getField('go').buttonSetIcon(null);" };
-            let out = baya_pdf_js::run(script, &baya_pdf_js::Event::doc("Test"), &baya_pdf_js::DocInfo::default(), &fields, &[], baya_pdf_js::Limits::default());
+            let out = baya_pdf_js::run(
+                script,
+                &baya_pdf_js::Event::doc("Test"),
+                &baya_pdf_js::DocInfo::default(),
+                &fields,
+                &[],
+                baya_pdf_js::Limits::default(),
+            );
             assert_eq!(out.error, None);
             assert_eq!(changes(&[before.clone()], &out.changed, &out.formatted)[0].icon, Some(icon));
             assert!(changes(&[before.clone()], &[before], &Default::default()).is_empty());

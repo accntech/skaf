@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use craft_pdf::cos::{SaveOptions, write_full, write_incremental};
 use baya_pdf_render::{LayerOp, OpenError, ReadingColors, RenderConfig, inspect};
+use craft_pdf::cos::{SaveOptions, write_full, write_incremental};
 
 #[cfg(test)]
 use crate::check_refresh_panic;

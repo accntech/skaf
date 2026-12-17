@@ -946,8 +946,13 @@ impl OcrShot {
     /// Recognise the image with `recognizers` (per the job's strategy) and place the words.
     pub fn read(&self, recognizers: &Recognizers) -> OcrPage {
         let Some(image) = &self.image else { return self.place(Err("the page's image was handed to another reader".into())) };
-        let outcome =
-            baya_pdf_ocr::recognize_with_strategy(recognizers.primary.as_ref(), recognizers.secondary.as_deref(), self.strategy, image, &self.options);
+        let outcome = baya_pdf_ocr::recognize_with_strategy(
+            recognizers.primary.as_ref(),
+            recognizers.secondary.as_deref(),
+            self.strategy,
+            image,
+            &self.options,
+        );
         self.place(outcome.map_err(|e| e.to_string()))
     }
 

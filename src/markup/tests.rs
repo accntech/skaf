@@ -1,7 +1,7 @@
 use super::{Appearance, Property, TOOLS, color_channels};
 use crate::{Command, Editor, Panel, Preferences, Root, Tool, canvas};
-use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
 use baya_pdf_engine::Shape;
+use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
 
 #[test]
 fn invalid_markup_fields_cannot_produce_invisible_strokes_or_bad_values() {
@@ -412,8 +412,8 @@ fn note_controls_auto_apply_and_undo_each_adjustment(cx: &mut TestAppContext) {
 #[gpui::test]
 fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestAppContext) {
     use crate::Edit;
-    use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
     use baya_pdf_engine::{NewAnnotation, Style};
+    use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -549,8 +549,8 @@ fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestA
 
 #[gpui::test]
 fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
-    use gpui::{Bounds, MouseDownEvent, MouseUpEvent, point};
     use baya_pdf_engine::{Edit, NewAnnotation, Style};
+    use gpui::{Bounds, MouseDownEvent, MouseUpEvent, point};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -641,8 +641,8 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
 #[gpui::test]
 fn star_note_uses_text_handles_for_resize_turn_and_move(cx: &mut TestAppContext) {
     use super::BoxControl;
-    use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
     use baya_pdf_engine::{Edit, NewAnnotation, NoteIcon, Style};
+    use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);

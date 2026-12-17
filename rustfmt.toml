@@ -1,0 +1,2 @@
+# Desktop and CLI. The engine and backend crates have their own 150-column profiles.
+max_width = 100

@@ -122,11 +122,8 @@ fn probe_version(mut command: Command, wait: Duration) -> io::Result<String> {
 /// Resolve a tool name through the process search path and check that it can run.
 /// The version is informational. A nonzero exit code can still identify an available tool.
 pub fn find(program: &'static str, version_arg: &str) -> Result<Oracle, Absent> {
-    let absent = |cause| Absent {
-        program,
-        cause,
-        required: std::env::var_os(REQUIRED_VAR).or_else(|| std::env::var_os("PDFOX_ORACLES_REQUIRED")).is_some(),
-    };
+    let absent =
+        |cause| Absent { program, cause, required: std::env::var_os(REQUIRED_VAR).or_else(|| std::env::var_os("PDFOX_ORACLES_REQUIRED")).is_some() };
     let valid = !program.is_empty()
         && program.bytes().any(|b| b.is_ascii_alphanumeric())
         && program.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'));

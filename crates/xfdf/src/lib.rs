@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use baya_pdf_forms::{FieldKind, FieldValue};
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 
 mod appearance;
 mod common;

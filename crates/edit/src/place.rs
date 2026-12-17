@@ -374,11 +374,24 @@ pub(crate) fn place_at(doc: &mut Document, page: &baya_pdf_model::Page, index: u
 /// Put a mark's content on a page at `at` in its `/Contents`, before the stream there (at the end
 /// when `at` is the list's length): a second stream of a mark [`place_at`] put in an earlier one's
 /// place, so the two keep that place together.
-pub(crate) fn insert_at(doc: &mut Document, page: &baya_pdf_model::Page, index: usize, kind: MarkKind, content: Vec<u8>) -> Result<ObjRef, EditError> {
+pub(crate) fn insert_at(
+    doc: &mut Document,
+    page: &baya_pdf_model::Page,
+    index: usize,
+    kind: MarkKind,
+    content: Vec<u8>,
+) -> Result<ObjRef, EditError> {
     put_mark(doc, page, index, kind, &content, false)
 }
 
-fn put_mark(doc: &mut Document, page: &baya_pdf_model::Page, index: usize, kind: MarkKind, content: &[u8], replace: bool) -> Result<ObjRef, EditError> {
+fn put_mark(
+    doc: &mut Document,
+    page: &baya_pdf_model::Page,
+    index: usize,
+    kind: MarkKind,
+    content: &[u8],
+    replace: bool,
+) -> Result<ObjRef, EditError> {
     let count = read_contents(doc, page, <[Object]>::len);
     if index > count || (replace && index == count) {
         return Err(EditError::Invalid("the mark to replace is no longer on the page".into()));
@@ -526,7 +539,12 @@ fn write_layer(doc: &mut Document, page: &baya_pdf_model::Page, stream: Stream, 
 /// Draw `ops`, written for the space whose CTM is `ctm`, on top of everything on `page`, tagged
 /// `Edited`. A rewritten invisible paragraph goes here when [`revealed_under_paint`]: an OCR
 /// layer written before the scan image it lies under would keep the revealed text hidden (#3973).
-pub(crate) fn draw_on_top(doc: &mut Document, page: &baya_pdf_model::Page, ctm: [f64; 6], ops: &[craft_pdf::cos::content::Op]) -> Result<(), EditError> {
+pub(crate) fn draw_on_top(
+    doc: &mut Document,
+    page: &baya_pdf_model::Page,
+    ctm: [f64; 6],
+    ops: &[craft_pdf::cos::content::Op],
+) -> Result<(), EditError> {
     if ops.is_empty() {
         return Ok(());
     }
@@ -643,7 +661,12 @@ fn read_contents<T>(doc: &Document, page: &baya_pdf_model::Page, read: impl FnOn
 /// Put content tagged `tag` first inside the q/Q wrapper, so it applies to the page's original
 /// content and nothing else (a header's shrink). A page without a wrapper has no original content
 /// on it and is left alone. Returns the new content stream, if one was placed.
-pub(crate) fn place_inside_wrapper(doc: &mut Document, page: &baya_pdf_model::Page, tag: &str, content: Vec<u8>) -> Result<Option<ObjRef>, EditError> {
+pub(crate) fn place_inside_wrapper(
+    doc: &mut Document,
+    page: &baya_pdf_model::Page,
+    tag: &str,
+    content: Vec<u8>,
+) -> Result<Option<ObjRef>, EditError> {
     let Some(open) = read_contents(doc, page, |entries| first_wrapper(doc, entries)) else { return Ok(None) };
     let mut entries = contents(doc, page)?;
     let stream = Stream::flate(tagged(tag), &content);

@@ -13,8 +13,8 @@ mod path;
 #[cfg(test)]
 mod tests;
 
-use craft_pdf::cos::Document;
 use baya_pdf_edit::TextLine;
+use craft_pdf::cos::Document;
 use std::collections::HashSet;
 
 type Box2 = [f64; 4];
@@ -230,7 +230,8 @@ fn audit(doc: &Document, limits: Limits) -> Result<Vec<AuditFinding>, AuditError
     let off = cover::disabled_groups(doc);
     for (page, source) in baya_pdf_model::pages(doc).iter().enumerate() {
         let mut blanks = HashSet::new();
-        let lines = baya_pdf_edit::glyph_text_lines_with_blank_clips(doc, source, &mut blanks).map_err(|err| AuditError::Text(page, err.to_string()))?;
+        let lines =
+            baya_pdf_edit::glyph_text_lines_with_blank_clips(doc, source, &mut blanks).map_err(|err| AuditError::Text(page, err.to_string()))?;
         budget.start_page(&lines);
         let crop = source.crop(doc);
         // Keep the page's raster commands out of the report. Emit each candidate

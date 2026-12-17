@@ -4,9 +4,9 @@
 
 use std::collections::BTreeMap;
 
-use craft_pdf::cos::{Dict, Document, Object, Stream};
 use baya_pdf_edit::EditError;
 use baya_pdf_ocr::PlacedWord;
+use craft_pdf::cos::{Dict, Document, Object, Stream};
 
 /// Refuse oversized text or invalid geometry before cloning words or allocating fonts.
 /// These limits apply to the complete input, including all editable export pages.

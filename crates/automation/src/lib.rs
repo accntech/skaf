@@ -48,6 +48,8 @@ mod json;
 mod pages;
 mod paths;
 
+#[cfg(test)]
+use baya_pdf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 pub use dispatch::Content;
 pub use error::ToolError;
 use error::{Result, failed};
@@ -59,8 +61,6 @@ use pages::{DEFAULT_DPI, MAX_DPI, encode_png, rendered_content};
 use pages::{FIND_FIRST_BATCH, FIND_MAX_WARNING_BYTES, FIND_MAX_WARNINGS, extract_parallel};
 use paths::{child, lexical, write_atomic};
 pub(crate) use paths::{read_input, read_input_bytes};
-#[cfg(test)]
-use baya_pdf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 
 struct OcrReview {
     handle: u64,

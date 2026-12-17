@@ -1166,8 +1166,11 @@ impl<'a, 'b> Runner<'a, 'b> {
             // The fields, gathered in one walk rather than one per script.
             let mut fields = HashSet::new();
             field_soms(&live.root, &mut fields, 0);
-            let numbered: HashSet<String> =
-                ready.iter().filter(|e| fields.contains(&e.som) && baya_pdf_xfa::numbers_pages(&e.script, e.formcalc)).map(|e| e.som.clone()).collect();
+            let numbered: HashSet<String> = ready
+                .iter()
+                .filter(|e| fields.contains(&e.som) && baya_pdf_xfa::numbers_pages(&e.script, e.formcalc))
+                .map(|e| e.som.clone())
+                .collect();
             (ready, numbered)
         };
         self.numbered = numbered;
@@ -1956,8 +1959,8 @@ mod tests {
 
     #[test]
     fn changed_values_are_found_in_place() {
-        use craft_pdf::cos::{Object as O, PdfString};
         use baya_pdf_forms::FieldKind as K;
+        use craft_pdf::cos::{Object as O, PdfString};
         let s = |t: &str| O::String(PdfString::text(t));
         let mut doc = craft_pdf::cos::Document::new_empty();
         let same = |doc: &mut craft_pdf::cos::Document, kind, old: &[&str], v: Option<O>| {
@@ -2001,8 +2004,8 @@ mod tests {
 
     #[test]
     fn unchanged_values_return_before_the_template_is_read() {
-        use craft_pdf::cos::{Object as O, PdfString};
         use baya_pdf_forms::FieldKind as K;
+        use craft_pdf::cos::{Object as O, PdfString};
         // Laid out, but with no XFA packets: reading the template fails.
         let mut doc = craft_pdf::cos::Document::new_empty();
         let mut acro = craft_pdf::cos::Dict::new();

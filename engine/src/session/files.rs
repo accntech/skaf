@@ -626,7 +626,11 @@ impl Session {
 
     /// Validate the split up front, then materialize and verify only the next
     /// output requested. A disk-backed caller can stage it and drop its bytes.
-    pub fn split_parts(&self, id: DocId, by: &baya_pdf_organize::SplitBy) -> Result<impl Iterator<Item = Result<SplitPart, EditError>> + '_, EditError> {
+    pub fn split_parts(
+        &self,
+        id: DocId,
+        by: &baya_pdf_organize::SplitBy,
+    ) -> Result<impl Iterator<Item = Result<SplitPart, EditError>> + '_, EditError> {
         let src = self.cos(id)?;
         if src.permissions().is_some_and(|p| !p.extract_pages()) {
             return Err(EditError::NotPermitted("splitting the document"));

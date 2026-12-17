@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use craft_pdf::cos::{SaveOptions, write_incremental};
 use baya_pdf_render::{DocInfo, OpenError, RenderConfig, inspect};
+use craft_pdf::cos::{SaveOptions, write_incremental};
 
 use crate::history::{AsOpened, Editor, Keys, TextBlocksCache};
 use crate::{

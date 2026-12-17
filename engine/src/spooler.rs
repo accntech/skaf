@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use craft_pdf::cos::{Dict, Object, SaveOptions, Stream, write_full};
 use baya_pdf_render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest, Tile};
+use craft_pdf::cos::{Dict, Object, SaveOptions, Stream, write_full};
 
 use crate::guard;
 
@@ -79,7 +79,8 @@ pub fn greyed(bytes: Arc<Vec<u8>>) -> Option<Option<Vec<u8>>> {
     guard(|| {
         let mut doc = craft_pdf::cos::Document::open(bytes).ok()?;
         let pages: Vec<usize> = (0..baya_pdf_model::pages(&doc).len()).collect();
-        let settings = baya_pdf_edit::ConvertColours { target: baya_pdf_edit::ColourTarget::Gray, preserve_black: true, images: true, annotations: true };
+        let settings =
+            baya_pdf_edit::ConvertColours { target: baya_pdf_edit::ColourTarget::Gray, preserve_black: true, images: true, annotations: true };
         let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, _: baya_pdf_edit::ColourTarget| {
             baya_pdf_optimize::recolour_image(doc, s, baya_pdf_optimize::ImageTarget::Gray)
         };

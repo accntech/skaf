@@ -3,8 +3,8 @@
 use std::io::Read;
 use std::sync::Arc;
 
-use image::DynamicImage;
 use baya_pdf_render::PageInfo;
+use image::DynamicImage;
 
 use crate::{Document, Edit, MarkFile, guard};
 

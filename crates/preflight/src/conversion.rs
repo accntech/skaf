@@ -2,8 +2,8 @@
 
 use std::collections::HashSet;
 
-use craft_pdf::cos::{CosError, Dict, Document, ObjRef, Object, PdfString, Stream};
 use baya_pdf_model::Page;
+use craft_pdf::cos::{CosError, Dict, Document, ObjRef, Object, PdfString, Stream};
 
 use super::{
     FORBIDDEN_ANNOTS, Level, Report, actions, catalog, has_pdfa_intent, header, icc, is_annotation, objects, trailer, uses_device_colour, verify, xmp,

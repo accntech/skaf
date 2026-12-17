@@ -45,8 +45,9 @@ impl MarkText {
 
         let mut fonts = Dict::new();
         let glyphs = clusters(unique.iter().map(|(_, pieces)| pieces.as_slice()));
-        let shaped = ShapedFonts::new(glyphs, baya_pdf_fonts::shaped_glyph, &occupied, &mut fonts, "PCTh", &mut |object| Object::Ref(doc.add(object)))
-            .map_err(|(error, cluster)| EditError::Invalid(thai_message(error, &cluster.text)))?;
+        let shaped =
+            ShapedFonts::new(glyphs, baya_pdf_fonts::shaped_glyph, &occupied, &mut fonts, "PCTh", &mut |object| Object::Ref(doc.add(object)))
+                .map_err(|(error, cluster)| EditError::Invalid(thai_message(error, &cluster.text)))?;
         let pieces = unique.into_iter().map(|(line, pieces)| (line.to_owned(), pieces)).collect();
         Ok(Self { shaped, fonts, pieces })
     }

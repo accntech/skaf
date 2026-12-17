@@ -1005,12 +1005,12 @@ impl Editor {
 mod tests {
     use super::{Edit, Editor, FieldValue, Panel, Root};
     use crate::document::Preferences;
+    use baya_pdf_engine::{Changes, FieldProps, NewField, Protection};
     use gpui::{
         AppContext as _, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point, px,
         size,
     };
     use gpui_component::input::{Copy, Cut};
-    use baya_pdf_engine::{Changes, FieldProps, NewField, Protection};
 
     #[gpui::test]
     fn form_choices_and_tab_navigation_work_without_a_mouse(cx: &mut TestAppContext) {

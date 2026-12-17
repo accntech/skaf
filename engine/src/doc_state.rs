@@ -41,7 +41,8 @@ pub fn merge_data_files(files: &[(String, Vec<u8>)]) -> Result<String, String> {
 
 /// Merge the files to CSV and report the distinct field count.
 pub fn merge_data_files_with_columns(files: &[(String, Vec<u8>)]) -> Result<(String, usize), String> {
-    let rows = files.iter().map(|(name, bytes)| baya_pdf_xfdf::data_values(bytes).map_err(|e| format!("{name}: {e}"))).collect::<Result<Vec<_>, _>>()?;
+    let rows =
+        files.iter().map(|(name, bytes)| baya_pdf_xfdf::data_values(bytes).map_err(|e| format!("{name}: {e}"))).collect::<Result<Vec<_>, _>>()?;
     Ok(baya_pdf_xfdf::merge_csv_with_columns(&rows))
 }
 
@@ -109,7 +110,12 @@ pub fn guard<T>(f: impl FnOnce() -> T) -> Result<T, String> {
 }
 
 /// Validate the signature fields of `cos` (written as `bytes`).
-pub(crate) fn signatures_of(cos: &craft_pdf::cos::Document, bytes: &[u8], trust: &TrustStore, cache: &baya_pdf_sign::DigestCache) -> Vec<SignatureInfo> {
+pub(crate) fn signatures_of(
+    cos: &craft_pdf::cos::Document,
+    bytes: &[u8],
+    trust: &TrustStore,
+    cache: &baya_pdf_sign::DigestCache,
+) -> Vec<SignatureInfo> {
     baya_pdf_sign::pdf::list_cached(cos, bytes, trust, cache)
 }
 

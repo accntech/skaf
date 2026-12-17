@@ -2,8 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use craft_pdf::cos::{Dict, ObjRef, Object};
 use baya_pdf_render::{PageRenderer, text::TextFilter};
+use craft_pdf::cos::{Dict, ObjRef, Object};
 use unicode_segmentation::UnicodeSegmentation;
 
 use crate::export::ExportSource;

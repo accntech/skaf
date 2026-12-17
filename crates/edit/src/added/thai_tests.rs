@@ -2,8 +2,8 @@
 //! code per distinct glyph and cluster text, in fonts of `GLYPHS_PER_FONT` codes each. The
 //! outline checks need the craft-fonts Thai face; the budget check runs without it.
 
-use craft_pdf::cos::{Dict, Document};
 use baya_pdf_fonts::source_shaping::{ShapedGlyph, ShapedRun};
+use craft_pdf::cos::{Dict, Document};
 
 use super::*;
 

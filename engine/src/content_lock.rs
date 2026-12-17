@@ -1,6 +1,6 @@
 //! Baya PDF page-content locks follow the object in user space as inventory indexes change.
-use craft_pdf::cos::{Document as Cos, ObjRef, Object};
 use baya_pdf_model::page_at;
+use craft_pdf::cos::{Document as Cos, ObjRef, Object};
 
 use crate::{ComponentTarget, Document, Edit, EditError, ObjectKind, ObjectTarget};
 

@@ -267,7 +267,9 @@ fn validate(content: &Content) -> Result<(), EditError> {
         return Err(thai_error(GlyphError::NoFont, &text.text));
     }
     let missing = if baya_pdf_fonts::document_arabic_font().is_none() && text.text.chars().any(shaped_arabic) {
-        text.text.chars().find(|&c| c != '\n' && !(shaped_arabic(c) || is_thai(c) && baya_pdf_fonts::thai_has(c) || baya_pdf_fonts::win_ansi_encodable(c)))
+        text.text
+            .chars()
+            .find(|&c| c != '\n' && !(shaped_arabic(c) || is_thai(c) && baya_pdf_fonts::thai_has(c) || baya_pdf_fonts::win_ansi_encodable(c)))
     } else {
         first_undrawable(text)
     };

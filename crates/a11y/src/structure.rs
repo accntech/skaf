@@ -1,7 +1,7 @@
 //! Baya PDF tagged document checks. A bounded stack carries page and content
 //! information down and up the tree. Findings are keyed by reading order.
-use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use baya_pdf_model::Page;
+use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use crate::{Finding, MAX_FINDINGS, Rule};

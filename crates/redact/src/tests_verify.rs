@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use craft_pdf::cos::{Algorithm, Dict, Document, NewEncryption, Object, SaveOptions, Stream, write_full, write_incremental};
 use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style, add_annotation, rect_quad};
+use craft_pdf::cos::{Algorithm, Dict, Document, NewEncryption, Object, SaveOptions, Stream, write_full, write_incremental};
 use sha2::Digest;
 
 use super::*;

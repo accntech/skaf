@@ -3,9 +3,9 @@ use craft_pdf::cos::content::Op;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use baya_pdf_fonts::pdf::Metrics;
 use craft_pdf::cos::content::Matrix;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
-use baya_pdf_fonts::pdf::Metrics;
 
 use crate::alt::{page_content, standard, tree_root};
 

@@ -518,8 +518,11 @@ impl Automation {
                 if let Some((before, object)) = prior {
                     let after = &self.doc(a)?.form;
                     let own = after.iter().find(|f| f.obj == object).map(|f| &f.name);
-                    out["formulas_updated"] =
-                        baya_pdf_engine::form_calculations_changed(&before, after).into_iter().filter(|n| Some(n) != own).map(Value::String).collect();
+                    out["formulas_updated"] = baya_pdf_engine::form_calculations_changed(&before, after)
+                        .into_iter()
+                        .filter(|n| Some(n) != own)
+                        .map(Value::String)
+                        .collect();
                 }
                 Ok(out)
             }

@@ -1,0 +1,27 @@
+name: Rust formatting and dependency patches
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  rustfmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: cargo fmt --manifest-path xtask/Cargo.toml --check
+      - run: cargo test --locked --manifest-path xtask/Cargo.toml
+      - run: cargo xtask cargo fmt --all --check
+      - run: cargo xtask prepare --check
+      - run: cargo metadata --locked --format-version 1 > /dev/null
+      - name: Test AT-SPI proxy routing on a private session bus
+        run: |
+          # Standalone Cargo tests write a lockfile. Keep the verified sources untouched.
+          probe=$(mktemp -d)
+          trap 'rm -rf "$probe"' EXIT
+          cp -R vendor/.prepared/nexaccess-atspi-proxies "$probe/proxies"
+          cp Cargo.lock "$probe/proxies/"
+          dbus-run-session -- cargo test --manifest-path "$probe/proxies/Cargo.toml" --lib

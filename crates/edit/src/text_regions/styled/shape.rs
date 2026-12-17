@@ -1,6 +1,6 @@
 use super::*;
-use craft_pdf::cos::ObjRef;
 use baya_pdf_fonts::pdf::{ExistingThaiRun, LegacyThaiFont};
+use craft_pdf::cos::ObjRef;
 pub(super) enum ThaiFace {
     Outline,
     Existing(String),

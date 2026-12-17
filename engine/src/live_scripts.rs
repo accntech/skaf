@@ -98,7 +98,12 @@ pub(crate) fn js_layers(info: &baya_pdf_render::DocInfo) -> Vec<baya_pdf_js::Lay
 /// A field as scripts see it: as the document has it, but shown as page actions and timers
 /// left it (its `display` and push button icon), so a button stepping an animation steps from
 /// the frame on screen.
-pub(crate) fn live_state(doc: &Document, cos: &craft_pdf::cos::Document, f: &baya_pdf_forms::Field, info: &baya_pdf_js::DocInfo) -> baya_pdf_js::FieldState {
+pub(crate) fn live_state(
+    doc: &Document,
+    cos: &craft_pdf::cos::Document,
+    f: &baya_pdf_forms::Field,
+    info: &baya_pdf_js::DocInfo,
+) -> baya_pdf_js::FieldState {
     let mut s = field_state(cos, f, info);
     if let Some(d) = doc.live.shown.get(&f.name) {
         s.display = *d;

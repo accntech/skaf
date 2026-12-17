@@ -1,7 +1,7 @@
 //! The comment list and its summary.
 
-use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use baya_pdf_annot::AnnotError;
+use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 
 pub(crate) mod ink;
 pub(crate) mod rectangle;
@@ -115,7 +115,13 @@ pub(crate) fn style_annotation(
     restyle_note(doc, page, index, change.width.is_some(), |doc| baya_pdf_annot::set_style(doc, page, index, change, meta))
 }
 
-pub(crate) fn resize_annotation(doc: &mut Document, page: usize, index: usize, rect: [f64; 4], meta: &baya_pdf_annot::Meta) -> Result<(), AnnotError> {
+pub(crate) fn resize_annotation(
+    doc: &mut Document,
+    page: usize,
+    index: usize,
+    rect: [f64; 4],
+    meta: &baya_pdf_annot::Meta,
+) -> Result<(), AnnotError> {
     let missing = || AnnotError::NoSuchAnnotation { page, index };
     let (page_ref, annots) = annotations(doc, page).ok_or_else(missing)?;
     let list = annots.as_array().ok_or_else(missing)?;
@@ -182,7 +188,14 @@ fn tiled_icon(doc: &Document, entry: &Object) -> Option<ObjRef> {
     source.windows(tile.len()).any(|w| w == tile).then_some(reference)
 }
 
-pub(crate) fn move_annotation(doc: &mut Document, page: usize, index: usize, dx: f64, dy: f64, meta: &baya_pdf_annot::Meta) -> Result<(), AnnotError> {
+pub(crate) fn move_annotation(
+    doc: &mut Document,
+    page: usize,
+    index: usize,
+    dx: f64,
+    dy: f64,
+    meta: &baya_pdf_annot::Meta,
+) -> Result<(), AnnotError> {
     baya_pdf_annot::move_annotation(doc, page, index, dx, dy, meta)?;
     if let Some(reference) = annotations(doc, page).and_then(|(_, list)| tiled_icon(doc, list.as_array()?.get(index)?)) {
         crate::note_icons::appearance(doc, reference)?;

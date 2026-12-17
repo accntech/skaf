@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use craft_pdf::cos::{Dict, Document as CosDocument, Object, SaveOptions, write_incremental};
 use baya_pdf_render::{PageRenderer, RenderConfig, RenderPool, RenderRequest, RenderedPage};
+use craft_pdf::cos::{Dict, Document as CosDocument, Object, SaveOptions, write_incremental};
 
 use crate::{Document, guard};
 
@@ -578,9 +578,10 @@ fn ink_hit(cos: &CosDocument, dict: &Dict, point: Point, tolerance: f64) -> bool
             [] => false,
             &[p] => segment_distance(point, p, (p.0 + 0.01, p.1)) <= radius,
             &[a, b] => segment_distance(point, a, b) <= radius,
-            pts => {
-                pts.iter().zip(baya_pdf_annot::appearance::smooth_segments(pts)).any(|(&from, [a, b, to])| cubic_hit(point, radius, [from, a, b, to], 8))
-            }
+            pts => pts
+                .iter()
+                .zip(baya_pdf_annot::appearance::smooth_segments(pts))
+                .any(|(&from, [a, b, to])| cubic_hit(point, radius, [from, a, b, to], 8)),
         } {
             return true;
         }

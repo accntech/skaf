@@ -227,8 +227,9 @@ impl Document {
                 let Some(block) = blocks.get(k) else { continue };
                 let count = ranges.len();
                 if rewrote {
-                    let same =
-                        baya_pdf_edit::text_blocks(&work, page).ok().is_some_and(|now| now.get(k).is_some_and(|b| b.editor_text == block.editor_text));
+                    let same = baya_pdf_edit::text_blocks(&work, page)
+                        .ok()
+                        .is_some_and(|now| now.get(k).is_some_and(|b| b.editor_text == block.editor_text));
                     if !same {
                         refused(&mut out, count, page, "the page's paragraphs moved after an earlier replacement".into());
                         continue;

@@ -14,13 +14,13 @@ pub mod preprocess;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tesseract;
 mod tiles;
+pub use baya_pdf_fonts::{TextPlan, helvetica_width};
 pub use confidence::{ConfidenceBand, band_for, is_suspect, low_confidence};
 pub use merge::{MergeStrategy, StrategyOutcome, mean_confidence, recognize_with_strategy, rover_merge};
 pub use ocrs::{
     ALPHABET, DETECTION_MODEL, DETECTION_MODEL_SHA256, LANGUAGES, MODEL_PAIRS, Models, Ocr, OcrsRecognizer, RECOGNITION_MODEL,
     RECOGNITION_MODEL_SHA256,
 };
-pub use baya_pdf_fonts::{TextPlan, helvetica_width};
 use std::fmt::Write as _;
 pub const MAX_SIDE: u32 = 10_000;
 pub const MAX_PIXELS: u32 = 64_000_000;

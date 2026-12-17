@@ -3,8 +3,8 @@
 use super::*;
 use crate::font_names::{distinct, distinct_within, renamed_sfnt};
 use crate::spool::spooled_pdf;
-use craft_pdf::cos::DecodeBudget;
 use baya_pdf_render::{PageRenderer, RenderConfig, RenderRequest, RequestKind};
+use craft_pdf::cos::DecodeBudget;
 use skrifa::raw::TableProvider as _;
 use skrifa::string::StringId;
 use skrifa::{FontRef, MetadataProvider as _};

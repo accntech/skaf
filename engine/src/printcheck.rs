@@ -6,9 +6,9 @@
 //! There is no fixup and no generated colour profile. A screen profile such as sRGB is reported
 //! as a screen profile, not accepted as a press condition.
 
-use craft_pdf::cos::Document;
 use baya_pdf_edit::PageImage;
 use baya_pdf_preflight::{Issue, Level};
+use craft_pdf::cos::Document;
 
 use crate::Document as OpenDocument;
 

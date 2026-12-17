@@ -114,8 +114,8 @@ impl Render for NoteTip {
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use crate::{Command, Edit, Editor, Preferences, Root};
-    use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
     use baya_pdf_engine::Shape;
+    use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
     use std::time::Duration;
 
     #[gpui::test]

@@ -1,8 +1,8 @@
 use super::*;
-use gpui_component::input::{Textarea, TextareaState};
 use baya_pdf_engine::{
     BlockStyle, FontFamily, ImageEdit, PageImage, TextAlign, TextBlock, render::PageInfo,
 };
+use gpui_component::input::{Textarea, TextareaState};
 use std::{collections::VecDeque, path::Path};
 mod components;
 pub(crate) mod handles;
@@ -692,8 +692,8 @@ impl Editor {
         self.selected_text = None;
         let open = cx.background_spawn(async move {
             let bytes = baya_pdf_engine::input::read(&path)?;
-            let (width, height, rgba) =
-                baya_pdf_engine::Document::canvas_image_thumbnail(&bytes).map_err(|e| anyhow!(e))?;
+            let (width, height, rgba) = baya_pdf_engine::Document::canvas_image_thumbnail(&bytes)
+                .map_err(|e| anyhow!(e))?;
             let thumbnail = raster(width, height, rgba)?;
             Ok::<_, anyhow::Error>(ImageSource::New {
                 name,
@@ -1901,8 +1901,8 @@ mod tests {
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
     use std::sync::Arc;
 
-    use gpui::{Entity, MouseButton, Pixels, Point};
     use baya_pdf_engine::ContentTarget;
+    use gpui::{Entity, MouseButton, Pixels, Point};
 
     fn vector_fixture() -> Arc<Vec<u8>> {
         use std::io::Write as _;

@@ -1,6 +1,6 @@
 use super::*;
-use craft_pdf::cos::{SaveOptions, write_full};
 use baya_pdf_testkit::Pdf;
+use craft_pdf::cos::{SaveOptions, write_full};
 use std::sync::Arc;
 fn fixture(content: &str, attrs: &str, extra: &[&str]) -> Document {
     fixture_with("4 0 R", content, attrs, extra)

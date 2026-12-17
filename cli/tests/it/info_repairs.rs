@@ -47,8 +47,10 @@ fn fixture(catalog: &str, pages: usize, bad_startxref: Option<usize>) -> Vec<u8>
 const CATALOG: &str = "<< /Type /Catalog /Pages 2 0 R >>";
 
 fn info_of(bytes: &[u8], name: &str) -> serde_json::Value {
-    let dir =
-        std::env::temp_dir().join(format!("baya-pdf-info-repairs-{}-{name}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "baya-pdf-info-repairs-{}-{name}",
+        std::process::id()
+    ));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("f.pdf");
     std::fs::write(&path, bytes).unwrap();

@@ -1,5 +1,5 @@
-use craft_pdf::cos::{Document, Object};
 use baya_pdf_annot::{AnnotError, Meta};
+use craft_pdf::cos::{Document, Object};
 
 const ANGLE: &[u8] = b"POXInkAngle";
 const ASPECT: &[u8] = b"POXInkAspect";

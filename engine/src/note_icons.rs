@@ -1,7 +1,7 @@
 //! Sticky note appearances in saved PDFs. Use the same Lucide outlines as the picker,
 //! so annotations remain vector art at any zoom, with no dependency on a viewer font.
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 use baya_pdf_annot::{AnnotError, NOTE_SIZE, NoteIcon};
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
 
 pub const MAX_NOTE_STROKE_WIDTH: f64 = 6.;
 

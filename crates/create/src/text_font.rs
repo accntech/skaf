@@ -1,7 +1,7 @@
 //! Select and encode fonts for PDFs made from plain text.
 
-use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 use baya_pdf_fonts::pdf::Metrics;
+use craft_pdf::cos::{Dict, Document, ObjRef, Object};
 
 use crate::CreateError;
 

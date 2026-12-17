@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use craft_pdf::cos::{SaveOptions, write_incremental};
 use baya_pdf_render::{DocInfo, RenderConfig, RenderPool};
+use craft_pdf::cos::{SaveOptions, write_incremental};
 
 use crate::history::{Editor, Scope};
 use crate::{
@@ -1105,8 +1105,8 @@ pub(crate) fn shown_under_redactions(
     overlays: &[craft_pdf::cos::ObjRef],
     password: Option<&str>,
 ) -> Result<(), EditError> {
-    use craft_pdf::cos::Object;
     use baya_pdf_redact::RedactError;
+    use craft_pdf::cos::Object;
     let mut shown = after.clone();
     let model = baya_pdf_model::pages(&shown);
     // A batch can move pages after the marks were collected: a mark is found by the page object it

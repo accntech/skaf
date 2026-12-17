@@ -356,7 +356,8 @@ impl Automation {
             String::new()
         } else {
             let file = self.resolve(name, false)?;
-            let bytes = baya_pdf_engine::input::read_limited(&file, dictionary::MAX_BYTES as u64).map_err(|e| failed(format!("OCR dictionary: {e}")))?;
+            let bytes =
+                baya_pdf_engine::input::read_limited(&file, dictionary::MAX_BYTES as u64).map_err(|e| failed(format!("OCR dictionary: {e}")))?;
             String::from_utf8(bytes).map_err(|e| failed(format!("OCR dictionary: {e}")))?
         };
         let text = dictionary::update(&input, &additions, &removals).map_err(failed)?;

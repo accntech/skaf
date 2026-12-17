@@ -39,9 +39,7 @@ impl Models {
         paths
     }
     pub fn search_dirs() -> Vec<PathBuf> {
-        let override_dir = std::env::var_os("BAYA_PDF_MODELS")
-            .or_else(|| std::env::var_os("PDFOX_MODELS"))
-            .filter(|dir| !dir.is_empty());
+        let override_dir = std::env::var_os("BAYA_PDF_MODELS").or_else(|| std::env::var_os("PDFOX_MODELS")).filter(|dir| !dir.is_empty());
         let mut result: Vec<_> = override_dir.into_iter().map(PathBuf::from).collect();
         if let Ok(path) = std::env::current_exe()
             && let Some(folder) = path.parent()

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use craft_pdf::cos::{SaveOptions, write_full, write_incremental};
 use baya_pdf_annot::{Markup, Meta, NewAnnotation, Shape, Style, TextReplacement, add_annotation, add_reply, add_text_replacement, summaries};
 use baya_pdf_forms::{NewField, add_field, fields, set_value};
+use craft_pdf::cos::{SaveOptions, write_full, write_incremental};
 
 use super::common::walk_xfdf;
 use super::xfdf::BAYA_PDF_NS;
@@ -934,8 +934,15 @@ fn replacing_a_note_keeps_existing_replies_and_review_status() {
     import(&mut incoming, xfdf.as_bytes()).unwrap();
     let mut original = filled();
     let index = summaries(&original).iter().find(|s| s.name.as_deref() == Some("n1")).unwrap().index;
-    baya_pdf_annot::set_review_state(&mut original, 0, index, baya_pdf_annot::ReviewState::Accepted, "Reviewer", &Meta { date: None, id: "status".into() })
-        .unwrap();
+    baya_pdf_annot::set_review_state(
+        &mut original,
+        0,
+        index,
+        baya_pdf_annot::ReviewState::Accepted,
+        "Reviewer",
+        &Meta { date: None, id: "status".into() },
+    )
+    .unwrap();
     let original = Arc::new(write_full(&original, &SaveOptions::default()).unwrap());
     for data in [xfdf.as_bytes().to_vec(), export_fdf(&incoming, true, false, "notes.pdf").unwrap()] {
         // Start with the parent, reply and review status in the existing PDF revision.

@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
-use craft_pdf::cos::{Document, SaveOptions, write_full, write_incremental};
 use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style, add_annotation, rect_quad};
 use baya_pdf_testkit::{Pdf, stream_obj as stream};
+use craft_pdf::cos::{Document, SaveOptions, write_full, write_incremental};
 
 use super::*;
 

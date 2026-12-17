@@ -252,7 +252,10 @@ mod one_based_arguments {
                         Some(1),
                         "{command} {input} {option} {value}"
                     );
-                    assert_eq!(out.stderr, format!("baya-pdf-cli: {diagnostic}\n").as_bytes());
+                    assert_eq!(
+                        out.stderr,
+                        format!("baya-pdf-cli: {diagnostic}\n").as_bytes()
+                    );
                     assert!(out.stdout.is_empty());
                     assert_eq!(std::fs::read(dir.0.join("input.pdf")).unwrap(), source);
                     assert_eq!(

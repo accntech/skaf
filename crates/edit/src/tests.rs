@@ -5766,7 +5766,8 @@ fn moving_an_image_moves_its_own_clip_too() {
 fn ink_in(doc: &Document, r: [f64; 4]) -> usize {
     let bytes = write_incremental(doc, &SaveOptions::default()).unwrap();
     let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(bytes), baya_pdf_render::RenderConfig::default());
-    let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page =
+        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let mut dark = 0;
     for y in (800.0 - r[3]) as u32..(800.0 - r[1]) as u32 {
         for x in r[0] as u32..r[2] as u32 {
@@ -7585,7 +7586,8 @@ fn nested_soft_masks_replay_in_correct_order_and_effective_mask_is_rendered() {
     // 3. Rendered-pixel assertion: render output and verify Mask B (left 50x100) is effective, not Mask A (bottom 100x50)
     let pdf_bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes), baya_pdf_render::RenderConfig::default());
-    let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page =
+        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let px = |x: u32, y: u32| {
         let idx = ((y * page.width + x) * 4) as usize;
         page.rgba[idx..idx + 4].to_vec()
@@ -7656,8 +7658,12 @@ fn non_identity_cm_before_gs_preserves_mask_coordinates_and_rendering() {
     // Render baseline before reordering
     let pdf_bytes_before = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer_before = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes_before), baya_pdf_render::RenderConfig::default());
-    let page_before =
-        renderer_before.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page_before = renderer_before.render(baya_pdf_render::RenderRequest {
+        page: 0,
+        kind: baya_pdf_render::RequestKind::Pixels,
+        scale: 1.0,
+        ..Default::default()
+    });
     let px_before = |x: u32, y: u32| {
         let idx = ((y * page_before.width + x) * 4) as usize;
         page_before.rgba[idx..idx + 4].to_vec()
@@ -7690,8 +7696,12 @@ fn non_identity_cm_before_gs_preserves_mask_coordinates_and_rendering() {
     // 3. Render reopened document and assert non-overlapping pixels remain unchanged
     let pdf_bytes_after = write_incremental(&reopened_doc, &SaveOptions::default()).unwrap();
     let mut renderer_after = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes_after), baya_pdf_render::RenderConfig::default());
-    let page_after =
-        renderer_after.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page_after = renderer_after.render(baya_pdf_render::RenderRequest {
+        page: 0,
+        kind: baya_pdf_render::RequestKind::Pixels,
+        scale: 1.0,
+        ..Default::default()
+    });
     let px_after = |x: u32, y: u32| {
         let idx = ((y * page_after.width + x) * 4) as usize;
         page_after.rgba[idx..idx + 4].to_vec()
@@ -13827,7 +13837,8 @@ fn arrange_preserves_leaked_color_and_text_state() {
     // Pixel test: 0 0 10 10 re f still fills red [255, 0, 0] after arrange
     let pdf_bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes), baya_pdf_render::RenderConfig::default());
-    let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page =
+        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let idx = (((page.height - 5) * page.width + 5) * 4) as usize;
     assert_eq!(page.rgba[idx..idx + 3], [255, 0, 0], "point (5, 5 from bottom) inside 10x10 rect fills red");
 }
@@ -13843,8 +13854,12 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
     // Render before move:
     let pdf_before = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer_before = baya_pdf_render::PageRenderer::new(Arc::new(pdf_before), baya_pdf_render::RenderConfig::default());
-    let page_before =
-        renderer_before.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page_before = renderer_before.render(baya_pdf_render::RenderRequest {
+        page: 0,
+        kind: baya_pdf_render::RequestKind::Pixels,
+        scale: 1.0,
+        ..Default::default()
+    });
     let stencil_pixel_idx = (((page_before.height - 75) * page_before.width + 75) * 4) as usize;
     assert_eq!(page_before.rgba[stencil_pixel_idx..stencil_pixel_idx + 3], [255, 0, 0], "stencil starts red");
 
@@ -13862,8 +13877,12 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
     // Render after reopen and verify stencil remains red:
     let pdf_after = write_incremental(&doc, &SaveOptions::default()).unwrap();
     let mut renderer_after = baya_pdf_render::PageRenderer::new(Arc::new(pdf_after), baya_pdf_render::RenderConfig::default());
-    let page_after =
-        renderer_after.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let page_after = renderer_after.render(baya_pdf_render::RenderRequest {
+        page: 0,
+        kind: baya_pdf_render::RequestKind::Pixels,
+        scale: 1.0,
+        ..Default::default()
+    });
     assert_eq!(page_after.rgba[stencil_pixel_idx..stencil_pixel_idx + 3], [255, 0, 0], "stencil stays red after BringToFront and reopen");
 
     // 2. Form XObject test:

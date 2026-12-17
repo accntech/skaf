@@ -505,8 +505,13 @@ pub(crate) fn render(args: &[String]) -> Result<(), CliError> {
     }
     match format {
         Some(f) => {
-            let bytes =
-                baya_pdf_engine::export::encode_image(p.width, p.height, &p.rgba, f, f64::from(dpi))?;
+            let bytes = baya_pdf_engine::export::encode_image(
+                p.width,
+                p.height,
+                &p.rgba,
+                f,
+                f64::from(dpi),
+            )?;
             craft::atomic::atomic_write(Path::new(out), &bytes)
         }
         // Write raw pixels directly to the staging file instead of duplicating the raster.

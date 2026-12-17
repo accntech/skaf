@@ -14,10 +14,10 @@
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use craft_pdf::cos::content::{Matrix, Op, Pieces, parse, serialize_ops};
-use craft_pdf::cos::{DecodeBudget, Dict, Document, Object, PdfString, Stream};
 use baya_pdf_fonts::pdf::Metrics;
 use baya_pdf_fonts::{EmbeddedFace, GlyphError, japanese_glyph_from};
+use craft_pdf::cos::content::{Matrix, Op, Pieces, parse, serialize_ops};
+use craft_pdf::cos::{DecodeBudget, Dict, Document, Object, PdfString, Stream};
 
 use crate::EditError;
 

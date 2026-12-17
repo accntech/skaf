@@ -21,10 +21,10 @@
 //! the appearance `/Matrix` so that box lands on the widget rectangle. Any other value is 0, and
 //! rotation 0 leaves `/Matrix` off.
 
-use craft_pdf::cos::{Dict, Document, Object, Stream};
 use baya_pdf_fonts::pdf::Metrics;
 use baya_pdf_fonts::shaped_text::{self, Piece, ShapedFonts};
 use baya_pdf_fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
+use craft_pdf::cos::{Dict, Document, Object, Stream};
 
 use crate::{Field, FieldKind, Widget, acroform, flags};
 

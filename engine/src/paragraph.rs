@@ -455,8 +455,10 @@ impl Document {
     pub fn text_editor_font_choices_job(&self, page: usize) -> Option<impl FnOnce() -> Vec<(String, String)> + Send + 'static> {
         let cos = self.editor.as_ref()?.cos.clone();
         Some(move || {
-            guard(|| baya_pdf_edit::text::text_editor_fonts(&cos, page).unwrap_or_default().into_iter().map(|font| (font.resource, font.face)).collect())
-                .unwrap_or_default()
+            guard(|| {
+                baya_pdf_edit::text::text_editor_fonts(&cos, page).unwrap_or_default().into_iter().map(|font| (font.resource, font.face)).collect()
+            })
+            .unwrap_or_default()
         })
     }
 }

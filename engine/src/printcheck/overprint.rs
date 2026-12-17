@@ -14,9 +14,9 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use baya_pdf_model::Page;
 use craft_pdf::cos::content::{Op, Pieces};
 use craft_pdf::cos::{DecodeBudget, Dict, Document, ObjRef, Object};
-use baya_pdf_model::Page;
 
 mod held;
 mod type3;

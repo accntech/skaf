@@ -1,7 +1,7 @@
 //! Read and update measurement groups in the catalog's PieceInfo record.
 use super::{MAX_ANNOTATIONS, MAX_LISTED_WORK, MAX_POINTS, Result, claimed_kind, invalid, put};
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use baya_pdf_annot::Meta;
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
 

@@ -2,9 +2,9 @@ use super::*;
 use crate::ui::color::{color_channels, color_number, hex_color, hex_value};
 use crate::ui::inspector::{NumberControl, checkbox, color_swatch, panel_control};
 use crate::ui::surface::SurfaceExt as _;
+use baya_pdf_engine::{RangeStyle, text_fonts};
 use gpui_base::Popover;
 use gpui_component::{Sizable as _, Size};
-use baya_pdf_engine::{RangeStyle, text_fonts};
 use std::{collections::VecDeque, fs::File, io::Read as _, ops::Range};
 
 const FONT_FILE_LIMIT: u64 = 16 << 20;
@@ -831,7 +831,9 @@ impl Editor {
                     }))
                 .then(|| actual.face.0.label().to_owned())
             })
-            .unwrap_or_else(|| baya_pdf_engine::strip_subset_tag(&draft.source.base_font).to_owned());
+            .unwrap_or_else(|| {
+                baya_pdf_engine::strip_subset_tag(&draft.source.base_font).to_owned()
+            });
         let inset = px(3.);
         let icon_group = || row().flex_1().min_w_0().gap(inset);
         let formatting_icon = |id, label, symbol: &'static str, pressed, change: FormatChange| {
@@ -1273,8 +1275,8 @@ mod tests {
 
     use super::{Draft, FormatChange};
     use crate::{Command, Editor, Preferences, Root, Tool};
-    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
     use baya_pdf_engine::{AddedText, Edit};
+    use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
 
     fn formatting_view(
         cx: &mut TestAppContext,

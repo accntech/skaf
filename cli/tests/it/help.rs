@@ -52,7 +52,10 @@ fn headless_cli_lists_and_dispatches_local_commands() {
         "{stdout}"
     );
     for name in ["mcp", "ui"] {
-        assert!(!stdout.contains(&format!("baya-pdf-cli {name} ")), "{stdout}");
+        assert!(
+            !stdout.contains(&format!("baya-pdf-cli {name} ")),
+            "{stdout}"
+        );
         let out = run(&[name]);
         assert!(!out.status.success());
         assert!(text(&out.stderr).contains(&format!("unknown command '{name}'")));

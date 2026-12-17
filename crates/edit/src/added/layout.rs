@@ -298,9 +298,9 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
                 Some(ShapedScript::Arabic) => Piece::Shaped(shape_arabic(&body, rtl).map_err(|e| arabic_error(e, &body))?),
                 Some(ShapedScript::Hebrew) => Piece::Shaped(shape_hebrew(&body, rtl).map_err(|e| hebrew_error(e, &body))?),
                 Some(ShapedScript::Thai) => Piece::Shaped(shape_thai(&body).map_err(|e| thai_error(e, &body))?),
-                Some(ShapedScript::Latin) => {
-                    Piece::Shaped(baya_pdf_fonts::shape_latin(&body).map_err(|e| EditError::Invalid(baya_pdf_fonts::shaped_text::latin_message(e, &body)))?)
-                }
+                Some(ShapedScript::Latin) => Piece::Shaped(
+                    baya_pdf_fonts::shape_latin(&body).map_err(|e| EditError::Invalid(baya_pdf_fonts::shaped_text::latin_message(e, &body)))?,
+                ),
                 None if rtl => Piece::Latin(body.chars().rev().map(mirrored).collect()),
                 None => Piece::Latin(body.into_owned()),
             };

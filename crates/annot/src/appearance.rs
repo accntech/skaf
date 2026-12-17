@@ -16,9 +16,9 @@
 
 use std::fmt::Write;
 
-use craft_pdf::cos::{Dict, ObjRef, Object, PdfString, Stream};
 use baya_pdf_fonts::shaped_text;
 use baya_pdf_fonts::{first_undrawable, literal, win_ansi, wrap_with};
+use craft_pdf::cos::{Dict, ObjRef, Object, PdfString, Stream};
 
 /// The width of `text` at `size` as appearances draw it: Helvetica, with Thai shaped in the Thai
 /// face that text boxes draw it with.

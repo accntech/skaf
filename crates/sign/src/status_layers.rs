@@ -19,10 +19,10 @@ use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use craft_pdf::cos::content::{num, string};
-use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize};
 use baya_pdf_fonts::source_shaping::ShapedRun;
 use baya_pdf_fonts::{INTER_REGULAR, embedding, first_non_win_ansi, helvetica_width, win_ansi};
+use craft_pdf::cos::content::{num, string};
+use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream, serialize};
 
 use crate::pdf::{SignatureInfo, Status, walk_sig_fields};
 

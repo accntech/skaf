@@ -1,7 +1,7 @@
 //! Baya PDF chooses a width per text quad. Keep its native underline paths,
 //! colour and opacity, but use the explicit stroke width when one is set.
-use craft_pdf::cos::{Dict, Document, Object, Stream};
 use baya_pdf_annot::AnnotError;
+use craft_pdf::cos::{Dict, Document, Object, Stream};
 
 fn stroke_width(doc: &Document, dict: &Dict) -> Option<f64> {
     let bs = doc.resolve(dict.get(b"BS")?);

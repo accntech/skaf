@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use craft_pdf::cos::Object;
 use baya_pdf_render::{PageRenderer, Pixels, RenderConfig, RenderRequest, RenderedPage, effective_scale};
+use craft_pdf::cos::Object;
 
 use crate::{MarkFile, guard, mark_source};
 

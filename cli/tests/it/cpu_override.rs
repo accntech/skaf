@@ -29,7 +29,8 @@ fn a_cpu_override_naming_a_missing_feature_stops_neither_the_cli_nor_signing() {
     );
     assert!(String::from_utf8_lossy(&out.stdout).contains("baya-pdf-cli render"));
 
-    let dir = std::env::temp_dir().join(format!("baya-pdf-cli-cpu-override-{}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("baya-pdf-cli-cpu-override-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     // A new RSA key: the CLI's first use of aws-lc.

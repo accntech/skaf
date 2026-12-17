@@ -7,8 +7,8 @@
 //! (ISO 32000-2, 8.6.6.4), so they print on every plate, spot plates too; viewers show its
 //! four-ink alternate. The colour bars are process inks and stay DeviceCMYK.
 
-use craft_pdf::cos::{Dict, Document, Object};
 use baya_pdf_fonts::{literal, win_ansi};
+use craft_pdf::cos::{Dict, Document, Object};
 
 use crate::marks::{MarkKind, n};
 use crate::place::{END, add_resources, begin, check, page_list, place};

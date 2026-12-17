@@ -16,8 +16,8 @@ pub(super) struct Type3Run {
 }
 
 use crate::added::Family;
-use craft_pdf::cos::DecodeBudget;
 use baya_pdf_fonts::GlyphOutline;
+use craft_pdf::cos::DecodeBudget;
 use std::io::Write;
 pub(super) fn is_variation_selector(c: char) -> bool {
     ('\u{fe00}'..='\u{fe0f}').contains(&c)

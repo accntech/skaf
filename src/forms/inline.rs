@@ -1,7 +1,7 @@
 //! Edit AcroForm widgets at their position on the page.
 use super::*;
-use gpui_component::input::{Copy, Cut, Textarea, TextareaState};
 use baya_pdf_engine::form_appearance::ListRows;
+use gpui_component::input::{Copy, Cut, Textarea, TextareaState};
 
 const MENU_ROW: f32 = 27.;
 const MAX_MENU_HEIGHT: f32 = 216.;

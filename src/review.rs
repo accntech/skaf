@@ -1,11 +1,11 @@
 //! Thread identity comes from the PDF object links. Annotation names can repeat on different pages.
 use super::*;
+use baya_pdf_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
+use baya_pdf_engine::{Markup, Shape};
 use gpui_component::{
     button::{Button as MenuButton, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
-use baya_pdf_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
-use baya_pdf_engine::{Markup, Shape};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::AtomicBool,
@@ -972,9 +972,9 @@ fn comment_menu(
 mod tests {
     use super::toolbar_origin;
     use crate::{Command, Edit, Editor, Form, Preferences, Root};
-    use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
     use baya_pdf_engine::Shape;
     use baya_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
+    use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
 
     #[test]
     fn selection_toolbar_stays_on_the_page_near_top_and_side_edges() {

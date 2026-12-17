@@ -9,9 +9,9 @@
 //! inferred bookmark goes to the top of its heading as displayed (ISO 32000-2 §12.3.2.2 `/XYZ`);
 //! tagged ones go to their page.
 
-use craft_pdf::cos::Document;
 use baya_pdf_a11y::TextBlock;
 use baya_pdf_organize::{OutlineEntry, OutlineNode};
+use craft_pdf::cos::Document;
 
 use crate::text_style_bookmarks::{Line, MAX_BOOKMARKS, MAX_TITLE_CHARS, SIZE_TOLERANCE, read_lines};
 

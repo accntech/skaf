@@ -116,7 +116,8 @@ fn pasted_objects_draw_the_same_on_another_page_under_renamed_resources() {
     let red = pixels(&pasted, [160.0, 240.0, 260.0, 280.0], [0.0, 0.0]);
     assert!(red.chunks(4).all(|p| p == [255, 255, 255, 255]), "what wasn't selected isn't pasted");
     // Its own /F1 (Courier) is left alone; the copy's Helvetica comes under another name.
-    let fonts = baya_pdf_model::pages(&doc)[1].dict.get(b"Resources").map(|r| doc.resolve(r)).unwrap().as_dict().unwrap().get(b"Font").cloned().unwrap();
+    let fonts =
+        baya_pdf_model::pages(&doc)[1].dict.get(b"Resources").map(|r| doc.resolve(r)).unwrap().as_dict().unwrap().get(b"Font").cloned().unwrap();
     let fonts = doc.resolve(&fonts).as_dict().cloned().unwrap();
     assert_eq!(fonts.get(b"F1"), Some(&Object::Ref(craft_pdf::cos::ObjRef::new(8, 0))));
     assert!(fonts.iter().any(|(k, v)| k != b"F1" && *v == Object::Ref(craft_pdf::cos::ObjRef::new(7, 0))), "{fonts:?}");

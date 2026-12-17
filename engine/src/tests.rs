@@ -776,7 +776,12 @@ trailer << /Root 1 0 R >>
     let mut s = Session::new();
     let id = s.open("cns1.pdf", None, Arc::new(pdf.into_bytes()), None).unwrap();
     let doc = s.get(id).unwrap();
-    doc.set_render_queue(vec![baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() }]);
+    doc.set_render_queue(vec![baya_pdf_render::RenderRequest {
+        page: 0,
+        kind: baya_pdf_render::RequestKind::Pixels,
+        scale: 1.0,
+        ..Default::default()
+    }]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let viewer = loop {
         if let Some(page) = doc.try_rendered_page() {
@@ -4245,7 +4250,8 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
     let page = one_line_page("", "/Span <</ActualText (SECRET42)>> BDC 20 150 m 140 150 l 140 170 l 20 170 l h f EMC");
     let id = s.open("outlines.pdf", None, Arc::new(page), None).unwrap();
     assert_eq!(page_texts(&s, id), ["SECRET42"]);
-    let shape = Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape =
+        Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4259,7 +4265,8 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
 fn redaction_marks_apply_for_good_and_undo() {
     let (mut s, id) = session_with(2);
     // "Page 1" at 24 pt from x 20: the "1" starts near x 82.7 (Helvetica widths).
-    let shape = Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape =
+        Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: String::new(), look: Default::default() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4837,8 +4844,9 @@ fn update_previews_on_the_page_without_the_marks_it_replaces() {
     s.apply(id, Edit::AddWatermark { pages: vec![0], settings: red, replace: false, file: None }).unwrap();
     let doc = s.get(id).unwrap();
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
-    let px =
-        |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 3] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..3].try_into().unwrap() };
+    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 3] {
+        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..3].try_into().unwrap()
+    };
     let reds = |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r > 200 && *g < 80 && *b < 80).count();
     let dark = |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r < 100 && *g < 100 && *b < 100).count();
     assert_eq!(pixel(&s, id, 0, 5, 5)[..3], [255, 255, 0], "the page has the yellow background");
@@ -4873,8 +4881,9 @@ fn the_pages_on_glass_are_clear_only_where_they_paint_nothing() {
     s.apply(id, Edit::AddWatermark { pages: vec![0], settings: red, replace: false, file: None }).unwrap();
     let doc = s.get(id).unwrap();
     let alpha = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| p.rgba[(((300 - y) * p.width + x) * 4 + 3) as usize];
-    let opaque_reds =
-        |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *r > 200 && *g < 80 && *b < 80 && *a == 255).count();
+    let opaque_reds = |p: &baya_pdf_render::RenderedPage| {
+        p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *r > 200 && *g < 80 && *b < 80 && *a == 255).count()
+    };
 
     let page = doc.pages_on_glass(Some(MarkKind::Background), false).unwrap().render_page(0, 1.0).unwrap();
     assert_eq!(alpha(&page, 5, 5), 0, "bare paper, the background taken away, is clear");
@@ -5114,7 +5123,13 @@ fn create_and_reduce() {
     let src = Arc::new(fixture(1));
     s2.apply(
         id2,
-        Edit::InsertPagesFrom { name: "x".into(), bytes: src.clone(), pages: None, at: 1, field_conflicts: baya_pdf_organize::FieldConflicts::Rename },
+        Edit::InsertPagesFrom {
+            name: "x".into(),
+            bytes: src.clone(),
+            pages: None,
+            at: 1,
+            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+        },
     )
     .unwrap();
     let full = s2.save_full_bytes(id2).unwrap();
@@ -5272,8 +5287,9 @@ fn a_stamp_with_a_locked_reply_still_has_its_drag_layers() {
     s.apply(id, Edit::LockAnnotation { page: 0, index: reply, locked: true }).unwrap();
     let doc = s.get(id).unwrap();
     let background = doc.stamp_preview(0, 0).unwrap().expect("the line is a stamp").render_background(1.0).unwrap();
-    let px =
-        |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
+    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
+        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
+    };
     assert!((30..=130).all(|x| px(&background, x, 63) == [255, 255, 255, 255]), "the page beneath has no line");
     assert!(s.apply(id, Edit::DeleteAnnotation { page: 0, index: 0 }).is_err(), "the locked reply keeps the stamp");
 }
@@ -5289,8 +5305,9 @@ fn stamp_preview_layers_split_the_stamp_from_its_page() {
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
     let preview = doc.stamp_preview(0, 0).unwrap().expect("the line is a stamp");
     let (stamp, background) = (preview.render_stamp(1.0).unwrap(), preview.render_background(1.0).unwrap());
-    let px =
-        |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
+    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
+        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
+    };
     let line = |x: u32, y: u32| (30..=130).contains(&x) && (59..=67).contains(&y);
     let (mut drawn, mut stray) = (0, Vec::new());
     for y in 1..300 {
@@ -5342,8 +5359,9 @@ fn comment_layer_draws_the_comment_alone() {
     let doc = s.get(id).unwrap();
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
     let layer = doc.comment_layer(0, &[0]).unwrap().expect("a rectangle").render(1.0).unwrap();
-    let px =
-        |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
+    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
+        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
+    };
     assert_eq!(px(&layer, 165, 65), [255, 0, 0, 255], "the rectangle is drawn");
     let near = |x: u32, y: u32| (137..=193).contains(&x) && (37..=93).contains(&y);
     let stray: Vec<(u32, u32)> =
@@ -11026,8 +11044,8 @@ f(1)</script>",
 
 #[test]
 fn a_formcalc_calculate_result_is_cut_before_it_is_saved() {
-    let tpl =
-        baya_pdf_xfa::fixtures::formcalc_template().replace("<script>WordNum(total)</script>", "<script>Replace(Space(100000), \" \", \"x\")</script>");
+    let tpl = baya_pdf_xfa::fixtures::formcalc_template()
+        .replace("<script>WordNum(total)</script>", "<script>Replace(Space(100000), \" \", \"x\")</script>");
     let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
@@ -14343,8 +14361,9 @@ fn a_later_field_script_reads_the_highlight_an_earlier_one_set() {
 fn a_date_typed_by_another_of_an_xfa_fields_edit_patterns_is_kept_in_its_first() {
     let mut s = Session::new();
     s.set_javascript(true);
-    let id =
-        s.open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None).expect("opens");
+    let id = s
+        .open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None)
+        .expect("opens");
     let value = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "leave").unwrap().value.clone();
     s.apply(id, Edit::SetFieldValue { name: "leave".into(), value: FieldValue::Text("261018".into()) }).expect("yymmdd is one of its patterns");
     assert_eq!(value(&s), ["20261018"]);
@@ -14369,8 +14388,9 @@ fn a_date_typed_by_another_of_an_xfa_fields_edit_patterns_is_kept_in_its_first()
 fn a_date_its_validate_script_refuses_is_not_tried_again() {
     let mut s = Session::new();
     s.set_javascript(true);
-    let id =
-        s.open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None).expect("opens");
+    let id = s
+        .open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None)
+        .expect("opens");
     let script = Some("var n = Number(getField('name').value || 0) + 1; getField('name').value = String(n); event.rc = n >= 2;".to_string());
     s.apply(id, Edit::SetFieldScript { name: "leave".into(), event: "validate".into(), script }).unwrap();
     let value = |s: &Session, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name == n).unwrap().value.clone();

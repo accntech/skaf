@@ -8,11 +8,11 @@ use super::{
 };
 
 use crate::text::rewrite::{base_font, break_marker};
-use craft_pdf::cos::{DecodeBudget, content::num};
 use baya_pdf_fonts::{
     embedding,
     source_shaping::{self as shaping, ShapedGlyph, ShapedRun},
 };
+use craft_pdf::cos::{DecodeBudget, content::num};
 use std::{
     collections::{BTreeMap, HashSet},
     ops::Range,

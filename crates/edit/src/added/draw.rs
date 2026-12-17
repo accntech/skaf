@@ -531,7 +531,12 @@ pub(crate) fn thai_glyph_resources(
         };
         glyph_order.push(*indices.entry((id, glyph.text.as_str())).or_insert_with(|| {
             let index = unique.len();
-            unique.push(baya_pdf_fonts::ShapedCluster { script: SCRIPT, glyphs: vec![(id, [0.0; 2])], advance: entry.width, text: glyph.text.clone() });
+            unique.push(baya_pdf_fonts::ShapedCluster {
+                script: SCRIPT,
+                glyphs: vec![(id, [0.0; 2])],
+                advance: entry.width,
+                text: glyph.text.clone(),
+            });
             index
         }));
     }
