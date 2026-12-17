@@ -103,7 +103,23 @@ impl Automation {
         result
     }
     fn run_json(&mut self, name: &str, a: &Args) -> Result<Value> {
-        use baya_pdf_engine::measure::Kind;
+        let namespace = name.split('_').next().unwrap_or(name);
+        match namespace {
+            "accessibility" => self.dispatch_accessibility(name, a),
+            "doc" => self.dispatch_document(name, a),
+            "page" => self.dispatch_page(name, a),
+            "text" | "image" | "ocr" => self.dispatch_text(name, a),
+            "form" | "fill" | "xfa" | "js" => self.dispatch_forms(name, a),
+            "comment" | "comments" | "redact" | "stamp" | "measure" => self.dispatch_annotations(name, a),
+            "bookmark" | "link" | "links" | "action" | "view" => self.dispatch_navigation(name, a),
+            "print" | "printer" | "printers" | "pdfa" | "standards" | "sign" => self.dispatch_production(name, a),
+            "content" | "object" | "layer" | "model" | "attachment" => self.dispatch_objects(name, a),
+            "command" | "edit" => self.dispatch_commands(name, a),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_accessibility(&mut self, name: &str, a: &Args) -> Result<Value> {
         match name {
             "accessibility_autotag_apply" => self.accessibility_autotag_apply(a),
             "accessibility_autotag_form_fields" => self.accessibility_autotag_form_fields(a),
@@ -125,31 +141,12 @@ impl Automation {
             "accessibility_set_tag_property" => self.accessibility_set_tag_property(a),
             "accessibility_tag_content" => self.accessibility_tag_content(a),
             "accessibility_tags" => self.accessibility_tags(a),
-            "action_run" => self.action_run(a),
-            "bookmark_copy" => self.bookmark_copy(a),
-            "bookmark_export" => self.bookmark_export(a),
-            "bookmark_import" => self.bookmark_import(a),
-            "bookmark_list" => self.bookmark_listing(a),
-            "bookmark_suggest" => self.bookmark_suggest(a),
-            "command_batch" => self.command_batch(a),
-            "command_list" => self.command_list(a),
-            "comment_add" => self.comment_add(a),
-            "comment_delete" => self.comment_delete(a),
-            "comment_edit" => self.comment_edit(a),
-            "comment_list" => self.comment_list(a),
-            "comment_lock" => self.comment_lock(a),
-            "comment_mark" => self.comment_mark(a),
-            "comment_popup" => self.comment_popup(a),
-            "comment_reply" => self.comment_reply(a),
-            "comment_set_status" => self.comment_set_status(a),
-            "comments_copy" => self.comments_copy(a),
-            "comments_hide" => self.comments_hide(a),
-            "comments_paste" => self.comments_paste(a),
-            "comments_summarize" => self.comments_summarize(a),
-            "content_copy" => self.content_copy(a),
-            "content_delete" => self.content_delete(a),
-            "content_list" => self.content_list(a),
-            "content_update" => self.content_update(a),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_document(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
             "doc_audit_redactions" => self.doc_audit_redactions(a),
             "doc_backdrops" => self.backdrops(a),
             "doc_batch" => self.doc_batch(a),
@@ -181,6 +178,123 @@ impl Automation {
             "doc_revisions" => self.doc_revisions(a),
             "doc_save" => self.doc_save(a),
             "doc_split" => self.doc_split(a),
+            "doc_export_images" | "doc_export_text" | "doc_export_all_images" => self.export(name, a),
+            "doc_header_footer" | "doc_watermark" | "doc_background" | "doc_printer_marks" | "doc_remove_marks" => self.marks(name, a),
+            "doc_list" => {
+                let mut v = json!({});
+                v["documents"] = self.session.docs().iter().map(summary).collect();
+                Ok(v)
+            }
+            "doc_info" => {
+                let id = self.doc(a)?.id;
+                let selected = if a.get("box_pages").is_none() { Default::default() } else { self.pages(a, "box_pages")?.into_iter().collect() };
+                self.session.refresh_fonts(id);
+                Ok(info(self.doc(a)?, &selected))
+            }
+            "doc_set_info" => self.apply(a, Edit::SetInfo { key: a.str("key")?.into(), value: a.str("value")?.into() }),
+            "doc_open_revision" => {
+                let id = self.doc(a)?.id;
+                let number = a.opt_int("revision")?.ok_or_else(|| invalid("revision is required"))?;
+                let handle = self.session.open_revision(id, number.try_into().unwrap_or_default()).map_err(failed)?;
+                self.session.get(handle).map(summary).ok_or_else(|| failed("the document vanished"))
+            }
+            "doc_audit_space" => {
+                let mut result = json!({});
+                result["categories"] = self
+                    .doc(a)?
+                    .audit_space()
+                    .iter()
+                    .map(|row| json!({"category":row.category.label(),"percent":(100.*row.percent).round()/100.,"bytes":row.bytes}))
+                    .collect();
+                Ok(result)
+            }
+            "doc_unprotect" => {
+                let mut v = self.apply(a, Edit::RemoveProtection)?;
+                v["security"] = security(self.doc(a)?);
+                Ok(v)
+            }
+            "doc_flatten" => {
+                let fields = a.opt_bool("fields")? != Some(false);
+                let comments = a.opt_bool("comments")? != Some(false);
+                if fields || comments { self.apply(a, Edit::Flatten { fields, comments }) } else { Err(invalid("nothing to flatten")) }
+            }
+            "doc_reduce" => {
+                let path = self.resolve(a.str("path")?, true)?;
+                let d = self.doc(a)?;
+                let before = d.bytes.len();
+                let (data, merged, refused) = self.session.reduced_bytes(d.id).map_err(failed)?;
+                let after = data.len();
+                if after < before {
+                    write_atomic(&path, &data)?
+                }
+                Ok(
+                    json!({"path":path.to_string_lossy(),"bytes_before":before,"bytes_after":after,"written":after<before,"images_refused":refused,"merged_objects":merged}),
+                )
+            }
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_page(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "page_add_image" => self.page_add_image(a),
+            "page_add_text" => self.page_add_text(a),
+            "page_enhance_scan" => self.page_enhance_scan(a),
+            "page_extract" => self.page_extract(a),
+            "page_insert_blank" => self.insert_blank(a),
+            "page_insert_file" => self.insert_file(a),
+            "page_set_box" => self.page_set_box(a),
+            "page_transition_set" => self.page_transition_set(a),
+            "page_rotate" => self.rotate_selected(a),
+            "page_enhance_camera" => self.camera(a),
+            "page_number" => self.number_pages(a),
+            "page_delete" | "page_move" | "page_reverse" | "page_duplicate" | "page_replace" | "page_template_spawn" | "page_template_set_hidden" => {
+                self.change_pages(name, a)
+            }
+            "page_templates" => {
+                let mut out = json!({});
+                out["templates"] = self.doc(a)?.templates().into_iter().map(|item| json!({"hidden":item.hidden,"name":item.name})).collect();
+                Ok(out)
+            }
+            "page_images" => self.describe_objects(name, a),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_text(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "ocr_dictionary" => self.ocr_dictionary(a),
+            "ocr_recognize" => self.ocr_recognize(a),
+            "ocr_recognize_files" => self.ocr_recognize_files(a),
+            "ocr_review_apply" => self.ocr_review_apply(a),
+            "ocr_words" => self.ocr_words(a),
+            "text_extract" => self.text_extract(a),
+            "text_find" => self.text_find(a),
+            "text_replace" => self.text_replace(a),
+            "text_script" => self.text_script(a),
+            "text_word_count" => self.text_word_count(a),
+            #[cfg(not(target_arch = "wasm32"))]
+            "ocr_models" => self.ocr_models(a),
+            "ocr_status" => self.ocr_status(),
+            "ocr_engines" => self.ocr_engines(),
+            "text_styles" => {
+                let mut out = json!({});
+                out["styles"]=self.doc_to_copy(a)?.text_styles().into_iter().map(|item|{
+ let style=item.style;json!({"size":style.size,"font":style.font,"italic":style.italic,"bold":style.bold,"sample":item.sample,"lines":item.lines,"pages":item.pages})
+ }).collect();
+                Ok(out)
+            }
+            "text_lines" | "image_hit" => self.describe_objects(name, a),
+            "image_edit" | "image_save" => self.change_image(a, name == "image_save"),
+            "text_prepare" | "text_paragraphs" | "text_font_files" | "text_font_import" | "text_fonts" | "text_edit_layout" | "text_edit" => {
+                self.text_action(name, a)
+            }
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_forms(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
             "fill_sign_add" => self.fill_sign_add(a),
             "fill_sign_date_format" => self.fill_sign_date_format(a),
             "form_actions" => self.form_actions(a),
@@ -207,7 +321,56 @@ impl Automation {
             "js_page" => self.js_page(a),
             "js_run" => self.js_run(a),
             "js_set_document_script" => self.js_set_document_script(a),
-            "layer_set" => self.layer_set(a),
+            "xfa_to_static" => self.apply(a, Edit::XfaToStatic),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_annotations(&mut self, name: &str, a: &Args) -> Result<Value> {
+        use baya_pdf_engine::measure::Kind;
+        match name {
+            "comment_add" => self.comment_add(a),
+            "comment_delete" => self.comment_delete(a),
+            "comment_edit" => self.comment_edit(a),
+            "comment_list" => self.comment_list(a),
+            "comment_lock" => self.comment_lock(a),
+            "comment_mark" => self.comment_mark(a),
+            "comment_popup" => self.comment_popup(a),
+            "comment_reply" => self.comment_reply(a),
+            "comment_set_status" => self.comment_set_status(a),
+            "comments_copy" => self.comments_copy(a),
+            "comments_hide" => self.comments_hide(a),
+            "comments_paste" => self.comments_paste(a),
+            "comments_summarize" => self.comments_summarize(a),
+            "measure_export" => self.measurement_export(a),
+            "measure_groups" => self.measurement_groups(a),
+            "measure_info" => self.measurement_info(a),
+            "measure_list" => self.measurement_list(a),
+            "measure_scale" => self.measurement_scale(a),
+            "measure_snap" => self.measurement_snap(a),
+            "redact_apply" => self.redact_apply(a),
+            "redact_clear" => self.redact_clear(a),
+            "redact_mark" => self.redact_mark(a),
+            "stamp_custom" => self.stamp_custom(a),
+            "measure_group_add" | "measure_group_rename" | "measure_group_delete" | "measure_group_assign" => self.measurement_group_edit(a, name),
+            "measure_area" => self.measurement_add(a, Kind::Area),
+            "measure_distance" => self.measurement_add(a, Kind::Distance),
+            "measure_perimeter" => self.measurement_add(a, Kind::Perimeter),
+            "measure_radius" => self.measurement_add(a, Kind::Radius),
+            "measure_diameter" => self.measurement_add(a, Kind::Diameter),
+            "measure_angle" => self.measurement_add(a, Kind::Angle),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_navigation(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "action_run" => self.action_run(a),
+            "bookmark_copy" => self.bookmark_copy(a),
+            "bookmark_export" => self.bookmark_export(a),
+            "bookmark_import" => self.bookmark_import(a),
+            "bookmark_list" => self.bookmark_listing(a),
+            "bookmark_suggest" => self.bookmark_suggest(a),
             "link_add" => self.link_add(a),
             "link_delete" => self.link_delete(a),
             "link_edit" => self.link_edit(a),
@@ -216,138 +379,8 @@ impl Automation {
             "link_run_javascript" => self.link_run_javascript(a),
             "links_from_urls" => self.links_from_urls(a),
             "links_remove" => self.links_remove(a),
-            "measure_export" => self.measurement_export(a),
-            "measure_groups" => self.measurement_groups(a),
-            "measure_info" => self.measurement_info(a),
-            "measure_list" => self.measurement_list(a),
-            "measure_scale" => self.measurement_scale(a),
-            "measure_snap" => self.measurement_snap(a),
-            "model_add" => self.model_add(a),
-            "object_copy" => self.object_copy(a),
-            "object_list" => self.object_list(a),
-            "object_move" => self.object_move(a),
-            "object_paste" => self.object_paste(a),
-            "ocr_dictionary" => self.ocr_dictionary(a),
-            "ocr_recognize" => self.ocr_recognize(a),
-            "ocr_recognize_files" => self.ocr_recognize_files(a),
-            "ocr_review_apply" => self.ocr_review_apply(a),
-            "ocr_words" => self.ocr_words(a),
-            "page_add_image" => self.page_add_image(a),
-            "page_add_text" => self.page_add_text(a),
-            "page_enhance_scan" => self.page_enhance_scan(a),
-            "page_extract" => self.page_extract(a),
-            "page_insert_blank" => self.insert_blank(a),
-            "page_insert_file" => self.insert_file(a),
-            "page_set_box" => self.page_set_box(a),
-            "page_transition_set" => self.page_transition_set(a),
-            "pdfa_convert" => self.pdfa_convert(a),
-            "pdfa_verify" => self.pdfa_verify(a),
-            "print_inks" => self.print_inks(a),
-            "print_readiness" => self.print_readiness(a),
-            "printer_options" => self.printer_options(a),
-            "printer_papers" => self.printer_papers(a),
-            "redact_apply" => self.redact_apply(a),
-            "redact_clear" => self.redact_clear(a),
-            "redact_mark" => self.redact_mark(a),
-            "sign_document" => self.sign_document(a),
-            "sign_id_create" => self.sign_id_create(a),
-            "sign_list" => self.sign_list(a),
-            "sign_trust" => self.sign_trust(a),
-            "stamp_custom" => self.stamp_custom(a),
-            "text_extract" => self.text_extract(a),
-            "text_find" => self.text_find(a),
-            "text_replace" => self.text_replace(a),
-            "text_script" => self.text_script(a),
-            "text_word_count" => self.text_word_count(a),
             "view_reading_colors" => self.view_reading_colors(a),
-            #[cfg(not(target_arch = "wasm32"))]
-            "ocr_models" => self.ocr_models(a),
-            "printers" => self.printers(),
-            "print_color_profiles" => self.print_color_profiles(),
             "action_list" => self.action_list(),
-            "ocr_status" => self.ocr_status(),
-            "ocr_engines" => self.ocr_engines(),
-            "sign_windows_ids" | "sign_keychain_ids" => identities(name == "sign_windows_ids"),
-            "doc_export_images" | "doc_export_text" | "doc_export_all_images" => self.export(name, a),
-            "doc_header_footer" | "doc_watermark" | "doc_background" | "doc_printer_marks" | "doc_remove_marks" => self.marks(name, a),
-            "measure_group_add" | "measure_group_rename" | "measure_group_delete" | "measure_group_assign" => self.measurement_group_edit(a, name),
-            "measure_area" => self.measurement_add(a, Kind::Area),
-            "measure_distance" => self.measurement_add(a, Kind::Distance),
-            "measure_perimeter" => self.measurement_add(a, Kind::Perimeter),
-            "measure_radius" => self.measurement_add(a, Kind::Radius),
-            "measure_diameter" => self.measurement_add(a, Kind::Diameter),
-            "measure_angle" => self.measurement_add(a, Kind::Angle),
-            "doc_list" => {
-                let mut v = json!({});
-                v["documents"] = self.session.docs().iter().map(summary).collect();
-                Ok(v)
-            }
-            "doc_info" => {
-                let id = self.doc(a)?.id;
-                let selected = if a.get("box_pages").is_none() { Default::default() } else { self.pages(a, "box_pages")?.into_iter().collect() };
-                self.session.refresh_fonts(id);
-                Ok(info(self.doc(a)?, &selected))
-            }
-            "doc_set_info" => self.apply(a, Edit::SetInfo { key: a.str("key")?.into(), value: a.str("value")?.into() }),
-            "edit_undo" | "edit_redo" => {
-                let id = self.doc(a)?.id;
-                let (field, title) = if name == "edit_undo" { ("undone", self.session.undo(id)) } else { ("redone", self.session.redo(id)) };
-                let title = title.map_err(failed)?.to_string();
-                let mut result = json!({});
-                result[field] = Value::String(title);
-                result["document"] = summary(self.doc(a)?);
-                Ok(result)
-            }
-            "doc_open_revision" => {
-                let id = self.doc(a)?.id;
-                let number = a.opt_int("revision")?.ok_or_else(|| invalid("revision is required"))?;
-                let handle = self.session.open_revision(id, number.try_into().unwrap_or_default()).map_err(failed)?;
-                self.session.get(handle).map(summary).ok_or_else(|| failed("the document vanished"))
-            }
-            "doc_audit_space" => {
-                let mut result = json!({});
-                result["categories"] = self
-                    .doc(a)?
-                    .audit_space()
-                    .iter()
-                    .map(|row| json!({"category":row.category.label(),"percent":(100.*row.percent).round()/100.,"bytes":row.bytes}))
-                    .collect();
-                Ok(result)
-            }
-            "xfa_to_static" => self.apply(a, Edit::XfaToStatic),
-            "doc_unprotect" => {
-                let mut v = self.apply(a, Edit::RemoveProtection)?;
-                v["security"] = security(self.doc(a)?);
-                Ok(v)
-            }
-            "doc_flatten" => {
-                let fields = a.opt_bool("fields")? != Some(false);
-                let comments = a.opt_bool("comments")? != Some(false);
-                if fields || comments { self.apply(a, Edit::Flatten { fields, comments }) } else { Err(invalid("nothing to flatten")) }
-            }
-            "doc_reduce" => {
-                let path = self.resolve(a.str("path")?, true)?;
-                let d = self.doc(a)?;
-                let before = d.bytes.len();
-                let (data, merged, refused) = self.session.reduced_bytes(d.id).map_err(failed)?;
-                let after = data.len();
-                if after < before {
-                    write_atomic(&path, &data)?
-                }
-                Ok(
-                    json!({"path":path.to_string_lossy(),"bytes_before":before,"bytes_after":after,"written":after<before,"images_refused":refused,"merged_objects":merged}),
-                )
-            }
-            "standards_remove_id" => {
-                use baya_pdf_engine::Standard;
-                let standard = match a.str("standard")? {
-                    "pdfx" => Standard::PdfX,
-                    "pdfa" => Standard::PdfA,
-                    x => return Err(invalid(format!("standard must be pdfa or pdfx, not {x}"))),
-                };
-                self.apply(a, Edit::RemoveStandardId { standard })
-            }
-            "attachment_add" | "attachment_edit" | "attachment_delete" => self.attachment_change(name, a),
             "bookmark_from_structure" | "bookmark_from_text_styles" => {
                 let request = if name == "bookmark_from_structure" {
                     Edit::BookmarksFromStructure
@@ -364,28 +397,67 @@ impl Automation {
             "bookmark_add" | "bookmark_move" | "bookmark_delete" | "bookmark_rename" | "bookmark_set_page" | "bookmark_set_style" => {
                 self.bookmark_change(name, a)
             }
-            "page_rotate" => self.rotate_selected(a),
-            "page_enhance_camera" => self.camera(a),
-            "page_number" => self.number_pages(a),
-            "page_delete" | "page_move" | "page_reverse" | "page_duplicate" | "page_replace" | "page_template_spawn" | "page_template_set_hidden" => {
-                self.change_pages(name, a)
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_production(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "pdfa_convert" => self.pdfa_convert(a),
+            "pdfa_verify" => self.pdfa_verify(a),
+            "print_inks" => self.print_inks(a),
+            "print_readiness" => self.print_readiness(a),
+            "printer_options" => self.printer_options(a),
+            "printer_papers" => self.printer_papers(a),
+            "sign_document" => self.sign_document(a),
+            "sign_id_create" => self.sign_id_create(a),
+            "sign_list" => self.sign_list(a),
+            "sign_trust" => self.sign_trust(a),
+            "printers" => self.printers(),
+            "print_color_profiles" => self.print_color_profiles(),
+            "sign_windows_ids" | "sign_keychain_ids" => identities(name == "sign_windows_ids"),
+            "standards_remove_id" => {
+                use baya_pdf_engine::Standard;
+                let standard = match a.str("standard")? {
+                    "pdfx" => Standard::PdfX,
+                    "pdfa" => Standard::PdfA,
+                    x => return Err(invalid(format!("standard must be pdfa or pdfx, not {x}"))),
+                };
+                self.apply(a, Edit::RemoveStandardId { standard })
             }
-            "page_templates" => {
-                let mut out = json!({});
-                out["templates"] = self.doc(a)?.templates().into_iter().map(|item| json!({"hidden":item.hidden,"name":item.name})).collect();
-                Ok(out)
-            }
-            "text_styles" => {
-                let mut out = json!({});
-                out["styles"]=self.doc_to_copy(a)?.text_styles().into_iter().map(|item|{
- let style=item.style;json!({"size":style.size,"font":style.font,"italic":style.italic,"bold":style.bold,"sample":item.sample,"lines":item.lines,"pages":item.pages})
- }).collect();
-                Ok(out)
-            }
-            "text_lines" | "image_hit" | "page_images" => self.describe_objects(name, a),
-            "image_edit" | "image_save" => self.change_image(a, name == "image_save"),
-            "text_prepare" | "text_paragraphs" | "text_font_files" | "text_font_import" | "text_fonts" | "text_edit_layout" | "text_edit" => {
-                self.text_action(name, a)
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_objects(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "content_copy" => self.content_copy(a),
+            "content_delete" => self.content_delete(a),
+            "content_list" => self.content_list(a),
+            "content_update" => self.content_update(a),
+            "layer_set" => self.layer_set(a),
+            "model_add" => self.model_add(a),
+            "object_copy" => self.object_copy(a),
+            "object_list" => self.object_list(a),
+            "object_move" => self.object_move(a),
+            "object_paste" => self.object_paste(a),
+            "attachment_add" | "attachment_edit" | "attachment_delete" => self.attachment_change(name, a),
+            _ => Err(ToolError::UnknownTool(name.into())),
+        }
+    }
+
+    fn dispatch_commands(&mut self, name: &str, a: &Args) -> Result<Value> {
+        match name {
+            "command_batch" => self.command_batch(a),
+            "command_list" => self.command_list(a),
+            "edit_undo" | "edit_redo" => {
+                let id = self.doc(a)?.id;
+                let (field, title) = if name == "edit_undo" { ("undone", self.session.undo(id)) } else { ("redone", self.session.redo(id)) };
+                let title = title.map_err(failed)?.to_string();
+                let mut result = json!({});
+                result[field] = Value::String(title);
+                result["document"] = summary(self.doc(a)?);
+                Ok(result)
             }
             _ => Err(ToolError::UnknownTool(name.into())),
         }
@@ -940,6 +1012,26 @@ impl Automation {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn registered_json_tools_with_required_arguments_reach_their_handler() {
+        let mut session = super::Automation::new();
+        let empty = serde_json::json!({});
+        for tool in crate::tools() {
+            // These five tools return content directly from call(). Requiring an argument here
+            // also avoids invoking host discovery such as printers and signing identities.
+            if matches!(tool.name, "page_render" | "render_preview" | "command_run" | "comment_image_preview" | "model_render")
+                || tool.input_schema["required"].as_array().is_none_or(Vec::is_empty)
+            {
+                continue;
+            }
+            let result = session.run_json(tool.name, &super::Args(&empty));
+            assert!(!matches!(result, Err(super::ToolError::UnknownTool(_))), "{}", tool.name);
+        }
+        for name in ["doc_unknown", "unknown_tool"] {
+            assert!(matches!(session.run_json(name, &super::Args(&empty)), Err(super::ToolError::UnknownTool(tool)) if tool == name));
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn checks_the_final_image_name() -> std::io::Result<()> {
