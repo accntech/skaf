@@ -328,19 +328,20 @@ impl Session {
                 return Err(EditError::Print(MARKS_AS_PICTURES.into()));
             }
             let mut distinct: Vec<usize> = Vec::new();
-            for &p in &settings.pages {
-                if !distinct.contains(&p) {
-                    distinct.push(p);
-                }
-            }
-            let bytes = print_raster::rasterize(doc, &distinct, raster, settings.content).map_err(EditError::Print)?;
-            let pictures = craft_pdf::cos::Document::open(Arc::new(bytes)).map_err(|e| EditError::Print(e.to_string()))?;
-            let remapped = print::Settings {
-                pages: settings.pages.iter().map(|p| distinct.iter().position(|d| d == p).unwrap_or(0)).collect(),
-                content: print::Content::Document,
-                raster: None,
-                ..settings.clone()
-            };
+            let mut positions = std::collections::HashMap::new();
+            let pages = settings
+                .pages
+                .iter()
+                .map(|&page| {
+                    *positions.entry(page).or_insert_with(|| {
+                        let position = distinct.len();
+                        distinct.push(page);
+                        position
+                    })
+                })
+                .collect();
+            let pictures = print_raster::raster_document(doc, &distinct, raster, settings.content).map_err(EditError::Print)?;
+            let remapped = print::Settings { pages, content: print::Content::Document, raster: None, ..settings.clone() };
             return baya_pdf_print::impose(&pictures, &remapped).map_err(|e| EditError::Print(e.to_string()));
         }
         let mut cos = match doc.editor.as_ref() {

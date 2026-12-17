@@ -66,6 +66,11 @@ process or bound the total memory of decoded data, edited objects, display
 buffers, additional tabs or external converters. The input limit applies to the
 file reader. Callers that supply in-memory bytes must enforce their own limits.
 
+[Print as Image](src/print_raster.rs) preserves each page's display dimensions
+in points, including pages rendered at a reduced scale. A job may hold 256 MiB
+of unique compressed raster streams. Select fewer pages or lower the resolution
+if it exceeds that limit. This budget excludes temporary pixels and output bytes.
+
 Desktop text export stages pages on disk before publication. Automation
 `text_extract` limits each response to 64 MiB including an allowance for row
 overhead, with a separate 32 MiB HTML budget. Request smaller page ranges for
