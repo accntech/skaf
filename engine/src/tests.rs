@@ -18023,3 +18023,41 @@ fn planning_untagged_artifacts_on_a_read_only_document_is_refused() {
     assert!(matches!(planned, Err(EditError::NotPermitted(_))), "{planned:?}");
     assert_eq!(planned.err(), s.apply(id, Edit::MarkUntaggedArtifact { pages: Vec::new() }).err(), "the plan is refused as the edit is");
 }
+
+#[test]
+fn review_attachment_indexes_survive_comment_deletion_and_history() {
+    let bytes = baya_pdf_testkit::Pdf::new()
+        .obj("<< /Type /Catalog /Pages 2 0 R >>")
+        .obj("<< /Type /Pages /Count 1 /Kids [3 0 R] >>")
+        .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Annots [4 0 R 5 0 R 6 0 R] >>")
+        .obj("<< /Type /Annot /Subtype /Text /Rect [1 1 20 20] /Contents (Note) >>")
+        .obj("<< /Type /Annot /Subtype /FileAttachment /Rect [30 30 50 50] /FS << /Type /Filespec /F (a.txt) /EF << /F 7 0 R >> >> >>")
+        .obj("<< /Type /Annot /Subtype /FileAttachment /Rect [60 60 80 80] /FS << /Type /Filespec /F (b.txt) /EF << /F 8 0 R >> >> >>")
+        .stream("/Type /EmbeddedFile", b"Alpha")
+        .stream("/Type /EmbeddedFile", b"Bravo")
+        .build();
+    let mut session = Session::new();
+    let id = session.open("paperclips.pdf", None, Arc::new(bytes), None).unwrap();
+    let check = |session: &Session, id: DocId| {
+        let doc = session.get(id).unwrap();
+        assert_eq!(doc.info.attachments.len(), 2);
+        for (att, (name, expected)) in doc.info.attachments.iter().zip([("a.txt", b"Alpha"), ("b.txt", b"Bravo")]) {
+            assert_eq!(att.name, name);
+            assert_eq!(render::attachment_data(&doc.bytes, None, att).unwrap(), expected.as_slice());
+        }
+    };
+    check(&session, id);
+    let stale = session.get(id).unwrap().info.attachments[0].clone();
+    session.apply(id, Edit::DeleteAnnotation { page: 0, index: 0 }).unwrap();
+    check(&session, id);
+    assert!(render::attachment_data(&session.get(id).unwrap().bytes, None, &stale).is_err());
+    session.undo(id).unwrap();
+    check(&session, id);
+    session.redo(id).unwrap();
+    check(&session, id);
+    let bytes = session.save_bytes(id).unwrap();
+    session.close(id);
+    let mut reopened = Session::new();
+    let reopened_id = reopened.open("paperclips.pdf", None, bytes, None).unwrap();
+    check(&reopened, reopened_id);
+}

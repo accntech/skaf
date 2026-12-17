@@ -276,13 +276,21 @@ impl<'a> Inspector<'a> {
             _ => true,
         }
     }
-    fn locate(&self, source: &AttachmentSource) -> Result<&'a lopdf::Stream, String> {
-        let spec = match source {
+    fn locate(&self, attachment: &Attachment) -> Result<&'a lopdf::Stream, String> {
+        let spec = match &attachment.source {
             AttachmentSource::Annotation { page, index } => {
                 let id = *self.page_ids.get(*page).ok_or("page not found")?;
                 let p = self.doc.get_dictionary(id).map_err(|e| e.to_string())?;
                 let annot = self.list(p, b"Annots").and_then(|a| a.get(*index)).ok_or("annotation not found")?;
-                self.dict(annot).and_then(|a| a.get(b"FS").ok()).ok_or("annotation has no file")?
+                let dict = self.dict(annot).ok_or("invalid annotation")?;
+                let spec = dict.get(b"FS").map_err(|_| "annotation has no file")?;
+                // A caller may still hold a selection from before an /Annots edit.
+                let mut budget = super::annotations::MAX_LINK_ATTACHMENT_TEXT_BYTES;
+                let current = self.attachment(spec, attachment.source.clone(), &mut budget, |budget| self.budgeted_text(dict, b"Contents", budget));
+                if current.name != attachment.name || current.size != attachment.size || current.description != attachment.description {
+                    return Err("the attachment changed. Select it again before exporting".into());
+                }
+                spec
             }
             AttachmentSource::Document { key } => {
                 let names = self.doc.catalog().ok().and_then(|d| self.child(d, b"Names")).ok_or("no /Names")?;
@@ -306,7 +314,7 @@ pub fn attachment_data(bytes: &[u8], password: Option<&str>, att: &Attachment) -
         }
         let document = Document::load_mem_with_options(bytes, load_options(password)).map_err(|e| e.to_string())?;
         let i = Inspector::new(&document);
-        let s = i.locate(&att.source)?;
+        let s = i.locate(att)?;
         if i.filtered(s) {
             return s.decompressed_content_with_limit(LIMIT).map_err(|e| e.to_string());
         }

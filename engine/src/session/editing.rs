@@ -193,7 +193,7 @@ impl Session {
         doc.edit_notices.clear();
         let name = doc.name.clone();
         let is_xfa = doc.info.xfa.is_some();
-        let scope = scope_of(&edit);
+        let scope = crate::history::document_scope(&edit, doc);
         let mut cx = EditCtx::new(now, doc.generation ^ (id.0 << 48));
         if javascript_enabled {
             cx.xfa = doc.xfa_template.clone();
@@ -570,15 +570,14 @@ impl Session {
     /// Comment and form edits skip the full re-inspection (seconds on very large files): the
     /// comment list and field values are re-read from the object graph instead.
     fn refresh_scoped(doc: &mut Document, scope: Scope) -> Result<(), EditError> {
-        if matches!(scope, Scope::Full | Scope::Canvas) || doc.info.encrypted != doc.editor.as_ref().is_some_and(|e| e.cos.output_handler().is_some())
-        {
+        if doc.info.encrypted != doc.editor.as_ref().is_some_and(|e| e.cos.output_handler().is_some()) {
             return Self::refresh(doc);
         }
-        if scope == Scope::Content {
-            return Self::refresh_content(doc, None);
-        }
-        if scope == Scope::Links {
-            return Self::refresh_links(doc);
+        match scope {
+            Scope::Full | Scope::Canvas => return Self::refresh(doc),
+            Scope::Content => return Self::refresh_content(doc, None),
+            Scope::Links => return Self::refresh_links(doc),
+            Scope::Metadata | Scope::Comments | Scope::Form => {}
         }
         // Metadata edits keep the renderer, which holds the working file anyway.
         if scope != Scope::Metadata {
@@ -620,38 +619,29 @@ impl Session {
         let mut form = baya_pdf_forms::fields(&editor.cos);
         xfa::mark_script_buttons(&editor.cos, &mut form);
         let form = Arc::new(form);
-        match scope {
-            Scope::Metadata => return Ok(()),
-            Scope::Comments => {
-                doc.info.annotations = comment_list(&editor.cos);
-                // Link indexes are positions in /Annots, so comment insertion/deletion can move them.
-                doc.links = OnceLock::new();
+        if scope == Scope::Comments {
+            doc.info.annotations = comment_list(&editor.cos);
+            // Link indexes are positions in /Annots, so comment insertion/deletion can move them.
+            doc.links = OnceLock::new();
+        } else {
+            // PERF: keystroke path, index once. A linear find per field is O(F^2);
+            // forms reach 10k fields.
+            let mut by_name = std::collections::HashMap::with_capacity(form.len());
+            for x in form.iter() {
+                // First match wins (do not simplify to collect: it keeps the last).
+                by_name.entry(x.name.as_str()).or_insert(x);
             }
-            Scope::Form => {
-                // PERF: keystroke path, index once. A linear find per field is O(F^2);
-                // forms reach 10k fields.
-                let mut by_name = std::collections::HashMap::with_capacity(form.len());
-                for x in form.iter() {
-                    // First match wins (do not simplify to collect: it keeps the last).
-                    by_name.entry(x.name.as_str()).or_insert(x);
-                }
-                for f in &mut doc.info.fields {
-                    if let Some(ff) = by_name.get(f.name.as_str()) {
-                        f.value = match ff.kind {
-                            baya_pdf_forms::FieldKind::CheckBox | baya_pdf_forms::FieldKind::Radio => {
-                                Some(ff.value.first().cloned().unwrap_or_else(|| "Off".into()))
-                            }
-                            _ if ff.value.is_empty() => None,
-                            _ => Some(ff.value.join(", ")),
-                        };
-                    }
+            for f in &mut doc.info.fields {
+                if let Some(ff) = by_name.get(f.name.as_str()) {
+                    f.value = match ff.kind {
+                        baya_pdf_forms::FieldKind::CheckBox | baya_pdf_forms::FieldKind::Radio => {
+                            Some(ff.value.first().cloned().unwrap_or_else(|| "Off".into()))
+                        }
+                        _ if ff.value.is_empty() => None,
+                        _ => Some(ff.value.join(", ")),
+                    };
                 }
             }
-            Scope::Links => return Self::refresh_links(doc),
-            // Handled above; kept as a full refresh so the match stays total.
-            Scope::Full | Scope::Canvas => return Self::refresh(doc),
-            // Handled above (content-only refresh); the arm keeps the match total.
-            Scope::Content => return Self::refresh_content(doc, None),
         }
         doc.info.file_size = bytes.len();
         doc.form = form;

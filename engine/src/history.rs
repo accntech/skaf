@@ -33,7 +33,7 @@ pub(crate) enum Scope {
     Comments,
     /// Only form field values (and their widget appearances).
     Form,
-    /// Link annotations; the full inspection is refreshed, but page-content indexes stay valid.
+    /// Positional annotation indexes (links and paper clips); the full inspection is refreshed, but page-content indexes stay valid.
     Links,
     /// Only page content streams, resources and added content/marks: the page tree,
     /// annotations, form fields, links, outline and fonts are unchanged, so the full
@@ -51,6 +51,17 @@ pub(crate) fn uses_scripts(edit: &Edit) -> bool {
         | Edit::SetCalculationOrder { .. } => true,
         Edit::Batch { edits, .. } => edits.iter().any(uses_scripts),
         _ => false,
+    }
+}
+
+/// Record the stronger scope in history as well. After the last paper clip is
+/// removed the post-edit document alone cannot tell undo to restore its index.
+pub(crate) fn document_scope(edit: &Edit, doc: &crate::Document) -> Scope {
+    match scope_of(edit) {
+        Scope::Comments if doc.info.attachments.iter().any(|a| matches!(a.source, baya_pdf_render::AttachmentSource::Annotation { .. })) => {
+            Scope::Links
+        }
+        scope => scope,
     }
 }
 
@@ -72,11 +83,11 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
         Edit::AddAttachment { .. } | Edit::DeleteAttachment { .. } | Edit::EditAttachmentDescription { .. } => Scope::Full,
         // A file attachment also changes the Attachments list.
         Edit::AddAnnotation(a) if matches!(a.shape, Shape::Attachment { .. }) => Scope::Full,
+        Edit::PasteComments { .. } => Scope::Links,
         Edit::AddMeasurement(_)
         | Edit::AddAnnotation(_)
         | Edit::AddRoundedRectangle { .. }
         | Edit::AddPrintableNote(_)
-        | Edit::PasteComments { .. }
         | Edit::AddCustomStamp { .. }
         | Edit::AddModel3d { .. }
         | Edit::DeleteAnnotation { .. }
