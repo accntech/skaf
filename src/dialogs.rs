@@ -798,6 +798,9 @@ impl Editor {
                             input.aria_label(d.detail.clone())
                         })
                         .when(d.form.requires_number(), ui::numeric_input)
+                        .when(compact && d.form.requires_number(), |i| {
+                            ui::input_height(i, px(44.))
+                        })
                 });
                 if let Form::New(settings) = d.form {
                     // The input emits PressEnter before propagating the action.

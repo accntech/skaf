@@ -624,8 +624,7 @@ impl SizeFields {
                     .child(div().text_size(px(12.)).text_color(c.muted).child(label))
                     .child(
                         ui::field(input, invalid, |i| {
-                            i.with_size(Size::Small)
-                                .h(px(31.))
+                            ui::input_height(i.with_size(Size::Small), px(31.))
                                 .aria_label(label)
                                 .suffix(div().text_size(px(11.)).text_color(c.muted).child("pt"))
                         })

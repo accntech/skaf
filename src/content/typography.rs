@@ -1,7 +1,10 @@
 use super::*;
 use crate::ui::color::{color_channels, color_number, hex_color, hex_value};
-use crate::ui::inspector::{NumberControl, checkbox, color_swatch, panel_control};
 use crate::ui::surface::SurfaceExt as _;
+use crate::ui::{
+    NumberControl, NumberStyle,
+    inspector::{checkbox, color_swatch, panel_control},
+};
 use baya_pdf_engine::{RangeStyle, text_fonts};
 use gpui_base::Popover;
 use gpui_component::{Sizable as _, Size};
@@ -903,7 +906,7 @@ impl Editor {
                     .gap(px(8.))
                     .child(NumberControl {
                         label: "Font size in points",
-                        unit: "pt",
+                        style: NumberStyle::Measurement("pt"),
                         field: inspector.size.clone(),
                         invalid: inspector.size_error,
                         colors: c,

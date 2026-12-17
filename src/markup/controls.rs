@@ -1,6 +1,9 @@
 use super::*;
 use gpui_component::{Sizable as _, Size};
-use ui::inspector::{NumberControl, color_swatch, panel_control};
+use ui::{
+    NumberControl, NumberStyle,
+    inspector::{color_swatch, panel_control},
+};
 
 const COLORS: [(u32, &str); 6] = [
     (0x171717, "Black"),
@@ -101,7 +104,7 @@ impl Inspector {
             field,
             invalid,
             label,
-            unit,
+            style: NumberStyle::Measurement(unit),
             colors: c,
             decrease: step(false),
             increase: step(true),

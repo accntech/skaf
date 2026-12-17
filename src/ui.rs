@@ -5,12 +5,14 @@ pub(crate) mod color;
 mod control;
 mod field;
 pub(crate) mod inspector;
+mod number;
 pub mod surface;
 #[cfg(all(test, debug_assertions))]
 mod tests;
 pub use button::{Button, action_button, btn, button, labeled, tooltip};
 pub use control::{Control, control};
-pub use field::{FIELD_GUTTER, digits_only, field, numeric_input};
+pub use field::{FIELD_GUTTER, digits_only, field, input_height, numeric_input};
+pub(crate) use number::{NumberControl, NumberStyle};
 use surface::SurfaceExt as _;
 
 pub(crate) const TOOL_ICON_SIZE: f32 = 17.;

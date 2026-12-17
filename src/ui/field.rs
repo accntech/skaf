@@ -10,6 +10,11 @@ pub fn digits_only(text: &str) -> bool {
     text.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// Input::h only applies to multiline editors. Single-line fields need the frame style.
+pub fn input_height(input: Input, height: Pixels) -> Input {
+    Styled::h(input, height)
+}
+
 pub fn numeric_input(input: Input) -> Input {
     // Check raw paste before single-line input strips tabs.
     input.on_paste(|item, _, _| item.text().is_some_and(|text| !digits_only(&text)))

@@ -804,7 +804,7 @@ impl Editor {
         let count = self.count();
         let digits = count.to_string().len().max(2);
         ui::field(&self.page_input, self.page_target(cx).is_none(), |input| {
-            Styled::h(
+            ui::input_height(
                 ui::numeric_input(input),
                 px(if compact { 38. } else { 26. }),
             )

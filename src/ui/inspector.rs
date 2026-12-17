@@ -1,6 +1,5 @@
 //! Controls shared by the text and annotation inspectors.
 use super::*;
-use gpui_component::{Sizable as _, Size};
 
 pub(crate) fn panel() -> Div {
     col().w_full().gap(px(8.)).px(px(8.)).pb(px(12.))
@@ -35,54 +34,6 @@ pub(crate) fn color_picker(
         .surface(if open { c.hover } else { c.bg }, Some(c.line))
         .child(color_swatch(value, c).flex_1().h(px(15.)).min_w(px(20.)))
         .child(icon("chevron-down", 12.).text_color(c.muted))
-}
-
-#[derive(IntoElement)]
-pub(crate) struct NumberControl {
-    pub label: &'static str,
-    pub unit: &'static str,
-    pub field: Entity<InputState>,
-    pub invalid: bool,
-    pub colors: Colors,
-    pub decrease: ui::Control,
-    pub increase: ui::Control,
-}
-
-impl RenderOnce for NumberControl {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let c = self.colors;
-        let focused = self.field.read(cx).has_selection_focus(w, cx);
-        let edge = if self.invalid {
-            c.danger
-        } else if focused {
-            c.ring
-        } else {
-            c.line
-        };
-        let width = if focused { px(2.) } else { px(1.) };
-        let radius = ui::surface::CONTROL + (width - px(1.));
-        row()
-            .relative()
-            .border_1()
-            .h(px(31.))
-            .child(self.decrease)
-            .child(
-                div().w(px(65.)).min_w_0().child(
-                    Input::new(&self.field)
-                        .appearance(false)
-                        .with_size(Size::Small)
-                        .aria_label(self.label)
-                        .suffix(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(c.muted)
-                                .child(self.unit),
-                        ),
-                ),
-            )
-            .child(self.increase)
-            .child(ui::surface::outline(radius, width, edge))
-    }
 }
 
 pub(crate) fn color_swatch(value: u32, c: Colors) -> Div {
