@@ -67,6 +67,7 @@ struct View {
     page: usize,
     zoom: Zoom,
     continuous: bool,
+    print_range: Option<SharedString>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]

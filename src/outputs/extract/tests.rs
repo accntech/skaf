@@ -205,5 +205,8 @@ fn separate_extraction_cancels_cleanly_and_removes_pages_only_after_writing(
 
 #[test]
 fn range_text_preserves_gaps_and_compacts_adjacent_pages() {
-    assert_eq!(range_text([0, 2, 3, 4, 7, 9, 10]), "1, 3-5, 8, 10-11");
+    assert_eq!(
+        range_text([0, 2, 3, 4, 7, 9, 10], |page| page.to_string()),
+        "1, 3-5, 8, 10-11"
+    );
 }

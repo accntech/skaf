@@ -10,6 +10,37 @@ pub(super) fn scrollbar(scroll: &ScrollHandle) -> Div {
     )
 }
 
+fn settings_fades(scroll: &ScrollHandle, bg: Rgba) -> Canvas<()> {
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Read the current scroll range after the fields have been laid out.
+            let above = -scroll.offset().y;
+            let below = scroll.max_offset().y - above;
+            let height = px(16.).min(bounds.size.height / 4.);
+            for (distance, y, angle) in [
+                (above, bounds.top(), 180.),
+                (below, bounds.bottom() - height, 0.),
+            ] {
+                if distance <= px(0.) || height <= px(0.) {
+                    continue;
+                }
+                let edge = bg.opacity((distance / height).min(1.));
+                let gradient = linear_gradient(
+                    angle,
+                    linear_color_stop(edge, 0.),
+                    linear_color_stop(bg.opacity(0.), 1.),
+                );
+                let strip = Bounds::new(point(bounds.left(), y), size(bounds.size.width, height));
+                window.paint_quad(fill(strip, gradient));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn printer_name(p: &Printer) -> String {
     if p.description.is_empty() {
         p.name.clone()
@@ -51,16 +82,14 @@ impl Controls<'_> {
                 if let Some(s) = editor.print_setup() {
                     let pages = s.pages;
                     change(s);
-                    if s.pages == Pages::Range && s.pages != pages {
-                        s.reveal_error
-                            .set(s.fields.range.read(cx).value().is_empty());
-                        s.fields.range.update(cx, |field, cx| {
-                            field.focus(w, cx);
-                            field.select_all(w, cx);
-                        });
-                    }
+                    let entering_range = s.pages == Pages::Range && s.pages != pages;
                     if refresh {
                         s.changed = true;
+                    }
+                    if entering_range {
+                        editor.focus_print_range(pages, w, cx);
+                    }
+                    if refresh {
                         editor.refresh_print(w, cx);
                     }
                     cx.notify();
@@ -107,7 +136,7 @@ impl Controls<'_> {
             .flex_none()
             .gap(px(4.))
             .children(items.iter().map(|&(title, value)| {
-                self.button(title, title, move |s| change(s, value), true)
+                self.button(title, title, move |s| change(s, value), current != value)
                     .flex_1()
                     .outline()
                     .when(self.compact, |b| b.text_size(px(12.)))
@@ -416,7 +445,7 @@ impl Controls<'_> {
                 row()
                     .gap(px(3.))
                     .children(group.iter().map(|&(mode, label, glyph)| {
-                        self.button(label, label, move |s| s.options.mode = mode, true)
+                        self.button(label, label, move |s| s.options.mode = mode, o.mode != mode)
                             .flex_1()
                             .gap(px(5.))
                             .when(!self.compact, |b| b.flex_col().h(px(48.)))
@@ -474,7 +503,7 @@ impl Controls<'_> {
                         "print-selection",
                         "Selected pages",
                         |s| s.pages = Pages::Selection,
-                        true,
+                        s.pages != Pages::Selection,
                     )
                     .outline()
                     .selected(s.pages == Pages::Selection)
@@ -503,7 +532,7 @@ impl Controls<'_> {
                         } else {
                             o.sizing
                         },
-                        |s, v| s.options.sizing = v,
+                        Setup::select_sizing,
                     ))
                     .when(custom, |s| {
                         s.child(self.field("Scale (%)", &self.setup.fields.scale))
@@ -573,7 +602,7 @@ impl Controls<'_> {
                     ("Landscape", Orientation::Landscape),
                 ],
                 o.orientation,
-                |s, v| s.options.orientation = v,
+                Setup::select_orientation,
             ));
         }
         let fields = fields
@@ -654,6 +683,7 @@ impl Controls<'_> {
             .mr(px(-12.))
             .when(!self.compact, |v| v.flex_none().w(px(344.)).h_full())
             .child(fields)
+            .child(settings_fades(&s.scroll, self.c.bg))
             .child(scrollbar(&s.scroll))
     }
 }

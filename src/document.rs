@@ -53,6 +53,7 @@ pub struct Preferences {
     pub(super) alignment: crate::alignment::Settings,
     #[serde(default)]
     pub(super) printing: crate::dialogs::PrintDefaults,
+    pub(super) last_printer: Option<String>,
 }
 
 impl Default for Preferences {
@@ -78,6 +79,7 @@ impl Default for Preferences {
             combine: Default::default(),
             alignment: Default::default(),
             printing: Default::default(),
+            last_printer: None,
         }
     }
 }
@@ -251,6 +253,27 @@ pub fn pages(input: &str, count: usize) -> Result<Vec<usize>> {
         result.extend(first..=last);
     }
     Ok(result)
+}
+
+pub(crate) fn range_text(
+    pages: impl IntoIterator<Item = usize>,
+    page_number: impl Fn(usize) -> String,
+) -> String {
+    let mut pages = pages.into_iter().peekable();
+    let mut parts = Vec::new();
+    while let Some(first) = pages.next() {
+        let mut last = first;
+        while pages.next_if_eq(&(last + 1)).is_some() {
+            last += 1;
+        }
+        let start = page_number(first + 1);
+        parts.push(if first == last {
+            start
+        } else {
+            format!("{start}-{}", page_number(last + 1))
+        });
+    }
+    parts.join(", ")
 }
 
 pub fn insert_files(

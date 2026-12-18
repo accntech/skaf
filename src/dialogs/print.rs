@@ -5,6 +5,7 @@ use baya_pdf_engine::print::{
     SizeMode, Subset,
     spool::{Duplex, Printer},
 };
+use baya_pdf_engine::render::PageInfo;
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +24,7 @@ pub(super) enum PreviewLayout {
 pub(crate) type PrintDefaults = HashMap<String, Preset>;
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Preset {
     paper: String,
     duplex: String,
@@ -31,6 +33,43 @@ pub(crate) struct Preset {
     sizing: String,
     scale: f64,
     orientation: String,
+    mode: Mode,
+    per_sheet: usize,
+    order: String,
+    border: bool,
+    rotate: bool,
+    binding: String,
+    sides: String,
+    tile: String,
+    overlap_mm: String,
+    cuts: bool,
+    as_image: bool,
+    dpi: usize,
+    reverse: bool,
+    more: bool,
+    driver: Vec<(String, String)>,
+    letter_paper: Option<PaperChoice>,
+    letter_sizing: bool,
+    letter_orientation: bool,
+    #[serde(skip)]
+    job: Option<DocumentJob>,
+}
+
+impl Default for Preset {
+    fn default() -> Self {
+        Options::from_preset(None, false).preset(Layout::default(), "")
+    }
+}
+
+// Only the same open document revision can reuse job-specific values.
+#[derive(Clone)]
+struct DocumentJob {
+    source: (DocId, u64),
+    copies: u32,
+    pages: Pages,
+    range: SharedString,
+    sheets: SharedString,
+    subset: Subset,
 }
 
 #[derive(Clone, Copy, PartialEq, Default)]
@@ -42,13 +81,15 @@ enum Pages {
     Selection,
 }
 
-#[derive(Clone, Copy, PartialEq, Default)]
+#[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 enum Mode {
-    #[default]
-    Size,
     Poster,
     Multiple,
     Booklet,
+    #[default]
+    #[serde(other)]
+    Size,
 }
 
 #[derive(Default)]
@@ -72,7 +113,7 @@ struct Options {
 }
 
 impl Options {
-    fn from_preset(preset: Option<&Preset>) -> Self {
+    fn from_preset(preset: Option<&Preset>, letter_document: bool) -> Self {
         let mut options = Self {
             per_sheet: 2,
             rotate: true,
@@ -91,6 +132,35 @@ impl Options {
                 .unwrap_or_default();
             options.content = pdf::names::parse_content(&p.content).unwrap_or_default();
             options.sizing = pdf::names::parse_size_mode(&p.sizing, p.scale).unwrap_or_default();
+            options.mode = p.mode;
+            if matches!(p.per_sheet, 2 | 4 | 6 | 9 | 16) {
+                options.per_sheet = p.per_sheet;
+            }
+            options.order = match p.order.as_str() {
+                "horizontal-reversed" => PageOrder::HorizontalReversed,
+                "vertical" => PageOrder::Vertical,
+                "vertical-reversed" => PageOrder::VerticalReversed,
+                _ => PageOrder::Horizontal,
+            };
+            options.border = p.border;
+            options.rotate = p.rotate;
+            options.cuts = p.cuts;
+            options.binding = pdf::names::parse_binding(&p.binding).unwrap_or_default();
+            options.sides = match p.sides.as_str() {
+                "front" => BookletSubset::FrontOnly,
+                "back" => BookletSubset::BackOnly,
+                _ => BookletSubset::BothSides,
+            };
+            options.as_image = p.as_image;
+            if matches!(p.dpi, 150 | 300 | 600) {
+                options.dpi = p.dpi;
+            }
+        }
+        if letter_document && !preset.is_some_and(|p| p.letter_orientation) {
+            options.orientation = Orientation::Auto;
+        }
+        if letter_document && !preset.is_some_and(|p| p.letter_sizing) {
+            options.sizing = SizeMode::Actual;
         }
         options
     }
@@ -117,11 +187,41 @@ impl Options {
             } else {
                 100.
             },
+            mode: self.mode,
+            per_sheet: self.per_sheet,
+            order: match self.order {
+                PageOrder::HorizontalReversed => "horizontal-reversed",
+                PageOrder::Vertical => "vertical",
+                PageOrder::VerticalReversed => "vertical-reversed",
+                _ => "horizontal",
+            }
+            .into(),
+            border: self.border,
+            rotate: self.rotate,
+            binding: pdf::names::binding(self.binding).into(),
+            sides: match self.sides {
+                BookletSubset::FrontOnly => "front",
+                BookletSubset::BackOnly => "back",
+                BookletSubset::BothSides => "both",
+            }
+            .into(),
+            tile: "100".into(),
+            overlap_mm: "5".into(),
+            cuts: self.cuts,
+            as_image: self.as_image,
+            dpi: self.dpi,
+            reverse: false,
+            more: false,
+            driver: Vec::new(),
+            letter_paper: None,
+            letter_sizing: false,
+            letter_orientation: false,
+            job: None,
         }
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PaperChoice {
     label: String,
     size: (f64, f64),
@@ -138,25 +238,33 @@ impl From<pdf::spool::Paper> for PaperChoice {
     }
 }
 
+fn is_letter(size: (f64, f64)) -> bool {
+    pdf::matching_paper(size).is_some_and(|index| pdf::cups_media(index) == Some("Letter"))
+}
+
+fn same_paper_size((aw, ah): (f64, f64), (bw, bh): (f64, f64)) -> bool {
+    ((aw - bw).abs() <= 1. && (ah - bh).abs() <= 1.)
+        || ((aw - bh).abs() <= 1. && (ah - bw).abs() <= 1.)
+}
+
 fn paper_choices(
     reported: Vec<pdf::spool::Paper>,
     default: Option<pdf::spool::Paper>,
     explicit: Option<&PaperChoice>,
     saved: Option<&str>,
+    letter_document: bool,
 ) -> (Vec<PaperChoice>, usize) {
     let mut papers: Vec<PaperChoice> = reported.into_iter().map(PaperChoice::from).collect();
-    let same_size = |(aw, ah): (f64, f64), (bw, bh): (f64, f64)| {
-        ((aw - bw).abs() <= 1. && (ah - bh).abs() <= 1.)
-            || ((aw - bh).abs() <= 1. && (ah - bw).abs() <= 1.)
-    };
     let find_paper = |papers: &[PaperChoice], choice: &PaperChoice| {
         papers
             .iter()
-            .position(|paper| paper.label == choice.label && same_size(paper.size, choice.size))
+            .position(|paper| {
+                paper.label == choice.label && same_paper_size(paper.size, choice.size)
+            })
             .or_else(|| {
                 papers
                     .iter()
-                    .position(|paper| same_size(paper.size, choice.size))
+                    .position(|paper| same_paper_size(paper.size, choice.size))
             })
     };
     let no_reported_papers = papers.is_empty();
@@ -181,16 +289,24 @@ fn paper_choices(
             find_paper(&papers, paper)
         }
     });
+    let letter = letter_document
+        .then(|| papers.iter().position(|paper| is_letter(paper.size)))
+        .flatten();
     let saved = saved.and_then(|label| {
         papers
             .iter()
             .position(|paper| paper.label == label)
             .or_else(|| {
                 let &(_, size) = PAPERS.iter().find(|&&(name, _)| name == label)?;
-                papers.iter().position(|paper| same_size(paper.size, size))
+                papers
+                    .iter()
+                    .position(|paper| same_paper_size(paper.size, size))
             })
     });
-    (papers, explicit.or(saved).or(default).unwrap_or(0))
+    (
+        papers,
+        explicit.or(letter).or(saved).or(default).unwrap_or(0),
+    )
 }
 
 struct Fields {
@@ -211,6 +327,9 @@ pub(super) struct Setup {
     driver: Vec<DriverChoice>,
     papers: Vec<PaperChoice>,
     explicit_paper: Option<PaperChoice>,
+    letter_document: bool,
+    explicit_sizing: bool,
+    explicit_orientation: bool,
     changed: bool,
     can_save: bool,
     options: Options,
@@ -266,6 +385,18 @@ impl DriverChoice {
         let (value, _) = self.option.choices.get(self.selected?)?;
         Some((self.option.key.clone(), value.clone()))
     }
+
+    fn restore(&mut self, saved: &[(String, String)]) {
+        self.selected = saved.iter().find_map(|(key, value)| {
+            if key != &self.option.key {
+                return None;
+            }
+            self.option
+                .choices
+                .iter()
+                .position(|(code, _)| code == value)
+        });
+    }
 }
 
 #[derive(Debug)]
@@ -283,7 +414,49 @@ struct Plan {
     booklet_range: Option<(usize, usize)>,
 }
 
+fn range_pages(
+    doc: &Document,
+    range: &str,
+    subset: Subset,
+    reverse: bool,
+) -> Result<Vec<usize>, pdf::PrintError> {
+    let labels = doc
+        .info
+        .pages
+        .iter()
+        .map(|page| page.label.clone())
+        .collect::<Vec<_>>();
+    pdf::select_pages(labels.len(), Some(range), &labels, subset, reverse)
+}
+
 impl Setup {
+    fn range_seed(&self, previous: Pages, pages: &[PageInfo]) -> String {
+        let custom_labels = pages.iter().enumerate().any(|(index, page)| {
+            !page.label.is_empty() && page.label.parse::<usize>().ok() != Some(index + 1)
+        });
+        let position_prefix = custom_labels.then(|| {
+            // The parser gives exact labels priority even over `(n)`. Pick an
+            // equivalent position spelling with a prefix no label uses.
+            let occupied: BTreeSet<_> = pages
+                .iter()
+                .filter_map(|page| page.label.strip_prefix('('))
+                .map(|label| label.len() - label.trim_start_matches(' ').len())
+                .collect();
+            let spaces = (0..).find(|spaces| !occupied.contains(spaces)).unwrap();
+            format!("({:spaces$}", "")
+        });
+        let number = |page: usize| match &position_prefix {
+            Some(prefix) => format!("{prefix}{page})"),
+            None => page.to_string(),
+        };
+        match previous {
+            Pages::All => document::range_text(0..pages.len(), number),
+            Pages::Current => number(self.current + 1),
+            Pages::Selection => document::range_text(self.selection.iter().copied(), number),
+            Pages::Range => String::new(),
+        }
+    }
+
     fn plan(&self, doc: &Document, cx: &App) -> Result<Plan> {
         ensure!(
             self.source == (doc.id, doc.edit_generation()),
@@ -304,13 +477,7 @@ impl Setup {
                     )
                     .into());
                 }
-                let labels = doc
-                    .info
-                    .pages
-                    .iter()
-                    .map(|p| p.label.clone())
-                    .collect::<Vec<_>>();
-                pdf::select_pages(count, Some(&range), &labels, self.subset, self.reverse)
+                range_pages(doc, &range, self.subset, self.reverse)
             }
         }
         .map_err(|err| {
@@ -440,7 +607,100 @@ impl Setup {
         if let Some(paper) = self.papers.get(index) {
             self.options.paper = index;
             self.explicit_paper = Some(paper.clone());
+            self.update_letter_sizing();
         }
+    }
+
+    fn select_sizing(&mut self, sizing: SizeMode) {
+        self.options.sizing = sizing;
+        self.explicit_sizing = true;
+    }
+
+    fn select_orientation(&mut self, orientation: Orientation) {
+        self.options.orientation = orientation;
+        self.explicit_orientation = true;
+    }
+
+    fn printer_preset(
+        &self,
+        layout: Layout,
+        previous: Option<&Preset>,
+        copies: u32,
+        cx: &App,
+    ) -> Preset {
+        let mut preset = self.options.preset(layout, &self.selected_paper().label);
+        preset.job = Some(DocumentJob {
+            source: self.source,
+            copies,
+            pages: self.pages,
+            range: self.fields.range.read(cx).value(),
+            sheets: self.fields.sheets.read(cx).value(),
+            subset: self.subset,
+        });
+        if matches!(layout, Layout::Poster { .. }) {
+            // Keep the validated text instead of converting points back to millimeters.
+            preset.tile = self.fields.tile.read(cx).value().trim().into();
+            preset.overlap_mm = self.fields.overlap.read(cx).value().trim().into();
+        }
+        preset.reverse = self.reverse;
+        preset.more = self.more;
+        preset.driver = self
+            .driver
+            .iter()
+            .filter_map(DriverChoice::setting)
+            .collect();
+        if self.letter_document {
+            preset.letter_sizing = self.explicit_sizing;
+            preset.letter_orientation = self.explicit_orientation;
+            // A document's automatic choices should not become defaults for other page sizes.
+            let fallback = Preset::default();
+            let previous = previous.unwrap_or(&fallback);
+            if self
+                .explicit_paper
+                .as_ref()
+                .is_none_or(|paper| !same_paper_size(paper.size, self.selected_paper().size))
+            {
+                preset.paper.clone_from(&previous.paper);
+            } else {
+                preset.letter_paper = Some(self.selected_paper().clone());
+            }
+            if !self.explicit_sizing {
+                preset.sizing.clone_from(&previous.sizing);
+                preset.scale = previous.scale;
+            }
+            if !self.explicit_orientation {
+                preset.orientation.clone_from(&previous.orientation);
+            }
+        }
+        preset
+    }
+
+    fn update_letter_sizing(&mut self) {
+        if self.letter_document && !self.explicit_sizing {
+            self.options.sizing = if is_letter(self.selected_paper().size) {
+                SizeMode::Actual
+            } else {
+                SizeMode::Fit
+            };
+        }
+    }
+
+    fn update_papers(
+        &mut self,
+        reported: Vec<pdf::spool::Paper>,
+        default: Option<pdf::spool::Paper>,
+        saved: Option<&str>,
+    ) -> bool {
+        let previous = (self.selected_paper().size, self.options.sizing);
+        (self.papers, self.options.paper) = paper_choices(
+            reported,
+            default,
+            self.explicit_paper.as_ref(),
+            saved,
+            self.letter_document,
+        );
+        self.update_letter_sizing();
+        previous != (self.selected_paper().size, self.options.sizing)
     }
 
     fn destination_problem(&self) -> Option<&'static str> {
@@ -530,6 +790,48 @@ impl Setup {
         }
     }
 
+    fn restore_preset(&mut self, preset: &Preset, w: &mut Window, cx: &mut Context<Editor>) {
+        let paper = self.options.paper;
+        self.options = Options::from_preset(Some(preset), self.letter_document);
+        self.options.paper = paper;
+        if self.letter_document {
+            self.explicit_paper.clone_from(&preset.letter_paper);
+            self.explicit_sizing = preset.letter_sizing;
+            self.explicit_orientation = preset.letter_orientation;
+        }
+        self.reverse = preset.reverse;
+        self.more = preset.more;
+        self.fields
+            .scale
+            .update(cx, |i, cx| i.set_value(preset.scale.to_string(), w, cx));
+        self.fields
+            .tile
+            .update(cx, |i, cx| i.set_value(preset.tile.clone(), w, cx));
+        self.fields
+            .overlap
+            .update(cx, |i, cx| i.set_value(preset.overlap_mm.clone(), w, cx));
+        if let Some(job) = preset.job.as_ref().filter(|j| j.source == self.source) {
+            self.pages = match job.pages {
+                Pages::Selection if self.selection.is_empty() => Pages::All,
+                pages => pages,
+            };
+            self.subset = job.subset;
+            self.fields
+                .copies
+                .update(cx, |i, cx| i.set_value(job.copies.to_string(), w, cx));
+            if self.pages == Pages::Range {
+                self.fields
+                    .range
+                    .update(cx, |i, cx| i.set_value(job.range.clone(), w, cx));
+            }
+            if self.options.mode == Mode::Booklet {
+                self.fields
+                    .sheets
+                    .update(cx, |i, cx| i.set_value(job.sheets.clone(), w, cx));
+            }
+        }
+    }
+
     fn load_printer(
         &mut self,
         index: Option<usize>,
@@ -540,30 +842,31 @@ impl Setup {
         self.printer = index;
         self.driver.clear();
         self.driver_lookup = None;
-        (self.papers, self.options.paper) =
-            paper_choices(Vec::new(), None, self.explicit_paper.as_ref(), None);
-        let Some(printer) = self.printer().cloned() else {
-            return;
-        };
-        let preset = presets.get(&printer.name);
+        let printer = self.printer().cloned();
+        let preset = printer.as_ref().and_then(|p| presets.get(&p.name));
         if !self.changed
             && let Some(preset) = preset
         {
-            let paper = self.options.paper;
-            self.options = Options::from_preset(Some(preset));
-            self.options.paper = paper;
-            self.fields
-                .scale
-                .update(cx, |i, cx| i.set_value(preset.scale.to_string(), w, cx));
+            self.restore_preset(preset, w, cx);
         }
+        self.update_papers(Vec::new(), None, None);
+        let Some(printer) = printer else { return };
         let saved_paper = preset.map(|p| p.paper.clone());
+        let saved_driver = preset.map(|p| p.driver.clone()).unwrap_or_default();
         let name = printer.name.clone();
         let lookup = cx.background_spawn(async move {
+            if cfg!(test) {
+                return (Vec::new(), Vec::new(), None);
+            }
             let mut seen = BTreeSet::new();
             let choices = pdf::spool::printer_options(&printer.name)
                 .into_iter()
                 .filter_map(DriverChoice::new)
                 .filter(|choice| seen.insert(choice.label))
+                .map(|mut choice| {
+                    choice.restore(&saved_driver);
+                    choice
+                })
                 .collect();
             let (papers, default) = pdf::spool::printer_paper_info(&printer.name);
             (choices, papers, default)
@@ -578,16 +881,10 @@ impl Setup {
                     if s.printer().is_none_or(|p| p.name != name) {
                         return;
                     }
-                    let prior_size = s.selected_paper().size;
-                    (s.papers, s.options.paper) = paper_choices(
-                        papers,
-                        default,
-                        s.explicit_paper.as_ref(),
-                        saved_paper.as_deref(),
-                    );
+                    let changed = s.update_papers(papers, default, saved_paper.as_deref());
                     s.driver = choices;
                     s.driver_lookup = None;
-                    if prior_size != s.selected_paper().size {
+                    if changed {
                         e.refresh_print(w, cx);
                     }
                     cx.notify();
@@ -602,11 +899,42 @@ impl Editor {
         self.dialog.as_mut()?.print.as_deref_mut()
     }
 
+    fn focus_print_range(&self, previous: Pages, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(doc) = self.doc() else { return };
+        let Some(setup) = self
+            .dialog
+            .as_ref()
+            .and_then(|dialog| dialog.print.as_deref())
+        else {
+            return;
+        };
+        setup.fields.range.update(cx, |field, cx| {
+            if field.value().trim().is_empty() {
+                field.set_value(setup.range_seed(previous, &doc.info.pages), w, cx);
+            }
+            setup.reveal_error.set(field.value().trim().is_empty());
+            field.focus(w, cx);
+            field.select_all(w, cx);
+        });
+    }
+
     pub(super) fn start_print(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let doc = self.doc().context("Open a PDF to print.")?;
         let source = (doc.id, doc.edit_generation());
         ensure!(doc.allows_printing(), "This PDF does not allow printing.");
         let can_save = backend::can_save(doc);
+        let pages = &doc.info.pages;
+        let letter_document = !pages.is_empty()
+            && pages
+                .iter()
+                .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
+        let remembered_range = self
+            .tabs
+            .get(&doc.id)
+            .and_then(|view| view.print_range.as_ref())
+            .filter(|range| range_pages(doc, range, Subset::All, false).is_ok())
+            .cloned()
+            .unwrap_or_default();
         let mut field = |initial: &str, hint: &'static str, copies: bool| {
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx)
@@ -636,7 +964,7 @@ impl Editor {
             input
         };
         let fields = Fields {
-            range: field("", "1, 3-5, 8", false),
+            range: field(&remembered_range, "1, 3-5, 8", false),
             scale: field("100", "100", false),
             tile: field("100", "100", false),
             overlap: field("5", "0", false),
@@ -658,17 +986,25 @@ impl Editor {
                     let Some(setup) = e.dialog.as_mut().and_then(|d| d.print.as_deref_mut()) else {
                         return;
                     };
-                    let default = printers.iter().position(|p| p.default);
+                    let preferred = printers
+                        .iter()
+                        .position(|p| Some(&p.name) == e.prefs.last_printer.as_ref())
+                        .or_else(|| printers.iter().position(|p| p.default));
                     setup.printers = printers;
                     setup.discovering = None;
-                    if default.is_some() {
-                        setup.load_printer(default, &e.prefs.printing, w, cx);
+                    if preferred.is_some() {
+                        setup.load_printer(preferred, &e.prefs.printing, w, cx);
                         e.refresh_print(w, cx);
                     }
                     cx.notify();
                 })
             });
         });
+        let (papers, paper) = paper_choices(Vec::new(), None, None, None, letter_document);
+        let options = Options {
+            paper,
+            ..Options::from_preset(None, letter_document)
+        };
         let setup = Setup {
             source,
             printers: vec![],
@@ -676,11 +1012,14 @@ impl Editor {
             discovering: Some(discovering),
             driver_lookup: None,
             driver: Vec::new(),
-            papers: paper_choices(Vec::new(), None, None, None).0,
+            papers,
             explicit_paper: None,
+            letter_document,
+            explicit_sizing: false,
+            explicit_orientation: false,
             changed: false,
             can_save,
-            options: Options::from_preset(None),
+            options,
             fields,
             current: self.page(),
             selection: self
@@ -715,7 +1054,30 @@ impl Editor {
         Ok(())
     }
 
+    fn remember_print_range(&mut self, cx: &App) {
+        let Some(doc) = self.doc() else { return };
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+            return;
+        };
+        if setup.pages != Pages::Range || setup.source != (doc.id, doc.edit_generation()) {
+            return;
+        }
+        let range = setup.fields.range.read(cx).value();
+        let id = doc.id;
+        let previous = self
+            .tabs
+            .get(&id)
+            .and_then(|view| view.print_range.as_ref());
+        if !range.trim().is_empty()
+            && previous != Some(&range)
+            && range_pages(doc, &range, Subset::All, false).is_ok()
+        {
+            self.tabs.entry(id).or_default().print_range = Some(range);
+        }
+    }
+
     fn refresh_print(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.remember_print_range(cx);
         let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
             return;
         };
@@ -841,14 +1203,17 @@ impl Editor {
         if let Some(printer) = setup.printer().cloned() {
             let copies = setup.copies(cx)?;
             let duplex = setup.duplex();
-            let defaults = setup
-                .options
-                .preset(plan.settings.layout, &setup.selected_paper().label);
-            let driver_options = setup
-                .driver
-                .iter()
-                .filter_map(DriverChoice::setting)
-                .collect();
+            let defaults = setup.printer_preset(
+                plan.settings.layout,
+                self.prefs.printing.get(&printer.name),
+                copies,
+                cx,
+            );
+            let driver_options = defaults.driver.clone();
+            // A later spooler result must never overwrite a newer Print click.
+            self.prefs.last_printer = Some(printer.name.clone());
+            self.prefs.printing.insert(printer.name.clone(), defaults);
+            let save_error = self.prefs.persist().err();
             self.mark_print_submitting(cx);
             let work = cx.background_spawn(async move {
                 job.print(&printer, copies, Some(duplex), driver_options)
@@ -860,14 +1225,13 @@ impl Editor {
                 let _ = cx.update(|w, cx| {
                     editor.update(cx, |editor, cx| match result {
                         Ok(name) => {
-                            editor.message(format!("Sent to {name}"), cx);
-                            editor.prefs.printing.insert(name, defaults);
-                            if let Err(err) = editor.prefs.persist() {
-                                editor.message(
-                                    format!("Sent to printer. Couldn’t save settings. {err}"),
-                                    cx,
-                                );
-                            }
+                            let message = match save_error {
+                                Some(err) => {
+                                    format!("Sent to {name}. Couldn’t save settings. {err}")
+                                }
+                                None => format!("Sent to {name}"),
+                            };
+                            editor.message(message, cx);
                             editor.finish_print_submission(&scope, Ok(true), w, cx);
                         }
                         Err(err) => editor.finish_print_submission(&scope, Err(err), w, cx),

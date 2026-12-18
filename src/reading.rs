@@ -103,6 +103,7 @@ impl Settings {
             page,
             zoom,
             continuous: self.continuous,
+            ..View::default()
         }
     }
 
@@ -187,6 +188,7 @@ mod tests {
             page: 5,
             zoom: Zoom::Scale(2.),
             continuous: false,
+            ..View::default()
         };
         assert!(settings.record(path, &old_view));
         let restored = settings.view(Some(path), 3);

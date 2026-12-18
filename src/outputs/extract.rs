@@ -1,4 +1,5 @@
 use super::*;
+use document::range_text;
 use gpui_base::{LogicalStyledExt as _, Popover};
 use gpui_component::{
     Disableable as _, Sizable as _,
@@ -77,7 +78,7 @@ impl Organizer {
 
 impl Editor {
     pub(crate) fn sync_organizer_range(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let value = range_text(self.selection.iter().copied());
+        let value = range_text(self.selection.iter().copied(), |page| page.to_string());
         self.organizer.range_error = None;
         if self.selection.len() == self.count() {
             self.organizer.delete = false;
@@ -659,23 +660,6 @@ fn extract_selection(
         session.apply(id, Edit::DeletePages { pages: delete })?;
     }
     output.finish()
-}
-
-fn range_text(pages: impl IntoIterator<Item = usize>) -> String {
-    let mut pages = pages.into_iter().peekable();
-    let mut parts = Vec::new();
-    while let Some(first) = pages.next() {
-        let mut last = first;
-        while pages.next_if_eq(&(last + 1)).is_some() {
-            last += 1;
-        }
-        parts.push(if first == last {
-            (first + 1).to_string()
-        } else {
-            format!("{}-{}", first + 1, last + 1)
-        });
-    }
-    parts.join(", ")
 }
 
 #[cfg(all(test, debug_assertions))]

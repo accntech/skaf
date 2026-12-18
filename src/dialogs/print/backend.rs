@@ -39,12 +39,16 @@ pub(super) fn capture(session: &Session, id: DocId) -> Result<Snapshot> {
     })
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static TEST_PRINTERS: std::cell::Cell<Vec<Printer>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
 pub(super) fn discover() -> Vec<Printer> {
-    if cfg!(test) {
-        Vec::new()
-    } else {
-        spool::printers()
-    }
+    #[cfg(test)]
+    return TEST_PRINTERS.take();
+    #[cfg(not(test))]
+    spool::printers()
 }
 
 #[derive(Clone)]
@@ -163,6 +167,7 @@ impl Prepared {
         driver_options: Vec<(String, String)>,
     ) -> Result<String> {
         let mut job = self.job(printer, copies, duplex)?;
+        ensure!(!cfg!(test), "Native printing is disabled in tests.");
         job.options.extend(driver_options);
         let gdi = spool::gdi_driver(&printer.name);
         let payload = if cfg!(windows) {

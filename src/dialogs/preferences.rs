@@ -1039,7 +1039,8 @@ impl PanelView<'_> {
                         self.line(
                             "Printer presets",
                             self.action("forget-printers", "Clear presets", |s| {
-                                s.draft.printing.clear()
+                                s.draft.printing.clear();
+                                s.draft.last_printer = None;
                             })
                             .enabled(!p.printing.is_empty()),
                         ),

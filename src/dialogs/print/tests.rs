@@ -1,8 +1,18 @@
-use super::{Command, Editor, Form, Mode, Preferences, Root, Setup, pdf};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size};
+use super::{Command, Editor, Form, Mode, Pages, Preferences, Root, Setup, Subset, pdf};
+use gpui::{
+    AppContext as _, Entity, Hsla, Modifiers, MouseButton, Rgba, TestAppContext, VisualTestContext,
+    px, size,
+};
 use std::time::Duration;
 
 fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Editor>) {
+    open_with_preferences(cx, Preferences::default())
+}
+
+fn open_with_preferences(
+    cx: &mut TestAppContext,
+    prefs: Preferences,
+) -> (VisualTestContext, Entity<Editor>) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -10,7 +20,7 @@ fn open(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Editor>) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(850.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -39,6 +49,64 @@ fn settle(view: &mut VisualTestContext) {
     draw(view);
 }
 
+#[gpui::test]
+fn letter_print_uses_full_size_with_a_letter_capable_printer(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    click(&mut view, "cancel");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let bytes = editor.session.create_blank(792., 612., 1).unwrap();
+            let id = editor
+                .session
+                .open("Letter.pdf", None, bytes, None)
+                .unwrap();
+            editor.switch(Some(id), cx);
+            editor.dispatch(Command::Ask(Form::Print), w, cx);
+        });
+    });
+    settle(&mut view);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let a4 = ("A4".into(), (595.2756, 841.8898));
+            let letter = ("Letter".into(), (612., 792.));
+            let s = editor.print_setup().unwrap();
+            assert_eq!(s.selected_paper().size, letter.1);
+            assert_eq!(s.options.sizing, super::SizeMode::Actual);
+
+            assert!(s.update_papers(vec![a4.clone()], Some(a4.clone()), Some("A4")));
+            assert_eq!(s.selected_paper().size, a4.1);
+            assert_eq!(s.options.sizing, super::SizeMode::Fit);
+
+            assert!(s.update_papers(vec![a4.clone(), letter], Some(a4.clone()), Some("A4")));
+            assert_eq!(s.options.sizing, super::SizeMode::Actual);
+            let prior = super::Options::default().preset(super::Layout::default(), "A4");
+            let preset =
+                s.printer_preset(super::Layout::Size(s.options.sizing), Some(&prior), 1, cx);
+            assert_eq!(preset.paper, "A4");
+            assert_eq!(preset.sizing, "fit");
+            editor.refresh_print(w, cx);
+        });
+    });
+    settle(&mut view);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        let prepared = s.prepared.as_ref().unwrap();
+        let sheet = &prepared.sheets()[0];
+        assert_eq!(sheet.size, (792., 612.));
+        assert_eq!(sheet.placed[0].matrix.0, [1., 0., 0., 1., 0., 0.]);
+        assert_eq!(sheet.placed[0].clip, [0., 0., 792., 612.]);
+    });
+    view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            let s = editor.print_setup().unwrap();
+            s.select_sizing(super::SizeMode::Custom(90.));
+            s.select_paper(0);
+            assert_eq!(s.selected_paper().label, "A4");
+            assert_eq!(s.options.sizing, super::SizeMode::Custom(90.));
+        });
+    });
+}
+
 fn click(view: &mut VisualTestContext, id: &'static str) {
     draw(view);
     let center = view
@@ -47,6 +115,121 @@ fn click(view: &mut VisualTestContext, id: &'static str) {
         .center();
     view.simulate_click(center, Default::default());
     draw(view);
+}
+
+fn button_paint(view: &mut VisualTestContext, id: &'static str) -> (Hsla, Option<Hsla>) {
+    draw(view);
+    let bounds = view.debug_bounds(id).unwrap();
+    view.update(|w, _| {
+        let bounds = bounds.scale(w.scale_factor());
+        let mut colors = crate::ui::surface::painted(w)
+            .filter(|(paint, _)| {
+                paint.bounds.contains(&bounds.center())
+                    && paint.bounds.size.height == bounds.size.height
+            })
+            .filter_map(|(paint, _)| paint.color.as_solid());
+        (
+            colors.next().unwrap_or_else(|| panic!("Missing {id} fill")),
+            colors.next(),
+        )
+    })
+}
+
+#[gpui::test]
+fn print_choices_keep_their_fill_through_click(cx: &mut TestAppContext) {
+    let (mut view, _) = open(cx);
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    let fill = |view: &mut VisualTestContext, id| button_paint(view, id).0;
+    let modifiers = Modifiers::default();
+    let mouse = MouseButton::Left;
+    let selected = Hsla::from(super::Colors::new(Preferences::default().dark).tint);
+    for id in ["Current", "Landscape", "Multiple"] {
+        let center = view.debug_bounds(id).unwrap().center();
+        view.simulate_mouse_move(center, None, modifiers);
+        draw(&mut view);
+        view.executor().advance_clock(Duration::from_millis(150));
+        let hovered = fill(&mut view, id);
+        assert_ne!(hovered, selected);
+
+        view.simulate_mouse_down(center, mouse, modifiers);
+        assert_eq!(fill(&mut view, id), hovered, "pressed {id}");
+        view.simulate_mouse_up(center, mouse, modifiers);
+        assert_eq!(fill(&mut view, id), hovered, "released {id}");
+        view.executor().advance_clock(Duration::from_millis(150));
+        assert_eq!(fill(&mut view, id), selected, "selected {id}");
+
+        view.simulate_mouse_down(center, mouse, modifiers);
+        assert_eq!(fill(&mut view, id), selected, "pressed selected {id}");
+        view.simulate_mouse_up(center, mouse, modifiers);
+        draw(&mut view);
+    }
+}
+
+#[gpui::test]
+fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppContext) {
+    let mut prefs = Preferences {
+        dark: true,
+        ..Preferences::default()
+    };
+    prefs.themes.dark.accent = 0xcba6f7;
+    prefs.themes.dark.background = 0x1e1e2e;
+    prefs.themes.dark.foreground = 0xcdd6f4;
+    let colors = prefs.themes.dark.colors(true);
+    let (mut view, editor) = open_with_preferences(cx, prefs);
+    view.update(|w, cx| {
+        let range = setup(editor.read(cx)).fields.range.clone();
+        range.update(cx, |field, cx| field.set_value("2", w, cx));
+        cx.set_reduce_motion(false);
+    });
+    settle(&mut view);
+
+    let modifiers = Modifiers::default();
+    for id in ["Current", "Range", "All"] {
+        let center = view.debug_bounds(id).unwrap().center();
+        view.simulate_mouse_move(center, None, modifiers);
+        draw(&mut view);
+        view.executor().advance_clock(Duration::from_millis(150));
+        let (hover, outline) = button_paint(&mut view, id);
+        view.simulate_click(center, modifiers);
+        let (first_fill, first_outline) = button_paint(&mut view, id);
+        view.executor().advance_clock(Duration::from_millis(60));
+        let (mid, mid_outline) = button_paint(&mut view, id);
+
+        let progress = (mid.a - hover.a) / (1. - hover.a);
+        assert!(
+            progress > 0. && progress < 1.,
+            "{id} has an in-progress fade"
+        );
+        let visible = colors.bg.blend(Rgba::from(mid));
+        let expected = colors
+            .bg
+            .blend(Rgba::from(hover))
+            .blend(colors.tint.alpha(progress));
+        for (actual, expected) in [
+            (visible.r, expected.r),
+            (visible.g, expected.g),
+            (visible.b, expected.b),
+        ] {
+            assert!(
+                (actual - expected).abs() < 0.002,
+                "{id} changes hue during the fade: {visible:?}"
+            );
+        }
+        assert_eq!((first_fill, first_outline), (hover, outline));
+        assert!((mid_outline.unwrap().a - outline.unwrap().a * (1. - progress)).abs() < 0.001);
+
+        settle(&mut view);
+        assert_eq!(button_paint(&mut view, id), (colors.tint.into(), None));
+        let preview = view.update(|_, cx| setup(editor.read(cx)).image.clone().unwrap());
+        click(&mut view, id);
+        view.update(|_, cx| {
+            let current = setup(editor.read(cx)).image.as_ref().unwrap();
+            assert!(
+                super::Arc::ptr_eq(&preview, current),
+                "reselecting {id} rebuilt the preview"
+            );
+        });
+    }
 }
 
 #[gpui::test]
@@ -90,6 +273,39 @@ fn print_checkbox_label_and_space_toggle_grayscale(cx: &mut TestAppContext) {
         let options = &setup(editor.read(cx)).options;
         assert!(options.grayscale && !options.as_image);
     });
+}
+
+#[gpui::test]
+fn print_settings_fade_only_at_scrollable_edges(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    view.simulate_resize(size(px(390.), px(520.)));
+    draw(&mut view);
+    let area = view.debug_bounds("print-settings").unwrap();
+    let scroll = view.update(|_, cx| setup(editor.read(cx)).scroll.clone());
+    let fades = |view: &mut VisualTestContext| {
+        draw(view);
+        view.update(|w, _| {
+            let bounds = area.scale(w.scale_factor());
+            [bounds.top(), bounds.bottom()].map(|edge| {
+                w.rendered_scene().quads.iter().any(|q| {
+                    q.background.as_solid().is_none()
+                        && q.bounds.size.width == bounds.size.width
+                        && (q.bounds.top() == edge || q.bounds.bottom() == edge)
+                })
+            })
+        })
+    };
+    assert_eq!(fades(&mut view), [false, true]);
+    view.simulate_event(gpui::ScrollEvent {
+        position: gpui::point(area.center().x, area.bottom() - px(4.)),
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-64.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    assert_eq!(fades(&mut view), [true, true]);
+    scroll.scroll_to_bottom();
+    assert_eq!(fades(&mut view), [true, false]);
 }
 
 #[gpui::test]
@@ -231,10 +447,120 @@ fn compact_print_tabs_support_keyboard_navigation(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn print_range_uses_the_previous_page_choice_and_keeps_edits(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Dismiss, w, cx);
+            editor.dispatch(Command::Jump(2), w, cx);
+            editor.selection = [0, 2, 3].into_iter().collect();
+            editor.dispatch(Command::Ask(Form::Print), w, cx);
+        });
+    });
+    settle(&mut view);
+    click(&mut view, "Current");
+    click(&mut view, "Range");
+    let value = |view: &mut VisualTestContext| {
+        view.update(|_, cx| setup(editor.read(cx)).fields.range.read(cx).value())
+    };
+    assert_eq!(value(&mut view).as_ref(), "3");
+
+    view.simulate_input("2, 4");
+    click(&mut view, "print-selection");
+    click(&mut view, "Range");
+    assert_eq!(value(&mut view).as_ref(), "2, 4");
+
+    view.simulate_input("  ");
+    click(&mut view, "print-selection");
+    click(&mut view, "Range");
+    assert_eq!(value(&mut view).as_ref(), "1, 3-4");
+    settle(&mut view);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let setup = setup(editor);
+        assert!(setup.action(cx).1);
+
+        // Logical labels and even labels that look like positions can refer to other sheets.
+        let mut pages = editor.doc().unwrap().info.pages.clone();
+        pages[1].label = "1".into();
+        pages[2].label = "(1)".into();
+        let seed = setup.range_seed(Pages::Selection, &pages);
+        let labels = pages
+            .iter()
+            .map(|page| page.label.clone())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            pdf::select_pages(pages.len(), Some(&seed), &labels, Subset::All, false).unwrap(),
+            [0, 2, 3]
+        );
+    });
+}
+
+#[gpui::test]
+fn print_range_is_remembered_for_the_same_pdf(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    let original = view.update(|_, cx| editor.read(cx).id().unwrap());
+    click(&mut view, "Range");
+    view.simulate_input("3, 1-2");
+    settle(&mut view);
+    let range = view.update(|w, cx| {
+        let setup = setup(editor.read(cx));
+        assert!(setup.action(cx).1);
+        let range = setup.fields.range.clone();
+        range.update(cx, |field, cx| field.select_all(w, cx));
+        range
+    });
+    view.simulate_input("99");
+    view.update(|_, cx| assert_eq!(range.read(cx).value().as_ref(), "99"));
+    click(&mut view, "cancel");
+
+    let reopen = |view: &mut VisualTestContext, switch_to| {
+        view.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                if let Some(id) = switch_to {
+                    editor.switch(Some(id), cx);
+                }
+                editor.dispatch(Command::Ask(Form::Print), w, cx);
+            });
+        });
+        settle(view);
+        view.update(|_, cx| assert!(setup(editor.read(cx)).pages == Pages::All));
+        click(view, "Range");
+        settle(view);
+        view.update(|_, cx| {
+            let setup = setup(editor.read(cx));
+            assert!(setup.action(cx).1);
+            setup.fields.range.read(cx).value()
+        })
+    };
+    assert_eq!(reopen(&mut view, None).as_ref(), "3, 1-2");
+    click(&mut view, "cancel");
+
+    let other = view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            let bytes = editor.session.create_blank(612., 792., 4).unwrap();
+            editor.session.open("Other.pdf", None, bytes, None).unwrap()
+        })
+    });
+    assert_eq!(reopen(&mut view, Some(other)).as_ref(), "1-4");
+    click(&mut view, "cancel");
+    assert_eq!(reopen(&mut view, Some(original)).as_ref(), "3, 1-2");
+}
+
+#[gpui::test]
 fn print_range_updates_the_preview_and_saves_the_same_output(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx);
     click(&mut view, "Range");
-    view.update(|_, cx| assert!(!setup(editor.read(cx)).action(cx).1));
+    settle(&mut view);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let s = setup(editor);
+        assert_eq!(
+            s.fields.range.read(cx).value().as_ref(),
+            format!("1-{}", editor.count())
+        );
+        assert!(s.action(cx).1);
+    });
     let range = view.update(|_, cx| setup(editor.read(cx)).fields.range.clone());
     for value in ["99", "3, 1-2"] {
         view.update(|w, cx| range.update(cx, |field, cx| field.select_all(w, cx)));
@@ -519,6 +845,7 @@ fn preview_returns_to_invalid_input_on_mobile(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx);
     view.simulate_resize(size(px(320.), px(560.)));
     click(&mut view, "Range");
+    view.simulate_keystrokes("backspace");
     settle(&mut view);
     click(&mut view, "Preview");
     click(&mut view, "print-fix");
@@ -694,4 +1021,91 @@ fn capture_print() -> anyhow::Result<()> {
             .save(std::path::Path::new(&dir).join(format!("baya-print-{name}.png")))?;
     }
     Ok(())
+}
+
+#[gpui::test]
+fn print_click_remembers_the_queue_and_settings_even_if_spooling_fails(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    let office = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let s = e.print_setup().unwrap();
+            add_printer(s);
+            s.printers[0].default = false;
+            cx.notify();
+            s.printers[0].clone()
+        })
+    });
+    click(&mut view, "Range");
+    view.simulate_input("1-3");
+    click(&mut view, "copies-more");
+    click(&mut view, "Landscape");
+    click(&mut view, "Multiple");
+    settle(&mut view);
+    click(&mut view, "accept");
+    settle(&mut view);
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(setup(e).submission_error.is_some());
+        assert!(Preferences::load().printing.contains_key("Office"));
+    });
+    click(&mut view, "Size");
+    click(&mut view, "cancel");
+
+    let default = super::Printer {
+        name: "System".into(),
+        default: true,
+        ..office.clone()
+    };
+    let reopen = |view: &mut VisualTestContext, printers| {
+        super::backend::TEST_PRINTERS.set(printers);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.dispatch(Command::Ask(Form::Print), w, cx))
+        });
+        settle(view);
+    };
+    reopen(&mut view, vec![default.clone(), office.clone()]);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.printer().unwrap().name, "Office");
+        assert!(s.options.mode == Mode::Multiple);
+        assert_eq!(s.options.orientation, super::Orientation::Landscape);
+        assert_eq!(s.copies(cx).unwrap(), 2);
+        assert!(s.pages == Pages::Range);
+        assert_eq!(s.fields.range.read(cx).value().as_ref(), "1-3");
+        assert_eq!(s.prepared.as_ref().unwrap().sheets().len(), 2);
+    });
+    click(&mut view, "Poster");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let s = e.print_setup().unwrap();
+            s.fields.tile.update(cx, |i, cx| i.set_value("125", w, cx));
+            s.fields
+                .overlap
+                .update(cx, |i, cx| i.set_value("6.5", w, cx));
+            s.options.cuts = true;
+            e.refresh_print(w, cx);
+        })
+    });
+    settle(&mut view);
+    click(&mut view, "accept");
+    settle(&mut view);
+    click(&mut view, "cancel");
+    view.update(|_, cx| editor.update(cx, |e, _| e.prefs = Preferences::load()));
+    reopen(&mut view, vec![default.clone(), office]);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.printer().unwrap().name, "Office");
+        assert!(s.options.mode == Mode::Poster && s.options.cuts);
+        assert_eq!(s.fields.tile.read(cx).value().as_ref(), "125");
+        assert_eq!(s.fields.overlap.read(cx).value().as_ref(), "6.5");
+        assert!(s.pages == Pages::All);
+        assert_eq!(s.copies(cx).unwrap(), 1);
+    });
+    click(&mut view, "cancel");
+    reopen(&mut view, vec![default]);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.printer().unwrap().name, "System");
+        assert!(s.options.mode == Mode::Size);
+    });
 }
