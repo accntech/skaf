@@ -10,6 +10,7 @@
 //!   writing area is the whole box when it is empty, or else the largest band of empty rows or
 //!   columns in it (many official forms print a small label in the corner of each box).
 //! - The remaining horizontal lines, the ones that are not the edge of a box, are rules.
+//! - Small isolated ink rings are recorded separately as potential radio buttons.
 //!
 //! Everything is bounded: pictures larger than [`MAX_PIXELS`] are refused (the caller renders
 //! at a resolution that fits), and the results are capped.
@@ -30,7 +31,7 @@ const MIN_RULE: f64 = 20.0;
 const RECTANGULAR: f64 = 0.75;
 /// Boxes taller than this (points) are frames around parts of the form, not places to write.
 const MAX_BOX_HEIGHT: f64 = 120.0;
-/// At most this many boxes and rules are reported.
+/// At most this many boxes, rules or circles are reported per shape type.
 const MAX_SHAPES: usize = 4000;
 
 /// A grey picture (0 black, 255 white) and its size.
@@ -65,12 +66,24 @@ pub fn shapes(rgba: &[u8], width: u32, height: u32, px_per_pt: f64) -> Shapes {
     let lines = dilated_lines(&horizontal, &vertical, w, h);
     let areas = enclosed(&lines, &ink, w, h, px_per_pt);
     let to_pt = |x: usize, y: usize| [x as f64 / px_per_pt, (h as f64 - y as f64) / px_per_pt];
-    let mut out = Shapes::default();
-    for [x0, y0, x1, y1] in areas.into_iter().take(MAX_SHAPES) {
+    let rect_to_pt = |[x0, y0, x1, y1]: [usize; 4]| {
         let (a, b) = (to_pt(x0, y1), to_pt(x1, y0));
-        out.boxes.push([a[0], a[1], b[0], b[1]]);
-    }
+        [a[0], a[1], b[0], b[1]]
+    };
+    let circles = circles(&ink, w, h, px_per_pt);
     let tol = px(2.0);
+    let mut out = Shapes::default();
+    for area in areas {
+        // The straight strokes near a ring's four extrema can also enclose a paper region.
+        // If that region coincides with the ring, keep only the radio geometry.
+        let first = circles.partition_point(|c| c[1] < area[1].saturating_sub(tol));
+        let near_ring =
+            circles[first..].iter().take_while(|c| c[1] <= area[1] + tol).any(|circle| area.iter().zip(circle).all(|(a, b)| a.abs_diff(*b) <= tol));
+        if !near_ring {
+            out.boxes.push(rect_to_pt(area));
+        }
+    }
+    out.circles.extend(circles.into_iter().map(rect_to_pt));
     // Whether a vertical line passes the end of a horizontal one at column `x`.
     let attached = |x: usize, l: &Component| {
         (l.y0.saturating_sub(tol)..l.y1.saturating_add(tol).min(h))
@@ -98,6 +111,59 @@ pub fn shapes(rgba: &[u8], width: u32, height: u32, px_per_pt: f64) -> Shapes {
         }
     }
     out
+}
+
+/// The bounding boxes of evenly rounded rings, ordered by the top row of each component.
+fn circles(ink: &[bool], width: usize, height: usize, px_per_pt: f64) -> Vec<[usize; 4]> {
+    components(ink, width, height)
+        .filter_map(|c| {
+            let (w, h) = ((c.x1 - c.x0) as f64, (c.y1 - c.y0) as f64);
+            let small = w.min(h);
+            let large = w.max(h);
+            if small < (5.0 * px_per_pt).max(7.0)
+                || large > 24.0 * px_per_pt
+                || small < 0.78 * large
+                || c.x0 == 0
+                || c.y0 == 0
+                || c.x1 == width
+                || c.y1 == height
+                || c.count as f64 > 0.57 * w * h
+            {
+                return None;
+            }
+            // An isolated choice has a little white space on both sides. Reject round
+            // letters embedded in printed words even when the scan has no text layer.
+            let pad = (1.5 * px_per_pt).round() as usize;
+            let next_to_ink = (c.y0..c.y1)
+                .filter(|&y| (c.x0.saturating_sub(pad)..c.x0).chain(c.x1..c.x1.saturating_add(pad).min(width)).any(|x| ink[y * width + x]))
+                .count();
+            if next_to_ink as f64 > 0.2 * h {
+                return None;
+            }
+            let cx = c.x0 as f64 + (w - 1.0) * 0.5;
+            let cy = c.y0 as f64 + (h - 1.0) * 0.5;
+            let rx = (w - 1.0) * 0.5;
+            let ry = (h - 1.0) * 0.5;
+            let sample = |dx: f64, dy: f64| {
+                let x = (cx + rx * dx).round() as usize;
+                let y = (cy + ry * dy).round() as usize;
+                y < height && x < width && ink[y * width + x]
+            };
+            // An unmarked ring has a blank centre. Project spokes towards the expected edge
+            // of an ellipse to distinguish its contour from a square or a diamond.
+            if [[0.0, 0.0], [-0.4, 0.0], [0.4, 0.0], [0.0, -0.4], [0.0, 0.4]].into_iter().any(|[x, y]| sample(x, y)) {
+                return None;
+            }
+            let coverage = (0..16)
+                .filter(|&i| {
+                    let (sin, cos) = (i as f64 * std::f64::consts::TAU / 16.0).sin_cos();
+                    [0.84, 0.92, 1.0, 1.06].into_iter().any(|r| sample(r * cos, r * sin))
+                })
+                .count();
+            (coverage >= 14).then_some([c.x0, c.y0, c.x1, c.y1])
+        })
+        .take(MAX_SHAPES)
+        .collect()
 }
 
 /// Luminance over white paper (a transparent pixel is paper).
@@ -544,6 +610,41 @@ mod tests {
     }
 
     #[test]
+    fn scanned_radio_rings_are_distinct_from_squares_diamonds_and_bullets() {
+        let mut p = Page::new(240, 180);
+        for (center, shape) in [([25_usize, 25], "ring"), ([25, 55], "ring"), ([25, 85], "diamond"), ([25, 115], "bullet"), ([25, 145], "marked")] {
+            let [cx, cy] = center;
+            for y in cy - 12..=cy + 12 {
+                for x in cx - 12..=cx + 12 {
+                    let (dx, dy) = (x.abs_diff(cx) as f64, y.abs_diff(cy) as f64);
+                    let radius = dx.hypot(dy);
+                    let dark = match shape {
+                        "diamond" => (10.0..=12.0).contains(&(dx + dy)),
+                        "bullet" => radius <= 11.0,
+                        "marked" => (9.0..=11.0).contains(&radius) || radius <= 3.0,
+                        _ => (9.0..=11.0).contains(&radius),
+                    };
+                    if dark {
+                        p.fill(x, y, x + 1, y + 1, 0);
+                    }
+                }
+            }
+        }
+        p.frame(50, 15, 71, 36, 2);
+        for y in [18, 48, 78, 108, 138] {
+            p.word(86, y, 6);
+        }
+        let shapes = p.shapes();
+        assert_eq!(shapes.circles.len(), 2, "{shapes:?}");
+        for y in [25, 55] {
+            let expected = pt(180, [14, y - 11, 37, y + 12]);
+            assert!(shapes.circles.iter().any(|r| near(*r, expected, 1.0)), "{shapes:?}");
+            assert!(!shapes.boxes.iter().any(|r| near(*r, expected, 3.0)), "{shapes:?}");
+        }
+        assert!(shapes.boxes.iter().any(|r| near(*r, pt(180, [50, 15, 71, 36]), 2.0)), "{shapes:?}");
+    }
+
+    #[test]
     fn text_and_a_frame_around_the_page_are_not_shapes() {
         let mut p = Page::new(400, 300);
         for line in 0..6 {
@@ -553,7 +654,7 @@ mod tests {
         p.frame(4, 4, 396, 296, 2);
         p.fill(40, 240, 360, 270, 0);
         let s = p.shapes();
-        assert!(s.boxes.is_empty() && s.rules.is_empty(), "{s:?}");
+        assert!(s.boxes.is_empty() && s.rules.is_empty() && s.circles.is_empty(), "{s:?}");
     }
 
     #[test]

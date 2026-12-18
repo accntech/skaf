@@ -3742,14 +3742,37 @@ fn detection_finds_blanks_rules_boxes_and_names_them() {
     ];
     let shapes = Shapes {
         boxes: vec![[56.0, 600.0, 68.0, 612.0], [50.0, 500.0, 300.0, 540.0], [40.0, 20.0, 560.0, 780.0]],
+        circles: vec![],
         rules: vec![[370.0, 699.0, 500.0, 699.0], [50.0, 748.0, 100.0, 748.0]],
     };
     let found = detect(&words, &shapes, &[], &["Comments".into()]);
     let names: Vec<(&str, &Kind)> = found.iter().map(|c| (c.name.as_str(), &c.kind)).collect();
-    assert_eq!(names, [("Name", &Kind::Text), ("Date of birth", &Kind::Text), ("I agree", &Kind::CheckBox), ("Comments2", &Kind::Text)], "{found:?}");
+    assert_eq!(
+        names,
+        [("Name", &Kind::Text), ("Date of birth", &Kind::Text), ("I agree", &Kind::CheckBox), ("Comments 2", &Kind::Text)],
+        "{found:?}"
+    );
     // An existing field there: nothing new.
     let again = detect(&words, &shapes, &found.iter().map(|c| c.rect).collect::<Vec<_>>(), &[]);
     assert!(again.is_empty(), "{again:?}");
+}
+
+#[test]
+fn detection_spaces_duplicate_suffixes_and_preserves_printed_digits() {
+    use crate::detect::{Shapes, Word, detect};
+    let words: Vec<_> = ["Compromise", "Compromise", "Compromise2", "Compromise"]
+        .into_iter()
+        .enumerate()
+        .flat_map(|(index, label)| {
+            let bottom = 700.0 - index as f64 * 40.0;
+            [
+                Word { text: label.into(), rect: [50.0, bottom, 130.0, bottom + 10.0] },
+                Word { text: "__________".into(), rect: [140.0, bottom, 240.0, bottom + 10.0] },
+            ]
+        })
+        .collect();
+    let found = detect(&words, &Shapes::default(), &[], &["Compromise 3".into()]);
+    assert_eq!(found.iter().map(|field| field.name.as_str()).collect::<Vec<_>>(), ["Compromise", "Compromise 2", "Compromise2", "Compromise 4"]);
 }
 
 #[test]
@@ -3769,7 +3792,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
     let mut boxes: Vec<[f64; 4]> = row(5, 120.0, 200.0, 18.0, 22.0).collect();
     boxes.extend(row(10, 120.0, 100.0, 16.0, 20.0).rev());
     boxes.push([50.0, 40.0, 62.0, 52.0]);
-    let found = detect(&words, &Shapes { boxes, rules: Vec::new() }, &[], &[]);
+    let found = detect(&words, &Shapes { boxes, ..Default::default() }, &[], &[]);
     let got: Vec<(&str, &Kind, [f64; 4])> = found.iter().map(|c| (c.name.as_str(), &c.kind, c.rect)).collect();
     assert_eq!(
         got,
@@ -3784,7 +3807,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
     // different sizes.
     let apart = Shapes {
         boxes: vec![[50.0, 40.0, 62.0, 52.0], [66.0, 40.0, 78.0, 52.0], [80.0, 40.0, 92.0, 52.0], [92.0, 40.0, 102.0, 52.0]],
-        rules: Vec::new(),
+        ..Default::default()
     };
     let kinds: Vec<Kind> = detect(&[], &apart, &[], &[]).into_iter().map(|c| c.kind).collect();
     assert_eq!(kinds, [Kind::CheckBox, Kind::CheckBox, Kind::CheckBox, Kind::CheckBox]);
@@ -3795,7 +3818,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
         })
     };
     for (cw, ch) in [(24.0, 18.0), (28.0, 20.0)] {
-        let table = detect(&[], &Shapes { boxes: grid(cw, ch).collect(), rules: Vec::new() }, &[], &[]);
+        let table = detect(&[], &Shapes { boxes: grid(cw, ch).collect(), ..Default::default() }, &[], &[]);
         assert!(table.is_empty(), "{cw} x {ch}: {table:?}");
     }
 }
@@ -3831,7 +3854,7 @@ fn page_shapes_preserves_content_piece_boundaries() {
         assert_eq!(shapes, empty, "an unterminated comment hides the next piece's first line");
         assert_eq!(detect(&[], &shapes, &[], &[]), Vec::<Candidate>::new());
     }
-    let visible = Shapes { boxes: vec![[40.0, 120.0, 340.0, 150.0]], rules: vec![] };
+    let visible = Shapes { boxes: vec![[40.0, 120.0, 340.0, 150.0]], ..Default::default() };
     for ending in [b"% trailing\n".as_slice(), b"% trailing\r", b"% trailing\r\n"] {
         let shapes = read(&[ending, b"40 120 300 30 re S\n"]);
         assert_eq!(shapes, visible);
@@ -3840,7 +3863,7 @@ fn page_shapes_preserves_content_piece_boundaries() {
     assert_eq!(read(&[b"40 120", b"", b"300 30", b"re", b"S"]), visible);
     assert_eq!(
         read(&[b"q 2 0 0 2 0 0 cm 10 10", b"60 20 re", b"S Q 10 20 m 100 20 l S"]),
-        Shapes { boxes: vec![[20.0, 20.0, 140.0, 60.0]], rules: vec![[10.0, 20.0, 100.0, 20.0]] }
+        Shapes { boxes: vec![[20.0, 20.0, 140.0, 60.0]], circles: vec![], rules: vec![[10.0, 20.0, 100.0, 20.0]] }
     );
     assert_eq!(read(&[]), empty);
     assert_eq!(read(&[b""]), empty);
@@ -4721,7 +4744,7 @@ fn detection_names_check_boxes_from_the_nearer_neighbouring_label() {
     use crate::detect::*;
     let w = |t: &str, x0: f64, y0: f64, x1: f64| Word { text: t.into(), rect: [x0, y0, x1, y0 + 10.0] };
     let names_of = |words: &[Word], boxes: &[[f64; 4]]| -> Vec<String> {
-        detect(words, &Shapes { boxes: boxes.to_vec(), rules: Vec::new() }, &[], &[])
+        detect(words, &Shapes { boxes: boxes.to_vec(), ..Default::default() }, &[], &[])
             .into_iter()
             .map(|c| {
                 assert_eq!(c.kind, Kind::CheckBox);
@@ -4741,7 +4764,7 @@ fn detection_names_check_boxes_from_the_nearer_neighbouring_label() {
     let two_filers_words =
         [w("Monsieur", 100.0, 532.0, 141.0), w("Madame", 180.0, 532.0, 218.0), w("Monsieur", 320.0, 532.0, 361.0), w("Madame", 400.0, 532.0, 438.0)];
     let two_filers_boxes = [[146.0, 532.0, 157.0, 542.0], [222.0, 532.0, 233.0, 542.0], [366.0, 532.0, 377.0, 542.0], [442.0, 532.0, 453.0, 542.0]];
-    assert_eq!(names_of(&two_filers_words, &two_filers_boxes), ["Monsieur", "Madame", "Monsieur2", "Madame2"]);
+    assert_eq!(names_of(&two_filers_words, &two_filers_boxes), ["Monsieur", "Madame", "Monsieur 2", "Madame 2"]);
 
     // Even with equal 5 pt gaps ("Label [ ] Label [ ]" vs "[ ] Label [ ] Label"), each box pairs
     // with its own neighbour rather than leaving an outer box or label orphaned.
@@ -4794,7 +4817,7 @@ fn detection_names_check_boxes_from_the_nearer_neighbouring_label() {
     // does not steal it.
     let existing = [[100.0, 400.0, 110.0, 410.0]];
     let remaining =
-        detect(&[w("Monsieur", 115.0, 400.0, 155.0)], &Shapes { boxes: vec![[178.0, 400.0, 188.0, 410.0]], rules: Vec::new() }, &existing, &[]);
+        detect(&[w("Monsieur", 115.0, 400.0, 155.0)], &Shapes { boxes: vec![[178.0, 400.0, 188.0, 410.0]], ..Default::default() }, &existing, &[]);
     assert_eq!(remaining.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Check Box1"]);
 
     // A stray punctuation token right after the first box does not pull the next box's label in.
@@ -4813,7 +4836,7 @@ fn detection_bounds_many_small_squares_before_pairwise_work() {
             [x, y, x + 10.0, y + 10.0]
         })
         .collect();
-    let shapes = Shapes { boxes, rules: Vec::new() };
+    let shapes = Shapes { boxes, ..Default::default() };
     let found = detect(&[], &shapes, &[], &["Check Box1".into(), "Check Box3".into()]);
     assert_eq!(found.len(), MAX_DETECTION_BOXES);
     assert!(found.iter().all(|c| c.kind == Kind::CheckBox));
@@ -4821,7 +4844,7 @@ fn detection_bounds_many_small_squares_before_pairwise_work() {
     assert_eq!(found.get(1).unwrap().name, "Check Box4");
     assert_eq!(found.last().unwrap().name, format!("Check Box{}", MAX_DETECTION_BOXES + 2));
     assert_eq!(found.iter().map(|c| &c.name).collect::<std::collections::HashSet<_>>().len(), found.len());
-    let prefix = Shapes { boxes: shapes.boxes.iter().take(MAX_DETECTION_BOXES).copied().collect(), rules: Vec::new() };
+    let prefix = Shapes { boxes: shapes.boxes.iter().take(MAX_DETECTION_BOXES).copied().collect(), ..Default::default() };
     assert_eq!(found, detect(&[], &prefix, &[], &["Check Box1".into(), "Check Box3".into()]));
 }
 
@@ -4835,7 +4858,7 @@ fn detection_box_budget_counts_rejected_inputs_and_keeps_existing_exclusions() {
     let mut boxes = vec![first; MAX_DETECTION_BOXES - 1];
     boxes.push(last);
     boxes.push([60.0, 30.0, 70.0, 40.0]);
-    let shapes = Shapes { boxes, rules: Vec::new() };
+    let shapes = Shapes { boxes, ..Default::default() };
     assert_eq!(detect(&[], &shapes, &[], &[]).iter().map(|c| c.rect).collect::<Vec<_>>(), [first, last]);
     let mut existing = vec![[90.0, 0.0, 100.0, 10.0]; MAX_DETECTION_BOXES];
     existing.push(last);
@@ -6485,6 +6508,50 @@ fn without_need_appearances_buttons_keep_their_own_appearances() {
     assert!(with_field_appearances(&mk_buttons(false)).is_none());
 }
 
+#[test]
+fn authored_radio_saves_a_round_frame_and_checked_dot() {
+    let mut doc = one_page();
+    let kind = NewField::Radio { group: None, export: "Yes".into() };
+    // Unequal dimensions also exercise the centering of the circle inside the widget.
+    let name = add_field(&mut doc, 0, [50.0, 600.0, 80.0, 620.0], &kind, None).unwrap();
+    let mut doc = reopen(&doc);
+    let all = fields(&doc);
+    let button = &field(&all, &name).widgets[0];
+    assert_eq!(button.state.as_deref(), Some("Off"));
+    let off = state_ap(&doc, button, "Off");
+    assert!(off.contains("25 10 m") && off.contains("24.5 10 m") && off.contains(" c S"), "{off}");
+    assert!(!off.contains(" re "), "{off}");
+    let on = state_ap(&doc, button, "Yes");
+    let dot = on.strip_prefix(&off).expect("the checked state uses the same frame");
+    assert!(dot.starts_with("0 g\n20 10 m") && dot.ends_with(" c f\n"), "{dot}");
+
+    set_value(&mut doc, &name, &FieldValue::Radio(Some("Yes".into()))).unwrap();
+    redraw_field(&mut doc, &name).unwrap();
+    let doc = reopen(&doc);
+    let all = fields(&doc);
+    let group = field(&all, &name);
+    let button = &group.widgets[0];
+    assert_eq!(button.state.as_deref(), Some("Yes"));
+    assert_eq!(state_ap(&doc, button, "Yes"), on);
+    assert_eq!(appearance::button_state_shown(&doc, group, button, true).decoded().unwrap(), on.as_bytes());
+}
+
+#[test]
+fn authored_radio_with_no_border_or_fill_saves_only_its_checked_dot() {
+    let mut doc = one_page();
+    let kind = NewField::Radio { group: None, export: "Yes".into() };
+    let name = add_field(&mut doc, 0, [50.0, 600.0, 70.0, 620.0], &kind, None).unwrap();
+    let patch = LookPatch { border: Some(None), fill: Some(None), ..Default::default() };
+    set_props(&mut doc, &name, &FieldProps { appearance: Some(patch), ..Default::default() }).unwrap();
+    let doc = reopen(&doc);
+    let all = fields(&doc);
+    let button = &field(&all, &name).widgets[0];
+    assert_eq!(state_ap(&doc, button, "Off"), "");
+    let on = state_ap(&doc, button, "Yes");
+    assert_eq!(on.matches(" c f").count(), 1, "{on}");
+    assert!(!on.contains(" re ") && !on.contains(" S"), "{on}");
+}
+
 /// A form for filling many values at once: two summed fields and their calculated total, a
 /// name two field dictionaries share, a check box, a radio group, a list and a read-only field.
 fn batch_form() -> Document {
@@ -6715,6 +6782,23 @@ fn radio_group_form() -> Document {
     document(&objs)
 }
 
+#[test]
+fn appending_a_round_radio_preserves_the_imported_appearance_streams() {
+    let mut doc = radio_group_form();
+    let imported = field(&fields(&doc), "size").widgets[0].obj;
+    let before = doc.get(imported).as_dict().unwrap().get(b"AP").unwrap().clone();
+    let kind = NewField::Radio { group: Some("size".into()), export: "Extra".into() };
+    add_field(&mut doc, 0, [140.0, 700.0, 154.0, 714.0], &kind, None).unwrap();
+    set_value(&mut doc, "size", &FieldValue::Radio(Some("Extra".into()))).unwrap();
+    let doc = reopen(&doc);
+    assert_eq!(doc.get(imported).as_dict().unwrap().get(b"AP"), Some(&before));
+    let all = fields(&doc);
+    let button = &field(&all, "size").widgets[3];
+    assert_eq!(button.state.as_deref(), Some("Extra"));
+    assert!(state_ap(&doc, button, "Off").contains(" c S"));
+    assert_eq!(state_ap(&doc, button, "Extra").matches(" c f").count(), 2);
+}
+
 fn annots(doc: &Document) -> Vec<u32> {
     let p = page_refs(doc)[0];
     let a = doc.resolve(doc.get(p).as_dict().unwrap().get(b"Annots").unwrap());
@@ -6848,6 +6932,39 @@ fn two_radio_groups(a: &str, b: &str) -> Document {
     assert_eq!(add_field(&mut doc, 0, [50.0, 600.0, 64.0, 614.0], &radio(a), None).unwrap(), "Group1");
     assert_eq!(add_field(&mut doc, 0, [80.0, 600.0, 94.0, 614.0], &radio(b), None).unwrap(), "Group2");
     doc
+}
+
+#[test]
+fn adding_a_radio_option_preserves_an_existing_option_and_its_export_value() {
+    for merged in [false, true] {
+        let mut doc = two_radio_groups("First", "Unused");
+        set_value(&mut doc, "Group1", &FieldValue::Radio(Some("First".into()))).unwrap();
+        set_props(&mut doc, "Group1", &FieldProps { export_value: Some((0, "Existing export".into())), ..Default::default() }).unwrap();
+        if merged {
+            let all = fields(&doc);
+            let group = field(&all, "Group1");
+            let child = group.widgets[0].obj;
+            let mut dict = doc.get(child).as_dict().cloned().unwrap();
+            dict.remove(b"Parent");
+            let root = doc.get(group.obj);
+            let root = root.as_dict().unwrap();
+            for key in [b"T".as_slice(), b"FT", b"Ff", b"V", b"Opt"] {
+                dict.set(key.to_vec(), root.get(key).unwrap().clone());
+            }
+            doc.set(group.obj, Object::Dict(dict));
+            let page = page_refs(&doc)[0];
+            let annots = page_widgets(&doc).into_iter().map(|reference| Object::Ref(if reference == child { group.obj } else { reference }));
+            doc.update_dict(page, |dict| dict.set(b"Annots".to_vec(), Object::Array(annots.collect()))).unwrap();
+        }
+
+        let kind = NewField::Radio { group: Some("Group1".into()), export: "Second".into() };
+        add_field(&mut doc, 0, [110.0, 600.0, 124.0, 614.0], &kind, None).unwrap();
+        let all = fields(&reopen(&doc));
+        let group = field(&all, "Group1");
+        assert_eq!(group.widgets.len(), 2, "merged = {merged}");
+        assert_eq!(group.widgets[0].state.as_deref(), Some("First"));
+        assert_eq!((group.export_of(0), group.export_of(1)), (Some("Existing export"), Some("Second")));
+    }
 }
 
 fn rename_to(doc: &mut Document, from: &str, to: &str) -> Result<String, FormError> {
@@ -8594,4 +8711,77 @@ fn invalid_page_cannot_partially_change_tab_order() {
     let initial = tab_orders(&doc);
     assert!(set_tab_order(&mut doc, &[0, usize::MAX], TabOrder::Row).is_err());
     assert_eq!(tab_orders(&doc), initial);
+}
+
+#[test]
+fn detection_reads_stroked_radio_outlines_but_skips_solid_dots_and_ellipses() {
+    let arc = "5 0 m 5 2.76 2.76 5 0 5 c -2.76 5 -5 2.76 -5 0 c -5 -2.76 -2.76 -5 0 -5 c 2.76 -5 5 -2.76 5 0 c";
+    let content = format!("q 1 0 0 1 50 120 cm {arc} S {arc} f 2 0 0 1 25 0 cm {arc} S Q {arc} n");
+    assert_eq!(detection_test_shapes(content.as_bytes()).circles, [[45., 115., 55., 125.]]);
+}
+
+#[test]
+fn detection_groups_aligned_radio_options_and_reserves_whole_groups() {
+    use crate::detect::{Kind, Shapes, Word, detect};
+    let ring = |x: f64, y: f64| [x, y, x + 10., y + 10.];
+    let word = |text: &str, x: f64, y: f64| Word { text: text.into(), rect: [x, y, x + 24., y + 10.] };
+    let shapes = Shapes {
+        circles: vec![ring(60., 180.), ring(120., 180.), ring(60., 130.), ring(60., 110.), ring(60., 90.), ring(300., 90.), ring(60., 180.)],
+        ..Default::default()
+    };
+    let words = [
+        word("Choice:", 20., 180.),
+        word("Yes", 74., 180.),
+        word("No", 134., 180.),
+        word("Choice:", 60., 148.),
+        word("Off", 74., 130.),
+        word("Blue", 74., 110.),
+        word("Blue", 74., 90.),
+    ];
+    let found = detect(&words, &shapes, &[], &["Choice".into()]);
+    let options: Vec<_> = found
+        .iter()
+        .map(|c| {
+            let Kind::Radio { export } = &c.kind else { panic!("{c:?}") };
+            (c.name.as_str(), export.as_str())
+        })
+        .collect();
+    assert_eq!(options, [("Choice 2", "Yes"), ("Choice 2", "No"), ("Choice 3", "Option 1"), ("Choice 3", "Blue"), ("Choice 3", "Option 2")]);
+    assert_eq!(detect(&words, &shapes, &[ring(120., 180.)], &[]).len(), 3);
+}
+
+#[test]
+fn detection_recognizes_signature_blanks_without_promoting_dates_or_instructions() {
+    use crate::detect::{Kind, Shapes, Word, detect};
+    let w = |text: &str, x: f64, y: f64, width: f64| Word { text: text.into(), rect: [x, y, x + width, y + 10.] };
+    let words = [
+        w("Authorized Signature:", 10., 200., 85.),
+        w("________", 100., 200., 100.),
+        w("Date of signature:", 10., 160., 85.),
+        w("________", 100., 160., 100.),
+        w("Signature required", 10., 120., 85.),
+        w("________", 100., 120., 100.),
+        w("Applicant signature", 105., 60., 90.),
+        w("Date", 230., 60., 20.),
+        w("Sign here", 100., 35., 40.),
+    ];
+    let shapes = Shapes { rules: vec![[100., 75., 200., 75.], [210., 75., 280., 75.]], boxes: vec![[100., 5., 200., 30.]], ..Default::default() };
+    let found = detect(&words, &shapes, &[], &[]);
+    let kinds: Vec<_> = found.iter().map(|c| c.kind.clone()).collect();
+    assert_eq!(kinds, [Kind::Signature, Kind::Text, Kind::Text, Kind::Signature, Kind::Text, Kind::Signature], "{found:?}");
+    assert_eq!(found[3].name, "Applicant signature");
+    assert!(detect(&words, &shapes, &found.iter().map(|c| c.rect).collect::<Vec<_>>(), &[]).is_empty());
+}
+
+#[test]
+fn detection_ignores_round_letters_and_groups_hollow_circle_glyphs() {
+    use crate::detect::{Kind, Shapes, Word, detect};
+    let word = |text: &str, x: f64, width: f64| Word { text: text.into(), rect: [x, 30., x + width, 40.] };
+    let shapes = Shapes { circles: vec![[20., 30., 30., 40.], [45., 30., 55., 40.]], ..Default::default() };
+    let words = [word("Options:", 16., 44.), word("○", 70., 10.), word("Yes", 84., 20.), word("○", 120., 10.), word("No", 134., 16.)];
+    let found = detect(&words, &shapes, &[], &[]);
+    assert_eq!(found.len(), 2, "{found:?}");
+    assert!(found.iter().all(|c| c.name == "Options"));
+    assert_eq!(found[0].kind, Kind::Radio { export: "Yes".into() });
+    assert_eq!(found[1].kind, Kind::Radio { export: "No".into() });
 }

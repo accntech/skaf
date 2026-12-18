@@ -83,7 +83,9 @@ impl Editor {
             Tool::Box => {
                 "Drag to draw. Use Select (V) to round corners, resize or rotate. Rectangles don’t redact text."
             }
-            Tool::Sign => "Draw your signature on the page. Save a flattened copy to share it.",
+            Tool::Sign => {
+                "Draw your signature on the page. It’s an editable mark and doesn’t verify your identity."
+            }
             _ => "Click the page and type. Press Enter to add the note or Escape to cancel.",
         };
         let mut panel = inspector::panel().flex_none().text_size(px(13.));
@@ -186,7 +188,7 @@ impl Editor {
                         labeled(
                             "markup-flat",
                             "layers-2",
-                            "Save flattened copy",
+                            "Save flattened copy…",
                             Command::StaticCopy,
                             cx,
                         )

@@ -1056,6 +1056,7 @@ impl Editor {
         &self,
         n: usize,
         viewport: Bounds<Pixels>,
+        studio_strip: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
@@ -1093,7 +1094,9 @@ impl Editor {
             .bg(white())
             .shadow_md()
             .overflow_hidden()
-            .cursor(if custom || self.comment.is_some() {
+            .cursor(if self.in_studio() {
+                self.studio_cursor()
+            } else if custom || self.comment.is_some() {
                 CursorStyle::Arrow
             } else if self.tool == Tool::Select {
                 self.markup.move_cursor()
@@ -1275,21 +1278,28 @@ impl Editor {
                 },
             )
             .children(self.form_overlay(n, cx))
+            .children(self.studio_overlay(n, z, studio_strip))
             .children(self.note_preview())
             .children(self.qr_overlay())
             .children(self.selection_toolbar(n, cx));
         paper
     }
 
-    pub fn paper(&self, n: usize, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Div {
+    pub fn paper(
+        &self,
+        n: usize,
+        viewport: Bounds<Pixels>,
+        studio_strip: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let Some(info) = self.doc().and_then(|d| d.info.pages.get(n)) else {
             return div().flex_1().child("No pages to display");
         };
         if self.continuous() {
-            return self.continuous_paper(viewport, cx);
+            return self.continuous_paper(viewport, studio_strip, cx);
         }
         let c = self.colors();
-        let paper = self.active_paper(n, viewport, cx);
+        let paper = self.active_paper(n, viewport, studio_strip, cx);
         let backdrop = self
             .preview
             .previous_page(n)
@@ -1315,6 +1325,7 @@ impl Editor {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
                             let step = this.wheel.turn(e);
                             if step != 0
+                                && !this.studio.dragging()
                                 && this.gesture.is_none()
                                 && !this.markup.moving()
                                 && !this.component_dragging()
@@ -1440,6 +1451,10 @@ impl Editor {
         if self.comment.is_some() {
             return;
         }
+        if self.in_studio() {
+            self.studio_down(ev, w, cx);
+            return;
+        }
         if !self.finish_inline_field(w, cx)
             || self.component_mouse_down(ev, w, cx)
             || self.content_mouse_down(ev, w, cx)
@@ -1535,6 +1550,10 @@ impl Editor {
     }
 
     fn mouse_move(&mut self, ev: &MouseMoveEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.in_studio() {
+            self.studio_move(ev.position, cx);
+            return;
+        }
         if self.update_qr_drag(ev.position, ev.modifiers.shift, false, w, cx)
             || self.component_mouse_move(ev, cx)
             || self.track_move(ev, cx)
@@ -1579,6 +1598,10 @@ impl Editor {
     }
 
     fn mouse_up(&mut self, ev: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        if self.in_studio() {
+            self.studio_up(ev, w, cx);
+            return;
+        }
         if self.update_qr_drag(ev.position, ev.modifiers.shift, true, w, cx)
             || self.component_mouse_up(ev, w, cx)
             || self.finish_move(ev, w, cx)

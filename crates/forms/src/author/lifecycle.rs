@@ -1,6 +1,6 @@
 use super::copy::COPY_DROPS;
 use super::look::redraw_field;
-use super::tree::{add_to_page, attach, clash, detach, ensure_form, free_name, inherited, name_parts, top_names};
+use super::tree::{add_to_page, attach, clash, detach, ensure_form, free_name, inherited, list_of, name_parts, top_names};
 use super::{
     Dict, Document, Field, FieldKind, FormError, MIN_FIELD_SIDE, NewField, ObjRef, Object, PdfString, Widget, appearance, fields, flags, invalid,
     page_refs, rgb,
@@ -57,6 +57,9 @@ pub fn add_field(doc: &mut Document, page: usize, rect: [f64; 4], kind: &NewFiel
     {
         return invalid(conflicting);
     }
+    if let Some(group) = existing.filter(|field| field.locked()) {
+        return invalid(format!("{} is locked: unlock it first", group.name));
+    }
 
     let initial = new_widget(target, bounds, kind)?;
     let form = ensure_form(doc)?;
@@ -69,14 +72,16 @@ pub fn add_field(doc: &mut Document, page: usize, rect: [f64; 4], kind: &NewFiel
             attach(doc, form, group, &path)?;
             group
         };
-        append_radio_widget(doc, group, widget, page, bounds, export)?;
+        append_radio_widget(doc, group, widget, page, bounds, export, existing)?;
         existing.map_or(full_name.clone(), |field| field.name.clone())
     } else {
         attach(doc, form, widget, &path)?;
         full_name
     };
     add_to_page(doc, target, widget)?;
-    redraw_field(doc, &name)?;
+    if radio.is_none() {
+        redraw_field(doc, &name)?;
+    }
     Ok(name)
 }
 
@@ -95,15 +100,42 @@ fn radio_root() -> Dict {
     .collect()
 }
 
-fn append_radio_widget(doc: &mut Document, group: ObjRef, widget: ObjRef, page: usize, rect: [f64; 4], export: &str) -> Result<(), FormError> {
-    doc.update_dict(widget, |dict| dict.set(b"Parent".to_vec(), Object::Ref(group)))?;
+fn append_radio_widget(
+    doc: &mut Document,
+    group: ObjRef,
+    widget: ObjRef,
+    page: usize,
+    rect: [f64; 4],
+    export: &str,
+    existing: Option<&Field>,
+) -> Result<(), FormError> {
+    if let Some(existing) = existing
+        && let [only] = existing.widgets.as_slice()
+        && only.obj == group
+    {
+        split_merged(doc, existing, only)?;
+    }
+    let mut kids = list_of(doc, group, b"Kids");
+    if let Some(existing) = existing {
+        // A widget can be associated through its /Parent even when omitted from /Kids.
+        // Keep the reader's existing widget order so any /Opt entries keep their meaning.
+        for widget in &existing.widgets {
+            if widget.obj != group && !kids.iter().any(|entry| entry.as_ref() == Some(widget.obj)) {
+                kids.push(Object::Ref(widget.obj));
+            }
+        }
+    }
+    kids.push(Object::Ref(widget));
+    let options = existing.and_then(Field::button_exports).map(|options| {
+        options.iter().map(|(value, _)| value.as_str()).chain(std::iter::once(export)).map(|value| Object::String(PdfString::text(value))).collect()
+    });
     doc.update_dict(group, |dict| {
-        if let Some(Object::Array(kids)) = dict.get_mut(b"Kids") {
-            kids.push(Object::Ref(widget));
-        } else {
-            dict.set(b"Kids".to_vec(), Object::Array(vec![Object::Ref(widget)]));
+        dict.set(b"Kids".to_vec(), Object::Array(kids));
+        if let Some(options) = options {
+            dict.set(b"Opt".to_vec(), Object::Array(options));
         }
     })?;
+    doc.update_dict(widget, |dict| dict.set(b"Parent".to_vec(), Object::Ref(group)))?;
     let drawing = Widget {
         obj: widget,
         page: Some(page),
@@ -121,7 +153,8 @@ fn append_radio_widget(doc: &mut Document, group: ObjRef, widget: ObjRef, page: 
         list: None,
         round: true,
     };
-    let ap = appearance::check_box_states(doc, &drawing, FieldKind::Radio, export, RADIO_DEFAULT_APPEARANCE);
+    let da = existing.map_or(RADIO_DEFAULT_APPEARANCE, |field| field.da.as_str());
+    let ap = appearance::check_box_states(doc, &drawing, FieldKind::Radio, export, da);
     doc.update_dict(widget, |dict| dict.set(b"AP".to_vec(), Object::Dict(ap)))?;
     Ok(())
 }
@@ -132,6 +165,12 @@ fn new_widget(page: ObjRef, rect: [f64; 4], kind: &NewField) -> Result<Dict, For
     let mut widget = widget_dict(page, rect);
     match kind {
         NewField::Text { .. } | NewField::Signature => {}
+        NewField::Comb { cells } => {
+            let Ok(limit @ 1..) = i64::try_from(*cells) else {
+                return invalid("a comb of characters needs a positive character limit");
+            };
+            widget.set(b"MaxLen".to_vec(), Object::Int(limit));
+        }
         NewField::Date => {
             let mut actions = Dict::new();
             for (key, source) in [(b"F".as_slice(), "AFDate_FormatEx(\"mm/dd/yyyy\");"), (b"K", "AFDate_KeystrokeEx(\"mm/dd/yyyy\");")] {
@@ -148,6 +187,7 @@ fn new_widget(page: ObjRef, rect: [f64; 4], kind: &NewField) -> Result<Dict, For
                 return invalid("a radio button needs an export value other than Off");
             }
             widget.set(b"AS".to_vec(), Object::name("Off"));
+            widget.set(appearance::ROUND_RADIO_KEY.to_vec(), Object::Bool(true));
             return Ok(widget);
         }
         NewField::Combo { options, .. } | NewField::List { options, .. } => {
@@ -343,8 +383,8 @@ fn replace_calculation_order(
 }
 
 /// Widget-only keys: they stay with each widget when a merged field is split.
-pub(super) const WIDGET_KEYS: [&[u8]; 13] =
-    [b"Type", b"Subtype", b"Rect", b"P", b"AP", b"AS", b"MK", b"F", b"BS", b"Border", b"H", b"StructParent", b"A"];
+pub(super) const WIDGET_KEYS: [&[u8]; 14] =
+    [b"Type", b"Subtype", b"Rect", b"P", b"AP", b"AS", b"MK", b"F", b"BS", b"Border", b"H", b"StructParent", b"A", appearance::ROUND_RADIO_KEY];
 
 /// The `/AA` triggers of a widget annotation (ISO 32000-2 §12.6.3, Table 197). The rest (`K`,
 /// `F`, `V`, `C`, Table 199) belong to the field.

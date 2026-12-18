@@ -165,6 +165,8 @@ struct Editor {
     scale: f32,
     focus: FocusHandle,
     page_input: Entity<InputState>,
+    studio: forms::studio::Studio,
+    studio_drafts: HashMap<(DocId, usize), forms::studio::Studio>,
     inline_field: Option<forms::ActiveField>,
     comment: Option<review::CommentDraft>,
     dialog: Option<Dialog>,
@@ -279,6 +281,8 @@ impl Editor {
             scale: 1.,
             focus,
             page_input,
+            studio: Default::default(),
+            studio_drafts: HashMap::new(),
             inline_field: None,
             comment: None,
             dialog: None,
@@ -355,6 +359,8 @@ impl Editor {
         self.page_stack = Default::default();
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
+        self.park_studio_review();
+        self.studio = Default::default();
         self.inline_field = None;
         self.comment = None;
         if let Some(old) = self.active {
@@ -437,6 +443,7 @@ impl Editor {
     }
 
     fn reset_page_selection(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.navigate_studio_review(page);
         self.content.clear();
         self.markup.cancel_move(cx);
         self.markup.clear_move_preview(cx);

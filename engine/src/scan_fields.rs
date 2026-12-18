@@ -1,8 +1,7 @@
 //! Prepare a form ▸ field detection on scanned pages. A page that is a picture has no text and
-//! no drawn shapes to read, so it is rendered and its lines and boxes are read from the pixels
-//! ([`baya_pdf_forms::detect::raster`]). The labels come from the page's text layer (an earlier
-//! Recognize text), else from text recognition when its models are installed. Without either,
-//! the fields are still found and get the default names (Text1, Check Box1, …).
+//! no drawn shapes to read, so it is rendered and its lines, boxes and radio rings are read from
+//! the pixels ([`baya_pdf_forms::detect::raster`]). The labels come from the page's text layer
+//! (an earlier Recognize text), else from text recognition when its models are installed.
 //!
 //! Detection works in the page as displayed (after `/Rotate`), in points with y up, so a scan
 //! stored sideways and turned upright by `/Rotate` reads like any other page. The fields are
@@ -163,7 +162,7 @@ impl Session {
         }
         let px_per_pt = f64::from(shot.width) / f64::from(info.width.max(1e-3));
         let shapes = raster::shapes(&shot.rgba, shot.width, shot.height, px_per_pt);
-        if shapes.boxes.is_empty() && shapes.rules.is_empty() {
+        if shapes.boxes.is_empty() && shapes.rules.is_empty() && shapes.circles.is_empty() {
             return (Vec::new(), 0);
         }
         let mut words: Vec<Word> = text

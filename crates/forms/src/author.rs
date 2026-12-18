@@ -39,6 +39,10 @@ pub enum NewField {
     Text {
         multiline: bool,
     },
+    /// A text field with one character per cell.
+    Comb {
+        cells: usize,
+    },
     /// A date field: a text field with Acrobat's date format action (`AFDate_FormatEx`).
     Date,
     CheckBox,
@@ -69,6 +73,7 @@ impl NewField {
         use crate::flags;
         match self {
             Self::Text { multiline } => ("Text", Some("Tx"), Some("/Helv 0 Tf 0 g"), (*multiline).then_some(flags::MULTILINE)),
+            Self::Comb { .. } => ("Comb", Some("Tx"), Some("/Helv 0 Tf 0 g"), Some(flags::COMB)),
             Self::Date => ("Date", Some("Tx"), Some("/Helv 0 Tf 0 g"), None),
             Self::CheckBox => ("Check Box", Some("Btn"), Some("/ZaDb 0 Tf 0 g"), None),
             Self::Radio { .. } => ("Group", None, None, None),

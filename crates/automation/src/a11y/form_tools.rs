@@ -268,11 +268,18 @@ impl Automation {
         let pages = a.get("pages").map(|_| self.pages(a, "pages")).transpose()?.unwrap_or_default();
         let mut rows = vec![];
         for (page, candidate) in self.session.detect_fields(id, &pages) {
-            let kind = if matches!(candidate.kind, Kind::CheckBox) { "checkbox" } else { "text" };
+            let kind = match &candidate.kind {
+                Kind::CheckBox => "checkbox",
+                Kind::Signature => "signature",
+                Kind::Radio { .. } => "radio",
+                Kind::Text | Kind::Comb { .. } => "text",
+            };
             let rect = candidate.rect.map(|x| (x * 100.).round() / 100.);
             let mut field = json!({"rect":rect,"name":candidate.name,"kind":kind,"page":page+1});
-            if let Kind::Comb { cells } = candidate.kind {
-                field["comb"] = json!(cells)
+            match candidate.kind {
+                Kind::Comb { cells } => field["comb"] = json!(cells),
+                Kind::Radio { export } => field["export"] = json!(export),
+                _ => {}
             }
             rows.push(field)
         }

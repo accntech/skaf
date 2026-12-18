@@ -92,6 +92,7 @@ pub enum Command {
     FormatMark(usize, usize),
     RemoveNote(review::CommentTarget),
     Field(usize),
+    Studio(forms::studio::Action),
     Unprotect,
     ResetForm,
     Flatten,
@@ -123,6 +124,9 @@ impl Editor {
         {
             return;
         }
+        if self.in_studio() {
+            self.finish_pending_studio_property(window, cx);
+        }
         let grid = self.grid;
         let opens_page_actions = matches!(cmd, Command::Split | Command::Extract);
         let selection = self.grid.then(|| self.selection.clone());
@@ -130,6 +134,7 @@ impl Editor {
         if let Err(err) = self.execute(cmd, window, cx) {
             self.error(format!("{err:#}"), window, cx);
         }
+        self.sync_studio_review();
         if editing && !self.content.is_editing() {
             self.open_next(window, cx);
         }
@@ -316,7 +321,8 @@ impl Editor {
             && !(matches!(cmd, Undo | Redo) && self.can_step_text_format(matches!(cmd, Undo), cx))
             && !matches!(
                 cmd,
-                Search
+                Studio(_)
+                    | Search
                     | GoToPage
                     | Match(_)
                     | SelectSearchResult { .. }
@@ -391,6 +397,7 @@ impl Editor {
             SetContentLock(locked) => self.set_content_lock(locked, window, cx)?,
             SetCommentLock(change) => self.set_comment_lock(change, window, cx)?,
             FormatMark(page, index) => self.format_existing(page, index, window, cx)?,
+            Studio(action) => self.studio_action(action, window, cx)?,
             TogglePanel(p) => self.toggle_inspector(p, compact),
             Fullscreen => window.toggle_fullscreen(),
             ToggleContinuous => self.toggle_continuous(page, cx)?,
@@ -693,7 +700,12 @@ impl Editor {
         self.compact_navigation_open = false;
         self.compact_inspector_open = self.panel.is_some();
         self.organizer.inspector_open = self.grid && self.panel.is_some();
-        if self.panel == Some(Panel::Edit) {
+        if self.panel == Some(Panel::Studio) {
+            self.grid = false;
+            self.tool = Tool::Select;
+            self.selected_text = None;
+            self.gesture = None;
+        } else if self.panel == Some(Panel::Edit) {
             self.grid = false;
             self.tool = Tool::EditText;
             self.selected_text = None;
@@ -740,6 +752,9 @@ impl Editor {
             self.paper_cursor.tool_changed(tool, window.capslock().on);
         }
         self.content.clear();
+        if self.panel == Some(Panel::Studio) {
+            self.panel = Some(Panel::Tools);
+        }
         self.tool = tool;
         self.markup.close();
         if tool.is_markup() {
@@ -968,6 +983,7 @@ impl Editor {
         let closing = self.active == Some(id);
         self.recovery.remove(id);
         self.session.close(id);
+        self.studio_drafts.retain(|(doc, _), _| *doc != id);
         self.tabs.remove(&id);
         self.tab_previews.remove(id);
         if closing {

@@ -3983,6 +3983,26 @@ fn preparing_a_form_adds_renames_and_deletes_fields() {
     assert_eq!(names(&s), ["Text1", "Check Box1", "email"]);
 }
 
+#[test]
+fn a_new_comb_field_keeps_its_cells_and_value_after_reopening() {
+    let (mut s, id) = session_with(1);
+    let rect = [20.0, 230.0, 120.0, 250.0];
+    let add = |cells| Edit::AddField { page: 0, rect, kind: NewField::Comb { cells }, name: Some("code".into()) };
+    assert!(s.apply(id, add(0)).is_err());
+    assert!(s.get(id).unwrap().form.is_empty());
+    s.apply(id, add(5)).unwrap();
+    s.apply(id, Edit::SetFieldValue { name: "code".into(), value: FieldValue::Text("A1234".into()) }).unwrap();
+
+    let bytes = s.save_bytes(id).unwrap();
+    let reopened = s.open("code.pdf", None, bytes, None).unwrap();
+    let [field] = s.get(reopened).unwrap().form.as_slice() else { panic!("expected one field") };
+    assert_eq!(field.kind, FormFieldKind::Text);
+    assert!(field.is_comb());
+    assert_eq!(field.max_len, Some(5));
+    assert_eq!(field.widgets[0].rect, rect);
+    assert_eq!(field.value, ["A1234"]);
+}
+
 /// Setting the calculation order is one undoable edit that recalculates: values that ran too
 /// early come out right at once, a script calculation included, and undo brings back the old
 /// order and values together.
@@ -8213,6 +8233,27 @@ fn detecting_fields_on_a_printed_form() {
     assert_eq!(names, ["Monsieur", "Madame"], "{found:?}");
 }
 
+#[test]
+fn field_detection_worker_uses_current_fields_without_editing_the_document() {
+    let mut s = Session::new().with_clock(|| 1_700_000_000);
+    let bytes = s.create_from_text("t", "Name: ______________________\n\nEmail address: ____________________").unwrap();
+    let id = s.open("paper.pdf", None, bytes, None).unwrap();
+    let existing = &s.detect_fields(id, &[0])[0].1;
+    let kind = NewField::Text { multiline: false };
+    s.apply(id, Edit::AddField { page: 0, rect: existing.rect, kind, name: Some(existing.name.clone()) }).unwrap();
+
+    let job = s.field_detection_job(id, 0).unwrap();
+    let generation = s.get(id).unwrap().edit_generation();
+    let edits = std::thread::spawn(job).join().unwrap().unwrap();
+    assert_eq!(s.get(id).unwrap().edit_generation(), generation);
+    assert_eq!(s.get(id).unwrap().form.len(), 1);
+
+    s.apply(id, Edit::Batch { label: "Detect form fields".into(), edits }).unwrap();
+    let names: Vec<_> = s.get(id).unwrap().form.iter().map(|field| field.name.as_str()).collect();
+    assert_eq!(names, ["Name", "Email address"]);
+    assert_eq!(s.get(id).unwrap().can_undo(), Some("Detect form fields"));
+}
+
 /// #294, #2831: a detected field sits on a line or box the page already draws, so it gets no border
 /// and no fill that would cover the printed form. A field drawn by hand keeps the defaults.
 #[test]
@@ -8287,9 +8328,9 @@ enum Scan {
 }
 
 /// The paper form as an image-only PDF at 150 dpi (the page keeps its 420 × 300 pt).
-fn scanned_form(scan: Scan) -> Arc<Vec<u8>> {
+fn scanned_form(scan: Scan, paper: Vec<u8>) -> Arc<Vec<u8>> {
     let mut s = Session::new().with_clock(|| 1_700_000_000);
-    let id = s.open("paper.pdf", None, Arc::new(paper_form()), None).unwrap();
+    let id = s.open("paper.pdf", None, Arc::new(paper), None).unwrap();
     let png = export::Exporter::new(s.get(id).unwrap()).png(0, 150.0).unwrap();
     let mut img = image::load_from_memory(&png).unwrap().to_rgba8();
     match scan {
@@ -8336,7 +8377,7 @@ fn detecting_fields_on_a_scanned_form() {
     use baya_pdf_forms::detect::Kind::{CheckBox, Text};
     for scan in [Scan::Straight, Scan::Sideways, Scan::Noisy, Scan::Skewed] {
         let mut s = Session::new().with_clock(|| 1_700_000_000);
-        let id = s.open("scan.pdf", None, scanned_form(scan), None).unwrap();
+        let id = s.open("scan.pdf", None, scanned_form(scan, paper_form()), None).unwrap();
         assert_eq!(page_texts(&s, id), [""], "{scan:?}: a picture has no text");
         let info = s.get(id).unwrap().info.pages[0].clone();
         assert_eq!((info.width.round(), info.height.round()), (420.0, 300.0), "{scan:?}");
@@ -18060,4 +18101,55 @@ fn review_attachment_indexes_survive_comment_deletion_and_history() {
     let mut reopened = Session::new();
     let reopened_id = reopened.open("paperclips.pdf", None, bytes, None).unwrap();
     check(&reopened, reopened_id);
+}
+
+fn printed_approval() -> Vec<u8> {
+    let arc = "5 0 m 5 2.76 2.76 5 0 5 c -2.76 5 -5 2.76 -5 0 c -5 -2.76 -2.76 -5 0 -5 c 2.76 -5 5 -2.76 5 0 c S";
+    let body = format!(
+        "BT /F1 10 Tf 40 137 Td (Accept:) Tj ET
+        q 1 0 0 1 100 140 cm {arc} Q BT /F1 10 Tf 110 137 Td (Yes) Tj ET
+        q 1 0 0 1 160 140 cm {arc} Q BT /F1 10 Tf 170 137 Td (No) Tj ET
+        50 80 m 220 80 l S BT /F1 10 Tf 65 67 Td (Applicant signature) Tj ET"
+    );
+    paper_form_with(420, 300, &body)
+}
+
+#[test]
+fn detected_radio_group_and_signature_survive_saving_and_reopening() {
+    let mut session = Session::new();
+    let id = session.open("approval.pdf", None, Arc::new(printed_approval()), None).unwrap();
+    let suggestions = session.detect_fields(id, &[]);
+    assert_eq!(suggestions.len(), 3, "{suggestions:?}");
+    let added = session.auto_detect_fields(id, &[]).unwrap();
+    assert_eq!(added, ["Accept", "Applicant signature"], "{suggestions:?}");
+    assert_eq!(session.get(id).unwrap().can_undo(), Some("Detect form fields"));
+    for index in [0, 1] {
+        session.apply(id, Edit::SetFieldValue { name: "Accept".into(), value: FieldValue::Widget(index) }).unwrap();
+    }
+    let saved = session.save_bytes(id).unwrap();
+    let reopened = session.open("saved.pdf", None, saved, None).unwrap();
+    let fields = &session.get(reopened).unwrap().form;
+    assert_eq!(fields.len(), 2);
+    let radio = fields.iter().find(|f| f.kind == FormFieldKind::Radio).unwrap();
+    assert_eq!(radio.widgets.len(), 2);
+    assert_eq!([radio.export_of(0), radio.export_of(1)], [Some("Yes"), Some("No")]);
+    assert!(!radio.widget_on(0) && radio.widget_on(1));
+    assert!(fields.iter().any(|f| f.kind == FormFieldKind::Signature && f.name == "Applicant signature"));
+    assert!(session.detect_fields(reopened, &[]).is_empty());
+}
+
+#[test]
+fn detected_radio_options_keep_separate_positions_on_a_rotated_scan() {
+    let mut session = Session::new();
+    let id = session.open("scan.pdf", None, scanned_form(Scan::Sideways, printed_approval()), None).unwrap();
+    let found = session.detect_fields(id, &[]);
+    let options: Vec<_> = found.iter().filter(|(_, c)| matches!(c.kind, baya_pdf_forms::detect::Kind::Radio { .. })).collect();
+    assert_eq!(options.len(), 2, "{found:?}");
+    session.auto_detect_fields(id, &[]).unwrap();
+    let radio = session.get(id).unwrap().form.iter().find(|f| f.kind == FormFieldKind::Radio).unwrap();
+    assert_eq!(radio.widgets.len(), 2);
+    for (widget, (_, candidate)) in radio.widgets.iter().zip(options) {
+        assert_eq!(widget.rotation, 90);
+        assert!(widget.rect.iter().zip(candidate.rect).all(|(a, b)| (a - b).abs() < 0.01));
+    }
 }

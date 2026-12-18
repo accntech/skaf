@@ -1506,17 +1506,18 @@ impl Session {
             let Some(info) = doc.info.pages.get(page) else { continue };
             let shapes = baya_pdf_forms::detect::page_shapes(cos, page);
             let existing: Vec<[f64; 4]> = doc.form.iter().flat_map(|f| f.widgets.iter()).filter(|w| w.page == Some(page)).map(|w| w.rect).collect();
-            let (found, turn) = if shapes.boxes.is_empty() && shapes.rules.is_empty() && crate::scan_fields::is_scan(doc, page, info) {
-                // Labels come from the page's own text. Words that only /ActualText names (a stamp
-                // drawn as outlines) are no labels, and leave the scan to be read.
-                let own = crate::ocr::own_text(&mut r, page).ok();
-                self.detect_on_scan(id, &mut r, page, own.as_ref(), &existing, &taken)
-            } else {
-                let res =
-                    r.render(baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
-                let words = res.text.map(|t| detection_words(&t, info)).unwrap_or_default();
-                (baya_pdf_forms::detect::detect(&words, &shapes, &existing, &taken), 0)
-            };
+            let (found, turn) =
+                if shapes.boxes.is_empty() && shapes.rules.is_empty() && shapes.circles.is_empty() && crate::scan_fields::is_scan(doc, page, info) {
+                    // Labels come from the page's own text. Words that only /ActualText names (a stamp
+                    // drawn as outlines) are no labels, and leave the scan to be read.
+                    let own = crate::ocr::own_text(&mut r, page).ok();
+                    self.detect_on_scan(id, &mut r, page, own.as_ref(), &existing, &taken)
+                } else {
+                    let res =
+                        r.render(baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
+                    let words = res.text.map(|t| detection_words(&t, info)).unwrap_or_default();
+                    (baya_pdf_forms::detect::detect(&words, &shapes, &existing, &taken), 0)
+                };
             for c in found {
                 taken.push(c.name.clone());
                 out.push((page, c, turn));
@@ -1531,36 +1532,66 @@ impl Session {
         if found.is_empty() {
             return Ok(Vec::new());
         }
-        let names = found.iter().map(|(_, c, _)| c.name.clone()).collect();
-        let mut edits = Vec::with_capacity(found.len());
-        for (page, c, turn) in found {
-            let tall = if turn % 180 == 0 { c.rect[3] - c.rect[1] } else { c.rect[2] - c.rect[0] };
-            let (kind, comb) = match c.kind {
-                baya_pdf_forms::detect::Kind::Text => (baya_pdf_forms::NewField::Text { multiline: tall > 30.0 }, None),
-                baya_pdf_forms::detect::Kind::CheckBox => (baya_pdf_forms::NewField::CheckBox, None),
-                baya_pdf_forms::detect::Kind::Comb { cells } => (baya_pdf_forms::NewField::Text { multiline: false }, Some(cells)),
-            };
-            // The page already draws the line or box the field sits on, so the field gets no
-            // border or fill of its own: an opaque fill would hide the printed form (#294, #2831).
-            let mut props = FieldProps {
-                appearance: Some(baya_pdf_forms::LookPatch { border: Some(None), fill: Some(None), ..Default::default() }),
-                ..Default::default()
-            };
-            if turn != 0 {
-                // A turned field keeps its place: the rectangle is already the one on the page.
-                props.rotation = Some((0, turn));
-                props.rect = Some((0, c.rect));
-            }
-            if let Some(cells) = comb {
-                props.max_len = Some(Some(cells));
-                props.flags = vec![(baya_pdf_forms::flags::COMB, true)];
-            }
-            edits.push(Edit::AddField { page, rect: c.rect, kind, name: Some(c.name.clone()) });
-            edits.push(Edit::SetFieldProps { name: c.name, props: Box::new(props) });
-        }
-        self.apply(id, Edit::Batch { label: "Detect form fields".into(), edits })?;
+        let mut seen = std::collections::HashSet::new();
+        let names = found.iter().filter(|(_, c, _)| seen.insert(&c.name)).map(|(_, c, _)| c.name.clone()).collect();
+        self.apply(id, Edit::Batch { label: "Detect form fields".into(), edits: detected_field_edits(found) })?;
         Ok(names)
     }
+
+    /// Capture a page for field detection on a worker. The edits can be applied in a batch
+    /// if the originating document still has the same edit generation when the job finishes.
+    pub fn field_detection_job(
+        &self,
+        id: DocId,
+        page: usize,
+    ) -> Result<impl FnOnce() -> Result<Vec<Edit>, EditError> + Send + 'static + use<>, EditError> {
+        let doc = self.get(id).ok_or(EditError::NoDocument)?;
+        if let Some(why) = &doc.read_only_reason {
+            return Err(EditError::ReadOnly(why.clone()));
+        }
+        let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(String::new()))?;
+        if page >= doc.info.pages.len() {
+            return Err(EditError::Invalid(format!("page {} does not exist", page.saturating_add(1))));
+        }
+        let name = doc.name.clone();
+        let bytes = doc.bytes.clone();
+        let credential = editor.keys.reopen.clone();
+        Ok(move || {
+            let mut worker = Session::new();
+            let id = worker.open(name, None, bytes, credential.as_deref()).map_err(|error| EditError::Reopen(error.to_string()))?;
+            Ok(detected_field_edits(worker.detect_fields_turned(id, &[page])))
+        })
+    }
+}
+
+fn detected_field_edits(found: Vec<(usize, baya_pdf_forms::detect::Candidate, i64)>) -> Vec<Edit> {
+    let mut edits = Vec::with_capacity(found.len().saturating_mul(2));
+    let mut widget_counts = std::collections::HashMap::<String, usize>::new();
+    for (page, c, turn) in found {
+        let tall = if turn % 180 == 0 { c.rect[3] - c.rect[1] } else { c.rect[2] - c.rect[0] };
+        let kind = match c.kind {
+            baya_pdf_forms::detect::Kind::Text => baya_pdf_forms::NewField::Text { multiline: tall > 30.0 },
+            baya_pdf_forms::detect::Kind::CheckBox => baya_pdf_forms::NewField::CheckBox,
+            baya_pdf_forms::detect::Kind::Signature => baya_pdf_forms::NewField::Signature,
+            baya_pdf_forms::detect::Kind::Radio { export } => baya_pdf_forms::NewField::Radio { group: Some(c.name.clone()), export },
+            baya_pdf_forms::detect::Kind::Comb { cells } => baya_pdf_forms::NewField::Comb { cells },
+        };
+        // The page already draws the original field, so keep it visible under the widget.
+        let mut props = FieldProps {
+            appearance: Some(baya_pdf_forms::LookPatch { border: Some(None), fill: Some(None), ..Default::default() }),
+            ..Default::default()
+        };
+        if turn != 0 {
+            // A turned field keeps its place: the rectangle is already the one on the page.
+            let index = widget_counts.entry(c.name.clone()).or_default();
+            props.rotation = Some((*index, turn));
+            props.rect = Some((*index, c.rect));
+            *index += 1;
+        }
+        edits.push(Edit::AddField { page, rect: c.rect, kind, name: Some(c.name.clone()) });
+        edits.push(Edit::SetFieldProps { name: c.name, props: Box::new(props) });
+    }
+    edits
 }
 
 #[cfg(test)]

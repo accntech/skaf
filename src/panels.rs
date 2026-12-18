@@ -11,6 +11,7 @@ pub enum Panel {
     Search,
     Layers,
     Fields,
+    Studio,
     Properties,
     Edit,
     Export,
@@ -25,6 +26,7 @@ impl Panel {
             Self::Comments => "Comments",
             Self::Search => "Find",
             Self::Layers => "Layers",
+            Self::Studio => "Form Studio",
             Self::Fields => "Fill & sign",
             Self::Properties => "Document info",
             Self::Edit => "Edit PDF",
@@ -36,6 +38,8 @@ impl Panel {
 }
 
 pub type Item = (&'static str, &'static str, Command);
+pub(super) const STUDIO_ICON: &str = "clipboard-list";
+
 fn tool_item(tool: Tool, label: &'static str) -> Item {
     (tool.icon(), label, Mode(tool))
 }
@@ -46,6 +50,10 @@ pub(super) fn add_image_tool() -> Item {
 
 pub(super) fn artwork_tool() -> Item {
     tool_item(Tool::EditImage, "Move or resize artwork")
+}
+
+pub(super) fn studio_tool() -> Item {
+    (STUDIO_ICON, "Form Studio", TogglePanel(Panel::Studio))
 }
 
 pub(super) fn qr_tool() -> Item {
@@ -59,6 +67,7 @@ pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
             0x3475df,
             vec![
                 ("file-pen-line", "Edit PDF", TogglePanel(Panel::Edit)),
+                studio_tool(),
                 add_image_tool(),
                 qr_tool(),
                 (
@@ -196,26 +205,28 @@ fn heading(title: &str, c: Colors) -> Div {
 impl Editor {
     fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ui::Control {
         let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid);
+        let gap = match cmd {
+            TogglePanel(Panel::Studio) => 7.,
+            _ => 11.,
+        };
         let tip = match cmd {
             Mode(Tool::Box) => Some(review::RECTANGLE_TOOLTIP),
             Flatten => Some("Flatten PDF · Merge comments and form fields into each page."),
             ResetForm => Some("Reset fields · Restore the PDF’s default form values."),
             _ => None,
         };
-        active(
-            bind(title, tip.unwrap_or(title), cmd, cx),
-            selected,
-            self.colors(),
-        )
-        .when_some(tip, |entry, text| {
-            entry.tooltip(move |_, cx| ui::tooltip(text, cx))
-        })
-        .w_full()
-        .gap(px(11.))
-        .px(px(10.))
-        .h(px(36.))
-        .child(icon(symbol, 17.).text_color(color))
-        .child(title)
+        let mode = matches!(cmd, Mode(_));
+        bind(title, tip.unwrap_or(title), cmd, cx)
+            .when(mode, |entry| active(entry, selected, self.colors()))
+            .when_some(tip, |entry, text| {
+                entry.tooltip(move |_, cx| ui::tooltip(text, cx))
+            })
+            .w_full()
+            .gap(px(gap))
+            .px(px(10.))
+            .h(px(36.))
+            .child(icon(symbol, 17.).text_color(color))
+            .child(title)
     }
 }
 
@@ -350,7 +361,7 @@ impl Editor {
         panel
     }
 
-    pub fn inspector(&self, width: f32, p: Panel, cx: &Context<Self>) -> Div {
+    pub fn inspector(&self, width: f32, height: f32, p: Panel, cx: &Context<Self>) -> Div {
         let c = self.colors();
 
         let Some(doc) = self.doc() else { return div() };
@@ -361,16 +372,20 @@ impl Editor {
             Panel::Edit if !formatting => self.selected_content_lock(cx),
             _ => None,
         };
-        let (back_label, back) = if formatting && p == Panel::Edit {
+        let (back_label, back) = if p == Panel::Studio && self.studio_has_context() {
+            ("Back to fields", Studio(forms::studio::Action::Cancel))
+        } else if formatting && p == Panel::Edit {
             ("Edit PDF tools", Mode(Tool::EditText))
         } else if formatting {
             ("Back to comments", Mode(Tool::Select))
         } else {
             ("All tools", TogglePanel(Panel::Tools))
         };
+        let short = p == Panel::Studio && height < 340.;
+        let pin_fields_export = p == Panel::Fields && height >= 260.;
         let mut head = row()
             .flex_none()
-            .h(px(53.))
+            .h(px(if short { 40. } else { 53. }))
             .pl(px(if p == Panel::Tools { 19. } else { 7. }))
             .pr(px(10.))
             .gap(px(4.))
@@ -381,7 +396,11 @@ impl Editor {
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(15.))
-                    .child(p.name()),
+                    .child(if p == Panel::Studio {
+                        self.studio_title()
+                    } else {
+                        p.name()
+                    }),
             );
         let mut inner = col()
             .id((
@@ -417,7 +436,12 @@ impl Editor {
             }
             Panel::Search => self.inspector_search(inner, c, cx),
             Panel::Layers => self.inspector_layers(inner, doc, c, cx),
-            Panel::Fields => self.inspector_fields(inner, c, cx),
+            Panel::Studio => self.studio_panel(inner, short, cx),
+            Panel::Fields => self
+                .inspector_fields(inner, c, cx)
+                .when(!pin_fields_export, |s| {
+                    s.child(self.fields_export(c, cx).mt(px(6.)))
+                }),
             Panel::Files => self.inspector_files(inner, doc, c, cx),
             Panel::Properties => self.inspector_properties(inner, doc, c, cx),
         };
@@ -467,7 +491,16 @@ impl Editor {
             .when(p == Panel::Search, |s| {
                 s.child(self.inspector_search_controls(has_matches, c, cx))
             })
+            .when(p == Panel::Studio && self.reviewing_fields(), |s| {
+                s.child(self.studio_review_header(short, cx).px(px(16.)))
+            })
             .child(inner)
+            .when(pin_fields_export, |s| {
+                s.child(self.fields_export(c, cx).px(px(9.)))
+            })
+            .when(p == Panel::Studio, |s| {
+                s.children(self.studio_footer(short, cx))
+            })
     }
     fn inspector_tools(
         &self,
@@ -512,6 +545,7 @@ impl Editor {
             .debug_selector(|| "edit-page-content".into());
         inner.child(content).children(
             [
+                studio_tool(),
                 tool_item(Tool::Text, "Add text"),
                 artwork_tool(),
                 tool_item(Tool::Highlight, "Highlight"),
@@ -644,26 +678,50 @@ impl Editor {
 
     fn inspector_fields(
         &self,
-        mut inner: Stateful<Div>,
+        inner: Stateful<Div>,
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        inner = inner
-            .child(self.entry(tool_item(Tool::Sign, "Draw signature · ink only"), c.accent, cx))
-            .child(inspector_note(c, "Drawn signatures are editable ink. They don’t certify identity. Flatten a copy to make marks and form answers part of the page."))
-            .child(self.entry(("layers-2","Save flattened copy…",StaticCopy),c.accent,cx))
-            .child(self.entry(tool_item(Tool::Text, "Add text"), c.accent, cx));
-        if !self.has_form_rows() {
-            inner = inner.child(inspector_note(
-                c,
-                "No form fields. Select Add text to write on the page.",
-            ));
-        }
-        inner = inner.child(self.form_rows(cx));
-        if self.has_form_rows() {
-            inner = inner.child(self.entry(("rotate-ccw", "Reset fields", ResetForm), c.muted, cx));
-        }
         inner
+            .child(self.entry(tool_item(Tool::Text, "Add text"), c.accent, cx))
+            .child(self.entry(tool_item(Tool::Sign, "Draw signature"), c.accent, cx))
+            .when_else(
+                self.has_form_rows(),
+                |panel| {
+                    panel
+                        .child(heading("Form fields", c).mt(px(12.)).text_color(c.fg))
+                        .child(self.form_rows(cx))
+                        .child(self.entry(("rotate-ccw", "Reset fields", ResetForm), c.muted, cx))
+                },
+                |panel| {
+                    panel.child(inspector_note(
+                        c,
+                        "This PDF has no fillable fields. Use Add text to write on the page.",
+                    ))
+                },
+            )
+            .child(self.entry(
+                (
+                    STUDIO_ICON,
+                    "Add or edit form fields",
+                    TogglePanel(Panel::Studio),
+                ),
+                c.muted,
+                cx,
+            ))
+    }
+
+    fn fields_export(&self, c: Colors, cx: &Context<Self>) -> Div {
+        div()
+            .flex_none()
+            .border_t_1()
+            .border_color(c.line)
+            .py(px(6.))
+            .child(self.entry(
+                ("layers-2", "Save flattened copy…", StaticCopy),
+                c.accent,
+                cx,
+            ))
     }
 
     fn inspector_files(

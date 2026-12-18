@@ -494,8 +494,8 @@ fn stroke_op(fill: &str) -> String {
     }
 }
 
-/// Background and border from `/MK` and `/BS`; returns (content, border width). A round XFA
-/// check button's ([`is_round`]) are a circle inside the widget instead of its rectangle.
+/// Background and border from `/MK` and `/BS`; returns (content, border width).
+/// A round button draws a circle inside its widget rectangle.
 fn frame(doc: &Document, wd: &Dict, w: f64, h: f64) -> (String, f64) {
     use std::fmt::Write;
 
@@ -567,10 +567,16 @@ fn bevel_edges(out: &mut String, [w, h]: [f64; 2], k: f64, raised: bool) {
     }
 }
 
-/// Whether `wd` is a check box or radio button Baya PDF laid out for a round XFA check button
-/// (`/PCXfaRound true`, written by the XFA layout).
+/// The widget flag that keeps authored radio frames round when an appearance is regenerated.
+pub(crate) const ROUND_RADIO_KEY: &[u8] = b"PCFormRound";
+
+/// Whether `wd` is an authored radio or a round XFA check button.
 pub(crate) fn is_round(doc: &Document, wd: &Dict) -> bool {
-    wd.get(b"PCXfaRound").is_some_and(|flag| matches!(doc.resolve(flag).as_ref(), Object::Bool(true)))
+    has_round_flag(doc, wd, ROUND_RADIO_KEY) || has_round_flag(doc, wd, b"PCXfaRound")
+}
+
+fn has_round_flag(doc: &Document, widget: &Dict, key: &[u8]) -> bool {
+    widget.get(key).is_some_and(|flag| matches!(doc.resolve(flag).as_ref(), Object::Bool(true)))
 }
 
 /// A closed circle of radius `r` around (`cx`, `cy`) as four Bézier arcs, ending with a space
@@ -1151,10 +1157,7 @@ pub fn check_box_states(doc: &mut Document, w: &Widget, kind: FieldKind, on_name
     let place = widget_placement(doc, properties, w);
     let (width, height) = (place.layout_w, place.layout_h);
     let (blank, _) = frame(doc, properties, width, height);
-    let drawing_da = properties.get(b"DA").and_then(|raw| doc.resolve(raw).as_string().map(|text| text.to_text()));
-    let appearance = parse_da(drawing_da.as_deref().unwrap_or(f_da));
-    let style = crate::author::CheckStyle::of_widget(doc, properties, kind);
-    let mark = check_mark(style, width / 2.0, height / 2.0, width.min(height), &appearance.color);
+    let mark = widget_check_mark(doc, properties, kind, f_da, width, height);
 
     let form = form_xobject(place, None);
     let mut checked = Vec::with_capacity(blank.len() + mark.len());
@@ -1168,6 +1171,13 @@ pub fn check_box_states(doc: &mut Document, w: &Widget, kind: FieldKind, on_name
     let mut appearances = Dict::new();
     appearances.set(b"N".to_vec(), Object::Dict(states));
     appearances
+}
+
+fn widget_check_mark(doc: &Document, widget: &Dict, kind: FieldKind, field_da: &str, width: f64, height: f64) -> String {
+    let da = widget_text(doc, widget, b"DA");
+    let color = parse_da(da.as_deref().unwrap_or(field_da)).color;
+    let style = crate::author::CheckStyle::of_widget(doc, widget, kind);
+    check_mark(style, width / 2.0, height / 2.0, width.min(height), &color)
 }
 
 /// The on-state mark for `style` (#94), centred on (`cx`, `cy`) in a box whose smaller side is
@@ -1271,6 +1281,11 @@ pub(crate) fn button_state_shown(doc: &Document, field: &Field, widget: &Widget,
     let dict = object.as_dict().unwrap_or(&empty);
     let mut canvas = ButtonCanvas::new(doc, widget, dict);
     if !on {
+        return canvas.finish(None);
+    }
+    if has_round_flag(doc, dict, ROUND_RADIO_KEY) {
+        let mark = widget_check_mark(doc, dict, field.kind, &field.da, canvas.place.layout_w, canvas.place.layout_h);
+        canvas.content.extend(mark.into_bytes());
         return canvas.finish(None);
     }
     let dingbats = baya_pdf_fonts::Std14::ZapfDingbats;

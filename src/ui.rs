@@ -432,7 +432,7 @@ impl Editor {
                 })
                 .enumerate()
                 .map(|(i, (mode, tip))| {
-                    let on = self.tool == mode && !self.grid;
+                    let on = self.tool == mode && !self.grid && !self.in_studio();
                     row()
                         .when(i == 3, |s| s.child(rule(c)))
                         .child(btn(tip, mode.icon(), tip, Command::Mode(mode), cx).selected(on))
@@ -582,7 +582,11 @@ impl Editor {
             .child(
                 action(
                     "more-tools",
-                    self.tool.icon(),
+                    if self.in_studio() {
+                        panels::STUDIO_ICON
+                    } else {
+                        self.tool.icon()
+                    },
                     "Choose tool",
                     Command::Ask(Form::CompactTools),
                 )
@@ -791,6 +795,9 @@ impl Editor {
             return;
         }
         let key = ev.keystroke.key.as_str();
+        if self.dialog.is_none() && self.studio_property_input_focused(w, cx) {
+            return;
+        }
         if self.organizer.busy() {
             return;
         }
@@ -815,6 +822,9 @@ impl Editor {
             if key == "escape" {
                 w.focus(&self.focus, cx);
             }
+            return;
+        }
+        if self.dialog.is_none() && self.in_studio() && self.studio_key(ev, w, cx) {
             return;
         }
         if self.dialog.is_none() && self.content_key(ev, w, cx) {
@@ -951,7 +961,7 @@ impl Editor {
         self.dispatch(cmd, w, cx);
     }
 
-    fn close_compact_drawers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn close_compact_drawers(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
         w.focus(&self.focus, cx);
@@ -1119,6 +1129,16 @@ impl Editor {
             root = root.child(self.combine_view(width, window, cx));
         } else if let Some(id) = self.active {
             self.prepare_review_excerpts(cx);
+            // Give the compact Studio controls their own strip so they never cover a field.
+            let prompt = if !focus && compact_workspace(width) && !drawer_open && self.in_studio() {
+                self.studio_compact_prompt(cx)
+            } else {
+                None
+            };
+            let studio_strip = prompt.is_some();
+            let strip = if studio_strip { 48. } else { 0. };
+            let body_height = (body_height - strip).max(1.);
+            let header_height = header_height + strip;
             self.update_canvas(
                 id,
                 (canvas_width, final_width),
@@ -1133,7 +1153,7 @@ impl Editor {
                 .map_or_else(String::new, |doc| doc.display_name());
             window.set_window_title(&format!("{title} — {APP_NAME}"));
             if !focus {
-                root = root.child(self.toolbar(width, cx));
+                root = root.child(self.toolbar(width, cx)).children(prompt);
             }
             root = root.child(
                 row()
@@ -1170,7 +1190,8 @@ impl Editor {
                             point(px(left_space), px(header_height)),
                             gpui::size(px(canvas_width), px(body_height)),
                         );
-                        self.paper(page, viewport, cx).into_any_element()
+                        self.paper(page, viewport, studio_strip, cx)
+                            .into_any_element()
                     })
                     .when(right_space > 0., |s| {
                         let panel = self.last_panel;
@@ -1186,7 +1207,7 @@ impl Editor {
                                     s.justify_end().opacity((right_space / w).min(1.))
                                 })
                                 .when(panel != Panel::Search, |s| s.overflow_hidden())
-                                .child(self.inspector(w, panel, cx).with_animation(
+                                .child(self.inspector(w, body_height, panel, cx).with_animation(
                                     ("inspector-in", panel as usize),
                                     motion::enter(165),
                                     move |p, t| {
@@ -1239,7 +1260,7 @@ impl Editor {
                     })
                     .when_some(inspector_progress, |s, progress| {
                         s.child(Self::compact_drawer(
-                            self.inspector(inspector_width, self.last_panel, cx),
+                            self.inspector(inspector_width, body_height, self.last_panel, cx),
                             inspector_width,
                             true,
                             progress,
@@ -1316,6 +1337,7 @@ impl Editor {
 
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.sync_studio_property_inputs(window, cx);
         let c = self.colors();
         let precise = window.capslock().on;
         #[cfg(target_os = "macos")]

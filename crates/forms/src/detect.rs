@@ -1,5 +1,5 @@
 //! Prepare a form ▸ automatic field detection: find where a printed form expects answers —
-//! underscore runs, rules (horizontal lines), empty boxes, rows of comb cells and small squares —
+//! underscores, rules, boxes, comb cells, checkboxes, grouped radio circles and signature blanks —
 //! and name each new field from the label next to it (Acrobat's auto-naming).
 //!
 //! [`detect`] is a pure function over the page's words and drawn shapes; [`page_shapes`] reads
@@ -8,6 +8,7 @@
 use craft_pdf::cos::content::{Matrix, Pieces};
 use craft_pdf::cos::{DecodeBudget, Document, Object};
 
+mod controls;
 pub mod raster;
 
 /// A piece of text on the page, in user space.
@@ -18,10 +19,11 @@ pub struct Word {
     pub rect: [f64; 4],
 }
 
-/// Shapes drawn on the page, in user space: axis-aligned rectangle paths and horizontal segments.
+/// Shapes drawn on the page, in user space: rectangle paths, round outlines and horizontal segments.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shapes {
     pub boxes: Vec<[f64; 4]>,
+    pub circles: Vec<[f64; 4]>,
     pub rules: Vec<[f64; 4]>,
 }
 
@@ -30,6 +32,11 @@ pub struct Shapes {
 pub enum Kind {
     Text,
     CheckBox,
+    Signature,
+    /// Each option has its own rectangle and export value. Options in a group share a field name.
+    Radio {
+        export: String,
+    },
     /// A row of touching cells, one character each: a text field with the comb flag and
     /// `cells` as its character limit.
     Comb {
@@ -121,13 +128,14 @@ struct DetectionPath {
     points: Vec<[f64; 2]>,
     rules: Vec<[f64; 4]>,
     complex: bool,
+    curved: bool,
     closed: bool,
 }
 
 impl DetectionPath {
     fn finish(&mut self, paths: &mut Vec<Self>) {
         let path = std::mem::take(self);
-        if !path.rules.is_empty() || (!path.complex && path.points.len() >= 4) {
+        if !path.rules.is_empty() || ((!path.complex || path.curved) && path.points.len() >= 4) {
             paths.push(path);
         }
     }
@@ -229,6 +237,7 @@ impl PathCollector {
             self.current = None;
             return;
         };
+        self.part.curved = false;
         self.part.complex |= self.part.closed;
         if !self.part.complex {
             if self.part.points.len() > MAX_RECT_POINTS {
@@ -245,12 +254,34 @@ impl PathCollector {
         }
     }
 
-    fn paint(&mut self, out: &mut Shapes, filled: bool, close: bool) {
+    // Sample at most eight cubic segments. A radio outline typically consists of four
+    // quarter arcs. Mixed straight and curved paths (rounded boxes) are not circles.
+    fn curve(&mut self, first: [f64; 2], second: [f64; 2], end: [f64; 2]) {
+        let start = self.current.replace(end);
+        let part = &mut self.part;
+        part.curved = !part.closed && (part.curved || (!part.complex && part.points.len() == 1)) && part.points.len() < 1 + 8 * 4;
+        part.complex = true;
+        let Some(start) = start.filter(|_| part.curved) else { return };
+        for t in [0.25, 0.5, 0.75, 1.0] {
+            let u = 1.0 - t;
+            part.points.push([0, 1].map(|i| u * u * u * start[i] + 3.0 * u * u * t * first[i] + 3.0 * u * t * t * second[i] + t * t * t * end[i]));
+        }
+    }
+
+    fn paint(&mut self, out: &mut Shapes, operator: &[u8]) {
+        let close = matches!(operator, b"s" | b"b" | b"b*");
+        let filled = !matches!(operator, b"S" | b"s");
+        let stroked = !matches!(operator, b"f" | b"F" | b"f*");
         self.part.closed |= close;
         self.part.finish(&mut self.parts);
         let mut edges = Vec::new();
         for part in self.parts.drain(..) {
-            if let Some(rectangle) = part.rectangle(filled) {
+            if stroked
+                && part.curved
+                && let Some(rect) = controls::circle(&part.points)
+            {
+                out.circles.push(rect);
+            } else if let Some(rectangle) = part.rectangle(filled) {
                 self.boxes.push(rectangle);
             } else {
                 edges.extend(part.rules);
@@ -332,13 +363,16 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
                 }
             }
             b"c" | b"v" | b"y" => {
-                path.part.complex = true;
-                let end = match operator {
-                    b"c" => operation.nums::<6>().map(|[_, _, _, _, x, y]| [x, y]),
-                    _ => operation.nums::<4>().map(|[_, _, x, y]| [x, y]),
+                let curve = match operator {
+                    b"c" => operation.nums::<6>().map(|[a, b, c, d, x, y]| (transform([a, b]), transform([c, d]), transform([x, y]))),
+                    b"v" => operation.nums::<4>().zip(path.current).map(|([c, d, x, y], start)| (start, transform([c, d]), transform([x, y]))),
+                    _ => operation.nums::<4>().map(|[a, b, x, y]| (transform([a, b]), transform([x, y]), transform([x, y]))),
                 };
-                if let Some(end) = end {
-                    path.current = Some(transform(end));
+                if let Some((first, second, end)) = curve {
+                    path.curve(first, second, end);
+                } else {
+                    path.part.complex = true;
+                    path.part.curved = false;
                 }
             }
             b"h" => {
@@ -349,7 +383,7 @@ pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudg
                 if state.unknown {
                     path.clear();
                 } else {
-                    path.paint(&mut result, !matches!(operator, b"S" | b"s"), matches!(operator, b"s" | b"b" | b"b*"));
+                    path.paint(&mut result, operator);
                 }
             }
             b"n" => path.clear(),
@@ -696,7 +730,7 @@ impl WidgetIndex {
 }
 
 /// Propose fields for a page. `existing` are the page's widget rectangles (no candidate
-/// overlaps them); names are unique against `taken`.
+/// overlaps them). Names are unique against `taken`, with one name per radio group.
 ///
 /// Box detection considers only the first [`MAX_DETECTION_BOXES`] drawn rectangles in input
 /// order, and check-box labelling considers at most that many drawn/existing rectangles combined.
@@ -761,9 +795,18 @@ pub fn detect(words: &[Word], shapes: &Shapes, existing: &[[f64; 4]], taken: &[S
         }
     }
 
-    let mut ordered = sort_reading_order(plan.accepted, |candidate| candidate.rect);
-    assign_detection_names(&mut ordered, taken);
-    ordered
+    for candidate in &mut plan.accepted {
+        if candidate.kind == Kind::Text {
+            controls::recognize_signature(candidate, &labels);
+        }
+    }
+    plan.accepted = sort_reading_order(plan.accepted, |candidate| candidate.rect);
+    let mut names = DetectionNames { occupied: taken.iter().cloned().collect(), next: Default::default() };
+    for candidate in &mut plan.accepted {
+        names.assign(candidate);
+    }
+    controls::add_radios(&mut plan, &labels, &shapes.circles, &mut names);
+    plan.accepted
 }
 
 struct DetectionPlan {
@@ -785,22 +828,37 @@ impl DetectionPlan {
     }
 }
 
-fn assign_detection_names(candidates: &mut [Candidate], taken: &[String]) {
-    let mut occupied: std::collections::HashSet<_> = taken.iter().cloned().collect();
-    let mut next = std::collections::HashMap::<(String, usize), usize>::new();
-    for candidate in candidates {
-        if !candidate.name.is_empty() && occupied.insert(candidate.name.clone()) {
-            continue;
+struct DetectionNames {
+    occupied: std::collections::HashSet<String>,
+    next: std::collections::HashMap<(String, usize), usize>,
+}
+
+impl DetectionNames {
+    fn assign(&mut self, candidate: &mut Candidate) {
+        if !candidate.name.is_empty() && self.occupied.insert(candidate.name.clone()) {
+            return;
         }
         let bare = std::mem::take(&mut candidate.name);
-        let (base, start) =
-            if bare.is_empty() { (if candidate.kind == Kind::CheckBox { "Check Box".to_owned() } else { "Text".to_owned() }, 1) } else { (bare, 2) };
-        let suffix = next.entry((base.clone(), start)).or_insert(start);
+        let (base, start) = if bare.is_empty() {
+            (
+                match candidate.kind {
+                    Kind::CheckBox => "Check Box",
+                    Kind::Radio { .. } => "Group",
+                    _ => "Text",
+                }
+                .to_owned(),
+                1,
+            )
+        } else {
+            (bare, 2)
+        };
+        let separator = if start == 1 { "" } else { " " };
+        let suffix = self.next.entry((base.clone(), start)).or_insert(start);
         let mut number = (*suffix).max(start);
         loop {
-            let name = format!("{base}{number}");
+            let name = format!("{base}{separator}{number}");
             number += 1;
-            if occupied.insert(name.clone()) {
+            if self.occupied.insert(name.clone()) {
                 candidate.name = name;
                 *suffix = number;
                 break;
@@ -839,7 +897,7 @@ mod work_bound_tests {
                         [x, 0.0, x + 10.0, 10.0]
                     })
                     .collect();
-                let mut shapes = Shapes { boxes, rules: Vec::new() };
+                let mut shapes = Shapes { boxes, ..Default::default() };
                 let run = |shapes: &Shapes| {
                     if existing_only { detect(&[], &Shapes::default(), &shapes.boxes, &[]) } else { detect(&[], shapes, &[], &[]) }
                 };
@@ -876,7 +934,7 @@ mod work_bound_tests {
                     [x, 0.0, x + 10.0, 10.0]
                 })
                 .collect(),
-            rules: Vec::new(),
+            ..Default::default()
         };
         // An exclusion beyond both budgets must still suppress the last drawn candidate.
         let exclusion = [59_970.0, 0.0, 59_980.0, 10.0];
@@ -923,7 +981,7 @@ mod work_bound_tests {
                     [x, 0.0, x + 10.0, 10.0]
                 })
                 .collect(),
-            rules: Vec::new(),
+            ..Default::default()
         };
         COMPARISONS.set(0);
         INDEX_VISITS.set(0);

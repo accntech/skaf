@@ -31,6 +31,7 @@ pub enum Form {
     EditNote(usize, usize, String),
     Reply(usize, usize),
     Field(usize),
+    Studio(forms::studio::Property),
     Info(&'static str),
     Output(outputs::OutputForm),
     Protect,
@@ -118,6 +119,7 @@ fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
                 Command::Images => "png jpg jpeg tif tiff",
                 Command::Text => "txt",
                 Command::Compress => "reduce size optimize shrink",
+                Command::TogglePanel(Panel::Studio) => "prepare form add edit detect fillable fields checkbox radio button signature comb",
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
                 Command::Ask(Form::Protect) => "password encrypt security",
                 Command::Unprotect => "remove password unlock decrypt security",
@@ -156,6 +158,7 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
             panels::add_image_tool(),
             panels::qr_tool(),
             panels::artwork_tool(),
+            panels::studio_tool(),
             ("layout-grid", "Organize pages", Grid),
             ("undo-2", "Undo", Undo),
             ("redo-2", "Redo", Redo),
@@ -180,6 +183,7 @@ fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
             panels::add_image_tool(),
             panels::qr_tool(),
             panels::artwork_tool(),
+            panels::studio_tool(),
             ("layout-grid", "Organize pages", Grid),
             ("printer", "Print", Ask(Form::Print)),
         ],
@@ -326,6 +330,7 @@ impl Editor {
                 ("Edit comment", "Comment".into(), "Update", Some(s.clone()))
             }
             Form::Reply(_, _) => ("Reply", "Your comment".into(), "Reply", Some(String::new())),
+            Form::Studio(property) => self.studio_dialog(*property),
             Form::Field(i) => self.form_dialog(*i),
             Form::DuplicateFields(..) => (
                 "Duplicate pages",
@@ -621,6 +626,7 @@ impl Editor {
                 },
                 cx,
             )?,
+            Form::Studio(property) => self.studio_set_property(property, text.trim(), cx)?,
             Form::Field(i) => {
                 let options = d.field_options.clone();
                 self.apply_field(i, options.as_ref(), text, cx)?;
@@ -689,7 +695,13 @@ impl Editor {
         } else {
             width < 600.
         };
-        let short = printing && viewport.height < px(460.);
+        let suggestion = match d.form {
+            Form::Studio(forms::studio::Property::Suggestion { index, kind }) => {
+                Some((index, kind))
+            }
+            _ => None,
+        };
+        let short = (printing || suggestion.is_some()) && viewport.height < px(460.);
         let padding = px(if compact { 16. } else { 24. });
         let cancel = !palette && !matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
         let narrow = width < 530.;
@@ -789,7 +801,9 @@ impl Editor {
         let mut body = col()
             .id("dialog-body")
             .when(
-                (compact && !palette && !printing) || matches!(d.form, Form::QrCode),
+                (compact && !palette && !printing)
+                    || suggestion.is_some()
+                    || matches!(d.form, Form::QrCode),
                 |s| s.overflow_y_scroll(),
             )
             .min_h_0()
@@ -860,7 +874,13 @@ impl Editor {
                 }
                 // Use the existing dialog padding for the gutter so the input
                 // border still aligns with the title and footer actions.
-                let gap = if palette { 14. } else { 20. };
+                let gap = if suggestion.is_some() {
+                    6.
+                } else if palette {
+                    14.
+                } else {
+                    20.
+                };
                 s.child(
                     field
                         .m(px(-ui::FIELD_GUTTER))
@@ -870,6 +890,10 @@ impl Editor {
             .when(matches!(d.form, Form::QrCode), |s| {
                 enabled = d.qr.is_some();
                 s.child(self.qr_preview(d.qr.as_ref()))
+            })
+            .when_some(suggestion, |s, (index, kind)| {
+                s.children(validation.take())
+                    .child(self.suggestion_type_picker(index, kind, compact, cx))
             })
             .children(self.form_extra(d, cx))
             .children(self.stamp_controls(d, compact, cx))
@@ -966,6 +990,8 @@ impl Editor {
             .w_full()
             .max_w(px(if printing && !compact {
                 920.
+            } else if suggestion.is_some() {
+                416.
             } else if d.settings.is_some() {
                 892.
             } else {

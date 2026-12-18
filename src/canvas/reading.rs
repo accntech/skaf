@@ -224,7 +224,8 @@ impl Editor {
     }
 
     fn can_follow_scroll(&self, cx: &App) -> bool {
-        self.gesture.is_none()
+        !self.studio.dragging()
+            && self.gesture.is_none()
             && !self.markup.moving()
             && !self.component_dragging()
             && !self.content.is_editing()
@@ -502,7 +503,12 @@ impl Editor {
         }
     }
 
-    pub(super) fn continuous_paper(&self, viewport: Bounds<Pixels>, cx: &Context<Self>) -> Div {
+    pub(super) fn continuous_paper(
+        &self,
+        viewport: Bounds<Pixels>,
+        studio_strip: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         let c = self.colors();
         let active = self.page();
         let stack = &self.page_stack;
@@ -512,7 +518,7 @@ impl Editor {
             .children(stack.visible.clone().map(|n| {
                 let sheet = stack.sheets[n];
                 let paper = if n == active {
-                    self.active_paper(n, viewport, cx)
+                    self.active_paper(n, viewport, studio_strip, cx)
                 } else {
                     div()
                         .id(("reading-paper", n))
@@ -522,6 +528,7 @@ impl Editor {
                         .when_some(self.preview.image(n, true), |s, image| {
                             s.child(img(image).size_full())
                         })
+                        .children(self.studio_overlay(n, sheet.scale, false))
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, event, w, cx| {

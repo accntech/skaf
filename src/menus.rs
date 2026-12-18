@@ -174,6 +174,7 @@ impl Editor {
             && self.inline_field.is_none()
             && !self.page_input.focus_handle(cx).is_focused(window)
             && !self.search.focus_handle(cx).is_focused(window)
+            && !self.studio_property_input_focused(window, cx)
             && !self.markup.input_focused(window, cx)
             && !self
                 .split_setup

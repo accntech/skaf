@@ -1,12 +1,14 @@
 //! Form controls for PDF widgets, including value selection and page navigation.
 use super::*;
 use baya_pdf_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
+use std::collections::BTreeMap;
 use ui::{bind, control};
 
 mod inline;
+pub(crate) mod studio;
 pub(crate) use inline::ActiveField;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Target {
     field: usize,
     widget: Option<usize>,
@@ -73,12 +75,118 @@ fn field_pages(fields: &[FormField]) -> FieldPages {
     pages
 }
 
-fn field_location(field: &FormField, widget: Option<&FormWidget>, pages: &FieldPages) -> String {
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FieldSection {
+    Page(usize),
+    Document,
+}
+
+impl FieldSection {
+    fn for_widget(widget: Option<&FormWidget>) -> Self {
+        widget
+            .and_then(|w| w.page)
+            .map_or(Self::Document, Self::Page)
+    }
+
+    fn label(self) -> String {
+        match self {
+            Self::Page(page) => format!("Page {}", page + 1),
+            Self::Document => "Document fields".into(),
+        }
+    }
+}
+
+fn field_rows_by_page(fields: &[FormField]) -> BTreeMap<FieldSection, Vec<(usize, Target)>> {
+    let mut sections = BTreeMap::<_, Vec<_>>::new();
+    let mut radio_groups = BTreeSet::new();
+    for (index, target) in targets(fields).into_iter().enumerate() {
+        let Some((field, widget)) = target.resolve(fields) else {
+            continue;
+        };
+        let section = FieldSection::for_widget(widget);
+        if field.kind == FormFieldKind::Radio && !radio_groups.insert((&field.name, section)) {
+            continue;
+        }
+        sections.entry(section).or_default().push((index, target));
+    }
+    sections
+}
+
+fn field_label(field: &FormField, index: usize) -> String {
+    if let Some(tooltip) = field
+        .tooltip
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return tooltip.into();
+    }
+    let name = field.name.trim();
+    let leaf = name.rsplit('.').next().unwrap_or(name).trim();
+    let stem = leaf
+        .trim_end_matches(|ch: char| ch.is_ascii_digit())
+        .trim_end_matches([' ', '_', '-'])
+        .to_ascii_lowercase();
+    let generic = stem.len() < leaf.len()
+        && matches!(
+            stem.as_str(),
+            "field"
+                | "text"
+                | "textfield"
+                | "text field"
+                | "textbox"
+                | "text box"
+                | "group"
+                | "radio"
+                | "radio button"
+                | "checkbox"
+                | "check box"
+                | "button"
+                | "combo"
+                | "combobox"
+                | "combo box"
+                | "dropdown"
+                | "listbox"
+                | "list box"
+                | "signature"
+        );
+    if !generic && leaf.chars().any(char::is_alphabetic) {
+        return name.into();
+    }
+    let kind = match field.kind {
+        FormFieldKind::Text => "text field",
+        FormFieldKind::CheckBox => "checkbox",
+        FormFieldKind::Radio => "option group",
+        FormFieldKind::PushButton => "button",
+        FormFieldKind::Combo => "dropdown",
+        FormFieldKind::List => "list",
+        FormFieldKind::Signature => "signature field",
+    };
+    format!("Unnamed {kind} {}", index + 1)
+}
+
+fn number_repeated_labels(labels: &mut [String]) {
+    let mut counts = HashMap::<String, usize>::new();
+    for label in labels.iter() {
+        *counts.entry(label.clone()).or_default() += 1;
+    }
+    let mut occurrences = HashMap::<String, usize>::new();
+    for label in labels {
+        let count = counts[label];
+        if count > 1 {
+            let occurrence = occurrences.entry(label.clone()).or_default();
+            *occurrence += 1;
+            *label = format!("{label} ({occurrence} of {count})");
+        }
+    }
+}
+
+fn shared_answer(
+    field: &FormField,
+    widget: Option<&FormWidget>,
+    pages: &FieldPages,
+) -> Option<String> {
     let page = widget.and_then(|w| w.page);
-    let mut detail = page.map_or_else(
-        || "Document field".into(),
-        |page| format!("Page {}", page + 1),
-    );
     let linked = pages
         .get(&field.name)
         .into_iter()
@@ -90,7 +198,7 @@ fn field_location(field: &FormField, widget: Option<&FormWidget>, pages: &FieldP
         .take(4)
         .map(|other| (other + 1).to_string())
         .collect();
-    if !shown.is_empty() {
+    (!shown.is_empty()).then(|| {
         let extra = linked.count() - shown.len();
         let suffix = if extra > 0 {
             format!(" +{extra} more")
@@ -102,15 +210,27 @@ fn field_location(field: &FormField, widget: Option<&FormWidget>, pages: &FieldP
         } else {
             "pages"
         };
-        detail.push_str(&format!(
-            " · Shares its answer with {label} {}{suffix}",
+        format!(
+            "Shares its answer with {label} {}{suffix}",
             shown.join(", ")
-        ));
+        )
+    })
+}
+
+fn field_details(
+    field: &FormField,
+    widget: Option<&FormWidget>,
+    pages: &FieldPages,
+) -> Vec<String> {
+    let mut details = Vec::new();
+    if field.has(field_flags::REQUIRED) {
+        details.push("Required".into());
     }
     if !editable(field, widget) {
-        detail.push_str(" · Read only");
+        details.push("Read only".into());
     }
-    detail
+    details.extend(shared_answer(field, widget, pages));
+    details
 }
 
 fn display_values(field: &FormField, widget: Option<usize>) -> String {
@@ -121,7 +241,8 @@ fn display_values(field: &FormField, widget: Option<usize>) -> String {
         FormFieldKind::Combo | FormFieldKind::List if !field.selected.is_empty() => field
             .selected
             .iter()
-            .filter_map(|&row| field.options.get(row).map(|(_, label)| label.as_str()))
+            .filter_map(|&row| field.options.get(row))
+            .map(|(value, label)| if label.is_empty() { value } else { label }.as_str())
             .collect::<Vec<_>>()
             .join(", "),
         FormFieldKind::CheckBox => {
@@ -134,7 +255,13 @@ fn display_values(field: &FormField, widget: Option<usize>) -> String {
         _ => field.value.join(", "),
     };
     if displayed.is_empty() {
-        "Empty".into()
+        match field.kind {
+            FormFieldKind::Combo | FormFieldKind::List | FormFieldKind::Radio => {
+                "No option selected"
+            }
+            _ => "Blank",
+        }
+        .into()
     } else {
         displayed
     }
@@ -342,10 +469,15 @@ impl FieldOptions {
 }
 
 impl Editor {
-    fn form_field_at(&self, index: usize) -> Option<(&FormField, Option<usize>)> {
+    fn form_entry_at(&self, index: usize) -> Option<(&FormField, Target)> {
         let fields = &self.doc()?.form;
         let target = *targets(fields).get(index)?;
         let field = fields.get(target.field)?;
+        Some((field, target))
+    }
+
+    fn form_field_at(&self, index: usize) -> Option<(&FormField, Option<usize>)> {
+        let (field, target) = self.form_entry_at(index)?;
         Some((field, target.widget))
     }
 
@@ -358,8 +490,12 @@ impl Editor {
     }
 
     pub(crate) fn form_hit(&self, page: usize, point: [f64; 2]) -> Option<usize> {
+        self.form_target_at(page, point).map(|(index, _)| index)
+    }
+
+    fn form_target_at(&self, page: usize, point: [f64; 2]) -> Option<(usize, Target)> {
         let fields = &self.doc()?.form;
-        targets(fields).iter().position(|target| {
+        targets(fields).into_iter().enumerate().find(|(_, target)| {
             let Some((_, Some(widget))) = target.resolve(fields) else {
                 return false;
             };
@@ -369,56 +505,76 @@ impl Editor {
     }
 
     pub(crate) fn form_rows(&self, cx: &Context<Self>) -> Div {
-        let mut list = col().gap(px(3.));
+        let mut list = col().gap(px(10.));
         let Some(doc) = self.doc() else { return list };
         let fields = &doc.form;
         let pages = field_pages(fields);
         let c = self.colors();
-        let mut radio_groups = BTreeSet::new();
-        for (i, target) in targets(fields).into_iter().enumerate() {
-            let Some((field, widget)) = target.resolve(fields) else {
-                continue;
+        for (section, targets) in field_rows_by_page(fields) {
+            let heading = section.label();
+            let id: ElementId = match section {
+                FieldSection::Page(page) => ("form-page", page).into(),
+                FieldSection::Document => "form-document".into(),
             };
-            // List each radio group once per page in the inspector.
-            if field.kind == FormFieldKind::Radio
-                && !radio_groups.insert((&field.name, widget.and_then(|w| w.page)))
-            {
-                continue;
-            }
-            let location = field_location(field, widget, &pages);
-            let value = display_values(field, target.widget);
-            let contents = col()
-                .w_full()
-                .min_w_0()
-                .gap(px(4.))
+            let mut group = col()
+                .id(id)
+                .role(Role::Group)
+                .aria_label(heading.clone())
+                .gap(px(3.))
                 .child(
                     div()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(field.name.clone()),
-                )
-                .child(div().text_color(c.muted).child(value))
-                .child(
-                    div()
-                        .text_size(px(11.))
-                        .line_height(px(15.))
+                        .px(px(10.))
                         .text_color(c.muted)
-                        .child(location.clone()),
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(heading.clone()),
                 );
-            if editable(field, widget) {
-                list = list.child(
-                    bind(
-                        ("field", i),
-                        format!("{} · {location}", field.name),
-                        Command::Field(i),
-                        cx,
-                    )
-                    .p(px(10.))
+            let rows: Vec<_> = targets
+                .into_iter()
+                .filter_map(|(index, target)| {
+                    let (field, widget) = target.resolve(fields)?;
+                    Some((index, target, field, widget))
+                })
+                .collect();
+            let mut labels: Vec<_> = rows
+                .iter()
+                .map(|(_, target, field, _)| field_label(field, target.field))
+                .collect();
+            number_repeated_labels(&mut labels);
+            for ((index, target, field, widget), label) in rows.into_iter().zip(labels) {
+                let value = display_values(field, target.widget);
+                let details = field_details(field, widget, &pages);
+                let aria_label = [label.clone(), value.clone(), heading.clone()]
+                    .into_iter()
+                    .chain(details.iter().cloned())
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let contents = col()
                     .w_full()
-                    .child(contents),
-                );
-            } else {
-                list = list.child(div().p(px(10.)).child(contents));
+                    .min_w_0()
+                    .gap(px(3.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child(label))
+                    .child(div().text_color(c.muted).child(value))
+                    .when(!details.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(c.muted)
+                                .child(details.join(" · ")),
+                        )
+                    });
+                group = if editable(field, widget) {
+                    group.child(
+                        bind(("field", index), aria_label, Command::Field(index), cx)
+                            .p(px(10.))
+                            .w_full()
+                            .child(contents),
+                    )
+                } else {
+                    group.child(div().p(px(10.)).child(contents))
+                };
             }
+            list = list.child(group);
         }
         list
     }
@@ -427,7 +583,7 @@ impl Editor {
         &self,
         index: usize,
     ) -> (&'static str, String, &'static str, Option<String>) {
-        let Some((field, widget)) = self.form_field_at(index) else {
+        let Some((field, target)) = self.form_entry_at(index) else {
             return (
                 "Fill field",
                 "This field is no longer available.".into(),
@@ -435,13 +591,12 @@ impl Editor {
                 Some(String::new()),
             );
         };
-        let location = self.doc().map_or_else(String::new, |doc| {
-            field_location(
-                field,
-                widget.and_then(|i| field.widgets.get(i)),
-                &field_pages(&doc.form),
-            )
-        });
+        let widget = target.widget.and_then(|i| field.widgets.get(i));
+        let section = FieldSection::for_widget(widget).label();
+        let mut location = vec![section];
+        if let Some(doc) = self.doc() {
+            location.extend(field_details(field, widget, &field_pages(&doc.form)));
+        }
         let initial = match field.kind {
             FormFieldKind::Text => Some(field.value.first().cloned().unwrap_or_default()),
             FormFieldKind::Combo if field.has(field_flags::EDIT) => Some(
@@ -456,7 +611,11 @@ impl Editor {
         };
         (
             "Fill field",
-            format!("{}\n{location}", field.name),
+            format!(
+                "{}\n{}",
+                field_label(field, target.field),
+                location.join(" · ")
+            ),
             "Apply",
             initial,
         )
@@ -704,6 +863,7 @@ impl Editor {
         let backwards = modifiers.shift;
         let Some(d) = self.dialog.as_mut() else {
             if key == "tab"
+                && !self.in_studio()
                 && self.tool == Tool::Select
                 && !self.grid
                 && self.focus.is_focused(w)
@@ -1005,14 +1165,126 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Edit, Editor, FieldValue, Panel, Root};
+    use super::{
+        Command, Edit, Editor, FieldSection, FieldValue, Panel, Root, display_values,
+        field_details, field_label, field_pages, field_rows_by_page, number_repeated_labels,
+        targets,
+    };
     use crate::document::Preferences;
-    use baya_pdf_engine::{Changes, FieldProps, NewField, Protection};
+    use baya_pdf_engine::{Changes, FieldProps, NewField, Protection, Session};
     use gpui::{
         AppContext as _, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point, px,
         size,
     };
     use gpui_component::input::{Copy, Cut};
+
+    #[test]
+    fn repeated_field_labels_are_numbered_in_page_order() {
+        let mut labels = ["Phone".into(), "Address".into(), "Phone".into()];
+        number_repeated_labels(&mut labels);
+        assert_eq!(labels, ["Phone (1 of 2)", "Address", "Phone (2 of 2)"]);
+    }
+
+    #[test]
+    fn fill_and_sign_labels_and_groups_keep_original_field_targets() {
+        let mut session = Session::new();
+        let bytes = session.create_blank(400., 500., 2).unwrap();
+        let id = session.open_new("Field names.pdf", bytes).unwrap();
+        let text = NewField::Text { multiline: false };
+        for (page, name, rect, kind) in [
+            (1, "Text1", [20., 60., 200., 82.], text.clone()),
+            (
+                0,
+                "14 Telephone Number",
+                [20., 130., 200., 152.],
+                text.clone(),
+            ),
+            (0, "2026", [20., 100., 200., 122.], text),
+            (
+                1,
+                "Group1",
+                [20., 105., 40., 125.],
+                NewField::Radio {
+                    group: Some("Group1".into()),
+                    export: "Yes".into(),
+                },
+            ),
+            (
+                1,
+                "Group1",
+                [70., 105., 90., 125.],
+                NewField::Radio {
+                    group: Some("Group1".into()),
+                    export: "No".into(),
+                },
+            ),
+        ] {
+            session
+                .apply(
+                    id,
+                    Edit::AddField {
+                        page,
+                        rect,
+                        kind,
+                        name: Some(name.into()),
+                    },
+                )
+                .unwrap();
+        }
+        session
+            .apply(
+                id,
+                Edit::SetFieldProps {
+                    name: "Text1".into(),
+                    props: Box::new(FieldProps {
+                        tooltip: Some("Taxpayer name".into()),
+                        required: Some(true),
+                        ..Default::default()
+                    }),
+                },
+            )
+            .unwrap();
+
+        let mut fields = session.get(id).unwrap().form.to_vec();
+        let mut document_field = fields[0].clone();
+        document_field.widgets.clear();
+        fields.push(document_field);
+        let ordered = targets(&fields);
+        let sections = field_rows_by_page(&fields);
+        assert!(sections.keys().copied().eq([
+            FieldSection::Page(0),
+            FieldSection::Page(1),
+            FieldSection::Document
+        ]));
+        assert_eq!(sections[&FieldSection::Page(1)].len(), 2);
+        assert_eq!(sections[&FieldSection::Document].len(), 1);
+        for (&section, rows) in &sections {
+            for &(index, target) in rows {
+                assert!(ordered[index] == target);
+                let (field, widget) = target.resolve(&fields).unwrap();
+                assert!(FieldSection::for_widget(widget) == section);
+                let label = field_label(field, target.field);
+                match field.name.as_str() {
+                    "Text1" => {
+                        assert_eq!(label, "Taxpayer name");
+                        assert_eq!(display_values(field, target.widget), "Blank");
+                        assert!(
+                            field_details(field, widget, &field_pages(&fields))
+                                .iter()
+                                .any(|s| s == "Required")
+                        );
+                    }
+                    "14 Telephone Number" => assert_eq!(label, field.name),
+                    "2026" => assert_eq!(label, format!("Unnamed text field {}", target.field + 1)),
+                    "Group1" => {
+                        assert_eq!(label, format!("Unnamed option group {}", target.field + 1));
+                        assert_eq!(display_values(field, target.widget), "No option selected");
+                    }
+                    _ => panic!("Unexpected field {}", field.name),
+                }
+            }
+        }
+    }
 
     #[gpui::test]
     fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {

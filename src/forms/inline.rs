@@ -97,7 +97,10 @@ impl ActiveField {
     }
 }
 
-fn widget_rect(info: &baya_pdf_engine::render::PageInfo, widget: &FormWidget) -> [f64; 4] {
+pub(super) fn widget_rect(
+    info: &baya_pdf_engine::render::PageInfo,
+    widget: &FormWidget,
+) -> [f64; 4] {
     let [left, bottom, right, top] = widget.rect;
     let [ax, ay] = info.user_to_view_f64(left, bottom);
     let [bx, by] = info.user_to_view_f64(right, top);
@@ -505,7 +508,10 @@ impl Editor {
         let Some(info) = doc.info.pages.get(page) else {
             return vec![];
         };
-        let Some((field, Some(i))) = self.form_field_at(active.index) else {
+        let Some((field, target)) = self.form_entry_at(active.index) else {
+            return vec![];
+        };
+        let Some(i) = target.widget else {
             return vec![];
         };
         let Some(widget) = field
@@ -527,7 +533,7 @@ impl Editor {
         } else {
             c.accent
         };
-        let label: SharedString = field.tooltip.as_ref().unwrap_or(&field.name).clone().into();
+        let label: SharedString = field_label(field, target.field).into();
         let font = px((12. * self.scale).clamp(8., 24.).min(height));
         let heights = px(height);
         let cover = div()
@@ -701,10 +707,7 @@ impl Editor {
             );
         }
 
-        let location = field_location(field, Some(widget), &field_pages(&doc.form));
-        let linked = location
-            .split_once(" · Shares")
-            .map(|(_, other)| format!("Shares{other}"));
+        let linked = shared_answer(field, Some(widget), &field_pages(&doc.form));
         if let Some((message, error)) = active
             .error
             .clone()
