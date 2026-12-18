@@ -1,6 +1,6 @@
 # Baya PDF desktop editor
 
-The Baya PDF workspace uses shadcn's quiet surfaces, compact controls and Lucide icons. The open PDF is the main focus. On first launch, show an editable, bundled field guide, never a simulated file history.
+The Baya PDF workspace uses shadcn's quiet surfaces, compact controls and Solar Linear icons. The open PDF is the main focus. On first launch, show an editable, bundled field guide, never a simulated file history.
 
 ## Layout
 Use a draggable tab strip, a single command bar, a page navigator to the left and a contextual tool panel to the right. Keep one consistent canvas between them. The zoom and page controls belong to the paper and stay together as panels collapse. At narrow widths the panels can be hidden. Switch to a grid of the actual pages to reorder them.

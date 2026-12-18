@@ -473,8 +473,8 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         [root.join("LICENSE")],
     )?;
     notices.add(
-        "Lucide and Feather icons",
-        [root.join("assets/LICENSE-LUCIDE")],
+        "Solar icons",
+        [root.join("assets/LICENSE-SOLAR")],
     )?;
     notices.add("Tabler UI file icon", [root.join("assets/tabler/LICENSE")])?;
     let craft_fonts = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from);
@@ -526,7 +526,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         (root.join("LICENSE"), "LICENSE"),
         (root.join("cli/LICENSE-MIT"), "LICENSE-MIT"),
         (root.join("cli/NOTICE.md"), "NOTICE.md"),
-        (root.join("assets/LICENSE-LUCIDE"), "LICENSE-LUCIDE"),
+        (root.join("assets/LICENSE-SOLAR"), "LICENSE-SOLAR"),
         (
             package_directory(&dirs, "gpui")?.join("LICENSE-APACHE"),
             "LICENSE-APACHE",

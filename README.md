@@ -123,4 +123,4 @@ The macOS packaging script uses `cargo xtask licenses` to collect notices for th
 
 ## Sources
 
-See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and the bundled Lucide icons from GPUI Kit. The editor has its own baya weaver mark and an original sample document. Rebuild the latter with `cargo xtask guide`.
+See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and bundled [Solar icons](assets/LICENSE-SOLAR). The editor has its own baya weaver mark and an original sample document. Rebuild the latter with `cargo xtask guide`.

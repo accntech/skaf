@@ -94,8 +94,9 @@ mod mac {
     // Coordinates in the 24 × 24 icon view box, from the top left.
     fn hotspot(tool: Tool) -> Option<(u8, u8)> {
         Some(match tool {
-            Tool::Pen | Tool::Underline | Tool::Sign => (2, 22),
-            Tool::Highlight => (3, 20),
+            Tool::Pen | Tool::Underline => (2, 22),
+            Tool::Sign => (4, 22),
+            Tool::Highlight => (4, 16),
             Tool::Box => (7, 7),
             Tool::Note => (4, 4),
             Tool::QrCode => (3, 3),
@@ -123,22 +124,29 @@ mod mac {
         }
         // Give Underline a pen tip and a broken line level with its hotspot.
         let (icon, detail) = if glyph == Tool::Underline.icon() {
-            ("pen", r#"<path d="M4 16l4 4 M12 22h4.5 M21 22h.5"/>"#)
-        } else if glyph == Tool::Sign.icon() {
-            ("pen-line", "")
+            (
+                "pencil",
+                r#"<path d="M12 22h4.5 M21 22h.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>"#,
+            )
         } else {
             (glyph, "")
         };
         let path = format!("icons/{icon}.svg");
-        let bytes = gpui_kit_assets::AllAssets.load(&path).ok()??;
+        let bytes = crate::icons::SolarIcons.load(&path).ok()??;
         let svg = std::str::from_utf8(&bytes).ok()?;
-        // Reuse the bundled Lucide paths verbatim. A white keyline
-        // keeps the monochrome pointer readable over scans and dark artwork.
         let (root, body) = svg.split_once('>')?;
-        let glyph = body.trim().strip_suffix("</svg>")?;
-        Some(format!(
-            r##"{root}><g stroke="white" stroke-width="4">{glyph}{detail}</g><g stroke="#18181b">{glyph}{detail}</g></svg>"##
-        ))
+        let body = body.trim().strip_suffix("</svg>")?;
+        let body = format!("{body}{detail}");
+        let ink = body.replace("currentColor", "#18181b");
+        // Use a white backing for the QR code so its mask IDs occur once and
+        // the gaps between modules stay clear. Other cursors use a keyline.
+        let backing = if glyph == Tool::QrCode.icon() {
+            r#"<rect x="0.5" y="0.5" width="23" height="23" rx="5" fill="white"/>"#.to_owned()
+        } else {
+            body.replace("currentColor", "white")
+                .replace(r#"stroke-width="1.5""#, r#"stroke-width="4""#)
+        };
+        Some(format!("{root}>{backing}{ink}</svg>"))
     }
 
     fn tool_cursor(tool: Tool, glyph: &str) -> Option<Retained<NSCursor>> {

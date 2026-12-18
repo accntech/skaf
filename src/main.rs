@@ -11,6 +11,7 @@ mod document;
 mod editing;
 mod file_picker;
 mod forms;
+mod icons;
 mod markup;
 mod menus;
 mod motion;
@@ -670,7 +671,7 @@ fn main() {
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    let app = gpui_platform::application().with_assets(gpui_kit_assets::AllAssets);
+    let app = gpui_platform::application().with_assets(crate::icons::SolarIcons);
     let (send, receive) = async_channel::unbounded::<Vec<PathBuf>>();
     app.on_open_urls(move |urls| {
         let paths = urls

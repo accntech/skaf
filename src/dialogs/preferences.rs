@@ -1302,7 +1302,7 @@ mod tests {
             ] {
                 let mut cx = gpui::HeadlessAppContext::with_platform(
                     gpui_platform::current_text_system(),
-                    Arc::new(gpui_kit_assets::AllAssets),
+                    Arc::new(crate::icons::SolarIcons),
                     gpui_platform::current_headless_renderer,
                 );
                 cx.update(|cx| {

@@ -22,7 +22,7 @@ fn capture_form_studio() -> anyhow::Result<()> {
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
-            std::sync::Arc::new(gpui_kit_assets::AllAssets),
+            std::sync::Arc::new(crate::icons::SolarIcons),
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {

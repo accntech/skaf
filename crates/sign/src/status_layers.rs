@@ -13,7 +13,7 @@
 //! a stream shared between widgets or fields never shows one signature's state on another. Saving
 //! writes the working file, so signed bytes stay as they were.
 //!
-//! The icons are the Lucide ones the Signatures panel uses (`assets/icons`).
+//! The regenerated verdicts use Solar icons.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -159,22 +159,27 @@ pub const fn status_rgb(status: Status) -> [u8; 3] {
     }
 }
 
-// The icons as PDF path operators, in Lucide's own 24-unit, y-down space; `icon_ops` flips and
-// scales them into a layer. Converted from lucide-static 1.49.0 (ISC; `assets/icons/*.svg`):
-// each circle `cx=12 cy=12 r=10` is four cubics with k = 0.5522847498·r, and each arc of
-// triangle-alert's `d` is split into ≤90° cubics per SVG 1.1 §F.6.5. Stroke width 2, round caps
-// and joins, no fill, as in the SVGs.
+// Solar Linear icons (480 Design, CC BY 4.0) converted to PDF path operators.
+// Coordinates stay in the original 24-unit, y-down view box.
 
-/// `circle-check.svg`: `<circle cx="12" cy="12" r="10"/>`, `<path d="m16 9-5.5 5.5L8 12"/>`.
-const CIRCLE_CHECK: &str =
-    "22 12 m 22 17.523 17.523 22 12 22 c 6.477 22 2 17.523 2 12 c 2 6.477 6.477 2 12 2 c 17.523 2 22 6.477 22 12 c h S 16 9 m 10.5 14.5 l 8 12 l S";
+/// `check-circle-linear`.
+const CIRCLE_CHECK: &str = concat!(
+    "22 12 m 22 17.52285 17.52285 22 12 22 c 6.47715 22 2 17.52285 2 12 c 2 6.47715 6.47715 2 12 2 c 17.52285 2 22 6.47715 22 12 c h S ",
+    "8.5 12.5 m 10.5 14.5 l 15.5 9.5 l S",
+);
 
-/// `triangle-alert.svg`: `<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/>`,
-/// `<path d="M12 9v4"/>`, `<path d="M12 17h.01"/>`.
-const TRIANGLE_ALERT: &str = "21.73 18 m 13.73 4 l 13.375 3.373 12.71 2.986 11.99 2.986 c 11.27 2.986 10.605 3.373 10.25 4 c 2.25 18 l 1.891 18.622 1.893 19.388 2.254 20.008 c 2.616 20.628 3.282 21.006 4 21 c 20 21 l 20.714 20.999 21.374 20.618 21.731 19.999 c 22.087 19.38 22.087 18.618 21.73 18 c h S 12 9 m 12 13 l S 12 17 m 12.01 17 l S";
+/// `danger-triangle-linear`.
+const TRIANGLE_ALERT: &str = concat!(
+    "11.6363 21 m 12.3637 21 l 17.7864 21 20.4978 21 21.5937 19.428 c 22.6897 17.856 21.4771 15.7061 19.0519 11.4063 c 18.6883 10.7615 l 15.7699 5.58716 14.3107 3 12 3 c 9.68925 3 8.23007 5.58716 5.31171 10.7615 c 4.94805 11.4063 l 2.52291 15.7061 1.31034 17.856 2.40626 19.428 c 3.50217 21 6.21356 21 11.6363 21 c h S ",
+    "12 8 m 12 13 l S ",
+    "12 16 m 12.0001 16 l S",
+);
 
-/// `circle-x.svg`: `<circle cx="12" cy="12" r="10"/>`, `<path d="m15 9-6 6"/>`, `<path d="m9 9 6 6"/>`.
-const CIRCLE_X: &str = "22 12 m 22 17.523 17.523 22 12 22 c 6.477 22 2 17.523 2 12 c 2 6.477 6.477 2 12 2 c 17.523 2 22 6.477 22 12 c h S 15 9 m 9 15 l S 9 9 m 15 15 l S";
+/// `close-circle-linear`.
+const CIRCLE_X: &str = concat!(
+    "22 12 m 22 17.52285 17.52285 22 12 22 c 6.47715 22 2 17.52285 2 12 c 2 6.47715 6.47715 2 12 2 c 17.52285 2 22 6.47715 22 12 c h S ",
+    "14.5 9.50002 m 12 12 l 12 12 m 9.5 14.5 l 12 12 m 9.49998 9.5 l 12 12 m 14.5 14.5 l S",
+);
 
 /// Decoded bytes read from an `/N` or layer-form stream at most: appearances are kilobytes, and
 /// anything bigger is damage, which only costs the widget its regeneration.
@@ -533,8 +538,8 @@ fn set_xobjects(doc: &Document, dict: &mut Dict, xobjects: Dict) {
     dict.set(b"Resources".to_vec(), private);
 }
 
-/// A Lucide icon stroked in `rgb`, as large as fits in `bbox` and centred in it. The path is in
-/// Lucide's 24-unit, y-down space, so the `cm` scales it and flips it about the top edge.
+/// A Solar icon stroked in `rgb`, as large as fits in `bbox` and centred in it. The path is in
+/// Solar's 24-unit, y-down space, so the `cm` scales it and flips it about the top edge.
 fn icon_ops(path: &str, rgb: [u8; 3], bbox: &[f64; 4]) -> Option<Vec<u8>> {
     let width = bbox[2] - bbox[0];
     let height = bbox[3] - bbox[1];
@@ -548,7 +553,7 @@ fn icon_ops(path: &str, rgb: [u8; 3], bbox: &[f64; 4]) -> Option<Vec<u8>> {
     let mut content = Vec::with_capacity(path.len() + 128);
     content.extend_from_slice(b"q\n");
     operands(&mut content, &rgb.map(|value| f64::from(value) / 255.0), b"RG");
-    content.extend_from_slice(b"2 w\n1 J\n1 j\n");
+    content.extend_from_slice(b"1.5 w\n1 J\n1 j\n");
     operands(&mut content, &[scale, 0.0, 0.0, -scale, x, y], b"cm");
     content.extend_from_slice(path.as_bytes());
     content.extend_from_slice(b"\nQ\n");
@@ -1084,7 +1089,7 @@ mod tests {
 
     #[test]
     fn the_icon_fills_the_layer_square_flipped_into_pdf_space() {
-        // n1 is 100×100 units: 24 Lucide units scale by 100/24 and y flips about the top edge.
+        // n1 is 100×100 units: 24 Solar units scale by 100/24 and y flips about the top edge.
         let mut doc = Fixture::layered().open();
         show(&mut doc, Status::Valid);
         assert!(drawn(&doc, 4, b"n1").contains("4.1667 0 0 -4.1667 0 100 cm"), "{}", drawn(&doc, 4, b"n1"));

@@ -3059,7 +3059,7 @@ fn flattening_bakes_a_visible_nonprinting_sticky_note_into_page_content() {
             Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: String::new() }),
         )
         .unwrap();
-    // The folded note is an outline. Sample the left stroke and the open interior.
+    // Sample the document outline and the open interior to the left of its text lines.
     assert_eq!(pixel(&session, id, 0, 35, 85), [255; 4]);
     let before = pixel(&session, id, 0, 32, 85);
     assert_ne!(before, [255; 4], "the note remains visible on screen");
@@ -3081,7 +3081,7 @@ fn star_note_fills_the_symbol_only_and_rotates_after_reopening() {
     assert_eq!(pixel(&session, id, 0, 100, 110), [0, 255, 0, 255]);
     assert_eq!(pixel(&session, id, 0, 55, 155), [255; 4]);
     assert_eq!(pixel(&session, id, 0, 100, 146), [0, 255, 0, 255]);
-    assert_eq!(pixel(&session, id, 0, 100, 68), [255; 4]);
+    assert_eq!(pixel(&session, id, 0, 100, 63), [255; 4]);
     session.apply(id, Edit::TransformNote { page: 0, index: 0, rect: [40., 50., 160., 170.], angle: 90., aspect: 1. }).unwrap();
     let mut reopened = Session::new();
     let saved = reopened.open("star.pdf", None, session.save_bytes(id).unwrap(), None).unwrap();
@@ -3089,7 +3089,7 @@ fn star_note_fills_the_symbol_only_and_rotates_after_reopening() {
     assert_eq!(pixel(&reopened, saved, 0, 100, 110), [0, 255, 0, 255]);
     assert_eq!(pixel(&reopened, saved, 0, 55, 155), [255; 4]);
     assert_eq!(pixel(&reopened, saved, 0, 136, 110), [0, 255, 0, 255]);
-    assert_eq!(pixel(&reopened, saved, 0, 58, 110), [255; 4]);
+    assert_eq!(pixel(&reopened, saved, 0, 53, 110), [255; 4]);
     session.undo(id).unwrap();
     assert_eq!(session.get(id).unwrap().note_orientation(0, 0), Some([0., 1.]));
 }
@@ -3104,10 +3104,10 @@ fn sticky_note_background_can_be_cleared_without_hiding_the_icon() {
     let mut reopened = Session::new();
     let id = reopened.open("notes.pdf", None, session.save_bytes(id).unwrap(), None).unwrap();
     assert_eq!(reopened.get(id).unwrap().comment_props(0, 0).unwrap().fill, Some(yellow));
-    assert_eq!(pixel(&reopened, id, 0, 40, 85), [255, 255, 0, 255]);
+    assert_eq!(pixel(&reopened, id, 0, 45, 85), [255, 255, 0, 255]);
     reopened.apply(id, Edit::FillAnnotation { page: 0, index: 0, fill: None }).unwrap();
     reopened.undo(id).unwrap();
-    assert_eq!(pixel(&reopened, id, 0, 40, 85), [255, 255, 0, 255]);
+    assert_eq!(pixel(&reopened, id, 0, 45, 85), [255, 255, 0, 255]);
     reopened.redo(id).unwrap();
     let mut saved = Session::new();
     let id = saved.open("clear.pdf", None, reopened.save_bytes(id).unwrap(), None).unwrap();
@@ -3115,7 +3115,7 @@ fn sticky_note_background_can_be_cleared_without_hiding_the_icon() {
     assert_eq!(doc.comment_props(0, 0).unwrap().fill, None);
     assert!(!doc.note_has_original_background(0, 0));
     assert_eq!(doc.info.annotations[0].contents.as_deref(), Some("Review"));
-    assert_eq!(pixel(&saved, id, 0, 40, 85), [255; 4]);
+    assert_eq!(pixel(&saved, id, 0, 45, 85), [255; 4]);
     assert_ne!(pixel(&saved, id, 0, 32, 85), [255; 4]);
 }
 
