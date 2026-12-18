@@ -244,6 +244,7 @@ impl Editor {
         let tab = |id: &'static str, selected: bool| {
             let c1 = c;
             control(id, id, c)
+                .without_pressed_fill()
                 .debug_selector(move || id.into())
                 .h(px(29.))
                 .justify_center()
@@ -632,6 +633,7 @@ impl Editor {
         }
         inner.children(info.layers.iter().enumerate().map(|(i, l)| {
             bind(("layer", i), l.name.clone(), Layer(i), cx)
+                .without_pressed_fill()
                 .w_full()
                 .p(px(9.))
                 .gap(px(8.))

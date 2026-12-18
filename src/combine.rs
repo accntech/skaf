@@ -1406,7 +1406,12 @@ fn folder_files(folders: Vec<PathBuf>) -> Result<Vec<PathBuf>> {
 }
 
 impl Editor {
-    pub(super) fn combine_view(&mut self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn combine_view(
+        &mut self,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         if !cx.has_active_drag()
             && let Some(ws) = &mut self.combine
         {
@@ -1672,7 +1677,7 @@ impl Editor {
                 )
             })
             .when_some(ws.overlay, |root, panel| {
-                root.child(self.combine_overlay(panel, width, c, cx))
+                root.child(self.combine_overlay(panel, width, c, window, cx))
             })
     }
 
@@ -1814,6 +1819,7 @@ impl Editor {
             .when(moving, |face| face.opacity(DRAG_SOURCE_OPACITY))
             .child(
                 ui::control(format!("select-{focus_id}"), label, c)
+                    .without_pressed_fill()
                     .size_full()
                     .flex_shrink(1.)
                     .min_w_0()
@@ -2211,7 +2217,8 @@ impl Editor {
         overlay: Overlay,
         width: f32,
         c: Colors,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         use ui::surface::SurfaceExt as _;
 
@@ -2227,6 +2234,11 @@ impl Editor {
             Overlay::Preview(key) => self.combine_preview_content(ws, key, c, cx),
         };
         let source_menu = overlay == Overlay::Sources;
+        let progress = if source_menu {
+            1.
+        } else {
+            motion::overlay("combine-dialog", true, window, cx).progress
+        };
         div()
             .id("combine-overlay")
             .absolute()
@@ -2235,9 +2247,8 @@ impl Editor {
             .items_center()
             .justify_center()
             .occlude()
-            // Keep the menu transparent, but capture before it appears so the
-            // Add open files dialog inherits a clean workspace.
-            .child(ui::dialog_backdrop(c).when(source_menu, |layer| layer.opacity(0.)))
+            .opacity(progress)
+            .when(!source_menu, |s| s.child(ui::dialog_backdrop(c)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |editor, _, w, cx| close(editor, w, cx)),
@@ -2245,6 +2256,9 @@ impl Editor {
             .child(
                 div()
                     .id("combine-overlay-card")
+                    .when(!source_menu, |card| {
+                        card.relative().top(px((1. - progress) * 12.))
+                    })
                     .max_h(relative(0.95))
                     .when(source_menu && !ui::compact_workspace(width), |card| {
                         card.absolute().left(px(144.)).top(px(48.))

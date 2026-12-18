@@ -471,6 +471,7 @@ impl Editor {
             };
             rows = rows.child(
                 control(("inline-field-option", i), item.label.clone(), colors)
+                    .without_pressed_fill()
                     .role(Role::ListBoxOption)
                     .aria_selected(selected)
                     .surface(background, None)
@@ -623,6 +624,7 @@ impl Editor {
                 {
                     let button =
                         control("inline-toggle-choices", format!("Choices for {label}"), c)
+                            .without_pressed_fill()
                             .role(Role::ComboBox)
                             .aria_expanded(options.expanded)
                             .surface(c.bg, None)

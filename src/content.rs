@@ -2074,6 +2074,7 @@ impl Editor {
                 ui::inspector::panel_control(id, label, selected, color, cx, move |e, w, cx| {
                     e.set_text_mode(mode, w, cx);
                 })
+                .without_pressed_fill()
                 .debug_selector(move || id.into())
                 .aria_toggled(selected.into())
                 .flex_1()

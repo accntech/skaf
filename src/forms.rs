@@ -880,6 +880,7 @@ impl Editor {
                     _ => Role::ListBoxOption,
                 };
                 let choice = control(("field-option", row_i), item.label.clone(), c)
+                    .without_pressed_fill()
                     .role(choice_role)
                     .aria_selected(on)
                     .when(
@@ -924,6 +925,7 @@ impl Editor {
                     .to_owned();
                 body = body.child(
                     control("field-combo", label, c)
+                        .without_pressed_fill()
                         .role(Role::ComboBox)
                         .aria_value(summary.clone())
                         .aria_expanded(options.expanded)

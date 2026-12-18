@@ -24,6 +24,7 @@ pub(crate) fn color_picker(
     toggle: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
 ) -> ui::Control {
     panel_control(id, label, open, c, cx, toggle)
+        .without_pressed_fill()
         .flex_1()
         .min_w_0()
         .h(px(31.))
@@ -55,6 +56,7 @@ pub(crate) fn checkbox(
     change: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
 ) -> ui::Control {
     panel_control(id, label, false, c, cx, change)
+        .without_pressed_fill()
         .role(Role::CheckBox)
         .aria_toggled(enabled.into())
         .w_full()
@@ -65,7 +67,7 @@ pub(crate) fn checkbox(
         .child(label)
 }
 
-fn toggle_mark(active: bool, c: Colors) -> Div {
+pub(crate) fn toggle_mark(active: bool, c: Colors) -> Div {
     div()
         .size(px(13.))
         .flex_none()

@@ -16,6 +16,7 @@ impl Editor {
                     cx,
                     move |e, w, cx| e.dispatch(Command::Mode(t), w, cx),
                 )
+                .without_pressed_fill()
                 .aria_toggled((tool == t).into())
                 .flex_1()
                 .min_w_0()
@@ -337,6 +338,7 @@ impl Inspector {
                     s.change_markup(|a| a.style.color = color_channels(color), w, cx);
                 },
             )
+            .without_pressed_fill()
             .aria_toggled(selected.into())
             .flex_1()
             .min_w_0()

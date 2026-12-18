@@ -15,6 +15,7 @@ mod tests;
 pub(crate) use backdrop::dialog_backdrop;
 pub use button::{Button, action_button, btn, button, labeled, tooltip};
 pub(crate) use checkbox::Checkbox;
+pub(crate) use control::reveal_focused;
 pub use control::{Control, control};
 pub use field::{FIELD_GUTTER, digits_only, field, input_height, numeric_input};
 pub(crate) use number::{NumberControl, NumberStyle};
@@ -199,7 +200,7 @@ fn palette(cx: &App) -> Colors {
         .unwrap_or_else(|| Colors::new(cx.theme().mode.is_dark()))
 }
 pub fn active(btn: Control, selected: bool, c: Colors) -> Control {
-    btn.when(selected, |b| {
+    btn.without_pressed_fill().when(selected, |b| {
         b.surface(c.tint, None)
             .text_color(c.accent)
             .aria_selected(true)
@@ -227,6 +228,7 @@ impl Editor {
                 Command::Switch(id),
                 cx,
             )
+            .without_pressed_fill()
             .h(px(if compact { TOUCH_TARGET } else { 33. }))
             .min_w(px(if compact { 112. } else { 95. }))
             .max_w(px(225.))
@@ -433,11 +435,7 @@ impl Editor {
                     let on = self.tool == mode && !self.grid;
                     row()
                         .when(i == 3, |s| s.child(rule(c)))
-                        .child(
-                            btn(tip, mode.icon(), tip, Command::Mode(mode), cx)
-                                .selected(on)
-                                .without_pressed_fill(),
-                        )
+                        .child(btn(tip, mode.icon(), tip, Command::Mode(mode), cx).selected(on))
                         .when(mode == Tool::Text, |s| {
                             s.gap(px(3.)).child(Self::add_image_button("add-image", cx))
                         })
@@ -1051,7 +1049,7 @@ impl Editor {
         {
             self.last_panel = panel;
         }
-        let navigation_drawer = motion::drawer(
+        let navigation_drawer = motion::overlay(
             if self.grid {
                 "compact-page-actions"
             } else {
@@ -1061,7 +1059,7 @@ impl Editor {
             window,
             cx,
         );
-        let inspector_drawer = motion::drawer("compact-inspector", inspector_open, window, cx);
+        let inspector_drawer = motion::overlay("compact-inspector", inspector_open, window, cx);
         let navigation_progress =
             (!focus && compact && !inline_organizer && navigation_drawer.should_render())
                 .then_some(navigation_drawer.progress);
@@ -1118,7 +1116,7 @@ impl Editor {
         } = layout;
         if self.combine_open() {
             window.set_window_title(&format!("Combine files — {APP_NAME}"));
-            root = root.child(self.combine_view(width, cx));
+            root = root.child(self.combine_view(width, window, cx));
         } else if let Some(id) = self.active {
             self.prepare_review_excerpts(cx);
             self.update_canvas(
@@ -1371,18 +1369,19 @@ impl Render for Editor {
         window.set_window_edited(self.dirty());
         root = self.workspace_body(root, layout, window, cx);
         root = self.status_overlay(root, cx);
-        // A startup dialog needs one clean frame of the workspace to blur.
-        if self.dialog.is_some() && !self.focus.is_rendered(window) {
+        // Seed the transition at zero before opening a startup dialog.
+        let open = self.dialog.is_some() && self.focus.is_rendered(window);
+        let progress = motion::dialog(open, window, cx);
+        if !open && self.dialog.is_some() {
             window.request_animation_frame();
             return root;
         }
-        let progress = motion::dialog(self.dialog.is_some(), window, cx);
-        if self.dialog.is_none() && progress <= 0. {
+        if !open && progress == 0. {
             self.closing = None;
         }
-        if let Some(d) = self.dialog.as_ref().or(self.closing.as_ref()) {
-            root = root.child(self.dialog_view(d, progress, window.viewport_size(), cx));
-        }
-        root
+        let Some(d) = self.dialog.as_ref().or(self.closing.as_ref()) else {
+            return root;
+        };
+        root.child(self.dialog_view(d, progress, window.viewport_size(), cx))
     }
 }

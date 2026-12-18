@@ -38,6 +38,34 @@ fn selected_snap_and_fit_share_the_same_fill(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn view_choices_keep_their_hover_fill_on_mouse_down(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(640.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let modifiers = Modifiers::default();
+    for id in ["width", "Bookmarks"] {
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let center = view.debug_bounds(id).unwrap().center();
+        view.simulate_mouse_move(center, None, modifiers);
+        let hovered = fill(&mut view, id);
+        view.simulate_mouse_down(center, MouseButton::Left, modifiers);
+        assert_eq!(fill(&mut view, id), hovered, "pressed {id}");
+        view.simulate_mouse_up(center, MouseButton::Left, modifiers);
+    }
+    assert_eq!(fill(&mut view, "width"), Colors::new(false).tint.into());
+    view.update(|_, cx| assert!(editor.read(cx).bookmarks));
+}
+
+#[gpui::test]
 fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

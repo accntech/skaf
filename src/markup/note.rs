@@ -180,6 +180,7 @@ impl Inspector {
                             )
                         },
                     )
+                    .without_pressed_fill()
                     .aria_toggled(selected.into())
                     .flex_1()
                     .min_w_0()

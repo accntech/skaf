@@ -1527,6 +1527,10 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
             let padding = view.update(|w, _| px(4.).scale(w.scale_factor()));
             assert_eq!(hover.inset(padding), selection.0);
             assert!(surface(&mut view, first, colors.muted).is_none());
+            view.simulate_mouse_down(cell.center(), gpui::MouseButton::Left, Modifiers::default());
+            assert_eq!(surface(&mut view, first, colors.tint), Some((hover, 1.)));
+            assert!(surface(&mut view, first, colors.muted).is_none());
+            view.simulate_mouse_up(cell.center(), gpui::MouseButton::Left, Modifiers::default());
 
             view.simulate_mouse_move(next.center(), None, Modifiers::default());
             draw(&mut view);

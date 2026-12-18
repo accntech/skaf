@@ -843,6 +843,7 @@ impl Editor {
             panel_control(id, label, pressed, c, cx, move |s, w, cx| {
                 s.change_format(change.clone(), None, w, cx)
             })
+            .without_pressed_fill()
             .aria_toggled(pressed.into())
             .flex_1()
             .min_w_0()
@@ -1069,6 +1070,7 @@ impl Editor {
                                 );
                             },
                         )
+                        .without_pressed_fill()
                         .aria_toggled(selected.into())
                         .px_0()
                         .size(px(29.))
@@ -1108,6 +1110,7 @@ impl Editor {
             .track_focus(&inspector.search.read(cx).focus_handle(cx))
             .trigger_with(move |open, _, _| {
                 ui::control("content-font", format!("Font · {title}"), c)
+                    .without_pressed_fill()
                     .debug_selector(|| "content-font".into())
                     .w_full()
                     .h(px(30.))

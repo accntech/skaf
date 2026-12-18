@@ -13,8 +13,7 @@ hot-reload = ["gpui/hot-reload", "dep:env_logger"]
 
 [dependencies]
 gpui = "0.3.0"
-# GPUI gates window scene capture for dialog backdrops behind test-support.
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland", "test-support"] }
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
 gpui-component = "1.0.0"
 gpui-base = { version = "1.0.0", default-features = false }
 gpui-kit-assets = "1.0.0"
@@ -33,6 +32,7 @@ baya-pdf-engine.workspace = true
 qrcodegen = "1.8.0"
 
 [dev-dependencies]
+gpui_platform = { version = "0.3.0", features = ["test-support"] }
 gpui = { version = "0.3.0", features = ["bench-support", "test-support"] }
 
 [profile.dev]

@@ -447,9 +447,7 @@ impl Editor {
             .border_2()
             .p(px(2.))
             .child(
-                ui::surface::face(c.tint.opacity(opacity).into(), transparent_black())
-                    .inset(inset)
-                    .group_active(ui::surface::GROUP, |s| s.text_color(c.muted.opacity(0.4))),
+                ui::surface::face(c.tint.opacity(opacity).into(), transparent_black()).inset(inset),
             )
             .when(focused, |s| {
                 s.child(ui::surface::outline(ui::surface::CONTROL, px(2.), c.muted).inset(inset))
@@ -461,7 +459,6 @@ impl Editor {
         col()
             .id((id, n))
             .debug_selector(move || format!("{id}-{n}"))
-            .group(ui::surface::GROUP)
             .role(Role::Button)
             .aria_label(format!("Page {}", n + 1))
             .track_focus(&focus)
@@ -647,6 +644,7 @@ impl Editor {
                                 this.toggle_split_mark(after, w, cx);
                             });
                             control(("split-divider", after), label.clone(), c)
+                                .without_pressed_fill()
                                 .debug_selector(move || format!("split-divider-{after}"))
                                 .size_full()
                                 .aria_selected(marked)

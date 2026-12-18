@@ -294,6 +294,7 @@ impl Inspector {
                                 )
                             },
                         )
+                        .without_pressed_fill()
                         .aria_toggled(on.into())
                         .flex_1()
                         .min_w_0()

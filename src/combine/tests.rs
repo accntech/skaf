@@ -77,6 +77,24 @@ fn open_combine_workspace(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, Vis
 }
 
 #[gpui::test]
+fn combine_options_rise_into_place(cx: &mut TestAppContext) {
+    let (_, mut view) = open_combine_workspace(cx);
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    click(&mut view, "combine-options-0");
+    let mut top = |ms| {
+        view.executor()
+            .advance_clock(std::time::Duration::from_millis(ms));
+        draw(&mut view);
+        view.debug_bounds("combine-options-done").unwrap().top()
+    };
+    let start = top(0);
+    let middle = top(48);
+    let end = top(147);
+    assert!(start > middle && middle > end);
+    assert_eq!(start - end, px(12.));
+}
+
+#[gpui::test]
 fn add_files_uses_each_office_files_final_extension(cx: &mut TestAppContext) {
     let (editor, mut view) = open_combine_workspace(cx);
     let folder = tempfile::tempdir().unwrap();

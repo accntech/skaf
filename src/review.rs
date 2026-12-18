@@ -842,17 +842,17 @@ impl Editor {
                 s.border_l_2().border_color(c.line).pl(px(4.))
             })
             .child(
-                bind(
-                    format!("comment-{}-{}", a.page, a.index),
-                    description,
-                    Command::SelectComment(root.0, root.1),
-                    cx,
+                ui::active(
+                    bind(
+                        format!("comment-{}-{}", a.page, a.index),
+                        description,
+                        Command::SelectComment(root.0, root.1),
+                        cx,
+                    ),
+                    self.markup.selected_comment(self.doc(), self.page()) == Some(row_key),
+                    c,
                 )
                 .debug_selector(move || format!("comment-{}-{}", row_key.0, row_key.1))
-                .when(
-                    self.markup.selected_comment(self.doc(), self.page()) == Some(row_key),
-                    |row| ui::active(row, true, c),
-                )
                 .w_full()
                 .px(px(5.))
                 .py(px(4.))

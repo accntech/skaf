@@ -521,7 +521,7 @@ impl Editor {
     }
 
     fn run_command(&mut self, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
-        self.dialog = None;
+        self.close_dialog(w, cx);
         w.focus(&self.focus, cx);
         self.dispatch(cmd, w, cx);
     }
@@ -1109,9 +1109,65 @@ mod tests {
         assert!(super::matching_tools(false, "marker").is_empty());
     }
 
+    #[gpui::test]
+    fn dialog_fade_is_continuous_when_interrupted(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.set_reduce_motion(false);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1000.), px(700.)), |w, cx| {
+            let prefs = Preferences {
+                startup: crate::document::Startup::Home,
+                ..Default::default()
+            };
+            let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let mut frame = |ms, command: Option<Command>| {
+            view.executor()
+                .advance_clock(std::time::Duration::from_millis(ms));
+            view.update(|w, cx| {
+                if let Some(command) = command {
+                    editor.update(cx, |e, cx| {
+                        if e.dialog.as_ref().is_some_and(|d| d.form.is_menu()) {
+                            e.run_command(command, w, cx);
+                        } else {
+                            e.dispatch(command, w, cx);
+                        }
+                    });
+                }
+                w.draw(cx).clear(cx);
+                w.rendered_scene()
+                    .quads
+                    .iter()
+                    .filter(|q| q.bounds.size == w.viewport_size().scale(w.scale_factor()))
+                    .filter_map(|q| q.background.as_solid())
+                    .find(|color| color.l == 0. && color.a < 1.)
+                    .map_or(0., |color| color.a)
+            })
+        };
+        assert_eq!(frame(0, Some(Command::New)), 0.);
+        let entering = frame(48, None);
+        assert!(entering > 0.);
+        assert_eq!(frame(0, Some(Command::Dismiss)), entering);
+        let exiting = frame(36, None);
+        assert!(exiting > 0. && exiting < entering);
+        assert_eq!(frame(0, Some(Command::Ask(Form::Commands))), exiting);
+        let open = frame(195, None);
+        assert!(open > entering);
+        assert_eq!(frame(0, Some(Command::Home)), open);
+        let closing = frame(60, None);
+        assert!(closing > 0. && closing < open);
+        assert_eq!(frame(65, None), 0.);
+    }
+
     #[test]
     #[ignore = "requires a graphics device for GPUI scene capture"]
-    fn dialogs_reuse_the_original_workspace_snapshot() -> anyhow::Result<()> {
+    fn dialogs_dim_the_workspace_without_a_snapshot() -> anyhow::Result<()> {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
             std::sync::Arc::new(gpui_kit_assets::AllAssets),
@@ -1132,7 +1188,7 @@ mod tests {
             cx.new(|cx| Root::new(view, w, cx))
         })?;
         let editor = editor.unwrap();
-        let mut snapshot = |command: Option<Command>| {
+        let draw = |cx: &mut gpui::HeadlessAppContext, command: Option<Command>| {
             cx.update_window(window.into(), |_, w, cx| {
                 if let Some(command) = command {
                     editor.update(cx, |e, cx| {
@@ -1144,18 +1200,53 @@ mod tests {
                     });
                 }
                 w.draw(cx).clear(cx);
-                w.rendered_scene()
-                    .polychrome_sprites
-                    .iter()
-                    .find(|sprite| sprite.bounds.size == w.viewport_size().scale(w.scale_factor()))
-                    .map(|sprite| sprite.tile)
+                let viewport = w.viewport_size().scale(w.scale_factor());
+                assert!(
+                    !w.rendered_scene()
+                        .polychrome_sprites
+                        .iter()
+                        .any(|sprite| sprite.bounds.size == viewport)
+                );
+                editor.read(cx).dialog.is_some()
             })
         };
-        assert!(snapshot(None)?.is_some());
-        assert!(snapshot(Some(Command::Dismiss))?.is_none());
-        let palette = snapshot(Some(Command::Ask(Form::Commands)))?.unwrap();
+        assert!(draw(&mut cx, None)?);
+        assert!(!draw(&mut cx, Some(Command::Dismiss))?);
+        assert!(draw(&mut cx, Some(Command::Ask(Form::Commands)))?);
         let settings = Form::Settings(super::SettingsSection::General);
-        assert_eq!(snapshot(Some(Command::Ask(settings)))?, Some(palette));
+        assert!(draw(&mut cx, Some(Command::Ask(settings)))?);
+
+        let focus = cx.update_window(window.into(), |_, w, cx| w.focused(cx))?;
+        for resized in [size(px(650.), px(850.)), size(px(1100.), px(600.))] {
+            cx.update_window(window.into(), |_, w, _| {
+                w.set_bounds(gpui::Bounds::new(w.bounds().origin, resized), None);
+            })?;
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| {
+                assert_eq!(w.viewport_size(), resized);
+                w.simulate_next_frame(cx);
+            })?;
+            assert!(draw(&mut cx, None)?);
+            cx.update_window(window.into(), |_, w, cx| {
+                assert_eq!(w.focused(cx), focus);
+            })?;
+        }
+
+        assert!(!draw(&mut cx, Some(Command::Dismiss))?);
+        cx.update(|cx| cx.set_reduce_motion(false));
+        assert!(draw(&mut cx, Some(Command::Ask(Form::Commands)))?);
+        // Sample the rendered workspace outside the card during a normal entrance.
+        let brightness = |cx: &mut gpui::HeadlessAppContext| -> anyhow::Result<u8> {
+            Ok(cx.capture_screenshot(window.into())?.get_pixel(16, 300)[0])
+        };
+        let start = brightness(&mut cx)?;
+        cx.advance_clock(std::time::Duration::from_millis(48));
+        assert!(draw(&mut cx, None)?);
+        let middle = brightness(&mut cx)?;
+        cx.advance_clock(std::time::Duration::from_millis(147));
+        assert!(draw(&mut cx, None)?);
+        let end = brightness(&mut cx)?;
+        assert!(start > middle && middle > end, "{start} → {middle} → {end}");
         Ok(())
     }
 

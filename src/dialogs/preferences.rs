@@ -374,7 +374,6 @@ impl Setup {
                     )
                     .when(section == self.section, |b| b.track_focus(&self.nav_focus))
                     .selected(section == self.section)
-                    .without_pressed_fill()
                     .h(px(36.))
                     .flex_none()
                     .gap(px(10.))

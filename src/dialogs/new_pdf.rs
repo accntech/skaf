@@ -64,6 +64,7 @@ impl NewPdf {
         cx: &Context<Editor>,
     ) -> ui::Control {
         ui::control(id, label, c)
+            .without_pressed_fill()
             .debug_selector(move || id.to_string())
             .role(Role::RadioButton)
             .aria_toggled(selected.into())

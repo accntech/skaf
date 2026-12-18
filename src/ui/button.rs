@@ -1,10 +1,36 @@
 use super::*;
-use gpui_base::{Easing, Transition, transition};
+use gpui_base::{Easing, Interpolate, Transition, transition};
 use gpui_component::ActiveTheme as _;
+
+#[derive(Clone, Copy, PartialEq)]
+struct PaintColor(Hsla);
+
+impl Interpolate for PaintColor {
+    fn interpolate(&self, target: &Self, progress: f32) -> Self {
+        if progress <= 0. {
+            return *self;
+        }
+        if progress >= 1. {
+            return *target;
+        }
+
+        // Weight the RGB channels by opacity so a translucent endpoint does
+        // not introduce a hue or brightness shift when painted over the dialog.
+        let from = Rgba::from(self.0);
+        let to = Rgba::from(target.0);
+        let incoming = to.a * progress;
+        let alpha = from.a * (1. - progress) + incoming;
+        if alpha == 0. {
+            return Self(transparent_black());
+        }
+        Self(from.blend(to.alpha(incoming / alpha)).alpha(alpha).into())
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Variant {
     Ghost,
+    RowAction,
     Outline,
     Primary,
     Danger,
@@ -34,6 +60,11 @@ impl Variant {
                 )
             }
             Self::Outline => (if over { c.hover } else { c.bg }, text, c.tint),
+            Self::RowAction => (
+                c.fg.opacity(if over { 0.08 } else { 0. }),
+                text,
+                c.fg.opacity(0.14),
+            ),
             Self::Ghost => {
                 let accent = c.hover.opacity(if c.dark { 0.5 } else { 1. });
                 (if over { accent } else { accent.alpha(0.) }, text, c.tint)
@@ -59,6 +90,7 @@ pub struct Button {
     variant: Variant,
     pressed_fill: bool,
     focus: Option<FocusHandle>,
+    scroll: Option<ScrollHandle>,
     children: Vec<AnyElement>,
 }
 
@@ -138,6 +170,7 @@ impl Button {
             variant: Variant::Ghost,
             pressed_fill: true,
             focus: None,
+            scroll: None,
             children: vec![],
         }
     }
@@ -157,27 +190,35 @@ pub fn btn(
 }
 
 pub fn tooltip(text: impl Into<SharedString>, cx: &mut App) -> AnyView {
-    cx.new(|_| Tip(text.into())).into()
+    cx.new(|_| Tip(text.into(), None)).into()
 }
 
-struct Tip(SharedString);
+struct Tip(SharedString, Option<(ScrollHandle, usize)>);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
-        div().child(
-            gpui_base::Tooltip::new("tooltip-popup")
-                .font_family(theme.font_family.clone())
-                .m_3()
-                .max_w(px(480.))
-                .squircle_frame(surface::CONTROL, theme.popover, theme.border)
-                .shadow_md()
-                .py_0p5()
-                .px_2()
-                .text_sm()
-                .text_color(theme.popover_foreground)
-                .child(div().min_w_0().overflow_hidden().child(self.0.clone())),
-        )
+        let popup = gpui_base::Tooltip::new("tooltip-popup")
+            .font_family(theme.font_family.clone())
+            .max_w(px(480.))
+            .squircle_frame(surface::CONTROL, theme.popover, theme.border)
+            .shadow_md()
+            .py_0p5()
+            .px_2()
+            .text_color(theme.popover_foreground)
+            .child(div().min_w_0().overflow_hidden().child(self.0.clone()));
+        if let Some((scroll, index)) = &self.1
+            && let Some((bounds, anchor, edge, offset)) = Button::row_tip_placement(scroll, *index)
+        {
+            return div().child(
+                anchored()
+                    .anchor(anchor)
+                    .attach(bounds, edge)
+                    .offset(offset)
+                    .child(popup.text_size(px(12.)).line_height(px(16.))),
+            );
+        }
+        div().child(popup.m_3().text_sm())
     }
 }
 
@@ -204,6 +245,46 @@ impl Button {
         self
     }
 
+    // Align the trailing action's tip to the full row, including wrapped names.
+    // Prefer the space alongside the previous row's short type caption.
+    pub(crate) fn row_tip_placement(
+        scroll: &ScrollHandle,
+        index: usize,
+    ) -> Option<(Bounds<Pixels>, Anchor, Anchor, Point<Pixels>)> {
+        let mut bounds = scroll.bounds_for_item(index)?;
+        bounds.origin += scroll.offset();
+        let (anchor, edge, offset) = if bounds.top() - scroll.bounds().top() >= px(28.) {
+            (
+                Anchor::BottomRight,
+                Anchor::TopRight,
+                point(px(-30.), px(-4.)),
+            )
+        } else {
+            (
+                Anchor::TopRight,
+                Anchor::BottomRight,
+                point(px(-4.), px(4.)),
+            )
+        };
+        Some((bounds, anchor, edge, offset))
+    }
+
+    pub(crate) fn row_action(
+        mut self,
+        text: &'static str,
+        scroll: &ScrollHandle,
+        index: usize,
+    ) -> Self {
+        self.variant = Variant::RowAction;
+        self.scroll = Some(scroll.clone());
+        let scroll = scroll.clone();
+        self.base = self.base.tooltip(move |_, cx| {
+            cx.new(|_| Tip(text.into(), Some((scroll.clone(), index))))
+                .into()
+        });
+        self
+    }
+
     pub fn primary(mut self) -> Self {
         self.variant = Variant::Primary;
         self
@@ -221,6 +302,8 @@ impl Button {
 
     pub fn selected(mut self, selected: bool) -> Self {
         self.base = self.base.aria_selected(selected);
+        // Keep the hover-to-selection transition continuous for either state.
+        self.pressed_fill = false;
         if selected {
             self.variant = Variant::Selected;
         }
@@ -235,10 +318,6 @@ impl Button {
 
     pub fn expanded(mut self, expanded: bool) -> Self {
         self.base = self.base.aria_expanded(expanded);
-        self
-    }
-
-    pub fn without_pressed_fill(mut self) -> Self {
         self.pressed_fill = false;
         self
     }
@@ -252,6 +331,11 @@ impl Button {
         self.focus = Some(focus.clone());
         self
     }
+
+    pub(crate) fn reveal_on_focus(mut self, scroll: &ScrollHandle) -> Self {
+        self.scroll = Some(scroll.clone());
+        self
+    }
 }
 
 impl RenderOnce for Button {
@@ -261,11 +345,22 @@ impl RenderOnce for Button {
         let focus = self
             .focus
             .unwrap_or_else(|| surface::focus_handle(self.id.clone(), window, cx));
+        let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
+        let row_action = matches!(self.variant, Variant::RowAction);
         let idle_text = self.base.text_style().color.unwrap_or(c.button_fg.into());
-        let (hover, background, foreground, pressed) =
-            window.with_element_namespace(self.id, |w| {
+        let outline = if matches!(self.variant, Variant::Outline) {
+            if c.dark {
+                white().alpha(0.15)
+            } else {
+                c.line.into()
+            }
+        } else {
+            transparent_black()
+        };
+        let (hover, background, foreground, border, pressed) =
+            window.with_element_namespace(self.id.clone(), |w| {
                 let hover = w.use_state(cx, |_, _| false);
-                let over = !disabled && *hover.read(cx);
+                let over = !disabled && (*hover.read(cx) || (row_action && focus_visible));
                 let (fill, text, pressed) = self.variant.colors(c, over, idle_text);
                 // Separate theme channels so switching themes never fades through gray-on-gray.
                 let timing =
@@ -277,32 +372,35 @@ impl RenderOnce for Button {
                     });
                 let background = transition(
                     if c.dark { "dark-bg" } else { "light-bg" },
-                    Hsla::from(fill),
+                    PaintColor(fill.into()),
                     timing.clone(),
                     w,
                     cx,
                 );
                 let foreground = transition(
                     if c.dark { "dark-fg" } else { "light-fg" },
-                    text,
+                    PaintColor(text),
+                    timing.clone(),
+                    w,
+                    cx,
+                );
+                let border = transition(
+                    if c.dark {
+                        "dark-border"
+                    } else {
+                        "light-border"
+                    },
+                    PaintColor(outline),
                     timing,
                     w,
                     cx,
                 );
-                (hover, background, foreground, pressed)
+                (hover, background.0, foreground.0, border.0, pressed)
             });
-        let border = if focus.is_focused(window) && window.last_input_was_keyboard() {
-            c.ring.into()
-        } else if matches!(self.variant, Variant::Outline) {
-            if c.dark {
-                white().alpha(0.15)
-            } else {
-                c.line.into()
-            }
-        } else {
-            transparent_black()
-        };
+        let border = if focus_visible { c.ring.into() } else { border };
+        // The row's 32 px target keeps a 24 px face inside its one-pixel border.
         let face = surface::face(background, border)
+            .when(row_action, |s| s.inset(px(3.)))
             .when(!disabled, |s| s.cursor_pointer())
             .when(!disabled && self.pressed_fill, |s| {
                 s.active(|s| s.text_color(pressed))
@@ -322,6 +420,9 @@ impl RenderOnce for Button {
             .children(self.children)
             .when(disabled, |b| b.cursor_default().opacity(0.5))
             .when(!disabled, |b| b.cursor_pointer())
+            .when_some(self.scroll.filter(|_| !disabled), |base, scroll| {
+                super::control::reveal_focused(base, self.id, &scroll, focus)
+            })
     }
 }
 

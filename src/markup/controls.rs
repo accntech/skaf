@@ -174,6 +174,7 @@ impl Inspector {
             cx,
             Self::toggle_colors(Property::Fill),
         )
+        .without_pressed_fill()
         .aria_expanded(open)
         .surface(if open { c.hover } else { c.bg }, Some(c.line))
         .w_full()
@@ -237,6 +238,7 @@ impl Inspector {
                 let clear = selected.is_none() && !self.current.original_background;
                 p.child(
                     panel_control("clear-fill", clear_label, clear, c, cx, choose(None))
+                        .without_pressed_fill()
                         .aria_toggled(clear.into())
                         .gap(px(7.))
                         .w_full()
@@ -260,6 +262,7 @@ impl Inspector {
                             cx,
                             choose(Some(color)),
                         )
+                        .without_pressed_fill()
                         .aria_toggled(active.into())
                         .px_0()
                         .flex_1()

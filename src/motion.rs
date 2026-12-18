@@ -28,7 +28,7 @@ pub fn tween(
     )
 }
 
-pub fn drawer(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> PresenceSample {
+pub fn overlay(id: &'static str, open: bool, window: &mut Window, cx: &mut App) -> PresenceSample {
     Presence::new(id, open)
         .transition(Transition::new(Duration::from_millis(195)).ease(ease_out))
         .sample(window, cx)
@@ -47,8 +47,12 @@ pub fn dialog(open: bool, window: &mut Window, cx: &mut App) -> f32 {
     } else {
         Transition::new(Duration::from_millis(125)).ease(|t| t * t)
     };
-    Presence::new("dialog-visibility", open)
-        .transition(timing)
-        .sample(window, cx)
-        .progress
+    // A value transition samples the previous easing before reversing direction.
+    gpui_base::transition(
+        "dialog-visibility",
+        if open { 1. } else { 0. },
+        timing,
+        window,
+        cx,
+    )
 }
