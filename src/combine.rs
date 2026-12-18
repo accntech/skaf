@@ -1104,20 +1104,24 @@ impl Editor {
         };
         ws.choosing = true;
         let id = ws.id;
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: !folders,
-            directories: folders,
-            multiple: true,
-            prompt: Some(if folders { "Add folders" } else { "Add files" }.into()),
-        });
+        let chosen = crate::file_picker::choose(
+            w,
+            cx,
+            PathPromptOptions {
+                files: !folders,
+                directories: folders,
+                multiple: true,
+                prompt: Some(if folders { "Add folders" } else { "Add files" }.into()),
+            },
+            (!folders).then_some(crate::file_picker::FileTypes::Documents),
+        );
         cx.spawn_in(w, async move |this, cx| {
             let result = match chosen.await {
-                Ok(Ok(Some(paths))) if folders => {
+                Ok(Some(paths)) if folders => {
                     cx.background_spawn(async move { folder_files(paths) })
                         .await
                 }
-                Ok(result) => result.map(|paths| paths.unwrap_or_default()),
-                Err(_) => Ok(Vec::new()),
+                result => result.map(|paths| paths.unwrap_or_default()),
             };
             let _ = cx.update(|w, cx| {
                 this.update(cx, |editor, cx| {

@@ -1,4 +1,5 @@
 use super::*;
+use crate::file_picker::{self, FileTypes};
 use baya_pdf_engine::input;
 use baya_pdf_engine::render::{OpenError, PageRenderer, RenderRequest, RequestKind};
 use baya_pdf_engine::{NewAnnotation, Shape};
@@ -1176,23 +1177,29 @@ impl Editor {
     }
 
     fn pick(&mut self, which: Pick, window: &mut Window, cx: &mut Context<Self>) {
-        let prompt = match which {
+        let (prompt, types) = match which {
             Pick::Combine => {
                 self.open_combine(window, cx);
                 return;
             }
-            Pick::Open => "Open",
-            Pick::Attach => "Attach",
-            _ => "Insert",
+            Pick::Open => ("Open", Some(FileTypes::Documents)),
+            Pick::Insert => ("Insert pages", Some(FileTypes::Documents)),
+            Pick::Image => ("Choose an image", Some(FileTypes::Images)),
+            Pick::Attach => ("Attach", None),
         };
-        let rx = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: !matches!(which, Pick::Image | Pick::Attach),
-            prompt: Some(prompt.into()),
-        });
+        let answer = file_picker::choose(
+            window,
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: !matches!(which, Pick::Image | Pick::Attach),
+                prompt: Some(prompt.into()),
+            },
+            types,
+        );
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(answer) = rx.await else { return };
+            let answer = answer.await;
             let _ = cx.update(|window, cx| {
                 this.update(cx, |this, cx| {
                     let result = answer.and_then(|paths| {

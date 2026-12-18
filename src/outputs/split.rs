@@ -658,12 +658,17 @@ impl Editor {
         }
         setup.picking = true;
         let document = setup.document;
-        let answer = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: true,
-            prompt: Some("Add PDFs to split".into()),
-        });
+        let answer = crate::file_picker::choose(
+            w,
+            cx,
+            PathPromptOptions {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Add PDFs to split".into()),
+            },
+            Some(crate::file_picker::FileTypes::Pdfs),
+        );
         cx.spawn_in(w, async move |editor, cx| {
             let result = answer.await;
             _ = cx.update(|w, cx| {
@@ -676,7 +681,7 @@ impl Editor {
                     }
                     setup.picking = false;
                     match result {
-                        Ok(Ok(Some(paths))) => {
+                        Ok(Some(paths)) => {
                             for path in paths {
                                 if setup.path.as_ref() != Some(&path)
                                     && !setup.sources.contains(&path)
@@ -685,8 +690,8 @@ impl Editor {
                                 }
                             }
                         }
-                        Ok(Err(error)) => editor.error(error, w, cx),
-                        Ok(Ok(None)) | Err(_) => {}
+                        Err(error) => editor.error(error, w, cx),
+                        Ok(None) => {}
                     }
                     cx.notify();
                 })

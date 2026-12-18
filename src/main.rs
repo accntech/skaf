@@ -9,6 +9,7 @@ mod cursor;
 mod dialogs;
 mod document;
 mod editing;
+mod file_picker;
 mod forms;
 mod markup;
 mod menus;

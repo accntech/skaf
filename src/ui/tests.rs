@@ -81,10 +81,25 @@ fn add_image_is_the_only_image_button_in_the_toolbar_and_inspector(cx: &mut Test
         assert!(view.debug_bounds("select-content-images").is_none());
         click(&mut view, add);
         assert!(cx.did_prompt_for_paths());
-        cx.simulate_path_prompt_response(|_| None);
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.files && !options.directories && !options.multiple);
+            None
+        });
         view.run_until_parked();
         view.update(|_, cx| assert_eq!(editor.read(cx).tool, crate::Tool::Text));
     }
+
+    click(&mut view, "add-image");
+    cx.simulate_path_prompt_response(|_| Some(vec!["document.pdf".into()]));
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(editor.tool, crate::Tool::Text);
+        assert!(matches!(
+            editor.dialog.as_ref().map(|dialog| &dialog.form),
+            Some(crate::Form::Error(message)) if message.contains("unsupported file type")
+        ));
+    });
 }
 
 #[gpui::test]
