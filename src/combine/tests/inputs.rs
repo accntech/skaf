@@ -1,5 +1,45 @@
 use super::*;
 
+#[gpui::test]
+fn empty_drop_card_uses_custom_theme(cx: &mut TestAppContext) {
+    let mut prefs = Preferences {
+        dark: true,
+        ..Preferences::default()
+    };
+    prefs.themes.dark.background = 0x212238;
+    prefs.themes.dark.foreground = 0xe0e3ff;
+    prefs.themes.dark.accent = 0xc9a5f4;
+    let colors = prefs.themes.dark.colors(true);
+    let (_, mut view) = combine_with_preferences(cx, prefs);
+    draw(&mut view);
+    let position = view.debug_bounds("combine-drop-card").unwrap().center();
+    let assert_colors = |view: &mut VisualTestContext, fill, border| {
+        draw(view);
+        view.update(|w, _| {
+            let center = position.scale(w.scale_factor());
+            let card_quads = || {
+                w.rendered_scene().quads.iter().filter(|quad| {
+                    quad.bounds.contains(&center) && quad.border_style == gpui::BorderStyle::Dashed
+                })
+            };
+            assert!(card_quads().any(|quad| quad.background.as_solid() == Some(fill)));
+            assert!(card_quads().any(|quad| quad.border_color == border));
+        });
+    };
+    assert_colors(&mut view, colors.bg.into(), colors.ring.into());
+    view.simulate_event(FileDropEvent::Entered {
+        position,
+        paths: ExternalPaths(
+            [std::path::PathBuf::from("example.pdf")]
+                .into_iter()
+                .collect(),
+        ),
+    });
+    assert_colors(&mut view, colors.tint.into(), colors.primary.into());
+    view.simulate_event(FileDropEvent::Exited);
+    assert_colors(&mut view, colors.bg.into(), colors.ring.into());
+}
+
 #[test]
 fn file_logos_distinguish_office_families_and_use_the_detected_preview_type() {
     for (name, expected) in [

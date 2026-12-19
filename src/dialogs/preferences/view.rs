@@ -47,7 +47,7 @@ impl Setup {
                 .h(px(32.))
                 .px(px(7.))
                 .gap(px(6.))
-                .when(width >= 500., |b| b.child(icon("rotate-ccw", 15.)))
+                .when(width >= 500., |b| b.child(icon("refresh-cw", 15.)))
                 .child(label)
                 .tip("Restore defaults for this section"),
             )
@@ -72,6 +72,7 @@ impl Setup {
         let nav = if compact {
             let editor = cx.weak_entity();
             let selected = self.section;
+            let trigger_width = px(if width < 350. { 136. } else { 156. });
             row()
                 .px(px(16.))
                 .py(px(12.))
@@ -83,7 +84,8 @@ impl Setup {
                         .track_focus(&self.nav_focus)
                         .outline()
                         .h(px(36.))
-                        .w(px(if width < 350. { 136. } else { 156. }))
+                        .w(trigger_width)
+                        .flex_none()
                         .px(px(10.))
                         .child(
                             row()
@@ -93,7 +95,10 @@ impl Setup {
                                 .child(icon("chevrons-up-down", 15.)),
                         )
                         .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
-                            menu = menu.accessibility_label("Settings section").min_w(px(172.));
+                            menu = menu
+                                .accessibility_label("Settings section")
+                                .min_w(trigger_width)
+                                .max_w(trigger_width);
                             for (section, label, _) in SECTIONS {
                                 let editor = editor.clone();
                                 menu = menu.item(

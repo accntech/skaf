@@ -153,22 +153,13 @@ impl Editor {
             .border_1()
             .border_color(transparent_black())
             .can_drop(move |data, _, _| !locked && data.is::<ExternalPaths>())
-            .drag_over::<ExternalPaths>(move |s, _, _, _| {
-                s.border_color(rgb(0xea580c)).bg(c.footer)
-            })
+            .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(c.primary).bg(c.footer))
             .on_drop(cx.listener(|editor, paths: &ExternalPaths, w, cx| {
                 editor.add_combine_paths(paths.paths().to_vec(), w, cx);
                 cx.stop_propagation();
             }))
             .child(if ws.items.is_empty() {
-                combine_empty(
-                    has_open,
-                    locked || ws.choosing,
-                    self.prefs.dark,
-                    compact,
-                    cx,
-                )
-                .into_any_element()
+                combine_empty(has_open, locked || ws.choosing, c, compact, cx).into_any_element()
             } else {
                 self.combine_items(width, cx).into_any_element()
             });
@@ -280,11 +271,10 @@ impl Editor {
 fn combine_empty(
     unadded_open_files: bool,
     locked: bool,
-    dark: bool,
+    c: Colors,
     compact: bool,
     cx: &Context<Editor>,
 ) -> Stateful<Div> {
-    let c = Colors::new(dark);
     let formats = row()
         .gap(px(if compact { 5. } else { 8. }))
         .children(
@@ -293,10 +283,10 @@ fn combine_empty(
                 FileLogo::Excel("XLSX".into()),
                 FileLogo::PowerPoint("PPTX".into()),
             ]
-            .map(|logo| logo.view(compact, dark)),
+            .map(|logo| logo.view(compact, c)),
         )
         .child(icon("arrow-right", if compact { 16. } else { 21. }).text_color(c.muted))
-        .child(file_extension_icon("PDF", 0xc43232, compact, dark));
+        .child(file_extension_icon("PDF", 0xc43232, compact, c));
     let actions = row()
         .w_full()
         .flex_wrap()
@@ -342,8 +332,7 @@ fn combine_empty(
         .bg(c.bg)
         .when(!locked, |card| {
             card.group_drag_over::<ExternalPaths>(DROP_AREA, |s| {
-                s.border_color(rgb(0xea580c))
-                    .bg(rgb(if dark { 0x301f16 } else { 0xfff7ed }))
+                s.border_color(c.primary).bg(c.tint)
             })
         })
         .child(formats)

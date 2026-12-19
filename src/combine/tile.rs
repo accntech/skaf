@@ -23,7 +23,6 @@ impl Tile<'_> {
     pub(super) fn render(
         self,
         c: Colors,
-        dark: bool,
         select: ui::Control,
         actions: Option<Div>,
     ) -> Stateful<Div> {
@@ -65,9 +64,9 @@ impl Tile<'_> {
             .relative()
             .rounded(px(8.))
             .border_1()
-            .border_color(if selected { rgb(0xea580c) } else { c.line })
+            .border_color(if selected { c.primary } else { c.line })
             .bg(c.bg)
-            .hover(|card| card.border_color(if selected { rgb(0xea580c) } else { c.ring }))
+            .hover(|card| card.border_color(if selected { c.primary } else { c.ring }))
             .when_some(settle, |face, (offset, opacity)| {
                 face.left(offset.x).top(offset.y).opacity(opacity)
             })
@@ -81,14 +80,7 @@ impl Tile<'_> {
                     .aria_selected(selected)
                     .when(list, |control| control.px(px(9.)).gap(px(12.)))
                     .when(!list, |control| control.flex_col().items_stretch())
-                    .child(combine_item_art(
-                        c,
-                        dark,
-                        status,
-                        list,
-                        art,
-                        measured_bounds,
-                    ))
+                    .child(combine_item_art(c, status, list, art, measured_bounds))
                     .child(
                         col()
                             .min_w_0()
@@ -128,7 +120,7 @@ impl Tile<'_> {
                 card.child(
                     div()
                         .absolute()
-                        .bg(rgb(0xea580c))
+                        .bg(c.primary)
                         .rounded_full()
                         .when(list, |marker| {
                             marker
@@ -166,7 +158,6 @@ pub(super) fn actions(list: bool, c: Colors) -> Div {
 }
 fn combine_item_art(
     c: Colors,
-    dark: bool,
     status: &SourceStatus,
     list: bool,
     art: Option<Arc<RenderImage>>,
@@ -196,15 +187,15 @@ fn combine_item_art(
                     SourceStatus::Failed(SourceFailure {
                         unsupported_extension: Some(ext),
                         ..
-                    }) => file_extension_icon(ext, 0x626b77, list, dark).into_any_element(),
+                    }) => file_extension_icon(ext, 0x626b77, list, c).into_any_element(),
                     SourceStatus::Failed(_) => icon("triangle-alert", size)
                         .text_color(c.danger)
                         .into_any_element(),
                     SourceStatus::Loading => {
                         icon("loader", size).text_color(c.muted).into_any_element()
                     }
-                    SourceStatus::Ready(ready) => ready.logo.view(list, dark).into_any_element(),
-                    SourceStatus::QueuedOffice(logo) => logo.view(list, dark).into_any_element(),
+                    SourceStatus::Ready(ready) => ready.logo.view(list, c).into_any_element(),
+                    SourceStatus::QueuedOffice(logo) => logo.view(list, c).into_any_element(),
                 }
             }
         })
@@ -219,12 +210,12 @@ fn combine_item_art(
 }
 
 impl FileLogo {
-    pub(super) fn view(&self, list: bool, dark: bool) -> Div {
+    pub(super) fn view(&self, list: bool, c: Colors) -> Div {
         let side = if list { 25. } else { 46. };
         let (label, accent, paper, rule) = match self {
-            Self::Word(ext) => return file_extension_icon(ext, 0x066fd1, list, dark),
-            Self::Excel(ext) => return file_extension_icon(ext, 0x00852f, list, dark),
-            Self::PowerPoint(ext) => return file_extension_icon(ext, 0xc34c00, list, dark),
+            Self::Word(ext) => return file_extension_icon(ext, 0x066fd1, list, c),
+            Self::Excel(ext) => return file_extension_icon(ext, 0x00852f, list, c),
+            Self::PowerPoint(ext) => return file_extension_icon(ext, 0xc34c00, list, c),
             Self::Pdf => (Some("PDF"), 0xb13737, 0xffe2e2, 0xe3a1a1),
             Self::Image => (None, 0x6041a5, 0xece4fb, 0xb9a3e3),
             Self::Text => (Some("TXT"), 0x475569, 0xe2e8f0, 0xaebad0),
@@ -285,7 +276,7 @@ impl FileLogo {
 
 // Tabler UI file-icon proportions. GPUI tints SVGs as masks, so draw the paper
 // and its outline separately and keep the extension as native text.
-pub(super) fn file_extension_icon(extension: &str, accent: u32, list: bool, dark: bool) -> Div {
+pub(super) fn file_extension_icon(extension: &str, accent: u32, list: bool, c: Colors) -> Div {
     let side = if list { 30. } else { 49. };
     let long = extension.chars().count() > 4;
     let font_size = side * if long { 0.21 } else { 0.25 };
@@ -303,11 +294,11 @@ pub(super) fn file_extension_icon(extension: &str, accent: u32, list: bool, dark
         .size(px(side))
         .child(layer(
             include_bytes!("../../assets/tabler/file-paper.svg"),
-            rgb(if dark { 0x171717 } else { 0xffffff }),
+            c.bg,
         ))
         .child(layer(
             include_bytes!("../../assets/tabler/file-outline.svg"),
-            rgb(if dark { 0x525252 } else { 0xd4d4d4 }),
+            c.muted.alpha(0.55),
         ))
         .child(
             row()

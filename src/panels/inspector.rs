@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
 impl Editor {
     pub fn inspector(&self, width: f32, height: f32, p: Panel, cx: &Context<Self>) -> Div {
@@ -86,7 +87,15 @@ impl Editor {
             Panel::Properties => self.inspector_properties(inner, doc, c, cx),
         };
         let has_matches = !self.results.is_empty();
-        let inner = if p == Panel::Search {
+        let inner = if p == Panel::Tools {
+            col()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(inner.track_scroll(&self.tools_scroll))
+                .child(Scrollbar::vertical(&self.tools_scroll).mode(ScrollbarMode::Always))
+                .into_any_element()
+        } else if p == Panel::Search {
             self.animate_search_results(inner, has_matches)
         } else {
             inner.into_any_element()

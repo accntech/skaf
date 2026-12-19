@@ -162,7 +162,6 @@ impl Editor {
         }
         .render(
             c,
-            self.prefs.dark,
             select,
             (!locked).then(|| self.combine_item_actions(ws, index, preview_key, cx)),
         );

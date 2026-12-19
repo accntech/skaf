@@ -1,6 +1,43 @@
 use super::*;
 
 #[gpui::test]
+fn all_tools_scrollbar_reaches_the_bottom_in_short_windows(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    for width in [780., 640.] {
+        let mut scroll = None;
+        let window = cx.open_window(size(px(width), px(530.)), |w, cx| {
+            let mut prefs = Preferences::default();
+            prefs.reading.show_tools = false;
+            let editor = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
+            editor.update(cx, |e, cx| {
+                e.dispatch(Command::TogglePanel(crate::Panel::Tools), w, cx);
+                scroll = Some(e.tools_scroll.clone());
+            });
+            Root::new(editor, w, cx)
+        });
+        let scroll = scroll.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let viewport = scroll.bounds();
+        let bottom = scroll.max_offset().y;
+        assert!(bottom > px(0.), "{width}px: {viewport:?}");
+        assert_eq!(scroll.offset().y, px(0.));
+        let close = view.debug_bounds("close-panel").unwrap();
+
+        view.simulate_click(
+            point(viewport.right() - px(6.), viewport.bottom() - px(4.)),
+            Modifiers::default(),
+        );
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(scroll.offset().y, -bottom, "{width}px: {viewport:?}");
+        assert_eq!(view.debug_bounds("close-panel").unwrap(), close);
+    }
+}
+
+#[gpui::test]
 fn continuous_sidebar_scroll_keeps_the_selected_page(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

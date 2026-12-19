@@ -68,7 +68,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/chevron-left.svg", "alt-arrow-left-linear.svg"),
     ("icons/chevron-right.svg", "alt-arrow-right-linear.svg"),
     ("icons/chevron-up.svg", "alt-arrow-up-linear.svg"),
-    ("icons/chevrons-up-down.svg", "sort-vertical-linear.svg"),
+    ("icons/chevrons-up-down.svg", "chevrons-up-down-linear.svg"),
     ("icons/circle-check.svg", "check-circle-linear.svg"),
     ("icons/circle-dot.svg", "circle-dot-linear.svg"),
     (

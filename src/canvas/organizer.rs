@@ -163,11 +163,6 @@ impl Editor {
         let c = self.colors();
         let after = page + 1;
         let marked = marks.contains(&after);
-        let color = if self.prefs.dark {
-            rgb(0x60a5fa)
-        } else {
-            rgb(0x2563eb)
-        };
         let aspect = self
             .doc()
             .and_then(|doc| doc.info.pages.get(page))
@@ -183,7 +178,9 @@ impl Editor {
                 .justify_center()
                 .size_full()
                 .gap(px(4.))
-                .when(marked, |s| s.child(div().w(px(2.)).h(px(112.)).bg(color)))
+                .when(marked, |s| {
+                    s.child(div().w(px(2.)).h(px(112.)).bg(c.primary))
+                })
                 .when(!marked, |s| {
                     s.children((0..17).map(|_| div().w(px(2.)).h(px(3.)).bg(c.muted)))
                 })

@@ -74,11 +74,13 @@ impl PanelView<'_> {
             .find(|(v, _)| *v == value)
             .map_or("Choose…", |v| v.1);
         let editor = self.cx.weak_entity();
+        let width = px(if self.narrow { 156. } else { 186. });
         self.line(
             label,
             ui::Button::new(label, format!("{label}, {current}"))
                 .outline()
-                .w(px(if self.narrow { 156. } else { 186. }))
+                .w(width)
+                .flex_none()
                 .h(px(32.))
                 .px(px(10.))
                 .child(
@@ -89,7 +91,7 @@ impl PanelView<'_> {
                         .child(icon("chevrons-up-down", 14.)),
                 )
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                    menu = menu.accessibility_label(label).min_w(px(180.));
+                    menu = menu.accessibility_label(label).min_w(width).max_w(width);
                     for &(v, name) in &choices {
                         let editor = editor.clone();
                         menu = menu.item(PopupMenuItem::new(name).checked(v == value).on_click(

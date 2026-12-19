@@ -11,10 +11,13 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
     });
+    let mut prefs = Preferences::default();
+    prefs.themes.light.accent = 0x7b3bb5;
+    let divider_color = prefs.themes.light.colors(false).primary.into();
     let mut editor = None;
     let window = cx.open_window(size(px(650.), px(600.)), |w, cx| {
         let entity = cx.new(|cx| {
-            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let mut editor = Editor::new(vec![], prefs, w, cx);
             let bytes = editor.session.create_blank(612., 792., 4).unwrap();
             let id = editor.session.open_new("Source.pdf", bytes).unwrap();
             editor.switch(Some(id), cx);
@@ -74,9 +77,16 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     });
     let divider = view.debug_bounds("split-divider-2").unwrap().center();
     view.simulate_click(divider, Modifiers::default());
-    view.update(|_, cx| {
+    view.update(|w, cx| {
         let setup = editor.read(cx).split_setup.as_ref().unwrap();
         assert_eq!(setup.ranges.read(cx).value().as_ref(), "1-2, 3-4");
+        w.draw(cx).clear(cx);
+        let scale = w.scale_factor();
+        assert!(w.rendered_scene().quads.iter().any(|quad| {
+            quad.bounds.contains(&divider.scale(scale))
+                && quad.bounds.size == size(px(2.), px(112.)).scale(scale)
+                && quad.background.as_solid() == Some(divider_color)
+        }));
     });
     view.simulate_keystrokes("space backspace");
     view.update(|_, cx| {
