@@ -88,7 +88,7 @@ impl PanelView<'_> {
                         .w_full()
                         .justify_between()
                         .child(current)
-                        .child(icon("chevrons-up-down", 14.)),
+                        .child(icon("chevron-down", 14.)),
                 )
                 .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                     menu = menu.accessibility_label(label).min_w(width).max_w(width);

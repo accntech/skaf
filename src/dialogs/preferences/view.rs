@@ -92,7 +92,7 @@ impl Setup {
                                 .w_full()
                                 .justify_between()
                                 .child(title)
-                                .child(icon("chevrons-up-down", 15.)),
+                                .child(icon("chevron-down", 15.)),
                         )
                         .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
                             menu = menu
