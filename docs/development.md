@@ -2,6 +2,32 @@
 
 The desktop app is built with Rust and Zed GPUI and uses the [Skaf engine](../engine/README.md) and [backend crates](../crates). The [standalone CLI](../cli/) implements the command and automation interfaces in its own Rust workspace. There is no automation server or remote control endpoint.
 
+## Editor packages
+
+[The desktop launcher](../src/main.rs) starts GPUI, handles command-line paths and file-open events, and configures the window. Run it with `cargo run --locked -p skaf` after [preparing the workspace](#build-and-run).
+
+| Package | Source | Current responsibilities |
+| --- | --- | --- |
+| `skaf-ui` | [crates/ui](../crates/ui) | Window frames, document tabs, GPUI controls, themes, icons and motion |
+| `skaf-pdf` | [editors/pdf](../editors/pdf) | PDF editor, document tabs, page views, tools and UI tests |
+| `skaf-docs` | [editors/docs](../editors/docs) | Word document formats and macOS Word export commands |
+| `skaf-sheets` | [editors/sheets](../editors/sheets) | Workbook formats and macOS Excel export commands |
+| `skaf-slides` | [editors/slides](../editors/slides) | Presentation formats and macOS PowerPoint export commands |
+
+Docs, Sheets and Slides currently support importing files as PDF copies. Their packages have no GPUI or PDF dependencies. The [Office format registry](../crates/create/src/office/format.rs) uses each package’s extension list for file selection, recognition and Combine Files. The [conversion code](../crates/create/src/office.rs) checks file signatures and manages the external converters. The [PDF export writers](../crates/export) handle the reverse direction.
+
+### Using the shared UI
+
+Desktop views can import controls directly from [`skaf_ui`](../crates/ui/src/lib.rs). The launcher registers `skaf_ui::SolarIcons` and calls `skaf_ui::init` once at startup. When opening a window, call `skaf_ui::theme::set_theme` with its palette. Use `skaf_ui::palette(cx)` to read the current colors.
+
+Keep document state and commands in each editor. Pass a GPUI listener to `action_button` or a view callback to `inspector::checkbox`. The [standalone formatting view](../crates/ui/tests/controls.rs) shows both patterns. The [PDF bindings](../editors/pdf/src/ui/button.rs) show how to connect the same controls to editor commands.
+
+The [shared Home view](../crates/ui/src/home.rs) defines the four file types and their creation labels. Editors supply the commands for each type. Use [`skaf_ui::chrome`](../crates/ui/src/chrome.rs) for title bars, tab strips and toolbars. Each editor supplies its own tab selection and close actions, as in the [PDF title bar](../editors/pdf/src/ui/titlebar.rs).
+
+Keep `skaf-ui` independent of the engine and editor packages. When adding desktop views for Docs, Sheets or Slides, keep their format registries usable without GPUI so conversion works in headless builds.
+
+Run `cargo test --locked -p skaf-ui -p skaf-pdf` for shared controls and PDF integration tests and `cargo test --locked -p skaf-create office` for Office recognition and conversion tests.
+
 ## Build and run
 
 Install Git, [rustup](https://rustup.rs/) and the [GPUI system dependencies for your platform](https://github.com/zed-industries/gpui/blob/5c1b0816df924172b8130752ab0aec4a1bfc09a2/docs/src/installation.md#system-dependencies). The workspace pins Rust 1.100.0. The macOS build uses runtime Metal shaders.

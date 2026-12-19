@@ -1,7 +1,8 @@
 # Skaf engine
 
-The desktop, CLI and [local automation](../crates/automation) depend directly on
-`skaf-engine`. The [backend crates](../crates) live in the same workspace.
+The [desktop launcher](../src), [PDF editor](../editors/pdf) and
+[local automation](../crates/automation) depend directly on `skaf-engine`.
+The [standalone CLI](../cli) builds independently. The [backend crates](../crates) live in the engine workspace.
 They share the parser, codecs and font support from the pinned `craft-libs`
 revision. The [workspace manifest](../Cargo.toml) also selects local patches for
 `lopdf`, `vello_common` and `vello_cpu` under `vendor/`. Use

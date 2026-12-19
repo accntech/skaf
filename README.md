@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>An open-source office suite that runs on your computer.</strong><br>
-  Edit PDFs today. Editors for documents, spreadsheets and presentations are planned.
+  Edit PDFs today. Skaf Docs, Sheets and Slides are planned.
 </p>
 
 <p align="center">
@@ -36,16 +36,16 @@ cd skaf
 cargo xtask cargo run --locked -p skaf
 ```
 
-Drop a file into the window or choose **New PDF**. To try the sample shown above, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
+Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document**, **New sheet** and **New slide** show what’s coming to Docs, Sheets and Slides. To try the sample shown above, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
 
 ## Editors and file formats
 
-| File type | What you can edit today | Direct editing |
-| --- | --- | --- |
-| PDF (`.pdf`) | The original PDF | Available |
-| Word document (`.docx`) | A PDF copy | Planned |
-| Excel workbook (`.xlsx`) | A PDF copy | Planned |
-| PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
+| Editor | File type | What you can edit today | Direct editing |
+| --- | --- | --- | --- |
+| PDF | PDF (`.pdf`) | The original PDF | Available |
+| Docs | Word document (`.docx`) | A PDF copy | Planned |
+| Sheets | Excel workbook (`.xlsx`) | A PDF copy | Planned |
+| Slides | PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
 
 Skaf converts Office files on your computer and leaves the originals unchanged. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
 
@@ -63,7 +63,7 @@ See the [editor guide](docs/editor.md) for step-by-step instructions and [keyboa
 
 [Report a bug or suggest a feature](https://github.com/accntech/skaf/issues). For bugs, include your operating system, the steps to reproduce the problem and what you expected to happen. Use a sample file without personal information.
 
-The [desktop app](src), [document engine](engine) and [backend crates](crates) share a Cargo workspace. The [CLI](cli) builds separately.
+The [desktop launcher](src), [shared UI](docs/development.md#using-the-shared-ui), [four editor packages](docs/development.md#editor-packages), [PDF engine](engine) and [backend crates](crates) share a Cargo workspace. The [CLI](cli) builds separately.
 
 For a pull request, describe the change and how you tested it. See the [development guide](docs/development.md#scope-and-verification) for formatting, tests and other checks.
 
@@ -74,6 +74,7 @@ Thank you to the teams and contributors behind these projects.
 - **[Rust](https://rust-lang.org/)** provides the language and tools we use to build Skaf’s desktop app, document engine and CLI.
 - **[GPUI](https://github.com/zed-industries/gpui)**, developed by Zed Industries, powers Skaf’s native desktop interface.
 - **[gpui-component](https://github.com/longbridge/gpui-kit)** from Longbridge’s GPUI Kit provides reusable interface components, including Skaf’s text inputs.
+- **[Solar Icon Set](https://github.com/480-Design/Solar-Icon-Set)** by 480 Design and Damir Tuarshe provides icons for Skaf’s toolbars, panels and cursors under [CC BY 4.0](assets/LICENSE-SOLAR).
 - **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft) contributors created the PDF engine and backend libraries that Skaf [adapted from PdfCraft 0.23.1](engine/NOTICE.md). Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs.
 
 ## License

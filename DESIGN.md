@@ -1,6 +1,11 @@
 # Skaf desktop editor
 
-The Skaf workspace uses shadcn's quiet surfaces, compact controls and Solar Linear icons. The open PDF is the main focus. On first launch, show Home with the actual recent-file history.
+The Skaf workspace uses shadcn's quiet surfaces, compact controls and Solar Linear icons. The active document is the main focus.
+
+## Home
+Show PDF, Docs, Sheets and Slides as equal creation choices. Use small paper previews on wide windows and two rows of compact buttons on narrow windows. Put New, Open file and Combine files in the left rail on desktop and above the choices in smaller windows. Show actual recent files with matching format icons and colors. When history is empty, offer a file drop target.
+
+Keep the New dialog, File menu, command search and startup choices in sync. Planned editors show a Coming soon dialog and leave open documents unchanged.
 
 ## Layout
 Use a draggable tab strip, a single command bar, a page navigator to the left and a contextual tool panel to the right. Keep one consistent canvas between them. The zoom and page controls belong to the paper and stay together as panels collapse. At narrow widths the panels can be hidden. Switch to a grid of the actual pages to reorder them.

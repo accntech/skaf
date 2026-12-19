@@ -1,14 +1,22 @@
 # Skaf editor guide
 
-Choose **File → Open** or drop a file into the window. On macOS, you can also use Finder’s **Open With** menu. Select **Home** to see recent files. Skaf opens PDFs directly and converts supported images and text files to PDF.
+Choose **Open file** on Home, drop a file into the window or select a recent document. On macOS, you can also use Finder’s **Open With** menu. Skaf opens PDFs directly and converts supported images and text files to PDF.
+
+## Start a new file
+
+Home and **File → New** offer **New PDF**, **New document**, **New sheet** and **New slide**. The **New** button, the plus button in the tab bar and ⌘N open the same four choices. Use the arrow keys and Return to select a type.
+
+**New PDF** opens page setup. The other choices show a **Coming soon** dialog for Docs, Sheets or Slides. They leave your open files unchanged. You can also choose a startup action under **Settings → General → On launch**.
 
 ## Opening Office files
+
+To filter the file picker, search **Find a tool** for **Open Word**, **Open Excel** or **Open PowerPoint**.
 
 Install [LibreOffice](https://www.libreoffice.org/) to open Word documents, Excel spreadsheets and PowerPoint presentations in Skaf. Skaf uses it to create a PDF copy on your computer. You can edit, annotate and save the PDF while keeping the original Office file intact.
 
 ## Create and read PDFs
 
-- Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. For a single portrait Letter page, press ⌘N and then Return. Name the file when you save it.
+- Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. To use the current page defaults, press ⌘N and then Return twice. Name the file when you save it.
 - To jump to a page, click the page number in the bottom toolbar, type a number and press **Return**. Press **Escape** or click away to cancel. You can also use thumbnails, bookmarks, arrow keys or the scroll wheel in fit mode. The two controls after the zoom percentage fit the page or its width.
 - Choose **View → Focus Mode** to read continuously in your selected theme. **View → Toggle Dark Mode** switches to a fixed light or dark theme. Choose **View → Use System Theme** to follow the operating system again. The edges fade where more pages follow or precede the current view. Drag the grip on the floating toolbar to move it. When it fades out, move the pointer to the bottom edge or back to its last position. Press **Escape** to restore your previous page layout. If the window is in full screen, it also returns to windowed mode.
 
@@ -61,7 +69,7 @@ Install [LibreOffice](https://www.libreoffice.org/) to open Word documents, Exce
 
 | Shortcut on macOS | Action |
 | --- | --- |
-| ⌘O / ⌘N | Open / new PDF |
+| ⌘O / ⌘N | Open a file / choose a new file type |
 | ⌘S / ⇧⌘S | Save / save as |
 | ⌘F / ⌘K | Find text / search commands with ↑, ↓ and Return |
 | ⌘Z / ⇧⌘Z | Undo / redo |
