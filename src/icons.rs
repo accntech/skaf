@@ -4,6 +4,27 @@ use gpui::{AssetSource, Result, SharedString};
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
 
+impl super::Tool {
+    /// Symbol for the toolbar and panels, also used as the cursor key.
+    pub(super) fn icon(self) -> &'static str {
+        match self {
+            Self::Select => "mouse-pointer-2",
+            Self::Move => "move",
+            Self::Pan => "hand",
+            Self::Text => "type",
+            Self::Pen => "pencil",
+            Self::Highlight => "highlighter",
+            Self::Underline => "underline",
+            Self::Box => "rectangle-tool",
+            Self::Note => "sticky-note",
+            Self::QrCode => "qr-code",
+            Self::Sign => "signature",
+            Self::EditText => "file-pen-line",
+            Self::EditImage => "maximize-2",
+        }
+    }
+}
+
 #[derive(RustEmbed)]
 #[folder = "assets/solar"]
 pub(crate) struct SolarIcons;
@@ -242,7 +263,9 @@ mod tests {
                 image
                     .as_bytes(0)
                     .unwrap()
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .any(|pixel| pixel[3] != 0),
                 "{path}"
             );

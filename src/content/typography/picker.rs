@@ -1,0 +1,270 @@
+use super::*;
+
+impl Editor {
+    fn set_font_picker_open(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page();
+        let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
+            return;
+        };
+        let inspector = &mut draft.inspector;
+        inspector.picker_open = open;
+        cx.notify();
+        if !open {
+            return;
+        }
+        inspector.colors_open = false;
+        inspector
+            .search
+            .update(cx, |input, cx| input.select_all(w, cx));
+        if self.content.fonts.is_none() {
+            let work = cx.background_spawn(async {
+                text_fonts::discover(&text_fonts::installed_directories())
+            });
+            cx.spawn(async move |editor, cx| {
+                let fonts = work.await;
+                let _ = editor.update(cx, |editor, cx| {
+                    editor.content.fonts = Some(fonts);
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+        let id = draft.input.entity_id();
+        if inspector.page_fonts.is_none() && !inspector.scanning_page {
+            inspector.scanning_page = true;
+            if let Some(job) = self
+                .doc()
+                .and_then(|doc| doc.text_editor_font_choices_job(page))
+            {
+                let work = cx.background_spawn(async move { job() });
+                cx.spawn(async move |editor, cx| {
+                    let fonts = work.await;
+                    let _ = editor.update(cx, |editor, cx| {
+                        editor.receive_page_fonts(id, fonts, cx);
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+
+    pub(super) fn toggle_text_colors(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
+            return;
+        };
+        draft.inspector.colors_open = !draft.inspector.colors_open;
+        draft.inspector.picker_open = false;
+        sync_properties(draft, w, cx);
+        cx.notify();
+    }
+
+    pub(super) fn receive_page_fonts(
+        &mut self,
+        id: gpui::EntityId,
+        fonts: Vec<(String, String)>,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(Draft::Text(draft)) = self.content.draft.as_mut()
+            && draft.input.entity_id() == id
+        {
+            draft.inspector.page_fonts = Some(fonts);
+            draft.inspector.scanning_page = false;
+            cx.notify();
+        }
+    }
+
+    fn choose_font(&mut self, choice: FontChoice, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
+            return;
+        };
+        if draft.inspector.loading_face {
+            return;
+        }
+        draft.inspector.picker_open = false;
+        draft.inspector.font_error = None;
+        cx.notify();
+        let change = match choice {
+            FontChoice::Original => FormatChange::OriginalFont,
+            FontChoice::Standard(family) => FormatChange::StandardFamily(family),
+            FontChoice::Resource(name) => FormatChange::Resource(name),
+            FontChoice::Installed(font) => {
+                let input = draft.input.read(cx);
+                let value = input.value();
+                let selection = input.selected_range();
+                let id = draft.input.entity_id();
+                draft.inspector.loading_face = true;
+                let work = cx.background_spawn(async move {
+                    if !std::fs::metadata(&font.path)?.is_file() {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidInput,
+                            "Expected a font file.",
+                        ));
+                    }
+                    let file = File::open(&font.path)?;
+                    let mut bytes = Vec::new();
+                    file.take(FONT_FILE_LIMIT + 1).read_to_end(&mut bytes)?;
+                    if bytes.len() as u64 > FONT_FILE_LIMIT {
+                        return Err(std::io::Error::new(
+                            std::io::ErrorKind::InvalidData,
+                            "The font exceeds 16 MiB.",
+                        ));
+                    }
+                    Ok((font, bytes))
+                });
+                cx.spawn_in(w, async move |editor, cx| {
+                    let result = work.await;
+                    let _ = cx.update(|w, cx| {
+                        editor.update(cx, |editor, cx| {
+                            let Some(Draft::Text(draft)) = editor.content.draft.as_mut() else {
+                                return;
+                            };
+                            if draft.input.entity_id() != id {
+                                return;
+                            }
+                            draft.inspector.loading_face = false;
+                            if draft.input.read(cx).value() != value {
+                                draft.inspector.font_error = Some(
+                                    "Text changed while the font loaded. Choose the font again."
+                                        .into(),
+                                );
+                                cx.notify();
+                                return;
+                            }
+                            match result {
+                                Ok((font, bytes)) => {
+                                    let name = format!("local-font:{}", draft.imports.len());
+                                    draft
+                                        .inspector
+                                        .page_fonts
+                                        .get_or_insert_with(Vec::new)
+                                        .push((name.clone(), font.face));
+                                    draft.imports.push((name.clone(), Arc::new(bytes)));
+                                    editor.change_format(
+                                        FormatChange::Resource(name),
+                                        Some(selection),
+                                        w,
+                                        cx,
+                                    );
+                                }
+                                Err(error) => {
+                                    draft.inspector.font_error =
+                                        Some(format!("Could not load font. {error}"));
+                                    cx.notify();
+                                }
+                            }
+                        })
+                    });
+                })
+                .detach();
+                return;
+            }
+        };
+        self.change_format(change, None, w, cx);
+    }
+}
+
+impl Editor {
+    pub(super) fn font_picker(
+        &self,
+        draft: &TextDraft,
+        title: String,
+        cx: &Context<Self>,
+    ) -> Popover {
+        let c = self.colors();
+        let inspector = &draft.inspector;
+        let editor = cx.weak_entity();
+        let id = inspector.search.entity_id();
+        Popover::new(("font-picker", id))
+            .w_full()
+            .anchor(Anchor::TopRight)
+            .offset(px(6.))
+            .open(inspector.picker_open)
+            .track_focus(&inspector.search.read(cx).focus_handle(cx))
+            .trigger_with(move |open, _, _| {
+                ui::control("content-font", format!("Font · {title}"), c)
+                    .without_pressed_fill()
+                    .debug_selector(|| "content-font".into())
+                    .w_full()
+                    .h(px(30.))
+                    .px(px(8.))
+                    .text_size(px(12.))
+                    .gap(px(7.))
+                    .justify_between()
+                    .aria_expanded(open)
+                    .surface(if open { c.hover } else { c.bg }, Some(c.line))
+                    .child(div().min_w_0().truncate().child(title))
+                    .child(icon("chevron-down", 14.).text_color(c.muted))
+                    .into_any_element()
+            })
+            .on_open_change(move |open, w, cx| {
+                let _ = editor.update(cx, |editor, cx| editor.set_font_picker_open(*open, w, cx));
+            })
+            .when(inspector.picker_open, |picker| {
+                let catalog = self.font_catalog(draft, cx);
+                picker.content(move |_, _, _| catalog)
+            })
+    }
+
+    fn font_catalog(&self, draft: &TextDraft, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let c = self.colors();
+        let state = &draft.inspector;
+        let rows = font_catalog::search(
+            &state.search.read(cx).value(),
+            state.page_fonts.as_deref().unwrap_or_default(),
+            self.content.fonts.as_deref(),
+            state.scanning_page,
+        );
+        let group_label = |label: &'static str| {
+            div()
+                .px(px(8.))
+                .py(px(4.))
+                .text_size(px(11.))
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(c.muted)
+                .child(label)
+        };
+        let button = |group: &'static str, index: usize, title: String, choice: FontChoice| {
+            panel_control(
+                (group, index),
+                title.clone(),
+                false,
+                c,
+                cx,
+                move |s, w, cx| s.choose_font(choice.clone(), w, cx),
+            )
+            .debug_selector(move || format!("{group}-{index}"))
+            .w_full()
+            .surface(c.bg, None)
+            .child(div().min_w_0().truncate().child(title))
+        };
+        let mut items = col().id("font-options").max_h(px(232.)).overflow_y_scroll();
+        for row in rows {
+            items = match row {
+                Row::Label(label) => items.child(group_label(label)),
+                Row::Face {
+                    index,
+                    title,
+                    choice,
+                } => {
+                    let group = match &choice {
+                        FontChoice::Original => "font-original",
+                        FontChoice::Standard(_) => "font-standard",
+                        FontChoice::Resource(_) => "font-embedded",
+                        FontChoice::Installed(_) => "font-installed",
+                    };
+                    items.child(button(group, index, title, choice))
+                }
+            };
+        }
+        col()
+            .id("font-catalog")
+            .debug_selector(|| "font-catalog".into())
+            .w(px(224.))
+            .squircle_frame(ui::surface::CONTROL, c.bg, c.line)
+            .shadow_lg()
+            .child(ui::field(&state.search, false, |input| {
+                input.aria_label("Search fonts")
+            }))
+            .child(items)
+    }
+}

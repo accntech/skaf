@@ -1,77 +1,12 @@
 //! The native appearance and the editor palette must change together.
 use super::*;
-use serde::{Deserialize, Serialize};
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct ThemeValues {
-    pub accent: u32,
-    pub background: u32,
-    pub foreground: u32,
-    pub contrast: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Themes {
-    pub light: ThemeValues,
-    pub dark: ThemeValues,
-}
-
-impl Default for Themes {
-    fn default() -> Self {
-        Self {
-            light: ThemeValues::base(false),
-            dark: ThemeValues::base(true),
-        }
-    }
-}
-
-fn luminance(color: Rgba) -> f32 {
-    let linear = |v: f32| {
-        if v <= 0.04045 {
-            v / 12.92
-        } else {
-            ((v + 0.055) / 1.055).powf(2.4)
-        }
-    };
-    0.2126 * linear(color.r) + 0.7152 * linear(color.g) + 0.0722 * linear(color.b)
-}
+use crate::preferences::theme::{self, ThemeValues};
 
 fn ratio(a: Rgba, b: Rgba) -> f32 {
-    let (a, b) = (luminance(a), luminance(b));
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    theme::ratio([a.r, a.g, a.b], [b.r, b.g, b.b])
 }
 
 impl ThemeValues {
-    pub fn base(dark: bool) -> Self {
-        let c = Colors::new(dark);
-        Self {
-            accent: u32::from(c.button_primary) >> 8,
-            background: u32::from(c.bg) >> 8,
-            foreground: u32::from(c.fg) >> 8,
-            contrast: 50,
-        }
-    }
-
-    pub fn validate(self, dark: bool) -> Result<Self> {
-        let (bg, fg) = (rgb(self.background), rgb(self.foreground));
-        ensure!(
-            self.contrast <= 100
-                && [self.background, self.foreground, self.accent]
-                    .iter()
-                    .all(|&v| v <= 0xffffff),
-            "Invalid theme value."
-        );
-        ensure!(
-            ratio(bg, fg) >= 4.5,
-            "Choose more contrast between background and foreground (at least 4.5:1)."
-        );
-        ensure!(
-            dark == (luminance(bg) < luminance(fg)),
-            "Swap the foreground and background colors for this mode."
-        );
-        Ok(self)
-    }
-
     pub fn colors(self, dark: bool) -> Colors {
         let mut c = Colors::new(dark);
         let base = Self::base(dark);
@@ -105,7 +40,7 @@ impl ThemeValues {
         // The chosen accent is exact on filled buttons. Adjust its text variant
         // independently so a pale accent never hides a selected tool's label.
         c.button_primary = accent;
-        c.button_primary_fg = if luminance(accent) > 0.179 {
+        c.button_primary_fg = if theme::luminance([accent.r, accent.g, accent.b]) > 0.179 {
             rgb(0)
         } else {
             rgb(0xffffff)

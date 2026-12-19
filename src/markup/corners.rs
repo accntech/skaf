@@ -103,7 +103,7 @@ impl Rectangle {
         let path = doc.rectangle_path_bounds(a.page, a.index)?;
         let [l, t, r, b] = if !rotated {
             let [x, y] = shape.world([0., 0.]);
-            let [l, t, r, b] = content::user_to_view(info, a.shown(path, info.rotation));
+            let [l, t, r, b] = crate::geometry::user_to_view(info, a.shown(path, info.rotation));
             [l - x, t - y, r - x, b - y]
         } else {
             let [x, y, u, v] = a.rect.map(f64::from);

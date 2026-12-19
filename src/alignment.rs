@@ -116,6 +116,12 @@ impl Snap {
         std::array::from_fn(|axis| self.coordinate(at[axis], axis).unwrap_or(at[axis]))
     }
 
+    /// Place a new object in displayed page points, then clip it to the page.
+    pub(crate) fn place(self, size: Point, at: Point) -> Rect {
+        let rect = [0., 0., size[0], size[1]];
+        crate::geometry::move_within(rect, self.movement(rect, at, false), self.page)
+    }
+
     pub fn movement(self, bounds: Rect, mut delta: Point, shift: bool) -> Point {
         let locked = shift.then(|| usize::from(delta[0].abs() >= delta[1].abs()));
         if let Some(axis) = locked {
@@ -323,8 +329,92 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Preferences, Root, Tool, content};
+    use crate::{Preferences, Root, Tool};
     use gpui::{Modifiers, MouseButton, TestAppContext, VisualTestContext};
+
+    #[test]
+    fn placement_snaps_before_clipping_and_uses_display_tolerance() {
+        for (snap_grid, snap_page, origin) in [
+            (false, false, 89.5),
+            (true, false, 96.),
+            (false, true, 90.),
+            (true, true, 90.),
+        ] {
+            let settings = Settings {
+                snap_grid,
+                snap_page,
+                ..Default::default()
+            };
+            let snap = settings.snap([200.; 2], 1.);
+            assert_eq!(
+                snap.place([20.; 2], [89.5; 2]),
+                [origin, origin, origin + 20., origin + 20.]
+            );
+            assert_eq!(snap.place([20.; 2], [0.; 2]), [0., 0., 20., 20.]);
+            assert_eq!(snap.place([20.; 2], [-7., 210.]), [0., 180., 20., 200.]);
+            assert_eq!(
+                settings.snap([3., 7.], 1.).place([20., 20.], [10., -2.]),
+                [0., 0., 3., 7.]
+            );
+        }
+        let settings = Settings {
+            snap_page: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            settings.snap([200.; 2], 1.).place([20.; 2], [85., 176.]),
+            [90., 180., 110., 200.]
+        );
+        assert_eq!(
+            settings.snap([200.; 2], 2.).place([20.; 2], [85., 176.]),
+            [85., 176., 105., 196.]
+        );
+        // A grid snap after clipping would move the origin back from 170 to 168.
+        let grid = Settings {
+            snap_grid: true,
+            ..Default::default()
+        }
+        .snap([200.; 2], 1.);
+        assert_eq!(grid.place([30.; 2], [190.; 2]), [170., 170., 200., 200.]);
+    }
+
+    #[test]
+    fn placement_preserves_pdf_coordinates_on_rotated_crops() {
+        use crate::geometry::{user_to_view, view_to_user};
+        use baya_pdf_engine::render::PageInfo;
+        for (rotation, expected) in [
+            (0, [0.25, 264.75, 20.25, 284.75]),
+            (90, [10.25, 15.25, 30.25, 35.25]),
+            (180, [159.75, 25.25, 179.75, 45.25]),
+            (270, [149.75, 274.75, 169.75, 294.75]),
+        ] {
+            let (width, height) = if rotation % 180 == 0 {
+                (400., 600.)
+            } else {
+                (600., 400.)
+            };
+            let page = PageInfo {
+                width,
+                height,
+                rotation,
+                crop: [-10., 5., 190., 305.],
+                label: String::new(),
+            };
+            let snap = Settings::default().snap([width.into(), height.into()], 1.75);
+            let view = snap.place([40.; 2], [20.5, 40.5]);
+            let pdf = view_to_user(&page, view);
+            for (actual, wanted) in pdf
+                .into_iter()
+                .zip(expected)
+                .chain(user_to_view(&page, pdf).into_iter().zip(view))
+            {
+                assert!(
+                    (actual - wanted).abs() < 1e-10,
+                    "rotation {rotation}: {actual} vs {wanted}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn page_snap_uses_screen_distance_and_preserves_the_locked_axis() {
@@ -426,7 +516,7 @@ mod tests {
         view.update(|window, cx| {
             editor.update(cx, |editor, cx| {
                 let doc = editor.doc().unwrap();
-                let bounds = content::user_to_view(
+                let bounds = crate::geometry::user_to_view(
                     &doc.info.pages[0],
                     doc.info.annotations[0].rect.map(f64::from),
                 );

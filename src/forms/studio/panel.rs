@@ -1,3 +1,4 @@
+mod inventory;
 use super::*;
 use Command::Studio as Run;
 use gpui_component::{
@@ -31,18 +32,6 @@ impl Kind {
         }
     }
 
-    pub(super) fn base_name(self) -> &'static str {
-        match self {
-            Self::Radio => "Group",
-            Self::Text => "Text",
-            Self::List => "List",
-            Self::Comb => "Comb",
-            Self::Signature => "Signature",
-            Self::Dropdown => "Dropdown",
-            _ => self.label(),
-        }
-    }
-
     pub(super) fn icon(self) -> &'static str {
         match self {
             Self::Text => "text-cursor-input",
@@ -55,55 +44,6 @@ impl Kind {
             Self::List => "list",
         }
     }
-}
-
-pub(super) struct Suggestion<'a> {
-    pub(super) index: usize,
-    pub(super) name: &'a str,
-    pub(super) kind: Kind,
-    pub(super) options: Vec<&'a str>,
-}
-
-// A radio group can span several AddField edits, interleaved with other fields in page order.
-pub(super) fn suggestion_rows(edits: &[Edit]) -> Vec<Suggestion<'_>> {
-    let mut rows: Vec<Suggestion<'_>> = Vec::new();
-    let mut groups = std::collections::HashMap::new();
-    for (index, edit) in edits.iter().enumerate() {
-        let Edit::AddField {
-            name: Some(name),
-            kind,
-            ..
-        } = edit
-        else {
-            continue;
-        };
-        let mut options = Vec::new();
-        let kind = match kind {
-            NewField::Radio { export, .. } => {
-                let row = *groups.entry(name).or_insert(rows.len());
-                if let Some(existing) = rows.get_mut(row) {
-                    existing.options.push(export);
-                    continue;
-                }
-                options.push(export.as_str());
-                Kind::Radio
-            }
-            NewField::Signature => Kind::Signature,
-            NewField::CheckBox => Kind::Check,
-            NewField::Comb { .. } => Kind::Comb,
-            NewField::Date => Kind::Date,
-            NewField::Combo { .. } => Kind::Dropdown,
-            NewField::List { .. } => Kind::List,
-            _ => Kind::Text,
-        };
-        rows.push(Suggestion {
-            index,
-            name,
-            kind,
-            options,
-        });
-    }
-    rows
 }
 
 pub(super) fn describe(field: &FormField) -> (&'static str, &'static str) {
@@ -152,11 +92,6 @@ pub(super) fn section(c: Colors) -> Div {
         .gap(px(8.))
         .border_t_1()
         .border_color(c.line)
-}
-
-struct PageFields {
-    rows: Vec<(usize, usize)>,
-    groups: HashMap<usize, Vec<usize>>,
 }
 
 impl Editor {
@@ -470,207 +405,5 @@ impl Editor {
                 );
         }
         inner.child(with_fill(panel.child(self.field_inventory(doc, cx))))
-    }
-
-    fn page_fields(&self, doc: &Document) -> PageFields {
-        let page = self.page();
-        let mut rows = Vec::new();
-        let mut groups = HashMap::<usize, Vec<usize>>::new();
-        for target in targets(&doc.form) {
-            let Some(i) = target.widget else { continue };
-            let f = &doc.form[target.field];
-            if f.widgets[i].page != Some(page) {
-                continue;
-            }
-            if f.kind == FormFieldKind::Radio {
-                let options = groups.entry(target.field).or_default();
-                options.push(i);
-                if options.len() > 1 {
-                    continue;
-                }
-            }
-            rows.push((target.field, i));
-        }
-        PageFields { rows, groups }
-    }
-
-    fn field_switcher(
-        &self,
-        doc: &Document,
-        field: &FormField,
-        widget: usize,
-        cx: &Context<Self>,
-    ) -> impl IntoElement + use<> {
-        let selected = self.studio.selected.expect("selected field");
-        let PageFields { rows, groups } = self.page_fields(doc);
-        let radio = field.kind == FormFieldKind::Radio;
-        let (symbol, kind) = describe(field);
-        let kind = if radio { "Radio group" } else { kind };
-        let count = rows.len();
-        let mut position = 0;
-        let choices: Vec<_> = rows
-            .into_iter()
-            .enumerate()
-            .map(|(pos, (index, i))| {
-                let f = &doc.form[index];
-                let current = index == selected.field && (radio || widget == i);
-                if current {
-                    position = pos + 1;
-                }
-                let label = if let Some(options) = groups.get(&index) {
-                    format!(
-                        "{} · {} option{}",
-                        f.name,
-                        options.len(),
-                        if options.len() == 1 { "" } else { "s" }
-                    )
-                } else if f.widgets.len() > 1 {
-                    format!("{} · {}", f.name, i + 1)
-                } else {
-                    f.name.clone()
-                };
-                (label, index, if current { widget } else { i }, current)
-            })
-            .collect();
-        let editor = cx.weak_entity();
-        ui::action_button(
-            "studio-switch-field",
-            format!("Switch field, {} · {position} of {count}", field.name),
-            |_, _, cx| cx.stop_propagation(),
-        )
-        .outline()
-        .h(px(32.))
-        .w_full()
-        .px(px(8.))
-        .gap(px(8.))
-        .tip("Switch field on this page")
-        .reveal_on_focus(&self.studio.scroll)
-        .child(icon(symbol, 16.))
-        .child(div().min_w_0().flex_1().truncate().child(kind))
-        .child(note(format!("{position} of {count}"), self.colors()))
-        .child(icon("chevrons-up-down", 14.))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, _| {
-            let mut menu = menu
-                .accessibility_label("Fields on this page")
-                .min_w(px(212.))
-                .max_w(px(296.))
-                .scrollable(true)
-                .max_h((w.viewport_size().height - px(112.)).clamp(px(100.), px(360.)));
-            for (label, index, i, checked) in &choices {
-                let editor = editor.clone();
-                let select = Action::Select(*index, *i);
-                menu = menu.item(
-                    PopupMenuItem::new(label.clone())
-                        .checked(*checked)
-                        .on_click(move |_, w, cx| {
-                            let _ = editor.update(cx, |e, cx| e.dispatch(Run(select), w, cx));
-                        }),
-                );
-            }
-            menu
-        })
-    }
-
-    fn field_inventory(&self, doc: &Document, cx: &Context<Self>) -> Div {
-        let PageFields { rows, groups } = self.page_fields(doc);
-        let c = self.colors();
-        let page = self.page();
-        let count = rows.len();
-        let title = format!(
-            "Page {} · {count} field{}",
-            page + 1,
-            if count == 1 { "" } else { "s" }
-        );
-        let mut list = section(c).gap(px(4.)).child(heading(title, c));
-        if rows.is_empty() {
-            return list.child(note(
-                "Detect fields or choose a field type to place one.",
-                c,
-            ));
-        }
-        for (row_id, (index, i)) in rows.into_iter().enumerate() {
-            let field = &doc.form[index];
-            let selected = self.studio.selected.is_some_and(|t| t.field == index);
-            let select = |widget: usize, label: String, symbol: &'static str| {
-                let current =
-                    selected && self.studio.selected.and_then(|t| t.widget) == Some(widget);
-                inspector::panel_control(
-                    ("studio-row", ((index as u64) << 32) | widget as u64),
-                    label.clone(),
-                    current,
-                    c,
-                    cx,
-                    move |e, w, cx| e.dispatch(Run(Action::Select(index, widget)), w, cx),
-                )
-                .without_pressed_fill()
-                .text_size(px(13.))
-                .h(px(32.))
-                .min_w_0()
-                .w_full()
-                .gap(px(8.))
-                .px(px(8.))
-                .reveal_on_focus(&self.studio.scroll)
-                .child(icon(symbol, 16.))
-                .child(div().min_w_0().flex_1().truncate().child(label))
-                .when(
-                    field.has(field_flags::REQUIRED) && field.kind != FormFieldKind::Radio,
-                    |s| s.child(div().text_color(c.danger).child("*")),
-                )
-            };
-            if let Some(options) = groups.get(&index) {
-                let open = self.studio.expanded.contains(&index);
-                list = list.child(
-                    inspector::panel_control(
-                        ("studio-group", row_id),
-                        format!("{} · {} options", field.name, options.len()),
-                        false,
-                        c,
-                        cx,
-                        move |e, w, cx| e.dispatch(Run(Action::ToggleGroup(index)), w, cx),
-                    )
-                    .without_pressed_fill()
-                    .text_size(px(13.))
-                    .reveal_on_focus(&self.studio.scroll)
-                    .aria_expanded(open)
-                    .h(px(32.))
-                    .w_full()
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .child(icon(
-                        if open {
-                            "chevron-down"
-                        } else {
-                            "chevron-right"
-                        },
-                        16.,
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .child(field.name.clone()),
-                    )
-                    .when(field.has(field_flags::REQUIRED), |s| {
-                        s.child(div().text_color(c.danger).child("*"))
-                    })
-                    .child(note(options.len().to_string(), c)),
-                );
-                if open {
-                    list = list.child(col().pl(px(16.)).gap(px(4.)).children(options.iter().map(
-                        |&widget| {
-                            select(
-                                widget,
-                                field.export_of(widget).unwrap_or("Option").into(),
-                                "circle-dot",
-                            )
-                        },
-                    )));
-                }
-            } else {
-                list = list.child(select(i, field.name.clone(), describe(field).0));
-            }
-        }
-        list
     }
 }

@@ -13,7 +13,7 @@ fn open(cx: &mut TestAppContext, command: Command) -> (VisualTestContext, Entity
             let bytes = editor.session.create_blank(144., 216., 4).unwrap();
             let id = editor.session.open_new("Combined.pdf", bytes).unwrap();
             editor.switch(Some(id), cx);
-            editor.tabs.entry(id).or_default().page = 2;
+            editor.tabs.view_mut(id).page = 2;
             editor.dispatch(command, w, cx);
             editor
         });
@@ -169,6 +169,7 @@ fn save_as_pdf_uses_the_document_save_and_keeps_image_settings_separate(cx: &mut
         assert!(!doc.dirty);
         assert_eq!(doc.path.as_deref(), path.to_str());
         assert_eq!(doc.info.pages.len(), 4);
+        assert_eq!(doc.saved_bytes().as_slice(), bytes.as_slice());
     });
 }
 
@@ -298,4 +299,79 @@ fn configured_image_exports_use_quality_resolution_and_last_folder(cx: &mut Test
     assert_eq!(settings.dpi, 300);
     assert_eq!(settings.jpeg_quality, 75);
     assert_eq!(settings.last_folder, Some(folder_path));
+}
+
+#[gpui::test]
+fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Save(true));
+    let folder = tempfile::tempdir().unwrap();
+    let other = folder.path().join("Other.pdf");
+    let current = folder.path().join("Current.pdf");
+    let original = view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let id = editor.id().unwrap();
+            let original = editor.doc().unwrap().saved_bytes();
+            std::fs::write(&current, original.as_slice()).unwrap();
+            std::fs::write(&other, original.as_slice()).unwrap();
+            editor
+                .session
+                .mark_saved(
+                    id,
+                    original.clone(),
+                    Some(current.to_string_lossy().into_owned()),
+                )
+                .unwrap();
+            editor
+                .session
+                .open(
+                    "Other.pdf",
+                    Some(other.to_string_lossy().into_owned()),
+                    original.clone(),
+                    None,
+                )
+                .unwrap();
+            editor
+                .session
+                .apply(id, crate::Edit::DeletePages { pages: vec![0] })
+                .unwrap();
+            editor.close_dialog(w, cx);
+            editor.dispatch(Command::Save(true), w, cx);
+            original
+        })
+    });
+    let request =
+        |view: &mut VisualTestContext, cx: &mut TestAppContext, destination: &std::path::Path| {
+            click(view, "accept");
+            assert!(cx.did_prompt_for_new_path());
+            cx.simulate_new_path_selection(|_| Some(destination.to_path_buf()));
+            view.run_until_parked();
+        };
+    request(&mut view, cx, &other);
+    assert_eq!(std::fs::read(&other).unwrap(), *original);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let dialog = editor.dialog.as_ref().unwrap();
+            assert!(matches!(&dialog.form, Form::Error(message) if message.contains("open in another document")));
+            let doc = editor.doc().unwrap();
+            assert!(doc.dirty);
+            assert_eq!(doc.path.as_deref(), current.to_str());
+            assert_eq!(doc.saved_bytes().as_slice(), original.as_slice());
+            editor.close_dialog(w, cx);
+            editor.dispatch(Command::Save(true), w, cx);
+        })
+    });
+    std::fs::write(&current, b"changed outside the app").unwrap();
+    request(&mut view, cx, &current);
+    assert_eq!(std::fs::read(&current).unwrap(), b"changed outside the app");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let dialog = editor.dialog.as_ref().unwrap();
+        assert!(
+            matches!(&dialog.form, Form::Error(message) if message.contains("changed on disk"))
+        );
+        let doc = editor.doc().unwrap();
+        assert!(doc.dirty);
+        assert_eq!(doc.path.as_deref(), current.to_str());
+        assert_eq!(doc.saved_bytes().as_slice(), original.as_slice());
+    });
 }

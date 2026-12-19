@@ -2,7 +2,8 @@
 use super::*;
 use gpui_component::live_region::LiveRegion;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use panel::{Suggestion, note, suggestion_rows};
+use panel::note;
+use suggestions::{Suggestion, suggestion_rows};
 use ui::{button, inspector, labeled, spacer, surface::SurfaceExt as _};
 
 impl Studio {
@@ -95,11 +96,6 @@ impl Editor {
     }
 }
 
-fn conflicting_names(a: &str, b: &str) -> bool {
-    let parent = |a: &str, b: &str| b.strip_prefix(a).is_some_and(|rest| rest.starts_with('.'));
-    a == b || parent(a, b) || parent(b, a)
-}
-
 impl Editor {
     pub(crate) fn reviewing_fields(&self) -> bool {
         self.studio.reviewing()
@@ -118,7 +114,7 @@ impl Editor {
                         name: Some(n),
                         rect,
                         ..
-                    } if n == &name => Some(content::user_to_view(page, *rect)),
+                    } if n == &name => Some(crate::geometry::user_to_view(page, *rect)),
                     _ => None,
                 })
                 .reduce(|a, b| {
@@ -150,135 +146,17 @@ impl Editor {
     }
 
     pub(super) fn edit_suggestion(&mut self, index: usize, value: &str, kind: Kind) -> Result<()> {
-        let row = self
-            .studio
-            .suggestion(index)
-            .context("This suggestion is no longer available.")?;
-        let split = row.options.len() > 1 && kind != row.kind;
-        ensure!(
-            !split || kind == Kind::Check,
-            "Split this group into checkboxes before changing individual types."
-        );
-        let change_type = kind != row.kind;
-        let old = row.name.to_owned();
-        if old != value {
-            self.rename_suggestion(&old, value)?;
-        }
-        if split {
-            self.split_radio_group(value);
-        } else {
-            // Preserve detector-specific settings whenever the type stays the same.
-            if change_type
-                && let Edit::AddField { kind: field, .. } = &mut self.studio.suggestions[index]
-            {
-                *field = kind.field(None);
-            }
-            self.studio.review_name = Some(value.into());
-        }
+        let doc = self.session.get(self.id()?).context("Open a PDF first.")?;
+        self.studio.review_name = suggestions::revise(
+            &mut self.studio.suggestions,
+            &mut self.studio.excluded,
+            &doc.form,
+            index,
+            value,
+            kind,
+        )?;
         self.scroll_to_suggestion();
         Ok(())
-    }
-
-    fn rename_suggestion(&mut self, old: &str, value: &str) -> Result<()> {
-        ensure!(
-            value.split('.').all(|part| !part.trim().is_empty()),
-            "Enter a name without empty sections."
-        );
-        let conflicts = |other: &str| conflicting_names(value, other);
-        ensure!(
-            !self.doc().unwrap().form.iter().any(|f| conflicts(&f.name))
-                && !self
-                    .studio
-                    .suggestions
-                    .iter()
-                    .any(|e| matches!(e, Edit::AddField { name: Some(n), .. } if n != old && conflicts(n))),
-            "Choose a name that isn’t already in use."
-        );
-        for edit in &mut self.studio.suggestions {
-            match edit {
-                Edit::AddField {
-                    name: Some(name),
-                    kind,
-                    ..
-                } if name == old => {
-                    *name = value.into();
-                    if let NewField::Radio { group, .. } = kind {
-                        *group = Some(value.into());
-                    }
-                }
-                Edit::SetFieldProps { name, .. } if name == old => *name = value.into(),
-                _ => {}
-            }
-        }
-        if self.studio.excluded.remove(old) {
-            self.studio.excluded.insert(value.into());
-        }
-        Ok(())
-    }
-
-    fn split_radio_group(&mut self, group: &str) {
-        let mut taken: Vec<_> = self
-            .doc()
-            .unwrap()
-            .form
-            .iter()
-            .map(|f| f.name.clone())
-            .chain(
-                suggestion_rows(&self.studio.suggestions)
-                    .into_iter()
-                    .map(|r| r.name.to_owned()),
-            )
-            .collect();
-        let skipped = self.studio.excluded.remove(group);
-        let mut previous = None;
-        self.studio.review_name = None;
-        // Detection emits each widget followed by its appearance and page rotation.
-        for edit in &mut self.studio.suggestions {
-            match edit {
-                Edit::AddField {
-                    name: Some(name),
-                    kind,
-                    ..
-                } if name == group => {
-                    let NewField::Radio { export, .. } = kind else {
-                        continue;
-                    };
-                    let base = format!("{group} {export}").replace('.', " ");
-                    let unique = (1..)
-                        .map(|i| {
-                            if i == 1 {
-                                base.clone()
-                            } else {
-                                format!("{base} {i}")
-                            }
-                        })
-                        .find(|candidate| !taken.iter().any(|n| conflicting_names(candidate, n)))
-                        .unwrap();
-                    taken.push(unique.clone());
-                    if skipped {
-                        self.studio.excluded.insert(unique.clone());
-                    }
-                    self.studio
-                        .review_name
-                        .get_or_insert_with(|| unique.clone());
-                    *name = unique.clone();
-                    *kind = NewField::CheckBox;
-                    previous = Some(unique);
-                }
-                Edit::SetFieldProps { name, props } if name == group => {
-                    if let Some(next) = previous.take() {
-                        *name = next;
-                        if let Some((i, _)) = &mut props.rotation {
-                            *i = 0;
-                        }
-                        if let Some((i, _)) = &mut props.rect {
-                            *i = 0;
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
     }
 
     pub(crate) fn studio_review_header(&self, short: bool, cx: &Context<Self>) -> Div {

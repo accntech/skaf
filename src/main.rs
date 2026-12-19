@@ -2,6 +2,7 @@
 
 mod alignment;
 mod canvas;
+mod color;
 mod combine;
 mod commands;
 mod content;
@@ -11,12 +12,16 @@ mod document;
 mod editing;
 mod file_picker;
 mod forms;
+mod geometry;
 mod icons;
 mod markup;
 mod menus;
 mod motion;
+mod navigation;
+mod notices;
 mod outputs;
 mod panels;
+mod preferences;
 mod preview;
 mod qr_code;
 mod reading;
@@ -25,6 +30,8 @@ mod saving;
 mod settings;
 mod stamps;
 mod ui;
+mod workspace;
+use workspace::{Tabs, View, Zoom};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
 use baya_pdf_engine::build_info::APP_NAME;
@@ -32,13 +39,14 @@ use baya_pdf_engine::render::PageText;
 use baya_pdf_engine::{DocId, Document, Edit, Session};
 use commands::{Command, Pick};
 use dialogs::{Dialog, Form, SettingsSection};
-use document::{EXAMPLE, GUIDE, Preferences};
+use document::{EXAMPLE, GUIDE};
 use gpui::{prelude::*, *};
 use gpui_component::{
     Root, Theme,
     input::{Input, InputEvent, InputState},
 };
 use panels::Panel;
+use preferences::Preferences;
 use preview::Preview;
 use std::{
     cell::Cell,
@@ -53,23 +61,6 @@ use std::{
     time::{Duration, Instant},
 };
 use ui::{Colors, col, icon, row};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Zoom {
-    #[default]
-    Fit,
-    Width,
-    Scale(f32),
-}
-
-#[derive(Default)]
-struct View {
-    page: usize,
-    zoom: Zoom,
-    continuous: bool,
-    print_range: Option<SharedString>,
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tool {
@@ -89,27 +80,6 @@ enum Tool {
     EditImage,
 }
 
-impl Tool {
-    /// Symbol for the toolbar and panels, also used as the cursor key.
-    fn icon(self) -> &'static str {
-        match self {
-            Self::Select => "mouse-pointer-2",
-            Self::Move => "move",
-            Self::Pan => "hand",
-            Self::Text => "type",
-            Self::Pen => "pencil",
-            Self::Highlight => "highlighter",
-            Self::Underline => "underline",
-            Self::Box => "rectangle-tool",
-            Self::Note => "sticky-note",
-            Self::QrCode => "qr-code",
-            Self::Sign => "signature",
-            Self::EditText => "file-pen-line",
-            Self::EditImage => "maximize-2",
-        }
-    }
-}
-
 struct Gesture {
     start: [f32; 2],
     last: Point<Pixels>,
@@ -120,7 +90,7 @@ struct Editor {
     session: Session,
     combine: Option<combine::Workspace>,
     active: Option<DocId>,
-    tabs: HashMap<DocId, View>,
+    tabs: Tabs,
     prefs: Preferences,
     reading_history_save: Option<Task<()>>,
     quit_tabs: Option<Vec<(DocId, Option<PathBuf>)>>,
@@ -236,7 +206,7 @@ impl Editor {
             session: document::session(),
             combine: None,
             active: None,
-            tabs: HashMap::new(),
+            tabs: Tabs::default(),
             prefs,
             reading_history_save: None,
             quit_tabs: None,
@@ -306,7 +276,7 @@ impl Editor {
         if !paths.is_empty() {
             editor.enqueue(paths, window, cx);
         } else {
-            use document::Startup;
+            use crate::preferences::Startup;
             match editor.prefs.startup {
                 Startup::Sample
                     if editor.prefs.remember_recent && editor.prefs.recent.is_empty() =>
@@ -337,9 +307,7 @@ impl Editor {
         self.active.context("Open a PDF first.")
     }
     fn page(&self) -> usize {
-        self.active
-            .and_then(|id| self.tabs.get(&id))
-            .map_or(0, |v| v.page)
+        self.tabs.page(self.active)
     }
     fn count(&self) -> usize {
         self.doc().map_or(0, |d| d.info.pages.len())
@@ -349,145 +317,6 @@ impl Editor {
     }
     fn colors(&self) -> Colors {
         self.colors
-    }
-
-    fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
-        if id.is_some() && id == self.active {
-            return;
-        }
-        self.switch_preview(id, cx);
-        self.leave_focus_mode();
-        self.page_stack = Default::default();
-        self.compact_navigation_open = false;
-        self.compact_inspector_open = false;
-        self.park_studio_review();
-        self.studio = Default::default();
-        self.inline_field = None;
-        self.comment = None;
-        if let Some(old) = self.active {
-            self.session.suspend_view(old);
-        }
-        self.active = id;
-        if id.is_none() {
-            self.refresh_recents(cx);
-        }
-        self.content.clear();
-        self.review = Default::default();
-        self.markup.close();
-        self.notice_action = None;
-        self.grid = false;
-        self.organizer.inspector_open = false;
-        self.organizer.dismiss();
-        self.split_setup = None;
-        self.dragging_page = None;
-        self.grid_reorder = None;
-        self.tool = Tool::Select;
-        self.painted_page.set(None);
-        self.gesture = None;
-        self.reset_search();
-        self.wheel = Default::default();
-        self.toast = None;
-        self.grid_scroll.set_offset(Point::default());
-        self.nav_scroll.set_offset(Point::default());
-        self.bookmark_scroll.set_offset(Point::default());
-        self.ticket += 1;
-        if let Some(id) = id {
-            if !self.tabs.contains_key(&id) {
-                let view = self.initial_reading_view(id);
-                self.tabs.insert(id, view);
-            }
-            if self.panel.is_some() {
-                self.panel = Some(Panel::Tools);
-            }
-        }
-        self.goto(self.page(), cx);
-    }
-
-    fn goto(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.goto_with_motion(page, false, cx);
-    }
-
-    fn goto_with_motion(&mut self, page: usize, animate: bool, cx: &mut Context<Self>) {
-        if self.content.is_editing() || self.comment.is_some() {
-            self.warn_draft(cx);
-            return;
-        }
-        let page = page.min(self.count().saturating_sub(1));
-        let animate = animate && self.continuous() && !self.grid;
-        // Holding an arrow at the edge must not restart the last page turn.
-        if animate && page == self.page() && self.page_stack.animating_jump() {
-            return;
-        }
-        if let Some(id) = self.active {
-            let view = self.tabs.entry(id).or_default();
-            if view.page != page {
-                view.page = page;
-                self.record_reading_position(cx);
-            }
-        }
-        self.reset_page_selection(page, cx);
-        if animate {
-            self.page_stack.animate_jump(
-                self.canvas_scroll.offset(),
-                self.nav_scroll.offset().y,
-                cx,
-            );
-        } else if self.continuous() {
-            self.page_stack.jump();
-        } else {
-            self.canvas_scroll.set_offset(Point::default());
-        }
-        if !animate {
-            self.reveal_page(page);
-        }
-        cx.notify();
-    }
-
-    fn reset_page_selection(&mut self, page: usize, cx: &mut Context<Self>) {
-        self.navigate_studio_review(page);
-        self.content.clear();
-        self.markup.cancel_move(cx);
-        self.markup.clear_move_preview(cx);
-        self.markup.cancel_existing();
-        self.selection = BTreeSet::from([page]);
-        self.selected_text = None;
-        self.gesture = None;
-    }
-
-    fn show_navigation(&self, width: f32) -> bool {
-        if ui::compact_workspace(width) {
-            self.compact_navigation_open && !self.grid
-        } else {
-            self.left && !self.grid && (width >= 945. || self.panel.is_none())
-        }
-    }
-
-    fn thumbnail_offset(&self, page: usize) -> Pixels {
-        let height = f32::from(self.nav_scroll.bounds().size.height).max(canvas::THUMB);
-        let offset = -f32::from(self.nav_scroll.offset().y);
-        let top = page as f32 * canvas::THUMB;
-        px(-offset.clamp((top + canvas::THUMB - height).max(0.), top))
-    }
-
-    fn reveal_page(&self, page: usize) {
-        self.nav_scroll
-            .set_offset(point(px(0.), self.thumbnail_offset(page)));
-    }
-
-    fn clear_notice(&mut self) {
-        self.toast = None;
-        self.notice_action = None;
-    }
-
-    fn warn_draft(&mut self, cx: &mut Context<Self>) {
-        let message = if matches!(self.tool, Tool::Text | Tool::EditText) {
-            "Finish editing the text on the page first."
-        } else if self.tool == Tool::EditImage {
-            "Finish the image or artwork adjustment first."
-        } else {
-            "Finish the current edit first."
-        };
-        self.message(message, cx);
     }
 
     fn changed(&mut self, page: usize, cx: &mut Context<Self>) {
@@ -530,80 +359,6 @@ impl Editor {
         self.message_with_undo(message, cx);
         Ok(())
     }
-
-    fn message_with_undo(&mut self, message: &'static str, cx: &mut Context<Self>) {
-        self.message(message, cx);
-        self.notice_action = Some(Command::Undo);
-    }
-
-    fn message(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
-        self.ticket += 1;
-        self.notice_action = None;
-        let ticket = self.ticket;
-        self.toast = Some((ticket, msg.into()));
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_secs(4))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.toast.as_ref().is_some_and(|t| t.0 == ticket) {
-                    this.toast = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    fn error(
-        &mut self,
-        error: impl std::fmt::Display,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let error = recovery(error.to_string());
-        if let Some(dialog) = &mut self.dialog {
-            dialog.error = Some(error);
-            cx.notify();
-        } else {
-            self.show(Form::Error(error), window, cx);
-        }
-    }
-}
-
-fn recovery(reason: String) -> String {
-    let description = reason.to_lowercase();
-    let matches = |terms: &[&str]| terms.iter().any(|term| description.contains(term));
-    let hint = if matches(&["wrong password", "incorrect password"]) {
-        "Check Caps Lock and re-enter the document password."
-    } else if matches(&["no such file", "file not found"]) {
-        "Use Open to locate the file again, or reconnect the drive."
-    } else if matches(&[
-        "permission denied",
-        "read-only file system",
-        "operation not permitted",
-    ]) {
-        "Check access in Finder or choose another folder."
-    } else if matches(&["no space left", "disk full"]) {
-        "Free up space or choose another drive."
-    } else if matches(&[
-        "xref",
-        "cross-reference",
-        "invalid pdf",
-        "trailer",
-        "pdf header",
-        "malformed",
-        "unexpected eof",
-        "failed to parse",
-    ]) {
-        "Get a fresh copy of the PDF or export it again from the original app."
-    } else if matches(&["no selectable text", "no searchable text"]) {
-        "For a scan, run OCR on a copy and reopen it in Baya PDF."
-    } else {
-        return reason;
-    };
-    format!("{hint}\n{reason}")
 }
 
 actions!(

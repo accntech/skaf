@@ -1,5 +1,5 @@
 //! Default reader layout and local reading history.
-use crate::{DocId, Editor, View, Zoom};
+use crate::{Editor, View, Zoom};
 use gpui::Context;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -120,17 +120,20 @@ impl Settings {
     }
 }
 
-impl Editor {
-    pub(super) fn initial_reading_view(&self, id: DocId) -> View {
-        let Some(doc) = self.session.get(id) else {
-            return self.prefs.reading.view(None, 0);
+impl crate::preferences::Preferences {
+    pub(super) fn initial_reading_view(&self, doc: Option<&baya_pdf_engine::Document>) -> View {
+        let Some(doc) = doc else {
+            return self.reading.view(None, 0);
         };
-        let path = doc.path.as_deref().map(Path::new).filter(|path| {
-            self.prefs.remember_recent && self.prefs.recent.iter().any(|recent| recent == path)
-        });
-        self.prefs.reading.view(path, doc.info.pages.len())
+        let path =
+            doc.path.as_deref().map(Path::new).filter(|path| {
+                self.remember_recent && self.recent.iter().any(|recent| recent == path)
+            });
+        self.reading.view(path, doc.info.pages.len())
     }
+}
 
+impl Editor {
     pub(crate) fn record_reading_position(&mut self, cx: &mut Context<Self>) {
         if !self.prefs.remember_recent {
             return;

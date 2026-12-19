@@ -11,70 +11,14 @@ mod drafts;
 mod focus;
 mod inputs;
 mod panel;
+mod placement;
 mod properties;
 mod review;
+mod suggestions;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Kind {
-    Text,
-    Check,
-    Radio,
-    Signature,
-    Comb,
-    Date,
-    Dropdown,
-    List,
-}
-
-impl Kind {
-    fn size(self) -> [f64; 2] {
-        match self {
-            Self::Check | Self::Radio => [16., 16.],
-            Self::Signature => [164., 42.],
-            Self::List => [134., 72.],
-            Self::Date => [94., 22.],
-            _ => [134., 22.],
-        }
-    }
-
-    fn field(self, group: Option<&FormField>) -> NewField {
-        let options = || vec!["Option 1".into(), "Option 2".into()];
-        match self {
-            Self::Text => NewField::Text { multiline: false },
-            Self::Check => NewField::CheckBox,
-            Self::Radio => {
-                let mut used = BTreeSet::new();
-                if let Some(field) = group {
-                    for (i, widget) in field.widgets.iter().enumerate() {
-                        used.extend(field.export_of(i));
-                        used.extend(widget.on_state.as_deref());
-                    }
-                }
-                let export = (1..)
-                    .map(|i| format!("Option {i}"))
-                    .find(|s| !used.contains(s.as_str()))
-                    .unwrap();
-                NewField::Radio {
-                    group: group.map(|f| f.name.clone()),
-                    export,
-                }
-            }
-            Self::Signature => NewField::Signature,
-            Self::Comb => NewField::Comb { cells: 8 },
-            Self::Date => NewField::Date,
-            Self::Dropdown => NewField::Combo {
-                options: options(),
-                editable: false,
-            },
-            Self::List => NewField::List {
-                options: options(),
-                multi: false,
-            },
-        }
-    }
-}
+pub(crate) use placement::Kind;
 
 #[derive(Clone, Copy)]
 pub(crate) enum Measure {
@@ -127,7 +71,7 @@ pub(crate) struct Studio {
     review_notice: Option<String>,
     origin: Option<(DocId, usize)>,
     placing: Option<Kind>,
-    drag: Option<canvas::Drag>,
+    drag: Option<placement::Drag>,
     job: Option<Task<()>>,
     suggestions: Vec<Edit>,
     generation: Option<u64>,
@@ -313,7 +257,7 @@ impl Editor {
                 let page = &self.doc().unwrap().info.pages[self.page()];
                 let rect = widget_rect(page, &field.widgets[i]);
                 let next = measure.updated(rect, value, [page.width.into(), page.height.into()])?;
-                props.rect = Some((i, content::view_to_user(page, next)));
+                props.rect = Some((i, crate::geometry::view_to_user(page, next)));
             }
             Property::Name => {
                 ensure!(!value.is_empty(), "Enter a field name.");
@@ -426,29 +370,12 @@ impl Editor {
                     self.doc().map(Document::edit_generation) == self.studio.generation,
                     "The PDF changed. Run detection again."
                 );
-                let edits: Vec<_> = self
-                    .studio
-                    .suggestions
-                    .iter()
-                    .filter(|edit| match edit {
-                        Edit::AddField {
-                            name: Some(name), ..
-                        }
-                        | Edit::SetFieldProps { name, .. } => !self.studio.excluded.contains(name),
-                        _ => true,
-                    })
-                    .cloned()
-                    .collect();
-                if edits.is_empty() {
+                let Some(batch) =
+                    suggestions::accepted_batch(&self.studio.suggestions, &self.studio.excluded)
+                else {
                     return Ok(());
-                }
-                self.studio_apply(
-                    Edit::Batch {
-                        label: "Detect form fields".into(),
-                        edits,
-                    },
-                    cx,
-                )?;
+                };
+                self.studio_apply(batch, cx)?;
                 self.studio = Default::default();
                 self.message_with_undo("Form fields added", cx);
             }

@@ -1,22 +1,9 @@
 //! Save As uses the native file picker for PDFs and the page export workflow for images.
+use super::plan::{ExportRequest, Format, Pages};
 use super::*;
 use crate::saving::{self, IMAGE_DPI};
 use baya_pdf_engine::render::{device_pixels, effective_scale};
 use gpui_component::live_region::LiveRegion;
-
-#[derive(Clone, Copy, PartialEq)]
-enum Pages {
-    Current,
-    All,
-    Custom,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Format {
-    Pdf,
-    Image(ImageFormat),
-    Text,
-}
 
 #[derive(Clone)]
 pub(super) struct ExportOptions {
@@ -78,67 +65,17 @@ impl ExportOptions {
     }
 
     pub(super) fn plan(&self, pattern: &str, count: usize, cx: &App) -> Result<Plan> {
-        ensure!(!self.saves_pdf(), "Choose a PDF destination with Save As.");
-        let mut pages = match self.pages {
-            Pages::Current => {
-                ensure!(self.current < count, "There is no current page to export.");
-                vec![self.current]
-            }
-            Pages::All => parse_pages("All", count)?,
-            Pages::Custom => parse_pages(&self.range.read(cx).value(), count)?,
-        };
-        let Format::Image(format) = self.format else {
-            let detail = match pages.as_slice() {
-                [page] => format!("Selectable text from page {}", page + 1),
-                _ => format!("Selectable text from {} pages", pages.len()),
-            };
-            return Ok(Plan {
-                operation: Operation::Text(pages),
-                files: vec![OutputFile {
-                    name: output_name(pattern, "txt")?,
-                    detail,
-                }],
-            });
-        };
-        let mut seen = BTreeSet::new();
-        pages.retain(|page| seen.insert(*page));
-        let dpi = self
-            .dpi
-            .or_else(|| self.custom_dpi.read(cx).value().trim().parse().ok())
-            .filter(|dpi| IMAGE_DPI.contains(dpi))
-            .context("Enter a resolution between 18 and 1,200 dpi.")?;
-        let ext = format.extension();
-        // Replace a typed PDF or image extension when changing formats.
-        let pattern = pattern.trim();
-        let pattern = pattern
-            .rsplit_once('.')
-            .filter(|(_, suffix)| {
-                ["pdf", "png", "jpeg", "jpg", "tiff", "tif"]
-                    .iter()
-                    .any(|ext| suffix.eq_ignore_ascii_case(ext))
-            })
-            .map_or(pattern, |(stem, _)| stem);
-        ensure!(!matches!(pattern, "" | "." | ".."), "Enter a filename.");
-        let number = pages.len() > 1 && !pattern.contains("{page}");
-        let files = pages
-            .iter()
-            .map(|p| {
-                let page = (p + 1).to_string();
-                let name = if number {
-                    format!("{pattern} {page}")
-                } else {
-                    pattern.replace("{page}", &page)
-                };
-                Ok(OutputFile {
-                    name: output_name(&name, ext)?,
-                    detail: String::new(),
-                })
-            })
-            .collect::<Result<_>>()?;
-        Ok(Plan {
-            operation: Operation::Images(pages, f64::from(dpi), format),
-            files,
-        })
+        let range = self.range.read(cx).value();
+        let custom_dpi = self.custom_dpi.read(cx).value();
+        ExportRequest {
+            current: self.current,
+            pages: self.pages,
+            range: &range,
+            format: self.format,
+            dpi: self.dpi,
+            custom_dpi: &custom_dpi,
+        }
+        .plan(pattern, count)
     }
 
     fn action(&self) -> &'static str {

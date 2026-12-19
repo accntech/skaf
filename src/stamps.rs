@@ -14,6 +14,10 @@ pub(super) struct Stamp {
     pending: bool,
 }
 
+fn stamp_image(width: u32, height: u32, pixels: Vec<u8>) -> Result<Arc<RenderImage>, String> {
+    ui::raster(width, height, pixels).map_err(|_| "Couldn’t render this page.".into())
+}
+
 const NUMBER_FORMATS: [&str; 4] = ["1", "Page 1", "1 of n", "Page 1 of n"];
 const ALPHA: [f64; 5] = [0.1, 0.2, 0.35, 0.5, 0.75];
 
@@ -212,13 +216,7 @@ impl Editor {
                 return None;
             }
             let result = build().and_then(|(rendered, _, _)| {
-                let mut pixels = rendered.rgba.to_vec();
-                for pixel in pixels.as_chunks_mut::<4>().0 {
-                    pixel.swap(0, 2);
-                }
-                let image = image::RgbaImage::from_raw(rendered.width, rendered.height, pixels)
-                    .ok_or("Couldn’t render this page.")?;
-                Ok(Arc::new(RenderImage::new([image::Frame::new(image)])))
+                stamp_image(rendered.width, rendered.height, rendered.rgba.to_vec())
             });
             Some((token, result))
         });
@@ -453,6 +451,16 @@ mod tests {
     use super::affected_pages;
     use crate::{Command, Editor, Form, Preferences, Root};
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, size};
+
+    #[test]
+    fn stamp_preview_preserves_alpha_and_reports_invalid_pixels() {
+        let image = super::stamp_image(1, 1, vec![11, 22, 33, 44]).unwrap();
+        assert_eq!(image.as_bytes(0).unwrap(), &[33, 22, 11, 44]);
+        assert_eq!(
+            super::stamp_image(1, 1, vec![0; 3]).err().as_deref(),
+            Some("Couldn’t render this page.")
+        );
+    }
 
     #[gpui::test]
     fn previews_visit_only_affected_pages_and_keep_the_full_edit(cx: &mut TestAppContext) {

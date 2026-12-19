@@ -39,7 +39,8 @@ impl Editor {
             .into_iter()
             .filter_map(|(slot, note)| {
                 let rect = note.shown(note.rect.map(f64::from), info.rotation);
-                let [l, t, r, b] = content::user_to_view(info, rect).map(|v| v as f32 * self.scale);
+                let [l, t, r, b] =
+                    crate::geometry::user_to_view(info, rect).map(|v| v as f32 * self.scale);
                 if !(r > l && b > t) || ![l, t, r, b].iter().all(|v| v.is_finite()) {
                     return None;
                 }

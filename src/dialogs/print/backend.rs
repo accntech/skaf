@@ -148,7 +148,7 @@ impl Prepared {
         if let Some(error) = rendered.error {
             return Err(anyhow!(error));
         }
-        crate::content::raster(rendered.width, rendered.height, rendered.rgba.to_vec())
+        crate::ui::raster(rendered.width, rendered.height, rendered.rgba.to_vec())
     }
 
     pub(super) fn pdf(&self) -> Result<Arc<Vec<u8>>> {

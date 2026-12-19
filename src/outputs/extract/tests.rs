@@ -203,6 +203,127 @@ fn separate_extraction_cancels_cleanly_and_removes_pages_only_after_writing(
     view.update(|_, cx| assert_eq!(editor.read(cx).count(), 4));
 }
 
+#[gpui::test]
+fn changed_source_keeps_its_pages_and_reports_published_files(cx: &mut TestAppContext) {
+    use super::CompletedOutput;
+    use crate::Edit;
+
+    let (mut view, editor, source) = open_organizer(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Extracted.pdf");
+    view.update(|window, cx| {
+        editor.update(cx, |editor, cx| {
+            let revision = editor.doc().unwrap().edit_generation();
+            let bytes = editor.session.extract(source, &[0]).unwrap();
+            editor
+                .session
+                .apply(source, Edit::DeletePages { pages: vec![3] })
+                .unwrap();
+            editor.complete_extraction(
+                Ok(Some(CompletedOutput::Tab(
+                    "Extracted.pdf".into(),
+                    bytes.clone(),
+                ))),
+                source,
+                revision,
+                vec![0],
+                window,
+                cx,
+            );
+            assert!(
+                editor
+                    .organizer
+                    .extract_error
+                    .as_deref()
+                    .unwrap()
+                    .contains("changed during extraction")
+            );
+            assert_eq!(editor.session.docs().len(), 1);
+            assert_eq!(editor.count(), 3);
+
+            std::fs::write(&path, &*bytes).unwrap();
+            editor.complete_extraction(
+                Ok(Some(CompletedOutput::Disk {
+                    path: path.clone(),
+                    count: 1,
+                })),
+                source,
+                revision,
+                vec![0],
+                window,
+                cx,
+            );
+            assert!(
+                editor
+                    .organizer
+                    .extract_error
+                    .as_deref()
+                    .unwrap()
+                    .contains("source pages could not be removed")
+            );
+            assert_eq!(editor.count(), 3);
+            assert_eq!(std::fs::read(&path).unwrap(), *bytes);
+            assert_eq!(editor.last_output.as_deref(), Some(path.as_path()));
+            assert!(
+                editor
+                    .toast
+                    .as_ref()
+                    .unwrap()
+                    .1
+                    .contains("Saved Extracted.pdf")
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn rejected_source_removal_discards_staged_separate_extraction(cx: &mut TestAppContext) {
+    use super::{OutputKind, Snapshot, extract_selection};
+
+    let (mut view, editor, source) = open_organizer(cx);
+    let folder = tempfile::tempdir().unwrap();
+    let (snapshot, revision) = view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.show_extraction(w, cx).unwrap();
+            editor.organizer.busy = true;
+            let doc = editor.doc().unwrap();
+            (
+                Snapshot::capture(&editor.session, doc, OutputKind::Extract).unwrap(),
+                doc.edit_generation(),
+            )
+        })
+    });
+    // Extraction writes both pages to temporary files before validating the deletion.
+    let deleted = vec![0, 1, 2, 3];
+    let result = extract_selection(
+        snapshot,
+        vec![0, 2],
+        Some(folder.path().to_path_buf()),
+        "Original",
+        &[],
+        deleted.clone(),
+    );
+    let Err(error) = &result else {
+        panic!("deletion should refuse to remove every page")
+    };
+    assert!(error.to_string().contains("keep at least one page"));
+    assert!(folder.path().read_dir().unwrap().next().is_none());
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let toast = editor.toast.clone();
+            editor.complete_extraction(result.map(Some), source, revision, deleted, w, cx);
+            assert!(!editor.organizer.busy());
+            assert!(editor.organizer.extract_open);
+            assert!(editor.organizer.extract_error.is_some());
+            assert_eq!(editor.active, Some(source));
+            assert_eq!(editor.count(), 4);
+            assert_eq!(editor.session.docs().len(), 1);
+            assert!(editor.last_output.is_none());
+            assert_eq!(editor.toast, toast);
+        })
+    });
+}
+
 #[test]
 fn range_text_preserves_gaps_and_compacts_adjacent_pages() {
     assert_eq!(

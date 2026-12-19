@@ -48,7 +48,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
     let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
         // Exercise the page controls without depending on the bundled PDF's password.
         let prefs = Preferences {
-            startup: crate::document::Startup::New,
+            startup: crate::preferences::Startup::New,
             ..Default::default()
         };
         let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));

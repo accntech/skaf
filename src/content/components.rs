@@ -1,5 +1,8 @@
+mod target;
+mod view;
 use super::*;
 use baya_pdf_engine::ComponentTarget;
+use target::{MovedComponent, bounded_offset, enclosing_rect, translated};
 
 const HANDLE_SIZE: f32 = 20.;
 
@@ -19,12 +22,6 @@ struct ComponentDrag {
     collapse_to: Option<ComponentTarget>,
     started: bool,
     offset: [f64; 2],
-}
-
-struct MovedComponent {
-    target: ComponentTarget,
-    bounds: Rect,
-    text: Option<String>,
 }
 
 impl Editor {
@@ -56,7 +53,7 @@ impl Editor {
                         Draft::Text(text) => text.index.is_none() || text.changed(cx),
                         Draft::Image(image) => {
                             matches!(image.source, ImageSource::New { .. })
-                                || self.draft_edit(cx).is_some()
+                                || self.draft_edit().is_some()
                         }
                     })
             {
@@ -164,28 +161,8 @@ impl Editor {
         }
         let info = doc.info.pages.get(page)?;
         let inventory = self.inventory()?;
-        let user = info.view_to_user_f64(at[0], at[1]);
-        // The image and path inventories are in paint order. Compare their foremost
-        // hits with the text hit using operator positions shared across all three.
-        let image = inventory
-            .images_at(user)
-            .find(|(_, image)| doc.image_shows_at(image, user))
-            .map(|(index, image)| (ContentTarget::Image(index), image.rect, image.paint_order()));
-        let vector = inventory.vectors_at(user, self.scale).next().map(|path| {
-            (
-                ContentTarget::Vector(path.index),
-                path.rect,
-                path.paint_order,
-            )
-        });
-        let text = self
-            .text_at(at, info)
-            .map(|(index, block)| (ContentTarget::Text(index), block.rect, block.paint_order));
-        let (target, rect, _) = [image, vector, text]
-            .into_iter()
-            .flatten()
-            .max_by_key(|hit| hit.2)?;
-        let bounds = user_to_view(info, rect);
+        let (target, bounds) =
+            inventory.component_at(doc, info, at, self.scale, self.text_at(at, info))?;
         if doc.content_locked(page, target) {
             return None;
         }
@@ -381,14 +358,6 @@ impl Editor {
         dragging || pressed
     }
 
-    pub(crate) fn component_cursor(&self) -> CursorStyle {
-        if self.component_dragging() {
-            CursorStyle::ClosedHand
-        } else {
-            CursorStyle::Arrow
-        }
-    }
-
     pub(crate) fn component_dragging(&self) -> bool {
         let selection = &self.content.components;
         selection.key == self.inventory_key()
@@ -495,136 +464,12 @@ impl Editor {
         let doc = self.doc()?;
         let page = self.page();
         let info = doc.info.pages.get(page)?;
-        let matches = |rect: Rect| {
-            rect.iter()
-                .zip(item.bounds)
-                .all(|(&actual, expected)| (actual - expected).abs() < 0.05)
-        };
-        let same = |rect| matches(user_to_view(info, rect));
-        // Text reading order and clipped artwork can change after translation. Only retain an unambiguous match.
-        let target = match item.target {
-            ComponentTarget::Annotation(_) => item.target,
-            ComponentTarget::Text(_) => {
-                ComponentTarget::Text(unique(inventory.blocks.iter().enumerate().filter_map(
-                    |(index, block)| {
-                        (Some(&block.text) == item.text.as_ref() && same(block.rect))
-                            .then_some(index)
-                    },
-                ))?)
-            }
-            ComponentTarget::Image(_) => ComponentTarget::Image(unique(
-                inventory
-                    .images
-                    .iter()
-                    .enumerate()
-                    .filter_map(|(index, image)| same(image.rect).then_some(index)),
-            )?),
-            ComponentTarget::Vector(_) => ComponentTarget::Vector(unique(
-                inventory
-                    .vectors
-                    .iter()
-                    .filter_map(|vector| same(vector.rect).then_some(vector.index)),
-            )?),
-        };
-        Some((target, item.bounds))
-    }
-
-    pub(super) fn component_overlays(&self) -> Vec<AnyElement> {
-        let drag = self.content.components.drag.as_ref();
-        let offset = drag.map_or([0.; 2], |drag| drag.offset);
-        let blue = rgb(0x116cca);
-        let cursor = if drag.is_some() {
-            CursorStyle::ClosedHand
-        } else {
-            CursorStyle::OpenHand
-        };
-        let mut overlays: Vec<_> = self
-            .component_bounds()
-            .map(|bounds| translated(bounds, offset))
-            .or_else(|| {
-                let selection = &self.content.components;
-                (selection.key == self.inventory_key())
-                    .then(|| {
-                        selection
-                            .reselect
-                            .iter()
-                            .map(|item| item.bounds)
-                            .reduce(enclosing_rect)
-                    })
-                    .flatten()
-            })
-            .into_iter()
-            .map(|bounds| {
-                frame(bounds, self.scale)
-                    .border_1()
-                    .border_color(blue)
-                    .when(self.component_items().len() == 1, |frame| {
-                        frame.cursor(cursor)
-                    })
-                    .into_any_element()
-            })
-            .collect();
-        if let Some(handle) = self.component_handle() {
-            overlays.push(
-                frame(translated(handle, offset), self.scale)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded_md()
-                    .bg(blue)
-                    .text_color(white())
-                    .cursor(cursor)
-                    .child(icon("move", 14.))
-                    .into_any_element(),
-            );
-        }
-        overlays
-    }
-
-    pub(super) fn component_panel(&self, cx: &Context<Self>) -> Div {
-        let count = self.component_items().len();
-        let message = if count == 0 {
-            "Click or drag a component. Shift-click to add or remove items.".to_owned()
-        } else {
-            format!("{count} selected. Drag the handle or use the arrow keys to move.")
-        };
-        ui::inspector::panel()
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(self.colors().muted)
-                    .child(message),
-            )
-            .when(!self.continuous() && self.inventory().is_none(), |p| {
-                p.child(
-                    div()
-                        .text_size(px(12.))
-                        .child("Finding selectable components…"),
-                )
-            })
-            .when(count > 0, |p| {
-                p.child(
-                    ui::labeled(
-                        "delete-selected-components",
-                        "trash",
-                        "Delete selected",
-                        Command::DeleteSelectedComponents,
-                        cx,
-                    )
-                    .danger()
-                    .tip("Delete selected components · Delete or Backspace"),
-                )
-            })
-            .child(
-                ui::labeled(
-                    "exit-component-selection",
-                    "mouse-pointer-2",
-                    "Back to Select",
-                    Command::Mode(Tool::Select),
-                    cx,
-                )
-                .outline(),
-            )
+        item.resolve(
+            info,
+            &inventory.blocks,
+            &inventory.images,
+            &inventory.vectors,
+        )
     }
 
     pub(crate) fn clear_component_selection(&mut self, cx: &mut Context<Self>) -> bool {
@@ -671,239 +516,5 @@ impl Editor {
     }
 }
 
-fn unique(mut matches: impl Iterator<Item = usize>) -> Option<usize> {
-    let index = matches.next()?;
-    matches.next().is_none().then_some(index)
-}
-
-fn translated([l, t, r, b]: Rect, [x, y]: [f64; 2]) -> Rect {
-    [l + x, t + y, r + x, b + y]
-}
-
-fn enclosing_rect(a: Rect, b: Rect) -> Rect {
-    [
-        a[0].min(b[0]),
-        a[1].min(b[1]),
-        a[2].max(b[2]),
-        a[3].max(b[3]),
-    ]
-}
-
-fn bounded_offset(bounds: Rect, delta: [f64; 2], size: [f64; 2]) -> [f64; 2] {
-    std::array::from_fn(|axis| {
-        delta[axis].clamp(
-            (-bounds[axis]).min(0.),
-            (size[axis] - bounds[axis + 2]).max(0.),
-        )
-    })
-}
-
 #[cfg(test)]
-mod tests {
-    use crate::{Edit, Editor, Preferences, Root, Tool};
-    use baya_pdf_engine::{AddedText, Shape};
-    use gpui::{
-        AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
-    };
-    use std::sync::Arc;
-
-    #[gpui::test]
-    fn move_tool_drags_and_deletes_a_mixed_selection(cx: &mut TestAppContext) {
-        cx.update(|cx| {
-            gpui_component::init(cx);
-            crate::menus::install(cx, Default::default());
-            cx.set_reduce_motion(true);
-        });
-        let mut entity = None;
-        let window = cx.open_window(size(px(1100.), px(770.)), |w, cx| {
-            let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
-            entity = Some(editor.clone());
-            Root::new(editor, w, cx)
-        });
-        let editor = entity.unwrap();
-        let mut view = VisualTestContext::from_window(window.into(), cx);
-        view.update(|_, cx| {
-            editor.update(cx, |e, cx| {
-                let blank = e.session.create_blank(500., 580., 1).unwrap();
-                let id = e.session.open_new("Components.pdf", blank).unwrap();
-                e.switch(Some(id), cx);
-                for (contents, rect) in [
-                    ("Selected", [60., 410., 230., 495.]),
-                    ("Neighbor", [290., 405., 400., 480.]),
-                ] {
-                    e.annotate(Shape::Rectangle { rect }, contents.into(), None, cx)
-                        .unwrap();
-                }
-                let mut png = std::io::Cursor::new(Vec::new());
-                image::RgbImage::new(40, 30)
-                    .write_to(&mut png, image::ImageFormat::Png)
-                    .unwrap();
-                e.edit(
-                    Edit::AddImage {
-                        page: 0,
-                        rect: Some([60., 260., 150., 330.]),
-                        name: "Image.png".into(),
-                        bytes: Arc::new(png.into_inner()),
-                    },
-                    cx,
-                )
-                .unwrap();
-                e.edit(
-                    Edit::AddText {
-                        page: 0,
-                        text: AddedText {
-                            rect: [70., 150., 200., 185.],
-                            text: "Selected text".into(),
-                            size: 20.,
-                            ..Default::default()
-                        },
-                    },
-                    cx,
-                )
-                .unwrap();
-            })
-        });
-        let pos = |view: &mut VisualTestContext, x, y| {
-            view.run_until_parked();
-            view.update(|w, cx| {
-                w.draw(cx).clear(cx);
-                let e = editor.read(cx);
-                let [x, y] = e.doc().unwrap().info.pages[0].user_to_view_f64(x, y);
-                e.page_bounds.get().origin + point(px(x as f32 * e.scale), px(y as f32 * e.scale))
-            })
-        };
-        let hit = pos(&mut view, 60., 450.);
-        view.simulate_click(hit, Modifiers::default());
-        view.update(|_, cx| {
-            let e = editor.read(cx);
-            assert_eq!(e.markup.selected_component(e.doc(), 0), Some(0));
-        });
-        let shift = Modifiers {
-            shift: true,
-            ..Default::default()
-        };
-        let image_at = pos(&mut view, 105., 295.);
-        view.simulate_click(image_at, shift);
-        let text_at = view.update(|_, cx| {
-            let e = editor.read(cx);
-            let rect = e.doc().unwrap().text_blocks(0)[0].rect;
-            [(rect[0] + rect[2]) * 0.5, (rect[1] + rect[3]) * 0.5]
-        });
-        let hit = pos(&mut view, text_at[0], text_at[1]);
-        view.simulate_click(hit, shift);
-        let image_at = pos(&mut view, 105., 295.);
-        view.simulate_click(image_at, shift);
-        view.update(|_, cx| assert_eq!(editor.read(cx).component_items().len(), 2));
-        view.simulate_click(image_at, shift);
-        let undo_depth = view.update(|_, cx| {
-            let e = editor.read(cx);
-            assert_eq!(e.component_items().len(), 3);
-            assert_eq!(e.component_overlays().len(), 2);
-            e.doc().unwrap().undo_depth()
-        });
-
-        let handle = view.update(|w, cx| {
-            w.draw(cx).clear(cx);
-            let e = editor.read(cx);
-            let [l, t, r, b] = e.component_handle().unwrap();
-            e.page_bounds.get().origin
-                + point(
-                    px((l + r) as f32 * e.scale / 2.),
-                    px((t + b) as f32 * e.scale / 2.),
-                )
-        });
-        let offset = view.update(|_, cx| {
-            let z = editor.read(cx).scale;
-            point(px(24. * z), px(18. * z))
-        });
-        let target = handle + offset;
-        let bounds = |view: &mut VisualTestContext| {
-            view.update(|_, cx| {
-                let doc = editor.read(cx).doc().unwrap();
-                let annotation = doc
-                    .info
-                    .annotations
-                    .iter()
-                    .find(|a| a.contents.as_deref() == Some("Selected"))
-                    .unwrap();
-                [
-                    annotation.rect.map(f64::from),
-                    doc.page_images(0)[0].rect,
-                    doc.text_blocks(0)[0].rect,
-                ]
-            })
-        };
-        let original = bounds(&mut view);
-        view.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
-        view.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
-        view.simulate_keystrokes("escape");
-        view.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-        assert_eq!(bounds(&mut view), original);
-
-        view.simulate_mouse_down(handle, MouseButton::Left, Modifiers::default());
-        view.simulate_mouse_move(target, MouseButton::Left, Modifiers::default());
-        assert_eq!(bounds(&mut view), original);
-        view.update(|_, cx| assert_eq!(editor.read(cx).component_overlays().len(), 2));
-        view.simulate_mouse_up(target, MouseButton::Left, Modifiers::default());
-        view.run_until_parked();
-        for (before, after) in original.into_iter().zip(bounds(&mut view)) {
-            for ((before, after), expected) in
-                before.into_iter().zip(after).zip([24., -18., 24., -18.])
-            {
-                assert!(
-                    (after - before - expected).abs() < 0.01,
-                    "expected {expected}, got {}",
-                    after - before
-                );
-            }
-        }
-        view.update(|_, cx| {
-            let e = editor.read(cx);
-            assert_eq!(e.component_items().len(), 3);
-            assert_eq!(e.component_overlays().len(), 2);
-            assert_eq!(e.doc().unwrap().undo_depth(), undo_depth + 1);
-        });
-
-        let moved = bounds(&mut view);
-        view.simulate_keystrokes("shift-right");
-        view.run_until_parked();
-        for (before, after) in moved.into_iter().zip(bounds(&mut view)) {
-            for ((before, after), expected) in before.into_iter().zip(after).zip([10., 0., 10., 0.])
-            {
-                assert!((after - before - expected).abs() < 0.01);
-            }
-        }
-        view.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(view.debug_bounds("delete-selected-components").is_some());
-        view.simulate_keystrokes("delete");
-        view.update(|_, cx| {
-            let e = editor.read(cx);
-            let doc = e.doc().unwrap();
-            assert_eq!(doc.undo_depth(), undo_depth + 3);
-            assert_eq!(doc.info.annotations.len(), 1);
-            assert_eq!(
-                doc.info.annotations[0].contents.as_deref(),
-                Some("Neighbor")
-            );
-            assert!(doc.text_blocks(0).is_empty() && doc.page_images(0).is_empty());
-            assert!(e.component_items().is_empty() && e.dialog.is_none());
-        });
-        view.dispatch_action(gpui_component::input::Undo);
-        view.update(|_, cx| {
-            let doc = editor.read(cx).doc().unwrap();
-            assert_eq!(doc.undo_depth(), undo_depth + 2);
-            assert_eq!(doc.info.annotations.len(), 2);
-            assert_eq!(doc.text_blocks(0).len(), 1);
-            assert_eq!(doc.page_images(0).len(), 1);
-        });
-        view.dispatch_action(gpui_component::input::Undo);
-        assert_eq!(bounds(&mut view), moved);
-        view.dispatch_action(gpui_component::input::Undo);
-        assert_eq!(bounds(&mut view), original);
-
-        view.simulate_keystrokes("v");
-        view.update(|_, cx| assert_eq!(editor.read(cx).tool, Tool::Select));
-        view.simulate_keystrokes("g");
-        view.update(|_, cx| assert_eq!(editor.read(cx).tool, Tool::Move));
-    }
-}
+mod tests;

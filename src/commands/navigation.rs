@@ -1,0 +1,232 @@
+use super::*;
+
+impl Editor {
+    pub(super) fn toggle_navigation(&mut self, page: usize, window: &mut Window) {
+        self.leave_focus_mode();
+        let width = f32::from(window.viewport_size().width);
+        self.left = !self.show_navigation(width);
+        self.grid = false;
+        if self.left && width < 945. {
+            self.exit_markup();
+            self.panel = None;
+        }
+        self.reveal_page(page);
+    }
+
+    pub(super) fn toggle_inspector(&mut self, p: Panel, compact: bool) {
+        self.leave_focus_mode();
+        self.exit_markup();
+        let visible = if compact {
+            self.compact_inspector_open
+        } else {
+            !self.grid || self.organizer.inspector_open
+        };
+        self.panel = (!visible || self.panel != Some(p)).then_some(p);
+        self.compact_navigation_open = false;
+        self.compact_inspector_open = self.panel.is_some();
+        self.organizer.inspector_open = self.grid && self.panel.is_some();
+        if self.panel == Some(Panel::Studio) {
+            self.grid = false;
+            self.tool = Tool::Select;
+            self.selected_text = None;
+            self.gesture = None;
+        } else if self.panel == Some(Panel::Edit) {
+            self.grid = false;
+            self.tool = Tool::EditText;
+            self.selected_text = None;
+            self.gesture = None;
+        } else if matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
+        ) {
+            self.tool = Tool::Select;
+        }
+        self.content.clear();
+    }
+
+    pub(super) fn toggle_continuous(&mut self, page: usize, cx: &mut Context<Self>) -> Result<()> {
+        let id = self.id()?;
+        let continuous = !self.continuous();
+        if let Some(mode) = &mut self.focus_mode {
+            mode.continuous = continuous;
+        } else {
+            self.tabs.view_mut(id).continuous = continuous;
+        }
+        self.grid = false;
+        self.painted_page.set(None);
+        self.wheel = Default::default();
+        self.goto(page, cx);
+
+        Ok(())
+    }
+
+    pub(crate) fn select_editor_tool(
+        &mut self,
+        tool: Tool,
+        compact: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !matches!(tool, Tool::Select | Tool::Pan) {
+            self.leave_focus_mode();
+        }
+        #[cfg(target_os = "macos")]
+        {
+            self.paper_cursor
+                .note_glyph(markup::note_glyph(self.markup.note_icon()));
+            self.paper_cursor.tool_changed(tool, window.capslock().on);
+        }
+        self.content.clear();
+        if self.panel == Some(Panel::Studio) {
+            self.panel = Some(Panel::Tools);
+        }
+        self.tool = tool;
+        self.markup.close();
+        if tool.is_markup() {
+            self.markup.open(tool, window, cx);
+        }
+        if tool.is_markup()
+            || matches!(
+                tool,
+                Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
+            )
+        {
+            self.panel = Some(Panel::Edit);
+        }
+        if compact {
+            self.compact_inspector_open = false;
+            self.compact_navigation_open = false;
+        }
+        self.grid = false;
+        self.gesture = None;
+        self.selected_text = None;
+    }
+
+    pub(super) fn focus_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.leave_focus_mode();
+        self.exit_markup();
+        if matches!(
+            self.tool,
+            Tool::Text | Tool::EditText | Tool::EditImage | Tool::QrCode | Tool::Move
+        ) {
+            self.tool = Tool::Select;
+            self.content.clear();
+        }
+        self.panel = Some(Panel::Search);
+        self.compact_navigation_open = false;
+        self.compact_inspector_open = true;
+        self.grid = false;
+        self.search.update(cx, |s, cx| {
+            s.focus(window, cx);
+            s.select_all(window, cx);
+        });
+        if self.query.is_empty() {
+            self.find(self.search.read(cx).value().to_string(), true, cx);
+        }
+    }
+}
+
+impl Editor {
+    pub(crate) fn reset_search(&mut self) {
+        self.search_version.fetch_add(1, Ordering::Relaxed);
+        self.query.clear();
+        self.searching = false;
+        self.no_text = false;
+        self.results.clear();
+        self.search_scroll.set_offset(Point::default());
+        self.result = 0;
+    }
+
+    pub fn find(&mut self, query: String, jump_to_first: bool, cx: &mut Context<Self>) {
+        self.reset_search();
+        self.query = query.trim().into();
+        cx.notify();
+        if self.query.is_empty() {
+            return;
+        }
+        let Some(doc) = self.doc() else { return };
+        let id = doc.id;
+        let Some(config) = self.session.render_config(id) else {
+            return;
+        };
+        let data = doc.display.clone();
+        let query = self.query.clone();
+        let needle = query.clone();
+        self.searching = true;
+        let version = self.search_version.clone();
+        let token = version.load(Ordering::Relaxed);
+        let timer = cx.background_executor().timer(Duration::from_millis(130));
+        let job = cx.background_spawn(async move {
+            timer.await;
+            if version.load(Ordering::Relaxed) != token {
+                return (vec![], false);
+            }
+            let mut renderer = PageRenderer::new(data, config);
+            let mut hits = vec![];
+            let mut any_text = false;
+            for n in 0..renderer.page_count() {
+                if version.load(Ordering::Relaxed) != token {
+                    break;
+                }
+                let r = renderer.render(RenderRequest {
+                    page: n,
+                    kind: RequestKind::Text,
+                    ..Default::default()
+                });
+                if let Some(text) = r.text {
+                    any_text |= !text.glyphs.is_empty();
+                    for range in text.find_opts_limited(&needle, false, false, 1000 - hits.len()) {
+                        let snippet = text
+                            .text_of(
+                                range.start.saturating_sub(18)
+                                    ..(range.end + 30).min(text.glyphs.len()),
+                            )
+                            .replace('\n', " ");
+                        hits.push((n, range, snippet));
+                    }
+                }
+                if hits.len() >= 1000 {
+                    break;
+                }
+            }
+            (hits, !any_text)
+        });
+        cx.spawn(async move |this, cx| {
+            let (hits, no_text) = job.await;
+            let _ = this.update(cx, |this, cx| {
+                if this.active == Some(id)
+                    && this.query == query
+                    && this.search_version.load(Ordering::Relaxed) == token
+                {
+                    this.searching = false;
+                    this.results = hits;
+                    this.no_text = no_text;
+                    if !jump_to_first {
+                        let page = this.page();
+                        if let Some(index) = this.results.iter().position(|hit| hit.0 == page) {
+                            this.result = index;
+                            this.search_scroll.scroll_to_item(index);
+                        }
+                    } else if this.panel == Some(Panel::Search)
+                        && !this.grid
+                        && this.dialog.is_none()
+                        && let Some((page, _, _)) = this.results.first()
+                    {
+                        this.goto(*page, cx);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    pub fn next_result(&mut self, back: bool, cx: &mut Context<Self>) {
+        let len = self.results.len();
+        if len > 0 {
+            self.result = (self.result + if back { len - 1 } else { 1 }) % len;
+            self.search_scroll.scroll_to_item(self.result);
+            self.goto(self.results[self.result].0, cx);
+        }
+    }
+}

@@ -1,8 +1,8 @@
 //! Each color editor keeps incomplete values local until they are valid.
 use super::*;
+use crate::color::{color_number, hex_color};
+use crate::preferences::theme::ThemeValues;
 use gpui_component::slider::{Slider, SliderState};
-use ui::appearance::ThemeValues;
-use ui::color::{color_number, hex_color};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
@@ -384,7 +384,7 @@ impl Card {
 #[cfg(test)]
 mod tests {
     use super::{Editor, Preferences, Root, ThemeValues};
-    use crate::ui::appearance::Themes;
+    use crate::preferences::theme::Themes;
     use crate::{OpenSettings, ToggleTheme, menus};
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, rgb, size};
 

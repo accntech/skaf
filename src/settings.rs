@@ -1,7 +1,7 @@
 //! Local session history and optional recovery copies. A recovery copy never
 //! becomes the document's save destination or clears its unsaved state.
 use super::*;
-use document::Startup;
+use crate::preferences::Startup;
 use std::{fs, io::Write};
 use tempfile::TempPath;
 

@@ -1,0 +1,159 @@
+use super::*;
+
+impl Editor {
+    fn begin_image_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(
+            !self.content.is_editing() || self.clean_picture_selection(),
+            "Finish the current edit before adding another image."
+        );
+        self.clear_notice();
+        self.select_editor_tool(
+            Tool::EditImage,
+            ui::compact_workspace(window.viewport_size().width.into()),
+            window,
+            cx,
+        );
+        Ok(())
+    }
+
+    fn place_new_image(
+        &mut self,
+        source: ImageSource,
+        thumbnail: Arc<RenderImage>,
+        rect: Option<Rect>,
+    ) {
+        self.content.draft = Some(Draft::Image(Box::new(ImageDraft {
+            thumbnail: Some(thumbnail),
+            qr_code: matches!(source, ImageSource::QrCode { .. }),
+            source,
+            rect,
+            drag: None,
+            preview: Default::default(),
+            validated: None,
+        })));
+    }
+
+    pub(crate) fn stage_qr_code(
+        &mut self,
+        rect: Rect,
+        index: Option<usize>,
+        text: String,
+        qr: &qr_code::Preview,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        ensure!(
+            self.doc().is_some_and(Document::allows_modification),
+            "This document is read-only."
+        );
+        if let Some(index) = index {
+            let doc = self.doc().context("Open a PDF first.")?;
+            let old =
+                added_image(doc, self.page(), index).context("The QR code is unavailable.")?;
+            if old.qr_text.as_ref() == Some(&text)
+                && view_to_added(&doc.info.pages[self.page()], old.rect) == rect
+            {
+                return Ok(());
+            }
+        }
+        self.place_new_image(
+            ImageSource::QrCode {
+                index,
+                text,
+                bytes: qr.png()?,
+            },
+            qr.image.clone(),
+            Some(rect),
+        );
+        self.refresh_draft(window, cx);
+        Ok(())
+    }
+
+    pub fn stage_image(
+        &mut self,
+        path: &Path,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.begin_image_placement(window, cx)?;
+        let path = path.to_owned();
+        let name = document::name(&path);
+        let ticket = self.content.ticket.fetch_add(1, Ordering::Relaxed) + 1;
+        self.content.loading = true;
+        let open = cx.background_spawn(async move {
+            let bytes = baya_pdf_engine::input::read(&path)?;
+            let (width, height, rgba) = baya_pdf_engine::Document::canvas_image_thumbnail(&bytes)
+                .map_err(|e| anyhow!(e))?;
+            let thumbnail = raster(width, height, rgba)?;
+            Ok::<_, anyhow::Error>((
+                ImageSource::New {
+                    name,
+                    bytes: Arc::new(bytes),
+                    shape: [f64::from(width), f64::from(height)],
+                },
+                thumbnail,
+            ))
+        });
+        cx.spawn_in(window, async move |editor, cx| {
+            let result = open.await;
+            let _ = cx.update(|window, cx| {
+                editor.update(cx, |editor, cx| {
+                    if editor.content.ticket.load(Ordering::Relaxed) != ticket {
+                        return;
+                    }
+                    editor.content.loading = false;
+                    match result {
+                        Ok((source, thumbnail)) => editor.place_new_image(source, thumbnail, None),
+                        Err(error) => editor.error(error, window, cx),
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+        cx.notify();
+        Ok(())
+    }
+
+    fn overlapping_fields(&self, rect: Rect) -> usize {
+        let page = self.page();
+        let Some(doc) = self.doc() else { return 0 };
+        let Some(info) = doc.info.pages.get(page) else {
+            return 0;
+        };
+        doc.form
+            .iter()
+            .flat_map(|field| field.widgets.iter())
+            .filter(|widget| {
+                !widget.hidden
+                    && widget.page == Some(page)
+                    && intersects(rect, user_to_view(info, widget.rect))
+            })
+            .count()
+    }
+
+    pub(super) fn picture_overlaps(&self, draft: &ImageDraft) -> usize {
+        if draft
+            .committed()
+            .is_some_and(|placement| draft.rect == Some(placement.rect))
+        {
+            return 0;
+        }
+        draft
+            .validated
+            .as_ref()
+            .and_then(|validated| validated.placement)
+            .map(|placement| placement.rect)
+            .or(draft.rect)
+            .map_or(0, |rect| self.overlapping_fields(rect))
+    }
+
+    pub(crate) fn begin_qr_edit(&mut self, index: usize, rect: Rect, cx: &mut Context<Self>) {
+        self.content.draft = None;
+        self.prepare_picture_drag(vec![PictureTarget::Added(index)], rect, cx);
+    }
+
+    pub(crate) fn clean_picture_selection(&self) -> bool {
+        matches!(self.content.draft.as_ref(), Some(Draft::Image(draft)) if draft.clean())
+    }
+}

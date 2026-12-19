@@ -1,0 +1,301 @@
+use super::*;
+
+impl Controls<'_> {
+    pub(super) fn settings(&self) -> Div {
+        let s = self.setup;
+        let o = &s.options;
+        let heading = |name: &'static str| {
+            div()
+                .flex_none()
+                .mt(px(4.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(name)
+        };
+        let modes = [
+            (Mode::Size, "Size", "scan"),
+            (Mode::Poster, "Poster", "grid-2x2"),
+            (Mode::Multiple, "Multiple", "layout-grid"),
+            (Mode::Booklet, "Booklet", "book-open"),
+        ];
+        let mode_buttons = col()
+            .flex_none()
+            .p(px(3.))
+            .gap(px(3.))
+            .squircle_frame(px(9.), self.c.soft, self.c.line)
+            .children(modes.chunks(if self.compact { 2 } else { 4 }).map(|group| {
+                row()
+                    .gap(px(3.))
+                    .children(group.iter().map(|&(mode, label, glyph)| {
+                        self.button(label, label, move |s| s.options.mode = mode, o.mode != mode)
+                            .flex_1()
+                            .gap(px(5.))
+                            .when(!self.compact, |b| b.flex_col().h(px(48.)))
+                            .text_size(px(12.))
+                            .selected(o.mode == mode)
+                            .child(icon(glyph, 16.))
+                            .child(label)
+                    }))
+            }));
+        let mut fields = col()
+            .id("print-settings")
+            .debug_selector(|| "print-settings".into())
+            .min_h_0()
+            .min_w_0()
+            .size_full()
+            .track_scroll(&s.scroll)
+            .overflow_y_scroll()
+            .gap(px(if self.compact { 6. } else { 8. }))
+            .pl(px(6.))
+            .pr(px(12.))
+            .pb(px(6.))
+            .child(heading("Destination"))
+            .child(self.destination())
+            .child(
+                self.picker(
+                    "Paper",
+                    &s.papers
+                        .iter()
+                        .enumerate()
+                        .map(|(i, p)| (p.label.as_str(), i))
+                        .collect::<Vec<_>>(),
+                    o.paper,
+                    Setup::select_paper,
+                ),
+            )
+            .child(self.checkbox(
+                "grayscale",
+                "Print in grayscale",
+                o.grayscale,
+                |s, checked| s.options.grayscale = checked,
+            ))
+            .child(heading("Pages to print"))
+            .child(self.choices(
+                &[
+                    ("All", Pages::All),
+                    ("Current", Pages::Current),
+                    ("Range", Pages::Range),
+                ],
+                s.pages,
+                |s, v| s.pages = v,
+            ))
+            .when(!s.selection.is_empty(), |fields| {
+                fields.child(
+                    self.button(
+                        "print-selection",
+                        "Selected pages",
+                        |s| s.pages = Pages::Selection,
+                        s.pages != Pages::Selection,
+                    )
+                    .outline()
+                    .selected(s.pages == Pages::Selection)
+                    .child(format!("Selected pages ({})", s.selection.len())),
+                )
+            })
+            .when(s.pages == Pages::Range, |fields| {
+                fields.child(self.field("Pages", &s.fields.range))
+            })
+            .child(heading("Page layout"))
+            .child(mode_buttons);
+        fields = match o.mode {
+            Mode::Size => {
+                let custom = matches!(o.sizing, SizeMode::Custom(_));
+                fields
+                    .child(self.picker(
+                        "Scale",
+                        &[
+                            ("Fit", SizeMode::Fit),
+                            ("Actual size", SizeMode::Actual),
+                            ("Shrink oversized", SizeMode::Shrink),
+                            ("Custom", SizeMode::Custom(100.)),
+                        ],
+                        if custom {
+                            SizeMode::Custom(100.)
+                        } else {
+                            o.sizing
+                        },
+                        Setup::select_sizing,
+                    ))
+                    .when(custom, |s| {
+                        s.child(self.field("Scale (%)", &self.setup.fields.scale))
+                    })
+            }
+            Mode::Poster => fields
+                .child(self.field("Tile scale (%)", &s.fields.tile))
+                .child(self.field("Overlap (mm)", &s.fields.overlap))
+                .child(
+                    self.checkbox("cut-marks", "Cut marks", o.cuts, |s, checked| {
+                        s.options.cuts = checked
+                    }),
+                ),
+            Mode::Multiple => fields
+                .child(self.picker(
+                    "Pages per sheet",
+                    &[("2", 2), ("4", 4), ("6", 6), ("9", 9), ("16", 16)],
+                    o.per_sheet,
+                    |s, v| s.options.per_sheet = v,
+                ))
+                .child(self.picker(
+                    "Order",
+                    &[
+                        ("Horizontal", PageOrder::Horizontal),
+                        ("Horizontal reversed", PageOrder::HorizontalReversed),
+                        ("Vertical", PageOrder::Vertical),
+                        ("Vertical reversed", PageOrder::VerticalReversed),
+                    ],
+                    o.order,
+                    |s, v| s.options.order = v,
+                ))
+                .child(
+                    self.checkbox("page-border", "Page borders", o.border, |s, checked| {
+                        s.options.border = checked
+                    }),
+                )
+                .child(self.checkbox(
+                    "page-rotate",
+                    "Auto-rotate pages",
+                    o.rotate,
+                    |s, checked| s.options.rotate = checked,
+                )),
+            Mode::Booklet => fields
+                .child(self.picker(
+                    "Print sides",
+                    &[
+                        ("Both sides", BookletSubset::BothSides),
+                        ("Front only", BookletSubset::FrontOnly),
+                        ("Back only", BookletSubset::BackOnly),
+                    ],
+                    o.sides,
+                    |s, v| s.options.sides = v,
+                ))
+                .child(self.picker(
+                    "Binding",
+                    &[("Left", Binding::Left), ("Right", Binding::Right)],
+                    o.binding,
+                    |s, v| s.options.binding = v,
+                ))
+                .child(self.field("Sheets", &s.fields.sheets)),
+        };
+        if o.mode != Mode::Booklet {
+            fields = fields.child(heading("Orientation")).child(self.choices(
+                &[
+                    ("Auto", Orientation::Auto),
+                    ("Portrait", Orientation::Portrait),
+                    ("Landscape", Orientation::Landscape),
+                ],
+                o.orientation,
+                Setup::select_orientation,
+            ));
+        }
+        let fields = fields
+            .child(
+                self.button(
+                    "print-more",
+                    "More options",
+                    |s| {
+                        s.more ^= true;
+                        if s.more {
+                            s.scroll.scroll_to_bottom();
+                        }
+                    },
+                    false,
+                )
+                .expanded(s.more)
+                .justify_start()
+                .child(icon(
+                    if s.more { "chevron-up" } else { "chevron-down" },
+                    14.,
+                ))
+                .child("More options"),
+            )
+            .when(s.more, |fields| {
+                fields
+                    .child(self.picker(
+                        "Subset",
+                        &[
+                            ("All pages", Subset::All),
+                            ("Odd only", Subset::Odd),
+                            ("Even only", Subset::Even),
+                        ],
+                        s.subset,
+                        |s, v| s.subset = v,
+                    ))
+                    .child(self.checkbox(
+                        "reverse-pages",
+                        "Reverse pages",
+                        s.reverse,
+                        |s, checked| s.reverse = checked,
+                    ))
+                    .child(heading("Comments & forms"))
+                    .child(self.picker(
+                        "Print",
+                        &[
+                            ("Document", Content::Document),
+                            ("Document and markups", Content::DocumentAndMarkups),
+                            ("Document and stamps", Content::DocumentAndStamps),
+                            ("Form fields only", Content::FormFieldsOnly),
+                        ],
+                        o.content,
+                        |s, v| s.options.content = v,
+                    ))
+                    .child(
+                        self.checkbox(
+                            "as-image",
+                            "Print as image",
+                            o.as_image || o.grayscale,
+                            |s, checked| s.options.as_image = checked,
+                        )
+                        .enabled(!o.grayscale),
+                    )
+                    .when(o.as_image || o.grayscale, |fields| {
+                        fields.child(self.picker(
+                            "Resolution",
+                            &[("150 dpi", 150), ("300 dpi", 300), ("600 dpi", 600)],
+                            o.dpi,
+                            |s, v| s.options.dpi = v,
+                        ))
+                    })
+            });
+        div()
+            .relative()
+            .min_h_0()
+            .min_w_0()
+            .flex_1()
+            .ml(px(-6.))
+            .mr(px(-12.))
+            .when(!self.compact, |v| v.flex_none().w(px(344.)).h_full())
+            .child(fields)
+            .child(settings_fades(&s.scroll, self.c.bg))
+            .child(scrollbar(&s.scroll))
+    }
+}
+
+fn settings_fades(scroll: &ScrollHandle, bg: Rgba) -> Canvas<()> {
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Read the current scroll range after the fields have been laid out.
+            let above = -scroll.offset().y;
+            let below = scroll.max_offset().y - above;
+            let height = px(16.).min(bounds.size.height / 4.);
+            for (distance, y, angle) in [
+                (above, bounds.top(), 180.),
+                (below, bounds.bottom() - height, 0.),
+            ] {
+                if distance <= px(0.) || height <= px(0.) {
+                    continue;
+                }
+                let edge = bg.opacity((distance / height).min(1.));
+                let gradient = linear_gradient(
+                    angle,
+                    linear_color_stop(edge, 0.),
+                    linear_color_stop(bg.opacity(0.), 1.),
+                );
+                let strip = Bounds::new(point(bounds.left(), y), size(bounds.size.width, height));
+                window.paint_quad(fill(strip, gradient));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}

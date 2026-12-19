@@ -1,0 +1,125 @@
+use super::*;
+
+impl Editor {
+    pub(super) fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
+        if id.is_some() && id == self.active {
+            return;
+        }
+        self.switch_preview(id, cx);
+        self.leave_focus_mode();
+        self.page_stack = Default::default();
+        self.compact_navigation_open = false;
+        self.compact_inspector_open = false;
+        self.park_studio_review();
+        self.studio = Default::default();
+        self.inline_field = None;
+        self.comment = None;
+        if let Some(old) = self.active {
+            self.session.suspend_view(old);
+        }
+        self.active = id;
+        if id.is_none() {
+            self.refresh_recents(cx);
+        }
+        self.content.clear();
+        self.review = Default::default();
+        self.markup.close();
+        self.notice_action = None;
+        self.grid = false;
+        self.organizer.inspector_open = false;
+        self.organizer.dismiss();
+        self.split_setup = None;
+        self.dragging_page = None;
+        self.grid_reorder = None;
+        self.tool = Tool::Select;
+        self.painted_page.set(None);
+        self.gesture = None;
+        self.reset_search();
+        self.wheel = Default::default();
+        self.toast = None;
+        self.grid_scroll.set_offset(Point::default());
+        self.nav_scroll.set_offset(Point::default());
+        self.bookmark_scroll.set_offset(Point::default());
+        self.ticket += 1;
+        if let Some(id) = id {
+            self.tabs
+                .open(id, || self.prefs.initial_reading_view(self.session.get(id)));
+            if self.panel.is_some() {
+                self.panel = Some(Panel::Tools);
+            }
+        }
+        self.goto(self.page(), cx);
+    }
+
+    pub(super) fn goto(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.goto_with_motion(page, false, cx);
+    }
+
+    pub(super) fn goto_with_motion(&mut self, page: usize, animate: bool, cx: &mut Context<Self>) {
+        if self.content.is_editing() || self.comment.is_some() {
+            self.warn_draft(cx);
+            return;
+        }
+        let animate = animate && self.continuous() && !self.grid;
+        let Some(page) = self.tabs.destination(
+            self.active,
+            page,
+            self.count(),
+            animate && self.page_stack.animating_jump(),
+        ) else {
+            return;
+        };
+        if let Some(id) = self.active
+            && self.tabs.view_mut(id).select(page)
+        {
+            self.record_reading_position(cx);
+        }
+        self.reset_page_selection(page, cx);
+        if animate {
+            self.page_stack.animate_jump(
+                self.canvas_scroll.offset(),
+                self.nav_scroll.offset().y,
+                cx,
+            );
+        } else if self.continuous() {
+            self.page_stack.jump();
+        } else {
+            self.canvas_scroll.set_offset(Point::default());
+        }
+        if !animate {
+            self.reveal_page(page);
+        }
+        cx.notify();
+    }
+
+    pub(super) fn reset_page_selection(&mut self, page: usize, cx: &mut Context<Self>) {
+        self.navigate_studio_review(page);
+        self.content.clear();
+        self.markup.cancel_move(cx);
+        self.markup.clear_move_preview(cx);
+        self.markup.cancel_existing();
+        self.selection = BTreeSet::from([page]);
+        self.selected_text = None;
+        self.gesture = None;
+    }
+
+    pub(super) fn show_navigation(&self, width: f32) -> bool {
+        if ui::compact_workspace(width) {
+            self.compact_navigation_open && !self.grid
+        } else {
+            self.left && !self.grid && (width >= 945. || self.panel.is_none())
+        }
+    }
+
+    pub(super) fn thumbnail_offset(&self, page: usize) -> Pixels {
+        let height = f32::from(self.nav_scroll.bounds().size.height).max(canvas::THUMB);
+        let offset = -f32::from(self.nav_scroll.offset().y);
+        let top = page as f32 * canvas::THUMB;
+        px(-offset.clamp((top + canvas::THUMB - height).max(0.), top))
+    }
+
+    pub(super) fn reveal_page(&self, page: usize) {
+        self.nav_scroll
+            .set_offset(point(px(0.), self.thumbnail_offset(page)));
+    }
+}

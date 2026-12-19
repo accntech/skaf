@@ -1,0 +1,410 @@
+//! Combine overlay presentation. Workspace owns focus, selection and preview lifetime.
+use super::{Overlay, PreviewKey, SourceStatus, Workspace, combine_button, combine_icon};
+use crate::{Colors, Editor, col, icon, motion, row, ui};
+use gpui::{prelude::*, *};
+use gpui_component::FocusTrapElement as _;
+
+impl Editor {
+    pub(super) fn combine_overlay(
+        &self,
+        overlay: Overlay,
+        width: f32,
+        c: Colors,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        use ui::surface::SurfaceExt as _;
+
+        let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
+            editor.dismiss_combine_overlay(w, cx);
+        };
+        let ws = self.combine.as_ref().unwrap();
+        let max_width = width - 24.;
+        let content = match overlay {
+            Overlay::Sources => self.combine_sources_menu(ws, cx),
+            Overlay::Options => self.combine_options_content(ws, max_width, c, cx),
+            Overlay::OpenFiles => self.combine_open_files_content(ws, max_width, c, cx),
+            Overlay::Preview(key) => self.combine_preview_content(ws, key, c, cx),
+        };
+        let source_menu = overlay == Overlay::Sources;
+        let progress = if source_menu {
+            1.
+        } else {
+            motion::overlay("combine-dialog", true, window, cx).progress
+        };
+        div()
+            .id("combine-overlay")
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .occlude()
+            .opacity(progress)
+            .when(!source_menu, |s| s.child(ui::dialog_backdrop(c)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |editor, _, w, cx| close(editor, w, cx)),
+            )
+            .child(
+                div()
+                    .id("combine-overlay-card")
+                    .when(!source_menu, |card| {
+                        card.relative().top(px((1. - progress) * 12.))
+                    })
+                    .max_h(relative(0.95))
+                    .when(source_menu && !ui::compact_workspace(width), |card| {
+                        card.absolute().left(px(144.)).top(px(48.))
+                    })
+                    .when(source_menu && ui::compact_workspace(width), |card| {
+                        card.absolute().top(px(44.))
+                    })
+                    .when(matches!(overlay, Overlay::Preview(_)), |card| {
+                        card.size_full().flex().items_center().justify_center()
+                    })
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .child(
+                        div()
+                            .when(matches!(overlay, Overlay::Preview(_)), |card| {
+                                card.size_full().flex().items_center().justify_center()
+                            })
+                            .when(!matches!(overlay, Overlay::Preview(_)), |card| {
+                                card.max_h_full()
+                                    .squircle_frame(px(12.), c.bg, c.line)
+                                    .shadow_lg()
+                                    .overflow_hidden()
+                            })
+                            .child(content),
+                    )
+                    .focus_trap("combine-options-focus", &ws.overlay_focus),
+            )
+    }
+
+    fn combine_sources_menu(&self, ws: &Workspace, cx: &Context<Self>) -> AnyElement {
+        col()
+            .w(px(280.))
+            .gap(px(4.))
+            .p(px(12.))
+            .child(
+                combine_button(
+                    "combine-menu-file",
+                    "Add files…",
+                    "file-plus",
+                    cx,
+                    |editor, w, cx| editor.choose_combine_paths(false, w, cx),
+                )
+                .justify_start(),
+            )
+            .child(
+                combine_button(
+                    "combine-menu-folder",
+                    "Add folders…",
+                    "folder-open",
+                    cx,
+                    |editor, w, cx| editor.choose_combine_paths(true, w, cx),
+                )
+                .justify_start(),
+            )
+            .child(
+                combine_button(
+                    "combine-menu-open",
+                    "Add open files…",
+                    "files",
+                    cx,
+                    |editor, w, cx| editor.show_combine_overlay(Overlay::OpenFiles, w, cx),
+                )
+                .justify_start()
+                .enabled(self.session.docs().iter().any(|doc| !ws.has_open_doc(doc))),
+            )
+            .into_any_element()
+    }
+
+    fn combine_options_content(
+        &self,
+        ws: &Workspace,
+        max_width: f32,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
+            editor.dismiss_combine_overlay(w, cx);
+        };
+        col()
+            .w(px(440_f32.min(max_width)))
+            .child(overlay_heading("Combine options", cx))
+            .child(
+                col()
+                    .id("combine-option-fields")
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .gap(px(10.))
+                    .p(px(20.))
+                    .child(option_row(
+                        "combine-reduce",
+                        "Reduce file size",
+                        "Compress the merged PDF after combining.",
+                        ws.options.reduce_size,
+                        c,
+                        cx,
+                        Workspace::toggle_reduce_size,
+                    ))
+                    .child(option_row(
+                        "combine-skip",
+                        "Skip unavailable files",
+                        "Combine the remaining files if an input can’t be opened.",
+                        ws.options.skip_unavailable,
+                        c,
+                        cx,
+                        Workspace::toggle_skip_unavailable,
+                    )),
+            )
+            .child(
+                overlay_footer(c)
+                    .child(combine_button("combine-options-done", "Done", "", cx, close).primary()),
+            )
+            .into_any_element()
+    }
+
+    fn combine_open_files_content(
+        &self,
+        ws: &Workspace,
+        max_width: f32,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
+            editor.dismiss_combine_overlay(w, cx);
+        };
+        col()
+            .w(px(470_f32.min(max_width)))
+            .child(overlay_heading("Add open files", cx))
+            .child(
+                col()
+                    .id("combine-open-documents")
+                    .min_h_0()
+                    .max_h(px(270.))
+                    .overflow_y_scroll()
+                    .gap(px(3.))
+                    .p(px(16.))
+                    .children(
+                        self.session
+                            .docs()
+                            .iter()
+                            .filter(|doc| !ws.has_open_doc(doc))
+                            .map(|doc| {
+                                let id = doc.id;
+                                let checked = ws.open_selection.contains(&id);
+                                let name = doc.display_name();
+                                ui::action_button(
+                                    ("combine-open-doc", id.0),
+                                    name.clone(),
+                                    cx.listener(move |editor, _, _, cx| {
+                                        if let Some(ws) = editor.combine.as_mut() {
+                                            ws.toggle_open_document(id);
+                                        }
+                                        cx.notify();
+                                    }),
+                                )
+                                .w_full()
+                                .justify_start()
+                                .h(px(37.))
+                                .px(px(8.))
+                                .gap(px(8.))
+                                .selected(checked)
+                                .child(icon(if checked { "square-check" } else { "square" }, 15.))
+                                .child(div().min_w_0().truncate().child(name))
+                            }),
+                    ),
+            )
+            .child(
+                overlay_footer(c)
+                    .child(combine_button(
+                        "combine-open-cancel",
+                        "Cancel",
+                        "",
+                        cx,
+                        close,
+                    ))
+                    .child(
+                        combine_button(
+                            "combine-open-confirm",
+                            "Add files",
+                            "",
+                            cx,
+                            |editor, w, cx| editor.add_open_sources(w, cx),
+                        )
+                        .primary()
+                        .enabled(!ws.open_selection.is_empty()),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn combine_preview_content(
+        &self,
+        ws: &Workspace,
+        key: PreviewKey,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> AnyElement {
+        let source = &ws.sources[&key.source];
+        let SourceStatus::Ready(ready) = &source.status else {
+            unreachable!("preview is available for ready files only")
+        };
+        let page = key.page;
+        let page_count = ready.render.sizes.len();
+        let (previous, next) = key.neighbors(page_count);
+        let presented = ws.presented_preview;
+        let page_label = format!(
+            "Page {} of {page_count}",
+            presented.map_or(page, |shown| shown.page) + 1
+        );
+        let preview = match presented.and_then(|shown| ws.images.get(&shown)) {
+            Some(Some(image)) => img(image.clone())
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+            Some(None) => div()
+                .text_color(c.muted)
+                .child("Couldn’t display this page.")
+                .into_any_element(),
+            None => div()
+                .text_color(c.muted)
+                .child("Loading preview…")
+                .into_any_element(),
+        };
+        col()
+            .w(relative(0.84))
+            .max_w(px(850.))
+            .h(relative(0.90))
+            .min_h_0()
+            .bg(c.bg)
+            .rounded(px(10.))
+            .overflow_hidden()
+            .child(overlay_heading(&source.name, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .p(px(16.))
+                    .bg(c.canvas)
+                    .child(preview),
+            )
+            .child(
+                row()
+                    .debug_selector(|| page_label.clone())
+                    .h(px(52.))
+                    .flex_none()
+                    .items_center()
+                    .justify_center()
+                    .gap(px(12.))
+                    .child(
+                        combine_icon(
+                            "combine-preview-prev",
+                            "Previous page",
+                            "chevron-left",
+                            cx,
+                            move |editor, w, cx| {
+                                if let Some(target) = previous {
+                                    editor.show_combine_overlay(Overlay::Preview(target), w, cx);
+                                }
+                            },
+                        )
+                        .enabled(previous.is_some()),
+                    )
+                    .child(page_label)
+                    .child(
+                        combine_icon(
+                            "combine-preview-next",
+                            "Next page",
+                            "chevron-right",
+                            cx,
+                            move |editor, w, cx| {
+                                if let Some(target) = next {
+                                    editor.show_combine_overlay(Overlay::Preview(target), w, cx);
+                                }
+                            },
+                        )
+                        .enabled(next.is_some()),
+                    ),
+            )
+            .into_any_element()
+    }
+}
+
+fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
+    row()
+        .h(px(51.))
+        .flex_none()
+        .px(px(16.))
+        .gap(px(12.))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_size(px(15.))
+                .child(title.to_string()),
+        )
+        .child(combine_icon(
+            "combine-overlay-close",
+            "Close panel",
+            "x",
+            cx,
+            |editor, w, cx| {
+                editor.dismiss_combine_overlay(w, cx);
+            },
+        ))
+}
+
+fn overlay_footer(c: Colors) -> Div {
+    row()
+        .h(px(57.))
+        .flex_none()
+        .justify_end()
+        .gap(px(8.))
+        .px(px(16.))
+        .bg(c.footer)
+        .border_t_1()
+        .border_color(c.line)
+}
+
+fn option_row(
+    id: &'static str,
+    label: &'static str,
+    detail: &'static str,
+    checked: bool,
+    colors: Colors,
+    cx: &Context<Editor>,
+    update: impl Fn(&mut Workspace) + 'static,
+) -> impl IntoElement {
+    ui::action_button(
+        id,
+        label,
+        cx.listener(move |editor, _, _, cx| {
+            if let Some(ws) = editor.combine.as_mut() {
+                update(ws);
+            }
+            cx.notify();
+        }),
+    )
+    .w_full()
+    .h(px(56.))
+    .justify_start()
+    .gap(px(10.))
+    .px(px(8.))
+    .selected(checked)
+    .child(icon(if checked { "square-check" } else { "square" }, 16.))
+    .child(
+        col().items_start().child(label).child(
+            div()
+                .text_size(px(12.))
+                .text_color(colors.muted)
+                .child(detail),
+        ),
+    )
+}

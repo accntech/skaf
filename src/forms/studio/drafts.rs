@@ -75,20 +75,7 @@ impl Editor {
                     draft.review_notice = Some("No new fields found on this page.".into());
                 }
                 Ok(mut edits) => {
-                    // Keep the detector's geometry and appearance. A plain printed
-                    // Date gets the same editable date type as a hand-placed field.
-                    for edit in &mut edits {
-                        if let Edit::AddField {
-                            name: Some(name),
-                            kind,
-                            ..
-                        } = edit
-                            && name.eq_ignore_ascii_case("date")
-                            && matches!(kind, NewField::Text { multiline: false })
-                        {
-                            *kind = NewField::Date;
-                        }
-                    }
+                    suggestions::normalize_detected(&mut edits);
                     draft.suggestions = edits;
                 }
                 Err(error) => draft.review_notice = Some(error.to_string()),

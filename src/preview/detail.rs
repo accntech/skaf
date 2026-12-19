@@ -194,7 +194,7 @@ impl Detail {
                     let image = cx
                         .background_spawn(async move {
                             let out = job().ok()?;
-                            content::raster(out.width, out.height, out.rgba.to_vec()).ok()
+                            crate::ui::raster(out.width, out.height, out.rgba.to_vec()).ok()
                         })
                         .await;
                     if let Some(image) = image {

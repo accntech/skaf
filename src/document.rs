@@ -1,9 +1,7 @@
 //! Desktop file dialogs and persistence for Baya PDF sessions.
 use anyhow::{Context, Result, ensure};
 use baya_pdf_engine::{DocId, Edit, Session, input};
-use serde::{Deserialize, Serialize};
 use std::{
-    fs,
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
@@ -12,168 +10,6 @@ use tempfile::NamedTempFile;
 
 pub const EXAMPLE: &str = "Alpine Field Notes.pdf";
 pub const GUIDE: &[u8] = include_bytes!("../assets/Alpine Field Notes.pdf");
-const PREFERENCES_FILE: &str = "baya-pdf/preferences.json";
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Startup {
-    #[default]
-    Sample,
-    Home,
-    Restore,
-    New,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Preferences {
-    pub startup: Startup,
-    pub open_tabs: Vec<PathBuf>,
-    pub remember_recent: bool,
-    pub recent_limit: usize,
-    pub reading: crate::reading::Settings,
-    pub editing: crate::editing::Settings,
-    pub saving: crate::saving::Settings,
-    pub reduce_motion: bool,
-    pub increase_contrast: bool,
-    pub crosshair: Option<bool>,
-    pub canvas_color: Option<u32>,
-    pub recovery_minutes: u8,
-    pub recent: Vec<PathBuf>,
-    pub dark: bool,
-    // Older profiles only stored the explicit dark-mode flag.
-    #[serde(default)]
-    pub follow_system: bool,
-    #[serde(default)]
-    pub themes: crate::ui::appearance::Themes,
-    #[serde(default)]
-    pub comment_author: String,
-    #[serde(default)]
-    pub(super) combine: crate::combine::Options,
-    #[serde(default)]
-    pub(super) alignment: crate::alignment::Settings,
-    #[serde(default)]
-    pub(super) printing: crate::dialogs::PrintDefaults,
-    pub(super) last_printer: Option<String>,
-}
-
-impl Default for Preferences {
-    fn default() -> Self {
-        Self {
-            startup: Startup::Sample,
-            open_tabs: vec![],
-            remember_recent: true,
-            recent_limit: 12,
-            reading: Default::default(),
-            editing: Default::default(),
-            saving: Default::default(),
-            reduce_motion: false,
-            increase_contrast: false,
-            crosshair: None,
-            canvas_color: None,
-            recovery_minutes: 0,
-            recent: vec![],
-            dark: false,
-            follow_system: false,
-            themes: Default::default(),
-            comment_author: String::new(),
-            combine: Default::default(),
-            alignment: Default::default(),
-            printing: Default::default(),
-            last_printer: None,
-        }
-    }
-}
-
-impl Preferences {
-    pub fn clear_history(&mut self) {
-        self.recent.clear();
-        self.open_tabs.clear();
-        self.reading.clear_history();
-    }
-
-    pub fn prune_history(&mut self) {
-        self.recent_limit = self.recent_limit.clamp(1, 100);
-        if !self.remember_recent {
-            self.clear_history();
-            if self.startup == Startup::Restore {
-                self.startup = Startup::Home;
-            }
-            return;
-        }
-        self.recent.truncate(self.recent_limit);
-        self.open_tabs.retain(|p| self.recent.contains(p));
-        self.reading.prune_history(&self.recent);
-    }
-
-    pub fn annotation_author(&self) -> &str {
-        let name = self.comment_author.trim();
-        if name.is_empty() { "User" } else { name }
-    }
-
-    pub fn validate_author(name: &str) -> Result<&str> {
-        let name = name.trim();
-        ensure!(
-            name.chars().count() <= 100 && !name.chars().any(char::is_control),
-            "Use a name of up to 100 characters on one line."
-        );
-        Ok(name)
-    }
-
-    pub fn set_comment_author(&mut self, name: &str) -> Result<()> {
-        let name = Self::validate_author(name)?;
-        let mut updated = self.clone();
-        updated.comment_author = name.into();
-        updated.persist()?;
-        self.comment_author = updated.comment_author;
-        Ok(())
-    }
-
-    #[cfg(not(test))]
-    pub(crate) fn config_dir() -> Option<PathBuf> {
-        dirs::config_dir()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn config_dir() -> Option<PathBuf> {
-        // UI tests dispatch real commands. Keep their preferences off the user's profile.
-        thread_local! {
-            static DIR: tempfile::TempDir = tempfile::tempdir().unwrap();
-        }
-        Some(DIR.with(|dir| dir.path().to_path_buf()))
-    }
-
-    pub fn load() -> Self {
-        let mut prefs = Self::config_dir()
-            .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_else(|| Self {
-                follow_system: true,
-                ..Self::default()
-            });
-        prefs.prune_history();
-        prefs
-    }
-
-    pub fn persist(&self) -> Result<()> {
-        let path = Self::config_dir()
-            .context("No settings directory")?
-            .join(PREFERENCES_FILE);
-        fs::create_dir_all(path.parent().context("Invalid settings path")?)?;
-        write_file(&path, &serde_json::to_vec_pretty(self)?, true)
-    }
-
-    pub fn remember(&mut self, path: &Path) {
-        if !self.remember_recent {
-            return;
-        }
-        self.recent.retain(|p| p != path);
-        self.recent.insert(0, path.into());
-        self.prune_history();
-        if let Err(error) = self.persist() {
-            eprintln!("Could not update recent documents. {error}");
-        }
-    }
-}
 
 pub fn write_file(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
     let parent = path.parent().context("Choose a file name")?;
@@ -255,17 +91,31 @@ pub fn pages(input: &str, count: usize) -> Result<Vec<usize>> {
     Ok(result)
 }
 
+/// Group only consecutive forward pages. Repetition, gaps and reverse order
+/// are meaningful in both the organizer and Combine.
+pub(crate) fn page_runs(
+    pages: impl IntoIterator<Item = usize>,
+) -> impl Iterator<Item = (usize, usize)> {
+    let mut pages = pages.into_iter().peekable();
+    std::iter::from_fn(move || {
+        let first = pages.next()?;
+        let mut last = first;
+        while last
+            .checked_add(1)
+            .is_some_and(|next| pages.next_if_eq(&next).is_some())
+        {
+            last += 1;
+        }
+        Some((first, last))
+    })
+}
+
 pub(crate) fn range_text(
     pages: impl IntoIterator<Item = usize>,
     page_number: impl Fn(usize) -> String,
 ) -> String {
-    let mut pages = pages.into_iter().peekable();
     let mut parts = Vec::new();
-    while let Some(first) = pages.next() {
-        let mut last = first;
-        while pages.next_if_eq(&(last + 1)).is_some() {
-            last += 1;
-        }
+    for (first, last) in page_runs(pages) {
         let start = page_number(first + 1);
         parts.push(if first == last {
             start
@@ -312,6 +162,17 @@ pub fn size_label(bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::preferences::Preferences;
+    use std::fs;
+
+    #[test]
+    fn page_runs_preserve_duplicates_gaps_and_direction() {
+        assert_eq!(
+            page_runs([2, 3, 3, 1, 0, 1, 4]).collect::<Vec<_>>(),
+            [(2, 3), (3, 3), (1, 1), (0, 1), (4, 4)]
+        );
+        assert_eq!(page_runs([]).next(), None);
+    }
 
     #[test]
     fn saves_and_loads_baya_pdf_preferences() {

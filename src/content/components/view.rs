@@ -1,0 +1,111 @@
+use super::*;
+
+impl Editor {
+    pub(crate) fn component_cursor(&self) -> CursorStyle {
+        if self.component_dragging() {
+            CursorStyle::ClosedHand
+        } else {
+            CursorStyle::Arrow
+        }
+    }
+}
+
+impl Editor {
+    pub(in crate::content) fn component_overlays(&self) -> Vec<AnyElement> {
+        let drag = self.content.components.drag.as_ref();
+        let offset = drag.map_or([0.; 2], |drag| drag.offset);
+        let blue = rgb(0x116cca);
+        let cursor = if drag.is_some() {
+            CursorStyle::ClosedHand
+        } else {
+            CursorStyle::OpenHand
+        };
+        let mut overlays: Vec<_> = self
+            .component_bounds()
+            .map(|bounds| translated(bounds, offset))
+            .or_else(|| {
+                let selection = &self.content.components;
+                (selection.key == self.inventory_key())
+                    .then(|| {
+                        selection
+                            .reselect
+                            .iter()
+                            .map(|item| item.bounds)
+                            .reduce(enclosing_rect)
+                    })
+                    .flatten()
+            })
+            .into_iter()
+            .map(|bounds| {
+                frame(bounds, self.scale)
+                    .border_1()
+                    .border_color(blue)
+                    .when(self.component_items().len() == 1, |frame| {
+                        frame.cursor(cursor)
+                    })
+                    .into_any_element()
+            })
+            .collect();
+        if let Some(handle) = self.component_handle() {
+            overlays.push(
+                frame(translated(handle, offset), self.scale)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded_md()
+                    .bg(blue)
+                    .text_color(white())
+                    .cursor(cursor)
+                    .child(icon("move", 14.))
+                    .into_any_element(),
+            );
+        }
+        overlays
+    }
+
+    pub(in crate::content) fn component_panel(&self, cx: &Context<Self>) -> Div {
+        let count = self.component_items().len();
+        let message = if count == 0 {
+            "Click or drag a component. Shift-click to add or remove items.".to_owned()
+        } else {
+            format!("{count} selected. Drag the handle or use the arrow keys to move.")
+        };
+        ui::inspector::panel()
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(self.colors().muted)
+                    .child(message),
+            )
+            .when(!self.continuous() && self.inventory().is_none(), |p| {
+                p.child(
+                    div()
+                        .text_size(px(12.))
+                        .child("Finding selectable components…"),
+                )
+            })
+            .when(count > 0, |p| {
+                p.child(
+                    ui::labeled(
+                        "delete-selected-components",
+                        "trash",
+                        "Delete selected",
+                        Command::DeleteSelectedComponents,
+                        cx,
+                    )
+                    .danger()
+                    .tip("Delete selected components · Delete or Backspace"),
+                )
+            })
+            .child(
+                ui::labeled(
+                    "exit-component-selection",
+                    "mouse-pointer-2",
+                    "Back to Select",
+                    Command::Mode(Tool::Select),
+                    cx,
+                )
+                .outline(),
+            )
+    }
+}
