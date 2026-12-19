@@ -24,7 +24,8 @@ impl PanelView<'_> {
                     "Reopen files from the last session that are still in your recent list."
                 }
                 Startup::New => "Open the New PDF dialog when you launch without a file.",
-                Startup::NewDocument | Startup::NewSheet | Startup::NewSlide => {
+                Startup::NewDocument => "Start with a blank Word document.",
+                Startup::NewSheet | Startup::NewSlide => {
                     "This editor is coming soon. Skaf will show its availability notice at launch."
                 }
                 _ if !p.remember_recent => {

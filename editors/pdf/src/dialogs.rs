@@ -392,6 +392,10 @@ impl Editor {
                         document_details(doc.info.pages.len(), doc.bytes.len()),
                     )
                 })
+                .or_else(|| {
+                    self.word()
+                        .map(|t| (t.name.clone().into(), "Word document".into()))
+                })
             } else {
                 None
             },

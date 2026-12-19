@@ -25,7 +25,13 @@ impl Editor {
         self.tabs.remove(&id);
         self.tab_previews.remove(id);
         if closing {
-            self.switch(self.session.docs().last().map(|d| d.id), cx);
+            if self.session.docs().is_empty()
+                && let Some(id) = self.words.tabs.keys().next_back().copied()
+            {
+                self.switch_word(id, cx);
+            } else {
+                self.switch(self.session.docs().last().map(|d| d.id), cx);
+            }
         }
     }
 
@@ -81,11 +87,25 @@ impl Editor {
         {
             include(Path::new(path));
         }
+        for path in self
+            .words
+            .tabs
+            .values()
+            .filter_map(|t| t.storage.path())
+            .chain(self.words.restored.iter().map(PathBuf::as_path))
+        {
+            include(path);
+        }
         paths
     }
 
     pub fn ask_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) {
         if quit {
+            if let Some((&id, _)) = self.words.tabs.iter().find(|(_, t)| t.session.dirty) {
+                self.switch_word(id, cx);
+                self.show(Form::Close(true), window, cx);
+                return;
+            }
             let Some(d) = self.session.docs().iter().find(|d| d.dirty) else {
                 self.flush_reading_history();
                 self.remember_open_tabs();

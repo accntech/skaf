@@ -24,6 +24,7 @@ skaf-pdf-engine.workspace = true
 qrcodegen = "1.8.0"
 rfd = "0.18.0"
 skaf-ui.workspace = true
+skaf-docs.workspace = true
 
 [dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }

@@ -247,8 +247,30 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
             );
         }
     }
+    // WordCraft and the document formats it supports use Chrono.
+    for package in locked {
+        if package
+            .get("dependencies")
+            .and_then(|v| v.as_array())
+            .is_some_and(|deps| deps.iter().any(|d| d.as_str() == Some("chrono")))
+        {
+            let name = package["name"].as_str().unwrap();
+            assert!(
+                matches!(
+                    name,
+                    "wordcraft-engine"
+                        | "wordcraft-formats"
+                        | "wordcraft-pdf"
+                        | "craft-doc-binary"
+                        | "craft-odf"
+                        | "craft-docx"
+                        | "craft-drawingml"
+                ),
+                "{name}"
+            );
+        }
+    }
     for name in [
-        "chrono",
         "paste",
         "proc-macro-error",
         "ttf-parser",

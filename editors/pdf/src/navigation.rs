@@ -5,6 +5,8 @@ impl Editor {
         if id.is_some() && id == self.active {
             return;
         }
+        self.end_word_input();
+        self.words.active = None;
         self.switch_preview(id, cx);
         self.leave_focus_mode();
         self.page_stack = Default::default();

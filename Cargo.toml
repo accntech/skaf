@@ -37,11 +37,16 @@ opt-level = 1
 [profile.dev.package.skaf-js]
 opt-level = 1
 
+# The combined Docs and PDF desktop binary also needs smaller unwind tables.
+[profile.dev.package.skaf-pdf]
+opt-level = 1
+
 [profile.dev.package.hayro]
 opt-level = 3
 
 # Keep the rasterizer and writer revisions used by the PDF backend libraries.
 [patch.crates-io]
+krilla = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
@@ -65,8 +70,6 @@ nexaccess-atspi-proxies = { path = "vendor/.prepared/nexaccess-atspi-proxies" }
 accesskit_unix = { path = "vendor/.prepared/accesskit_unix" }
 
 [patch."https://github.com/storytold/craft-libs"]
-craft-docx = { path = "vendor/.prepared/craft-docx" }
-craft-drawingml = { path = "vendor/.prepared/craft-drawingml" }
 craft-i18n = { path = "vendor/.prepared/craft-i18n" }
 craft-metadata = { path = "vendor/.prepared/craft-metadata" }
 craft-mime = { path = "vendor/.prepared/craft-mime" }

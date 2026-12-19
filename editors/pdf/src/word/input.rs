@@ -1,0 +1,699 @@
+use super::*;
+use serde_json::{Value, json};
+use skaf_docs::Selection;
+use std::{borrow::Cow, ops::Range};
+
+const CLIPBOARD_FORMAT: &str = "skaf-word-clipboard-v1";
+
+/// A native text client belongs to the tab and input location it was created for.
+pub(super) struct WordInput {
+    bounds: Bounds<Pixels>,
+    editor: Entity<Editor>,
+    id: WordId,
+    epoch: u64,
+}
+
+impl WordInput {
+    pub(super) fn new(
+        bounds: Bounds<Pixels>,
+        editor: Entity<Editor>,
+        id: WordId,
+        epoch: u64,
+    ) -> Self {
+        Self {
+            bounds,
+            editor,
+            id,
+            epoch,
+        }
+    }
+
+    fn with_current<T>(
+        &self,
+        window: &mut Window,
+        cx: &mut App,
+        callback: impl FnOnce(&mut Editor, &mut Window, &mut Context<Editor>) -> T,
+    ) -> Option<T> {
+        self.editor.update(cx, |editor, cx| {
+            if input_target_matches(
+                self.id,
+                self.epoch,
+                editor.words.active,
+                editor.word().map(|tab| tab.input_epoch),
+            ) && editor.accepts_text_input(window, cx)
+            {
+                Some(callback(editor, window, cx))
+            } else {
+                None
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+impl Editor {
+    pub(crate) fn test_word_input(
+        entity: Entity<Self>,
+        w: &Window,
+        cx: &App,
+    ) -> PlatformInputHandler {
+        let tab = entity.read(cx).word().unwrap();
+        let id = entity.read(cx).words.active.unwrap();
+        let input = WordInput::new(tab.bounds.get(), entity.clone(), id, tab.input_epoch);
+        PlatformInputHandler::new(w.to_async(cx), Box::new(input))
+    }
+}
+
+fn input_target_matches(
+    id: WordId,
+    epoch: u64,
+    active: Option<WordId>,
+    active_epoch: Option<u64>,
+) -> bool {
+    active == Some(id) && active_epoch == Some(epoch)
+}
+
+impl InputHandler for WordInput {
+    fn selected_text_range(
+        &mut self,
+        ignore_disabled_input: bool,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<UTF16Selection> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.selected_text_range(ignore_disabled_input, window, cx)
+        })
+        .flatten()
+    }
+
+    fn marked_text_range(&mut self, window: &mut Window, cx: &mut App) -> Option<Range<usize>> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.marked_text_range(window, cx)
+        })
+        .flatten()
+    }
+
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<String> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.text_for_range(range, adjusted_range, window, cx)
+        })
+        .flatten()
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = self.with_current(window, cx, |editor, window, cx| {
+            editor.replace_text_in_range(range, text, window, cx);
+        });
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        new_text: &str,
+        new_selected_range: Option<Range<usize>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let _ = self.with_current(window, cx, |editor, window, cx| {
+            editor.replace_and_mark_text_in_range(range, new_text, new_selected_range, window, cx);
+        });
+    }
+
+    fn unmark_text(&mut self, window: &mut Window, cx: &mut App) {
+        let _ = self.with_current(window, cx, |editor, window, cx| {
+            editor.unmark_text(window, cx)
+        });
+    }
+
+    fn paste(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut App) {
+        let _ = self.with_current(window, cx, |editor, window, cx| {
+            editor.paste(item, window, cx)
+        });
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<Bounds<Pixels>> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.bounds_for_range(range, self.bounds, window, cx)
+        })
+        .flatten()
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.character_index_for_point(point, window, cx)
+        })
+        .flatten()
+    }
+
+    fn set_selected_text_range(&mut self, range: Range<usize>, window: &mut Window, cx: &mut App) {
+        let _ = self.with_current(window, cx, |editor, window, cx| {
+            editor.set_selected_text_range(range, window, cx);
+        });
+    }
+
+    fn element_bounds(&mut self, window: &mut Window, cx: &mut App) -> Option<Bounds<Pixels>> {
+        self.with_current(window, cx, |_, _, _| self.bounds)
+    }
+
+    fn text_length_utf16(&mut self, window: &mut Window, cx: &mut App) -> Option<usize> {
+        self.with_current(window, cx, |editor, window, cx| {
+            editor.text_length_utf16(window, cx)
+        })
+        .flatten()
+    }
+
+    fn accepts_text_input(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.with_current(window, cx, |_, _, _| ()).is_some()
+    }
+
+    fn prefers_ime_for_printable_keys(&mut self, window: &mut Window, cx: &mut App) -> bool {
+        self.accepts_text_input(window, cx)
+    }
+}
+
+pub(super) struct WordComposition {
+    source: Selection,
+    replacement: Selection,
+    revision: u64,
+    selected: Range<usize>,
+}
+
+impl WordComposition {
+    pub(super) fn origin(&self) -> skaf_docs::doc::Pos {
+        self.replacement.ordered().0
+    }
+
+    fn is_current(&self, tab: &WordTab) -> bool {
+        self.revision == tab.session.rev() && self.source == tab.session.sel
+    }
+}
+
+/// Positions in a native text service's UTF-16 range are measured in the current paragraph.
+fn utf16_to_byte(text: &str, offset: usize) -> Option<usize> {
+    let mut units = 0;
+    for (byte, ch) in text.char_indices() {
+        if units >= offset {
+            return (units == offset).then_some(byte);
+        }
+        units += ch.len_utf16();
+    }
+    (units == offset).then_some(text.len())
+}
+
+fn byte_range(text: &str, range: Range<usize>) -> Option<Range<usize>> {
+    let start = utf16_to_byte(text, range.start)?;
+    let end = utf16_to_byte(text, range.end)?;
+    (start <= end).then_some(start..end)
+}
+
+fn utf16_at(text: &str, offset: usize) -> Option<usize> {
+    Some(text.get(..offset)?.encode_utf16().count())
+}
+
+fn replacement_selection(tab: &WordTab, range: Range<usize>) -> Option<Selection> {
+    let position = &tab.session.sel.focus;
+    let para = tab.session.doc.para(position.story, &position.path)?;
+    let range = byte_range(&para.text, range)?;
+    if para.text.get(range.clone())?.contains('\u{fffc}') {
+        return None;
+    }
+    let mut anchor = position.clone();
+    anchor.off = range.start;
+    let mut focus = position.clone();
+    focus.off = range.end;
+    Some(Selection { anchor, focus })
+}
+
+fn projected_paragraph(tab: &WordTab) -> Option<(Cow<'_, str>, Option<Range<usize>>)> {
+    let focus = &tab.session.sel.focus;
+    let para = tab.session.doc.para(focus.story, &focus.path)?;
+    let Some(composition) = tab
+        .composition
+        .as_ref()
+        .filter(|state| state.is_current(tab))
+    else {
+        return Some((Cow::Borrowed(&para.text), None));
+    };
+    let (start, end) = composition.replacement.ordered();
+    if start.story != end.story || start.path != end.path {
+        let length = tab.preedit.encode_utf16().count();
+        return Some((Cow::Borrowed(&tab.preedit), Some(0..length)));
+    }
+    let before = para.text.get(..start.off)?;
+    let after = para.text.get(end.off..)?;
+    let start = before.encode_utf16().count();
+    let end = start + tab.preedit.encode_utf16().count();
+    Some((
+        Cow::Owned(format!("{before}{}{after}", tab.preedit)),
+        Some(start..end),
+    ))
+}
+
+fn updated_preedit(tab: &WordTab, range: Option<Range<usize>>, text: &str) -> Option<String> {
+    let Some(range) = range else {
+        return Some(text.to_owned());
+    };
+    let (_, mark) = projected_paragraph(tab)?;
+    let mark = mark?;
+    if range.start < mark.start || range.end > mark.end {
+        return None;
+    }
+    let bytes = byte_range(
+        &tab.preedit,
+        range.start - mark.start..range.end - mark.start,
+    )?;
+    let mut updated = tab.preedit.clone();
+    updated.replace_range(bytes, text);
+    Some(updated)
+}
+
+impl Editor {
+    pub(crate) fn word_key(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word() else { return };
+        let key = event.keystroke.key.as_str();
+        if tab.composition.is_some() {
+            if key == "escape" {
+                self.unmark_text(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
+
+        let mods = event.keystroke.modifiers;
+        let shortcut = mods.secondary(cx);
+        let mac = cx.platform_info().is_mac();
+        if shortcut && !mods.alt {
+            match key {
+                "c" | "x" | "v" if !mods.shift => {
+                    self.word_clipboard(
+                        match key {
+                            "c" => "copy",
+                            "x" => "cut",
+                            _ => "paste",
+                        },
+                        w,
+                        cx,
+                    );
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                "f" if !mods.shift => {
+                    self.dispatch(Command::Search, w, cx);
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
+        let command = match key {
+            "left" if shortcut && mac => "caret.home",
+            "right" if shortcut && mac => "caret.end",
+            "left" if shortcut || mods.alt => "caret.wordLeft",
+            "right" if shortcut || mods.alt => "caret.wordRight",
+            "up" if shortcut || mods.alt => "caret.paraUp",
+            "down" if shortcut || mods.alt => "caret.paraDown",
+            "left" => "caret.left",
+            "right" => "caret.right",
+            "up" => "caret.up",
+            "down" => "caret.down",
+            "home" if shortcut => "caret.docStart",
+            "end" if shortcut => "caret.docEnd",
+            "home" => "caret.home",
+            "end" => "caret.end",
+            "pageup" => "caret.pageUp",
+            "pagedown" => "caret.pageDown",
+            "backspace" if shortcut && mods.shift => "text.deleteSentenceBack",
+            "backspace" if shortcut || mods.alt => "text.deleteWordBack",
+            "delete" if shortcut || mods.alt => "text.deleteWordForward",
+            "backspace" => "text.backspace",
+            "delete" => "text.delete",
+            "enter" if shortcut && mods.shift => "text.columnBreak",
+            "enter" if shortcut => "text.pageBreak",
+            "enter" if mods.shift => "text.lineBreak",
+            "enter" => "text.newParagraph",
+            "tab" if mods.shift && !shortcut => "text.backTab",
+            "tab" if !shortcut => "text.tab",
+            "escape" if !tab.session.sel.is_collapsed() => "select.collapse",
+            "a" if shortcut && !mods.shift && !mods.alt => "select.all",
+            "b" if shortcut && !mods.shift && !mods.alt => "format.bold",
+            "i" if shortcut && !mods.shift && !mods.alt => "format.italic",
+            "u" if shortcut && !mods.shift && !mods.alt => "format.underline",
+            "z" if shortcut && mods.shift && !mods.alt => "edit.redo",
+            "z" if shortcut && !mods.alt => "edit.undo",
+            "y" if shortcut && !mods.shift && !mods.alt => "edit.redo",
+            "g" if shortcut && mods.shift && !mods.alt => "edit.findPrevious",
+            "g" if shortcut && !mods.alt => "edit.findNext",
+            _ => return,
+        };
+        self.run_word(command, json!({"extend": mods.shift}), w, cx);
+        w.prevent_default();
+        cx.stop_propagation();
+    }
+
+    pub(crate) fn word_clipboard(&mut self, action: &str, w: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            "copy" | "cut" => {
+                let cmd = if action == "copy" {
+                    "edit.copy"
+                } else {
+                    "edit.cut"
+                };
+                let Some(tab) = self.word_mut() else { return };
+                // WordCraft changes these together on a successful operation. Keep the
+                // system clipboard and the previous mirrors on refusal.
+                let previous = (
+                    std::mem::take(&mut tab.session.clipboard_text),
+                    std::mem::take(&mut tab.session.clipboard_html),
+                    std::mem::take(&mut tab.session.clipboard_rtf),
+                );
+                self.run_word(cmd, json!({}), w, cx);
+                let Some(tab) = self.word_mut() else { return };
+                let session = &mut tab.session;
+                if session.clipboard_text.is_empty()
+                    && session.clipboard_html.is_empty()
+                    && session.clipboard_rtf.is_empty()
+                {
+                    (
+                        session.clipboard_text,
+                        session.clipboard_html,
+                        session.clipboard_rtf,
+                    ) = previous;
+                    return;
+                }
+                cx.write_to_clipboard(ClipboardItem::new_string_with_json_metadata(
+                    session.clipboard_text.clone(),
+                    json!({"format": CLIPBOARD_FORMAT, "data": {
+                        "text": session.clipboard_text,
+                        "html": session.clipboard_html,
+                        "rtf": session.clipboard_rtf,
+                    }}),
+                ));
+            }
+            "paste" => {
+                if let Some(item) = cx.read_from_clipboard() {
+                    self.paste(item, w, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn word_replace_selection(
+        &mut self,
+        selection: Option<Selection>,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word() else { return };
+        if let Some(selection) = selection
+            && selection != tab.session.sel
+        {
+            self.run_word(
+                "select.range",
+                json!({"anchor": selection.anchor, "focus": selection.focus}),
+                w,
+                cx,
+            );
+            if !self.word().is_some_and(|tab| tab.session.sel == selection) {
+                return;
+            }
+        }
+        if !text.is_empty() {
+            self.run_word(
+                "text.insert",
+                json!({"text": text, "paragraphs": text.contains(['\n', '\r'])}),
+                w,
+                cx,
+            );
+        } else if self
+            .word()
+            .is_some_and(|tab| !tab.session.sel.is_collapsed())
+        {
+            self.run_word("text.delete", json!({}), w, cx);
+        }
+    }
+}
+
+impl EntityInputHandler for Editor {
+    fn text_for_range(
+        &mut self,
+        range: Range<usize>,
+        adjusted_range: &mut Option<Range<usize>>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<String> {
+        let (text, _) = projected_paragraph(self.word()?)?;
+        let bytes = byte_range(&text, range.clone())?;
+        *adjusted_range = Some(range);
+        Some(text.get(bytes)?.to_owned())
+    }
+
+    fn selected_text_range(
+        &mut self,
+        _: bool,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<UTF16Selection> {
+        let tab = self.word()?;
+        let (text, mark) = projected_paragraph(tab)?;
+        if let Some(mark) = mark {
+            let selected = &tab.composition.as_ref()?.selected;
+            return Some(UTF16Selection {
+                range: mark.start + selected.start..mark.start + selected.end,
+                reversed: false,
+            });
+        }
+        let sel = &tab.session.sel;
+        let focus = utf16_at(&text, sel.focus.off)?;
+        let anchor = if sel.anchor.story == sel.focus.story && sel.anchor.path == sel.focus.path {
+            utf16_at(&text, sel.anchor.off)?
+        } else {
+            focus
+        };
+        Some(UTF16Selection {
+            range: anchor.min(focus)..anchor.max(focus),
+            reversed: focus < anchor,
+        })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        projected_paragraph(self.word()?)?.1
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.word_mut() {
+            tab.composition = None;
+            tab.preedit.clear();
+            cx.notify();
+        }
+    }
+
+    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
+        let metadata = item
+            .metadata()
+            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
+        let data = metadata
+            .as_ref()
+            .filter(|value| value["format"] == CLIPBOARD_FORMAT)
+            .and_then(|value| value.get("data"));
+        if let Some(data) = data {
+            self.run_word("edit.paste", data.clone(), w, cx);
+        } else if let Some(text) = item.text() {
+            self.run_word("edit.paste", json!({"text": text}), w, cx);
+        }
+    }
+
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word() else { return };
+        let edit = if let Some(composition) = &tab.composition {
+            composition
+                .is_current(tab)
+                .then(|| {
+                    updated_preedit(tab, range, text)
+                        .map(|text| (Some(composition.replacement.clone()), text))
+                })
+                .flatten()
+        } else if let Some(range) = range {
+            replacement_selection(tab, range).map(|selection| (Some(selection), text.to_owned()))
+        } else {
+            Some((None, text.to_owned()))
+        };
+        self.unmark_text(w, cx);
+        if let Some((selection, text)) = edit {
+            self.word_replace_selection(selection, &text, w, cx);
+        }
+    }
+
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if text.is_empty() {
+            self.unmark_text(w, cx);
+            return;
+        }
+        let Some(tab) = self.word_mut() else { return };
+        let (replacement, text) = if let Some(state) = &tab.composition {
+            if !state.is_current(tab) {
+                return;
+            }
+            let Some(text) = updated_preedit(tab, range, text) else {
+                return;
+            };
+            (state.replacement.clone(), text)
+        } else if let Some(range) = range {
+            let Some(selection) = replacement_selection(tab, range) else {
+                return;
+            };
+            (selection, text.to_owned())
+        } else {
+            (tab.session.sel.clone(), text.to_owned())
+        };
+        let length = text.encode_utf16().count();
+        let selected = selected
+            .filter(|selection| byte_range(&text, selection.clone()).is_some())
+            .unwrap_or(length..length);
+        tab.composition = Some(WordComposition {
+            source: tab.session.sel.clone(),
+            replacement,
+            revision: tab.session.rev(),
+            selected,
+        });
+        tab.preedit = text;
+        cx.notify();
+    }
+
+    fn bounds_for_range(
+        &mut self,
+        _: Range<usize>,
+        bounds: Bounds<Pixels>,
+        _: &mut Window,
+        _: &mut Context<Self>,
+    ) -> Option<Bounds<Pixels>> {
+        // The canvas receives its final origin after layout and scrolling.
+        // Use this frame's origin when Cocoa places the candidate window.
+        Some(self.word()?.caret_on_paper + bounds.origin)
+    }
+
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<usize> {
+        let tab = self.word()?;
+        if !(tab.caret_on_paper + tab.bounds.get().origin).contains(&point) {
+            return None;
+        }
+        Some(self.selected_text_range(false, w, cx)?.range.end)
+    }
+
+    fn text_length_utf16(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<usize> {
+        Some(projected_paragraph(self.word()?)?.0.encode_utf16().count())
+    }
+
+    fn accepts_text_input(&self, w: &mut Window, _cx: &mut Context<Self>) -> bool {
+        self.dialog.is_none()
+            && self.focus.is_focused(w)
+            && self.word().is_some_and(|tab| !tab.storage.read_only())
+    }
+
+    fn set_selected_text_range(
+        &mut self,
+        range: Range<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word_mut() else { return };
+        if tab.composition.is_some() {
+            let Some((_, Some(mark))) = projected_paragraph(tab) else {
+                return;
+            };
+            if range.start < mark.start || range.end > mark.end {
+                return;
+            }
+            let selected = range.start - mark.start..range.end - mark.start;
+            if byte_range(&tab.preedit, selected.clone()).is_some()
+                && let Some(composition) = &mut tab.composition
+            {
+                composition.selected = selected;
+                cx.notify();
+            }
+        } else if let Some(selection) = replacement_selection(tab, range) {
+            self.run_word(
+                "select.range",
+                json!({"anchor": selection.anchor, "focus": selection.focus}),
+                w,
+                cx,
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{WordId, byte_range, input_target_matches, utf16_at};
+    use std::ops::Range;
+
+    #[test]
+    fn stale_native_input_target_is_rejected_after_tab_or_caret_change() {
+        let origin = WordId(10);
+        let other = WordId(11);
+        assert!(input_target_matches(origin, 3, Some(origin), Some(3)));
+        assert!(!input_target_matches(origin, 3, Some(other), Some(3)));
+        assert!(!input_target_matches(origin, 3, Some(origin), Some(4)));
+        assert!(!input_target_matches(origin, 3, None, None));
+    }
+
+    #[test]
+    fn native_ranges_reject_split_surrogates_and_reversed_ranges() {
+        let text = "a😀é";
+        assert_eq!(byte_range(text, 1..3), Some(1..5));
+        assert_eq!(byte_range(text, 3..4), Some(5..7));
+        assert_eq!(byte_range(text, 1..2), None);
+        let reversed = Range { start: 4, end: 1 };
+        assert_eq!(byte_range(text, reversed), None);
+        assert_eq!(utf16_at(text, 6), None);
+    }
+}

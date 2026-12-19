@@ -203,6 +203,18 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
     };
     let check = |v: &mut VisualTestContext, expected| {
         draw(v);
+        if expected == FileFormat::Docs {
+            assert!(v.debug_bounds("word-paper").is_some());
+            v.update(|w, cx| {
+                editor.update(cx, |e, cx| {
+                    assert!(e.dialog.is_none());
+                    assert!(!e.word().unwrap().session.dirty);
+                    e.dispatch(Command::Home, w, cx);
+                })
+            });
+            draw(v);
+            return;
+        }
         v.update(|_, cx| {
             let e = editor.read(cx);
             assert!(e.session.docs().is_empty());
@@ -258,7 +270,7 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn planned_editors_use_the_same_notice_at_startup_and_in_search(cx: &mut TestAppContext) {
+fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContext) {
     use crate::{FileFormat, Form, preferences::Startup};
     cx.update(|cx| {
         skaf_ui::init(cx);
@@ -277,13 +289,21 @@ fn planned_editors_use_the_same_notice_at_startup_and_in_search(cx: &mut TestApp
         let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
             let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
             editor = Some(view.clone());
-            assert!(matches!(&view.read(cx).dialog.as_ref().unwrap().form, Form::ComingSoon(f) if *f == format));
+            if format == FileFormat::Docs {
+                assert!(view.read(cx).word().is_some());
+            } else {
+                assert!(matches!(&view.read(cx).dialog.as_ref().unwrap().form, Form::ComingSoon(f) if *f == format));
+            }
             Root::new(view, w, cx)
         });
         let mut view = VisualTestContext::from_window(window.into(), cx);
         view.update(|w, cx| w.draw(cx).clear(cx));
-        assert!(view.debug_bounds("accept").is_some());
-        view.simulate_keystrokes("escape");
+        if format == FileFormat::Docs {
+            assert!(view.debug_bounds("word-paper").is_some());
+        } else {
+            assert!(view.debug_bounds("accept").is_some());
+            view.simulate_keystrokes("escape");
+        }
         view.update(|w, cx| w.draw(cx).clear(cx));
         view.dispatch_action(crate::Palette);
         view.update(|w, cx| w.draw(cx).clear(cx));
@@ -293,7 +313,11 @@ fn planned_editors_use_the_same_notice_at_startup_and_in_search(cx: &mut TestApp
         view.simulate_keystrokes("enter");
         view.update(|w, cx| w.draw(cx).clear(cx));
         let editor = editor.unwrap();
-        view.update(|_, cx| assert!(matches!(editor.read(cx).dialog.as_ref().map(|d| &d.form), Some(Form::ComingSoon(f)) if *f == format), "{query}"));
+        if format == FileFormat::Docs {
+            view.update(|_, cx| assert_eq!(editor.read(cx).words.tabs.len(), 2));
+        } else {
+            view.update(|_, cx| assert!(matches!(editor.read(cx).dialog.as_ref().map(|d| &d.form), Some(Form::ComingSoon(f)) if *f == format), "{query}"));
+        }
     }
 }
 

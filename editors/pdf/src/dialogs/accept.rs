@@ -61,7 +61,11 @@ impl Editor {
             }
             Form::Close(quit) => {
                 self.close_dialog(w, cx);
-                self.save_dialog(false, Some(quit), w, cx)?;
+                if self.word().is_some() {
+                    self.save_word(false, false, Some(quit), w, cx)?;
+                } else {
+                    self.save_dialog(false, Some(quit), w, cx)?;
+                }
                 return Ok(());
             }
             Form::Zoom => {

@@ -52,6 +52,12 @@ impl Editor {
             self.combine_key(ev, w, cx);
             return;
         }
+        if self.dialog.is_none() && self.word().is_some() {
+            if self.focus.is_focused(w) {
+                self.word_key(ev, w, cx);
+            }
+            return;
+        }
         let key = ev.keystroke.key.as_str();
         if self.dialog.is_none() && self.studio_property_input_focused(w, cx) {
             return;
@@ -281,7 +287,11 @@ impl Render for Editor {
             .when(!focus, |s| s.child(self.titlebar(width, window, cx)));
         root = self.menu_actions(root, window, cx);
         window.set_window_edited(self.dirty());
-        root = self.workspace_body(root, layout, window, cx);
+        if self.word().is_some() && !self.combine_open() {
+            root = root.child(self.word_body(window, cx));
+        } else {
+            root = self.workspace_body(root, layout, window, cx);
+        }
         root = self.status_overlay(root, cx);
         // Seed the transition at zero before opening a startup dialog.
         let open = self.dialog.is_some() && self.focus.is_rendered(window);

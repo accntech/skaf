@@ -6,6 +6,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy)]
 pub(crate) enum FileTypes {
     Images,
+    Recipients,
     Documents,
     Pdfs,
     Office(OfficeKind),
@@ -15,10 +16,7 @@ pub(crate) fn open_format(format: skaf_ui::home::Format) -> (&'static str, FileT
     use skaf_ui::home::Format;
     match format {
         Format::Pdf => ("Open PDF", FileTypes::Pdfs),
-        Format::Docs => (
-            "Open Word document as PDF",
-            FileTypes::Office(OfficeKind::Docs),
-        ),
+        Format::Docs => ("Open Word document", FileTypes::Office(OfficeKind::Docs)),
         Format::Sheets => (
             "Open Excel workbook as PDF",
             FileTypes::Office(OfficeKind::Sheets),
@@ -33,6 +31,7 @@ pub(crate) fn open_format(format: skaf_ui::home::Format) -> (&'static str, FileT
 impl FileTypes {
     fn filter(self) -> (&'static str, Vec<&'static str>) {
         match self {
+            Self::Recipients => ("Recipient lists", vec!["csv"]),
             Self::Images => ("Supported images", IMAGE_EXTENSIONS.to_vec()),
             Self::Documents => (
                 "Supported files",

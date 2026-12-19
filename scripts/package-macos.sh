@@ -55,6 +55,32 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>CFBundleTypeRole</key><string>Editor</string>
 <key>LSHandlerRank</key><string>Alternate</string>
 <key>LSItemContentTypes</key><array><string>com.adobe.pdf</string></array>
+</dict><dict>
+<key>CFBundleTypeName</key><string>Word document</string>
+<key>CFBundleTypeRole</key><string>Editor</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array>
+<string>org.openxmlformats.wordprocessingml.document</string>
+<string>org.openxmlformats.wordprocessingml.template</string>
+<string>com.microsoft.word.openxmlformats.wordprocessingml.document</string>
+<string>com.microsoft.word.openxmlformats.wordprocessingml.template</string>
+<string>com.microsoft.word.doc</string>
+<string>com.microsoft.word.dot</string>
+<string>org.oasis-open.opendocument.text</string>
+<string>org.oasis-open.opendocument.text-template</string>
+<string>public.rtf</string>
+</array>
+</dict><dict>
+<key>CFBundleTypeName</key><string>Read-only Word document</string>
+<key>CFBundleTypeRole</key><string>Viewer</string>
+<key>LSHandlerRank</key><string>Alternate</string>
+<key>LSItemContentTypes</key><array>
+<string>org.openxmlformats.wordprocessingml.document.macroenabled</string>
+<string>org.openxmlformats.wordprocessingml.template.macroenabled</string>
+<string>com.microsoft.word.openxmlformats.wordprocessingml.document.macroenabled</string>
+<string>com.microsoft.word.openxmlformats.wordprocessingml.template.macroenabled</string>
+<string>com.microsoft.word.strictopenxmlformats.wordprocessingml.document</string>
+</array>
 </dict></array>
 <key>NSHighResolutionCapable</key><true/>
 <key>NSPrincipalClass</key><string>NSApplication</string>

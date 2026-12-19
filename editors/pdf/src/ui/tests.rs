@@ -3,6 +3,8 @@ mod home;
 mod reader;
 mod scrolling;
 mod toolbar;
+mod word;
+mod word_rejection;
 
 use super::{Command, Editor, Preferences, Root};
 use gpui::{

@@ -48,6 +48,27 @@ impl Editor {
             .child(
                 chrome::tab_strip(compact)
                     .children(tabs)
+                    .children(self.words.tabs.iter().map(|(&id, t)| {
+                        let tab = DocumentTab {
+                            name: t.name.clone().into(),
+                            symbol: "file-text",
+                            active: self.words.active == Some(id) && !self.combine_open(),
+                            dirty: t.session.dirty,
+                        };
+                        let select = bind(
+                            ("word-tab", id.0),
+                            tab.name.clone(),
+                            Command::Word(word::Action::Switch(id)),
+                            cx,
+                        );
+                        let close = button(
+                            ("word-close", id.0),
+                            "Close document",
+                            Command::Word(word::Action::Close(id)),
+                            cx,
+                        );
+                        tab.render(select, close, compact, c)
+                    }))
                     .when(self.combine_open(), |strip| {
                         strip.child(
                             button(

@@ -28,6 +28,8 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("z", Undo, Some("Skaf")),
         shortcut!("shift-z", Redo, Some("Skaf")),
         shortcut!("c", Copy, Some("Skaf")),
+        shortcut!("x", Cut, Some("Skaf")),
+        shortcut!("v", Paste, Some("Skaf")),
         shortcut!("a", SelectAll, Some("Skaf")),
         shortcut!("f", Find, None),
         shortcut!("g", FindNext, None),
@@ -242,7 +244,38 @@ impl Editor {
                 window.focus(&editor.focus, cx);
             }))
         })
-        .when(ready && self.session.docs().len() > usize::from(self.active.is_some()), |root| {
+        .when_some(self.words.active.filter(|_| ready && !combine), |root, id| {
+            use word::Action;
+            let root = root.on_action(cx.listener(move |editor, _: &CloseTab, window, cx| {
+                editor.dispatch(Command::Word(Action::Close(id)), window, cx)
+            }));
+            let root = bind!(
+                root,
+                SaveFile => Command::Save(false),
+                SaveAs => Command::Save(true),
+                Find => Command::Search,
+                ZoomIn => Command::Zoom(1.2),
+                ZoomOut => Command::Zoom(1. / 1.2),
+                ActualSize => Command::Actual,
+                FitPage => Command::Fit,
+                FitWidth => Command::Width,
+                NextPage => Command::Next(1),
+                PreviousPage => Command::Next(-1),
+                ToggleSidebar => Command::Word(Action::Pages),
+            );
+            root.when(self.focus.is_focused(window), |root| {
+                bind!(
+                    root,
+                    Undo => Command::Undo,
+                    Redo => Command::Redo,
+                    SelectAll => Command::SelectAll,
+                    Copy => Command::Copy,
+                    Cut => Command::Word(Action::Clipboard("cut")),
+                    Paste => Command::Word(Action::Clipboard("paste")),
+                )
+            })
+        })
+        .when(ready && self.session.docs().len() + self.words.tabs.len() > usize::from(self.active.is_some() || self.words.active.is_some()), |root| {
             root.on_action(cx.listener(|editor, _: &PreviousTab, window, cx| {
                 editor.step_tab(true, window, cx)
             }))
@@ -314,18 +347,29 @@ impl Editor {
     }
 
     fn step_tab(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let docs = self.session.docs();
+        let docs = self
+            .session
+            .docs()
+            .iter()
+            .map(|d| (Some(d.id) == self.active, Command::Switch(d.id)))
+            .chain(self.words.tabs.keys().map(|&id| {
+                (
+                    Some(id) == self.words.active,
+                    Command::Word(word::Action::Switch(id)),
+                )
+            }))
+            .collect::<Vec<_>>();
         if docs.is_empty() {
             return;
         }
-        let index = docs.iter().position(|doc| Some(doc.id) == self.active);
+        let index = docs.iter().position(|doc| doc.0);
         let target = match (index, backward) {
             (Some(0) | None, true) => docs.len() - 1,
             (Some(index), true) => index - 1,
             (Some(index), false) => (index + 1) % docs.len(),
             (None, false) => 0,
         };
-        self.dispatch(Command::Switch(docs[target].id), window, cx);
+        self.dispatch(docs[target].1.clone(), window, cx);
     }
 }
 

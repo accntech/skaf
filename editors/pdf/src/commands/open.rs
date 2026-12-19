@@ -1,5 +1,10 @@
 use super::*;
 
+enum Opened {
+    Pdf(Box<skaf_pdf_engine::PreparedDocument>),
+    Word(Box<(skaf_docs::Storage, skaf_docs::doc::Document)>),
+}
+
 impl Editor {
     pub(crate) fn refresh_recents(&mut self, cx: &mut Context<Self>) {
         // A disconnected volume can block metadata lookups. Keep them out of render
@@ -85,11 +90,35 @@ impl Editor {
                 self.switch(Some(doc.id), cx);
                 continue;
             }
+            if let Some((&id, _)) = self
+                .words
+                .tabs
+                .iter()
+                .find(|(_, tab)| tab.storage.path() == Some(&path))
+            {
+                self.switch_word(id, cx);
+                continue;
+            }
             self.opening = true;
             let context = self.session.open_context();
             let source = path.clone();
             let job = cx.background_spawn(async move {
-                let raw = Arc::new(input::read(&source).map_err(FileOpenError::Read)?);
+                let raw = input::read(&source).map_err(FileOpenError::Read)?;
+                if !raw.starts_with(b"%PDF")
+                    && source
+                        .extension()
+                        .and_then(|x| x.to_str())
+                        .is_some_and(|ext| {
+                            skaf_docs::EXTENSIONS
+                                .iter()
+                                .any(|x| ext.eq_ignore_ascii_case(x))
+                        })
+                {
+                    return skaf_docs::Storage::open(&source, raw)
+                        .map(|word| Opened::Word(Box::new(word)))
+                        .map_err(|e| FileOpenError::Document(OpenError::Invalid(e.to_string())));
+                }
+                let raw = Arc::new(raw);
                 let name = document::name(&source);
                 let pdf = source
                     .extension()
@@ -110,6 +139,7 @@ impl Editor {
                 };
                 context
                     .prepare_open(name, file, bytes, None)
+                    .map(|pdf| Opened::Pdf(Box::new(pdf)))
                     .map_err(FileOpenError::Document)
             });
             cx.spawn_in(window, async move |this, cx| {
@@ -132,8 +162,14 @@ impl Editor {
                             this.refresh_recents(cx);
                         }
                         match result {
-                            Ok(prepared) => {
-                                let id = this.session.commit_open(prepared);
+                            Ok(Opened::Word(word)) => {
+                                let (storage, doc) = *word;
+                                this.add_word(storage, doc, window, cx);
+                                this.prefs.remember(&path);
+                                this.open_next(window, cx);
+                            }
+                            Ok(Opened::Pdf(prepared)) => {
+                                let id = this.session.commit_open(*prepared);
                                 this.switch(Some(id), cx);
                                 this.prefs.remember(&path);
                                 this.open_next(window, cx);

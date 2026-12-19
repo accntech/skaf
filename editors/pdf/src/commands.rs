@@ -34,6 +34,7 @@ pub enum Pick {
 
 #[derive(Clone)]
 pub enum Command {
+    Word(word::Action),
     Home,
     Recent(PathBuf),
     RemoveRecent(PathBuf),
@@ -182,7 +183,17 @@ impl Editor {
         self.focus_for_command(&cmd, window, cx);
         #[cfg(test)]
         self.observe_command_effect(&cmd);
+        if self.word_command(&cmd, window, cx)? {
+            return Ok(());
+        }
         match cmd {
+            Word(_) => (),
+            New(FileFormat::Docs) => self.add_word(
+                Default::default(),
+                skaf_docs::doc::Document::new(),
+                window,
+                cx,
+            ),
             Alignment(_) => unreachable!("handled before PDF edits"),
             Home => self.switch(None, cx),
             Recent(path) => self.enqueue(vec![path], window, cx),
@@ -297,6 +308,7 @@ impl Editor {
                     .is_some_and(|d| matches!(d.form, Form::Close(true)))
                 {
                     self.quit_tabs = None;
+                    self.words.restored.clear();
                 }
                 if self.dialog.is_none() && self.split_setup.take().is_some() {
                     window.focus(&self.focus, cx);
@@ -307,7 +319,11 @@ impl Editor {
             Accept => self.accept(window, cx)?,
             Discard(quit) => {
                 self.close_dialog(window, cx);
-                self.close_after_confirmation(self.id()?, quit, cx);
+                if let Some(id) = self.words.active {
+                    self.close_word(id, quit, cx);
+                } else {
+                    self.close_after_confirmation(self.id()?, quit, cx);
+                }
                 if quit {
                     self.ask_close(true, window, cx);
                 }

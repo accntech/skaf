@@ -199,6 +199,12 @@ fn extra_notices(name: &str) -> &[&str] {
     match name {
         "aws-lc-sys" => &["aws-lc/LICENSE", "aws-lc/third_party/fiat/LICENSE"],
         "craft-prc" => &["../../licenses/prc-rs/LICENSE.txt"],
+        "wordcraft-fonts" => &[
+            "../../assets/fonts/OFL-Inter.txt",
+            "../../assets/fonts/OFL-JetBrainsMono.txt",
+            "../../assets/fonts/OFL-SourceSans3.txt",
+            "../../assets/fonts/OFL-SourceSerif4.txt",
+        ],
         "hayro-cmap" | "hayro-jpeg2000" => &["assets/LICENSE.txt"],
         "hayro-interpret" => &["assets/LICENSE_FOXIT", "assets/CGATS_LICENSE.txt"],
         "regex-syntax" => &["src/unicode_tables/LICENSE-UNICODE"],
@@ -211,6 +217,7 @@ fn extra_notices(name: &str) -> &[&str] {
 fn upstream_notices(repository: Option<&str>) -> &[&str] {
     match repository {
         Some("https://github.com/boa-dev/boa") => &["boa-MIT.txt"],
+        Some("https://github.com/nicoburns/wuff") => &["wuff-MIT.txt"],
         Some("https://github.com/DioxusLabs/taffy") => &["taffy-MIT.txt"],
         Some("https://github.com/madsmtm/objc2") => &["objc2-MIT.txt", "objc2-LICENSE.md"],
         Some("https://github.com/nayuki/QR-Code-generator") => &["qrcodegen-MIT.txt"],

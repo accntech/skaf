@@ -224,7 +224,13 @@ fn convert_office(office: &mut OfficeMerge, name: &str, path: &Path) -> Result<A
         source_kind(name, &raw) == Some(SourceKind::Office),
         "The file is no longer an Office document."
     );
-    let bytes = Arc::new(office.convert(name, &raw)?);
+    let bytes = Arc::new(match skaf_pdf_engine::OfficeKind::for_filename(name) {
+        Some((skaf_pdf_engine::OfficeKind::Docs, _)) => {
+            let (storage, doc) = skaf_docs::Storage::open(path, raw)?;
+            storage.pdf_bytes(&doc)?
+        }
+        _ => office.convert(name, &raw)?,
+    });
     combine_source_check(&bytes, None).map_err(|error| anyhow!("{error}"))?;
     Ok(bytes)
 }

@@ -30,6 +30,7 @@ mod saving;
 mod settings;
 mod stamps;
 mod ui;
+mod word;
 mod workspace;
 use workspace::{Tabs, View, Zoom};
 
@@ -90,6 +91,7 @@ struct Editor {
     session: Session,
     combine: Option<combine::Workspace>,
     active: Option<DocId>,
+    words: word::Words,
     tabs: Tabs,
     prefs: Preferences,
     reading_history_save: Option<Task<()>>,
@@ -207,6 +209,7 @@ impl Editor {
             session: document::session(),
             combine: None,
             active: None,
+            words: Default::default(),
             tabs: Tabs::default(),
             prefs,
             reading_history_save: None,
@@ -314,6 +317,7 @@ impl Editor {
     }
     fn dirty(&self) -> bool {
         self.session.docs().iter().any(|doc| doc.dirty)
+            || self.words.tabs.values().any(|t| t.session.dirty)
     }
     fn colors(&self) -> Colors {
         self.colors

@@ -82,36 +82,6 @@
       "patch_sha256": "e73c9309b4c6714b4dd1d812ca3766883e82895b7e650d80c8ea520d113a41a2"
     },
     {
-      "name": "craft-docx",
-      "version": "0.1.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/craft-libs",
-      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
-      "path": "crates/docx",
-      "include": [
-        "Cargo.toml",
-        "README.md",
-        "src"
-      ],
-      "tree": "d26d1e15f8666a87776efdb023eb1f4d45e61c36833ba9eab1d8a0d8d65dc4fb",
-      "patch_sha256": "b760c5a40ca33571c13e791a2e051a938ec021ff58322bcf48dc2ff4add90eab"
-    },
-    {
-      "name": "craft-drawingml",
-      "version": "0.1.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/craft-libs",
-      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
-      "path": "crates/drawingml",
-      "include": [
-        "Cargo.toml",
-        "README.md",
-        "src"
-      ],
-      "tree": "0c5e5aeda6126ef1261e0dad28d4eff72be80d8d25a5f498c344d310013e1721",
-      "patch_sha256": "74b88b4b84d416bed591124e1c1713bfb0d7b6f9e76facb1a2aed67b891aee07"
-    },
-    {
       "name": "craft-i18n",
       "version": "0.1.0",
       "source": "git",
@@ -226,6 +196,13 @@
       "name": "nexaccess-atspi-common",
       "source": "crates.io",
       "version": "0.2.1"
+    },
+    {
+      "name": "wordcraft-engine",
+      "version": "0.21.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/wordcraft",
+      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063"
     }
   ]
 }

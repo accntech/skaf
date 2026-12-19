@@ -68,6 +68,7 @@ impl Editor {
             match &cmd {
                 Home
                 | Switch(_)
+                | Word(_)
                 | New(_)
                 | Recent(_)
                 | Close(_)
