@@ -1,6 +1,6 @@
 use crate::{Args, Automation, Result, ToolError, failed};
-use baya_pdf_engine::{DocId, Edit, OutlineNode};
 use serde_json::{Value, json};
+use skaf_engine::{DocId, Edit, OutlineNode};
 
 /// Deepest nesting a bookmark tree may have (the listing reaches 33 levels).
 const MAX_DEPTH: usize = 33;
@@ -10,7 +10,7 @@ const NODE_KEYS: [&str; 8] = ["title", "page", "view", "color", "bold", "italic"
 
 const VIEW_TYPES: &str = "view type must be XYZ (3 values: left, top, zoom), Fit, FitB (none), FitH, FitV, FitBH, FitBV (1) or FitR (4)";
 
-use baya_pdf_engine::{MAX_IMPORT_BOOKMARKS, OutlineTree};
+use skaf_engine::{MAX_IMPORT_BOOKMARKS, OutlineTree};
 impl Automation {
     fn branch(&self, id: DocId, a: &Args) -> Result<OutlineTree> {
         let path = a.opt_path("path")?.unwrap_or_default();
@@ -19,7 +19,7 @@ impl Automation {
             .outline_tree(id, &path)
             .ok_or_else(|| failed(format!("document {} is not open, or its bookmarks can't be read for editing", id.0)))?;
         tree.map_err(|e| {
-            if matches!(e, baya_pdf_organize::OutlineError::NoSuchBookmark(_)) {
+            if matches!(e, skaf_organize::OutlineError::NoSuchBookmark(_)) {
                 failed(format!("there is no bookmark at {:?}", display_path(&path)))
             } else {
                 failed(e)
@@ -63,7 +63,7 @@ impl Automation {
     }
     fn install_tree(&mut self, a: &Args, bookmarks: Vec<OutlineNode>, cut: bool) -> Result<Value> {
         let index = a.opt_int("position")?.and_then(|v| usize::try_from(v.saturating_sub(1).max(0)).ok()).unwrap_or(usize::MAX);
-        let missed = baya_pdf_engine::outline_unmapped(&bookmarks, self.doc(a)?.info.pages.len());
+        let missed = skaf_engine::outline_unmapped(&bookmarks, self.doc(a)?.info.pages.len());
         let command = Edit::ImportBookmarks {
             index,
             bookmarks,
@@ -76,7 +76,7 @@ impl Automation {
         Ok(result)
     }
     pub(crate) fn bookmark_suggest(&self, a: &Args) -> Result<Value> {
-        use baya_pdf_engine::suggest_outline::OutlineSource;
+        use skaf_engine::suggest_outline::OutlineSource;
         let document = self.doc_to_copy(a)?;
         let plan = document.suggest_outline().ok_or_else(|| failed(format!("document {} can't be read for editing", document.id.0)))?;
         let from = if matches!(plan.source, OutlineSource::Structure) { "structure" } else { "layout" };
@@ -183,7 +183,7 @@ impl Decoder {
     }
     fn destination(&self, a: &Args) -> Result<(Vec<u8>, Vec<Option<f64>>)> {
         let mode = a.str("type").map_err(|_| self.invalid("view needs a type such as XYZ or Fit"))?;
-        let count = baya_pdf_engine::outline_view_arity(mode.as_bytes()).ok_or_else(|| self.invalid(VIEW_TYPES))?;
+        let count = skaf_engine::outline_view_arity(mode.as_bytes()).ok_or_else(|| self.invalid(VIEW_TYPES))?;
         let mut args = Vec::with_capacity(count);
         if let Some(v) = a.get("values") {
             let values =

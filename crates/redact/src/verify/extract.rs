@@ -88,7 +88,7 @@ impl Decoder {
                             crate::read_value(doc, item, |value| match value {
                                 Object::Int(reset) => code = u32::try_from(*reset).unwrap_or(0),
                                 Object::Name(name) => {
-                                    if let Some(text) = std::str::from_utf8(name).ok().and_then(baya_pdf_fonts::pdf::glyph_unicode) {
+                                    if let Some(text) = std::str::from_utf8(name).ok().and_then(skaf_fonts::pdf::glyph_unicode) {
                                         decoder.map.insert(code, text.to_string());
                                     }
                                     code = code.saturating_add(1);
@@ -204,7 +204,7 @@ impl Font {
                 return Ok(result);
             }
         }
-        if let Some(standard) = baya_pdf_fonts::Std14::from_base_font(&String::from_utf8_lossy(font.name(b"BaseFont").unwrap_or_default())) {
+        if let Some(standard) = skaf_fonts::Std14::from_base_font(&String::from_utf8_lossy(font.name(b"BaseFont").unwrap_or_default())) {
             result.widths.extend((0..=255u8).map(|code| (u32::from(code), standard.width(code) / 1000.0)));
             result.default_width = if standard.is_fixed_pitch() { 0.6 } else { 0.0 };
         }

@@ -48,13 +48,13 @@ pub enum Why {
 impl Why {
     pub fn note(self) -> &'static str {
         match self {
-            Self::Embedded => "Baya PDF uses the font embedded in this document.",
+            Self::Embedded => "Skaf uses the font embedded in this document.",
             Self::NamedStandard14 => "The name matches one of the standard 14 PDF fonts or an alias.",
             Self::NameHintedStandard14 => "The family name hints at one of the standard PDF fonts.",
-            Self::ExactCraftFamily => "Baya PDF has the requested font family.",
+            Self::ExactCraftFamily => "Skaf has the requested font family.",
             Self::ScriptFace => "The substitute supports the script declared in the PDF.",
-            Self::NoFaceForScript => "Baya PDF has no licensed face for this script and leaves a gap rather than the wrong glyphs.",
-            Self::StyleMatched => "Baya PDF matched the family, weight and slant using the font descriptor flags.",
+            Self::NoFaceForScript => "Skaf has no licensed face for this script and leaves a gap rather than the wrong glyphs.",
+            Self::StyleMatched => "Skaf matched the family, weight and slant using the font descriptor flags.",
         }
     }
     pub fn is_faithful(self) -> bool {

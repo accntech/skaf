@@ -225,7 +225,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> 
 /// in the repair log as one line: said, not slipped in. The first five are named, each in at
 /// most [`SKIPPED_CHARS`] characters with control characters escaped (a name from the file
 /// holding a line break would otherwise read as a repair of its own).
-fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
+fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &skaf_xfdf::Report) {
     if report.skipped.is_empty() {
         return;
     }
@@ -233,7 +233,7 @@ fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Repo
     let more = report.skipped.len().saturating_sub(shown.len());
     let more = if more > 0 { format!("; and {more} more") } else { String::new() };
     doc.note_repair(format!(
-        "imported {} comment{} without the appearance the file gave {} (Baya PDF draws it where it can; it may look different or not show): {}{more}",
+        "imported {} comment{} without the appearance the file gave {} (Skaf draws it where it can; it may look different or not show): {}{more}",
         report.skipped.len(),
         if report.skipped.len() == 1 { "" } else { "s" },
         if report.skipped.len() == 1 { "it" } else { "them" },
@@ -243,7 +243,7 @@ fn note_skipped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Repo
 
 /// The comments whose actions an import did not carry in (an action can run code or open a file),
 /// in the repair log as one line of their own: the comments themselves were imported.
-fn note_actions_dropped(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
+fn note_actions_dropped(doc: &mut craft_pdf::cos::Document, report: &skaf_xfdf::Report) {
     let count = report.actions_dropped.len();
     if count == 0 {
         return;
@@ -269,7 +269,7 @@ fn listed_names(names: &[String]) -> String {
 /// What a form-data import took from a file that also gave values the form refused (a value its
 /// field can't hold, such as an option it doesn't list): the repair log names the fields, so a
 /// partial import is said, not slipped in.
-fn note_rejected(doc: &mut craft_pdf::cos::Document, report: &baya_pdf_xfdf::Report) {
+fn note_rejected(doc: &mut craft_pdf::cos::Document, report: &skaf_xfdf::Report) {
     if report.rejected.is_empty() {
         return;
     }
@@ -309,7 +309,7 @@ pub(crate) struct EditCtx {
     defer_reset_callbacks: bool,
     /// A laid-out XFA form's template (`None`: not an XFA form, or JavaScript is off) and what
     /// its scripts produced.
-    pub(crate) xfa: Option<Arc<baya_pdf_xfa::model::Template>>,
+    pub(crate) xfa: Option<Arc<skaf_xfa::model::Template>>,
     pub(crate) xfa_out: js::JsOutput,
     /// The datasets stream this edit wrote (later writes in the edit replace it in place).
     pub(crate) xfa_datasets: Option<craft_pdf::cos::ObjRef>,
@@ -346,15 +346,15 @@ pub(crate) struct EditCtx {
     /// each apply ran, for the renderer's check.
     /// Each applied mark with the page object it was drawn on, which a later page move changes the
     /// index of but not the identity.
-    pub(crate) redaction_marks: Vec<(craft_pdf::cos::ObjRef, baya_pdf_redact::Mark)>,
+    pub(crate) redaction_marks: Vec<(craft_pdf::cos::ObjRef, skaf_redact::Mark)>,
     /// What the edit's applied redactions left as it was that still holds the removed text.
-    pub(crate) redaction_elsewhere: Option<baya_pdf_redact::Elsewhere>,
+    pub(crate) redaction_elsewhere: Option<skaf_redact::Elsewhere>,
     /// What became of the PDF/A and PDF/UA identification when the edit's applied redactions
     /// removed the catalog's XMP packet.
-    pub(crate) redaction_identification: baya_pdf_redact::Identification,
+    pub(crate) redaction_identification: skaf_redact::Identification,
     /// What [`Edit::PrepareText`] prepared, repaired and left grouped, for
     /// [`Session::prepare_text`](crate::Session::prepare_text).
-    pub(crate) prepared: Option<baya_pdf_edit::text::forms::Preparation>,
+    pub(crate) prepared: Option<skaf_edit::text::forms::Preparation>,
 }
 
 impl EditCtx {
@@ -408,7 +408,7 @@ impl EditCtx {
             redaction_overlays: Vec::new(),
             redaction_marks: Vec::new(),
             redaction_elsewhere: None,
-            redaction_identification: baya_pdf_redact::Identification::default(),
+            redaction_identification: skaf_redact::Identification::default(),
             prepared: None,
         }
     }
@@ -425,7 +425,7 @@ impl EditCtx {
     }
 
     /// A fresh `/NM`: a random-looking UUID (version 4 layout) from a splitmix64 stream.
-    pub(crate) fn meta(&mut self) -> baya_pdf_annot::Meta {
+    pub(crate) fn meta(&mut self) -> skaf_annot::Meta {
         let mut next = || {
             self.count += 1;
             let mut z = self.seed.wrapping_add(self.count.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -442,65 +442,62 @@ impl EditCtx {
             0x8000 | (b >> 48) & 0x3fff,
             b & 0xffff_ffff_ffff
         );
-        baya_pdf_annot::Meta { date: self.date.clone(), id }
+        skaf_annot::Meta { date: self.date.clone(), id }
     }
 }
 
 fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: usize, change: &ImageEdit) -> Result<(), EditError> {
     match change {
         ImageEdit::Move(to) if !to.iter().all(|v| v.is_finite()) => {
-            return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid position".into())));
+            return Err(EditError::Edit(skaf_edit::EditError::Invalid("invalid position".into())));
         }
         ImageEdit::Transform(t) => {
             let [a, b, c, d, _, _] = *t;
             let determinant = a * d - b * c;
             if !t.iter().all(|v| v.is_finite()) || !determinant.is_finite() || determinant.abs() < 1e-9 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("the image transform must be finite and nonsingular".into())));
+                return Err(EditError::Edit(skaf_edit::EditError::Invalid("the image transform must be finite and nonsingular".into())));
             }
         }
         ImageEdit::Crop(keep) if !keep.iter().all(|v| v.is_finite()) => {
-            return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid crop".into())));
+            return Err(EditError::Edit(skaf_edit::EditError::Invalid("invalid crop".into())));
         }
         _ => {}
     }
-    let img = baya_pdf_edit::page_images(doc, page)?
+    let img = skaf_edit::page_images(doc, page)?
         .into_iter()
         .nth(index)
-        .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("page {} has no image {}", page + 1, index + 1))))?;
+        .ok_or_else(|| EditError::Edit(skaf_edit::EditError::Invalid(format!("page {} has no image {}", page + 1, index + 1))))?;
     let c = match change {
-        ImageEdit::Move(to) => baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::rect_to_rect(img.rect, *to)),
-        ImageEdit::Transform(t) => baya_pdf_edit::ImageChange::Transform(*t),
+        ImageEdit::Move(to) => skaf_edit::ImageChange::Transform(skaf_edit::rect_to_rect(img.rect, *to)),
+        ImageEdit::Transform(t) => skaf_edit::ImageChange::Transform(*t),
         ImageEdit::Rotate(q) => {
-            baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), *q, false, false))
+            skaf_edit::ImageChange::Transform(skaf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), *q, false, false))
         }
         ImageEdit::RotateBy(degrees) => {
-            let t = baya_pdf_edit::turn_by_degrees(img.visible_rect.unwrap_or(img.rect), *degrees)
-                .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid("the rotation angle must be a finite number".into())))?;
-            baya_pdf_edit::ImageChange::Transform(t)
+            let t = skaf_edit::turn_by_degrees(img.visible_rect.unwrap_or(img.rect), *degrees)
+                .ok_or_else(|| EditError::Edit(skaf_edit::EditError::Invalid("the rotation angle must be a finite number".into())))?;
+            skaf_edit::ImageChange::Transform(t)
         }
-        ImageEdit::Flip { horizontal } => baya_pdf_edit::ImageChange::Transform(baya_pdf_edit::turn_about_centre(
-            img.visible_rect.unwrap_or(img.rect),
-            0,
-            *horizontal,
-            !*horizontal,
-        )),
+        ImageEdit::Flip { horizontal } => {
+            skaf_edit::ImageChange::Transform(skaf_edit::turn_about_centre(img.visible_rect.unwrap_or(img.rect), 0, *horizontal, !*horizontal))
+        }
         ImageEdit::Replace { name, bytes } => {
             if img.is_form {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("grouped Form artwork cannot be replaced with a bitmap".into())));
+                return Err(EditError::Edit(skaf_edit::EditError::Invalid("grouped Form artwork cannot be replaced with a bitmap".into())));
             }
-            baya_pdf_edit::ImageChange::Replace(embed_image(doc, name, bytes)?.0)
+            skaf_edit::ImageChange::Replace(embed_image(doc, name, bytes)?.0)
         }
-        ImageEdit::Crop(keep) => baya_pdf_edit::ImageChange::Crop(*keep),
-        ImageEdit::Delete => baya_pdf_edit::ImageChange::Delete,
-        ImageEdit::Arrange(order) => baya_pdf_edit::ImageChange::Arrange(*order),
-        ImageEdit::RemoveCrop => baya_pdf_edit::ImageChange::RemoveCrop,
-        ImageEdit::Ungroup => baya_pdf_edit::ImageChange::Ungroup,
-        ImageEdit::Opacity(alpha) => baya_pdf_edit::ImageChange::Opacity(*alpha),
+        ImageEdit::Crop(keep) => skaf_edit::ImageChange::Crop(*keep),
+        ImageEdit::Delete => skaf_edit::ImageChange::Delete,
+        ImageEdit::Arrange(order) => skaf_edit::ImageChange::Arrange(*order),
+        ImageEdit::RemoveCrop => skaf_edit::ImageChange::RemoveCrop,
+        ImageEdit::Ungroup => skaf_edit::ImageChange::Ungroup,
+        ImageEdit::Opacity(alpha) => skaf_edit::ImageChange::Opacity(*alpha),
     };
-    let page_model = baya_pdf_model::pages(doc)
+    let page_model = skaf_model::pages(doc)
         .into_iter()
         .nth(page)
-        .ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid(format!("page {} not found", page + 1))))?;
+        .ok_or_else(|| EditError::Edit(skaf_edit::EditError::Invalid(format!("page {} not found", page + 1))))?;
     let image_stream_ref = |doc: &craft_pdf::cos::Document, page: &craft_pdf::cos::Dict| {
         let contents = page.get(b"Contents")?;
         match &*doc.resolve(contents) {
@@ -511,10 +508,10 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
     };
     let target_stream_obj = image_stream_ref(doc, &page_model.dict);
 
-    let added_items: Vec<(usize, baya_pdf_edit::Added)> = baya_pdf_edit::list_added(doc).into_iter().filter(|a| a.page == page).enumerate().collect();
+    let added_items: Vec<(usize, skaf_edit::Added)> = skaf_edit::list_added(doc).into_iter().filter(|a| a.page == page).enumerate().collect();
     // Ownership belongs to the drawing stream, not the XObject: original and added images may
     // show the same resource without sharing an editable item.
-    let shows_image = |a: &baya_pdf_edit::Added| img.object.is_some_and(|t| matches!(&a.content, AddedContent::Image(ai) if ai.image == t));
+    let shows_image = |a: &skaf_edit::Added| img.object.is_some_and(|t| matches!(&a.content, AddedContent::Image(ai) if ai.image == t));
     let matched_added = added_items.iter().find(|(_, a)| target_stream_obj == Some(a.obj) && (img.object.is_none() || shows_image(a)));
 
     let mut ai_to_update = None;
@@ -536,12 +533,12 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
         if should_promote {
             let marked_stream = if deleting {
                 // Delete first so the rewrite isolates the selected occurrence of a shared stream.
-                baya_pdf_edit::change_image(doc, page, index, &c)?;
+                skaf_edit::change_image(doc, page, index, &c)?;
                 doc.get(page_model.obj)
                     .as_dict()
                     .and_then(|dict| image_stream_ref(doc, dict))
                     .filter(|&reference| reference != added_item.obj)
-                    .ok_or_else(|| baya_pdf_edit::EditError::Invalid("the rewritten image content stream is unavailable".into()))?
+                    .ok_or_else(|| skaf_edit::EditError::Invalid("the rewritten image content stream is unavailable".into()))?
             } else {
                 added_item.obj
             };
@@ -549,7 +546,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                 d.remove(b"PCAdded");
                 d.remove(b"PCMark");
             })
-            .map_err(|e| EditError::Edit(baya_pdf_edit::EditError::Invalid(e.to_string())))?;
+            .map_err(|e| EditError::Edit(skaf_edit::EditError::Invalid(e.to_string())))?;
             if deleting {
                 return Ok(());
             }
@@ -560,16 +557,16 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
 
     if let Some((added_idx, mut ai)) = ai_to_update {
         let view = Matrix(page_model.view_matrix(doc));
-        let to_display = view.invert().ok_or_else(|| EditError::Edit(baya_pdf_edit::EditError::Invalid("invalid page transform".into())))?;
+        let to_display = view.invert().ok_or_else(|| EditError::Edit(skaf_edit::EditError::Invalid("invalid page transform".into())))?;
 
         match change {
             ImageEdit::Move(to) => {
                 ai.rect = to_display.bbox(*to);
-                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                skaf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Transform(_) | ImageEdit::Flip { .. } => {
-                let baya_pdf_edit::ImageChange::Transform(t) = c else {
-                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("expected transform".into())));
+                let skaf_edit::ImageChange::Transform(t) = c else {
+                    return Err(EditError::Edit(skaf_edit::EditError::Invalid("expected transform".into())));
                 };
                 let t_display = view.then(&Matrix(t)).then(&to_display);
                 let [ta, tb, tc, td, _, _] = t_display.0;
@@ -586,7 +583,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                         (false, false) => (1, true, false),
                     }
                 } else {
-                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(
+                    return Err(EditError::Edit(skaf_edit::EditError::Invalid(
                         "non-axis-aligned transforms are not supported for added images".into(),
                     )));
                 };
@@ -595,7 +592,7 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                 ai.flip_v ^= toggle_v;
                 ai.rotation = (ai.rotation + quarters_ccw) % 4;
                 ai.rect = t_display.bbox(ai.rect);
-                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                skaf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Rotate(q) => {
                 let k = ((4 - q.rem_euclid(4)) % 4) as u8;
@@ -606,14 +603,14 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
                     let (w, h) = (r[2] - r[0], r[3] - r[1]);
                     ai.rect = [cx - h / 2.0, cy - w / 2.0, cx + h / 2.0, cy + w / 2.0];
                 }
-                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                skaf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Replace { .. } => {
-                let baya_pdf_edit::ImageChange::Replace(new_image) = c else {
-                    return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("expected replace".into())));
+                let skaf_edit::ImageChange::Replace(new_image) = c else {
+                    return Err(EditError::Edit(skaf_edit::EditError::Invalid("expected replace".into())));
                 };
                 ai.image = new_image;
-                baya_pdf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
+                skaf_edit::update_content(doc, page, added_idx, &AddedContent::Image(ai))?;
             }
             ImageEdit::Crop(_)
             | ImageEdit::RemoveCrop
@@ -622,11 +619,11 @@ fn run_edit_page_image(doc: &mut craft_pdf::cos::Document, page: usize, index: u
             | ImageEdit::Delete
             | ImageEdit::Ungroup
             | ImageEdit::Opacity(_) => {
-                baya_pdf_edit::change_image(doc, page, index, &c)?;
+                skaf_edit::change_image(doc, page, index, &c)?;
             }
         }
     } else {
-        baya_pdf_edit::change_image(doc, page, index, &c)?;
+        skaf_edit::change_image(doc, page, index, &c)?;
     }
     Ok(())
 }
@@ -644,49 +641,49 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
     crate::content_lock::check(doc, edit)?;
     match edit {
         Edit::LockContent { page, target, locked } => crate::content_lock::set(doc, *page, *target, *locked)?,
-        Edit::RotatePages { pages, degrees } => baya_pdf_organize::rotate_pages(doc, pages, *degrees)?,
-        Edit::DeletePages { pages } => baya_pdf_organize::delete_pages(doc, pages)?,
-        Edit::MovePages { pages, to } => baya_pdf_organize::move_pages(doc, pages, *to)?,
-        Edit::ReversePages { pages } => baya_pdf_organize::reverse_pages(doc, pages)?,
+        Edit::RotatePages { pages, degrees } => skaf_organize::rotate_pages(doc, pages, *degrees)?,
+        Edit::DeletePages { pages } => skaf_organize::delete_pages(doc, pages)?,
+        Edit::MovePages { pages, to } => skaf_organize::move_pages(doc, pages, *to)?,
+        Edit::ReversePages { pages } => skaf_organize::reverse_pages(doc, pages)?,
         Edit::InsertBlankPage { at, width, height } => {
-            baya_pdf_organize::insert_blank_page(doc, *at, *width, *height)?;
+            skaf_organize::insert_blank_page(doc, *at, *width, *height)?;
         }
-        Edit::SetInfo { key, value } => baya_pdf_organize::set_info(doc, key, value)?,
+        Edit::SetInfo { key, value } => skaf_organize::set_info(doc, key, value)?,
         Edit::DuplicatePages { pages, at } | Edit::DuplicatePagesIndependent { pages, at } => {
             pages::duplicate_pages(doc, cx, matches!(edit, Edit::DuplicatePagesIndependent { .. }), pages, *at)?
         }
         Edit::SpawnTemplate { name, at, rename } => {
-            baya_pdf_organize::spawn_template(doc, name, *at, *rename)?;
+            skaf_organize::spawn_template(doc, name, *at, *rename)?;
         }
-        Edit::SetTemplateHidden { name, hidden } => baya_pdf_organize::set_template_hidden(doc, name, *hidden)?,
+        Edit::SetTemplateHidden { name, hidden } => skaf_organize::set_template_hidden(doc, name, *hidden)?,
         Edit::ReplacePages { pages, name, bytes, src_pages } => {
             let src = crate::sources::open_source_into(name, bytes, doc)?;
-            baya_pdf_organize::replace_pages(doc, pages, &src, src_pages)?;
+            skaf_organize::replace_pages(doc, pages, &src, src_pages)?;
         }
-        Edit::SetPageBox { pages, which, spec } => baya_pdf_organize::set_page_box(doc, pages, *which, *spec)?,
-        Edit::SetTransition { pages, spec } => baya_pdf_organize::set_transition(doc, pages, spec)?,
+        Edit::SetPageBox { pages, which, spec } => skaf_organize::set_page_box(doc, pages, *which, *spec)?,
+        Edit::SetTransition { pages, spec } => skaf_organize::set_transition(doc, pages, spec)?,
         Edit::InsertPagesFrom { name, bytes, pages, at, field_conflicts } => {
             pages::insert_pages_from(doc, cx, name, bytes, pages, *at, *field_conflicts)?
         }
         Edit::AddBookmark { parent, index, title, page, left, top } => {
-            baya_pdf_organize::add_bookmark_at(doc, parent, *index, title, *page, *left, *top)?;
+            skaf_organize::add_bookmark_at(doc, parent, *index, title, *page, *left, *top)?;
         }
-        Edit::RenameBookmark { path, title } => baya_pdf_organize::rename_bookmark(doc, path, title)?,
-        Edit::DeleteBookmark { path } => baya_pdf_organize::delete_bookmark(doc, path)?,
+        Edit::RenameBookmark { path, title } => skaf_organize::rename_bookmark(doc, path, title)?,
+        Edit::DeleteBookmark { path } => skaf_organize::delete_bookmark(doc, path)?,
         Edit::MoveBookmark { from, to_parent, index } => {
-            baya_pdf_organize::move_bookmark(doc, from, to_parent, *index)?;
+            skaf_organize::move_bookmark(doc, from, to_parent, *index)?;
         }
-        Edit::SetBookmarkPage { path, page } => baya_pdf_organize::set_bookmark_page(doc, path, *page)?,
-        Edit::SetBookmarkColor { path, color } => baya_pdf_organize::set_bookmark_color(doc, path, *color)?,
-        Edit::SetBookmarkStyle { path, bold, italic } => baya_pdf_organize::set_bookmark_style(doc, path, *bold, *italic)?,
+        Edit::SetBookmarkPage { path, page } => skaf_organize::set_bookmark_page(doc, path, *page)?,
+        Edit::SetBookmarkColor { path, color } => skaf_organize::set_bookmark_color(doc, path, *color)?,
+        Edit::SetBookmarkStyle { path, bold, italic } => skaf_organize::set_bookmark_style(doc, path, *bold, *italic)?,
         Edit::ImportBookmarks { parent, index, bookmarks, replace } => {
-            baya_pdf_organize::import_outline(doc, parent, *index, bookmarks, *replace)?;
+            skaf_organize::import_outline(doc, parent, *index, bookmarks, *replace)?;
         }
         Edit::BookmarksFromStructure => {
-            baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &crate::suggest_outline::structure_entries(doc).0)?;
+            skaf_organize::add_bookmark_tree(doc, "Untitled", &crate::suggest_outline::structure_entries(doc).0)?;
         }
         Edit::BookmarksFromTextStyles { levels } => pages::bookmarks_from_text_styles(doc, levels)?,
-        Edit::NumberPages { from, to, style, prefix, first } => baya_pdf_organize::number_pages(doc, *from, *to, *style, prefix, *first)?,
+        Edit::NumberPages { from, to, style, prefix, first } => skaf_organize::number_pages(doc, *from, *to, *style, prefix, *first)?,
         Edit::AddMeasurement(m) => {
             measure::add(doc, m, &cx.meta())?;
         }
@@ -707,41 +704,41 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::AddModel3d { page, rect, model, poster, activation, name } => {
             annotations::add_model3d(doc, cx, (*page, *rect), model, poster, activation, name)?
         }
-        Edit::DeleteAnnotation { page, index } => baya_pdf_annot::delete_annotation(doc, *page, *index)?,
-        Edit::SetAnnotationContents { page, index, text } => baya_pdf_annot::set_contents(doc, *page, *index, text, &cx.meta())?,
+        Edit::DeleteAnnotation { page, index } => skaf_annot::delete_annotation(doc, *page, *index)?,
+        Edit::SetAnnotationContents { page, index, text } => skaf_annot::set_contents(doc, *page, *index, text, &cx.meta())?,
         Edit::ReplyToAnnotation { page, index, text, author } => {
-            baya_pdf_annot::add_reply(doc, *page, *index, text, author, &cx.meta())?;
+            skaf_annot::add_reply(doc, *page, *index, text, author, &cx.meta())?;
         }
         Edit::SetAnnotationStatus { page, index, state, author } => {
-            baya_pdf_annot::set_review_state(doc, *page, *index, *state, author, &cx.meta())?;
+            skaf_annot::set_review_state(doc, *page, *index, *state, author, &cx.meta())?;
         }
         Edit::EraseInk { page, index, path, radius } => {
-            baya_pdf_annot::erase_ink(doc, *page, *index, path, *radius, &cx.meta())?;
+            skaf_annot::erase_ink(doc, *page, *index, path, *radius, &cx.meta())?;
         }
         Edit::FixHairlines { pages, settings } => content::fix_hairlines(doc, pages, settings)?,
         Edit::RenameInk { from, to } => content::rename_ink(doc, from, to)?,
         Edit::AddAttachment { name, bytes, description, mime } => {
-            baya_pdf_organize::add_attachment(doc, name, bytes, description.as_deref(), mime.as_deref(), cx.date.as_deref())?;
+            skaf_organize::add_attachment(doc, name, bytes, description.as_deref(), mime.as_deref(), cx.date.as_deref())?;
         }
-        Edit::DeleteAttachment { key } => baya_pdf_organize::delete_attachment(doc, key)?,
+        Edit::DeleteAttachment { key } => skaf_organize::delete_attachment(doc, key)?,
         Edit::ConvertColours { pages, settings } => content::convert_colours(doc, pages, settings)?,
         Edit::ConvertSpotsToProcess { inks } => content::convert_spots_to_process(doc, inks)?,
         Edit::EditAttachmentDescription { key, description } => {
-            baya_pdf_organize::set_attachment_description(doc, key, description.as_deref())?;
+            skaf_organize::set_attachment_description(doc, key, description.as_deref())?;
         }
         Edit::ReplaceText { page, quads, text, author, strike, caret } => {
             annotations::replace_text(doc, cx, *page, quads, text, author, (strike, caret))?
         }
         Edit::MarkAnnotation { page, index, marked, author } => {
-            baya_pdf_annot::set_marked(doc, *page, *index, *marked, author, &cx.meta())?;
+            skaf_annot::set_marked(doc, *page, *index, *marked, author, &cx.meta())?;
         }
-        Edit::LockAnnotation { page, index, locked } => baya_pdf_annot::set_locked(doc, *page, *index, *locked)?,
+        Edit::LockAnnotation { page, index, locked } => skaf_annot::set_locked(doc, *page, *index, *locked)?,
         Edit::SetNotePrintable { page, index, printable } => crate::comments::set_note_printable(doc, *page, *index, *printable)?,
         Edit::MoveAnnotation { page, index, dx, dy } => crate::comments::move_annotation(doc, *page, *index, *dx, *dy, &cx.meta())?,
-        Edit::ReshapeAnnotation { page, index, points } => baya_pdf_annot::set_points(doc, *page, *index, points, &cx.meta())?,
-        Edit::SetAnnotationPopup { page, index, rect, open } => baya_pdf_annot::set_popup(doc, *page, *index, *rect, *open, &cx.meta())?,
+        Edit::ReshapeAnnotation { page, index, points } => skaf_annot::set_points(doc, *page, *index, points, &cx.meta())?,
+        Edit::SetAnnotationPopup { page, index, rect, open } => skaf_annot::set_popup(doc, *page, *index, *rect, *open, &cx.meta())?,
         Edit::SetMarkupRange { page, index, quads } => {
-            baya_pdf_annot::set_quads(doc, *page, *index, quads, &cx.meta())?;
+            skaf_annot::set_quads(doc, *page, *index, quads, &cx.meta())?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
         }
         Edit::TransformNote { page, index, rect, angle, aspect } => {
@@ -762,13 +759,13 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         }
         Edit::FillAnnotation { page, index, fill } => crate::comments::set_fill(doc, *page, *index, *fill, &cx.meta())?,
         Edit::PartOpacity { page, index, fill, text } => {
-            baya_pdf_annot::set_part_opacity(doc, *page, *index, *fill, *text, &cx.meta())?;
+            skaf_annot::set_part_opacity(doc, *page, *index, *fill, *text, &cx.meta())?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
             crate::comments::rectangle::apply(doc, *page, *index)?;
         }
-        Edit::FontSizeAnnotation { page, index, size } => baya_pdf_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
-        Edit::BorderColorAnnotation { page, index, color } => baya_pdf_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
-        Edit::BorderShapeAnnotation { page, index, shape } => baya_pdf_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
+        Edit::FontSizeAnnotation { page, index, size } => skaf_annot::set_font_size(doc, *page, *index, *size, &cx.meta())?,
+        Edit::BorderColorAnnotation { page, index, color } => skaf_annot::set_border_color(doc, *page, *index, *color, &cx.meta())?,
+        Edit::BorderShapeAnnotation { page, index, shape } => skaf_annot::set_border_shape(doc, *page, *index, *shape, &cx.meta())?,
         Edit::SetAnnotationInfo { page, index, author, subject, icon } => {
             annotations::set_annotation_info(doc, cx, *page, *index, author, subject, *icon)?
         }
@@ -778,34 +775,34 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::SetFieldImage { name, image } | Edit::SetFieldImageTarget { name, image, .. } => forms::set_field_image(doc, cx, edit, name, image)?,
         Edit::ResetForm { names } => forms::reset_form(doc, cx, names)?,
         Edit::AddField { page, rect, kind, name } => {
-            baya_pdf_forms::add_field(doc, *page, *rect, kind, name.as_deref())?;
+            skaf_forms::add_field(doc, *page, *rect, kind, name.as_deref())?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::SetFieldProps { name, props } => {
-            baya_pdf_forms::set_props(doc, name, props)?;
+            skaf_forms::set_props(doc, name, props)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::DuplicateField { name, pages } => forms::duplicate_field(doc, cx, name, pages)?,
         Edit::PasteField { name, widgets, page, offset } => {
-            baya_pdf_forms::paste_field(doc, name, widgets, *page, *offset)?;
+            skaf_forms::paste_field(doc, name, widgets, *page, *offset)?;
         }
         Edit::DeleteField { name } => {
-            baya_pdf_forms::delete_field(doc, name)?;
+            skaf_forms::delete_field(doc, name)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::DeleteWidget { name, widget } => {
-            baya_pdf_forms::delete_widget(doc, name, *widget)?;
+            skaf_forms::delete_widget(doc, name, *widget)?;
             invalidate_form_script_snapshot(cx);
         }
         Edit::CopyField { source, widget, page, rect, name } => {
-            baya_pdf_forms::copy_field(doc, source, *widget, *page, *rect, name)?;
+            skaf_forms::copy_field(doc, source, *widget, *page, *rect, name)?;
             invalidate_form_script_snapshot(cx);
         }
-        Edit::SetTabOrder { pages, order } => baya_pdf_forms::set_tab_order(doc, pages, *order)?,
-        Edit::MoveInTabOrder { name, earlier } => baya_pdf_forms::move_in_tab_order(doc, name, *earlier)?,
+        Edit::SetTabOrder { pages, order } => skaf_forms::set_tab_order(doc, pages, *order)?,
+        Edit::MoveInTabOrder { name, earlier } => skaf_forms::move_in_tab_order(doc, name, *earlier)?,
         // As after a script edit: the values the new order gives show at once.
         Edit::SetCalculationOrder { names } => forms::set_calculation_order(doc, cx, names)?,
-        Edit::SetInitialView(v) => baya_pdf_organize::set_initial_view(doc, v)?,
+        Edit::SetInitialView(v) => skaf_organize::set_initial_view(doc, v)?,
         Edit::AutoTagText => {
             a11y::autotag_text(doc).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
@@ -823,14 +820,14 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             a11y::move_tag(doc, *object, *anchor, *placement).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
         Edit::EditTextLine { page, line, text } => {
-            baya_pdf_edit::replace_line(doc, *page, *line, text)?;
+            skaf_edit::replace_line(doc, *page, *line, text)?;
         }
         Edit::SetFieldScript { name, event, script } => forms::set_field_script(doc, cx, name, event, script)?,
         Edit::ConvertPdfA { level } => {
-            baya_pdf_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
+            skaf_preflight::convert(doc, *level).map_err(|e| EditError::Invalid(e.to_string()))?;
         }
-        Edit::RemoveStandardId { standard } => baya_pdf_organize::remove_standard_id(doc, *standard)?,
-        Edit::SetDocumentScript { name, script } => baya_pdf_forms::set_document_script(doc, name, script.as_deref())?,
+        Edit::RemoveStandardId { standard } => skaf_organize::remove_standard_id(doc, *standard)?,
+        Edit::SetDocumentScript { name, script } => skaf_forms::set_document_script(doc, name, script.as_deref())?,
         Edit::AddOcrText { page, words } => {
             crate::ocr::layer::add_text(doc, *page, words)?;
         }
@@ -840,7 +837,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::DeleteVectorArtwork { page, index } => crate::artwork::delete_artwork(doc, *page, *index)?,
         Edit::DeleteComponents { page, targets } => delete_components(doc, *page, targets, cx)?,
         Edit::MoveComponents { page, targets, offset } => move_components(doc, *page, targets, *offset, cx)?,
-        Edit::MoveObjects { page, objects, offset } => baya_pdf_edit::move_objects(doc, *page, objects, *offset)?,
+        Edit::MoveObjects { page, objects, offset } => skaf_edit::move_objects(doc, *page, objects, *offset)?,
         Edit::DeleteObjects { page, objects } => crate::object_clip::delete(doc, *page, objects, |doc, edit| run_edit(doc, edit, cx))?,
         Edit::PasteObjects { page, clip, offset } => crate::object_clip::paste(doc, *page, clip, *offset)?,
         Edit::FramedText(framed) => framed.apply(doc, |doc, edit| run_edit(doc, edit, cx))?,
@@ -849,7 +846,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         }
         Edit::PrepareText { page } => content::prepare_text(doc, cx, *page)?,
         Edit::RegisterTextFont { page, bytes } => {
-            baya_pdf_edit::text::register_text_font(doc, *page, bytes)?;
+            skaf_edit::text::register_text_font(doc, *page, bytes)?;
         }
         Edit::MarkDecorative { figure } => {
             let r = craft_pdf::cos::ObjRef::new(*figure, doc.generation(*figure));
@@ -865,46 +862,46 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             a11y::layout_table_to_blocks(doc, *object).map_err(|e| EditError::Accessibility(e.to_string()))?;
         }
         Edit::AddPrinterMarks { pages, settings, replace } => {
-            baya_pdf_edit::add_printer_marks(doc, pages, settings, *replace)?;
+            skaf_edit::add_printer_marks(doc, pages, settings, *replace)?;
         }
         Edit::AddHeaderFooter { pages, settings, replace } => {
             let date = cx.today;
-            baya_pdf_edit::add_header_footer(doc, pages, settings, *replace, &baya_pdf_edit::Context { date })?;
+            skaf_edit::add_header_footer(doc, pages, settings, *replace, &skaf_edit::Context { date })?;
         }
         Edit::UpdateHeaderFooter { old, pages, settings } => {
             let date = cx.today;
-            baya_pdf_edit::update_header_footer(doc, old, pages, settings, &baya_pdf_edit::Context { date })?;
+            skaf_edit::update_header_footer(doc, old, pages, settings, &skaf_edit::Context { date })?;
         }
         Edit::AddWatermark { pages, settings, replace, file } => content::add_watermark(doc, pages, settings, *replace, file)?,
         Edit::AddBackground { pages, settings, replace, file } => content::add_background(doc, pages, settings, *replace, file)?,
         Edit::RemoveMarks { kind } => content::remove_marks(doc, *kind)?,
         Edit::RemoveBates => content::remove_bates(doc)?,
         Edit::AddText { page, text } => {
-            baya_pdf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
+            skaf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
         }
         Edit::AddImage { page, rect, name, bytes } => content::add_image(doc, *page, *rect, name, bytes)?,
         Edit::SetQrCode { page, index, rect, text, png } => content::set_qr_code(doc, *page, *index, *rect, text, png)?,
-        Edit::UpdateContent { page, index, content } => baya_pdf_edit::update_content(doc, *page, *index, content)?,
-        Edit::DeleteContent { page, index } => baya_pdf_edit::delete_content(doc, *page, *index)?,
+        Edit::UpdateContent { page, index, content } => skaf_edit::update_content(doc, *page, *index, content)?,
+        Edit::DeleteContent { page, index } => skaf_edit::delete_content(doc, *page, *index)?,
         Edit::ReplaceImage { page, index, name, bytes } => content::replace_image(doc, *page, *index, name, bytes)?,
         Edit::PasteContent { page, content, file } => content::paste_content(doc, *page, content, file)?,
         Edit::ApplyRedactions { pages } => content::apply_redactions(doc, cx, pages)?,
         Edit::ClearRedactions => {
-            baya_pdf_redact::clear_marks(doc, None)?;
+            skaf_redact::clear_marks(doc, None)?;
         }
         Edit::AddLink { page, rect, action, style } => {
-            baya_pdf_annot::links::add(doc, *page, *rect, action, style)?;
+            skaf_annot::links::add(doc, *page, *rect, action, style)?;
         }
-        Edit::SetLink { page, index, rect, action, style } => baya_pdf_annot::links::set(doc, *page, *index, *rect, action.as_ref(), style.as_ref())?,
-        Edit::DeleteLink { page, index } => baya_pdf_annot::links::delete(doc, *page, *index)?,
+        Edit::SetLink { page, index, rect, action, style } => skaf_annot::links::set(doc, *page, *index, *rect, action.as_ref(), style.as_ref())?,
+        Edit::DeleteLink { page, index } => skaf_annot::links::delete(doc, *page, *index)?,
         Edit::RemoveLinks { pages } => {
-            if baya_pdf_annot::links::remove_all(doc, pages.as_deref())? == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("there are no links to remove".into())));
+            if skaf_annot::links::remove_all(doc, pages.as_deref())? == 0 {
+                return Err(EditError::Edit(skaf_edit::EditError::Invalid("there are no links to remove".into())));
             }
         }
         Edit::AddLinks { links, style } => {
-            if baya_pdf_annot::links::add_many(doc, links, style)? == 0 {
-                return Err(EditError::Edit(baya_pdf_edit::EditError::Invalid("no web addresses were found".into())));
+            if skaf_annot::links::add_many(doc, links, style)? == 0 {
+                return Err(EditError::Edit(skaf_edit::EditError::Invalid("no web addresses were found".into())));
             }
         }
         Edit::ImportData { name, bytes } if bytes.starts_with(b"%PDF-") => {
@@ -913,16 +910,16 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         }
         Edit::ImportData { name, bytes } => document::import_data(doc, cx, name, bytes)?,
         Edit::RemoveHidden { which } => {
-            baya_pdf_redact::sanitize::remove_hidden(doc, which)?;
+            skaf_redact::sanitize::remove_hidden(doc, which)?;
         }
         Edit::Sanitize => {
-            baya_pdf_redact::sanitize::sanitize(doc)?;
+            skaf_redact::sanitize::sanitize(doc)?;
         }
         Edit::Flatten { comments, fields } => document::flatten(doc, cx, *comments, *fields)?,
         Edit::XfaToStatic => document::xfa_to_static(doc, cx)?,
         Edit::FlattenFillSign => {
-            let n = baya_pdf_model::pages(doc).len();
-            baya_pdf_edit::flatten_fill_sign(doc, &(0..n).collect::<Vec<_>>())?;
+            let n = skaf_model::pages(doc).len();
+            skaf_edit::flatten_fill_sign(doc, &(0..n).collect::<Vec<_>>())?;
         }
         Edit::Protect(p) => document::protect(doc, cx, p)?,
         Edit::RemoveProtection => document::remove_protection(doc)?,
@@ -938,7 +935,7 @@ fn move_components(
     offset: [f64; 2],
     cx: &mut EditCtx,
 ) -> Result<(), EditError> {
-    if targets.is_empty() || targets.len() > baya_pdf_edit::MAX_MOVE_OBJECTS || offset == [0.; 2] || !offset.iter().all(|n| n.abs() <= 1e9) {
+    if targets.is_empty() || targets.len() > skaf_edit::MAX_MOVE_OBJECTS || offset == [0.; 2] || !offset.iter().all(|n| n.abs() <= 1e9) {
         return Err(EditError::Invalid("The selection or move distance is invalid.".into()));
     }
     let mut targets = targets.to_vec();
@@ -954,7 +951,7 @@ fn move_components(
         }
     }
     crate::text_frame::move_frames(doc, page, &text, offset)?;
-    baya_pdf_edit::objects::move_canvas_content(doc, page, &text, &images, offset)?;
+    skaf_edit::objects::move_canvas_content(doc, page, &text, &images, offset)?;
     crate::artwork::translate_artwork(doc, page, &vectors, offset)?;
     for index in annotations {
         let [dx, dy] = offset;
@@ -970,7 +967,7 @@ fn delete_components(doc: &mut craft_pdf::cos::Document, page: usize, targets: &
     let mut annotations = Vec::new();
     let mut text = Vec::new();
     let blocks =
-        if targets.iter().any(|target| matches!(target, ComponentTarget::Text(_))) { baya_pdf_edit::text_blocks(doc, page)? } else { Vec::new() };
+        if targets.iter().any(|target| matches!(target, ComponentTarget::Text(_))) { skaf_edit::text_blocks(doc, page)? } else { Vec::new() };
     let text_edit = |block| Edit::EditTextBlock { page, block, text: String::new(), style: Default::default() };
     for &target in &targets {
         match target {
@@ -995,11 +992,11 @@ fn delete_components(doc: &mut craft_pdf::cos::Document, page: usize, targets: &
     }
     for (index, key) in text.into_iter().rev() {
         // Rewriting coincident text can remove several blocks at once.
-        if let Some(block) = key.find(&baya_pdf_edit::text_blocks(doc, page)?, index) {
+        if let Some(block) = key.find(&skaf_edit::text_blocks(doc, page)?, index) {
             run_edit(doc, &text_edit(block), cx)?;
         }
     }
-    baya_pdf_annot::delete_annotations(doc, page, &annotations)?;
+    skaf_annot::delete_annotations(doc, page, &annotations)?;
     Ok(())
 }
 

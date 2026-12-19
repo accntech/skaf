@@ -8,13 +8,13 @@ use super::{
     ViewMode,
 };
 use crate::{Command, Editor, Pick, Preferences, Root, document};
-use baya_pdf_engine::{
-    SourceKind,
-    render::{PageRenderer, RenderRequest},
-};
 use gpui::{
     AppContext as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px, size,
+};
+use skaf_engine::{
+    SourceKind,
+    render::{PageRenderer, RenderRequest},
 };
 use std::sync::atomic::AtomicBool;
 

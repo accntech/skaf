@@ -23,8 +23,8 @@ pub(crate) type Result<T> = std::result::Result<T, ToolError>;
 pub(crate) fn failed(message: impl std::fmt::Display) -> ToolError {
     ToolError::Failed(format!("{message}"))
 }
-impl From<baya_pdf_engine::EditError> for ToolError {
-    fn from(reason: baya_pdf_engine::EditError) -> Self {
+impl From<skaf_engine::EditError> for ToolError {
+    fn from(reason: skaf_engine::EditError) -> Self {
         Self::Failed(reason.to_string())
     }
 }

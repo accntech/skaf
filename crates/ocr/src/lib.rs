@@ -1,4 +1,4 @@
-//! Baya PDF optical character recognition. All engines use validated RGBA
+//! Skaf optical character recognition. All engines use validated RGBA
 //! input and return words in image space. Mapping a word into PDF space
 //! retains both basis vectors, including for rotated pages.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -14,24 +14,24 @@ pub mod preprocess;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod tesseract;
 mod tiles;
-pub use baya_pdf_fonts::{TextPlan, helvetica_width};
 pub use confidence::{ConfidenceBand, band_for, is_suspect, low_confidence};
 pub use merge::{MergeStrategy, StrategyOutcome, mean_confidence, recognize_with_strategy, rover_merge};
 pub use ocrs::{
     ALPHABET, DETECTION_MODEL, DETECTION_MODEL_SHA256, LANGUAGES, MODEL_PAIRS, Models, Ocr, OcrsRecognizer, RECOGNITION_MODEL,
     RECOGNITION_MODEL_SHA256,
 };
+pub use skaf_fonts::{TextPlan, helvetica_width};
 use std::fmt::Write as _;
 pub const MAX_SIDE: u32 = 10_000;
 pub const MAX_PIXELS: u32 = 64_000_000;
 
 pub fn tesseract_override() -> Option<std::ffi::OsString> {
-    std::env::var_os("BAYA_PDF_TESSERACT")
+    std::env::var_os("SKAF_TESSERACT")
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum OcrError {
-    #[error("No text recognition models were found. Reinstall Baya PDF or set BAYA_PDF_MODELS to the models folder.")]
+    #[error("No text recognition models were found. Reinstall Skaf or set SKAF_MODELS to the models folder.")]
     NoModels,
     #[error("loading {0}: {1}")]
     Load(String, String),
@@ -255,7 +255,7 @@ fn emit(words: &[PlacedWord], plan: &TextPlan, offset: usize, visible: bool) -> 
                 remaining = rest;
                 (font.name.as_str(), part.iter().map(|pair| pair.1).collect::<Vec<u8>>())
             } else {
-                ("PCHelv", baya_pdf_fonts::win_ansi(&word.text))
+                ("PCHelv", skaf_fonts::win_ansi(&word.text))
             };
             let matrix = [
                 dx / horiz,
@@ -280,7 +280,7 @@ fn emit(words: &[PlacedWord], plan: &TextPlan, offset: usize, visible: bool) -> 
                 data.push(b' ')
             }
             data.extend_from_slice(b"Tm ");
-            data.extend(baya_pdf_fonts::literal(&bytes));
+            data.extend(skaf_fonts::literal(&bytes));
             data.extend_from_slice(b" Tj\n");
             if remaining.is_empty() || !embedded {
                 break;
@@ -442,7 +442,7 @@ mod tests {
     /// alphabet (Chinese, for example) needs a text layer in another font first.
     #[test]
     fn the_model_alphabet_fits_the_text_layer_font() {
-        assert_eq!(baya_pdf_fonts::first_undrawable(ALPHABET), None);
+        assert_eq!(skaf_fonts::first_undrawable(ALPHABET), None);
     }
 
     /// `with_confidence` is clamped to the documented 0–100 scale: negatives (and −inf) are 0,
@@ -591,7 +591,7 @@ mod tests {
     /// planned word must not inherit its font.
     #[test]
     fn helvetica_is_restored_after_a_planned_word() {
-        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
+        if skaf_fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -625,14 +625,14 @@ mod tests {
     /// same exact box fit as the Helvetica words (the matrix x-axis spans across / advance).
     #[test]
     fn planned_words_draw_in_their_font_with_the_same_exact_fit() {
-        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
+        if skaf_fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
         let w =
             PlacedWord { text: "日本".into(), origin: [10.0, 20.0], across: [60.0, 0.0], up: [0.0, 9.3], confidence: None, source: "ocrs".into() };
         let mut plan = TextPlan::for_words(["日本"]);
-        // The names the registrar (baya_pdf_edit::add_type3_fonts) fills in — this crate
+        // The names the registrar (skaf_edit::add_type3_fonts) fills in — this crate
         // cannot reach it, so the test sets them where it reads them.
         for (i, font) in plan.fonts.iter_mut().enumerate() {
             font.name = format!("PCOcr{i}");
@@ -643,7 +643,7 @@ mod tests {
         let s = String::from_utf8(text_layer(std::slice::from_ref(&w), &plan)).unwrap();
         assert!(s.contains("/PCOcr0 1 Tf"), "{s}");
         assert!(s.contains(&format!("{} 0 0 10 10 22.1 Tm ", num(60.0 / total))), "{s}");
-        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&baya_pdf_fonts::literal(&codes)))), "{s}");
+        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&skaf_fonts::literal(&codes)))), "{s}");
         // The visible layer: size from the box height, Tz from the Type3's own advance.
         let v = String::from_utf8(visible_text_layer(std::slice::from_ref(&w), &plan)).unwrap();
         let size = 9.3 / BOX_EM;
@@ -666,7 +666,7 @@ mod tests {
     /// by the plan.
     #[test]
     fn substitutions_are_written_as_the_font_s_question_mark() {
-        if baya_pdf_fonts::CRAFT_FONTS.is_empty() {
+        if skaf_fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -686,7 +686,7 @@ mod tests {
         assert_eq!(plan.encoding(0).len(), 3, "it still gets an encoding: the font's ?");
         let codes: Vec<u8> = plan.encoding(0).iter().map(|&(_, c)| c).collect();
         let s = String::from_utf8(text_layer(&[w], &plan)).unwrap();
-        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&baya_pdf_fonts::literal(&codes)))), "{s}");
+        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&skaf_fonts::literal(&codes)))), "{s}");
     }
 
     #[test]
@@ -702,15 +702,15 @@ mod tests {
     /// Mirrors packaging/{windows/package.ps1,macos/package.sh,linux/package.sh,freebsd/package.sh}.
     #[test]
     fn finds_the_models_in_every_release_package_layout() {
-        let base = std::env::temp_dir().join(format!("baya-pdf-ocr-layouts-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("skaf-ocr-layouts-{}", std::process::id()));
         let layouts = [
-            ("windows", "Baya PDF", "Baya PDF/models"),
-            ("macos", "Baya PDF.app/Contents/MacOS", "Baya PDF.app/Contents/Resources/models"),
-            ("linux-deb-rpm", "usr/bin", "usr/share/baya-pdf/models"),
-            ("linux-tar", "baya-pdf-1.0.0-linux-x86_64/bin", "baya-pdf-1.0.0-linux-x86_64/share/baya-pdf/models"),
-            ("appimage", "Baya PDF.AppDir/usr/bin", "Baya PDF.AppDir/usr/share/baya-pdf/models"),
-            ("flatpak", "app/bin", "app/share/baya-pdf/models"),
-            ("freebsd", "usr/local/bin", "usr/local/share/baya-pdf/models"),
+            ("windows", "Skaf", "Skaf/models"),
+            ("macos", "Skaf.app/Contents/MacOS", "Skaf.app/Contents/Resources/models"),
+            ("linux-deb-rpm", "usr/bin", "usr/share/skaf/models"),
+            ("linux-tar", "skaf-1.0.0-linux-x86_64/bin", "skaf-1.0.0-linux-x86_64/share/skaf/models"),
+            ("appimage", "Skaf.AppDir/usr/bin", "Skaf.AppDir/usr/share/skaf/models"),
+            ("flatpak", "app/bin", "app/share/skaf/models"),
+            ("freebsd", "usr/local/bin", "usr/local/share/skaf/models"),
         ];
         for (name, exe_dir, models_dir) in layouts {
             let root = base.join(name);
@@ -741,7 +741,7 @@ mod tests {
     #[test]
     fn missing_models_message_is_for_end_users() {
         let message = OcrError::NoModels.to_string();
-        assert!(!message.contains("cargo") && message.contains("BAYA_PDF_MODELS"), "{message}");
+        assert!(!message.contains("cargo") && message.contains("SKAF_MODELS"), "{message}");
     }
 
     /// End to end on rendered text, when the models are installed (`cargo xtask models`).

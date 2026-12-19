@@ -175,7 +175,7 @@ impl FieldFont {
 }
 
 /// The mark a check box or radio button shows when on (Field Properties ▸ Options ▸ style).
-/// Stored as `/MK /CA`, the ZapfDingbats character Acrobat uses for it; Baya PDF draws the
+/// Stored as `/MK /CA`, the ZapfDingbats character Acrobat uses for it; Skaf draws the
 /// mark as paths, so no symbol font is needed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckStyle {
@@ -276,7 +276,7 @@ pub(super) fn da_string(font: FieldFont, size: f64, c: [f64; 3]) -> String {
 
 /// Regenerate every widget appearance of a field from its current value and settings. A value or
 /// button caption its font can't hold is drawn with `?` for those characters, the widget is marked
-/// (`baya_pdf_fonts::UNDRAWN_MARK`) and other viewers are asked to redraw the form (see
+/// (`skaf_fonts::UNDRAWN_MARK`) and other viewers are asked to redraw the form (see
 /// `ask_viewers_to_redraw`), as when a value is set.
 pub fn redraw_field(doc: &mut Document, name: &str) -> Result<(), FormError> {
     redraw_widgets(doc, name, None)
@@ -335,7 +335,7 @@ pub(super) fn redraw_widgets_of(doc: &mut Document, field: &Field, only: Option<
                     FieldKind::Signature => (empty_box(doc, widget), None),
                     _ => {
                         let (mut stream, missing) = appearance::field_appearance_drawn(doc, field, widget, &field.value, true);
-                        baya_pdf_fonts::shaped_text::store_streams(doc, &mut stream.dict);
+                        skaf_fonts::shaped_text::store_streams(doc, &mut stream.dict);
                         (stream, missing)
                     }
                 };
@@ -347,7 +347,7 @@ pub(super) fn redraw_widgets_of(doc: &mut Document, field: &Field, only: Option<
         let updated = crate::merged_appearance(doc, widget.obj, &appearance);
         doc.update_dict(widget.obj, |dict| {
             dict.set(b"AP".to_vec(), Object::Dict(updated));
-            baya_pdf_fonts::set_undrawn_mark(dict, missing);
+            skaf_fonts::set_undrawn_mark(dict, missing);
         })?;
         missing_any |= missing.is_some();
     }

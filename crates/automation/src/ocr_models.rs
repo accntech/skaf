@@ -1,6 +1,6 @@
 //! `ocr_models`: list the OCR model add-ons found under a folder or the default roots.
 
-use baya_pdf_engine::ocr::addons::{DiscoveryNote, OcrModel, VerifyBudget, default_roots, discover_ocr_models_within};
+use skaf_engine::ocr::addons::{DiscoveryNote, OcrModel, VerifyBudget, default_roots, discover_ocr_models_within};
 
 use std::path::PathBuf;
 
@@ -71,12 +71,12 @@ mod tests {
     /// default root outside it is counted, not named.
     #[test]
     fn relative_default_roots_are_read_inside_the_automation_root() {
-        let base = std::env::temp_dir().join(format!("baya-pdf-ocr-models-roots-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("skaf-ocr-models-roots-{}", std::process::id()));
         let (dir, outside) = (base.join("in"), base.join("out"));
         let addon = dir.join("rel-addons-root").join("one");
         std::fs::create_dir_all(&addon).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
-        std::fs::write(addon.join("baya-pdf-ocr-model.txt"), "name = one\nengine = ocrs\n").unwrap();
+        std::fs::write(addon.join("skaf-ocr-model.txt"), "name = one\nengine = ocrs\n").unwrap();
         let a = Automation::new().with_root(&dir).unwrap();
         let defaults = vec![PathBuf::from("rel-addons-root"), outside.clone(), PathBuf::from("no-such-root")];
         let out = a.ocr_models_with(&Args(&json!({})), defaults).unwrap();

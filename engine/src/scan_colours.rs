@@ -1,11 +1,11 @@
 //! Edit text on a scanned page: an OCR word is invisible text over the scan, so rewriting it must
 //! also hide the scanned word. The paper colour around the word becomes the cover drawn over it
-//! ([`baya_pdf_edit::BlockStyle::cover`]) and the colour of its ink becomes the new text's.
+//! ([`skaf_edit::BlockStyle::cover`]) and the colour of its ink becomes the new text's.
 
 use std::sync::Arc;
 
-use baya_pdf_edit::TextBlock;
-use baya_pdf_render::{PageInfo, PageRenderer, RenderConfig, RenderRequest, Tile};
+use skaf_edit::TextBlock;
+use skaf_render::{PageInfo, PageRenderer, RenderConfig, RenderRequest, Tile};
 
 /// Device pixels per point the word's surroundings are read at.
 const SCALE: f32 = 3.0;

@@ -381,7 +381,7 @@ pub(crate) mod tests_support {
             let doc = craft_pdf::cos::Document::open(bytes.clone()).unwrap();
             let ctx = Ctx::new(Default::default());
             ctx.work.set(spent);
-            let page = &baya_pdf_model::pages(&doc)[0];
+            let page = &skaf_model::pages(&doc)[0];
             extract_page(&doc, &page.dict, &ctx, &[]).is_ok()
         };
         (probe(0), !probe(MAX_WORK - 10_000))

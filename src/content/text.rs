@@ -1,8 +1,8 @@
 //! Direct editing uses GPUI's native text services for IME, clipboard and edit history.
 //! Glyph hit testing, the insertion point, selection and handles live in PDF page space.
 use super::*;
-use baya_pdf_engine::{ParagraphSource, PreparedParagraph, TextFrame};
 use handles::{BoxFrame, Control, bounds_of, normalize, unit};
+use skaf_engine::{ParagraphSource, PreparedParagraph, TextFrame};
 
 mod deletion;
 mod history;

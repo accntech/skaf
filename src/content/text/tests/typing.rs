@@ -74,7 +74,7 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
             let bytes = e.session.create_blank(500., 620., 1).unwrap();
             let id = e.session.open_new("Page.pdf", bytes).unwrap();
             e.session
-                .set_reading_colors(id, baya_pdf_engine::render::ReadingColors::WHITE_ON_BLACK);
+                .set_reading_colors(id, skaf_engine::render::ReadingColors::WHITE_ON_BLACK);
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Text), w, cx);
             e.prepare_content_targets(cx);
@@ -289,7 +289,7 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
 #[test]
 fn reversed_glyphs_keep_caret_and_word_on_utf8_boundaries() {
     use super::super::{BoxFrame, caret, cell_map, fit_rows};
-    use baya_pdf_engine::render::{PageText, TextGlyph};
+    use skaf_engine::render::{PageText, TextGlyph};
     let rect = [0., 0., 30., 10.];
     let frame = BoxFrame::from_rect(rect);
     let layer = PageText {

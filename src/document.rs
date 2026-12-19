@@ -1,6 +1,6 @@
-//! Desktop file dialogs and persistence for Baya PDF sessions.
+//! Desktop file dialogs and persistence for Skaf sessions.
 use anyhow::{Context, Result, ensure};
-use baya_pdf_engine::{DocId, Edit, Session, input};
+use skaf_engine::{DocId, Edit, Session, input};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -175,10 +175,10 @@ mod tests {
     }
 
     #[test]
-    fn saves_and_loads_baya_pdf_preferences() {
+    fn saves_and_loads_skaf_preferences() {
         let path = Preferences::config_dir()
             .unwrap()
-            .join("baya-pdf/preferences.json");
+            .join("skaf/preferences.json");
         let mut preferences = Preferences {
             dark: true,
             ..Default::default()
@@ -255,7 +255,7 @@ mod tests {
     }
     #[test]
     fn extracted_pages_and_annotations_round_trip() -> Result<()> {
-        use baya_pdf_engine::{NewAnnotation, Shape, Style};
+        use skaf_engine::{NewAnnotation, Shape, Style};
         let mut app = session();
         let original = app.open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?;
         let bytes = app.extract(original, &pages("2-3, 5", 6)?)?;
@@ -298,7 +298,7 @@ mod tests {
             id,
             Edit::SetFieldValue {
                 name,
-                value: baya_pdf_engine::FieldValue::Text("Fresh snow on the summit".into()),
+                value: skaf_engine::FieldValue::Text("Fresh snow on the summit".into()),
             },
         )?;
         app.apply(
@@ -322,7 +322,7 @@ mod tests {
 
     #[test]
     fn stamped_and_protected_document_requires_password() -> Result<()> {
-        use baya_pdf_engine::{HeaderFooter, Protection, Watermark};
+        use skaf_engine::{HeaderFooter, Protection, Watermark};
         let mut app = session();
         let blank = app.create_blank(612., 792., 2)?;
         let id = app.open_new("Blank.pdf", blank)?;

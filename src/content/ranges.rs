@@ -1,4 +1,4 @@
-use baya_pdf_engine::RangeStyle;
+use skaf_engine::RangeStyle;
 use std::ops::Range;
 
 fn plain_range(range: Range<usize>) -> RangeStyle {

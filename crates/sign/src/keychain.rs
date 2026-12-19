@@ -1,6 +1,6 @@
 //! Digital IDs from the macOS Keychain: identities (a certificate with its private key) that
 //! sign through the Security framework. The private key never leaves the Keychain; macOS may
-//! ask the user to allow Baya PDF to use it.
+//! ask the user to allow Skaf to use it.
 
 use std::collections::HashSet;
 use std::fmt::Write;
@@ -51,7 +51,7 @@ impl ExternalKey for KeychainKey {
     }
 }
 
-/// The `keychain:<SHA-256 of the certificate>` reference Baya PDF keeps for an identity.
+/// The `keychain:<SHA-256 of the certificate>` reference Skaf keeps for an identity.
 pub fn reference(c: &Certificate) -> String {
     let mut reference = String::with_capacity(73);
     reference.push_str("keychain:");

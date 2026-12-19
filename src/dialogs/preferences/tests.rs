@@ -170,7 +170,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
     assert_ne!(before, 300);
     // The test profile is private to this thread. Block directory creation even as root.
     let root = Preferences::config_dir().unwrap();
-    let profile = root.join("baya-pdf");
+    let profile = root.join("skaf");
     let saved = root.join("saved-profile");
     let bytes = fs::read(profile.join("preferences.json")).unwrap();
     fs::rename(&profile, &saved).unwrap();
@@ -209,7 +209,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
 
 #[test]
 fn capture_settings() -> anyhow::Result<()> {
-    let Some(dir) = std::env::var_os("BAYA_SETTINGS_SCREENSHOTS") else {
+    let Some(dir) = std::env::var_os("SKAF_SETTINGS_SCREENSHOTS") else {
         return Ok(());
     };
     for &(section, label, _) in &super::SECTIONS {

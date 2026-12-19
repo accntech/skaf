@@ -1,4 +1,4 @@
-//! Baya PDF form data and comment interchange.
+//! Skaf form data and comment interchange.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
 
-use baya_pdf_forms::{FieldKind, FieldValue};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
+use skaf_forms::{FieldKind, FieldValue};
 
 mod appearance;
 mod common;
@@ -96,7 +96,7 @@ pub struct Report {
 type Values = Vec<(String, Vec<String>)>;
 
 fn field_data(doc: &Document) -> impl Iterator<Item = (String, Vec<String>)> {
-    baya_pdf_forms::fields(doc).into_iter().filter_map(|field| {
+    skaf_forms::fields(doc).into_iter().filter_map(|field| {
         let values = match field.kind {
             FieldKind::PushButton | FieldKind::Signature => return None,
             FieldKind::CheckBox | FieldKind::Radio if field.value.is_empty() => vec![String::from("Off")],

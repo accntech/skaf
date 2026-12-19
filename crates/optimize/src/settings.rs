@@ -1,4 +1,4 @@
-//! Baya PDF optimization policies shared by the CLI and session engine.
+//! Skaf optimization policies shared by the CLI and session engine.
 use crate::FlatePredictor;
 
 #[derive(Debug, Clone, Copy, Default, Eq, PartialEq)]
@@ -78,7 +78,7 @@ impl ImageSettings {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Settings {
     pub compatibility: Compatibility,
-    /// Maximum number of simultaneous image transforms. Baya PDF caps this at eight.
+    /// Maximum number of simultaneous image transforms. Skaf caps this at eight.
     pub workers: Option<usize>,
     pub merge_fragments: bool,
     pub color: ImageSettings,

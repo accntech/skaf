@@ -87,7 +87,7 @@ fn recovery(reason: String) -> String {
     ]) {
         "Get a fresh copy of the PDF or export it again from the original app."
     } else if matches(&["no selectable text", "no searchable text"]) {
-        "For a scan, run OCR on a copy and reopen it in Baya PDF."
+        "For a scan, run OCR on a copy and reopen it in Skaf."
     } else {
         return reason;
     };

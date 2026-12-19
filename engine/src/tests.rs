@@ -3,7 +3,7 @@ use std::sync::Arc;
 use super::document::{is_placeholder_title, write_display_copy};
 use super::edit::{EditCtx, check_permission, run_edit};
 use super::*;
-use baya_pdf_render::{Layer, LayerOp, OpenError, ReadingColors};
+use skaf_render::{Layer, LayerOp, OpenError, ReadingColors};
 
 mod form_duplicate;
 mod print_marks;
@@ -115,8 +115,8 @@ fn custom_image_stamp_keeps_displayed_orientation_on_rotated_pages() {
             .unwrap();
         let check = |session: &Session, points: [(u32, u32); 4]| {
             let doc = session.get(id).unwrap();
-            let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-            let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+            let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+            let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
             assert!(rendered.error.is_none(), "{:?}", rendered.error);
             for ((x, y), colour) in points.into_iter().zip(colours) {
                 let offset = ((y * rendered.width + x) * 4) as usize;
@@ -164,7 +164,7 @@ fn rotated_blank(degrees: i64) -> (Session, DocId) {
 }
 
 /// The user-space box of a `w` by `h` point rectangle centred at a displayed point.
-fn displayed_rect(info: &baya_pdf_render::PageInfo, vx: f64, vy: f64, w: f64, h: f64) -> [f64; 4] {
+fn displayed_rect(info: &skaf_render::PageInfo, vx: f64, vy: f64, w: f64, h: f64) -> [f64; 4] {
     let corners = [(vx - w / 2.0, vy - h / 2.0), (vx + w / 2.0, vy + h / 2.0)];
     let mapped: Vec<[f32; 2]> = corners.iter().map(|(x, y)| info.view_to_user(*x as f32, *y as f32)).collect();
     [
@@ -175,15 +175,15 @@ fn displayed_rect(info: &baya_pdf_render::PageInfo, vx: f64, vy: f64, w: f64, h:
     ]
 }
 
-fn render_page(session: &Session, id: DocId) -> baya_pdf_render::RenderedPage {
+fn render_page(session: &Session, id: DocId) -> skaf_render::RenderedPage {
     let doc = session.get(id).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 2.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 2.0, ..Default::default() });
     assert!(rendered.error.is_none(), "{:?}", rendered.error);
     rendered
 }
 
-fn stamp_pixel(rendered: &baya_pdf_render::RenderedPage, x: u32, y: u32) -> [u8; 4] {
+fn stamp_pixel(rendered: &skaf_render::RenderedPage, x: u32, y: u32) -> [u8; 4] {
     let offset = ((y * rendered.width + x) * 4) as usize;
     rendered.rgba[offset..offset + 4].try_into().unwrap()
 }
@@ -243,7 +243,7 @@ fn rubber_stamps_point_left_as_displayed_on_rotated_pages() {
 #[test]
 fn sticky_notes_stay_upright_where_they_are_placed_on_rotated_pages() {
     // The displayed 20 × 20 pt square whose top-left is (100, 40), in device pixels at scale 2.
-    let crop = |rendered: &baya_pdf_render::RenderedPage| -> Vec<[u8; 4]> {
+    let crop = |rendered: &skaf_render::RenderedPage| -> Vec<[u8; 4]> {
         (80..120).flat_map(|y| (200..240).map(move |x| (x, y))).map(|(x, y)| stamp_pixel(rendered, x, y)).collect()
     };
     let mut upright = None;
@@ -425,7 +425,7 @@ fn deleting_an_added_image_preserves_its_metadata_on_a_page_sharing_the_stream()
     session.apply(id, Edit::AddImage { page: 0, rect: Some([40., 50., 120., 90.]), name: "Image.png".into(), bytes: quadrant_png() }).unwrap();
 
     let mut cos = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
-    let pages = baya_pdf_model::pages(&cos);
+    let pages = skaf_model::pages(&cos);
     let contents = pages[0].dict.get(b"Contents").unwrap().clone();
     let resources = pages[0].dict.get(b"Resources").unwrap().clone();
     cos.update_dict(pages[1].obj, |page| {
@@ -449,8 +449,8 @@ fn deleting_an_added_image_preserves_its_metadata_on_a_page_sharing_the_stream()
 
 fn assert_upright_quadrants(session: &Session, id: DocId, degrees: i64) {
     let doc = session.get(id).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(rendered.error.is_none(), "{:?}", rendered.error);
     let colours = [[240, 20, 20, 255], [20, 180, 20, 255], [20, 20, 240, 255], [230, 180, 20, 255]];
     for ((x, y), colour) in [(80, 90), (120, 90), (80, 110), (120, 110)].into_iter().zip(colours) {
@@ -533,8 +533,8 @@ fn pdf_page_stamps_keep_displayed_orientation_on_rotated_pages() {
             )
             .unwrap();
         let doc = session.get(id).unwrap();
-        let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-        let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+        let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         assert!(rendered.error.is_none(), "{:?}", rendered.error);
         let left = stamp_pixel(&rendered, 80, 100);
         let right = stamp_pixel(&rendered, 120, 100);
@@ -567,7 +567,7 @@ fn pdf_page_stamps_fit_inside_an_explicit_box() {
     assert_eq!(session.get(id).unwrap().info.annotations[1].rect, [100.0, 190.0, 140.0, 210.0]);
 
     let doc = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
-    let page = &baya_pdf_model::pages(&doc)[0];
+    let page = &skaf_model::pages(&doc)[0];
     let annots = doc.resolve(page.dict.get(b"Annots").unwrap());
     let first = annots.as_array().unwrap()[0].as_ref().unwrap();
     let annot = doc.get(first);
@@ -607,7 +607,7 @@ fn a_3d_model_gets_a_fitted_vector_poster_and_a_file_that_is_not_one_is_refused(
     session.apply(id, add(prc)).unwrap();
 
     let doc = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
-    let page = &baya_pdf_model::pages(&doc)[0];
+    let page = &skaf_model::pages(&doc)[0];
     let annots = doc.resolve(page.dict.get(b"Annots").unwrap());
     let [only] = annots.as_array().unwrap().as_slice() else { panic!("the refused model added nothing: {annots:?}") };
     let annot = doc.get(only.as_ref().unwrap());
@@ -689,8 +689,8 @@ fn converting_spots_needs_the_comments_permission() {
 
 pub(crate) fn page_texts(s: &Session, id: DocId) -> Vec<String> {
     let doc = s.get(id).unwrap();
-    let config = baya_pdf_render::RenderConfig { password: doc.password.as_deref().map(Arc::from), ..Default::default() };
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), config);
+    let config = skaf_render::RenderConfig { password: doc.password.as_deref().map(Arc::from), ..Default::default() };
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), config);
     (0..doc.info.pages.len())
         .map(|p| {
             let r = r.render(RenderRequestFor::text(p));
@@ -702,8 +702,8 @@ pub(crate) fn page_texts(s: &Session, id: DocId) -> Vec<String> {
 /// Shorthand for building text-extraction requests.
 struct RenderRequestFor;
 impl RenderRequestFor {
-    fn text(page: usize) -> baya_pdf_render::RenderRequest {
-        baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() }
+    fn text(page: usize) -> skaf_render::RenderRequest {
+        skaf_render::RenderRequest { page, kind: skaf_render::RequestKind::Text, scale: 1.0, ..Default::default() }
     }
 }
 
@@ -776,12 +776,7 @@ trailer << /Root 1 0 R >>
     let mut s = Session::new();
     let id = s.open("cns1.pdf", None, Arc::new(pdf.into_bytes()), None).unwrap();
     let doc = s.get(id).unwrap();
-    doc.set_render_queue(vec![baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    }]);
+    doc.set_render_queue(vec![skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() }]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let viewer = loop {
         if let Some(page) = doc.try_rendered_page() {
@@ -794,11 +789,11 @@ trailer << /Root 1 0 R >>
     let inked = |rgba: &[u8]| rgba.as_chunks::<4>().0.iter().filter(|c| c[0] < 128).count();
     // Whether this machine has a face that can draw the page at all, asked of a renderer with the
     // fallback switched on by hand, so a viewer pool that lost it fails below instead of skipping.
-    let probe = baya_pdf_render::PageRenderer::new(doc.display.clone(), baya_pdf_render::RenderConfig { system_fonts: true, ..Default::default() })
-        .render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let probe = skaf_render::PageRenderer::new(doc.display.clone(), skaf_render::RenderConfig { system_fonts: true, ..Default::default() })
+        .render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(probe.error.is_none(), "{:?}", probe.error);
     if inked(&probe.rgba) < 300 {
-        eprintln!("no installed Traditional Chinese face (or BAYA_PDF_SYSTEM_FONTS=0): skipped");
+        eprintln!("no installed Traditional Chinese face (or SKAF_SYSTEM_FONTS=0): skipped");
         return;
     }
     assert!(inked(&viewer.rgba) > 300, "the viewer's pool draws it with the installed face ({} dark pixels)", inked(&viewer.rgba));
@@ -813,7 +808,7 @@ trailer << /Root 1 0 R >>
     s.reload(id, bytes).unwrap();
     let doc = s.get(id).unwrap();
     assert!(doc.comments_hidden());
-    doc.set_render_queue(vec![baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() }]);
+    doc.set_render_queue(vec![skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() }]);
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     let reloaded = loop {
         if let Some(page) = doc.try_rendered_page() {
@@ -829,7 +824,7 @@ trailer << /Root 1 0 R >>
 #[test]
 fn metadata_edit_keeps_the_renderer_without_changing_page_content() {
     let (mut s, id) = session_with(1);
-    let request = baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() };
+    let request = skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() };
     let render = |session: &Session| {
         let doc = session.get(id).unwrap();
         doc.set_render_queue(vec![request]);
@@ -929,7 +924,7 @@ fn failed_edit_changes_nothing() {
     let (mut s, id) = session_with(2);
     let before = s.get(id).unwrap().bytes.clone();
     let err = s.apply(id, Edit::DeletePages { pages: vec![0, 1] }).unwrap_err();
-    assert_eq!(err, EditError::Organize(baya_pdf_organize::OrganizeError::WouldRemoveAllPages));
+    assert_eq!(err, EditError::Organize(skaf_organize::OrganizeError::WouldRemoveAllPages));
     let doc = s.get(id).unwrap();
     assert!(!doc.dirty);
     assert_eq!(doc.can_undo(), None);
@@ -1075,7 +1070,7 @@ fn save_after_undo_retains_the_latest_saved_revision() {
     assert!(saved.starts_with(rotated.as_slice()), "the saved rotation stays in the file");
     let reopened = craft_pdf::cos::Document::open(saved.clone()).unwrap();
     assert!(reopened.revisions().len() > rotated_revisions, "the title is a newer revision, not a rewrite of the earlier one");
-    assert_eq!(baya_pdf_organize::info(&reopened, "Title").as_deref(), Some("Report"));
+    assert_eq!(skaf_organize::info(&reopened, "Title").as_deref(), Some("Report"));
 
     session.mark_saved(document, saved, None).unwrap();
     let doc = session.get(document).unwrap();
@@ -1126,7 +1121,7 @@ fn layer_choices_survive_edits() {
 
 #[test]
 fn set_layer_actions_toggle_in_order_and_keep_radio_groups() {
-    use baya_pdf_render::LayerOp::{Off, On, Toggle};
+    use skaf_render::LayerOp::{Off, On, Toggle};
     let layer = |n: u32, visible: bool| Layer { id: (n, 0), name: format!("L{n}"), visible, initial: visible };
     let run = |changes: &[(LayerOp, u32)], preserve_rb: bool| {
         // L1 and L2 are a radio-button group; L3 is on its own.
@@ -1180,8 +1175,8 @@ fn set_layer_actions_change_what_renders() {
     // The colours at the middle of the left and right halves, as the document draws now.
     let halves = |s: &Session| {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-        let p = r.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+        let p = r.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
         let at = |x: usize| {
             let i = (50 * p.width as usize + x) * 4;
             p.rgba[i..i + 3].to_vec()
@@ -1207,7 +1202,7 @@ fn set_layer_actions_change_what_renders() {
 fn reset_layers_returns_to_the_files_visibility() {
     // Red (left half, on) and Green (right half, off) are a radio-button group.
     let content = "/OC /R BDC 1 0 0 rg 0 0 50 100 re f EMC /OC /G BDC 0 1 0 rg 50 0 50 100 re f EMC";
-    let pdf = baya_pdf_testkit::Pdf::new()
+    let pdf = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R 6 0 R] /D << /OFF [6 0 R] /RBGroups [[5 0 R 6 0 R]] >> >> >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Properties << /R 5 0 R /G 6 0 R >> >> >>")
@@ -1216,7 +1211,7 @@ fn reset_layers_returns_to_the_files_visibility() {
         .obj("<< /Type /OCG /Name (Green) >>")
         .build();
     // A page drawing on layer Blue, which that file has off.
-    let other = baya_pdf_testkit::Pdf::new()
+    let other = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /OCProperties << /OCGs [5 0 R] /D << /OFF [5 0 R] >> >> >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R /Resources << /Properties << /B 5 0 R >> >> >>")
@@ -1228,8 +1223,8 @@ fn reset_layers_returns_to_the_files_visibility() {
     let shown = |s: &Session| s.get(id).unwrap().info.layers.iter().map(|l| (l.name.clone(), l.visible)).collect::<Vec<_>>();
     let left = |s: &Session| {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-        let p = r.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+        let p = r.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
         let i = (50 * p.width as usize + 25) * 4;
         p.rgba[i..i + 3].to_vec()
     };
@@ -1239,7 +1234,7 @@ fn reset_layers_returns_to_the_files_visibility() {
         bytes: Arc::new(other),
         pages: None,
         at: 1,
-        field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+        field_conflicts: skaf_organize::FieldConflicts::Rename,
     };
     s.apply(id, edit).unwrap();
     let blue = s.get(id).unwrap().info.layers.iter().position(|l| l.name == "Blue").unwrap();
@@ -1396,7 +1391,7 @@ fn combine_extract_split_and_insert_from_file() {
     let eid = s.open_new("Extract.pdf", ex).unwrap();
     assert_eq!(page_texts(&s, eid), ["Page 3", "Page 1"]);
     // Split every 2 pages.
-    let parts = s.split(id, &baya_pdf_organize::SplitBy::PageCount(2)).unwrap();
+    let parts = s.split(id, &skaf_organize::SplitBy::PageCount(2)).unwrap();
     assert_eq!(parts.iter().map(|(a, b, _)| (*a, *b)).collect::<Vec<_>>(), [(1, 2), (3, 3)]);
     // Insert pages from a file, undoably, into the open document.
     s.apply(
@@ -1406,7 +1401,7 @@ fn combine_extract_split_and_insert_from_file() {
             bytes: other,
             pages: Some(vec![1]),
             at: 1,
-            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+            field_conflicts: skaf_organize::FieldConflicts::Rename,
         },
     )
     .unwrap();
@@ -1421,7 +1416,7 @@ fn combine_extract_split_and_insert_from_file() {
             bytes: Arc::new(b"nope".to_vec()),
             pages: None,
             at: 0,
-            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+            field_conflicts: skaf_organize::FieldConflicts::Rename,
         },
     );
     assert!(matches!(bad, Err(EditError::Source(_))));
@@ -1477,7 +1472,7 @@ fn insert_from_file_renames_colliding_fields_and_notes_it() {
             bytes: Arc::new(form_with_field("Text1")),
             pages: None,
             at: 1,
-            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+            field_conflicts: skaf_organize::FieldConflicts::Rename,
         },
     )
     .unwrap();
@@ -1503,13 +1498,13 @@ fn combine_reports_renamed_fields_and_can_merge() {
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let sources: Vec<CombineSource> =
         vec![("a.pdf".into(), Arc::new(form_with_field("Text1")), None), ("b.pdf".into(), Arc::new(form_with_field("Text1")), None)];
-    let out = s.combine_unlocked_reporting(&sources, &[], baya_pdf_organize::FieldConflicts::Rename).unwrap();
+    let out = s.combine_unlocked_reporting(&sources, &[], skaf_organize::FieldConflicts::Rename).unwrap();
     assert_eq!(out.renamed_fields, [("Text1".to_string(), "Text1-1".to_string())]);
     let cid = s.open_new("Combined.pdf", out.bytes).unwrap();
     let doc = s.get(cid).unwrap();
     let names: Vec<&str> = doc.form.iter().map(|f| f.name.as_str()).collect();
     assert_eq!(names, ["Text1", "Text1-1"]);
-    let merged = s.combine_unlocked_reporting(&sources, &[], baya_pdf_organize::FieldConflicts::Merge).unwrap();
+    let merged = s.combine_unlocked_reporting(&sources, &[], skaf_organize::FieldConflicts::Merge).unwrap();
     assert!(merged.renamed_fields.is_empty(), "merge renames nothing");
 }
 
@@ -1665,7 +1660,7 @@ fn a_page_with_a_form_field_shown_twice_keeps_one_field() {
     // result had two fields named "shared", filled in separately.
     use craft_pdf::cos::{Dict, Document, Object, PdfString};
     let mut doc = Document::open(Arc::new(fixture(2))).unwrap();
-    let pages: Vec<_> = baya_pdf_organize::pages(&doc).unwrap().into_iter().map(|p| p.obj).collect();
+    let pages: Vec<_> = skaf_organize::pages(&doc).unwrap().into_iter().map(|p| p.obj).collect();
     let field = doc.add(Object::Null);
     let widgets: Vec<_> = pages
         .iter()
@@ -1697,8 +1692,8 @@ fn a_page_with_a_form_field_shown_twice_keeps_one_field() {
     let sources: Vec<CombineSource> = vec![("form".into(), bytes.clone(), Some("1-2".into())), ("form".into(), bytes, Some("1".into()))];
     let out = s.combine_grouped(&sources, &[1, 1], &[]).unwrap();
     let mut out = Document::open(out).unwrap();
-    baya_pdf_forms::set_value(&mut out, "shared", &baya_pdf_forms::FieldValue::Text("Grace".into())).unwrap();
-    let fields = baya_pdf_forms::fields(&out);
+    skaf_forms::set_value(&mut out, "shared", &skaf_forms::FieldValue::Text("Grace".into())).unwrap();
+    let fields = skaf_forms::fields(&out);
     assert!(
         !fields.is_empty() && fields.iter().all(|f| f.name == "shared" && f.value == ["Grace"]),
         "one field, one value: {:?}",
@@ -1709,7 +1704,7 @@ fn a_page_with_a_form_field_shown_twice_keeps_one_field() {
     let listed = form.get(b"Fields").and_then(|f| f.as_array()).cloned().unwrap();
     assert_eq!(listed.len(), 1, "the field isn't copied again for the repeated page");
     // Its widgets: one on each of the three pages, each belonging to its own page.
-    let out_pages: Vec<_> = baya_pdf_organize::pages(&out).unwrap().into_iter().map(|p| p.obj).collect();
+    let out_pages: Vec<_> = skaf_organize::pages(&out).unwrap().into_iter().map(|p| p.obj).collect();
     let kids = out.resolve(&listed[0]).as_dict().and_then(|f| f.get(b"Kids").and_then(|k| k.as_array()).cloned()).unwrap();
     assert_eq!(kids.len(), 3);
     let mut on: Vec<_> = kids.iter().map(|k| out.resolve(k).as_dict().and_then(|w| w.reference(b"P")).unwrap()).collect();
@@ -1811,7 +1806,7 @@ fn extraction_permissions_refuse_any_except_extract_on_every_revision() {
     let permissions = session.get(r2_id).unwrap().permissions().unwrap();
     assert!(permissions.assemble() && !permissions.extract_pages(), "revision 2, /P={:#x}", permissions.bits);
     assert_eq!(session.extract(r2_id, &[0]), Err(EditError::NotPermitted("extracting pages")));
-    assert_eq!(session.split(r2_id, &baya_pdf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
+    assert_eq!(session.split(r2_id, &skaf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
     assert_eq!(crate::combine_source_check(&r2, None), Err(crate::SourceProblem::NotPermitted));
 }
 
@@ -1826,7 +1821,7 @@ fn extraction_permissions_cover_revision_three_to_six_and_leave_no_partial_outpu
     let id = restricted.open("restricted.pdf", None, bytes.clone(), None).unwrap();
     let before = restricted.get(id).unwrap().bytes.clone();
     assert_eq!(restricted.extract(id, &[0]), Err(EditError::NotPermitted("extracting pages")));
-    assert_eq!(restricted.split(id, &baya_pdf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
+    assert_eq!(restricted.split(id, &skaf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
     assert_eq!(restricted.split_by_size(id, 1), Err(EditError::NotPermitted("splitting the document")));
     let doc = restricted.get(id).unwrap();
     assert_eq!(doc.info.pages.len(), 2);
@@ -1836,7 +1831,7 @@ fn extraction_permissions_cover_revision_three_to_six_and_leave_no_partial_outpu
     let sources = vec![("restricted.pdf".into(), bytes.clone(), None)];
     assert!(matches!(restricted.combine_unlocked(&sources, &[None]), Err(EditError::Source(_))));
     let combined = restricted.combine_unlocked(&sources, &[Some("boss")]).unwrap();
-    assert_eq!(baya_pdf_organize::page_count(&craft_pdf::cos::Document::open(combined).unwrap()).unwrap(), 2);
+    assert_eq!(skaf_organize::page_count(&craft_pdf::cos::Document::open(combined).unwrap()).unwrap(), 2);
 }
 
 /// A file under "Any except extracting pages" (#5081) is refused as an Insert Pages or Replace
@@ -1852,7 +1847,7 @@ fn extraction_permissions_refuse_a_restricted_page_source() {
         bytes: bytes.clone(),
         pages: None,
         at: 1,
-        field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+        field_conflicts: skaf_organize::FieldConflicts::Rename,
     };
     assert!(matches!(destination.apply(dest, insert), Err(EditError::Source(_))));
     assert_eq!(destination.get(dest).unwrap().bytes, plain, "a refused insert leaves the destination untouched");
@@ -1874,7 +1869,7 @@ fn extraction_permissions_yield_to_the_owner_password() {
     let owner_id = owner.open("restricted.pdf", None, bytes, Some("boss")).unwrap();
     assert!(owner.get(owner_id).unwrap().permissions().unwrap().extract_pages());
     assert!(owner.extract(owner_id, &[0]).is_ok());
-    assert_eq!(owner.split(owner_id, &baya_pdf_organize::SplitBy::PageCount(1)).unwrap().len(), 2);
+    assert_eq!(owner.split(owner_id, &skaf_organize::SplitBy::PageCount(1)).unwrap().len(), 2);
     assert_eq!(owner.split_by_size(owner_id, 1).unwrap().len(), 2);
 }
 
@@ -1897,7 +1892,7 @@ fn pages_under_the_same_protection_are_inserted_without_page_extraction() {
         bytes: bytes.clone(),
         pages: None,
         at,
-        field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+        field_conflicts: skaf_organize::FieldConflicts::Rename,
     };
     // Its own bytes, as Paste inserts them after a cut or copy.
     same.apply(same_id, insert("same.pdf", &bytes, 2)).unwrap();
@@ -1919,7 +1914,7 @@ fn pages_under_the_same_protection_are_inserted_without_page_extraction() {
     assert_eq!(same.get(same_id).unwrap().info.pages.len(), 7);
     let saved = same.save_bytes(same_id).unwrap();
     let reopened = craft_pdf::cos::Document::open_with_password(saved, None).unwrap();
-    assert_eq!(baya_pdf_organize::page_count(&reopened).unwrap(), 7);
+    assert_eq!(skaf_organize::page_count(&reopened).unwrap(), 7);
     assert!(!reopened.permissions().unwrap().extract_pages(), "same-protection assembly keeps the extraction restriction");
 
     // Neither an unprotected document nor one under other protection takes them.
@@ -1959,7 +1954,7 @@ fn page_extraction_needs_the_copy_permission_on_every_revision() {
         assert!(permissions.assemble() && !permissions.extract_pages(), "{algorithm:?}");
         assert!(s.get(id).unwrap().allows_assembly() && !s.get(id).unwrap().allows_page_extraction(), "{algorithm:?}");
         assert_eq!(s.extract(id, &[0]), Err(EditError::NotPermitted("extracting pages")), "{algorithm:?}");
-        assert_eq!(s.split(id, &baya_pdf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
+        assert_eq!(s.split(id, &skaf_organize::SplitBy::PageCount(1)), Err(EditError::NotPermitted("splitting the document")));
         assert_eq!(crate::combine_source_check(&bytes, None), Err(crate::SourceProblem::NotPermitted), "{algorithm:?}");
         assert_eq!(crate::combine_source_check(&bytes, Some("boss")), Ok(()), "{algorithm:?}");
         let owner = s.open("no-copy.pdf", None, bytes, Some("boss")).unwrap();
@@ -2334,7 +2329,7 @@ fn render_password_for_recovers_the_user_password_of_older_revisions() {
         let owner = crate::render_password_for(bytes.clone(), Some("o"));
         let expected = if alg == craft_pdf::cos::Algorithm::Aes256 { "o" } else { "u" };
         assert_eq!(owner.as_deref(), Some(expected), "{alg:?}");
-        assert!(baya_pdf_render::inspect(bytes.clone(), owner.as_deref()).is_ok(), "{alg:?}: the renderer opens it");
+        assert!(skaf_render::inspect(bytes.clone(), owner.as_deref()).is_ok(), "{alg:?}: the renderer opens it");
         assert_eq!(crate::render_password_for(bytes.clone(), Some("u")).as_deref(), Some("u"), "{alg:?}");
         assert_eq!(crate::render_password_for(bytes.clone(), Some("wrong")).as_deref(), Some("wrong"), "{alg:?}");
         assert_eq!(crate::render_password_for(bytes, None), None, "{alg:?}");
@@ -2398,7 +2393,7 @@ fn recovered_documents_reopen_unsaved_at_their_original_path() {
     assert!(s2.autosave_docs().any(|(d, _, dirty)| d == rid && dirty), "listed as unsaved work");
 }
 
-fn outline_titles(items: &[baya_pdf_render::OutlineItem]) -> Vec<String> {
+fn outline_titles(items: &[skaf_render::OutlineItem]) -> Vec<String> {
     items
         .iter()
         .map(|o| {
@@ -2494,7 +2489,7 @@ fn styled_headings_fixture() -> Vec<u8> {
     // Two sections on one row, the right one drawn first: read from the left.
     let page3 = "BT /FB 14 Tf 300 500 Td (Right part) Tj ET BT /FB 14 Tf 72 500 Td (Left part) Tj ET";
     let fonts = "/Font << /FB 6 0 R /FR 7 0 R /FS 8 0 R >>";
-    baya_pdf_testkit::Pdf::new()
+    skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj(format!("<< /Type /Pages /Kids [3 0 R 4 0 R 10 0 R] /Count 3 /MediaBox [0 0 612 792] /Resources << {fonts} >> >>"))
         .obj("<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>")
@@ -2538,7 +2533,7 @@ fn bookmarks_from_text_styles_nest_the_headings_and_undo() {
     );
     let first = &outline[0].children[0];
     match first.view {
-        baya_pdf_render::DestView::Xyz { left: None, top: Some(top), zoom: None } => {
+        skaf_render::DestView::Xyz { left: None, top: Some(top), zoom: None } => {
             assert!((700.0..720.0).contains(&top), "the top of the heading's line: {top}")
         }
         ref v => panic!("{v:?}"),
@@ -2553,7 +2548,7 @@ fn bookmarks_from_text_styles_nest_the_headings_and_undo() {
     // Nothing chosen, or a style no text is in: refused, nothing changes.
     let err = s.apply(id, Edit::BookmarksFromTextStyles { levels: vec![] }).unwrap_err();
     assert!(err.to_string().contains("at least one bookmark level"), "{err}");
-    let unused = baya_pdf_engine_style(&section, 30.0);
+    let unused = skaf_engine_style(&section, 30.0);
     let err = s.apply(id, Edit::BookmarksFromTextStyles { levels: vec![unused] }).unwrap_err();
     assert!(err.to_string().contains("no text is set in the chosen styles"), "{err}");
     assert!(s.get(id).unwrap().info.outline.is_empty());
@@ -2568,7 +2563,7 @@ fn bookmarks_from_text_styles_refuse_one_style_for_two_levels() {
     let id = s.open("styled.pdf", None, Arc::new(styled_headings_fixture()), None).unwrap();
     let styles = s.get(id).unwrap().text_styles();
     let (chapter, section) = (styles[0].style.clone(), styles[1].style.clone());
-    let near = baya_pdf_engine_style(&section, section.size + 0.1);
+    let near = skaf_engine_style(&section, section.size + 0.1);
     for levels in [vec![chapter.clone(), chapter.clone()], vec![chapter.clone(), section.clone(), near]] {
         let n = levels.len();
         let err = s.apply(id, Edit::BookmarksFromTextStyles { levels }).unwrap_err();
@@ -2609,7 +2604,7 @@ fn bookmarks_from_text_styles_need_copying_permission() {
 #[test]
 fn headings_in_two_columns_are_two_bookmarks() {
     let page = "BT /FB 14 Tf 72 700 Td (Left heading) Tj ET BT /FB 14 Tf 320 690 Td (Right heading) Tj ET";
-    let bytes = baya_pdf_testkit::Pdf::new()
+    let bytes = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] /Resources << /Font << /FB 5 0 R >> >> >>")
         .obj("<< /Type /Page /Parent 2 0 R /Contents 4 0 R >>")
@@ -2637,7 +2632,7 @@ fn style_bookmarks_go_to_the_displayed_heading_top_on_turned_pages() {
         (270, "0 0 600 400", "0 -1 1 0 470 310"),
     ];
     let mut pdf =
-        baya_pdf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R] /Count 4 >>");
+        skaf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R] /Count 4 >>");
     for (i, (rotate, media, tm)) in pages.iter().enumerate() {
         let content = format!("BT /F1 20 Tf {tm} Tm (Birch Survey) Tj ET");
         pdf = pdf
@@ -2658,7 +2653,7 @@ fn style_bookmarks_go_to_the_displayed_heading_top_on_turned_pages() {
     // The displayed top of the heading, from the upright page.
     let top_of_heading = {
         let cos = craft_pdf::cos::Document::open(doc.bytes.clone()).unwrap();
-        let line = &baya_pdf_edit::text_lines(&cos, 0).unwrap()[0];
+        let line = &skaf_edit::text_lines(&cos, 0).unwrap()[0];
         600.0 - line.rect[1].max(line.rect[3]) as f32
     };
     assert!((110.0..115.0).contains(&top_of_heading), "{top_of_heading}");
@@ -2667,7 +2662,7 @@ fn style_bookmarks_go_to_the_displayed_heading_top_on_turned_pages() {
         assert_eq!(page.rotation, pages[i].0);
         let [want_left, want_top] = page.xyz_for_view(None, Some(top_of_heading));
         match kid.view {
-            baya_pdf_render::DestView::Xyz { left, top, zoom: None } => {
+            skaf_render::DestView::Xyz { left, top, zoom: None } => {
                 let near = |got: Option<f32>, want: Option<f32>| match (got, want) {
                     (None, None) => true,
                     (Some(g), Some(w)) => (g - w).abs() < 1.0,
@@ -2722,7 +2717,7 @@ fn turned_headings_session(cropped: bool) -> (Session, DocId) {
         (270, boxes, "0 -1 1 0", |x, y| (650.0 - y, 640.0 - x)),
     ];
     let mut pdf =
-        baya_pdf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R] /Count 4 >>");
+        skaf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [3 0 R 5 0 R 7 0 R 9 0 R] /Count 4 >>");
     for (i, (rotate, boxes, prefix, place)) in (if cropped { crop } else { plain }).iter().enumerate() {
         let content: String = lines
             .iter()
@@ -2756,7 +2751,7 @@ fn check_turned_headings(s: &Session, id: DocId, cropped: bool) {
     let cos = craft_pdf::cos::Document::open(doc.bytes.clone()).unwrap();
     let upright = &doc.info.pages[0];
     let mut found: Vec<_> =
-        baya_pdf_edit::text_lines(&cos, 0).unwrap().into_iter().map(|l| upright.user_to_view(0.0, l.rect[3].max(l.rect[1]) as f32)[1]).collect();
+        skaf_edit::text_lines(&cos, 0).unwrap().into_iter().map(|l| upright.user_to_view(0.0, l.rect[3].max(l.rect[1]) as f32)[1]).collect();
     found.sort_by(f32::total_cmp);
     // Alpha, Beta Two (the upper line of its heading), Gamma: three of the four lines.
     let tops = [found[0], found[1], found[3]];
@@ -2769,7 +2764,7 @@ fn check_turned_headings(s: &Session, id: DocId, cropped: bool) {
             _ => false,
         };
         match kid.view {
-            baya_pdf_render::DestView::Xyz { left, top, .. } => {
+            skaf_render::DestView::Xyz { left, top, .. } => {
                 assert!(
                     near(left, want_left) && near(top, want_top),
                     "rotate {} {} (cropped: {cropped}): got {left:?} {top:?}, want {want_left:?} {want_top:?}",
@@ -2783,7 +2778,7 @@ fn check_turned_headings(s: &Session, id: DocId, cropped: bool) {
 }
 
 /// `style` at another size.
-fn baya_pdf_engine_style(style: &text_style_bookmarks::TextStyle, size: f64) -> text_style_bookmarks::TextStyle {
+fn skaf_engine_style(style: &text_style_bookmarks::TextStyle, size: f64) -> text_style_bookmarks::TextStyle {
     text_style_bookmarks::TextStyle { size, ..style.clone() }
 }
 
@@ -2791,7 +2786,7 @@ fn baya_pdf_engine_style(style: &text_style_bookmarks::TextStyle, size: f64) -> 
 fn number_pages_shows_in_the_viewer_and_undoes() {
     let (mut s, id) = session_with(5);
     let labels = |s: &Session| s.get(id).unwrap().info.pages.iter().map(|p| p.label.clone()).collect::<Vec<_>>();
-    use baya_pdf_organize::LabelStyle;
+    use skaf_organize::LabelStyle;
     s.apply(id, Edit::NumberPages { from: 0, to: 1, style: LabelStyle::LowerRoman, prefix: String::new(), first: 1 }).unwrap();
     s.apply(id, Edit::NumberPages { from: 2, to: 4, style: LabelStyle::Decimal, prefix: "§".into(), first: 10 }).unwrap();
     // The inspector (lopdf-based, independent) formats them the same way.
@@ -2804,8 +2799,8 @@ fn number_pages_shows_in_the_viewer_and_undoes() {
 /// RGBA of the pixel at PDF point (x, y) on `page`, rendered at 1 px/pt (page height 300).
 fn pixel(s: &Session, id: DocId, page: usize, x: u32, y: u32) -> [u8; 4] {
     let doc = s.get(id).unwrap();
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    let out = r.render(baya_pdf_render::RenderRequest { page, scale: 1.0, ..Default::default() });
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    let out = r.render(skaf_render::RenderRequest { page, scale: 1.0, ..Default::default() });
     assert!(out.error.is_none(), "{:?}", out.error);
     let i = (((300 - y) * out.width + x) * 4) as usize;
     out.rgba[i..i + 4].try_into().unwrap()
@@ -3007,7 +3002,7 @@ fn sticky_note_print_flags_survive_edits_and_saving() {
     session.apply(id, rect_comment(0, [80.0, 80.0, 120.0, 120.0])).unwrap();
     let saved_flags = |session: &Session| {
         let doc = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
-        let page = baya_pdf_model::page_at(&doc, 0).unwrap();
+        let page = skaf_model::page_at(&doc, 0).unwrap();
         let annots = doc.resolve(page.dict.get(b"Annots").unwrap());
         annots
             .as_array()
@@ -3021,8 +3016,8 @@ fn sticky_note_print_flags_survive_edits_and_saving() {
     assert_eq!(session.get(id).unwrap().note_printable(0, 2), None);
     let printed_subtypes = |session: &Session| {
         let mut doc = craft_pdf::cos::Document::open(session.save_bytes(id).unwrap()).unwrap();
-        baya_pdf_print::keep_printed(&mut doc, baya_pdf_print::Content::DocumentAndMarkups);
-        baya_pdf_annot::summaries(&doc).into_iter().map(|a| a.subtype).collect::<Vec<_>>()
+        skaf_print::keep_printed(&mut doc, skaf_print::Content::DocumentAndMarkups);
+        skaf_annot::summaries(&doc).into_iter().map(|a| a.subtype).collect::<Vec<_>>()
     };
     assert_eq!(printed_subtypes(&session), ["Square"]);
     session.apply(id, Edit::SetNotePrintable { page: 0, index: 0, printable: true }).unwrap();
@@ -3273,7 +3268,7 @@ fn permissions_password_restricts_others_but_not_this_session() {
 /// it needs the same rights as removing security, not just the right to make changes (#3921).
 #[test]
 fn convert_to_pdfa_needs_the_owners_rights_on_an_encrypted_document() {
-    let pdfa = || Edit::ConvertPdfA { level: baya_pdf_preflight::Level::A2b };
+    let pdfa = || Edit::ConvertPdfA { level: skaf_preflight::Level::A2b };
     let refused = Err(EditError::NotPermitted("removing the encryption, which PDF/A forbids"));
     // Changes allowed; printing (bit 3) and copying (bit 5) withheld.
     let bytes = protected("pw", "owner", !((1 << 2) | (1 << 4)));
@@ -3325,7 +3320,7 @@ fn combine_source_check_says_why_a_file_cannot_be_combined() {
     let out = s.combine_unlocked(&sources, &[Some("owner"), Some("boss")]).unwrap();
     let combined = craft_pdf::cos::Document::open(out).unwrap();
     assert!(combined.permissions().is_none(), "the combined file is not encrypted");
-    assert_eq!(baya_pdf_organize::page_count(&combined).unwrap(), 2);
+    assert_eq!(skaf_organize::page_count(&combined).unwrap(), 2);
     assert!(matches!(crate::combine_source_check(&Arc::new(b"not a pdf".to_vec()), None), Err(crate::SourceProblem::Unreadable(_))));
 }
 
@@ -3541,7 +3536,7 @@ fn password_field_values_are_kept_in_memory_but_written_to_no_file() {
     let id = s.open("form.pdf", None, Arc::new(fixture.into_bytes()), None).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "name".into(), value: FieldValue::Text("hunter2".into()) }).unwrap();
     let field = s.get(id).unwrap().form.iter().find(|f| f.name == "name").cloned().unwrap();
-    assert!(field.has(baya_pdf_forms::flags::PASSWORD));
+    assert!(field.has(skaf_forms::flags::PASSWORD));
     assert_eq!(field.value, vec!["hunter2".to_string()], "the open document keeps the value");
     assert!(appears_in_pdf(&s.get(id).unwrap().bytes, "hunter2"), "the working bytes do hold it (the test can see it)");
 
@@ -3657,7 +3652,7 @@ fn normal_appearance(doc: &craft_pdf::cos::Document, num: u32) -> String {
 /// #5939 review: the first signature removes `/NeedAppearances`, so the fields are drawn from
 /// their values first; without that, `name` and `town` would show their empty placeholders. A
 /// field whose own appearance draws its value keeps it rather than get a `?` for `北`, which no
-/// font Baya PDF draws with has; `ň` is drawn from the bundled Inter face (#6822).
+/// font Skaf draws with has; `ň` is drawn from the bundled Inter face (#6822).
 #[test]
 fn the_first_signature_draws_the_fields_need_appearances_left_to_the_viewer() {
     let p12 = std::fs::read(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/ec-p256.p12")).unwrap();
@@ -3667,7 +3662,7 @@ fn the_first_signature_draws_the_fields_need_appearances_left_to_the_viewer() {
     let id = s.open("form.pdf", None, Arc::new(need_appearances_form()), None).unwrap();
     let signed = s.sign(id, &digital_id, SignOptions { rect: None, ..SignOptions::default() }).unwrap();
     let doc = craft_pdf::cos::Document::open(signed.clone()).unwrap();
-    assert!(!baya_pdf_forms::need_appearances(&doc));
+    assert!(!skaf_forms::need_appearances(&doc));
     assert!(normal_appearance(&doc, 4).contains("(Ada Lovelace) Tj"), "{}", normal_appearance(&doc, 4));
     let town = normal_appearance(&doc, 5);
     assert!(town.contains("(Plze) Tj") && town.contains("/PCLa") && !town.contains('?'), "{town}");
@@ -3716,7 +3711,7 @@ fn a_later_signature_leaves_need_appearances_forms_alone() {
     let id = s.open("flagged.pdf", None, flagged.clone(), None).unwrap();
     let second = s.sign(id, &digital_id, SignOptions { rect: None, ..SignOptions::default() }).unwrap();
     let (before, after) = (craft_pdf::cos::Document::open(flagged).unwrap(), craft_pdf::cos::Document::open(second.clone()).unwrap());
-    assert!(baya_pdf_forms::need_appearances(&after));
+    assert!(skaf_forms::need_appearances(&after));
     let widget = |d: &craft_pdf::cos::Document| d.get(craft_pdf::cos::ObjRef::new(4, 0));
     assert_eq!(widget(&after), widget(&before));
     assert_eq!(normal_appearance(&after, 4), "/Tx BMC EMC");
@@ -3729,7 +3724,7 @@ fn a_later_signature_leaves_need_appearances_forms_alone() {
 /// but is written to no file — neither on the widget nor in the XFA datasets stream.
 #[test]
 fn xfa_password_field_values_are_not_saved_in_datasets_or_widgets() {
-    let xfa_pdf = baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(""));
+    let xfa_pdf = skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(""));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("xfa.pdf", None, Arc::new(xfa_pdf), None).unwrap();
     let pin_name = s.get(id).unwrap().form.iter().find(|f| f.name.contains("pin")).unwrap().name.clone();
@@ -3739,7 +3734,7 @@ fn xfa_password_field_values_are_not_saved_in_datasets_or_widgets() {
     s.apply(id, Edit::SetFieldValue { name: pin_name.clone(), value: FieldValue::Text("hunter2".into()) }).unwrap();
 
     let field = s.get(id).unwrap().form.iter().find(|f| f.name == pin_name).cloned().unwrap();
-    assert!(field.has(baya_pdf_forms::flags::PASSWORD));
+    assert!(field.has(skaf_forms::flags::PASSWORD));
     assert_eq!(field.value, vec!["hunter2".to_string()], "the open document keeps the value");
     assert!(appears_in_pdf(&s.get(id).unwrap().bytes, "hunter2"), "the working bytes hold the live datasets");
     assert!(!appears_in_pdf(&s.get(id).unwrap().bytes, "secret1"), "the first edit's datasets stream was replaced in place");
@@ -3784,11 +3779,11 @@ fn xfa_password_field_values_are_not_saved_in_datasets_or_widgets() {
 
     // A relayout (`rerender`) after typing a password frees the replaced generated widget and its
     // masked appearance stream so neither remains in the overlay when saving.
-    let relayout_xml = baya_pdf_xfa::fixtures::fields_template("").replace(
+    let relayout_xml = skaf_xfa::fixtures::fields_template("").replace(
         r#"<subform name="page1" layout="tb">"#,
         r#"<subform name="page1" layout="tb"><field name="grow" w="2in"><ui><textEdit multiLine="1"/></ui></field>"#,
     );
-    let id2 = s.open("relayout.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&relayout_xml)), None).unwrap();
+    let id2 = s.open("relayout.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&relayout_xml)), None).unwrap();
     let pin2 = s.get(id2).unwrap().form.iter().find(|f| f.name.contains("pin")).unwrap().name.clone();
     let grow2 = s.get(id2).unwrap().form.iter().find(|f| f.name.contains("grow")).unwrap().name.clone();
     s.apply(id2, Edit::SetFieldValue { name: pin2, value: FieldValue::Text("s3cr3t!".into()) }).unwrap();
@@ -3824,7 +3819,7 @@ fn a_value_its_font_cannot_draw_is_reported_by_the_edit_that_drew_it() {
     fill(&mut s, "name", FieldValue::Text("Ada".into())).unwrap();
     assert!(s.get(id).unwrap().edit_notices.is_empty());
     let saved = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    assert!(baya_pdf_forms::need_appearances(&saved));
+    assert!(skaf_forms::need_appearances(&saved));
 }
 
 #[test]
@@ -3876,7 +3871,7 @@ fn comment_edits_refresh_the_list_exactly_as_a_full_inspection_would() {
     s.apply(id, Edit::DeleteAnnotation { page: 1, index: 0 }).unwrap();
     s.undo(id).unwrap();
     let d = s.get(id).unwrap();
-    let full = baya_pdf_render::inspect(d.bytes.clone(), None).unwrap();
+    let full = skaf_render::inspect(d.bytes.clone(), None).unwrap();
     assert_eq!(format!("{:?}", d.info.annotations), format!("{:?}", full.annotations));
     assert_eq!(d.info.file_size, full.file_size);
     assert_eq!(d.info.annotations.len(), 7);
@@ -3890,8 +3885,8 @@ fn form_edits_refresh_field_values_without_a_full_inspection() {
     s.apply(id, Edit::SetFieldValue { name: "name".into(), value: FieldValue::Text("Ada".into()) }).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "ok".into(), value: FieldValue::Check(true) }).unwrap();
     let d = s.get(id).unwrap();
-    let full = baya_pdf_render::inspect(d.bytes.clone(), None).unwrap();
-    let values = |fs: &[baya_pdf_render::Field]| fs.iter().map(|f| (f.name.clone(), f.value.clone())).collect::<Vec<_>>();
+    let full = skaf_render::inspect(d.bytes.clone(), None).unwrap();
+    let values = |fs: &[skaf_render::Field]| fs.iter().map(|f| (f.name.clone(), f.value.clone())).collect::<Vec<_>>();
     assert_eq!(values(&d.info.fields), values(&full.fields));
     assert_eq!(values(&d.info.fields), [("name".to_string(), Some("Ada".to_string())), ("ok".to_string(), Some("Yes".to_string()))]);
 }
@@ -3945,7 +3940,7 @@ fn multiselect_choice_indices_stay_sorted_through_engine_save_and_reopen() {
     assert_eq!(s.get(id).unwrap().form[0].value, chosen, "the live engine keeps selection order");
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let all = baya_pdf_forms::fields(&cos);
+    let all = skaf_forms::fields(&cos);
     let list = all.iter().find(|field| field.name == "toppings").unwrap();
     let object = cos.get(list.obj);
     let indices = object.as_dict().unwrap().get(b"I").unwrap().as_array().unwrap();
@@ -4128,11 +4123,11 @@ fn one_line_page_with(resources: &str, stream_entries: &str, body: &str) -> Vec<
 /// Put a redaction mark over `needle` where page 1 shows it, as Find text and redact does.
 fn mark_shown_text(s: &mut Session, id: DocId, needle: &str) {
     let doc = s.get(id).unwrap();
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), baya_pdf_render::RenderConfig::default());
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), skaf_render::RenderConfig::default());
     let text = r.render(RenderRequestFor::text(0)).text.expect("the page has text");
     let range = text.find(needle).pop().expect("the page shows the text");
     let info = &doc.info.pages[0];
-    let quads = text.line_rects(range).into_iter().map(|v| baya_pdf_annot::rect_quad(info.view_rect_to_user(v).map(f64::from))).collect();
+    let quads = text.line_rects(range).into_iter().map(|v| skaf_annot::rect_quad(info.view_rect_to_user(v).map(f64::from))).collect();
     let shape = Shape::Redact { quads, overlay: String::new(), look: Default::default() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
@@ -4152,15 +4147,15 @@ fn the_renderer_check_refuses_text_still_shown_under_a_mark() {
     mark_shown_text(&mut s, id, "SECRET42");
     let doc = s.get(id).unwrap();
     let mut cos = doc.editor.as_ref().unwrap().cos.clone();
-    let model = baya_pdf_model::pages(&cos);
-    let marks: Vec<_> = baya_pdf_redact::marks(&cos).into_iter().filter_map(|m| model.get(m.page).map(|p| (p.obj, m))).collect();
+    let model = skaf_model::pages(&cos);
+    let marks: Vec<_> = skaf_redact::marks(&cos).into_iter().filter_map(|m| model.get(m.page).map(|p| (p.obj, m))).collect();
     let refused = |cos: &craft_pdf::cos::Document| {
         let shown = shown_under_redactions(cos, &marks, &[], None);
-        matches!(shown, Err(EditError::Redact(baya_pdf_redact::RedactError::Residue(n))) if n > 0)
+        matches!(shown, Err(EditError::Redact(skaf_redact::RedactError::Residue(n))) if n > 0)
     };
     assert!(refused(&cos));
     // The page's contents as an array, as they are once an apply has added its overlay.
-    let page = baya_pdf_model::pages(&cos).swap_remove(0);
+    let page = skaf_model::pages(&cos).swap_remove(0);
     let contents = page.dict.get(b"Contents").cloned().unwrap();
     cos.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), craft_pdf::cos::Object::Array(vec![contents]))).unwrap();
     assert!(refused(&cos), "the labelled input stream was not checked");
@@ -4270,8 +4265,7 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
     let page = one_line_page("", "/Span <</ActualText (SECRET42)>> BDC 20 150 m 140 150 l 140 170 l 20 170 l h f EMC");
     let id = s.open("outlines.pdf", None, Arc::new(page), None).unwrap();
     assert_eq!(page_texts(&s, id), ["SECRET42"]);
-    let shape =
-        Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact { quads: vec![skaf_annot::rect_quad([10.0, 140.0, 90.0, 180.0])], overlay: String::new(), look: Default::default() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4285,8 +4279,7 @@ fn a_word_drawn_as_outlines_is_redacted_with_its_name() {
 fn redaction_marks_apply_for_good_and_undo() {
     let (mut s, id) = session_with(2);
     // "Page 1" at 24 pt from x 20: the "1" starts near x 82.7 (Helvetica widths).
-    let shape =
-        Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact { quads: vec![skaf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: String::new(), look: Default::default() };
     let mark =
         Edit::AddAnnotation(NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() });
     s.apply(id, mark).unwrap();
@@ -4315,11 +4308,8 @@ const MARK_TRACES: [&str; 5] = ["/Redact", "MARKED OVERLAY", "Mark Author", "REP
 
 /// A redaction mark on page 1 (the first annotation there) and a reply to it.
 fn mark_with_reply(s: &mut Session, id: DocId) {
-    let shape = Shape::Redact {
-        quads: vec![baya_pdf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])],
-        overlay: "MARKED OVERLAY".into(),
-        look: Default::default(),
-    };
+    let shape =
+        Shape::Redact { quads: vec![skaf_annot::rect_quad([80.0, 140.0, 100.0, 180.0])], overlay: "MARKED OVERLAY".into(), look: Default::default() };
     let mark = Edit::AddAnnotation(NewAnnotation {
         page: 0,
         style: Style::default_for(&shape),
@@ -4350,7 +4340,7 @@ fn removed_redaction_marks_are_not_saved() {
         let mut reopened = Session::new();
         let back = reopened.open("saved.pdf", None, saved.clone(), None).unwrap();
         assert_eq!(page_texts(&reopened, back), ["Page 1"]);
-        let page = baya_pdf_model::pages(&reopened.get(back).unwrap().editor.as_ref().unwrap().cos).swap_remove(0);
+        let page = skaf_model::pages(&reopened.get(back).unwrap().editor.as_ref().unwrap().cos).swap_remove(0);
         assert!(!page.dict.contains(b"Annots"), "clear: {clear}");
 
         // Undo past that save brings the mark back, under the number the saved file left free.
@@ -4362,7 +4352,7 @@ fn removed_redaction_marks_are_not_saved() {
         let d = reopened.get(back).unwrap();
         assert!(d.info.warnings.is_empty() && d.editor.as_ref().unwrap().cos.repair_log().is_empty(), "{:?}", d.info.warnings);
         assert_eq!(d.redaction_marks(), 1, "clear: {clear}");
-        let marks = baya_pdf_redact::marks(&d.editor.as_ref().unwrap().cos);
+        let marks = skaf_redact::marks(&d.editor.as_ref().unwrap().cos);
         assert_eq!(marks.first().map(|m| m.overlay.as_str()), Some("MARKED OVERLAY"));
     }
 }
@@ -4392,9 +4382,9 @@ fn removed_redaction_marks_are_not_signed() {
 fn oversized_redaction_overlay_preserves_the_document_and_undo() {
     let (mut s, id) = session_with(1);
     let shape = Shape::Redact {
-        quads: vec![baya_pdf_annot::rect_quad([0.0, 0.0, 16000.0, 1600.0])],
+        quads: vec![skaf_annot::rect_quad([0.0, 0.0, 16000.0, 1600.0])],
         overlay: "X".into(),
-        look: baya_pdf_annot::OverlayLook { size: 2.0, repeat: true, ..Default::default() },
+        look: skaf_annot::OverlayLook { size: 2.0, repeat: true, ..Default::default() },
     };
     s.apply(
         id,
@@ -4402,7 +4392,7 @@ fn oversized_redaction_overlay_preserves_the_document_and_undo() {
     )
     .unwrap();
     let before = s.get(id).unwrap().bytes.clone();
-    assert!(matches!(s.apply(id, Edit::ApplyRedactions { pages: None }), Err(EditError::Redact(baya_pdf_redact::RedactError::OverlayLimit))));
+    assert!(matches!(s.apply(id, Edit::ApplyRedactions { pages: None }), Err(EditError::Redact(skaf_redact::RedactError::OverlayLimit))));
     let doc = s.get(id).unwrap();
     assert_eq!(doc.bytes, before);
     assert_eq!(doc.redaction_marks(), 1);
@@ -4513,7 +4503,7 @@ fn printing_applies_the_print_auto_state() {
     ];
     let pdf = pdf_of_objects(&objs);
 
-    let colours = |page: &baya_pdf_render::RenderedPage| {
+    let colours = |page: &skaf_render::RenderedPage| {
         let px = page.rgba.as_chunks::<4>().0;
         let red = px.iter().filter(|p| p[0] > 200 && p[1] < 60 && p[2] < 60).count();
         let green = px.iter().filter(|p| p[1] > 200 && p[0] < 60 && p[2] < 60).count();
@@ -4528,13 +4518,13 @@ fn printing_applies_the_print_auto_state() {
     // Layers panel change too.
     let preview = |s: &Session, tag: u64| {
         let doc = s.get(id).unwrap();
-        let mut renderer = baya_pdf_render::PageRenderer::new(doc.display.clone(), display_config(&doc.config));
-        colours(&renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 2.0, tag, ..Default::default() }))
+        let mut renderer = skaf_render::PageRenderer::new(doc.display.clone(), display_config(&doc.config));
+        colours(&renderer.render(skaf_render::RenderRequest { page: 0, scale: 2.0, tag, ..Default::default() }))
     };
     let view_entry = s.get(id).unwrap().info.layers.iter().position(|l| l.name == "View entry").unwrap();
     let mut printed_blue = Vec::new();
     for _ in 0..2 {
-        let (red, green, blue) = preview(&s, baya_pdf_render::PRINT_TAG);
+        let (red, green, blue) = preview(&s, skaf_render::PRINT_TAG);
         assert!(red == 0 && green > 100, "the preview shows the print: {red} red, {green} green");
         printed_blue.push(blue);
         let (red, green, _) = preview(&s, 0);
@@ -4697,7 +4687,7 @@ fn xfa_screen_only_and_print_only_objects_show_and_print_where_the_form_says() {
         draw("paperDraw", r#"presence="invisible" relevant="+print""#),
     );
     let mut s = Session::new();
-    let id = s.open("form.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&xdp)), None).expect("opens");
+    let id = s.open("form.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&xdp)), None).expect("opens");
     let screen = page_texts(&s, id).join("\n");
     assert!(screen.contains("screenField value") && screen.contains("screenDraw text"), "on screen: {screen}");
     assert!(!screen.contains("paperField value") && !screen.contains("paperDraw text"), "on screen: {screen}");
@@ -4728,8 +4718,8 @@ fn red_layer_pdf(off: bool) -> Vec<u8> {
 
 /// Does the first page of `pdf` show any red when drawn?
 fn first_page_has_red(pdf: Vec<u8>) -> bool {
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(pdf), baya_pdf_render::RenderConfig::default());
-    let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 0.5, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(pdf), skaf_render::RenderConfig::default());
+    let page = renderer.render(skaf_render::RenderRequest { page: 0, scale: 0.5, ..Default::default() });
     page.rgba.as_chunks::<4>().0.iter().any(|p| p[0] > 200 && p[1] < 60 && p[2] < 60)
 }
 
@@ -4864,11 +4854,10 @@ fn update_previews_on_the_page_without_the_marks_it_replaces() {
     s.apply(id, Edit::AddWatermark { pages: vec![0], settings: red, replace: false, file: None }).unwrap();
     let doc = s.get(id).unwrap();
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
-    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 3] {
-        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..3].try_into().unwrap()
-    };
-    let reds = |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r > 200 && *g < 80 && *b < 80).count();
-    let dark = |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r < 100 && *g < 100 && *b < 100).count();
+    let px =
+        |p: &skaf_render::RenderedPage, x: u32, y: u32| -> [u8; 3] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..3].try_into().unwrap() };
+    let reds = |p: &skaf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r > 200 && *g < 80 && *b < 80).count();
+    let dark = |p: &skaf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| *r < 100 && *g < 100 && *b < 100).count();
     assert_eq!(pixel(&s, id, 0, 5, 5)[..3], [255, 255, 0], "the page has the yellow background");
 
     let mut unmarked = doc.without_marks(MarkKind::Background).unwrap().expect("the pages have a background");
@@ -4900,10 +4889,9 @@ fn the_pages_on_glass_are_clear_only_where_they_paint_nothing() {
     let red = Watermark { text: "SECRET".into(), color: [1.0, 0.0, 0.0], opacity: 1.0, ..Watermark::default() };
     s.apply(id, Edit::AddWatermark { pages: vec![0], settings: red, replace: false, file: None }).unwrap();
     let doc = s.get(id).unwrap();
-    let alpha = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| p.rgba[(((300 - y) * p.width + x) * 4 + 3) as usize];
-    let opaque_reds = |p: &baya_pdf_render::RenderedPage| {
-        p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *r > 200 && *g < 80 && *b < 80 && *a == 255).count()
-    };
+    let alpha = |p: &skaf_render::RenderedPage, x: u32, y: u32| p.rgba[(((300 - y) * p.width + x) * 4 + 3) as usize];
+    let opaque_reds =
+        |p: &skaf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, a]| *r > 200 && *g < 80 && *b < 80 && *a == 255).count();
 
     let page = doc.pages_on_glass(Some(MarkKind::Background), false).unwrap().render_page(0, 1.0).unwrap();
     assert_eq!(alpha(&page, 5, 5), 0, "bare paper, the background taken away, is clear");
@@ -4920,7 +4908,7 @@ fn the_pages_on_glass_lose_the_white_backdrop_a_background_replaces() {
     let mut s = Session::new();
     let id = s.open("a.pdf", None, Arc::new(backdrop_pdf(None)), None).unwrap();
     let doc = s.get(id).unwrap();
-    let at = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| {
+    let at = |p: &skaf_render::RenderedPage, x: u32, y: u32| {
         let i = (((p.height - 1 - y) * p.width + x) * 4) as usize;
         [p.rgba[i], p.rgba[i + 1], p.rgba[i + 2], p.rgba[i + 3]]
     };
@@ -4938,7 +4926,7 @@ fn the_pages_on_glass_lose_the_white_backdrop_a_background_replaces() {
 fn update_of_one_header_previews_the_page_with_the_others() {
     let (mut s, id) = session_with(2);
     let header = |text: &str, color: [f64; 3]| {
-        let mut hf = baya_pdf_edit::HeaderFooter { color, font_size: 24.0, ..baya_pdf_edit::HeaderFooter::default() };
+        let mut hf = skaf_edit::HeaderFooter { color, font_size: 24.0, ..skaf_edit::HeaderFooter::default() };
         hf.text[1] = text.into();
         hf
     };
@@ -4950,9 +4938,9 @@ fn update_of_one_header_previews_the_page_with_the_others() {
     let doc = s.get(id).unwrap();
     let generation = doc.edit_generation();
     let count =
-        |p: &baya_pdf_render::RenderedPage, f: fn(u8, u8, u8) -> bool| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| f(*r, *g, *b)).count();
-    let reds = |p: &baya_pdf_render::RenderedPage| count(p, |r, g, b| r > 200 && g < 80 && b < 80);
-    let blues = |p: &baya_pdf_render::RenderedPage| count(p, |r, g, b| b > 200 && r < 80 && g < 80);
+        |p: &skaf_render::RenderedPage, f: fn(u8, u8, u8) -> bool| p.rgba.as_chunks::<4>().0.iter().filter(|[r, g, b, _]| f(*r, *g, *b)).count();
+    let reds = |p: &skaf_render::RenderedPage| count(p, |r, g, b| r > 200 && g < 80 && b < 80);
+    let blues = |p: &skaf_render::RenderedPage| count(p, |r, g, b| b > 200 && r < 80 && g < 80);
 
     let mut without_red = doc.without_header_footer(&red).unwrap().expect("the red header is on the pages");
     let page = without_red.render_page(0, 1.0).unwrap();
@@ -4962,7 +4950,7 @@ fn update_of_one_header_previews_the_page_with_the_others() {
     // The footer OK keeps over the new header, alone.
     let mut over_red = doc.over_header_footer(&red).unwrap().expect("the blue footer is over the red header");
     let page = over_red.render_page(0, 1.0).unwrap();
-    let opaque = |p: &baya_pdf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[.., a]| *a > 0).count();
+    let opaque = |p: &skaf_render::RenderedPage| p.rgba.as_chunks::<4>().0.iter().filter(|[.., a]| *a > 0).count();
     assert!(blues(&page) > 20 && reds(&page) == 0, "the other header and footer on the page stays, as OK keeps it");
     assert!(opaque(&page) < page.rgba.len() / 8, "on a transparent page: the draft under it shows");
     assert_eq!(opaque(&over_red.render_page(1, 1.0).unwrap()), 0, "nothing is over it where it is alone");
@@ -5009,8 +4997,8 @@ fn marker_indexes_match_after_open_and_save_when_requested() {
 
     let bytes = source.save_bytes(source_id).unwrap();
     let reference = craft_pdf::cos::Document::open(bytes.clone()).unwrap();
-    let expected_marks = baya_pdf_edit::marks_present(&reference);
-    let expected_added = baya_pdf_edit::list_added(&reference);
+    let expected_marks = skaf_edit::marks_present(&reference);
+    let expected_added = skaf_edit::list_added(&reference);
     source.mark_saved(source_id, bytes.clone(), None).unwrap();
     let refreshed = source.get(source_id).unwrap();
     assert_eq!(refreshed.marks(), expected_marks);
@@ -5143,13 +5131,7 @@ fn create_and_reduce() {
     let src = Arc::new(fixture(1));
     s2.apply(
         id2,
-        Edit::InsertPagesFrom {
-            name: "x".into(),
-            bytes: src.clone(),
-            pages: None,
-            at: 1,
-            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
-        },
+        Edit::InsertPagesFrom { name: "x".into(), bytes: src.clone(), pages: None, at: 1, field_conflicts: skaf_organize::FieldConflicts::Rename },
     )
     .unwrap();
     let full = s2.save_full_bytes(id2).unwrap();
@@ -5170,7 +5152,7 @@ fn optimize_discarding_an_empty_category_still_runs() {
     assert!(report.discarded.is_empty(), "{:?}", report.discarded);
     // An outline root with no entries is no bookmarks: it stays, as Remove Hidden Information,
     // which refuses then, leaves it.
-    let outline = baya_pdf_testkit::Pdf::new()
+    let outline = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageMode /UseOutlines >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>")
         .obj("<< /Type /Page /Parent 2 0 R >>")
@@ -5184,7 +5166,7 @@ fn optimize_discarding_an_empty_category_still_runs() {
     let catalog = saved.get(saved.root().unwrap()).as_dict().cloned().unwrap();
     assert!(catalog.contains(b"Outlines") && catalog.contains(b"PageMode"), "{catalog:?}");
     // Beside an empty tick, one that holds something is discarded, and only that one.
-    let noted = baya_pdf_testkit::Pdf::new()
+    let noted = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>")
         .obj("<< /Type /Page /Parent 2 0 R /Annots [4 0 R] >>")
@@ -5196,7 +5178,7 @@ fn optimize_discarding_an_empty_category_still_runs() {
     assert_eq!(report.discarded, vec![(crate::Hidden::Comments, 1)]);
     // A field whose appearance draws text invisibly: flattening it brings that text onto the page,
     // which no scan before counts as hidden, and discarding hidden text takes it too.
-    let form = baya_pdf_testkit::Pdf::new()
+    let form = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /DA (/F1 0 Tf 0 g) >> >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>")
         .obj("<< /Type /Page /Parent 2 0 R /Annots [4 0 R] /Resources << /Font << /F1 6 0 R >> >> /Contents 7 0 R >>")
@@ -5307,9 +5289,8 @@ fn a_stamp_with_a_locked_reply_still_has_its_drag_layers() {
     s.apply(id, Edit::LockAnnotation { page: 0, index: reply, locked: true }).unwrap();
     let doc = s.get(id).unwrap();
     let background = doc.stamp_preview(0, 0).unwrap().expect("the line is a stamp").render_background(1.0).unwrap();
-    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
-        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
-    };
+    let px =
+        |p: &skaf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
     assert!((30..=130).all(|x| px(&background, x, 63) == [255, 255, 255, 255]), "the page beneath has no line");
     assert!(s.apply(id, Edit::DeleteAnnotation { page: 0, index: 0 }).is_err(), "the locked reply keeps the stamp");
 }
@@ -5325,9 +5306,8 @@ fn stamp_preview_layers_split_the_stamp_from_its_page() {
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
     let preview = doc.stamp_preview(0, 0).unwrap().expect("the line is a stamp");
     let (stamp, background) = (preview.render_stamp(1.0).unwrap(), preview.render_background(1.0).unwrap());
-    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
-        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
-    };
+    let px =
+        |p: &skaf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
     let line = |x: u32, y: u32| (30..=130).contains(&x) && (59..=67).contains(&y);
     let (mut drawn, mut stray) = (0, Vec::new());
     for y in 1..300 {
@@ -5379,9 +5359,8 @@ fn comment_layer_draws_the_comment_alone() {
     let doc = s.get(id).unwrap();
     let (generation, dirty) = (doc.edit_generation(), doc.dirty);
     let layer = doc.comment_layer(0, &[0]).unwrap().expect("a rectangle").render(1.0).unwrap();
-    let px = |p: &baya_pdf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] {
-        p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap()
-    };
+    let px =
+        |p: &skaf_render::RenderedPage, x: u32, y: u32| -> [u8; 4] { p.rgba[(((300 - y) * p.width + x) * 4) as usize..][..4].try_into().unwrap() };
     assert_eq!(px(&layer, 165, 65), [255, 0, 0, 255], "the rectangle is drawn");
     let near = |x: u32, y: u32| (137..=193).contains(&x) && (37..=93).contains(&y);
     let stray: Vec<(u32, u32)> =
@@ -5714,7 +5693,7 @@ fn pasted_added_content_keeps_its_style_and_picture() {
     assert_ne!(s.get(id).unwrap().added_image_file(0, 3).unwrap().1, file.as_ref().unwrap().1.as_slice());
     assert!(matches!(
         s.apply(id, Edit::PasteContent { page: 0, content: AddedContent::Image(pasted), file: None }),
-        Err(EditError::Edit(baya_pdf_edit::EditError::Invalid(_)))
+        Err(EditError::Edit(skaf_edit::EditError::Invalid(_)))
     ));
     // Four items on page 1 and the pasted text on page 2.
     assert_eq!(s.get(id).unwrap().added().len(), 5, "refused pastes add nothing");
@@ -5792,8 +5771,8 @@ fn added_images_rotate_flip_and_crop_as_drawn() {
     s.apply(id, Edit::AddImage { page: 0, rect: Some([50.0, 100.0, 150.0, 200.0]), name: "rb.png".into(), bytes: Arc::new(png) }).unwrap();
     let colour_at = |s: &Session, x: u32, y_from_top: u32| -> [u8; 3] {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), Default::default());
-        let out = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), Default::default());
+        let out = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         let i = ((y_from_top * out.width + x) * 4) as usize;
         [out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]]
     };
@@ -5846,12 +5825,7 @@ fn reload_reads_the_new_file_into_the_same_document() {
 fn reload_keeps_reading_colours_and_hidden_comments() {
     let dark_share = |s: &Session, id: DocId| {
         let doc = s.get(id).unwrap();
-        doc.set_render_queue(vec![baya_pdf_render::RenderRequest {
-            page: 0,
-            kind: baya_pdf_render::RequestKind::Pixels,
-            scale: 1.0,
-            ..Default::default()
-        }]);
+        doc.set_render_queue(vec![skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() }]);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
         let page = loop {
             if let Some(page) = doc.try_rendered_page() {
@@ -5900,7 +5874,7 @@ fn revert_goes_back_to_the_saved_version() {
 fn split_by_size_and_bookmarks_and_page_filters() {
     let (mut s, id) = session_with(6);
     // Every page alone is a few hundred bytes: a limit of about two pages gives three parts.
-    let one = s.split(id, &baya_pdf_organize::SplitBy::PageCount(1)).unwrap()[0].2.len();
+    let one = s.split(id, &skaf_organize::SplitBy::PageCount(1)).unwrap()[0].2.len();
     let parts = s.split_by_size(id, one * 2 + one / 2).unwrap();
     assert!(parts.len() >= 2 && parts.len() <= 6, "{}", parts.len());
     assert_eq!(parts.last().unwrap().1, 6, "every page is in a part");
@@ -6172,8 +6146,8 @@ fn comment_summary_follows_a_group_chain_a_bounded_number_of_steps() {
     let (mut s, id) = session_with(1);
     s.apply(id, rect_comment(0, [40.0, 40.0, 90.0, 90.0])).unwrap();
     let top = s.get(id).unwrap().info.annotations.iter().find(|a| a.is_comment()).unwrap().clone();
-    let at = |a: &baya_pdf_render::Annotation| (a.page, a.index);
-    let under = |index: usize, parent: (usize, usize), grouped: bool, text: &str| baya_pdf_render::Annotation {
+    let at = |a: &skaf_render::Annotation| (a.page, a.index);
+    let under = |index: usize, parent: (usize, usize), grouped: bool, text: &str| skaf_render::Annotation {
         index,
         parent: Some(parent),
         grouped,
@@ -6339,8 +6313,8 @@ fn signed_pages_render_trust_save_and_reopen() {
     s.mark_signed(id, signed, None).unwrap();
     // The signed page renders, from the file and from the display copy alike.
     for bytes in [s.get(id).unwrap().bytes.clone(), s.get(id).unwrap().display.clone()] {
-        let mut renderer = baya_pdf_render::PageRenderer::new(bytes, s.get(id).unwrap().config.clone());
-        let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut renderer = skaf_render::PageRenderer::new(bytes, s.get(id).unwrap().config.clone());
+        let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         assert!(rendered.error.is_none(), "{:?}", rendered.error);
         assert!(rendered.width > 0 && rendered.height > 0);
     }
@@ -6516,8 +6490,8 @@ fn signature_layer_ops(doc: &mut craft_pdf::cos::Document, number: u32, ops: &[u
 }
 
 fn printed_pixels(bytes: Vec<u8>) -> (u32, u32, Vec<u8>) {
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(bytes), Default::default());
-    let r = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(bytes), Default::default());
+    let r = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(r.error.is_none(), "{:?}", r.error);
     (r.width, r.height, r.rgba.to_vec())
 }
@@ -6615,8 +6589,8 @@ fn check_layered_round_trip(signed: Arc<Vec<u8>>, password: Option<&str>, anchor
     assert!(Arc::ptr_eq(&doc.display, &doc.bytes), "trust does not build a signature display copy");
     assert!(bytes_has(&doc.display, b"Not Verified"));
     assert!(!bytes_has(&doc.display, b"Signature valid"));
-    let mut renderer = baya_pdf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
-    let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
+    let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(rendered.error.is_none(), "{:?}", rendered.error);
     // Saving keeps the original appearance and the signature: the validated
     // state never reaches the file.
@@ -6784,8 +6758,8 @@ fn pixels_near(rgba: &[u8], rgb: [u8; 3]) -> usize {
 /// The displayed page at 1 px/pt.
 fn displayed_pixels(s: &Session, id: DocId) -> Vec<u8> {
     let doc = s.get(id).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
-    let r = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
+    let r = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(r.error.is_none(), "{:?}", r.error);
     r.rgba.to_vec()
 }
@@ -7282,8 +7256,8 @@ fn reading_a_page_at_a_time_finds_the_same_words() {
     let mut one_by_one = Vec::new();
     while let Some(next) = steps.next_page() {
         let shot = next.unwrap();
-        let lines = engines.primary.recognize(shot.image().unwrap(), &baya_pdf_ocr::RecognizeOptions::default()).unwrap();
-        let sent = ocr::lines_from_json(&baya_pdf_ocr::lines_to_json(&lines), engines.primary.id()).map_err(|e| e.to_string());
+        let lines = engines.primary.recognize(shot.image().unwrap(), &skaf_ocr::RecognizeOptions::default()).unwrap();
+        let sent = ocr::lines_from_json(&skaf_ocr::lines_to_json(&lines), engines.primary.id()).map_err(|e| e.to_string());
         one_by_one.push(shot.place(sent.map(|lines| ocr::StrategyOutcome { lines, ..Default::default() })));
     }
     assert_eq!(one_by_one, at_once);
@@ -7294,7 +7268,7 @@ fn reading_a_page_at_a_time_finds_the_same_words() {
 /// `cargo xtask models`; skipped without them).
 #[test]
 fn recognize_text_reads_the_euro_sign() {
-    if baya_pdf_ocr::Models::find().is_none() {
+    if skaf_ocr::Models::find().is_none() {
         eprintln!("skipped: default OCR models not installed");
         return;
     }
@@ -7341,7 +7315,7 @@ fn synthetic_ocr_scan_keeps_the_original_page_size_without_models() {
 
 #[test]
 fn recognize_text_makes_a_scanned_page_searchable() {
-    if baya_pdf_ocr::Models::find().is_none() {
+    if skaf_ocr::Models::find().is_none() {
         eprintln!("skipped: default OCR models not installed");
         return;
     }
@@ -7374,7 +7348,7 @@ fn recognize_text_makes_a_scanned_page_searchable() {
 /// with `skip_text_pages: false` the picture is read and the page's own text is not added again.
 #[test]
 fn recognize_text_reads_a_picture_on_a_page_that_has_text() {
-    if baya_pdf_ocr::Models::find().is_none() {
+    if skaf_ocr::Models::find().is_none() {
         eprintln!("skipped: default OCR models not installed");
         return;
     }
@@ -7417,7 +7391,7 @@ fn recognize_text_reads_a_picture_on_a_page_that_has_text() {
 /// (`native_text_only`): a text box over the picture is not the page's text, page content is.
 #[test]
 fn native_text_only_ignores_comments_but_not_page_text() {
-    if baya_pdf_ocr::Models::find().is_none() {
+    if skaf_ocr::Models::find().is_none() {
         eprintln!("skipped: default OCR models not installed");
         return;
     }
@@ -7432,12 +7406,12 @@ fn native_text_only_ignores_comments_but_not_page_text() {
             let p = &s.get(id).unwrap().info.pages[0];
             (p.width as f64, p.height as f64)
         };
-        let shape = baya_pdf_annot::Shape::TextBox { rect: [w * 0.1, h * 0.75, w * 0.9, h * 0.85], font_size: 18.0 };
+        let shape = skaf_annot::Shape::TextBox { rect: [w * 0.1, h * 0.75, w * 0.9, h * 0.85], font_size: 18.0 };
         s.apply(
             id,
             Edit::AddAnnotation(NewAnnotation {
                 page: 0,
-                style: baya_pdf_annot::Style::default_for(&shape),
+                style: skaf_annot::Style::default_for(&shape),
                 shape,
                 contents: "Invoice reference 4711".into(),
                 author: "Test".into(),
@@ -7588,9 +7562,9 @@ fn javascript_field_colours_persist_and_undo_without_changing_other_appearance_p
         Edit::SetFieldProps {
             name: "price".into(),
             props: Box::new(FieldProps {
-                appearance: Some(baya_pdf_forms::LookPatch {
+                appearance: Some(skaf_forms::LookPatch {
                     border: Some(Some([0.1, 0.2, 0.3])),
-                    font: Some(baya_pdf_forms::FieldFont::Courier),
+                    font: Some(skaf_forms::FieldFont::Courier),
                     ..Default::default()
                 }),
                 ..Default::default()
@@ -7605,27 +7579,27 @@ fn javascript_field_colours_persist_and_undo_without_changing_other_appearance_p
 
     let inspect = |bytes: Arc<Vec<u8>>| {
         let doc = craft_pdf::cos::Document::open(bytes).unwrap();
-        let f = baya_pdf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
-        let look = baya_pdf_forms::look(&doc, &f);
+        let f = skaf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
+        let look = skaf_forms::look(&doc, &f);
         assert_eq!(look.fill, Some([1.0, 0.0, 0.0]));
         assert_eq!(look.text, [0.0, 0.0, 1.0]);
         assert_eq!(look.border, Some([0.1, 0.2, 0.3]));
-        assert_eq!(look.font, baya_pdf_forms::FieldFont::Courier);
+        assert_eq!(look.font, skaf_forms::FieldFont::Courier);
         assert_eq!(f.value, before);
     };
     inspect(s.save_bytes(id).unwrap());
     s.undo(id).unwrap();
     let undone = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let f = baya_pdf_forms::fields(&undone).into_iter().find(|f| f.name == "price").unwrap();
-    assert_eq!(baya_pdf_forms::look(&undone, &f).fill, None);
+    let f = skaf_forms::fields(&undone).into_iter().find(|f| f.name == "price").unwrap();
+    assert_eq!(skaf_forms::look(&undone, &f).fill, None);
     s.redo(id).unwrap();
     inspect(s.save_bytes(id).unwrap());
 
     let reopened = s.open("saved.pdf", None, s.save_bytes(id).unwrap(), None).unwrap();
     let reopened_doc = craft_pdf::cos::Document::open(s.save_bytes(reopened).unwrap()).unwrap();
-    let f = baya_pdf_forms::fields(&reopened_doc).into_iter().find(|f| f.name == "price").unwrap();
-    assert_eq!(baya_pdf_forms::look(&reopened_doc, &f).fill, Some([1.0, 0.0, 0.0]));
-    assert_eq!(baya_pdf_forms::look(&reopened_doc, &f).text, [0.0, 0.0, 1.0]);
+    let f = skaf_forms::fields(&reopened_doc).into_iter().find(|f| f.name == "price").unwrap();
+    assert_eq!(skaf_forms::look(&reopened_doc, &f).fill, Some([1.0, 0.0, 0.0]));
+    assert_eq!(skaf_forms::look(&reopened_doc, &f).text, [0.0, 0.0, 1.0]);
 }
 
 #[test]
@@ -7832,16 +7806,16 @@ fn calculation_order_cache_tracks_field_property_edits_in_a_batch() {
 
 #[test]
 fn calculation_order_cache_refreshes_after_inserting_pages() {
-    use baya_pdf_forms::{FieldEvent, Scripts};
+    use skaf_forms::{FieldEvent, Scripts};
 
     let mut doc = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-    baya_pdf_forms::set_value(&mut doc, "qty", &FieldValue::Text("3".into())).unwrap();
-    let fields = baya_pdf_forms::fields(&doc);
+    skaf_forms::set_value(&mut doc, "qty", &FieldValue::Text("3".into())).unwrap();
+    let fields = skaf_forms::fields(&doc);
     let qty = fields.iter().find(|field| field.name == "qty").unwrap();
     let mut js = crate::js::JsRunner::new(&doc, "destination.pdf", false);
     js.run(FieldEvent::Format, "calculateNow();", qty, "", &fields, &doc);
 
-    let source = baya_pdf_testkit::Pdf::new()
+    let source = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R] /CO [4 0 R] >> >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 300] /Annots [4 0 R] >>")
@@ -7856,13 +7830,13 @@ fn calculation_order_cache_refreshes_after_inserting_pages() {
             bytes: Arc::new(source),
             pages: None,
             at: 1,
-            field_conflicts: baya_pdf_organize::FieldConflicts::Rename,
+            field_conflicts: skaf_organize::FieldConflicts::Rename,
         },
         &mut cx,
     )
     .unwrap();
 
-    let fields = baya_pdf_forms::fields(&doc);
+    let fields = skaf_forms::fields(&doc);
     let qty = fields.iter().find(|field| field.name == "qty").unwrap();
     let js = cx.js.as_mut().unwrap();
     let result = js.run(FieldEvent::Format, "calculateNow();", qty, "", &fields, &doc);
@@ -7898,7 +7872,7 @@ fn scripts_in_an_xfa_form_see_the_xfa_plugin_installed() {
     let check = "typeof xfa_installed + ' ' + typeof xfa_version + ' ' + xfa_version";
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let xfa = s.open("form.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::template(3))), None).unwrap();
+    let xfa = s.open("form.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::template(3))), None).unwrap();
     let o = s.run_javascript(xfa, check, None).unwrap();
     assert_eq!((o.error, o.result.as_deref()), (None, Some("boolean number 3.5")));
     let plain = s.open("order.pdf", None, Arc::new(scripted_form()), None).unwrap();
@@ -7906,7 +7880,7 @@ fn scripts_in_an_xfa_form_see_the_xfa_plugin_installed() {
     assert_eq!((o.error, o.result.as_deref()), (None, Some("undefined number 3.5")));
 }
 
-/// #3940: a document-level script that defines the helper and then calls a method Baya PDF lacks
+/// #3940: a document-level script that defines the helper and then calls a method Skaf lacks
 /// (an Acrobat form copying a button icon at open) left every calculated field blank. The
 /// helper stays defined, the form calculates, and the error is reported once.
 #[test]
@@ -7931,7 +7905,7 @@ fn a_document_script_that_throws_still_lets_the_form_calculate() {
 #[test]
 fn a_document_script_at_the_vm_limit_does_not_block_field_edits() {
     let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form_with(r"while \(true\) {}"))).unwrap();
-    baya_pdf_forms::set_document_script(&mut cos, "later", Some("function times(a, b) { return a * b; }")).unwrap();
+    skaf_forms::set_document_script(&mut cos, "later", Some("function times(a, b) { return a * b; }")).unwrap();
     let bytes = Arc::new(craft_pdf::cos::write_full(&cos, &Default::default()).unwrap());
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
@@ -7950,13 +7924,13 @@ fn a_document_script_at_the_vm_limit_does_not_block_field_edits() {
 
 #[test]
 fn active_xfa_does_not_run_pdf_container_scripts_but_keeps_requested_alerts() {
-    let template = baya_pdf_xfa::fixtures::scripted_template().replace(
+    let template = skaf_xfa::fixtures::scripted_template().replace(
         r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
         r#"xfa.host.messageBox("Hello " + qty.rawValue); xfa.host.print(1, "0", "0", 0, 0, 0, 0, 0);"#,
     );
-    let mut cos = craft_pdf::cos::Document::open(Arc::new(baya_pdf_xfa::fixtures::shell(&template))).unwrap();
+    let mut cos = craft_pdf::cos::Document::open(Arc::new(skaf_xfa::fixtures::shell(&template))).unwrap();
     let fallback = "app.alert('This PDF form requires a newer version of Adobe Acrobat');";
-    baya_pdf_forms::set_document_script(&mut cos, "viewerFallback", Some(fallback)).unwrap();
+    skaf_forms::set_document_script(&mut cos, "viewerFallback", Some(fallback)).unwrap();
     let bytes = Arc::new(craft_pdf::cos::write_full(&cos, &Default::default()).unwrap());
     let mut s = Session::new();
     s.set_javascript(true);
@@ -7989,12 +7963,12 @@ fn active_xfa_does_not_run_pdf_container_scripts_but_keeps_requested_alerts() {
 
 #[test]
 fn take_js_errors_leaves_the_alerts_for_take_js_output() {
-    let template = baya_pdf_xfa::fixtures::scripted_template()
+    let template = skaf_xfa::fixtures::scripted_template()
         .replace("if (qty.rawValue === null) qty.rawValue = 2;", "qty.rawValue = 2; xfa.host.messageBox('opened'); throw new Error('open failed');");
     // Raised time limits: a busy machine does not stop the scripts this checks.
     let mut s = Session::new().with_xfa_time_scale(100);
     s.set_javascript(true);
-    let id = s.open("xfa.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("xfa.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let errors = s.take_js_errors(id);
     assert!(errors.iter().any(|e| e.contains("open failed")), "{errors:?}");
     assert!(s.take_js_errors(id).is_empty());
@@ -8029,7 +8003,7 @@ fn active_xfa_without_template_scripts_does_not_initialize_pdf_fallback_scripts(
 </pageArea></pageSet><field name="text" w="200pt" h="30pt"><ui><textEdit/></ui></field></subform></template>"#;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("no-scripts.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(template)), None).unwrap();
+    let id = s.open("no-scripts.pdf", None, Arc::new(skaf_xfa::fixtures::shell(template)), None).unwrap();
     assert!(s.get(id).unwrap().xfa.is_some());
     assert!(s.get(id).unwrap().xfa_template.is_none());
     s.apply(id, Edit::SetDocumentScript { name: "fallback".into(), script: Some("throw new Error('PDF fallback ran');".into()) }).unwrap();
@@ -8042,14 +8016,14 @@ fn active_xfa_without_template_scripts_does_not_initialize_pdf_fallback_scripts(
 fn inactive_xfa_and_ordinary_pdfs_keep_document_helpers_and_alerts() {
     for bytes in [
         fixture(1),
-        baya_pdf_xfa::fixtures::static_shell("<form1><page1><name>Test</name></page1></form1>"),
-        baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()),
+        skaf_xfa::fixtures::static_shell("<form1><page1><name>Test</name></page1></form1>"),
+        skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template()),
     ] {
         let mut cos = craft_pdf::cos::Document::open(Arc::new(bytes)).unwrap();
-        baya_pdf_forms::set_document_script(&mut cos, "helper", Some("function twice(n) { return n * 2; } app.alert('PDF message');")).unwrap();
+        skaf_forms::set_document_script(&mut cos, "helper", Some("function twice(n) { return n * 2; } app.alert('PDF message');")).unwrap();
         // The raw dynamic shell has not been laid out: XFA's presence alone is not enough.
         let runner = js::JsRunner::new(&cos, "control.pdf", false);
-        let out = baya_pdf_js::run("twice(3)", &baya_pdf_js::Event::doc("Console"), &runner.doc, &[], &runner.doc_scripts, Default::default());
+        let out = skaf_js::run("twice(3)", &skaf_js::Event::doc("Console"), &runner.doc, &[], &runner.doc_scripts, Default::default());
         assert!(out.error.is_none(), "{out:?}");
         assert_eq!(out.result.as_deref(), Some("6"));
         assert_eq!(out.alerts, [js::Message::plain("PDF message")]);
@@ -8077,9 +8051,9 @@ fn js_get_page_box_reads_effective_boxes_without_editing_the_document() {
 
 #[test]
 fn automatic_field_scripts_cannot_print() {
-    use baya_pdf_forms::{FieldEvent, Scripts};
+    use skaf_forms::{FieldEvent, Scripts};
     let cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-    let fields = baya_pdf_forms::fields(&cos);
+    let fields = skaf_forms::fields(&cos);
     let target = fields.iter().find(|f| f.name == "qty").unwrap();
     for event in [FieldEvent::Keystroke, FieldEvent::Validate, FieldEvent::Calculate, FieldEvent::Format] {
         let mut runner = js::JsRunner::new(&cos, "order.pdf", false);
@@ -8110,10 +8084,10 @@ fn automatic_field_scripts_cannot_print() {
 
 #[test]
 fn automatic_print_suppression_preserves_document_errors() {
-    use baya_pdf_forms::{FieldEvent, Scripts};
+    use skaf_forms::{FieldEvent, Scripts};
     let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-    baya_pdf_forms::set_document_script(&mut cos, "failure", Some("throw new Error('document failure');")).unwrap();
-    let fields = baya_pdf_forms::fields(&cos);
+    skaf_forms::set_document_script(&mut cos, "failure", Some("throw new Error('document failure');")).unwrap();
+    let fields = skaf_forms::fields(&cos);
     let target = fields.iter().find(|f| f.name == "qty").unwrap();
     let mut runner = js::JsRunner::new(&cos, "order.pdf", false);
     for event in [FieldEvent::Keystroke, FieldEvent::Validate, FieldEvent::Calculate, FieldEvent::Format] {
@@ -8262,8 +8236,8 @@ fn detected_fields_have_no_border_or_fill() {
     let id = s.open("paper.pdf", None, Arc::new(paper_form()), None).unwrap();
     let added = s.auto_detect_fields(id, &[]).unwrap();
     let d = s.get(id).unwrap();
-    let kinds: Vec<baya_pdf_forms::FieldKind> = d.form.iter().map(|f| f.kind).collect();
-    assert!(kinds.contains(&baya_pdf_forms::FieldKind::Text) && kinds.contains(&baya_pdf_forms::FieldKind::CheckBox), "{kinds:?}");
+    let kinds: Vec<skaf_forms::FieldKind> = d.form.iter().map(|f| f.kind).collect();
+    assert!(kinds.contains(&skaf_forms::FieldKind::Text) && kinds.contains(&skaf_forms::FieldKind::CheckBox), "{kinds:?}");
     for name in &added {
         let look = d.field_look(name).unwrap();
         assert_eq!((look.border, look.fill), (None, None), "{name}");
@@ -8374,7 +8348,7 @@ fn scanned_form(scan: Scan, paper: Vec<u8>) -> Arc<Vec<u8>> {
 /// them, and named from the labels when text recognition is installed.
 #[test]
 fn detecting_fields_on_a_scanned_form() {
-    use baya_pdf_forms::detect::Kind::{CheckBox, Text};
+    use skaf_forms::detect::Kind::{CheckBox, Text};
     for scan in [Scan::Straight, Scan::Sideways, Scan::Noisy, Scan::Skewed] {
         let mut s = Session::new().with_clock(|| 1_700_000_000);
         let id = s.open("scan.pdf", None, scanned_form(scan, paper_form()), None).unwrap();
@@ -8388,7 +8362,7 @@ fn detecting_fields_on_a_scanned_form() {
             [a[0].min(b[0]), 300.0 - a[1].max(b[1]), a[0].max(b[0]), 300.0 - a[1].min(b[1])].map(f64::from)
         };
         let found = s.detect_fields(id, &[]);
-        let got: Vec<(baya_pdf_forms::detect::Kind, [f64; 4])> = found.iter().map(|(_, c)| (c.kind.clone(), shown(c.rect))).collect();
+        let got: Vec<(skaf_forms::detect::Kind, [f64; 4])> = found.iter().map(|(_, c)| (c.kind.clone(), shown(c.rect))).collect();
         // In reading order: the rule after "Name:", the box below "Anschrift", the "Telefon"
         // box, two check boxes.
         let want = [
@@ -8407,7 +8381,7 @@ fn detecting_fields_on_a_scanned_form() {
             assert!(r.iter().zip(w).zip(tol).all(|((a, b), t)| (a - b).abs() <= t), "{scan:?}: {r:?}, want {w:?}");
         }
         let names: Vec<&str> = found.iter().map(|(_, c)| c.name.as_str()).collect();
-        if baya_pdf_ocr::Models::find().is_some() {
+        if skaf_ocr::Models::find().is_some() {
             // (Askew, recognition may read "Haupt" and "Zweig" as one phrase.)
             assert!(names.contains(&"Name") && names.contains(&"Telefon") && names.iter().any(|n| n.starts_with("Haupt")), "{scan:?}: {names:?}");
         } else {
@@ -8444,18 +8418,18 @@ fn detecting_comb_boxes_adds_one_comb_field_per_row() {
     }
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("comb.pdf", None, Arc::new(one_line_page("/Font << /F1 4 0 R >>", &body)), None).unwrap();
-    let found: Vec<(String, baya_pdf_forms::detect::Kind)> = s.detect_fields(id, &[]).into_iter().map(|(_, c)| (c.name, c.kind)).collect();
+    let found: Vec<(String, skaf_forms::detect::Kind)> = s.detect_fields(id, &[]).into_iter().map(|(_, c)| (c.name, c.kind)).collect();
     assert_eq!(
         found,
         [
-            ("Postcode A".to_string(), baya_pdf_forms::detect::Kind::Comb { cells: 5 }),
-            ("Postcode B".to_string(), baya_pdf_forms::detect::Kind::Comb { cells: 10 })
+            ("Postcode A".to_string(), skaf_forms::detect::Kind::Comb { cells: 5 }),
+            ("Postcode B".to_string(), skaf_forms::detect::Kind::Comb { cells: 10 })
         ]
     );
     s.auto_detect_fields(id, &[]).unwrap();
     let d = s.get(id).unwrap();
     let combs: Vec<(&str, FormFieldKind, bool, Option<usize>)> =
-        d.form.iter().map(|f| (f.name.as_str(), f.kind, f.has(baya_pdf_forms::flags::COMB), f.max_len)).collect();
+        d.form.iter().map(|f| (f.name.as_str(), f.kind, f.has(skaf_forms::flags::COMB), f.max_len)).collect();
     assert_eq!(combs, [("Postcode A", FormFieldKind::Text, true, Some(5)), ("Postcode B", FormFieldKind::Text, true, Some(10))]);
     assert_eq!(d.can_undo(), Some("Detect form fields"));
 }
@@ -8605,7 +8579,7 @@ fn actions_fail_when_hidden_information_could_not_be_removed() {
 #[test]
 fn office_exports_take_the_documents_language() {
     let pdf = |catalog: &str| {
-        baya_pdf_testkit::Pdf::new()
+        skaf_testkit::Pdf::new()
             .obj(catalog)
             .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
             .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 300] /Contents 4 0 R /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>")
@@ -8617,14 +8591,14 @@ fn office_exports_take_the_documents_language() {
     let plain = s.open("plain.pdf", None, Arc::new(pdf("<< /Type /Catalog /Pages 2 0 R >>")), None).unwrap();
     let d = s.get(bg).unwrap();
     let docx = d.export_office(compare::OfficeFormat::Docx);
-    assert!(docx == baya_pdf_export::docx_with_language(&d.export_pages(), "lang", Some("bg-BG")), "Word names bg-BG");
-    assert!(docx != baya_pdf_export::docx(&d.export_pages(), "lang"), "Word names a language");
+    assert!(docx == skaf_export::docx_with_language(&d.export_pages(), "lang", Some("bg-BG")), "Word names bg-BG");
+    assert!(docx != skaf_export::docx(&d.export_pages(), "lang"), "Word names a language");
     for format in [compare::OfficeFormat::Html, compare::OfficeFormat::HtmlSimple] {
         let html = String::from_utf8(d.export_office(format)).unwrap();
         assert!(html.contains("<html lang=\"bg-BG\">"), "{html}");
     }
     let d = s.get(plain).unwrap();
-    assert!(d.export_office(compare::OfficeFormat::Docx) == baya_pdf_export::docx(&d.export_pages(), "plain"), "no language, as before");
+    assert!(d.export_office(compare::OfficeFormat::Docx) == skaf_export::docx(&d.export_pages(), "plain"), "no language, as before");
     assert!(String::from_utf8(d.export_office(compare::OfficeFormat::Html)).unwrap().contains("<html>\n"));
     assert!(String::from_utf8(d.export_office(compare::OfficeFormat::HtmlSimple)).unwrap().contains("<html>\n"));
 }
@@ -8643,7 +8617,7 @@ fn exporting_office_files_keeps_images() {
     assert!(docx.windows(16).any(|w| w == b"word/media/image"));
     let pptx = d.export_office(compare::OfficeFormat::Pptx);
     assert!(pptx.windows(15).any(|w| w == b"ppt/media/image"));
-    if let Ok(dir) = std::env::var("BAYA_PDF_EXPORT_DIR") {
+    if let Ok(dir) = std::env::var("SKAF_EXPORT_DIR") {
         std::fs::write(format!("{dir}/pic.docx"), &docx).unwrap();
     }
     assert!(String::from_utf8(d.export_office(compare::OfficeFormat::Html)).unwrap().contains("data:image/png;base64,"));
@@ -8816,9 +8790,9 @@ fn measurement_edits_are_transactional_and_honour_annotation_permissions() {
     );
 }
 
-/// The synthetic focus form ([`baya_pdf_xfa::fixtures::focus_template`]).
+/// The synthetic focus form ([`skaf_xfa::fixtures::focus_template`]).
 fn focus_form() -> Arc<Vec<u8>> {
-    Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::focus_template()))
+    Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::focus_template()))
 }
 
 /// The value of field `name` in document `id`.
@@ -9019,7 +8993,7 @@ fn an_xfa_field_that_doesnt_scroll_opens_with_do_not_scroll_and_a_text_box() {
 <field name="note" w="1in" h="0.3in"><ui><textEdit/></ui><font typeface="Arial" size="10pt"/></field>
 </subform></template></xdp:xdp>"##;
     let mut s = Session::new();
-    let id = s.open("form.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("form.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let doc = s.get(id).unwrap();
     let field = |end: &str| doc.form.iter().find(|f| f.name.ends_with(end)).unwrap_or_else(|| panic!("no field {end}"));
     assert!(field("code").has(field_flags::DO_NOT_SCROLL) && !field("note").has(field_flags::DO_NOT_SCROLL));
@@ -9038,9 +9012,9 @@ fn round_xfa_check_buttons_open_drawn_round() {
 <field name="square" w="1in" h="0.3in"><ui><checkButton/></ui><items><integer>1</integer><integer>0</integer></items></field>
 </subform></template></xdp:xdp>"##;
     let mut s = Session::new();
-    let id = s.open("form.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("form.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let cos = s.get(id).unwrap().editor.as_ref().unwrap().cos.clone();
-    let all = baya_pdf_forms::fields(&cos);
+    let all = skaf_forms::fields(&cos);
     // The decoded appearance of `name`'s widget in `state`.
     let drawn = |name: &str, state: &[u8]| {
         let w = all.iter().find(|f| f.name.ends_with(name)).unwrap_or_else(|| panic!("no field {name}")).widgets[0].obj;
@@ -9061,8 +9035,8 @@ fn round_xfa_check_buttons_open_drawn_round() {
 /// them, with a note saying so.
 #[test]
 fn a_dynamic_xfa_form_is_saved_without_the_usage_rights_its_layout_voided() {
-    let xdp = baya_pdf_xfa::fixtures::template(3);
-    let original = Arc::new(baya_pdf_xfa::fixtures::usage_rights_shell(&xdp, "", false));
+    let xdp = skaf_xfa::fixtures::template(3);
+    let original = Arc::new(skaf_xfa::fixtures::usage_rights_shell(&xdp, "", false));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, original.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
@@ -9089,7 +9063,7 @@ fn a_dynamic_xfa_form_is_saved_without_the_usage_rights_its_layout_voided() {
 /// edit), takes values from the datasets, and saves its filled values incrementally.
 #[test]
 fn dynamic_xfa_forms_are_laid_out_on_open_filled_and_saved_incrementally() {
-    let original = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::template(3)));
+    let original = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::template(3)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, original.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
@@ -9097,7 +9071,7 @@ fn dynamic_xfa_forms_are_laid_out_on_open_filled_and_saved_incrementally() {
     assert_eq!((x.pages, x.fields), (2, 14), "{x:?}");
     assert!(x.warnings.is_empty(), "{:?}", x.warnings);
     assert_eq!(doc.info.pages.len(), 2, "the placeholder page is gone");
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Dynamic), "still an XFA form for Adobe's viewers");
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Dynamic), "still an XFA form for Adobe's viewers");
     assert!(!doc.dirty, "laying out is not an edit");
     assert!(doc.bytes.starts_with(&original[..]), "the layout is an appended revision; the original bytes stay");
     let path = tempfile::NamedTempFile::new().unwrap();
@@ -9118,9 +9092,9 @@ fn dynamic_xfa_forms_are_laid_out_on_open_filled_and_saved_incrementally() {
     assert!(saved.starts_with(&original[..]));
     // The datasets packet carries the values too, for Adobe's viewers.
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).expect("a datasets packet");
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].head[0].familyName[0]")), Some("Singh"));
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].head[0].answer[0]")), Some("N"));
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).expect("a datasets packet");
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].head[0].familyName[0]")), Some("Singh"));
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].head[0].answer[0]")), Some("N"));
     s.mark_saved(id, saved.clone(), None).unwrap();
     assert!(!s.get(id).unwrap().matches_saved_file(path.path()).unwrap());
     std::fs::write(path.path(), &*saved).unwrap();
@@ -9139,7 +9113,7 @@ fn dynamic_xfa_forms_are_laid_out_on_open_filled_and_saved_incrementally() {
 #[test]
 fn xfa_signing_scripts_run_before_and_after_signing() {
     use crate::js::SignEvent;
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::signing_events_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::signing_events_template()));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("signing.pdf", None, bytes, None).expect("opens");
@@ -9171,11 +9145,11 @@ fn xfa_signing_scripts_run_before_and_after_signing() {
 #[test]
 fn a_signed_xfa_signature_box_shows_the_picture_the_file_holds() {
     let mut s = Session::new().with_clock(|| 1_700_000_000);
-    let id = s.open("signed.pdf", None, Arc::new(baya_pdf_xfa::fixtures::signed_shell()), None).expect("opens");
+    let id = s.open("signed.pdf", None, Arc::new(skaf_xfa::fixtures::signed_shell()), None).expect("opens");
     let doc = s.get(id).unwrap();
     assert_eq!(doc.xfa.as_ref().map(|x| (x.pages, x.fields)), Some((1, 2)));
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    let out = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    let out = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(out.error.is_none(), "{:?}", out.error);
     let at = |x: u32, y: u32| -> [u8; 4] {
         let i = ((y * out.width + x) * 4) as usize;
@@ -9189,7 +9163,7 @@ fn a_signed_xfa_signature_box_shows_the_picture_the_file_holds() {
 
 #[test]
 fn an_xfa_form_without_a_template_opens_with_its_placeholder_and_a_warning() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell("<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"></xdp:xdp>"));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell("<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"></xdp:xdp>"));
     let mut s = Session::new();
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     let doc = s.get(id).unwrap();
@@ -9203,7 +9177,7 @@ fn an_xfa_form_without_a_template_opens_with_its_placeholder_and_a_warning() {
 #[test]
 fn dynamic_xfa_forms_open_with_the_values_and_rows_of_their_data() {
     let data = "<form><head><familyName>Kaur</familyName><born>2001-02-03</born><answer>Y</answer></head><table><row><what0>a</what0></row><row><what0>b</what0></row><row><what0>c</what0></row></table></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::template_with_data(1, data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::template_with_data(1, data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     let doc = s.get(id).unwrap();
@@ -9222,18 +9196,18 @@ fn dynamic_xfa_forms_open_with_the_values_and_rows_of_their_data() {
 #[test]
 fn a_form_saved_with_its_pages_that_requires_dynamic_rendering_is_laid_out_unless_signed() {
     let mut s = Session::new().with_clock(|| 1_700_000_000);
-    let unsigned = Arc::new(baya_pdf_xfa::fixtures::saved_with_pages_shell("required", false));
+    let unsigned = Arc::new(skaf_xfa::fixtures::saved_with_pages_shell("required", false));
     let id = s.open("saved.pdf", None, unsigned, None).expect("opens");
     let doc = s.get(id).unwrap();
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Dynamic));
     assert!(doc.xfa.is_some(), "laid out from the template");
     let name = doc.form.iter().find(|f| f.name.contains("name")).map(|f| f.name.clone()).expect("the template's text field");
     s.apply(id, Edit::SetFieldValue { name: name.clone(), value: FieldValue::Text("Ada".into()) }).expect("fills");
     assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == name).map(|f| f.value.clone()), Some(vec!["Ada".to_string()]));
-    let signed = Arc::new(baya_pdf_xfa::fixtures::saved_with_pages_shell("required", true));
+    let signed = Arc::new(skaf_xfa::fixtures::saved_with_pages_shell("required", true));
     let id = s.open("signed.pdf", None, signed.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Static), "signed: as saved");
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Static), "signed: as saved");
     assert!(doc.xfa.is_none(), "nothing was laid out");
     assert_eq!(doc.bytes[..], signed[..], "no revision was appended on open");
 }
@@ -9244,13 +9218,13 @@ fn a_form_saved_with_its_pages_that_requires_dynamic_rendering_is_laid_out_unles
 #[test]
 fn an_xfa_form_without_fields_that_forbids_dynamic_rendering_keeps_its_pages() {
     // The fixture's own config packet gains `acrobat/acrobat7/dynamicRender`.
-    let template = baya_pdf_xfa::fixtures::template(1);
+    let template = skaf_xfa::fixtures::template(1);
     let forbidden = "<acrobat><acrobat7><dynamicRender>forbidden</dynamicRender></acrobat7></acrobat><present>";
     let with_config = template.replacen("<present>", forbidden, 1);
     assert_ne!(with_config, template, "the fixture has a config packet");
     // The fixture shell without /NeedsRendering (blanked in place, so the offsets stay right).
     let shell = |xdp: &str| {
-        let bytes = baya_pdf_xfa::fixtures::shell(xdp);
+        let bytes = skaf_xfa::fixtures::shell(xdp);
         let at = bytes.windows(20).position(|w| w == b"/NeedsRendering true").expect("the fixture sets it");
         let mut bytes = bytes;
         bytes.splice(at..at + 20, *b"                    ");
@@ -9260,7 +9234,7 @@ fn an_xfa_form_without_fields_that_forbids_dynamic_rendering_keeps_its_pages() {
     let original = shell(&with_config);
     let id = s.open("static.pdf", None, original.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Static));
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Static));
     assert!(doc.xfa.is_none(), "nothing was laid out");
     assert_eq!(doc.bytes[..], original[..], "no revision was appended on open");
     assert_eq!(doc.info.pages.len(), 1);
@@ -9277,11 +9251,11 @@ fn an_xfa_form_without_fields_that_forbids_dynamic_rendering_keeps_its_pages() {
 /// written back there.
 #[test]
 fn static_xfa_forms_take_their_values_from_the_datasets_and_write_them_back() {
-    let original = Arc::new(baya_pdf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"));
+    let original = Arc::new(skaf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("static.pdf", None, original.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Static));
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Static));
     assert!(doc.xfa.is_none(), "nothing was laid out");
     assert_eq!(doc.form.iter().find(|f| f.name == "form1[0].page1[0].name[0]").unwrap().value, vec!["Ada".to_string()]);
     assert_eq!(doc.form.iter().find(|f| f.name == "form1[0].page1[0].agree[0]").unwrap().value, vec!["1".to_string()]);
@@ -9293,9 +9267,9 @@ fn static_xfa_forms_take_their_values_from_the_datasets_and_write_them_back() {
     s.apply(id, Edit::SetFieldValue { name: "form1[0].page1[0].agree[0]".into(), value: FieldValue::Check(false) }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Grace"));
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].agree[0]")), Some(""), "unchecked, with no off value");
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Grace"));
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].agree[0]")), Some(""), "unchecked, with no off value");
     // Reopening agrees with itself: nothing to apply, nothing dirty.
     let id2 = s.open("again.pdf", None, saved, None).unwrap();
     let d2 = s.get(id2).unwrap();
@@ -9313,14 +9287,14 @@ fn a_static_xfa_radio_group_with_numeric_items_keeps_the_picked_button() {
     let lang = "form1[0].page1[0].lang[0]";
     let data_of = |bytes: Arc<Vec<u8>>| {
         let cos = craft_pdf::cos::Document::open(bytes).unwrap();
-        let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-        data.text_at(&baya_pdf_xfa::som_to_path(lang)).map(str::to_owned)
+        let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+        data.text_at(&skaf_xfa::som_to_path(lang)).map(str::to_owned)
     };
     let states = |s: &Session, id: DocId| {
         let f = s.get(id).unwrap().form.iter().find(|f| f.name == lang).unwrap().clone();
         (f.value.clone(), f.widgets.iter().map(|w| w.state.clone().unwrap_or_default()).collect::<Vec<_>>())
     };
-    let form = |data: &str| Arc::new(baya_pdf_xfa::fixtures::static_radio_shell(&format!("<form1><page1>{data}</page1></form1>")));
+    let form = |data: &str| Arc::new(skaf_xfa::fixtures::static_radio_shell(&format!("<form1><page1>{data}</page1></form1>")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     // Data filled elsewhere: item 1 (English) turns the first button on, item 2 the second.
     let id = s.open("one.pdf", None, form("<lang>1</lang>"), None).unwrap();
@@ -9346,8 +9320,8 @@ fn a_static_xfa_radio_group_with_numeric_items_keeps_the_picked_button() {
 #[test]
 fn xfa_and_forms_spell_names_alike() {
     for bytes in [&b"Yes"[..], b"", b"a b", b"A#1", "はい".as_bytes(), b"\x82\xcd\x82\xa2", b"\xff#\x00", b"\x7f\x20~"] {
-        assert_eq!(baya_pdf_xfa::data::name_text(bytes), baya_pdf_forms::name_text(bytes), "{bytes:?}");
-        assert_eq!(baya_pdf_forms::name_bytes(&baya_pdf_xfa::data::name_text(bytes)), bytes, "{bytes:?}");
+        assert_eq!(skaf_xfa::data::name_text(bytes), skaf_forms::name_text(bytes), "{bytes:?}");
+        assert_eq!(skaf_forms::name_bytes(&skaf_xfa::data::name_text(bytes)), bytes, "{bytes:?}");
     }
 }
 
@@ -9362,13 +9336,13 @@ fn stripping_xfa_takes_a_radio_items_pcon_as_the_fields_value() {
     };
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     // `/PCOn` equals the state: the data's `0` is the first button, whose `/Opt` entry is `1`.
-    let form = baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>0</lang></page1></form1>", ["0", "1"]);
+    let form = skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>0</lang></page1></form1>", ["0", "1"]);
     let id = s.open("pcon-state.pdf", None, Arc::new(form), None).unwrap();
     assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == lang).unwrap().value, ["0"]);
     s.apply(id, Edit::XfaToStatic).unwrap();
     assert_eq!(lost(&s, id), Vec::<String>::new());
     // `/PCOn` is neither: a click writes `en` to the data for the first button.
-    let form = baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["en", "fr"]);
+    let form = skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["en", "fr"]);
     let id = s.open("pcon-item.pdf", None, Arc::new(form), None).unwrap();
     s.apply(id, Edit::SetFieldValue { name: lang.into(), value: FieldValue::Radio(Some("0".into())) }).unwrap();
     s.apply(id, Edit::XfaToStatic).unwrap();
@@ -9376,7 +9350,7 @@ fn stripping_xfa_takes_a_radio_items_pcon_as_the_fields_value() {
     // The data names a button by its `/Opt` entry (`2`, as data from elsewhere does), while
     // saving would write that button's `/PCOn` (`fr`). Opening turned that button on, so the
     // field shows what the data selects and nothing is lost, although the spellings differ.
-    let form = baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>2</lang></page1></form1>", ["en", "fr"]);
+    let form = skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>2</lang></page1></form1>", ["en", "fr"]);
     let id = s.open("opt-item.pdf", None, Arc::new(form), None).unwrap();
     assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == lang).unwrap().value, ["1"]);
     s.apply(id, Edit::XfaToStatic).unwrap();
@@ -9392,11 +9366,11 @@ fn a_radio_item_that_is_another_buttons_export_reopens_on_its_own_button() {
     let lang = "form1[0].page1[0].lang[0]";
     let data_of = |bytes: Arc<Vec<u8>>| {
         let cos = craft_pdf::cos::Document::open(bytes).unwrap();
-        let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-        data.text_at(&baya_pdf_xfa::som_to_path(lang)).map(str::to_owned)
+        let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+        data.text_at(&skaf_xfa::som_to_path(lang)).map(str::to_owned)
     };
     let value = |s: &Session, id: DocId| s.get(id).unwrap().form.iter().find(|f| f.name == lang).unwrap().value.clone();
-    let form = Arc::new(baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["4", "1"]));
+    let form = Arc::new(skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["4", "1"]));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     for (state, item) in [("1", "1"), ("0", "4")] {
         let id = s.open("blank.pdf", None, form.clone(), None).unwrap();
@@ -9413,7 +9387,7 @@ fn a_radio_item_that_is_another_buttons_export_reopens_on_its_own_button() {
         .open(
             "two.pdf",
             None,
-            Arc::new(baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>2</lang></page1></form1>", ["4", "1"])),
+            Arc::new(skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>2</lang></page1></form1>", ["4", "1"])),
             None,
         )
         .unwrap();
@@ -9422,7 +9396,7 @@ fn a_radio_item_that_is_another_buttons_export_reopens_on_its_own_button() {
         .open(
             "zero.pdf",
             None,
-            Arc::new(baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>0</lang></page1></form1>", ["4", "1"])),
+            Arc::new(skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang>0</lang></page1></form1>", ["4", "1"])),
             None,
         )
         .unwrap();
@@ -9439,11 +9413,11 @@ fn a_radio_group_with_pcon_items_saves_and_reopens_the_clicked_button() {
     let lang = "form1[0].page1[0].lang[0]";
     let data_of = |bytes: Arc<Vec<u8>>| {
         let cos = craft_pdf::cos::Document::open(bytes).unwrap();
-        let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-        data.text_at(&baya_pdf_xfa::som_to_path(lang)).map(str::to_owned)
+        let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+        data.text_at(&skaf_xfa::som_to_path(lang)).map(str::to_owned)
     };
     let value = |s: &Session, id: DocId| s.get(id).unwrap().form.iter().find(|f| f.name == lang).unwrap().value.clone();
-    let form = Arc::new(baya_pdf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["1", "2"]));
+    let form = Arc::new(skaf_xfa::fixtures::static_radio_shell_with_pcon("<form1><page1><lang/></page1></form1>", ["1", "2"]));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     for (state, item) in [("0", "1"), ("1", "2")] {
         let id = s.open("blank.pdf", None, form.clone(), None).unwrap();
@@ -9464,11 +9438,11 @@ fn a_radio_group_with_pcon_items_saves_and_reopens_the_clicked_button() {
 #[test]
 fn a_static_xfa_form_takes_many_data_values_as_one_by_one() {
     let n = 60;
-    let original = Arc::new(baya_pdf_xfa::fixtures::static_shell_many(n));
+    let original = Arc::new(skaf_xfa::fixtures::static_shell_many(n));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("many.pdf", None, original.clone(), None).expect("opens");
     let doc = s.get(id).unwrap();
-    assert_eq!(doc.info.xfa, Some(baya_pdf_render::Xfa::Static));
+    assert_eq!(doc.info.xfa, Some(skaf_render::Xfa::Static));
     assert!(!doc.dirty && doc.bytes.starts_with(&original[..]), "the values are an appended revision");
     // The read-only first field keeps its own (empty) value, and is not named.
     let note = doc.info.warnings.iter().find(|w| w.contains("taken from this form's XFA data")).expect("a warning");
@@ -9477,12 +9451,12 @@ fn a_static_xfa_form_takes_many_data_values_as_one_by_one() {
     // The same values filled one at a time.
     let mut one_by_one = craft_pdf::cos::Document::open(original).unwrap();
     for i in 0..n {
-        let r = baya_pdf_forms::set_value(&mut one_by_one, &format!("form1[0].page1[0].f{i}[0]"), &FieldValue::Text(format!("v{i}")));
+        let r = skaf_forms::set_value(&mut one_by_one, &format!("form1[0].page1[0].f{i}[0]"), &FieldValue::Text(format!("v{i}")));
         assert_eq!(r.is_err(), i == 0, "field {i}: {r:?}");
     }
     let opened = &doc.editor.as_ref().unwrap().cos;
     let shown = |d: &craft_pdf::cos::Document| -> Vec<(String, Vec<String>, String)> {
-        baya_pdf_forms::fields(d)
+        skaf_forms::fields(d)
             .into_iter()
             .map(|f| {
                 let w = f.widgets.first().map(|w| w.obj).unwrap();
@@ -9512,8 +9486,8 @@ fn a_static_xfa_form_takes_many_data_values_as_one_by_one() {
 /// large ones let such a spell fall on the large ones alone.
 #[test]
 fn opening_a_static_xfa_form_grows_linearly_with_its_data_values() {
-    let small = Arc::new(baya_pdf_xfa::fixtures::static_shell_many(100));
-    let large = Arc::new(baya_pdf_xfa::fixtures::static_shell_many(800));
+    let small = Arc::new(skaf_xfa::fixtures::static_shell_many(100));
+    let large = Arc::new(skaf_xfa::fixtures::static_shell_many(800));
     let time = |bytes: &Arc<Vec<u8>>| {
         let mut s = Session::new();
         let start = std::time::Instant::now();
@@ -9534,16 +9508,16 @@ fn opening_a_static_xfa_form_grows_linearly_with_its_data_values() {
 /// to be written as an ISO date whatever the picture said.
 #[test]
 fn xfa_dates_are_written_and_read_back_in_their_data_picture() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::bound_date_template("")));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::bound_date_template("")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     s.apply(id, Edit::SetFieldValue { name: "due".into(), value: FieldValue::Text("10/18/2026".into()) }).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "when".into(), value: FieldValue::Text("10/18/2026".into()) }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page[0].due[0]")), Some("20261018"), "in the field's data picture");
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page[0].when[0]")), Some("2026-10-18"), "ISO without one");
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page[0].due[0]")), Some("20261018"), "in the field's data picture");
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page[0].when[0]")), Some("2026-10-18"), "ISO without one");
     let id2 = s.open("again.pdf", None, saved, None).unwrap();
     let d2 = s.get(id2).unwrap();
     let value = |n: &str| d2.form.iter().find(|f| f.name == n).unwrap_or_else(|| panic!("no field {n}")).value.clone();
@@ -9556,9 +9530,8 @@ fn xfa_dates_are_written_and_read_back_in_their_data_picture() {
 /// is no time is kept as typed.
 #[test]
 fn xfa_time_fields_show_their_picture_and_keep_canonical_times_in_the_data() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::time_template(
-        "<form><page><start>14:30:00</start><at>08:15:00</at></page></form>",
-    )));
+    let bytes =
+        Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::time_template("<form><page><start>14:30:00</start><at>08:15:00</at></page></form>")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     let value =
@@ -9568,15 +9541,15 @@ fn xfa_time_fields_show_their_picture_and_keep_canonical_times_in_the_data() {
     let actions = |s: &Session, id, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name == n).unwrap().actions.clone();
     for name in ["start", "at"] {
         let a = actions(&s, id, name);
-        assert!(matches!(a.format, baya_pdf_forms::af::Format::Time(_)), "{name} formats a time: {:?}", a.format);
+        assert!(matches!(a.format, skaf_forms::af::Format::Time(_)), "{name} formats a time: {:?}", a.format);
         assert!(a.xfa_date, "{name} keeps text its pattern doesn't read");
     }
     s.apply(id, Edit::SetFieldValue { name: "start".into(), value: FieldValue::Text("9:05 PM".into()) }).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "at".into(), value: FieldValue::Text("after lunch".into()) }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-    let at = |som: &str| data.text_at(&baya_pdf_xfa::som_to_path(som)).map(str::to_string);
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+    let at = |som: &str| data.text_at(&skaf_xfa::som_to_path(som)).map(str::to_string);
     assert_eq!(at("form[0].page[0].start[0]").as_deref(), Some("21:05:00"), "canonical in the data");
     assert_eq!(at("form[0].page[0].at[0]").as_deref(), Some("after lunch"), "no time: kept as typed");
     let id2 = s.open("again.pdf", None, saved, None).unwrap();
@@ -9587,7 +9560,7 @@ fn xfa_time_fields_show_their_picture_and_keep_canonical_times_in_the_data() {
 /// A time widget's appearance and saved XFA data retain text its time picture cannot read.
 #[test]
 fn an_xfa_time_field_draws_unrecognized_text_without_turning_it_into_midnight() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::time_template("<form><page><start>14:30:00</start></page></form>")));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::time_template("<form><page><start>14:30:00</start></page></form>")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     for text in ["after lunch", "after 2 hours", "13:30 PM", "2:30"] {
@@ -9597,8 +9570,8 @@ fn an_xfa_time_field_draws_unrecognized_text_without_turning_it_into_midnight() 
         let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
         let drawn = normal_appearance(&cos, widget.num);
         assert!(drawn.contains(text), "the appearance retains {text:?}: {drawn}");
-        let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-        assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page[0].start[0]")), Some(text));
+        let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+        assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page[0].start[0]")), Some(text));
     }
 }
 
@@ -9606,7 +9579,7 @@ fn an_xfa_time_field_draws_unrecognized_text_without_turning_it_into_midnight() 
 /// Acrobat's `tt` does (`pm`), so the drawn text matches the field's value (#8607 review).
 #[test]
 fn an_xfa_time_field_draws_its_meridiem_in_upper_case() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::time_template("<form><page><start>14:30:00</start></page></form>")));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::time_template("<form><page><start>14:30:00</start></page></form>")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     s.apply(id, Edit::SetFieldValue { name: "start".into(), value: FieldValue::Text("9:05 PM".into()) }).unwrap();
@@ -9622,7 +9595,7 @@ fn an_xfa_time_field_draws_its_meridiem_in_upper_case() {
 /// picture doesn't show (#8607 review: `14:30:00Z` was saved as `14:30:00`).
 #[test]
 fn an_xfa_time_nobody_changed_keeps_its_data_as_it_is() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::time_template(
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::time_template(
         "<form><page><start>14:30:45Z</start><at>08:15:00.250</at></page></form>",
     )));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
@@ -9634,8 +9607,8 @@ fn an_xfa_time_nobody_changed_keeps_its_data_as_it_is() {
     s.apply(id, Edit::SetFieldValue { name: "note".into(), value: FieldValue::Text("Tremblay".into()) }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-    let at = |som: &str| data.text_at(&baya_pdf_xfa::som_to_path(som)).map(str::to_string);
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+    let at = |som: &str| data.text_at(&skaf_xfa::som_to_path(som)).map(str::to_string);
     assert_eq!(at("form[0].page[0].note[0]").as_deref(), Some("Tremblay"), "the edit is saved");
     assert_eq!(at("form[0].page[0].start[0]").as_deref(), Some("14:30:45Z"), "seconds and zone kept");
     assert_eq!(at("form[0].page[0].at[0]").as_deref(), Some("08:15:00.250"), "fraction kept");
@@ -9645,7 +9618,7 @@ fn an_xfa_time_nobody_changed_keeps_its_data_as_it_is() {
 /// without a day keeps the ISO date.
 #[test]
 fn each_xfa_date_field_is_written_in_its_own_data_picture_and_a_partial_one_keeps_iso() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::sibling_date_template("")));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::sibling_date_template("")));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
     // Two siblings named `due` (laid out as `due` and `due_2`) and a field bound `YYYYMM`.
@@ -9654,8 +9627,8 @@ fn each_xfa_date_field_is_written_in_its_own_data_picture_and_a_partial_one_keep
     }
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
-    let at = |som: &str| data.text_at(&baya_pdf_xfa::som_to_path(som)).map(str::to_string);
+    let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).unwrap();
+    let at = |som: &str| data.text_at(&skaf_xfa::som_to_path(som)).map(str::to_string);
     assert_eq!(at("form[0].page[0].due[0]").as_deref(), Some("20261018"), "the first sibling's data picture");
     assert_eq!(at("form[0].page[0].due[1]").as_deref(), Some("18102026"), "the second sibling's own");
     // A data picture without a day would drop the one the field shows: the data keeps ISO.
@@ -9676,13 +9649,13 @@ fn xfa_data_no_field_binds_to_survives_an_edit_and_save() {
         "<form1><page1><name>Ada</name><agree>1</agree><extra xmlns:my=\"urn:my\"><my:note id=\"7\">keep</my:note></extra></page1>",
         "<history><entry><when>2020</when></entry></history></form1><my:other xmlns:my=\"urn:my\"><my:x>unbound</my:x></my:other>"
     );
-    let original = Arc::new(baya_pdf_xfa::fixtures::static_shell(data));
+    let original = Arc::new(skaf_xfa::fixtures::static_shell(data));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("static.pdf", None, original, None).expect("opens");
     s.apply(id, Edit::SetFieldValue { name: "form1[0].page1[0].name[0]".into(), value: FieldValue::Text("Grace".into()) }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let xdp = baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp;
+    let xdp = skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp;
     for kept in [
         "<extra xmlns:my=\"urn:my\"><my:note id=\"7\">keep</my:note></extra>",
         "<history><entry><when>2020</when></entry></history>",
@@ -9690,11 +9663,11 @@ fn xfa_data_no_field_binds_to_survives_an_edit_and_save() {
     ] {
         assert!(xdp.contains(kept), "lost {kept:?}: {xdp}");
     }
-    let data = baya_pdf_xfa::parse_datasets(&xdp).unwrap();
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Grace"));
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].agree[0]")), Some("1"));
+    let data = skaf_xfa::parse_datasets(&xdp).unwrap();
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Grace"));
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].agree[0]")), Some("1"));
     // A value that can't be written is reported on the document.
-    let original = Arc::new(baya_pdf_xfa::fixtures::static_shell("<form1><page1><name><b>rich</b></name></page1></form1>"));
+    let original = Arc::new(skaf_xfa::fixtures::static_shell("<form1><page1><name><b>rich</b></name></page1></form1>"));
     let id = s.open("rich.pdf", None, original, None).expect("opens");
     s.apply(id, Edit::SetFieldValue { name: "form1[0].page1[0].name[0]".into(), value: FieldValue::Text("plain".into()) }).unwrap();
     let doc = s.get(id).unwrap();
@@ -9707,12 +9680,12 @@ fn xfa_data_no_field_binds_to_survives_an_edit_and_save() {
 #[test]
 fn xfa_choice_lists_signature_and_picture_fields_open_fill_script_and_save() {
     let data = "<form><page1><country>Japan</country><langs>English\nSpanish</langs></page1></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("fields.pdf", None, bytes, None).expect("opens");
     let field = |s: &Session, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name == n).cloned().unwrap_or_else(|| panic!("no field {n}"));
-    use baya_pdf_forms::FieldKind as K;
+    use skaf_forms::FieldKind as K;
     // The forms layer sees a combo box with its options and the data's saved value, a
     // multi-select list with both picks, an editable combo, a password field and a signature.
     let country = field(&s, "country");
@@ -9720,10 +9693,10 @@ fn xfa_choice_lists_signature_and_picture_fields_open_fill_script_and_save() {
     assert_eq!(country.options, vec![("CA".into(), "Canada".into()), ("FR".into(), "France".into()), ("JP".into(), "Japan".into())]);
     let langs = field(&s, "langs");
     assert_eq!(langs.kind, K::List);
-    assert!(langs.has(baya_pdf_forms::flags::MULTI_SELECT));
+    assert!(langs.has(skaf_forms::flags::MULTI_SELECT));
     assert_eq!(langs.value, vec!["English".to_string(), "Spanish".to_string()]);
-    assert!(field(&s, "other").has(baya_pdf_forms::flags::EDIT));
-    assert!(field(&s, "pin").has(baya_pdf_forms::flags::PASSWORD));
+    assert!(field(&s, "other").has(skaf_forms::flags::EDIT));
+    assert!(field(&s, "pin").has(skaf_forms::flags::PASSWORD));
     // The signature field is named by its SOM path, as another viewer finds a signature.
     assert_eq!(field(&s, "form[0].page1[0].sign[0]").kind, K::Signature);
     // Scripts read a choice list's saved value.
@@ -9739,10 +9712,10 @@ fn xfa_choice_lists_signature_and_picture_fields_open_fill_script_and_save() {
     // fields and the calculation are what they were.
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    let d = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(d.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].country[0]")), Some("CA"));
-    assert_eq!(d.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].langs[0]")), Some("French\nSpanish"));
-    assert_eq!(d.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].other[0]")), Some("typed"));
+    let d = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(d.text_at(&skaf_xfa::som_to_path("form[0].page1[0].country[0]")), Some("CA"));
+    assert_eq!(d.text_at(&skaf_xfa::som_to_path("form[0].page1[0].langs[0]")), Some("French\nSpanish"));
+    assert_eq!(d.text_at(&skaf_xfa::som_to_path("form[0].page1[0].other[0]")), Some("typed"));
     let id2 = s.open("again.pdf", None, saved.clone(), None).unwrap();
     let d2 = s.get(id2).unwrap();
     let f2 = |n: &str| d2.form.iter().find(|f| f.name == n).unwrap().value.clone();
@@ -9755,8 +9728,8 @@ fn xfa_choice_lists_signature_and_picture_fields_open_fill_script_and_save() {
     // text (an older viewer's), are taken on reopen; shown text that means the current value
     // is not a change.
     let mut cos = craft_pdf::cos::Document::open(saved).unwrap();
-    baya_pdf_xfa::write_data_value(&mut cos, &baya_pdf_xfa::som_to_path("form[0].page1[0].langs[0]"), "English\nSpanish").unwrap();
-    baya_pdf_xfa::write_data_value(&mut cos, &baya_pdf_xfa::som_to_path("form[0].page1[0].country[0]"), "Canada").unwrap();
+    skaf_xfa::write_data_value(&mut cos, &skaf_xfa::som_to_path("form[0].page1[0].langs[0]"), "English\nSpanish").unwrap();
+    skaf_xfa::write_data_value(&mut cos, &skaf_xfa::som_to_path("form[0].page1[0].country[0]"), "Canada").unwrap();
     let edited = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).unwrap());
     let id3 = s.open("elsewhere.pdf", None, edited, None).unwrap();
     let d3 = s.get(id3).unwrap();
@@ -9772,9 +9745,9 @@ fn xfa_choice_lists_signature_and_picture_fields_open_fill_script_and_save() {
 /// comes back the same.
 #[test]
 fn xfa_data_exports_imports_and_pictures_round_trip_through_the_session() {
-    use baya_pdf_xfa::som_to_path;
+    use skaf_xfa::som_to_path;
     let data = "<form><page1><country>JP</country><langs>English\nSpanish</langs></page1></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("fields.pdf", None, bytes, None).expect("opens");
@@ -9820,25 +9793,25 @@ fn xfa_data_exports_imports_and_pictures_round_trip_through_the_session() {
     assert_eq!(field(&s, "pin").value, vec!["9999".to_string()]);
     assert_eq!(field(&s, "country").value, vec!["FR".to_string()]);
     // A picture chosen for the image field goes into the data and onto the page.
-    let png = baya_pdf_xfa::fixtures::tiny_png();
-    assert_eq!(field(&s, "photo").button, Some(baya_pdf_forms::af::ButtonAction::ImportIcon), "clicking it picks a picture");
-    s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(baya_pdf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
+    let png = skaf_xfa::fixtures::tiny_png();
+    assert_eq!(field(&s, "photo").button, Some(skaf_forms::af::ButtonAction::ImportIcon), "clicking it picks a picture");
+    s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(skaf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let d = baya_pdf_xfa::data_of(&cos).unwrap();
+    let d = skaf_xfa::data_of(&cos).unwrap();
     assert!(d.text_at(&som_to_path("form[0].page1[0].photo[0]")).unwrap().starts_with("R0lGODlh"));
-    assert!(baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp.contains("xfa:contentType=\"image/gif\""));
+    assert!(skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp.contains("xfa:contentType=\"image/gif\""));
     assert_eq!(s.get(id).unwrap().page_images(0).len(), 2, "the field's picture (now the GIF) and the logo");
     // Only pictures the form can show; only image fields.
-    for (data, declared) in [(baya_pdf_xfa::fixtures::tiny_bmp(false), "image/bmp"), (baya_pdf_xfa::fixtures::tiny_tiff(false), "image/tiff")] {
+    for (data, declared) in [(skaf_xfa::fixtures::tiny_bmp(false), "image/bmp"), (skaf_xfa::fixtures::tiny_tiff(false), "image/tiff")] {
         s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(data) }).unwrap();
         let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-        assert!(baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp.contains(&format!("xfa:contentType=\"{declared}\"")));
+        assert!(skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp.contains(&format!("xfa:contentType=\"{declared}\"")));
     }
     assert!(s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(b"BM\0\0\0\0".to_vec()) }).is_err());
-    assert!(s.apply(id, Edit::SetFieldImage { name: "country".into(), image: Arc::new(baya_pdf_xfa::fixtures::TINY_GIF.to_vec()) }).is_err());
+    assert!(s.apply(id, Edit::SetFieldImage { name: "country".into(), image: Arc::new(skaf_xfa::fixtures::TINY_GIF.to_vec()) }).is_err());
     // One datasets stream per edit, however many steps it took.
     let before = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap().object_numbers().len();
-    s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(baya_pdf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
+    s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(skaf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "pin".into(), value: FieldValue::Text("1".into()) }).unwrap();
     let after = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
     let datasets = after
@@ -9849,7 +9822,7 @@ fn xfa_data_exports_imports_and_pictures_round_trip_through_the_session() {
     assert!(datasets <= 3, "{datasets} datasets streams (one per edit at most), {before} objects before");
     s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(png) }).unwrap();
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    assert!(baya_pdf_xfa::data_of(&cos).unwrap().text_at(&som_to_path("form[0].page1[0].photo[0]")).unwrap().starts_with("iVBOR"));
+    assert!(skaf_xfa::data_of(&cos).unwrap().text_at(&som_to_path("form[0].page1[0].photo[0]")).unwrap().starts_with("iVBOR"));
     // Reopened: the picture and the imported values are what they were.
     let id2 = s.open("again.pdf", None, s.save_bytes(id).unwrap(), None).unwrap();
     let d2 = s.get(id2).unwrap();
@@ -9861,7 +9834,7 @@ fn xfa_data_exports_imports_and_pictures_round_trip_through_the_session() {
 /// doesn't name, and pictures chosen for it reach its data.
 #[test]
 fn xfa_data_import_on_a_static_form_replaces_every_value_and_pictures_reach_its_data() {
-    let original = Arc::new(baya_pdf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"));
+    let original = Arc::new(skaf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("static.pdf", None, original, None).expect("opens");
     let value = |s: &Session, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name.ends_with(n)).map(|f| f.value.clone()).unwrap_or_default();
@@ -9872,9 +9845,9 @@ fn xfa_data_import_on_a_static_form_replaces_every_value_and_pictures_reach_its_
     assert_eq!(value(&s, "name[0]"), vec!["Bob".to_string()]);
     assert!(value(&s, "agree[0]").is_empty(), "{:?}", value(&s, "agree[0]"));
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let d = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(d.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Bob"));
-    assert!(d.text_at(&baya_pdf_xfa::som_to_path("form1[0].page1[0].agree[0]")).is_none_or(str::is_empty));
+    let d = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(d.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].name[0]")), Some("Bob"));
+    assert!(d.text_at(&skaf_xfa::som_to_path("form1[0].page1[0].agree[0]")).is_none_or(str::is_empty));
     let xml = String::from_utf8(s.export_data(id, DataFormat::Xml, false, true).unwrap()).unwrap();
     assert!(xml.contains("<name>Bob</name>") && !xml.contains("<agree>1</agree>"), "{xml}");
 }
@@ -9885,7 +9858,7 @@ fn xfa_data_import_on_a_static_form_replaces_every_value_and_pictures_reach_its_
 /// its value changes.
 #[test]
 fn xfa_check_box_and_radio_button_clicks_run_their_click_scripts() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::toggle_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::toggle_template()));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("toggle.pdf", None, bytes, None).expect("opens");
@@ -9896,7 +9869,7 @@ fn xfa_check_box_and_radio_button_clicks_run_their_click_scripts() {
     let out = s.take_js_output(id);
     assert_eq!(out.alerts, [crate::js::Message::plain("Agreed")]);
     assert!(
-        out.requests.iter().any(|r| matches!(r, baya_pdf_js::Request::FocusField { name, .. } if name == "note")),
+        out.requests.iter().any(|r| matches!(r, skaf_js::Request::FocusField { name, .. } if name == "note")),
         "a click may move the focus: {out:?}"
     );
     s.apply(id, Edit::SetFieldValue { name: "agree".into(), value: FieldValue::Check(false) }).unwrap();
@@ -9936,7 +9909,7 @@ fn xfa_check_box_and_radio_button_clicks_run_their_click_scripts() {
 /// match, and the calculations over them run again.
 #[test]
 fn xfa_data_import_adds_and_removes_rows_of_a_dynamic_form() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template()));
     // Raised time limits: a busy machine does not stop the calculations this checks.
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
@@ -9974,21 +9947,21 @@ fn xfa_data_import_adds_and_removes_rows_of_a_dynamic_form() {
 #[test]
 fn hundreds_of_xfa_calculations_run_in_one_engine() {
     let (sections, rows) = (10, 20);
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::many_calculations_template(sections, rows)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::many_calculations_template(sections, rows)));
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
-    let engines = baya_pdf_js::xfa_session::engines_started();
+    let engines = skaf_js::xfa_session::engines_started();
     let started = std::time::Instant::now();
     let id = s.open("many.pdf", None, bytes, None).expect("opens");
     let elapsed = started.elapsed();
-    assert_eq!(baya_pdf_js::xfa_session::engines_started() - engines, 1, "the scripts of the opening share one engine");
+    assert_eq!(skaf_js::xfa_session::engines_started() - engines, 1, "the scripts of the opening share one engine");
     let out = s.take_js_output(id);
     assert!(!out.errors.iter().any(|e| e.contains("were skipped") || e.contains("stopped")), "{:?}", out.errors);
     let form = &s.get(id).unwrap().form;
-    let totals: Vec<&baya_pdf_forms::Field> = form.iter().filter(|f| f.name.starts_with("total")).collect();
+    let totals: Vec<&skaf_forms::Field> = form.iter().filter(|f| f.name.starts_with("total")).collect();
     assert_eq!(totals.len(), sections * rows);
     assert!(totals.iter().all(|f| !f.value.is_empty()), "every row's total was calculated");
-    let sums: Vec<&baya_pdf_forms::Field> = form.iter().filter(|f| f.name.starts_with("sum")).collect();
+    let sums: Vec<&skaf_forms::Field> = form.iter().filter(|f| f.name.starts_with("sum")).collect();
     assert_eq!(sums.len(), sections);
     // 2 × (1 + 2 + … + rows)
     let expect = (rows * (rows + 1)).to_string();
@@ -9997,7 +9970,7 @@ fn hundreds_of_xfa_calculations_run_in_one_engine() {
     // A change recalculates them all again, in one more engine.
     let started = std::time::Instant::now();
     s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: FieldValue::Text("100".into()) }).unwrap();
-    assert_eq!(baya_pdf_js::xfa_session::engines_started() - engines, 2, "the scripts of the change share one engine");
+    assert_eq!(skaf_js::xfa_session::engines_started() - engines, 2, "the scripts of the change share one engine");
     let out = s.take_js_output(id);
     assert!(!out.errors.iter().any(|e| e.contains("were skipped")), "{:?}", out.errors);
     assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == "total").unwrap().value, vec!["200".to_string()]);
@@ -10010,11 +9983,11 @@ fn hundreds_of_xfa_calculations_run_in_one_engine() {
 #[test]
 fn the_xfa_open_budget_stops_the_calculations_it_has_no_time_for() {
     let (sections, rows) = (10, 20);
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::many_calculations_template(sections, rows)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::many_calculations_template(sections, rows)));
     // A time scale of 0 leaves no time at all: every script is skipped before it starts.
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(0);
     s.set_javascript(true);
-    let engines = baya_pdf_js::xfa_session::engines_started();
+    let engines = skaf_js::xfa_session::engines_started();
     let id = s.open("many.pdf", None, bytes, None).expect("opens");
     let skipped = sections * rows + sections;
     let stopped = format!("The form's scripts were stopped: the scripts took more than 0 seconds; {skipped} more were skipped");
@@ -10025,7 +9998,7 @@ fn the_xfa_open_budget_stops_the_calculations_it_has_no_time_for() {
     s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: FieldValue::Text("100".into()) }).unwrap();
     assert!(s.take_js_output(id).errors.iter().any(|e| e.starts_with("The form's scripts were stopped: the scripts took more than 0 seconds")));
     assert!(totals(&s).iter().all(Vec::is_empty), "no total was calculated: {:?}", totals(&s));
-    assert_eq!(baya_pdf_js::xfa_session::engines_started(), engines, "no script ran, so no engine started");
+    assert_eq!(skaf_js::xfa_session::engines_started(), engines, "no script ran, so no engine started");
 }
 
 /// Opening lays the form out once after its initialize scripts, not after each one that
@@ -10059,7 +10032,7 @@ fn xfa_initialize_scripts_that_hide_subforms_lay_the_form_out_once() {
 </xdp:xdp>
 "#
     );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
     let id = s.open("extras.pdf", None, bytes, None).expect("opens");
@@ -10125,11 +10098,11 @@ fn xfa_resets_in_a_row_reset_every_named_subform_and_nothing_else() {
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
     // Without the resets the sections show what was typed.
-    let untouched = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl.replace(&resets, "")));
+    let untouched = Arc::new(skaf_xfa::fixtures::shell(&tpl.replace(&resets, "")));
     let plain = s.open("plain.pdf", None, untouched, None).expect("opens");
     let typed: Vec<_> = s.get(plain).unwrap().form.iter().filter(|f| f.name.contains("note")).map(|f| f.value.clone()).collect();
     assert_eq!(typed, (0..sections).map(|n| vec![format!("typed {n}")]).collect::<Vec<_>>());
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let id = s.open("resets.pdf", None, bytes, None).expect("opens");
     let out = s.take_js_output(id);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
@@ -10152,7 +10125,7 @@ fn xfa_scripts_of_one_event_see_the_form_as_the_engine_holds_it() {
     // reads `a`. A failed script keeps what it changed before the error, and the next script
     // sees it. And `d` sets a choice list by its shown text: the next script reads the saved
     // value the engine kept.
-    let tpl = baya_pdf_xfa::fixtures::fields_template("<form><page1><country>JP</country></page1></form>").replace(
+    let tpl = skaf_xfa::fixtures::fields_template("<form><page1><country>JP</country></page1></form>").replace(
         r#"<field name="summary" w="3in" h="0.3in" access="readOnly"><ui><textEdit/></ui>"#,
         r#"<field name="a" w="1in" h="0.3in"><ui><numericEdit/></ui><value><integer>1</integer></value></field>
   <field name="b" w="1in" h="0.3in"><ui><numericEdit/></ui><calculate><script contentType="application/x-javascript">a.rawValue = 99; throw new Error("boom");</script></calculate></field>
@@ -10161,7 +10134,7 @@ fn xfa_scripts_of_one_event_see_the_form_as_the_engine_holds_it() {
   <field name="e" w="1in" h="0.3in"><ui><textEdit/></ui><calculate><script>country</script></calculate></field>
   <field name="summary" w="3in" h="0.3in" access="readOnly"><ui><textEdit/></ui>"#,
     );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("iso.pdf", None, bytes, None).expect("opens");
@@ -10179,7 +10152,7 @@ fn xfa_scripts_of_one_event_see_the_form_as_the_engine_holds_it() {
 /// is a whole ISO date, then adds days to the date as `formattedValue` shows it (`YYYYMMDD`).
 #[test]
 fn xfa_date_arithmetic_reads_the_date_as_its_display_picture_shows_it() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_row_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::date_row_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("row.pdf", None, bytes, None).expect("opens");
@@ -10195,14 +10168,14 @@ fn filling_growable_xfa_text_reflows_and_undo_restores_the_layout() {
     let text: String = (0..150).map(|i| format!("Row{i:03} {}sample\n", "sample ".repeat(8))).collect();
     assert_eq!(text.len(), 10_500);
     for scripted in [false, true] {
-        let template = baya_pdf_xfa::fixtures::growable_text_template(scripted);
+        let template = skaf_xfa::fixtures::growable_text_template(scripted);
         let mut s = Session::new();
-        let id = s.open("growing.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+        let id = s.open("growing.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
         assert_eq!(s.get(id).unwrap().info.pages.len(), 2);
         s.apply(id, Edit::SetFieldValue { name: "ACTIVIDADES".into(), value: FieldValue::Text(text.clone()) }).unwrap();
         assert_eq!(s.get(id).unwrap().info.pages.len(), 3, "scripted={scripted}");
-        let data = baya_pdf_xfa::data_of(&s.get(id).unwrap().editor.as_ref().unwrap().cos).unwrap();
-        assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].Page3[0].ACTIVIDADES[0]")), Some(text.as_str()));
+        let data = skaf_xfa::data_of(&s.get(id).unwrap().editor.as_ref().unwrap().cos).unwrap();
+        assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].Page3[0].ACTIVIDADES[0]")), Some(text.as_str()));
         s.undo(id).unwrap();
         assert_eq!(s.get(id).unwrap().info.pages.len(), 2);
         assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == "ACTIVIDADES").unwrap().value, vec!["Short"]);
@@ -10215,7 +10188,7 @@ fn filling_growable_xfa_text_reflows_and_undo_restores_the_layout() {
 /// layout:ready scripts run again, reading the new page count.
 #[test]
 fn layout_ready_scripts_run_again_after_text_grows_the_form() {
-    let template = baya_pdf_xfa::fixtures::growable_text_template(false).replacen(
+    let template = skaf_xfa::fixtures::growable_text_template(false).replacen(
         "<pageSet>",
         r#"<event activity="ready" ref="$layout"><script contentType="application/x-javascript">xfa.form.form.pages.rawValue = String(xfa.layout.pageCount());</script></event><field name="pages" w="1in" h="0.3in"><ui><textEdit/></ui></field><pageSet>"#,
         1,
@@ -10223,7 +10196,7 @@ fn layout_ready_scripts_run_again_after_text_grows_the_form() {
     let text: String = (0..150).map(|i| format!("Row{i:03} {}sample\n", "sample ".repeat(8))).collect();
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("growing.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("growing.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let pages = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "pages").map(|f| f.value.clone()).unwrap_or_default();
     let before = s.get(id).unwrap().info.pages.len();
     assert_eq!(pages(&s), vec![before.to_string()]);
@@ -10238,7 +10211,7 @@ fn layout_ready_scripts_run_again_after_text_grows_the_form() {
 /// turn off once the edit is done.
 #[test]
 fn a_new_layout_after_a_runaway_change_script_runs_no_layout_ready_scripts() {
-    let template = baya_pdf_xfa::fixtures::growable_text_template(false)
+    let template = skaf_xfa::fixtures::growable_text_template(false)
         .replacen(
             "<pageSet>",
             r#"<event activity="ready" ref="$layout"><script contentType="application/x-javascript">xfa.form.form.log.rawValue = (xfa.form.form.log.rawValue || "") + "L";</script></event><field name="log" w="1in" h="0.3in"><ui><textEdit/></ui></field><pageSet>"#,
@@ -10252,7 +10225,7 @@ fn a_new_layout_after_a_runaway_change_script_runs_no_layout_ready_scripts() {
     let text: String = (0..150).map(|i| format!("Row{i:03} {}sample\n", "sample ".repeat(8))).collect();
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("growing.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("growing.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let log = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "log").map(|f| f.value.clone()).unwrap_or_default();
     assert_eq!(log(&s), vec!["L".to_string()], "layout:ready ran once on opening");
     let before = s.get(id).unwrap().info.pages.len();
@@ -10289,10 +10262,10 @@ fn saves_and_reopens(s: &mut Session, id: DocId, pages: usize) {
 /// rebuild them too, and hiding the section again takes the page away.
 #[test]
 fn an_xfa_script_that_shows_a_section_adds_its_page_and_undo_takes_it_away() {
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, "", "", "");
+    let template = skaf_xfa::fixtures::presence_growth_template(false, "", "", "");
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("grow.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("grow.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let pages = |s: &Session| s.get(id).unwrap().info.pages.len();
     let fields = |s: &Session| s.get(id).unwrap().info.fields.len();
     assert_eq!(pages(&s), 1);
@@ -10335,10 +10308,10 @@ fn an_xfa_script_that_shows_a_section_adds_its_page_and_undo_takes_it_away() {
 #[test]
 fn an_xfa_script_relayout_that_keeps_the_page_count_moves_fields_in_the_view() {
     let after = r#"<field name="late" w="3in" h="0.5in"><ui><textEdit/></ui></field><draw name="tail" w="7.5in" h="2in"><value><text>Tail</text></value></draw>"#;
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, "", after, "");
+    let template = skaf_xfa::fixtures::presence_growth_template(false, "", after, "");
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("moves.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("moves.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 2);
     assert_eq!(field_place(&s, id, "late").0, Some(0));
     s.apply(id, Edit::SetFieldValue { name: "more".into(), value: FieldValue::Check(true) }).unwrap();
@@ -10355,10 +10328,10 @@ fn an_xfa_script_relayout_that_keeps_the_page_count_moves_fields_in_the_view() {
 /// A reset whose calculations hide the section lays the form out again too.
 #[test]
 fn an_xfa_reset_whose_calculations_hide_a_section_takes_its_page_away() {
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(true, "", "", "");
+    let template = skaf_xfa::fixtures::presence_growth_template(true, "", "", "");
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("reset.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("reset.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 1);
     s.apply(id, Edit::SetFieldValue { name: "more".into(), value: FieldValue::Check(true) }).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 2, "{:?}", s.take_js_output(id).errors);
@@ -10374,10 +10347,10 @@ fn an_xfa_reset_whose_calculations_hide_a_section_takes_its_page_away() {
 /// out again, so the view is rebuilt.
 #[test]
 fn an_xfa_event_that_lays_out_twice_then_fails_still_rebuilds_the_view() {
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, "", "", r#"xfa.layout.relayout(); throw new Error("late failure");"#);
+    let template = skaf_xfa::fixtures::presence_growth_template(false, "", "", r#"xfa.layout.relayout(); throw new Error("late failure");"#);
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("twice.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("twice.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     s.apply(id, Edit::SetFieldValue { name: "more".into(), value: FieldValue::Check(true) }).unwrap();
     let out = s.take_js_output(id);
     assert!(out.errors.iter().any(|e| e.contains("late failure")), "{:?}", out.errors);
@@ -10394,15 +10367,15 @@ fn an_xfa_picture_lays_the_form_out_again_and_rebuilds_the_view() {
         <event activity="ready" ref="$layout"><script contentType="application/x-javascript">
             app.runtimeHighlight = true;
         </script></event>"#;
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, "", after, "");
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&template));
+    let template = skaf_xfa::fixtures::presence_growth_template(false, "", after, "");
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&template));
     for javascript in [false, true] {
         let mut s = Session::new().with_clock(|| 1_700_000_000);
         s.set_javascript(javascript);
         let id = s.open("photo.pdf", None, bytes.clone(), None).unwrap();
         s.take_js_output(id);
         s.set_field_highlight(false);
-        s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(baya_pdf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
+        s.apply(id, Edit::SetFieldImage { name: "photo".into(), image: Arc::new(skaf_xfa::fixtures::TINY_GIF.to_vec()) }).unwrap();
         let output = s.take_js_output(id);
         assert_eq!(last_scope(&s, id), crate::history::Scope::Full, "JavaScript enabled: {javascript}, errors: {:?}", output.errors);
         assert_eq!(output.requests.contains(&crate::js::Request::Highlight(true)), javascript, "{output:?}");
@@ -10414,10 +10387,10 @@ fn an_xfa_picture_lays_the_form_out_again_and_rebuilds_the_view() {
 #[test]
 fn xfa_text_growth_then_a_script_relayout_both_add_pages() {
     let before = r#"<field name="notes" w="7.5in" minH="0.5in"><ui><textEdit multiLine="1"/></ui></field>"#;
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, before, "", "");
+    let template = skaf_xfa::fixtures::presence_growth_template(false, before, "", "");
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("mixed.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("mixed.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 1);
     let notes: String = (1..=60).map(|i| format!("line {i}\n")).collect();
     s.apply(id, Edit::SetFieldValue { name: "notes".into(), value: FieldValue::Text(notes) }).unwrap();
@@ -10436,9 +10409,9 @@ fn xfa_text_growth_then_a_script_relayout_both_add_pages() {
 #[test]
 fn xfa_relayout_keeps_bookmarks_and_named_destinations_on_the_pages_it_writes() {
     let before = r#"<field name="notes" w="7.5in" minH="0.5in"><ui><textEdit multiLine="1"/></ui></field>"#;
-    let template = baya_pdf_xfa::fixtures::presence_growth_template(false, before, "", "");
+    let template = skaf_xfa::fixtures::presence_growth_template(false, before, "", "");
     let mut s = Session::new().with_clock(|| 1_700_000_000);
-    let id = s.open("dests.pdf", None, Arc::new(baya_pdf_xfa::fixtures::dests_shell(&template)), None).unwrap();
+    let id = s.open("dests.pdf", None, Arc::new(skaf_xfa::fixtures::dests_shell(&template)), None).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 1, "{:?}", s.take_js_output(id).errors);
     let pages = dest_pages(&s, id);
     assert_eq!(pages, vec![Some(0); 4], "the bookmarks and named destinations are on the first page the layout wrote");
@@ -10532,9 +10505,9 @@ fn dest_pages(s: &Session, id: DocId) -> Vec<Option<usize>> {
 fn xfa_text_growth_refreshes_widget_geometry_but_fixed_height_fields_keep_their_widgets() {
     for fixed in [false, true] {
         let size = if fixed { r#"h="30pt""# } else { r#"minH="20pt""# };
-        let template = baya_pdf_xfa::fixtures::growable_text_template(false).replace(r#"minH="207.017mm""#, size);
+        let template = skaf_xfa::fixtures::growable_text_template(false).replace(r#"minH="207.017mm""#, size);
         let mut s = Session::new();
-        let id = s.open("geometry.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+        let id = s.open("geometry.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
         let field = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "ACTIVIDADES").unwrap().clone();
         let before = field(&s);
         s.apply(id, Edit::SetFieldValue { name: "ACTIVIDADES".into(), value: FieldValue::Text("Line\n".repeat(10)) }).unwrap();
@@ -10560,10 +10533,10 @@ fn xfa_text_growth_refreshes_widget_geometry_but_fixed_height_fields_keep_their_
 
 #[test]
 fn xfa_text_that_cannot_sync_to_structured_data_is_not_replaced_by_a_relayout() {
-    let template = baya_pdf_xfa::fixtures::growable_text_template(false)
+    let template = skaf_xfa::fixtures::growable_text_template(false)
         .replace("<ACTIVIDADES>Short</ACTIVIDADES>", "<ACTIVIDADES><nested>Short</nested></ACTIVIDADES>");
     let mut s = Session::new();
-    let id = s.open("structured.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("structured.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let text = "Keep this accepted value\n".repeat(150);
     s.apply(id, Edit::SetFieldValue { name: "ACTIVIDADES".into(), value: FieldValue::Text(text.clone()) }).unwrap();
     let doc = s.get(id).unwrap();
@@ -10574,11 +10547,11 @@ fn xfa_text_that_cannot_sync_to_structured_data_is_not_replaced_by_a_relayout() 
 
 #[test]
 fn xfa_structured_data_whitespace_edits_survive_without_stale_relayout() {
-    let template = baya_pdf_xfa::fixtures::growable_text_template(false)
+    let template = skaf_xfa::fixtures::growable_text_template(false)
         .replace("<ACTIVIDADES>Short</ACTIVIDADES>", "<ACTIVIDADES><nested>Short</nested></ACTIVIDADES>");
     for text in ["Short\n", "\nShort", " Short ", "\tShort\t"] {
         let mut s = Session::new();
-        let id = s.open("structured.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+        let id = s.open("structured.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
         let field = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "ACTIVIDADES").unwrap().clone();
         let before = field(&s);
         s.apply(id, Edit::SetFieldValue { name: "ACTIVIDADES".into(), value: FieldValue::Text(text.into()) }).unwrap();
@@ -10588,7 +10561,7 @@ fn xfa_structured_data_whitespace_edits_survive_without_stale_relayout() {
         assert!(doc.dirty);
         assert!(doc.xfa_warnings.iter().any(|w| w.contains("structured content")), "{:?}", doc.xfa_warnings);
         let cos = craft_pdf::cos::Document::open(doc.bytes.clone()).unwrap();
-        let xdp = baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp;
+        let xdp = skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp;
         assert!(xdp.contains("<ACTIVIDADES><nested>Short</nested></ACTIVIDADES>"));
         s.undo(id).unwrap();
         assert_eq!(field(&s).value, before.value);
@@ -10602,7 +10575,7 @@ fn xfa_structured_data_whitespace_edits_survive_without_stale_relayout() {
 /// still opens them (DA Form 31's leave types).
 #[test]
 fn an_xfa_script_that_fails_partway_keeps_what_it_changed_before_the_error() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::partly_failing_script_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::partly_failing_script_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("form.pdf", None, bytes, None).expect("opens");
@@ -10622,7 +10595,7 @@ fn an_xfa_script_that_fails_partway_keeps_what_it_changed_before_the_error() {
 /// another viewer tabs `start A2 A3 A4 A1 B1 B3 B2 B4 C3 D1 D4 D6 finish C1 C2`.
 #[test]
 fn xfa_forms_tab_in_their_templates_traversal_order() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::traversal_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::traversal_template()));
     let mut s = Session::new();
     let id = s.open("tab.pdf", None, bytes, None).unwrap();
     let doc = s.get(id).unwrap();
@@ -10637,7 +10610,7 @@ fn xfa_forms_tab_in_their_templates_traversal_order() {
 /// box that shows a subform (undoable), FormCalc, and a save and reopen that keep it all.
 #[test]
 fn repeated_xfa_print_buttons_run_their_click_script() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::repeated_print_button_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::repeated_print_button_template()));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("print.pdf", None, bytes, None).unwrap();
@@ -10645,7 +10618,7 @@ fn repeated_xfa_print_buttons_run_their_click_script() {
     for name in ["PrintButton1", "PrintButton1_2", "PrintButton1_3"] {
         let out = s.run_javascript(id, "throw new Error('AcroForm fallback ran')", Some(name)).unwrap();
         assert_eq!(out.error, None, "{name}: {out:?}");
-        assert_eq!(out.requests, vec![baya_pdf_js::Request::Print], "{name}: {out:?}");
+        assert_eq!(out.requests, vec![skaf_js::Request::Print], "{name}: {out:?}");
     }
 }
 
@@ -10653,7 +10626,7 @@ fn repeated_xfa_print_buttons_run_their_click_script() {
 /// the field it writes next to it changes on that page only.
 #[test]
 fn a_page_master_button_writes_the_field_on_its_own_page() {
-    let template = baya_pdf_xfa::fixtures::repeated_print_button_template().replace(
+    let template = skaf_xfa::fixtures::repeated_print_button_template().replace(
         "</pageArea>",
         r#"<field name="stamp" x="200pt" y="24pt" w="100pt" h="25pt"><ui><textEdit/></ui></field>
   <field name="mark" x="320pt" y="24pt" w="80pt" h="25pt"><ui><button/></ui>
@@ -10661,7 +10634,7 @@ fn a_page_master_button_writes_the_field_on_its_own_page() {
   </field>
  </pageArea>"#,
     );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&template));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&template));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("stamp.pdf", None, bytes, None).unwrap();
@@ -10680,7 +10653,7 @@ fn a_page_master_button_writes_the_field_on_its_own_page() {
 /// form instead and hide all of it.
 #[test]
 fn a_page_master_script_of_a_page_gone_does_not_hide_the_form() {
-    let template = baya_pdf_xfa::fixtures::repeated_print_button_template()
+    let template = skaf_xfa::fixtures::repeated_print_button_template()
         .replace(
             r#"<caption><value><text>Print form</text></value></caption>"#,
             r#"<caption><value><text>Print form</text></value></caption>
@@ -10691,7 +10664,7 @@ fn a_page_master_script_of_a_page_gone_does_not_hide_the_form() {
             r#"<subform name="page3" layout="tb"><breakBefore targetType="pageArea"/>
  <event activity="initialize"><script contentType="application/x-javascript">this.presence = "hidden";</script></event>"#,
         );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&template));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&template));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("gone.pdf", None, bytes, None).unwrap();
@@ -10706,12 +10679,12 @@ fn a_page_master_script_of_a_page_gone_does_not_hide_the_form() {
 /// with undo and save/reopen.
 #[test]
 fn xfa_scripts_initialize_calculate_validate_toggle_and_add_rows() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("scripted.pdf", None, bytes, None).expect("opens");
     let add_row = s.get(id).unwrap().form.iter().find(|f| f.name == "addRow").expect("the XFA button is in the form snapshot");
-    assert!(matches!(add_row.button.as_ref(), Some(baya_pdf_forms::af::ButtonAction::Script(_))));
+    assert!(matches!(add_row.button.as_ref(), Some(skaf_forms::af::ButtonAction::Script(_))));
     let value = |s: &Session, n: &str| {
         s.get(id).unwrap().form.iter().find(|f| f.name == n).map(|f| f.value.clone()).unwrap_or_else(|| panic!("no field {n}"))
     };
@@ -10775,11 +10748,11 @@ fn xfa_scripts_initialize_calculate_validate_toggle_and_add_rows() {
 /// scripts that ran on open stay in the document's output.
 #[test]
 fn an_xfa_click_returns_only_its_own_script_output() {
-    let template = baya_pdf_xfa::fixtures::scripted_template()
+    let template = skaf_xfa::fixtures::scripted_template()
         .replace("if (qty.rawValue === null) qty.rawValue = 2;", "qty.rawValue = 2; xfa.host.messageBox('opened'); throw new Error('open failed');");
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("xfa.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("xfa.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let o = s.run_javascript(id, "", Some("hello")).unwrap();
     assert_eq!(o.alerts.iter().map(|a| a.text.as_str()).collect::<Vec<_>>(), ["Hello 2"]);
     assert!(o.error.is_none(), "{o:?}");
@@ -10788,8 +10761,8 @@ fn an_xfa_click_returns_only_its_own_script_output() {
     assert!(out.errors.iter().any(|e| e.contains("open failed")), "{out:?}");
     // A click whose script fails returns that error, and the next click does not repeat it.
     let broken =
-        baya_pdf_xfa::fixtures::scripted_template().replace(r#"xfa.host.messageBox("Hello " + qty.rawValue);"#, "throw new Error('click failed');");
-    let id = s.open("broken.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&broken)), None).unwrap();
+        skaf_xfa::fixtures::scripted_template().replace(r#"xfa.host.messageBox("Hello " + qty.rawValue);"#, "throw new Error('click failed');");
+    let id = s.open("broken.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&broken)), None).unwrap();
     s.take_js_output(id);
     assert!(s.run_javascript(id, "", Some("hello")).unwrap().error.is_some_and(|e| e.contains("click failed")));
     assert!(s.run_javascript(id, "", Some("legacy")).unwrap().error.is_none());
@@ -10802,7 +10775,7 @@ fn an_xfa_click_returns_only_its_own_script_output() {
 #[test]
 fn xfa_rows_in_areas_are_laid_out_read_calculated_and_written_where_adobe_binds_them() {
     let data = "<form><page><table><row><reason>Regular</reason><days>4</days></row><row><reason/><days/></row><row><reason/><days/></row></table><carried>5</carried></page></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::leave_template(data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::leave_template(data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("leave.pdf", None, bytes, None).expect("opens");
@@ -10823,8 +10796,8 @@ fn xfa_rows_in_areas_are_laid_out_read_calculated_and_written_where_adobe_binds_
     assert!(s.take_js_output(id).errors.is_empty());
     // Written where Adobe reads it: no element for the area, the rows under the table.
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let d = baya_pdf_xfa::data_of(&cos).unwrap();
-    let path = |som: &str| baya_pdf_xfa::som_to_path(som);
+    let d = skaf_xfa::data_of(&cos).unwrap();
+    let path = |som: &str| skaf_xfa::som_to_path(som);
     assert_eq!(d.count(&path("form[0].page[0]"), "box"), 0, "an element for the area was written");
     assert_eq!(d.count(&path("form[0].page[0].table[0]"), "row"), 3);
     assert_eq!(d.text_at(&path("form[0].page[0].table[0].row[1].days[0]")), Some("2"));
@@ -10842,7 +10815,7 @@ fn a_value_a_script_sets_reaches_every_field_bound_to_the_same_data_node() {
     // `carried` inside the area and a second `carried` outside it bind to one data node (areas
     // are not data scopes). In document order: `setter` writes the inner one, `echo` reads the
     // outer one in the same event, and the saved data holds the one value.
-    let tpl = baya_pdf_xfa::fixtures::leave_template("<form><page><carried>5</carried></page></form>")
+    let tpl = skaf_xfa::fixtures::leave_template("<form><page><carried>5</carried></page></form>")
         .replace(
             r#"    <field name="rest" y="2.5in" w="2in" h="0.3in" access="readOnly">"#,
             r#"    <field name="setter" y="3in" w="2in" h="0.3in"><ui><numericEdit/></ui><calculate><script>carried = 9
@@ -10858,7 +10831,7 @@ fn a_value_a_script_sets_reaches_every_field_bound_to_the_same_data_node() {
 </subform>"#,
         );
     assert!(tpl.contains("name=\"echo\"") && tpl.contains("name=\"setter\""), "the fixture was reshaped");
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("shared.pdf", None, bytes, None).expect("opens");
@@ -10870,12 +10843,12 @@ fn a_value_a_script_sets_reaches_every_field_bound_to_the_same_data_node() {
     assert_eq!(values(&s, id, "carried"), vec!["9".to_string(), "9".to_string()], "both fields show the node's value");
     assert_eq!(values(&s, id, "echo"), vec!["9".to_string()], "read in the same event the setter ran in");
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let d = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(d.text_at(&baya_pdf_xfa::som_to_path("form[0].page[0].carried[0]")), Some("9"));
-    assert_eq!(d.count(&baya_pdf_xfa::som_to_path("form[0].page[0]"), "carried"), 1, "one data node");
+    let d = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(d.text_at(&skaf_xfa::som_to_path("form[0].page[0].carried[0]")), Some("9"));
+    assert_eq!(d.count(&skaf_xfa::som_to_path("form[0].page[0]"), "carried"), 1, "one data node");
     // The inner field hidden (no widget): the outer widget still takes the node's value, and
     // an unrelated edit does not write the old value back over it.
-    let hidden = Arc::new(baya_pdf_xfa::fixtures::shell(
+    let hidden = Arc::new(skaf_xfa::fixtures::shell(
         &tpl.replace(r#"<field name="carried" y="1.5in""#, r#"<field name="carried" presence="hidden" y="1.5in""#),
     ));
     let id = s.open("hidden.pdf", None, hidden, None).expect("opens");
@@ -10884,18 +10857,18 @@ fn a_value_a_script_sets_reaches_every_field_bound_to_the_same_data_node() {
     s.apply(id, Edit::SetFieldValue { name: "allowance".into(), value: FieldValue::Text("31".into()) }).unwrap();
     assert_eq!(values(&s, id, "carried"), vec!["9".to_string()]);
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    assert_eq!(baya_pdf_xfa::data_of(&cos).unwrap().text_at(&baya_pdf_xfa::som_to_path("form[0].page[0].carried[0]")), Some("9"));
+    assert_eq!(skaf_xfa::data_of(&cos).unwrap().text_at(&skaf_xfa::som_to_path("form[0].page[0].carried[0]")), Some("9"));
     // A check box bound to the node a text field sets: checked by its own on state.
-    let checkbox = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl.replace(
+    let checkbox = Arc::new(skaf_xfa::fixtures::shell(&tpl.replace(
         r#"<field name="carried" y="1.5in" w="2in" h="0.3in"><ui><numericEdit/></ui></field>"#,
         r#"<field name="carried" y="1.5in" w="2in" h="0.3in"><ui><checkButton/></ui><items><integer>9</integer><integer>0</integer></items></field>"#,
     )));
     let id = s.open("check.pdf", None, checkbox, None).expect("opens");
-    let carried: Vec<(baya_pdf_forms::FieldKind, Vec<String>)> =
+    let carried: Vec<(skaf_forms::FieldKind, Vec<String>)> =
         s.get(id).unwrap().form.iter().filter(|f| f.name.starts_with("carried")).map(|f| (f.kind, f.value.clone())).collect();
     assert_eq!(
         carried,
-        vec![(baya_pdf_forms::FieldKind::CheckBox, vec!["9".to_string()]), (baya_pdf_forms::FieldKind::Text, vec!["9".to_string()])],
+        vec![(skaf_forms::FieldKind::CheckBox, vec!["9".to_string()]), (skaf_forms::FieldKind::Text, vec!["9".to_string()])],
         "{carried:?}"
     );
 }
@@ -10903,11 +10876,11 @@ fn a_value_a_script_sets_reaches_every_field_bound_to_the_same_data_node() {
 #[test]
 fn flattening_an_xfa_form_bakes_its_pages_and_takes_the_xfa_out() {
     let data = "<form><page1><country>JP</country><langs>English\nSpanish</langs></page1></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("fields.pdf", None, bytes, None).expect("opens");
-    assert_eq!(s.get(id).unwrap().info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(s.get(id).unwrap().info.xfa, Some(skaf_render::Xfa::Dynamic));
     s.apply(id, Edit::SetFieldValue { name: "other".into(), value: FieldValue::Text("typed here".into()) }).unwrap();
     s.apply(id, Edit::Flatten { comments: false, fields: true }).unwrap();
     let d = s.get(id).unwrap();
@@ -10921,7 +10894,7 @@ fn flattening_an_xfa_form_bakes_its_pages_and_takes_the_xfa_out() {
     // Saved and reopened: a plain PDF, the same page content, nothing of the XFA left.
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    assert!(baya_pdf_xfa::read_packets(&cos).unwrap().is_none());
+    assert!(skaf_xfa::read_packets(&cos).unwrap().is_none());
     let id2 = s.open("flat.pdf", None, saved, None).unwrap();
     let d2 = s.get(id2).unwrap();
     assert_eq!((d2.info.xfa, d2.form.len()), (None, 0));
@@ -10929,11 +10902,11 @@ fn flattening_an_xfa_form_bakes_its_pages_and_takes_the_xfa_out() {
     // Undone, the form is a laid-out XFA form again.
     s.undo(id).unwrap();
     let d = s.get(id).unwrap();
-    assert_eq!(d.info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(d.info.xfa, Some(skaf_render::Xfa::Dynamic));
     assert_eq!(d.form.iter().find(|f| f.name == "other").unwrap().value, vec!["typed here".to_string()]);
     // Flattening comments alone leaves the XFA form as it is.
     s.apply(id, Edit::Flatten { comments: true, fields: false }).unwrap();
-    assert_eq!(s.get(id).unwrap().info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(s.get(id).unwrap().info.xfa, Some(skaf_render::Xfa::Dynamic));
 }
 
 #[test]
@@ -10941,19 +10914,19 @@ fn a_dynamic_xfa_form_that_was_never_laid_out_keeps_its_xfa_and_the_user_is_told
     // A template that can't be read: the form keeps its placeholder page and its XFA.
     let broken = "<xdp:xdp xmlns:xdp=\"http://ns.adobe.com/xdp/\"><template xmlns=\"http://www.xfa.org/schema/xfa-template/3.3/\"><subform name=\"form\"</template></xdp:xdp>";
     let mut s = Session::new().with_clock(|| 1_700_000_000);
-    let id = s.open("broken.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(broken)), None).expect("opens");
-    assert_eq!(s.get(id).unwrap().info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    let id = s.open("broken.pdf", None, Arc::new(skaf_xfa::fixtures::shell(broken)), None).expect("opens");
+    assert_eq!(s.get(id).unwrap().info.xfa, Some(skaf_render::Xfa::Dynamic));
     assert!(s.get(id).unwrap().xfa.is_none(), "not laid out");
     assert!(s.apply(id, Edit::XfaToStatic).is_err(), "nothing to keep");
     s.apply(id, Edit::Flatten { comments: false, fields: true }).unwrap();
     let d = s.get(id).unwrap();
-    assert_eq!(d.info.xfa, Some(baya_pdf_render::Xfa::Dynamic), "the XFA stays: Adobe can still render the form");
+    assert_eq!(d.info.xfa, Some(skaf_render::Xfa::Dynamic), "the XFA stays: Adobe can still render the form");
     assert!(d.info.warnings.iter().any(|w| w.contains("The XFA was kept")), "{:?}", d.info.warnings);
     // A laid-out form with data no field holds: converting says what went with the XFA, and
     // the note stays on the document, while the XFA's own warnings go; undo brings those back.
     let data = "<form><page1><country>JP</country><nobody>holds this</nobody></page1></form>";
     s.set_javascript(true);
-    let id = s.open("fields.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data))), None).unwrap();
+    let id = s.open("fields.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data))), None).unwrap();
     let before: Vec<String> = s.get(id).unwrap().info.warnings.clone();
     assert!(before.iter().any(|w| w.contains("scripts changed it on opening")), "an XFA-only warning: {before:?}");
     s.apply(id, Edit::XfaToStatic).unwrap();
@@ -10967,12 +10940,12 @@ fn a_dynamic_xfa_form_that_was_never_laid_out_keeps_its_xfa_and_the_user_is_told
     s.undo(id).unwrap();
     let w = s.get(id).unwrap().info.warnings.clone();
     assert!(!w.iter().any(|n| n.starts_with("XFA removed")), "{w:?}");
-    assert_eq!(s.get(id).unwrap().info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(s.get(id).unwrap().info.xfa, Some(skaf_render::Xfa::Dynamic));
 }
 
 #[test]
 fn an_xfa_form_converts_to_a_static_form_that_keeps_its_fields() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("scripted.pdf", None, bytes, None).expect("opens");
@@ -10993,8 +10966,8 @@ fn an_xfa_form_converts_to_a_static_form_that_keeps_its_fields() {
     // Saved: no XFA, no private keys on the fields, the pages as laid out.
     let saved = s.save_bytes(id).unwrap();
     let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-    assert!(baya_pdf_xfa::read_packets(&cos).unwrap().is_none());
-    assert!(baya_pdf_xfa::fields_by_som(&cos).is_empty(), "no /PCSom left");
+    assert!(skaf_xfa::read_packets(&cos).unwrap().is_none());
+    assert!(skaf_xfa::fields_by_som(&cos).is_empty(), "no /PCSom left");
     let id2 = s.open("static.pdf", None, saved, None).unwrap();
     let d2 = s.get(id2).unwrap();
     assert_eq!(d2.info.xfa, None);
@@ -11005,7 +10978,7 @@ fn an_xfa_form_converts_to_a_static_form_that_keeps_its_fields() {
     // Undone, the XFA form is back and its scripts run again.
     s.undo(id).unwrap();
     s.undo(id).unwrap();
-    assert_eq!(s.get(id).unwrap().info.xfa, Some(baya_pdf_render::Xfa::Dynamic));
+    assert_eq!(s.get(id).unwrap().info.xfa, Some(skaf_render::Xfa::Dynamic));
     s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: FieldValue::Text("3".into()) }).unwrap();
     assert_eq!(value(&s, id, "total"), vec!["15".to_string()]);
 }
@@ -11013,7 +10986,7 @@ fn an_xfa_form_converts_to_a_static_form_that_keeps_its_fields() {
 /// A dynamic XFA form scripted in FormCalc runs as the JavaScript one does.
 #[test]
 fn dynamic_xfa_forms_run_formcalc_scripts() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::formcalc_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::formcalc_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("formcalc.pdf", None, bytes, None).expect("opens");
@@ -11057,7 +11030,7 @@ fn dynamic_xfa_forms_run_formcalc_scripts() {
 
 #[test]
 fn hostile_formcalc_scripts_cannot_hang_or_bloat_the_document() {
-    let tpl = baya_pdf_xfa::fixtures::formcalc_template()
+    let tpl = skaf_xfa::fixtures::formcalc_template()
         .replace(
             "<calculate><script>qty * price</script></calculate>",
             "<calculate><script>table._row.addInstance(1)
@@ -11069,7 +11042,7 @@ table._row.count</script></calculate>",
             "<script>func f(n) do f(n + 1) endfunc
 f(1)</script>",
         );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let started = std::time::Instant::now();
@@ -11085,9 +11058,9 @@ f(1)</script>",
 
 #[test]
 fn a_formcalc_calculate_result_is_cut_before_it_is_saved() {
-    let tpl = baya_pdf_xfa::fixtures::formcalc_template()
-        .replace("<script>WordNum(total)</script>", "<script>Replace(Space(100000), \" \", \"x\")</script>");
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let tpl =
+        skaf_xfa::fixtures::formcalc_template().replace("<script>WordNum(total)</script>", "<script>Replace(Space(100000), \" \", \"x\")</script>");
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("long.pdf", None, bytes, None).expect("opens");
@@ -11102,7 +11075,7 @@ fn a_formcalc_calculate_result_is_cut_before_it_is_saved() {
 
 #[test]
 fn xfa_scripts_stay_off_by_default() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::scripted_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template()));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("scripted.pdf", None, bytes, None).expect("opens");
     let qty = s.get(id).unwrap().form.iter().find(|f| f.name == "qty").unwrap().value.clone();
@@ -11115,7 +11088,7 @@ fn xfa_scripts_stay_off_by_default() {
 fn hostile_xfa_scripts_cannot_hang_or_bloat_the_document() {
     // A calculate script that adds a row every time it runs, a click script that loops on
     // addInstance, and one that nests setInstances: each ends quickly with a bounded form.
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"<calculate><script contentType="application/x-javascript">qty.rawValue * price.rawValue</script></calculate>"#,
             r#"<calculate><script contentType="application/x-javascript">table._row.addInstance(1); table._row.count</script></calculate>"#,
@@ -11124,7 +11097,7 @@ fn hostile_xfa_scripts_cannot_hang_or_bloat_the_document() {
             r#"table._row.addInstance(1);</script>"#,
             r#"for (var i = 0; i < 100000; i++) { table._row.addInstance(1); table._row.setInstances(0); }</script>"#,
         );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let started = std::time::Instant::now();
@@ -11138,13 +11111,13 @@ fn hostile_xfa_scripts_cannot_hang_or_bloat_the_document() {
 
 #[test]
 fn xfa_focus_follows_the_surviving_row_after_removal() {
-    let tpl = baya_pdf_xfa::fixtures::scripted_template().replace(
+    let tpl = skaf_xfa::fixtures::scripted_template().replace(
         r#"if (table._row.count > 1) { table._row.removeInstance(table._row.count - 1); }"#,
         r#"xfa.host.setFocus("table.row[0].amount"); xfa.host.setFocus("table.row[1].amount"); table._row.removeInstance(0);"#,
     );
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("focus-row.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).unwrap();
+    let id = s.open("focus-row.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).unwrap();
     for _ in 0..2 {
         s.run_javascript(id, "", Some("addRow")).unwrap();
     }
@@ -11152,17 +11125,17 @@ fn xfa_focus_follows_the_surviving_row_after_removal() {
     let doc = s.get(id).unwrap();
     assert_eq!(doc.form.iter().filter(|f| f.name.starts_with("amount")).count(), 2);
     let cos = &doc.editor.as_ref().unwrap().cos;
-    let by_som = baya_pdf_xfa::field_objects_by_som(cos);
+    let by_som = skaf_xfa::field_objects_by_som(cos);
     let (name, object) = &by_som["form[0].page1[0].table[0].row[0].amount[0]"];
-    assert_eq!(out.requests, [baya_pdf_js::Request::FocusField { name: name.clone(), object_id: crate::js::field_object_id(*object) }], "{out:?}");
+    assert_eq!(out.requests, [skaf_js::Request::FocusField { name: name.clone(), object_id: crate::js::field_object_id(*object) }], "{out:?}");
 }
 
 #[test]
 fn xfa_scripts_can_remove_rows_twice_and_reset_fields_by_name() {
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(r#"if (table._row.count > 1) { table._row.removeInstance(table._row.count - 1); }"#, r#"table._row.setInstances(1);"#)
         .replace(r#"xfa.host.messageBox("Hello " + qty.rawValue);"#, r#"xfa.host.resetData("qty, table");"#);
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("rows.pdf", None, bytes, None).expect("opens");
@@ -11175,8 +11148,8 @@ fn xfa_scripts_can_remove_rows_twice_and_reset_fields_by_name() {
     s.run_javascript(id, "", Some("removeRow")).unwrap();
     assert_eq!(rows(&s), 1, "{:?}", s.get(id).unwrap().form.iter().map(|f| &f.name).collect::<Vec<_>>());
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let data = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(data.count(&baya_pdf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 1);
+    let data = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(data.count(&skaf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 1);
     // resetData with names clears those fields (the row's amount too) and nothing else.
     s.apply(id, Edit::SetFieldValue { name: "price".into(), value: FieldValue::Text("9".into()) }).unwrap();
     let o = s.run_javascript(id, "", Some("hello")).unwrap();
@@ -11207,7 +11180,7 @@ fn hostile_xfa_open_scripts_are_merged_capped_kept_from_printing_and_noted() {
     // On open: a calculate setting its own value 20 000 times (50 000 sat right at the 1 s
     // unasked-script timeout and abandoned whenever the test machine was loaded), an
     // initialize script showing a thousand messages and asking to print, open a link and save.
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"<calculate><script contentType="application/x-javascript">qty.rawValue * price.rawValue</script></calculate>"#,
             r#"<calculate><script contentType="application/x-javascript">for (var i = 0; i &lt; 20000; i++) this.rawValue = i;</script></calculate>"#,
@@ -11216,7 +11189,7 @@ fn hostile_xfa_open_scripts_are_merged_capped_kept_from_printing_and_noted() {
             r#"if (qty.rawValue === null) qty.rawValue = 2;"#,
             r#"for (var i = 0; i &lt; 1000; i++) xfa.host.messageBox("m" + i); xfa.host.print(); xfa.host.gotoURL("https://example.com/"); app.execMenuItem("SaveAs"); if (qty.rawValue === null) qty.rawValue = 2;"#,
         );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let started = std::time::Instant::now();
@@ -11243,13 +11216,13 @@ fn hostile_xfa_open_scripts_are_merged_capped_kept_from_printing_and_noted() {
 #[test]
 fn xfa_message_boxes_keep_their_title_icon_and_buttons() {
     use crate::js::{Message, MessageButtons, MessageIcon};
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
             r#"xfa.host.messageBox("Clear the rows?", "Order form", 2, 2); app.alert("Saved", 3, 0, "Order form");"#,
         )
         .replace(r#"$host.messageBox("FormCalc")"#, r#"$host.messageBox("Too many", "Limits", 1, 1)"#);
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let id = s.open("boxes.pdf", None, bytes, None).expect("opens");
@@ -11271,7 +11244,7 @@ fn xfa_message_boxes_keep_their_title_icon_and_buttons() {
 /// A form whose buttons branch on their message boxes' answers (#4291): `hello` (JavaScript)
 /// shows a message, then asks two questions; `legacy` (FormCalc) asks one.
 fn asking_form() -> (Session, DocId) {
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
             r#"xfa.host.messageBox("Starting"); var a = xfa.host.messageBox("Clear?", "T", 2, 2); var b = app.alert("Really?", 2, 1); qty.rawValue = (a == 4 ? 10 : 20) + (b == 1 ? 1 : 2);"#,
@@ -11279,7 +11252,7 @@ fn asking_form() -> (Session, DocId) {
         .replace(r#"$host.messageBox("FormCalc")"#, r#"if ($host.messageBox("Sure?", "", 2, 2) == 4) then qty = 50 else qty = 1 endif"#);
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("asking.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("asking.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     (s, id)
 }
 
@@ -11388,13 +11361,13 @@ fn an_xfa_click_is_dropped_when_the_document_changes_while_it_asks() {
 #[test]
 fn an_xfa_click_asks_at_most_32_questions() {
     use crate::js::{InteractiveEvent, Prompt};
-    let tpl = baya_pdf_xfa::fixtures::scripted_template().replace(
+    let tpl = skaf_xfa::fixtures::scripted_template().replace(
         r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
         r#"var yes = 0; var no = 0; for (var i = 0; i &lt; 60; i++) { var a = xfa.host.messageBox("Again?", "", 2, 2); if (a == 4) yes++; else if (a == 3) no++; } qty.rawValue = yes * 10000 + no;"#,
     );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("many.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("many.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let p = s.start_javascript_target(id, "", Some("hello"), None).unwrap();
     let mut asked = 0;
     let out = loop {
@@ -11422,7 +11395,7 @@ fn an_xfa_click_asks_at_most_32_questions() {
 fn an_xfa_clicks_question_limit_holds_across_its_script_sessions() {
     use crate::js::{InteractiveEvent, Prompt};
     let asks = "app.runtimeHighlight = !app.runtimeHighlight; for (var i = 0; i &lt; 20; i++) xfa.host.messageBox(\"Again?\", \"\", 0, 1);";
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(r#"xfa.host.messageBox("Hello " + qty.rawValue);"#, asks)
         .replace(
             "<calculate><script contentType=\"application/x-javascript\">qty.rawValue * price.rawValue</script></calculate>",
@@ -11434,7 +11407,7 @@ fn an_xfa_clicks_question_limit_holds_across_its_script_sessions() {
         );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("hostile.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("hostile.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let p = s.start_javascript_target(id, "", Some("hello"), None).unwrap();
     let mut asked = 0;
     loop {
@@ -11456,13 +11429,13 @@ fn an_xfa_clicks_question_limit_holds_across_its_script_sessions() {
 #[test]
 fn a_dropped_xfa_click_that_ran_away_still_turns_the_scripts_off() {
     use crate::js::InteractiveEvent;
-    let tpl = baya_pdf_xfa::fixtures::scripted_template().replace(
+    let tpl = skaf_xfa::fixtures::scripted_template().replace(
         r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
         "xfa.host.messageBox(\"Go\"); function f() { for (var j = 0; j &lt; 99999; j++) {} } for (var k = 0; k &lt; 5000; k++) f();",
     );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("runaway.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("runaway.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let p = s.start_javascript_target(id, "", Some("hello"), None).unwrap();
     // The script waits on its question until the other edit is in, so it cannot run away first.
     let InteractiveEvent::Prompt(_, reply) = next_event(&p) else { panic!("asks first") };
@@ -11481,13 +11454,13 @@ fn a_dropped_xfa_click_that_ran_away_still_turns_the_scripts_off() {
 #[test]
 fn a_click_kept_beside_one_that_ran_away_leaves_the_scripts_to_turn_off() {
     use crate::js::InteractiveEvent;
-    let tpl = baya_pdf_xfa::fixtures::scripted_template().replace(
+    let tpl = skaf_xfa::fixtures::scripted_template().replace(
         r#"xfa.host.messageBox("Hello " + qty.rawValue);"#,
         "xfa.host.messageBox(\"Go\"); function f() { for (var j = 0; j &lt; 99999; j++) {} } for (var k = 0; k &lt; 5000; k++) f();",
     );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("runaway.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("runaway.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let runaway = s.start_javascript_target(id, "", Some("hello"), None).unwrap();
     // The runaway script waits on its question until the other click has begun.
     let InteractiveEvent::Prompt(_, reply) = next_event(&runaway) else { panic!("asks first") };
@@ -11506,11 +11479,11 @@ fn a_click_kept_beside_one_that_ran_away_leaves_the_scripts_to_turn_off() {
 #[test]
 fn a_formcalc_question_is_asked_clipped() {
     use crate::js::{InteractiveEvent, Prompt};
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(r#"$host.messageBox("FormCalc")"#, r#"var t = "x" while (Len(t) &lt; 100000) do t = Concat(t, t) endwhile $host.messageBox(t, t)"#);
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("long.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("long.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let p = s.start_javascript_target(id, "", Some("legacy"), None).unwrap();
     let InteractiveEvent::Prompt(Prompt::Alert(m), reply) = next_event(&p) else { panic!("asks") };
     assert!(m.text.chars().count() <= 4_097, "{}", m.text.len());
@@ -11526,7 +11499,7 @@ fn a_formcalc_question_is_asked_clipped() {
 #[test]
 fn waiting_for_an_answer_does_not_spend_the_events_time() {
     use crate::js::{InteractiveEvent, Prompt};
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(r#"xfa.host.messageBox("Hello " + qty.rawValue);"#, "qty.rawValue = 5;")
         .replace(
             "<calculate><script contentType=\"application/x-javascript\">qty.rawValue * price.rawValue</script></calculate>",
@@ -11538,7 +11511,7 @@ fn waiting_for_an_answer_does_not_spend_the_events_time() {
         );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("slow.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).expect("opens");
+    let id = s.open("slow.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).expect("opens");
     let grand = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "grand").unwrap().value.clone();
     assert_eq!(grand(&s), ["102"]);
     let p = s.start_javascript_target(id, "", Some("hello"), None).unwrap();
@@ -11557,7 +11530,7 @@ fn waiting_for_an_answer_does_not_spend_the_events_time() {
 fn runaway_xfa_calculations_at_open_end_quickly_with_a_report() {
     // Nested loops in one frame stop at the loop limit; loops in nested calls (that limit is per
     // call) are abandoned at the time limit and turn the form's scripts off.
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"<calculate><script contentType="application/x-javascript">qty.rawValue * price.rawValue</script></calculate>"#,
             r#"<calculate><script contentType="application/x-javascript">for (var i = 0; i &lt; 1e9; i++) { for (var j = 0; j &lt; 1e9; j++) {} }</script></calculate>"#,
@@ -11566,7 +11539,7 @@ fn runaway_xfa_calculations_at_open_end_quickly_with_a_report() {
             r#"var t = 0; var rows"#,
             r#"function f() { for (var j = 0; j &lt; 99999; j++) {} } for (var k = 0; k &lt; 5000; k++) f(); var t = 0; var rows"#,
         );
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&tpl));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&tpl));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
     let started = std::time::Instant::now();
@@ -11586,9 +11559,9 @@ fn runaway_xfa_calculations_at_open_end_quickly_with_a_report() {
 }
 
 /// The page view's raster of `page` at 1 px/pt (the document's own render pool).
-fn shown(s: &Session, id: DocId, page: usize) -> baya_pdf_render::RenderedPage {
+fn shown(s: &Session, id: DocId, page: usize) -> skaf_render::RenderedPage {
     let doc = s.get(id).unwrap();
-    doc.set_render_queue(vec![baya_pdf_render::RenderRequest { page, scale: 1.0, ..Default::default() }]);
+    doc.set_render_queue(vec![skaf_render::RenderRequest { page, scale: 1.0, ..Default::default() }]);
     let start = std::time::Instant::now();
     loop {
         if let Some(p) = doc.try_rendered_page() {
@@ -11867,8 +11840,8 @@ fn cli_display_draws_signature_states_as_the_app_does_without_trust() {
     let signed = Arc::new(sign_prepared(&mut doc, &id, "D:20261002120000+01'00'"));
     let display = display_bytes_for(signed.clone(), None);
     assert!(!Arc::ptr_eq(&display, &signed), "the state is drawn into a copy");
-    let mut renderer = baya_pdf_render::PageRenderer::new(display, baya_pdf_render::RenderConfig::default());
-    let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(display, skaf_render::RenderConfig::default());
+    let page = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(pixels_near(&page.rgba, UNKNOWN_AMBER) > 500, "the unknown state is drawn");
     assert!(pixels_near(&page.rgba, [255, 214, 51]) < 50, "the stored question mark is not");
 }
@@ -11882,9 +11855,9 @@ fn cli_display_makes_no_copy_when_no_state_could_be_drawn() {
     let mut doc = craft_pdf::cos::Document::open(Arc::new(named_layer_signable_fixture_with(&n1))).unwrap();
     let signed = Arc::new(sign_prepared(&mut doc, &id, "D:20261002120000+01'00'"));
     let cos = craft_pdf::cos::Document::open(signed.clone()).unwrap();
-    let trust = baya_pdf_sign::TrustStore::default();
-    let signatures = crate::doc_state::signatures_of(&cos, &signed, &trust, &baya_pdf_sign::DigestCache::default());
-    assert!(baya_pdf_sign::has_status_layers(&cos, &signatures), "the layers are recognised");
+    let trust = skaf_sign::TrustStore::default();
+    let signatures = crate::doc_state::signatures_of(&cos, &signed, &trust, &skaf_sign::DigestCache::default());
+    assert!(skaf_sign::has_status_layers(&cos, &signatures), "the layers are recognised");
     assert!(Arc::ptr_eq(&display_bytes_for(signed.clone(), None), &signed), "nothing was drawn, so there is no copy");
 }
 
@@ -12009,8 +11982,8 @@ fn mixed_object_moves_are_one_undo_step_and_survive_save_reopen() {
     assert_eq!(s.get(id).unwrap().can_undo(), Some("Add image"), "one undo restores all three objects");
     s.redo(id).unwrap();
     assert_eq!(s.get(id).unwrap().editable_objects(0).unwrap(), after);
-    let mut renderer = baya_pdf_render::PageRenderer::new(moved, Default::default());
-    let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(moved, Default::default());
+    let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     let pixel = |x: usize, y: usize| &rendered.rgba[(y * rendered.width as usize + x) * 4..][..3];
     assert!(pixel(84, 269)[0] > 200 && pixel(84, 269)[1] < 50, "the added image renders at its new position");
     assert!(pixel(45, 240).iter().all(|v| *v > 240), "the old image position is clear");
@@ -12080,8 +12053,8 @@ fn group_moves_preserve_rotated_added_content_raster_geometry() {
     s.apply(id, Edit::UpdateContent { page: 0, index: 1, content: AddedContent::Image(image) }).unwrap();
     s.apply(id, Edit::RotatePages { pages: vec![0], degrees: 90 }).unwrap();
     let render = |bytes| {
-        let mut r = baya_pdf_render::PageRenderer::new(bytes, Default::default());
-        r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
+        let mut r = skaf_render::PageRenderer::new(bytes, Default::default());
+        r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
     };
     let before = render(s.get(id).unwrap().bytes.clone());
     let doc = s.get(id).unwrap();
@@ -12244,8 +12217,8 @@ fn enhance_camera_page_straightens_the_sheet() {
     let p = &doc.info.pages[0];
     assert!((p.width - 310.0).abs() <= 1.0 && (p.height - 250.0).abs() <= 1.0, "{} × {}", p.width, p.height);
 
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    let shot = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    let shot = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
     assert!(shot.error.is_none(), "{:?}", shot.error);
     let at = |x: u32, y: u32| {
         let i = ((y * shot.width + x) * 4) as usize;
@@ -12299,7 +12272,7 @@ fn enhance_camera_page_at_a_level_whitens_a_shadowed_sheet() {
         s.enhance_camera_page_at(id, 0, whole, camera_clean::Look::Colour, level).unwrap();
         assert_eq!(s.get(id).unwrap().can_undo(), Some("Enhance camera image"), "one step at level {level}");
         let doc = s.get(id).unwrap();
-        let shot = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone()).render(baya_pdf_render::RenderRequest {
+        let shot = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone()).render(skaf_render::RenderRequest {
             page: 0,
             scale: 1.0,
             ..Default::default()
@@ -12364,8 +12337,8 @@ fn content_edit_keeps_pages_annotations_fields_and_links() {
     assert_ne!(after.bytes, bytes, "the working file carries the edit");
     assert_ne!(after.display, bytes, "the display copy carries the edit too");
     // The display bytes still open and render the edited page.
-    let mut renderer = baya_pdf_render::PageRenderer::new(after.display.clone(), after.config.clone());
-    let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 1, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(after.display.clone(), after.config.clone());
+    let rendered = renderer.render(skaf_render::RenderRequest { page: 1, scale: 1.0, ..Default::default() });
     assert!(rendered.error.is_none(), "{:?}", rendered.error);
     // Undo goes through the same narrow refresh without the edit at hand.
     session.undo(id).unwrap();
@@ -12397,7 +12370,7 @@ fn content_refresh_lists_match_the_storages_an_edit_touches() {
                 font_resource: None,
             },
         },
-        Edit::EditTextBlock { page: 0, block: 0, text: String::new(), style: baya_pdf_edit::BlockStyle::default() },
+        Edit::EditTextBlock { page: 0, block: 0, text: String::new(), style: skaf_edit::BlockStyle::default() },
         Edit::MoveObjects { page: 0, objects: vec![target(crate::ObjectKind::Added)], offset: [1.0, 0.0] },
     ];
     for edit in &added {
@@ -12440,7 +12413,7 @@ fn ocr_words_refresh_only_the_page_content_they_add() {
     assert_eq!((words_on(&s, 0), words_on(&s, 2)), others, "the other pages are untouched");
     s.refresh_fonts(id);
     let d = s.get(id).unwrap();
-    let full = baya_pdf_render::inspect(d.bytes.clone(), None).unwrap();
+    let full = skaf_render::inspect(d.bytes.clone(), None).unwrap();
     assert_eq!(format!("{:?}", d.info.fonts), format!("{:?}", full.fonts), "the font list is what a full inspection reads");
     assert_eq!(d.info.file_size, full.file_size);
     s.undo(id).unwrap();
@@ -12856,9 +12829,9 @@ fn a_rebuilt_file_reaching_two_generations_of_a_number_is_saved_before_it_is_sig
 /// A timestamp authority that must not be asked: the refusal comes before any request.
 struct UnaskedTsa;
 
-impl baya_pdf_sign::TimestampAuthority for UnaskedTsa {
-    fn timestamp(&self, _request: &[u8]) -> Result<Vec<u8>, baya_pdf_sign::SignError> {
-        Err(baya_pdf_sign::SignError::Unsupported("the authority was asked".into()))
+impl skaf_sign::TimestampAuthority for UnaskedTsa {
+    fn timestamp(&self, _request: &[u8]) -> Result<Vec<u8>, skaf_sign::SignError> {
+        Err(skaf_sign::SignError::Unsupported("the authority was asked".into()))
     }
 }
 
@@ -13067,12 +13040,12 @@ fn marking_a_figure_decorative_keeps_other_page_streams() {
     }
     bytes.extend(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objs.len() + 1).as_bytes());
     let mut doc = craft_pdf::cos::Document::open(Arc::new(bytes)).unwrap();
-    assert_eq!(baya_pdf_edit::scan_markers(&doc).marks, vec![MarkKind::HeaderFooter]);
-    let before = baya_pdf_edit::scan_markers(&doc);
+    assert_eq!(skaf_edit::scan_markers(&doc).marks, vec![MarkKind::HeaderFooter]);
+    let before = skaf_edit::scan_markers(&doc);
     assert_eq!(before.added.len(), 1);
     a11y::mark_decorative(&mut doc, craft_pdf::cos::ObjRef::new(9, 0)).unwrap();
     assert!(a11y::figures(&doc).is_empty());
-    let page = &baya_pdf_model::pages(&doc)[0];
+    let page = &skaf_model::pages(&doc)[0];
     let contents = page.dict.get(b"Contents").and_then(|c| c.as_array()).unwrap();
     assert_eq!(contents.len(), 3, "the other streams stay in the page's content list");
     let figure_ref = contents[0].as_ref().unwrap();
@@ -13090,12 +13063,12 @@ fn marking_a_figure_decorative_keeps_other_page_streams() {
     assert_eq!(header.dict.name(b"PCMark"), Some(&b"HeaderFooter"[..]));
     assert!(String::from_utf8(header.decoded().unwrap()).unwrap().contains("HeaderSample"));
     assert!(stream(&doc, 6).dict.get(b"PCAdded").is_some());
-    let after = baya_pdf_edit::scan_markers(&doc);
+    let after = skaf_edit::scan_markers(&doc);
     assert_eq!(after.marks, vec![MarkKind::HeaderFooter]);
     assert_eq!(after.added.len(), 1);
     assert_eq!(after.added[0].content, before.added[0].content);
-    assert_eq!(baya_pdf_edit::remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 1);
-    let left = baya_pdf_model::pages(&doc)[0].dict.get(b"Contents").and_then(|c| c.as_array()).cloned().unwrap();
+    assert_eq!(skaf_edit::remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 1);
+    let left = skaf_model::pages(&doc)[0].dict.get(b"Contents").and_then(|c| c.as_array()).cloned().unwrap();
     let text: String = left
         .iter()
         .filter_map(|o| match &*doc.resolve(o) {
@@ -13104,7 +13077,7 @@ fn marking_a_figure_decorative_keeps_other_page_streams() {
         })
         .collect();
     assert!(!text.contains("HeaderSample"));
-    assert_eq!(baya_pdf_edit::scan_markers(&doc).added[0].content, before.added[0].content);
+    assert_eq!(skaf_edit::scan_markers(&doc).added[0].content, before.added[0].content);
     assert_eq!(stream(&doc, figure_ref.num).dict.get(b"VendorKey").and_then(craft_pdf::cos::Object::as_int), Some(7));
 }
 
@@ -13175,7 +13148,7 @@ fn printing_colours_as_black_leaves_only_black_and_white() {
 
 /// A 216 × 72 pt page of three swatches: red, 90 % grey and 99 % grey.
 fn swatches_pdf() -> Vec<u8> {
-    baya_pdf_testkit::Pdf::new()
+    skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 216 72] /Contents 4 0 R >>")
@@ -13233,7 +13206,7 @@ fn low_resolution_printing_keeps_colours_as_black() {
 /// pictures stay sRGB.
 #[test]
 fn app_managed_colour_converts_the_printed_pictures() {
-    let pdf = baya_pdf_testkit::Pdf::new()
+    let pdf = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 100 100] /Contents 4 0 R >>")
@@ -13400,7 +13373,7 @@ fn certified_xfa(original: &[u8]) -> Arc<Vec<u8>> {
 }
 
 /// What opening an XFA form writes (its layout, the values from its data, its open scripts) is
-/// Baya PDF's own working revision, not a change to the file: a certified government form
+/// Skaf's own working revision, not a change to the file: a certified government form
 /// opened untouched is not "altered since it was signed" (#2759). Once the user changes it, or
 /// saves, the file Save writes is what is judged, open-time revisions included.
 #[test]
@@ -13409,11 +13382,11 @@ fn certified_xfa_forms_open_unaltered() {
     let signer = sign::pkcs12::open(&p12, "test").unwrap().certificate;
     let forms = [
         // Laying the template out adds pages: a change the certification doesn't permit.
-        ("dynamic", baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::template(3)), "familyName", sign::kind::PAGES, SignatureStatus::Invalid),
+        ("dynamic", skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::template(3)), "familyName", sign::kind::PAGES, SignatureStatus::Invalid),
         // Taking the values from the data fills the fields: a permitted change.
         (
             "static",
-            baya_pdf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"),
+            skaf_xfa::fixtures::static_shell("<form1><page1><name>Ada</name><agree>1</agree></page1></form1>"),
             "form1[0].page1[0].name[0]",
             sign::kind::FORM_FILL,
             SignatureStatus::Valid,
@@ -13518,11 +13491,11 @@ fn a_phone_photo_used_as_a_custom_stamp_is_embedded_upright() {
         Edit::AddCustomStamp { page: 0, rect: [100.0, 100.0, 100.0, 100.0], name: "Signature".into(), file, author: "Ada".into(), line: None };
     session.apply(id, stamp).unwrap();
     let cos = &session.get(id).unwrap().editor.as_ref().unwrap().cos;
-    let picture = baya_pdf_annot::signature_image(cos, 0, 0).unwrap().unwrap();
+    let picture = skaf_annot::signature_image(cos, 0, 0).unwrap().unwrap();
     let obj = cos.get(picture);
     let craft_pdf::cos::Object::Stream(s) = &*obj else { panic!() };
     assert_eq!((s.dict.int(b"Width"), s.dict.int(b"Height")), (Some(20), Some(60)));
-    let rect = baya_pdf_annot::summaries(cos)[0].rect;
+    let rect = skaf_annot::summaries(cos)[0].rect;
     assert!(((rect[2] - rect[0]) - 20.0).abs() < 0.01 && ((rect[3] - rect[1]) - 30.0).abs() < 0.01, "{rect:?}");
 }
 
@@ -13534,7 +13507,7 @@ fn text_blocks_stay_cached_after_an_edit_and_follow_undo_and_redo() {
     let blocks = |s: &Session| s.get(id).unwrap().editor.as_ref().unwrap().text_blocks(0).unwrap();
     let before = blocks(&session);
     assert_eq!(before[0].editor_text, "Page 1");
-    let edit = Edit::EditTextBlock { page: 0, block: 0, text: "Edited".into(), style: baya_pdf_edit::BlockStyle::default() };
+    let edit = Edit::EditTextBlock { page: 0, block: 0, text: "Edited".into(), style: skaf_edit::BlockStyle::default() };
     session.apply(id, edit).unwrap();
     let edited = blocks(&session);
     assert_eq!(edited[0].editor_text, "Edited");
@@ -13552,7 +13525,7 @@ fn text_blocks_stay_cached_after_an_edit_and_follow_undo_and_redo() {
 fn edited_text_keeps_every_space_typed_through_save_and_reopen() {
     let (mut s, id) = session_with(1);
     let typed = "  A   b  c";
-    s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: typed.into(), style: baya_pdf_edit::BlockStyle::default() }).unwrap();
+    s.apply(id, Edit::EditTextBlock { page: 0, block: 0, text: typed.into(), style: skaf_edit::BlockStyle::default() }).unwrap();
     let saved = s.save_bytes(id).unwrap();
     let reopened = s.open("saved.pdf", None, saved, None).unwrap();
     let blocks = s.get(reopened).unwrap().editor.as_ref().unwrap().text_blocks(0).unwrap();
@@ -13704,7 +13677,7 @@ fn rolls_back_protection_keys(s: &mut Session, id: DocId) {
 
 #[test]
 fn a_bookmark_added_at_a_point_goes_there_through_undo_and_save() {
-    use baya_pdf_render::DestView;
+    use skaf_render::DestView;
     let (mut s, id) = session_with(3);
     let view = |s: &Session, i: usize| s.get(id).unwrap().info.outline.get(i).map(|o| (o.page, o.view));
     let add = |s: &mut Session, title: &str, page: usize, left: Option<f64>, top: Option<f64>| {
@@ -13761,15 +13734,15 @@ fn fields_left_to_the_viewer_are_displayed_from_their_values() {
     };
     let red = |s: &Session, id: DocId| {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
-        let page = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
+        let page = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         page.rgba.as_chunks::<4>().0.iter().filter(|p| p[0] > 200 && p[1] < 80 && p[2] < 80).count()
     };
     // Dark pixels inside a field's box (user-space rectangle, page drawn at scale 1).
     let ink = |s: &Session, id: DocId, y0: u32, y1: u32| {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
-        let page = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.display.clone(), doc.config.clone());
+        let page = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         let (px, _) = page.rgba.as_chunks::<4>();
         (200 - y1..200 - y0)
             .flat_map(|y| (55..345).map(move |x| (x, y)))
@@ -13783,7 +13756,7 @@ fn fields_left_to_the_viewer_are_displayed_from_their_values() {
     assert!(red(&s, id) > 100, "the comment is drawn too");
     // The file is saved as it was: B still has no appearance, A its empty one.
     let saved = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let fields = baya_pdf_forms::fields(&saved);
+    let fields = skaf_forms::fields(&saved);
     let widget = |name: &str| saved.get(fields.iter().find(|f| f.name == name).unwrap().widgets[0].obj);
     assert!(widget("b").as_dict().is_some_and(|d| !d.contains(b"AP")), "B has no appearance");
     let n = widget("a").as_dict().and_then(|d| d.get(b"AP").and_then(|ap| saved.resolve(ap).as_dict().and_then(|ap| ap.reference(b"N")))).unwrap();
@@ -13792,7 +13765,7 @@ fn fields_left_to_the_viewer_are_displayed_from_their_values() {
     // Typing in one field redraws that field only, not the whole form, on each keystroke.
     let builds = |s: &Session| s.get(id).unwrap().editor.as_ref().unwrap().field_appearances.builds();
     let before = builds(&s);
-    s.apply(id, Edit::SetFieldValue { name: "a".into(), value: baya_pdf_forms::FieldValue::Text("Typed".into()) }).unwrap();
+    s.apply(id, Edit::SetFieldValue { name: "a".into(), value: skaf_forms::FieldValue::Text("Typed".into()) }).unwrap();
     assert_eq!(builds(&s), before + 1);
 
     // Without the flag, the empty appearance is the file's own, and only B is drawn.
@@ -13854,7 +13827,7 @@ fn synthetic_acroform(field_count: usize, calculation_count: usize) -> Vec<u8> {
 fn acroform_interaction_benchmark() {
     let bytes = Arc::new(synthetic_acroform(3129, 190));
     // Optional local export for comparing CLI build profiles. Never overwrite an input.
-    if let Some(path) = std::env::var_os("BAYA_PDF_BENCH_EXPORT") {
+    if let Some(path) = std::env::var_os("SKAF_BENCH_EXPORT") {
         use std::io::Write;
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path).unwrap();
         file.write_all(&bytes).unwrap();
@@ -13921,7 +13894,7 @@ fn checkbox_and_rank_changes_recalculate_ordered_dependents() {
 fn dynamic_calculation_reads_and_side_effects_reach_later_fields() {
     use craft_pdf::cos::{Dict, Object, PdfString};
     let mut cos = craft_pdf::cos::Document::open(Arc::new(synthetic_acroform(8, 4))).unwrap();
-    let fields = baya_pdf_forms::fields(&cos);
+    let fields = skaf_forms::fields(&cos);
     let bonus = fields.iter().find(|f| f.name == "bonus").unwrap();
     let selector = fields.iter().find(|f| f.name == "field7").unwrap();
     cos.update_dict(selector.obj, |d| d.set(b"V".to_vec(), PdfString::text("ranks"))).unwrap();
@@ -13951,10 +13924,10 @@ fn dynamic_calculation_reads_and_side_effects_reach_later_fields() {
 #[test]
 /// Later field callbacks see current COS appearance/flags rather than the runner creation snapshot.
 fn field_scripts_read_current_appearance_during_an_edit() {
-    use baya_pdf_forms::{FieldEvent, Scripts};
+    use skaf_forms::{FieldEvent, Scripts};
     let mut cos = craft_pdf::cos::Document::open(Arc::new(synthetic_acroform(2, 0))).unwrap();
     for (display, flags) in [(1, 6), (3, 36), (2, 0), (0, 4)] {
-        let fields = baya_pdf_forms::fields(&cos);
+        let fields = skaf_forms::fields(&cos);
         let target = fields.iter().find(|f| f.name == "trained").unwrap();
         let other = fields.iter().find(|f| f.name == "ranks").unwrap();
         let mut runner = crate::js::JsRunner::new(&cos, "synthetic.pdf", false);
@@ -13973,16 +13946,16 @@ fn field_scripts_read_current_appearance_during_an_edit() {
         assert_eq!(result.value, display.to_string());
         assert_eq!(result.changes.len(), 1);
         assert_eq!(result.changes.first().unwrap().display, Some(display));
-        baya_pdf_forms::apply_script_changes(&mut cos, &result.changes, &mut baya_pdf_forms::NoScripts).unwrap();
+        skaf_forms::apply_script_changes(&mut cos, &result.changes, &mut skaf_forms::NoScripts).unwrap();
         assert_eq!(cos.get(other.widgets.first().unwrap().obj).as_dict().unwrap().int(b"F").unwrap() & 38, flags);
-        baya_pdf_forms::apply_script_changes(
+        skaf_forms::apply_script_changes(
             &mut cos,
-            &[baya_pdf_forms::FieldChange {
+            &[skaf_forms::FieldChange {
                 name: "ranks".into(),
                 fill_color: Some(vec!["RGB".into(), "0".into(), "1".into(), "0".into()]),
                 ..Default::default()
             }],
-            &mut baya_pdf_forms::NoScripts,
+            &mut skaf_forms::NoScripts,
         )
         .unwrap();
         // A later script in this edit sees the document after the earlier appearance change.
@@ -13992,7 +13965,7 @@ fn field_scripts_read_current_appearance_during_an_edit() {
         assert_eq!(same_edit_color.value, "RGB,0,1,0");
         // A new runner sees the same current appearance.
         let mut next = crate::js::JsRunner::new(&cos, "synthetic.pdf", false);
-        let read = next.run(FieldEvent::Calculate, "event.value = getField('ranks').display;", target, "", &baya_pdf_forms::fields(&cos), &cos);
+        let read = next.run(FieldEvent::Calculate, "event.value = getField('ranks').display;", target, "", &skaf_forms::fields(&cos), &cos);
         assert_eq!(read.value, display.to_string());
         assert!(read.changes.is_empty());
         assert!(runner.output.errors.is_empty());
@@ -14068,10 +14041,10 @@ fn run_javascript_runs_xfa_click_scripts_only_for_buttons() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("guide.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("guide.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     s.take_js_output(id);
     let o = s.run_javascript(id, "", Some("guide")).unwrap();
-    assert_eq!(o.requests, [baya_pdf_js::Request::OpenAttachment { name: "Guide.pdf".into(), open: true }], "the button's click: {o:?}");
+    assert_eq!(o.requests, [skaf_js::Request::OpenAttachment { name: "Guide.pdf".into(), open: true }], "the button's click: {o:?}");
     let o = s.run_javascript(id, "", Some("note")).unwrap();
     assert!(o.requests.is_empty(), "a text field's click script doesn't run here: {o:?}");
 }
@@ -14095,11 +14068,11 @@ fn an_xfa_button_may_open_an_attached_file_and_other_events_may_not() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("guide.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("guide.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     s.take_js_output(id);
     s.apply(id, Edit::XfaEvent { som: "form[0].guide[0]".into(), activity: "click".into() }).unwrap();
     let out = s.take_js_output(id);
-    assert_eq!(out.requests, [baya_pdf_js::Request::OpenAttachment { name: "Guide.pdf".into(), open: true }], "{out:?}");
+    assert_eq!(out.requests, [skaf_js::Request::OpenAttachment { name: "Guide.pdf".into(), open: true }], "{out:?}");
     s.apply(id, Edit::SetFieldValue { name: "note".into(), value: FieldValue::Text("x".into()) }).unwrap();
     let out = s.take_js_output(id);
     assert!(out.requests.is_empty(), "only a click opens a file: {out:?}");
@@ -14136,7 +14109,7 @@ fn xfa_scripts_see_the_field_event_name_type_and_page_count_in_event() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("events.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("events.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     assert_eq!(s.get(id).unwrap().info.pages.len(), 2, "the form is laid out on two pages");
     s.take_js_output(id);
     let value = |s: &Session, n: &str| {
@@ -14167,7 +14140,7 @@ fn a_field_that_only_reads_the_page_count_keeps_its_scripts_value() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("reads.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("reads.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let value = s.get(id).unwrap().form.iter().find(|f| f.name == "reads").map(|f| f.value.clone()).unwrap_or_default();
     assert_eq!(value, vec!["pages: 1".to_string()]);
 }
@@ -14177,7 +14150,7 @@ fn a_field_that_only_reads_the_page_count_keeps_its_scripts_value() {
 /// numbering is left to the layout. form:ready is another event, and runs too.
 #[test]
 fn a_forms_layout_ready_scripts_run_once_it_is_laid_out() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::layout_ready_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::layout_ready_template()));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("ready.pdf", None, bytes.clone(), None).expect("opens");
@@ -14200,7 +14173,7 @@ fn a_forms_layout_ready_scripts_run_once_it_is_laid_out() {
 /// runs every layout:ready script again, once each, and they read the new page count.
 #[test]
 fn ready_events_run_in_order_and_layout_ready_runs_again_after_a_new_layout() {
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::ready_events_template()));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::ready_events_template()));
     let mut s = Session::new();
     s.set_javascript(true);
     let id = s.open("ready.pdf", None, bytes, None).expect("opens");
@@ -14237,10 +14210,10 @@ fn calculations_run_before_form_ready_which_runs_in_reverse() {
     let calc = format!(r#"<calculate><script contentType="application/x-javascript">{} 42;</script></calculate>"#, js("calc calculate"));
     let layout = |name: &str| event("ready", r#" ref="$layout""#, &format!("{name} layout:ready"));
     let fields = [field("calc", &calc), field("a", &layout("a")), field("b", &layout("b"))].concat();
-    let xdp = baya_pdf_xfa::fixtures::ready_events_template().replace(r#" <field name="grow""#, &format!(" {fields}\n <field name=\"grow\""));
+    let xdp = skaf_xfa::fixtures::ready_events_template().replace(r#" <field name="grow""#, &format!(" {fields}\n <field name=\"grow\""));
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("ready.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&xdp)), None).expect("opens");
+    let id = s.open("ready.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&xdp)), None).expect("opens");
     let value = |s: &Session, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name == n).map(|f| f.value.join("")).unwrap_or_default();
     let initialize = "title initialize|calc initialize|a initialize|b initialize|root initialize";
     let ready = "root form:ready|b form:ready|a form:ready|calc form:ready|title form:ready";
@@ -14256,7 +14229,7 @@ fn calculations_run_before_form_ready_which_runs_in_reverse() {
         quiet =
             quiet.replace(start, &format!(r#"{start}<script contentType="application/x-javascript">1;</script></event><event activity="never">"#));
     }
-    let id = s.open("quiet.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&quiet)), None).expect("opens");
+    let id = s.open("quiet.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&quiet)), None).expect("opens");
     let log = s.get(id).unwrap().form.iter().find(|f| f.name == "log").map(|f| f.value.join("")).unwrap_or_default();
     assert_eq!(log.matches("calc calculate").count(), 1, "{log}");
 }
@@ -14282,7 +14255,7 @@ fn an_edits_xfa_and_field_scripts_share_the_field_highlight() {
 #[test]
 fn a_later_xfa_edit_in_a_batch_reads_the_page_count_an_earlier_one_left() {
     let script = |js: &str| format!(r#"<event activity="change"><script contentType="application/x-javascript">{js}</script></event>"#);
-    let xdp = baya_pdf_xfa::fixtures::ready_events_template().replace(
+    let xdp = skaf_xfa::fixtures::ready_events_template().replace(
         "<field name=\"log\"",
         &format!(
             r#"<field name="bump" w="1in" h="0.3in"><ui><textEdit/></ui>{bump}</field>
@@ -14295,7 +14268,7 @@ fn a_later_xfa_edit_in_a_batch_reads_the_page_count_an_earlier_one_left() {
     );
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("batch.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&xdp)), None).expect("opens");
+    let id = s.open("batch.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&xdp)), None).expect("opens");
     let type_in = |name: &str| Edit::SetFieldValue { name: name.into(), value: FieldValue::Text("x".into()) };
     s.apply(id, Edit::Batch { edits: vec![type_in("bump"), type_in("count")], label: "Type".into() }).expect("types");
     let seen = s.get(id).unwrap().form.iter().find(|f| f.name == "seen").map(|f| f.value.clone()).unwrap_or_default();
@@ -14326,7 +14299,7 @@ fn a_later_xfa_edit_in_a_batch_reads_the_highlight_an_earlier_one_set() {
     );
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("batch.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&xdp)), None).expect("opens");
+    let id = s.open("batch.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&xdp)), None).expect("opens");
     let type_in = |name: &str| Edit::SetFieldValue { name: name.into(), value: FieldValue::Text("x".into()) };
     s.apply(id, Edit::Batch { edits: vec![type_in("on"), type_in("look")], label: "Type".into() }).expect("types");
     let seen = s.get(id).unwrap().form.iter().find(|f| f.name == "seen").map(|f| f.value.clone()).unwrap_or_default();
@@ -14402,9 +14375,7 @@ fn a_later_field_script_reads_the_highlight_an_earlier_one_set() {
 fn a_date_typed_by_another_of_an_xfa_fields_edit_patterns_is_kept_in_its_first() {
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s
-        .open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None)
-        .expect("opens");
+    let id = s.open("dates.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::date_alternatives_template())), None).expect("opens");
     let value = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "leave").unwrap().value.clone();
     s.apply(id, Edit::SetFieldValue { name: "leave".into(), value: FieldValue::Text("261018".into()) }).expect("yymmdd is one of its patterns");
     assert_eq!(value(&s), ["20261018"]);
@@ -14413,8 +14384,8 @@ fn a_date_typed_by_another_of_an_xfa_fields_edit_patterns_is_kept_in_its_first()
     // The data holds the date.
     let data_of = |s: &Session| {
         let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-        let data = baya_pdf_xfa::parse_datasets(&baya_pdf_xfa::read_packets(&cos).unwrap().unwrap().xdp).expect("a datasets packet");
-        data.text_at(&baya_pdf_xfa::som_to_path("form[0].leave[0]")).map(str::to_string)
+        let data = skaf_xfa::parse_datasets(&skaf_xfa::read_packets(&cos).unwrap().unwrap().xdp).expect("a datasets packet");
+        data.text_at(&skaf_xfa::som_to_path("form[0].leave[0]")).map(str::to_string)
     };
     assert_eq!(data_of(&s).as_deref(), Some("2026-11-08"));
     s.apply(id, Edit::SetFieldValue { name: "leave".into(), value: FieldValue::Text("2618".into()) }).expect("kept as typed");
@@ -14429,9 +14400,7 @@ fn a_date_typed_by_another_of_an_xfa_fields_edit_patterns_is_kept_in_its_first()
 fn a_date_its_validate_script_refuses_is_not_tried_again() {
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s
-        .open("dates.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::date_alternatives_template())), None)
-        .expect("opens");
+    let id = s.open("dates.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::date_alternatives_template())), None).expect("opens");
     let script = Some("var n = Number(getField('name').value || 0) + 1; getField('name').value = String(n); event.rc = n >= 2;".to_string());
     s.apply(id, Edit::SetFieldScript { name: "leave".into(), event: "validate".into(), script }).unwrap();
     let value = |s: &Session, n: &str| s.get(id).unwrap().form.iter().find(|f| f.name == n).unwrap().value.clone();
@@ -14471,7 +14440,7 @@ fn text_shows_the_values_scripts_give_its_floating_fields() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("float.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("float.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let text = page_texts(&s, id).join(
         "
 ",
@@ -14526,7 +14495,7 @@ fn floating_fields_follow_their_data_whoever_writes_it() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("follow.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("follow.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let text = |s: &Session| {
         page_texts(s, id).join(
             "
@@ -14582,7 +14551,7 @@ fn a_reset_clears_a_floating_field_in_every_row() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("rows.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("rows.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     let text = page_texts(&s, id).join(
         "
 ",
@@ -14619,7 +14588,7 @@ fn xfa_focus_targets_the_widget_after_relayout() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("focus.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).unwrap();
+    let id = s.open("focus.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).unwrap();
     let note = |s: &Session| s.get(id).unwrap().form.iter().find(|f| f.name == "note").unwrap().obj;
     let before = note(&s);
     s.take_js_output(id);
@@ -14627,7 +14596,7 @@ fn xfa_focus_targets_the_widget_after_relayout() {
     let after = note(&s);
     assert_ne!(before, after);
     let out = s.take_js_output(id);
-    assert_eq!(out.requests, [baya_pdf_js::Request::FocusField { name: "note".into(), object_id: crate::js::field_object_id(after) }], "{out:?}");
+    assert_eq!(out.requests, [skaf_js::Request::FocusField { name: "note".into(), object_id: crate::js::field_object_id(after) }], "{out:?}");
 }
 
 #[test]
@@ -14647,11 +14616,11 @@ fn an_xfa_button_may_show_a_side_panel_and_other_events_may_not() {
 "##;
     let mut s = Session::new();
     s.set_javascript(true);
-    let id = s.open("files.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(xdp)), None).expect("opens");
+    let id = s.open("files.pdf", None, Arc::new(skaf_xfa::fixtures::shell(xdp)), None).expect("opens");
     s.take_js_output(id);
     s.apply(id, Edit::XfaEvent { som: "form[0].files[0]".into(), activity: "click".into() }).unwrap();
     let out = s.take_js_output(id);
-    assert_eq!(out.requests, [baya_pdf_js::Request::ShowPanel(baya_pdf_js::Panel::Attachments)], "{out:?}");
+    assert_eq!(out.requests, [skaf_js::Request::ShowPanel(skaf_js::Panel::Attachments)], "{out:?}");
     s.apply(id, Edit::SetFieldValue { name: "note".into(), value: FieldValue::Text("x".into()) }).unwrap();
     let out = s.take_js_output(id);
     assert!(out.requests.is_empty(), "only a click shows a panel: {out:?}");
@@ -14895,7 +14864,7 @@ fn added_image_move_and_transform_on_rotated_and_user_unit_pages() {
         }
 
         let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-        let added = baya_pdf_edit::list_added(&cos);
+        let added = skaf_edit::list_added(&cos);
         assert_eq!(added.len(), 1);
         let stream_obj = match &*cos.get(added[0].obj) {
             craft_pdf::cos::Object::Stream(s) => s.clone(),
@@ -14998,7 +14967,7 @@ fn mirroring_transform_on_added_image_flips_and_non_finite_is_refused() {
     assert!(flipped_img.matrix[0] < 0.0, "horizontal mirror flips matrix x-axis, got matrix: {:?}", flipped_img.matrix);
 
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let added = baya_pdf_edit::list_added(&cos);
+    let added = skaf_edit::list_added(&cos);
     assert_eq!(added.len(), 1);
     let AddedContent::Image(ai) = &added[0].content else { panic!("expected added image") };
     assert!(ai.flip_h, "PCAdded record must have flip_h = true");
@@ -15008,7 +14977,7 @@ fn mirroring_transform_on_added_image_flips_and_non_finite_is_refused() {
     let unflipped_img = s.get(id).unwrap().page_images(0)[0].clone();
     assert!(unflipped_img.matrix[0] > 0.0, "double horizontal mirror restores positive x-axis");
     let cos2 = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let AddedContent::Image(ai2) = &baya_pdf_edit::list_added(&cos2)[0].content else { panic!("expected added image") };
+    let AddedContent::Image(ai2) = &skaf_edit::list_added(&cos2)[0].content else { panic!("expected added image") };
     assert!(!ai2.flip_h, "PCAdded record must have flip_h = false");
 
     // Mirroring vertically: [1.0, 0.0, 0.0, -1.0, 0.0, 40.0]
@@ -15016,7 +14985,7 @@ fn mirroring_transform_on_added_image_flips_and_non_finite_is_refused() {
     let v_flipped_img = s.get(id).unwrap().page_images(0)[0].clone();
     assert!(v_flipped_img.matrix[3] < 0.0, "vertical mirror flips matrix y-axis, got matrix: {:?}", v_flipped_img.matrix);
     let cos3 = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let AddedContent::Image(ai3) = &baya_pdf_edit::list_added(&cos3)[0].content else { panic!("expected added image") };
+    let AddedContent::Image(ai3) = &skaf_edit::list_added(&cos3)[0].content else { panic!("expected added image") };
     assert!(ai3.flip_v, "PCAdded record must have flip_v = true");
 
     // Non-finite transform must be refused with error
@@ -15043,11 +15012,11 @@ fn transform_on_added_image_folds_quarter_turns_and_promotes_non_axis_aligned() 
     s.apply(id, Edit::AddImage { page: 0, rect: Some([100.0, 100.0, 200.0, 150.0]), name: "img.png".into(), bytes: png1 }).unwrap();
 
     // 1. A pure 90° clockwise rotation matrix about the image centre:
-    let rot_90_cw = baya_pdf_edit::turn_about_centre([100.0, 100.0, 200.0, 150.0], 1, false, false);
+    let rot_90_cw = skaf_edit::turn_about_centre([100.0, 100.0, 200.0, 150.0], 1, false, false);
     s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Transform(rot_90_cw) }).unwrap();
 
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let added = baya_pdf_edit::list_added(&cos);
+    let added = skaf_edit::list_added(&cos);
     assert_eq!(added.len(), 1, "stays as PCAdded image");
     let AddedContent::Image(ai) = &added[0].content else { panic!("expected added image") };
     assert_eq!(ai.rotation, 3, "quarter turn clockwise folds into ai.rotation = 3 (270° CCW)");
@@ -15058,11 +15027,11 @@ fn transform_on_added_image_folds_quarter_turns_and_promotes_non_axis_aligned() 
     assert!((ai.rect[3] - 175.0).abs() < 1e-4);
 
     // 2. A pure 90° counter-clockwise rotation matrix:
-    let rot_90_ccw = baya_pdf_edit::turn_about_centre(ai.rect, 3, false, false);
+    let rot_90_ccw = skaf_edit::turn_about_centre(ai.rect, 3, false, false);
     s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Transform(rot_90_ccw) }).unwrap();
 
     let cos2 = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    let AddedContent::Image(ai2) = &baya_pdf_edit::list_added(&cos2)[0].content else { panic!("expected added image") };
+    let AddedContent::Image(ai2) = &skaf_edit::list_added(&cos2)[0].content else { panic!("expected added image") };
     assert_eq!(ai2.rotation, 0, "quarter turn counter-clockwise restores ai.rotation = 0");
     assert!((ai2.rect[0] - 100.0).abs() < 1e-4);
     assert!((ai2.rect[1] - 100.0).abs() < 1e-4);
@@ -15071,17 +15040,17 @@ fn transform_on_added_image_folds_quarter_turns_and_promotes_non_axis_aligned() 
 
     // Arbitrary transforms promote the added image, just like RotateBy.
     let initial_matrix = s.get(id).unwrap().page_images(0)[0].matrix;
-    let rot_45 = baya_pdf_edit::turn_by_degrees([100.0, 100.0, 200.0, 150.0], 45.0).unwrap();
+    let rot_45 = skaf_edit::turn_by_degrees([100.0, 100.0, 200.0, 150.0], 45.0).unwrap();
     s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Transform(rot_45) }).unwrap();
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    assert!(baya_pdf_edit::list_added(&cos).is_empty(), "arbitrary transform promotes the image");
+    assert!(skaf_edit::list_added(&cos).is_empty(), "arbitrary transform promotes the image");
     assert_eq!(s.get(id).unwrap().page_images(0).len(), 1);
     let expected = craft_pdf::cos::content::Matrix(initial_matrix).then(&craft_pdf::cos::content::Matrix(rot_45)).0;
     let actual = s.get(id).unwrap().page_images(0)[0].matrix;
     assert!(actual.into_iter().zip(expected).all(|(a, b)| (a - b).abs() < 1e-3), "{actual:?} != {expected:?}");
     s.undo(id).unwrap();
     let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-    assert_eq!(baya_pdf_edit::list_added(&cos).len(), 1, "undo restores added-image editability");
+    assert_eq!(skaf_edit::list_added(&cos).len(), 1, "undo restores added-image editability");
     s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Transform([1.0, 0.5, 0.0, 1.0, 0.0, 0.0]) }).unwrap();
     assert_eq!(s.get(id).unwrap().page_images(0).len(), 1);
 }
@@ -15107,8 +15076,8 @@ fn test_added_image_transform_reflections_with_rotation() {
 
     let colour_at = |s: &Session, id: DocId, x: u32, y_from_top: u32| -> [u8; 3] {
         let doc = s.get(id).unwrap();
-        let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), Default::default());
-        let out = r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), Default::default());
+        let out = r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         let i = ((y_from_top * out.width + x) * 4) as usize;
         [out.rgba[i], out.rgba[i + 1], out.rgba[i + 2]]
     };
@@ -15145,7 +15114,7 @@ fn test_added_image_transform_reflections_with_rotation() {
 
         s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Flip { horizontal: true } }).unwrap();
         let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-        let AddedContent::Image(ai) = &baya_pdf_edit::list_added(&cos)[0].content else { panic!() };
+        let AddedContent::Image(ai) = &skaf_edit::list_added(&cos)[0].content else { panic!() };
         assert_eq!(ai.rotation, 3);
         assert!(!ai.flip_h, "at 90° rotation, horizontal flip toggles flip_v, not flip_h");
         assert!(ai.flip_v, "at 90° rotation, horizontal flip toggles flip_v");
@@ -15162,7 +15131,7 @@ fn test_added_image_transform_reflections_with_rotation() {
 
         s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Flip { horizontal: false } }).unwrap();
         let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-        let AddedContent::Image(ai) = &baya_pdf_edit::list_added(&cos)[0].content else { panic!() };
+        let AddedContent::Image(ai) = &skaf_edit::list_added(&cos)[0].content else { panic!() };
         assert_eq!(ai.rotation, 3);
         assert!(ai.flip_h, "at 90° rotation, vertical flip toggles flip_h");
         assert!(!ai.flip_v, "at 90° rotation, vertical flip toggles flip_h, not flip_v");
@@ -15183,7 +15152,7 @@ fn test_added_image_transform_reflections_with_rotation() {
 
         s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Flip { horizontal: true } }).unwrap();
         let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-        let AddedContent::Image(ai) = &baya_pdf_edit::list_added(&cos)[0].content else { panic!() };
+        let AddedContent::Image(ai) = &skaf_edit::list_added(&cos)[0].content else { panic!() };
         assert_eq!(ai.rotation, 1);
         assert!(!ai.flip_h, "at 270° rotation, horizontal flip toggles flip_v, not flip_h");
         assert!(ai.flip_v, "at 270° rotation, horizontal flip toggles flip_v");
@@ -15200,7 +15169,7 @@ fn test_added_image_transform_reflections_with_rotation() {
 
         s.apply(id, Edit::EditPageImage { page: 0, index: 0, change: ImageEdit::Flip { horizontal: false } }).unwrap();
         let cos = craft_pdf::cos::Document::open(s.get(id).unwrap().bytes.clone()).unwrap();
-        let AddedContent::Image(ai) = &baya_pdf_edit::list_added(&cos)[0].content else { panic!() };
+        let AddedContent::Image(ai) = &skaf_edit::list_added(&cos)[0].content else { panic!() };
         assert_eq!(ai.rotation, 1);
         assert!(ai.flip_h, "at 270° rotation, vertical flip toggles flip_h");
         assert!(!ai.flip_v, "at 270° rotation, vertical flip toggles flip_h, not flip_v");
@@ -15227,11 +15196,11 @@ fn buttons_and_combs_left_to_the_viewer_are_displayed() {
         trailer << /Root 1 0 R >>\n%%EOF"
         .to_vec();
     let render = |bytes: Arc<Vec<u8>>| {
-        let mut r = baya_pdf_render::PageRenderer::new(bytes, baya_pdf_render::RenderConfig::default());
-        r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
+        let mut r = skaf_render::PageRenderer::new(bytes, skaf_render::RenderConfig::default());
+        r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
     };
     // Pixels of the page (drawn at scale 1, 400 x 200) in user-space box x0..x1, y0..y1 that `keep`.
-    let count = |page: &baya_pdf_render::RenderedPage, (x0, y0, x1, y1): (u32, u32, u32, u32), keep: &dyn Fn(&[u8; 4]) -> bool| {
+    let count = |page: &skaf_render::RenderedPage, (x0, y0, x1, y1): (u32, u32, u32, u32), keep: &dyn Fn(&[u8; 4]) -> bool| {
         let (px, _) = page.rgba.as_chunks::<4>();
         (200 - y1..200 - y0)
             .flat_map(|y| (x0..x1).map(move |x| (x, y)))
@@ -15253,14 +15222,14 @@ fn buttons_and_combs_left_to_the_viewer_are_displayed() {
     }
     assert_eq!(count(&shown, (95, 84, 97, 106), &blue), 0, "no line inside a cell");
     // Print as Image: the page as a picture, at 72 dpi so it is the size of the page here.
-    let raster = baya_pdf_print::Raster { dpi: 72.0, grayscale: false, black_only: false, colour: None };
-    let pictures = crate::print_raster::rasterize(s.get(id).unwrap(), &[0], &raster, baya_pdf_print::Content::Document).unwrap();
+    let raster = skaf_print::Raster { dpi: 72.0, grayscale: false, black_only: false, colour: None };
+    let pictures = crate::print_raster::rasterize(s.get(id).unwrap(), &[0], &raster, skaf_print::Content::Document).unwrap();
     let printed = render(Arc::new(pictures));
     assert!(count(&printed, (24, 154, 56, 186), &red) > 60, "the check box prints");
     assert!(count(&printed, (104, 154, 216, 186), &grey) > 1000, "and the push button");
     // The file is saved as it was: no widget has an appearance.
     let saved = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    for f in baya_pdf_forms::fields(&saved) {
+    for f in skaf_forms::fields(&saved) {
         assert!(saved.get(f.widgets[0].obj).as_dict().is_some_and(|d| !d.contains(b"AP")), "{} has no appearance", f.name);
     }
 }
@@ -15315,7 +15284,7 @@ fn importing_a_pdf_copies_its_comments() {
 
     let links = pdf_with_annots(&[b"<< /Type /Annot /Subtype /Link /Rect [0 0 10 10] /P 3 0 R >>"]);
     let err = s.apply(id, Edit::ImportData { name: "links.pdf".into(), bytes: Arc::new(links.clone()) }).unwrap_err();
-    assert_eq!(err.to_string(), baya_pdf_xfdf::DataError::NothingImported.to_string());
+    assert_eq!(err.to_string(), skaf_xfdf::DataError::NothingImported.to_string());
     // A PDF that needs a password is refused with that reason, with or without bytes before its header.
     let mut locked = craft_pdf::cos::Document::open(Arc::new(review)).unwrap();
     locked
@@ -15345,7 +15314,7 @@ fn importing_a_pdf_copies_its_comments() {
 #[test]
 fn an_xfa_form_imports_comments_from_a_pdf_with_binary_bytes_before_its_header() {
     let data = "<form><page1><country>JP</country></page1></form>";
-    let bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data)));
+    let bytes = Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data)));
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     let id = s.open("fields.pdf", None, bytes, None).expect("opens");
     let review = pdf_with_annots(&[b"<< /Type /Annot /Subtype /Text /Rect [10 10 30 30] /Contents (from the review) /P 3 0 R >>"]);
@@ -15404,11 +15373,11 @@ fn need_appearances_buttons_are_displayed_from_their_captions() {
         .into_bytes()
     };
     let render = |bytes: Arc<Vec<u8>>| {
-        let mut r = baya_pdf_render::PageRenderer::new(bytes, baya_pdf_render::RenderConfig::default());
-        r.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
+        let mut r = skaf_render::PageRenderer::new(bytes, skaf_render::RenderConfig::default());
+        r.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
     };
     // Dark pixels of the page (drawn at scale 1, 400 x 200) in the user-space box x0..x1, y0..y1.
-    let ink = |page: &baya_pdf_render::RenderedPage, (x0, y0, x1, y1): (u32, u32, u32, u32)| {
+    let ink = |page: &skaf_render::RenderedPage, (x0, y0, x1, y1): (u32, u32, u32, u32)| {
         let (px, _) = page.rgba.as_chunks::<4>();
         (200 - y1..200 - y0)
             .flat_map(|y| (x0..x1).map(move |x| (x, y)))
@@ -15423,8 +15392,8 @@ fn need_appearances_buttons_are_displayed_from_their_captions() {
     let mut s = Session::new();
     let id = s.open("form.pdf", None, Arc::new(pdf(true)), None).unwrap();
     let shown = render(s.get(id).unwrap().display.clone());
-    let raster = baya_pdf_print::Raster { dpi: 72.0, grayscale: false, black_only: false, colour: None };
-    let pictures = crate::print_raster::rasterize(s.get(id).unwrap(), &[0], &raster, baya_pdf_print::Content::Document).unwrap();
+    let raster = skaf_print::Raster { dpi: 72.0, grayscale: false, black_only: false, colour: None };
+    let pictures = crate::print_raster::rasterize(s.get(id).unwrap(), &[0], &raster, skaf_print::Content::Document).unwrap();
     let printed = render(Arc::new(pictures));
     for (page, how) in [(&shown, "shown"), (&printed, "printed")] {
         let (check, check_corner) = (ink(page, inside(20, 100)), ink(page, top_left(20, 100)));
@@ -15506,8 +15475,8 @@ fn repeated_backdrop_artwork_survives_background_undo_redo_and_both_save_modes()
     let id = s.open("shared-backdrop.pdf", None, Arc::new(bytes), None).unwrap();
     let black = |s: &Session, id| {
         let doc = s.get(id).unwrap();
-        let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-        let out = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+        let out = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         assert!(out.error.is_none(), "{:?}", out.error);
         assert_eq!((out.width, out.height), (100, 100));
         // PDF point (30, 30), inside the later black square, in top-down raster coordinates.
@@ -15772,11 +15741,11 @@ fn picture_streams_that_inflate_past_their_size_keep_the_whole_box() {
 fn a_saved_form_too_deep_to_read_through_is_left_as_saved() {
     let xfa = |depth: usize| {
         let mut s = Session::new();
-        let id = s.open("deep.pdf", None, Arc::new(baya_pdf_xfa::fixtures::deep_saved_with_pages_shell(depth)), None).expect("opens");
+        let id = s.open("deep.pdf", None, Arc::new(skaf_xfa::fixtures::deep_saved_with_pages_shell(depth)), None).expect("opens");
         s.get(id).unwrap().info.xfa
     };
-    assert_eq!(xfa(5), Some(baya_pdf_render::Xfa::Dynamic), "nested, unsigned: laid out");
-    assert_eq!(xfa(40), Some(baya_pdf_render::Xfa::Static), "too deep to tell: left as saved");
+    assert_eq!(xfa(5), Some(skaf_render::Xfa::Dynamic), "nested, unsigned: laid out");
+    assert_eq!(xfa(40), Some(skaf_render::Xfa::Static), "too deep to tell: left as saved");
 }
 
 /// The renderer's inspection and the xfa crate each decide whether a form saved with its pages
@@ -15789,17 +15758,17 @@ fn the_renderer_and_the_xfa_crate_agree_on_which_saved_forms_are_laid_out() {
     let mut forms: Vec<(String, Vec<u8>)> = Vec::new();
     for render in ["required", "forbidden", ""] {
         for signed in [false, true] {
-            forms.push((format!("{render:?}, signed {signed}"), baya_pdf_xfa::fixtures::saved_with_pages_shell(render, signed)));
+            forms.push((format!("{render:?}, signed {signed}"), skaf_xfa::fixtures::saved_with_pages_shell(render, signed)));
         }
     }
     for depth in [1, 5, 30, 31, 32, 33, 34, 40] {
-        forms.push((format!("nested {depth} deep"), baya_pdf_xfa::fixtures::deep_saved_with_pages_shell(depth)));
+        forms.push((format!("nested {depth} deep"), skaf_xfa::fixtures::deep_saved_with_pages_shell(depth)));
     }
     for (what, bytes) in forms {
         let bytes = Arc::new(bytes);
-        let info = baya_pdf_render::inspect(bytes.clone(), None).expect("inspects");
+        let info = skaf_render::inspect(bytes.clone(), None).expect("inspects");
         let cos = craft_pdf::cos::Document::open(bytes).expect("opens");
-        assert_eq!(info.xfa == Some(baya_pdf_render::Xfa::Dynamic), baya_pdf_xfa::is_dynamic(&cos), "{what}");
+        assert_eq!(info.xfa == Some(skaf_render::Xfa::Dynamic), skaf_xfa::is_dynamic(&cos), "{what}");
     }
 }
 
@@ -15808,23 +15777,23 @@ fn the_renderer_and_the_xfa_crate_agree_on_which_saved_forms_are_laid_out() {
 /// #5368).
 #[test]
 fn xfa_page_master_instance_survives_hiding_its_last_widget() {
-    let template = baya_pdf_xfa::fixtures::repeated_print_button_template()
+    let template = skaf_xfa::fixtures::repeated_print_button_template()
         .replace(r#"xfa.host.print(1, "0", (xfa.host.numPages -1).toString(), 0, 0, 0, 0, 0);"#, r#"this.presence = "hidden";"#)
         .replace(
             "</subform></template>",
             r#"<field name="restore" w="100pt" h="25pt"><ui><button/></ui>
 <event activity="click"><script contentType="application/x-javascript">xfa.resolveNode("master[2].PrintButton1").presence = "visible";</script></event></field></subform></template>"#,
         );
-    let (tpl, _) = baya_pdf_xfa::parse(&template).unwrap();
+    let (tpl, _) = skaf_xfa::parse(&template).unwrap();
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
-    let id = s.open("hidden-master.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let id = s.open("hidden-master.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     let out = s.run_javascript(id, "", Some("PrintButton1_3")).unwrap();
     assert_eq!(out.error, None, "{out:?}");
     let cos = &s.get(id).unwrap().editor.as_ref().unwrap().cos;
-    assert_eq!(baya_pdf_organize::page_count(cos).unwrap(), 3, "the body still fills three pages");
+    assert_eq!(skaf_organize::page_count(cos).unwrap(), 3, "the body still fills three pages");
     assert!(!s.get(id).unwrap().form.iter().any(|f| f.name == "PrintButton1_3"));
-    let uses = baya_pdf_xfa::page_area_uses(cos, &tpl);
+    let uses = skaf_xfa::page_area_uses(cos, &tpl);
     let restored = s.run_javascript(id, "", Some("restore")).unwrap();
     assert_eq!((uses.get("master").copied(), restored.error), (Some(3), None), "the third page master remains addressable by scripts");
 }
@@ -15835,7 +15804,7 @@ fn xfa_page_master_instance_survives_hiding_its_last_widget() {
 fn xfa_master_values_survive_page_changes_save_reopen_and_print() {
     fn name(s: &Session, id: DocId, som: &str) -> String {
         let d = s.get(id).unwrap();
-        baya_pdf_xfa::fields_by_som(&d.editor.as_ref().unwrap().cos).get(som).unwrap_or_else(|| panic!("missing {som}")).clone()
+        skaf_xfa::fields_by_som(&d.editor.as_ref().unwrap().cos).get(som).unwrap_or_else(|| panic!("missing {som}")).clone()
     }
     fn set(s: &mut Session, id: DocId, som: &str, text: &str) {
         let n = name(s, id, som);
@@ -15845,8 +15814,8 @@ fn xfa_master_values_survive_page_changes_save_reopen_and_print() {
         let d = s.get(id).unwrap();
         // Inspect the actual PDF tree: refreshing the cached view after XFA relayout is
         // a separate issue (#4604), not part of this master-value regression.
-        assert_eq!(baya_pdf_organize::page_count(&d.editor.as_ref().unwrap().cos).unwrap(), expected.len());
-        let by_som = baya_pdf_xfa::fields_by_som(&d.editor.as_ref().unwrap().cos);
+        assert_eq!(skaf_organize::page_count(&d.editor.as_ref().unwrap().cos).unwrap(), expected.len());
+        let by_som = skaf_xfa::fields_by_som(&d.editor.as_ref().unwrap().cos);
         assert_eq!(by_som.keys().filter(|som| som.ends_with(".stamp[0]")).count(), expected.len());
         for (page, value) in expected.iter().enumerate() {
             for (field, expected) in [("stamp", *value), ("shared", "GLOBAL_VALUE")] {
@@ -15858,7 +15827,7 @@ fn xfa_master_values_survive_page_changes_save_reopen_and_print() {
     let template = master_round_trip_review_template();
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
-    let mut id = s.open("masters.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+    let mut id = s.open("masters.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
     assert_eq!(s.get(id).unwrap().info.pages.len(), 3);
     for (page, value) in ["MASTER_A", "MASTER_B", "MASTER_C"].iter().enumerate() {
         set(&mut s, id, &format!("master[{page}].stamp[0]"), value);
@@ -15881,11 +15850,11 @@ fn xfa_master_values_survive_page_changes_save_reopen_and_print() {
     for cycle in 0..3 {
         let saved = s.save_bytes(id).unwrap();
         let cos = craft_pdf::cos::Document::open(saved.clone()).unwrap();
-        let data = baya_pdf_xfa::data_of(&cos).unwrap();
+        let data = skaf_xfa::data_of(&cos).unwrap();
         for (page, value) in ["MASTER_A", "MASTER_B_CLICK", "MASTER_C"].iter().enumerate() {
-            assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path(&format!("master[{page}].stamp[0]"))), Some(*value), "cycle {cycle}: page {page}");
+            assert_eq!(data.text_at(&skaf_xfa::som_to_path(&format!("master[{page}].stamp[0]"))), Some(*value), "cycle {cycle}: page {page}");
         }
-        assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("master[0].shared[0]")), Some("GLOBAL_VALUE"));
+        assert_eq!(data.text_at(&skaf_xfa::som_to_path("master[0].shared[0]")), Some("GLOBAL_VALUE"));
         id = s.open("again.pdf", None, saved, None).unwrap();
         assert!(s.take_js_output(id).errors.is_empty());
         check(&s, id, &["MASTER_A", "MASTER_B_CLICK", "MASTER_C"]);
@@ -15902,7 +15871,7 @@ fn xfa_master_values_survive_page_changes_save_reopen_and_print() {
     }
 }
 fn master_round_trip_review_template() -> String {
-    let template = baya_pdf_xfa::fixtures::repeated_print_button_template()
+    let template = skaf_xfa::fixtures::repeated_print_button_template()
         .replace(r#"name="PrintButton1" x="36pt""#, r#"name="PrintButton1" x="480pt""#)
         .replace("</pageArea>", r#"
   <field name="stamp" x="36pt" y="24pt" w="160pt" h="25pt"><ui><textEdit/></ui></field>
@@ -15931,28 +15900,28 @@ fn xfa_hidden_master_instances_remain_addressable_across_reopen_matrix() {
             targets.iter().map(|page| format!("xfa.resolveNode('master[{page}].PrintButton1').presence = 'hidden';")).collect::<Vec<_>>().join(" ");
         let restore =
             targets.iter().map(|page| format!("xfa.resolveNode('master[{page}].PrintButton1').presence = 'visible';")).collect::<Vec<_>>().join(" ");
-        let template = baya_pdf_xfa::fixtures::repeated_print_button_template().replace(
+        let template = skaf_xfa::fixtures::repeated_print_button_template().replace(
             r#"xfa.host.print(1, "0", (xfa.host.numPages -1).toString(), 0, 0, 0, 0, 0);"#, &hide,
         ).replace("</subform></template>", &format!(r#"<field name="restore" w="100pt" h="25pt"><ui><button/></ui><event activity="click"><script contentType="application/x-javascript">{restore}</script></event></field></subform></template>"#));
-        let (tpl, _) = baya_pdf_xfa::parse(&template).unwrap();
+        let (tpl, _) = skaf_xfa::parse(&template).unwrap();
         let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
         s.set_javascript(true);
-        let id = s.open("hidden.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&template)), None).unwrap();
+        let id = s.open("hidden.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&template)), None).unwrap();
         assert_eq!(s.run_javascript(id, "", Some("PrintButton1")).unwrap().error, None);
         s.undo(id).unwrap();
         assert_eq!(
-            baya_pdf_xfa::fields_by_som(&s.get(id).unwrap().editor.as_ref().unwrap().cos).keys().filter(|name| name.contains("PrintButton1")).count(),
+            skaf_xfa::fields_by_som(&s.get(id).unwrap().editor.as_ref().unwrap().cos).keys().filter(|name| name.contains("PrintButton1")).count(),
             3
         );
         s.redo(id).unwrap();
         let saved = s.save_bytes(id).unwrap();
         for (stage, current) in [("live", id), ("reopened", s.open("saved.pdf", None, saved, None).unwrap())] {
             let cos = &s.get(current).unwrap().editor.as_ref().unwrap().cos;
-            assert_eq!(baya_pdf_organize::page_count(cos).unwrap(), 3);
-            let count = baya_pdf_xfa::page_area_uses(cos, &tpl).get("master").copied();
+            assert_eq!(skaf_organize::page_count(cos).unwrap(), 3);
+            let count = skaf_xfa::page_area_uses(cos, &tpl).get("master").copied();
             let error = s.run_javascript(current, "", Some("restore")).unwrap().error;
             let restored = targets.iter().all(|page| {
-                baya_pdf_xfa::fields_by_som(&s.get(current).unwrap().editor.as_ref().unwrap().cos)
+                skaf_xfa::fields_by_som(&s.get(current).unwrap().editor.as_ref().unwrap().cos)
                     .contains_key(&format!("master[{page}].PrintButton1[0]"))
             });
             eprintln!("targets={targets:?} stage={stage} count={count:?} error={error:?} restored={restored}");
@@ -16016,7 +15985,7 @@ fn a_lined_custom_stamp_keeps_its_layout_on_turned_pages() {
     image.write_to(&mut png, image::ImageFormat::Png).unwrap();
     let bytes = Arc::new(png.into_inner());
     // A short line: the stamp is the picture's 80 pt wide, 40 / 0.78 pt tall with its band.
-    let (w, h) = baya_pdf_annot::custom_stamp_size((80.0, 40.0), Some("OK"));
+    let (w, h) = skaf_annot::custom_stamp_size((80.0, 40.0), Some("OK"));
     assert_eq!(w, 80.0);
     let top = 100.0 - h / 2.0;
     for degrees in [0, 90, 180, 270] {
@@ -16033,8 +16002,8 @@ fn a_lined_custom_stamp_keeps_its_layout_on_turned_pages() {
         };
         session.apply(id, edit).unwrap();
         let doc = session.get(id).unwrap();
-        let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-        let rendered = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
+        let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+        let rendered = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() });
         assert!(rendered.error.is_none(), "{:?}", rendered.error);
         let pixel = |x: f64, y: f64| {
             let offset = ((y as u32 * rendered.width + x as u32) * 4) as usize;
@@ -16112,9 +16081,9 @@ fn saving_without_deleting_pages_stays_incremental() {
 #[test]
 fn original_image_edit_does_not_match_an_added_sibling_of_the_same_xobject() {
     let mut document = craft_pdf::cos::Document::open(Arc::new(jpeg_cover_pdf(650))).unwrap();
-    let original = baya_pdf_edit::page_images(&document, 0).unwrap()[0].clone();
+    let original = skaf_edit::page_images(&document, 0).unwrap()[0].clone();
     let added = AddedImage::new([20.0, 30.0, 80.0, 90.0], original.object.unwrap());
-    baya_pdf_edit::add_content(&mut document, 0, &AddedContent::Image(added.clone())).unwrap();
+    skaf_edit::add_content(&mut document, 0, &AddedContent::Image(added.clone())).unwrap();
     let bytes = craft_pdf::cos::write_full(&document, &craft_pdf::cos::SaveOptions::default()).unwrap();
     let mut session = Session::new();
     let id = session.open("shared-image.pdf", None, Arc::new(bytes), None).unwrap();
@@ -16185,7 +16154,7 @@ fn fill_only_documents_refuse_property_changes_from_the_console_and_optimizing()
 #[test]
 fn xfa_data_export_needs_copying_permission() {
     let data = "<form><page1><country>JP</country></page1></form>";
-    let mut doc = craft_pdf::cos::Document::open(Arc::new(baya_pdf_xfa::fixtures::shell(&baya_pdf_xfa::fixtures::fields_template(data)))).unwrap();
+    let mut doc = craft_pdf::cos::Document::open(Arc::new(skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::fields_template(data)))).unwrap();
     doc.set_encryption(&craft_pdf::cos::NewEncryption {
         algorithm: craft_pdf::cos::Algorithm::Aes256,
         user_password: "",
@@ -16258,7 +16227,7 @@ fn redactions_applied_in_a_batch_get_the_renderer_check() {
     // Text added where the mark was shows under it again: the renderer sees it and refuses.
     let under = AddedText { rect: [150.0, 130.0, 300.0, 160.0], text: "SECRET42 SECRET42".into(), ..Default::default() };
     let refused = s.apply(id, Edit::Batch { label: "Redact then write".into(), edits: vec![apply.clone(), Edit::AddText { page: 0, text: under }] });
-    assert!(matches!(refused, Err(EditError::Redact(baya_pdf_redact::RedactError::Residue(n))) if n > 0), "{refused:?}");
+    assert!(matches!(refused, Err(EditError::Redact(skaf_redact::RedactError::Residue(n))) if n > 0), "{refused:?}");
     assert!(page_texts(&s, id)[0].contains("SECRET42"), "nothing changed");
     assert_eq!(s.get(id).unwrap().redaction_marks(), 1);
     // Applied alone in a batch, the redaction goes through, and the text is gone.
@@ -16312,20 +16281,20 @@ fn a_batch_that_applies_redactions_and_copies_a_page_is_refused() {
 fn an_opening_reset_reaches_a_row_added_while_opening() {
     // The row is added by a script of a field before `grand`: the initialize scripts run children
     // before their parents, so a script of `page1` would come after `grand`'s.
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
     .replace(
         r#"<field name="grand" w="2in" h="0.3in" access="readOnly">"#,
         r#"<field name="grand" w="2in" h="0.3in" access="readOnly"><event activity="initialize"><script contentType="application/x-javascript">table._row.addInstance(1);</script></event><event activity="initialize"><script contentType="application/x-javascript">xfa.resolveNode("form.page1.table.row[1].item").rawValue = "X"; xfa.host.resetData("form.page1.table.row[1].item");</script></event>"#,
     );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("rows.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).unwrap();
+    let id = s.open("rows.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).unwrap();
     let out = s.take_js_output(id);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let data = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(data.count(&baya_pdf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 2, "the row was added");
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].table[0].row[1].item[0]")).unwrap_or(""), "", "reset in the data");
+    let data = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(data.count(&skaf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 2, "the row was added");
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page1[0].table[0].row[1].item[0]")).unwrap_or(""), "", "reset in the data");
 }
 
 /// A reset in an opening script reaches an exclusion group of a row an earlier opening script
@@ -16334,7 +16303,7 @@ fn an_opening_reset_reaches_a_row_added_while_opening() {
 #[test]
 fn an_opening_reset_reaches_an_exclusion_group_of_a_row_added_while_opening() {
     let group = r#"<exclGroup name="pick" w="1in" h="0.3in"><field name="a" w="0.5in" h="0.3in"><ui><checkButton/></ui><items><text>A</text></items><value><text>A</text></value></field><field name="b" w="0.5in" h="0.3in"><ui><checkButton/></ui><items><text>B</text></items></field></exclGroup>"#;
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(r#"<field name="amount" h="0.3in"><ui><numericEdit/></ui></field>"#, &format!(r#"<field name="amount" h="0.3in"><ui><numericEdit/></ui></field>{group}"#))
         .replace(
             r#"<field name="grand" w="2in" h="0.3in" access="readOnly">"#,
@@ -16342,13 +16311,13 @@ fn an_opening_reset_reaches_an_exclusion_group_of_a_row_added_while_opening() {
         );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("rows.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).unwrap();
+    let id = s.open("rows.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).unwrap();
     let out = s.take_js_output(id);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let data = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(data.count(&baya_pdf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 2, "the row was added");
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].table[0].row[1].pick[0]")).unwrap_or(""), "A", "group reset in the data");
+    let data = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(data.count(&skaf_xfa::som_to_path("form[0].page1[0].table[0]"), "row"), 2, "the row was added");
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page1[0].table[0].row[1].pick[0]")).unwrap_or(""), "A", "group reset in the data");
 }
 
 /// A reset in an opening script clears a multi-select list of a hidden subform (no widget)
@@ -16356,7 +16325,7 @@ fn an_opening_reset_reaches_an_exclusion_group_of_a_row_added_while_opening() {
 /// saved data, and the rest of the data stays as it was.
 #[test]
 fn an_opening_reset_clears_structured_picks_of_a_field_without_a_widget() {
-    let tpl = baya_pdf_xfa::fixtures::scripted_template()
+    let tpl = skaf_xfa::fixtures::scripted_template()
         .replace(
             r#"<field name="note" w="4in" h="0.3in">"#,
             r#"<field name="tags" w="2in" h="1in"><ui><choiceList open="multiSelect"/></ui><items><text>a</text><text>b</text><text>c</text></items></field><field name="note" w="4in" h="0.3in">"#,
@@ -16372,14 +16341,14 @@ fn an_opening_reset_clears_structured_picks_of_a_field_without_a_widget() {
         );
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(true);
-    let id = s.open("tags.pdf", None, Arc::new(baya_pdf_xfa::fixtures::shell(&tpl)), None).unwrap();
+    let id = s.open("tags.pdf", None, Arc::new(skaf_xfa::fixtures::shell(&tpl)), None).unwrap();
     let out = s.take_js_output(id);
     assert!(out.errors.is_empty(), "{:?}", out.errors);
     let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let data = baya_pdf_xfa::data_of(&cos).unwrap();
-    assert_eq!(data.value_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].details[0].tags[0]")).unwrap_or_default(), "", "picks reset in the data");
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].details[0].note[0]")), Some("kept"));
-    assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].page1[0].qty[0]")), Some("3"));
+    let data = skaf_xfa::data_of(&cos).unwrap();
+    assert_eq!(data.value_at(&skaf_xfa::som_to_path("form[0].page1[0].details[0].tags[0]")).unwrap_or_default(), "", "picks reset in the data");
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page1[0].details[0].note[0]")), Some("kept"));
+    assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].page1[0].qty[0]")), Some("3"));
 }
 
 /// A later opening script resets a section shown by an earlier one, including its datasets
@@ -16408,7 +16377,7 @@ fn xfa_opening_reset_reaches_a_section_shown_by_an_earlier_script() {
 </xdp:xdp>"#;
     let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
     s.set_javascript(true);
-    let mut bytes = Arc::new(baya_pdf_xfa::fixtures::shell(tpl));
+    let mut bytes = Arc::new(skaf_xfa::fixtures::shell(tpl));
     for opening in 0..3 {
         let id = s.open("reset.pdf", None, bytes, None).unwrap();
         let out = s.take_js_output(id);
@@ -16420,8 +16389,8 @@ fn xfa_opening_reset_reaches_a_section_shown_by_an_earlier_script() {
         assert_eq!(doc.info.pages.len(), 1);
         bytes = s.save_bytes(id).unwrap();
         let cos = craft_pdf::cos::Document::open(bytes.clone()).unwrap();
-        let data = baya_pdf_xfa::data_of(&cos).unwrap();
-        let saved = data.text_at(&baya_pdf_xfa::som_to_path("form[0].extra[0].note[0]"));
+        let data = skaf_xfa::data_of(&cos).unwrap();
+        let saved = data.text_at(&skaf_xfa::som_to_path("form[0].extra[0].note[0]"));
         assert_eq!((shown, saved), (vec!["default".to_string()], Some("default")), "opening {opening}: displayed and saved values reset");
     }
 }
@@ -16454,21 +16423,21 @@ fn xfa_deferred_choice_resets_preserve_the_reset_value_through_reopen() {
         );
         let mut s = Session::new().with_clock(|| 1_700_000_000).with_xfa_time_scale(100);
         s.set_javascript(true);
-        let mut bytes = Arc::new(baya_pdf_xfa::fixtures::shell(&xml));
+        let mut bytes = Arc::new(skaf_xfa::fixtures::shell(&xml));
         for cycle in 0..3 {
             let id = s.open("choices.pdf", None, bytes, None).unwrap();
             assert!(s.take_js_output(id).errors.is_empty(), "{case}, cycle {cycle}: reset script must execute");
             let doc = s.get(id).unwrap();
             let shown = doc.form.iter().find(|f| f.name == "choice").expect("shown choice has a widget").value.clone();
             assert_eq!(doc.form.iter().find(|f| f.name == "keep").unwrap().value, ["KEEP"]);
-            let opened_data = baya_pdf_xfa::data_of(&doc.editor.as_ref().unwrap().cos).unwrap();
-            let path = baya_pdf_xfa::som_to_path("form[0].extra[0].choice[0]");
+            let opened_data = skaf_xfa::data_of(&doc.editor.as_ref().unwrap().cos).unwrap();
+            let path = skaf_xfa::som_to_path("form[0].extra[0].choice[0]");
             let opened = opened_data.value_at(&path).unwrap_or_default();
             bytes = s.save_bytes(id).unwrap();
             let cos = craft_pdf::cos::Document::open(bytes.clone()).unwrap();
-            let data = baya_pdf_xfa::data_of(&cos).unwrap();
+            let data = skaf_xfa::data_of(&cos).unwrap();
             let stored = data.value_at(&path).unwrap_or_default();
-            assert_eq!(data.text_at(&baya_pdf_xfa::som_to_path("form[0].keep[0]")), Some("KEEP"));
+            assert_eq!(data.text_at(&skaf_xfa::som_to_path("form[0].keep[0]")), Some("KEEP"));
             let expected_shown: Vec<String> = if expected.is_empty() { Vec::new() } else { vec![expected.into()] };
             if shown != expected_shown || opened != expected || stored != expected {
                 failures.push(format!("{case}, cycle {cycle}: shown={shown:?}, opened={opened:?}, stored={stored:?}, expected={expected:?}"));
@@ -16560,12 +16529,9 @@ fn redacting_an_optimized_jbig2_page_stores_the_rest_of_its_group_again() {
         })
         .unwrap();
     }
-    let mono = baya_pdf_optimize::MonoSettings {
-        compression: baya_pdf_optimize::MonoCompression::Jbig2,
-        downsample: false,
-        ..baya_pdf_optimize::MonoSettings::REDUCE
-    };
-    baya_pdf_optimize::optimize(&mut doc, &baya_pdf_optimize::Settings { mono, ..Default::default() }).unwrap();
+    let mono =
+        skaf_optimize::MonoSettings { compression: skaf_optimize::MonoCompression::Jbig2, downsample: false, ..skaf_optimize::MonoSettings::REDUCE };
+    skaf_optimize::optimize(&mut doc, &skaf_optimize::Settings { mono, ..Default::default() }).unwrap();
     let globals = |doc: &Document, image: ObjRef| match &*doc.get(image) {
         Object::Stream(s) => s.dict.get(b"DecodeParms").and_then(Object::as_dict).and_then(|d| d.reference(b"JBIG2Globals")),
         _ => None,
@@ -16573,7 +16539,7 @@ fn redacting_an_optimized_jbig2_page_stores_the_rest_of_its_group_again() {
     let shared = globals(&doc, images[0]);
     assert!(shared.is_some() && globals(&doc, images[1]) == shared && globals(&doc, images[3]) == shared, "DeviceGray and the mask share");
     assert_eq!(globals(&doc, images[2]), None, "the DeviceN page is coded alone");
-    baya_pdf_redact::apply(&mut doc, None).unwrap();
+    skaf_redact::apply(&mut doc, None).unwrap();
     let saved = Document::open(Arc::new(write_full(&doc, &SaveOptions::default()).unwrap())).unwrap();
     // Optimize writes the parameters direct, so a stream that names the dictionary holds the key.
     let names = |s: &Stream| {
@@ -16644,7 +16610,7 @@ fn pending_button_globals_cannot_leak_into_intervening_edits() {
 /// Shared synthetic reset fixture; scripts are disabled while the document and actions are installed.
 fn reset_order_session(reset: &str) -> (Session, DocId) {
     let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-    let source = baya_pdf_forms::fields(&cos).into_iter().find(|f| f.name == "price").unwrap();
+    let source = skaf_forms::fields(&cos).into_iter().find(|f| f.name == "price").unwrap();
     cos.update_dict(source.obj, |d| {
         d.set(b"DV".to_vec(), craft_pdf::cos::PdfString::text("7"));
         d.set(b"V".to_vec(), craft_pdf::cos::PdfString::text("99"));
@@ -16669,7 +16635,7 @@ fn an_unavailable_validation_runtime_rejects_the_field_edit() {
     s.set_javascript(true);
     let script = " ".repeat((1 << 20) + 1);
     let id = s.open("oversized-script-library.pdf", None, Arc::new(scripted_form_with(&script)), None).unwrap();
-    let result = s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("101".into()) });
+    let result = s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("101".into()) });
     assert!(matches!(result, Err(EditError::Invalid(reason)) if reason.contains("document scripts exceed")));
     assert!(s.get(id).unwrap().can_undo().is_none());
 }
@@ -16677,7 +16643,7 @@ fn an_unavailable_validation_runtime_rejects_the_field_edit() {
 #[test]
 fn opening_reset_recalculates_custom_dependents() {
     let (mut s, id) = reset_order_session("resetForm(['price']);");
-    s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("2".into()) }).unwrap();
+    s.apply(id, Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("2".into()) }).unwrap();
     let bytes = s.save_bytes(id).unwrap();
     let mut s = Session::new();
     s.set_javascript(true);
@@ -16705,7 +16671,7 @@ fn batch_reset_recalculates_before_later_validation() {
             label: "Reset and edit".into(),
             edits: vec![
                 Edit::ResetForm { names: Some(vec!["price".into()]) },
-                Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("10".into()) },
+                Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("10".into()) },
             ],
         },
     )
@@ -16766,7 +16732,7 @@ fn preflight_refusal_preserves_committed_callback_state() {
     s.set_javascript(true);
     s.run_javascript(id, "var committed = 42;", None).unwrap();
     let _ = s.take_js_output(id);
-    let edit = Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("10".into()) };
+    let edit = Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("10".into()) };
     s.apply(id, edit).unwrap();
     assert!(s.take_js_output(id).errors.iter().any(|e| e.contains("nested too deeply")));
     assert_eq!(s.run_javascript(id, "committed;", None).unwrap().result.as_deref(), Some("42"));
@@ -16780,7 +16746,7 @@ fn validation_rejection_discards_callback_side_effects() {
     s.apply(id, Edit::SetFieldScript { name: "qty".into(), event: "validate".into(), script: Some(script.into()) }).unwrap();
     s.set_javascript(true);
     let before = s.save_bytes(id).unwrap();
-    let edit = Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("10".into()) };
+    let edit = Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("10".into()) };
     assert!(s.apply(id, edit).is_err());
     assert_eq!(s.save_bytes(id).unwrap(), before);
     assert_eq!(s.run_javascript(id, "typeof rejectedValue;", None).unwrap().result.as_deref(), Some("undefined"));
@@ -16819,7 +16785,7 @@ fn a_budget_refusal_discards_pdf_edits_and_callback_globals() {
     }
     s.set_javascript(true);
     let before = s.save_bytes(id).unwrap();
-    let edit = Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("10".into()) };
+    let edit = Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("10".into()) };
     assert!(matches!(s.apply(id, edit), Err(EditError::Invalid(_))));
     assert_eq!(s.save_bytes(id).unwrap(), before);
     assert_eq!(s.run_javascript(id, "typeof fromRejectedEdit;", None).unwrap().result.as_deref(), Some("undefined"));
@@ -16833,13 +16799,13 @@ fn a_batch_a_redaction_check_refuses_discards_callback_globals() {
     let (mut s, id) = reset_order_session("");
     let script = Some("var fromRefusedBatch = 1;".to_string());
     s.apply(id, Edit::SetFieldScript { name: "qty".into(), event: "keystroke".into(), script }).unwrap();
-    let shape = Shape::Redact { quads: vec![baya_pdf_annot::rect_quad([10.0, 10.0, 60.0, 30.0])], overlay: String::new(), look: Default::default() };
+    let shape = Shape::Redact { quads: vec![skaf_annot::rect_quad([10.0, 10.0, 60.0, 30.0])], overlay: String::new(), look: Default::default() };
     let mark = NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: String::new(), author: "Ada".into() };
     s.apply(id, Edit::AddAnnotation(mark)).unwrap();
     s.set_javascript(true);
     let before = s.save_bytes(id).unwrap();
     let edits = vec![
-        Edit::SetFieldValue { name: "qty".into(), value: baya_pdf_forms::FieldValue::Text("10".into()) },
+        Edit::SetFieldValue { name: "qty".into(), value: skaf_forms::FieldValue::Text("10".into()) },
         Edit::ApplyRedactions { pages: None },
         Edit::InsertBlankPage { at: 1, width: 612.0, height: 792.0 },
         Edit::DeletePages { pages: vec![0] },
@@ -16865,7 +16831,7 @@ fn timeout_after_undo_releases_the_stale_script_runtime() {
 #[test]
 fn a_no_op_opening_reset_leaves_the_document_clean() {
     let (mut s, id) = reset_order_session("resetForm(['price']);");
-    s.apply(id, Edit::SetFieldValue { name: "price".into(), value: baya_pdf_forms::FieldValue::Text("7".into()) }).unwrap();
+    s.apply(id, Edit::SetFieldValue { name: "price".into(), value: skaf_forms::FieldValue::Text("7".into()) }).unwrap();
     let bytes = s.save_bytes(id).unwrap();
     let mut s = Session::new();
     s.set_javascript(true);
@@ -16911,7 +16877,7 @@ fn reset_baseline_includes_builtin_dependents_without_custom_preview_runs() {
     use form_scripts::{CalcOp, Calculate};
     for combo in [false, true] {
         let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-        for f in baya_pdf_forms::fields(&cos) {
+        for f in skaf_forms::fields(&cos) {
             match f.name.as_str() {
                 "price" => cos
                     .update_dict(f.obj, |d| {
@@ -17019,7 +16985,7 @@ fn native_reset_flood_is_rejected_without_changing_the_document() {
         let InteractiveEvent::Complete(out) = pending.receiver.recv_timeout(std::time::Duration::from_secs(3)).unwrap() else { panic!("completion") };
         assert!(out.reset_limit_exceeded);
         assert_eq!(out.error.is_none(), caught);
-        assert_eq!(out.requests.iter().filter(|r| matches!(r, crate::js::Request::Reset(_))).count(), baya_pdf_js::MAX_RESET_CALLS);
+        assert_eq!(out.requests.iter().filter(|r| matches!(r, crate::js::Request::Reset(_))).count(), skaf_js::MAX_RESET_CALLS);
         let error = s.finish_javascript(pending, out).expect_err("the reset flood must be rejected before applying it");
         assert!(error.to_string().contains("reset"), "{error}");
         assert_eq!(s.get(id).unwrap().generation, generation);
@@ -17078,7 +17044,7 @@ fn javascript_reset_preserves_unknown_default_like_native_reset() {
                     [("", "", "99"), ("getField('price').value=42;", "", "42"), ("", "getField('price').value=43;", "43")]
                 {
                     let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-                    let price = baya_pdf_forms::fields(&cos).into_iter().find(|f| f.name == "price").unwrap();
+                    let price = skaf_forms::fields(&cos).into_iter().find(|f| f.name == "price").unwrap();
                     let mut dict = craft_pdf::cos::Dict::new();
                     dict.set(b"Filter".to_vec(), craft_pdf::cos::Object::name("UnknownReviewFilter"));
                     let dv = cos.add(craft_pdf::cos::Object::Stream(craft_pdf::cos::Stream::from_raw(dict, vec![1])));
@@ -17115,8 +17081,8 @@ fn javascript_reset_preserves_unknown_default_like_native_reset() {
                         .unwrap();
                     }
                     let mut direct = cos.clone();
-                    baya_pdf_forms::reset(&mut direct, Some(&["price".into()])).unwrap();
-                    assert_eq!(baya_pdf_forms::fields(&direct).into_iter().find(|f| f.name == "price").unwrap().value, ["99"]);
+                    skaf_forms::reset(&mut direct, Some(&["price".into()])).unwrap();
+                    assert_eq!(skaf_forms::fields(&direct).into_iter().find(|f| f.name == "price").unwrap().value, ["99"]);
                     let mut s = Session::new().with_clock(|| 1_700_000_000);
                     s.set_javascript(false);
                     let id =
@@ -17173,15 +17139,15 @@ fn javascript_snapshot_preserves_default_decode_budget_exhaustion() {
         catalog.set(b"AcroForm".to_vec(), craft_pdf::cos::Object::Dict(form));
     })
     .unwrap();
-    let fields = baya_pdf_forms::fields(&cos);
+    let fields = skaf_forms::fields(&cos);
     assert_eq!(fields.first().unwrap().default.first().unwrap().len(), 1 << 20);
     let last = fields.iter().find(|f| f.name == "budget69").unwrap();
     assert!(last.default.is_empty());
-    let snapshot = crate::js::field_state(&cos, last, &baya_pdf_js::DocInfo::default());
+    let snapshot = crate::js::field_state(&cos, last, &skaf_js::DocInfo::default());
     assert!(!snapshot.default_known);
-    let out = baya_pdf_js::run(
+    let out = skaf_js::run(
         "resetForm();String(getField('budget69').value);",
-        &baya_pdf_js::Event::doc("Console"),
+        &skaf_js::Event::doc("Console"),
         &Default::default(),
         &[snapshot],
         &[],
@@ -17222,7 +17188,7 @@ fn calculate_now_after_reset_reads_and_persists_recalculated_dependents() {
 fn calculate_now_preserves_duplicate_field_object_identity() {
     for (native, reverse) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-        let fields = baya_pdf_forms::fields(&cos);
+        let fields = skaf_forms::fields(&cos);
         let a = fields.iter().find(|f| f.name == "price").unwrap().obj;
         let b = fields.iter().find(|f| f.name == "qty").unwrap().obj;
         for (obj, tag, color) in [(a, "A", "color.red"), (b, "B", "color.blue")] {
@@ -17274,8 +17240,8 @@ fn calculate_now_preserves_duplicate_field_object_identity() {
         let duplicate_fields: Vec<_> = s.get(id).unwrap().form.iter().filter(|f| f.name == "duplicate").collect();
         assert_eq!(duplicate_fields.iter().map(|f| f.tooltip.as_deref()).collect::<Vec<_>>(), [Some("A"), Some("B")]);
         let cos = &s.get(id).unwrap().editor.as_ref().unwrap().cos;
-        assert_eq!(baya_pdf_forms::look(cos, duplicate_fields[0]).fill, Some([1.0, 0.0, 0.0]));
-        assert_eq!(baya_pdf_forms::look(cos, duplicate_fields[1]).fill, Some([0.0, 0.0, 1.0]));
+        assert_eq!(skaf_forms::look(cos, duplicate_fields[0]).fill, Some([1.0, 0.0, 0.0]));
+        assert_eq!(skaf_forms::look(cos, duplicate_fields[1]).fill, Some([0.0, 0.0, 1.0]));
 
         assert_eq!(out.result.as_deref(), Some(if reverse { "BBAA" } else { "AABB" }));
         let values = |s: &Session| s.get(id).unwrap().form.iter().filter(|f| f.name == "duplicate").map(|f| f.value.clone()).collect::<Vec<_>>();
@@ -17305,7 +17271,7 @@ fn script_colors_do_not_mutate_another_fields_shared_mk() {
             ("getField('price').fillColor=color.transparent;", None, Some([0., 0., 0.])),
         ] {
             let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-            let all = baya_pdf_forms::fields(&cos);
+            let all = skaf_forms::fields(&cos);
             let price = all.iter().find(|f| f.name == "price").unwrap().obj;
             let qty = all.iter().find(|f| f.name == "qty").unwrap().obj;
             let total = all.iter().find(|f| f.name == "total").unwrap().obj;
@@ -17341,19 +17307,19 @@ fn script_colors_do_not_mutate_another_fields_shared_mk() {
             })
             .unwrap();
             let mut alias_probe = cos.clone();
-            baya_pdf_forms::apply_script_changes(
+            skaf_forms::apply_script_changes(
                 &mut alias_probe,
-                &[baya_pdf_forms::FieldChange {
+                &[skaf_forms::FieldChange {
                     name: "price".into(),
                     fill_color: Some(vec!["RGB".into(), "1".into(), "0".into(), "0".into()]),
                     ..Default::default()
                 }],
-                &mut baya_pdf_forms::NoScripts,
+                &mut skaf_forms::NoScripts,
             )
             .unwrap();
             for name in ["qty", "total"] {
-                let field = baya_pdf_forms::fields(&alias_probe).into_iter().find(|f| f.name == name).unwrap();
-                assert_eq!(baya_pdf_forms::look(&alias_probe, &field).fill, Some([1., 1., 1.]));
+                let field = skaf_forms::fields(&alias_probe).into_iter().find(|f| f.name == name).unwrap();
+                assert_eq!(skaf_forms::look(&alias_probe, &field).fill, Some([1., 1., 1.]));
             }
             let mut s = Session::new();
             s.set_javascript(false);
@@ -17380,7 +17346,7 @@ fn script_colors_do_not_mutate_another_fields_shared_mk() {
                 let cos = &doc.editor.as_ref().unwrap().cos;
                 let f = doc.form.iter().find(|f| f.name == "price").unwrap();
                 assert_eq!(f.widgets.len(), 2);
-                let look = baya_pdf_forms::look(cos, f);
+                let look = skaf_forms::look(cos, f);
                 assert_eq!(look.fill, expected_fill);
                 assert_eq!(look.border, expected_border);
                 let actual_reference = cos.get(f.widgets.first().unwrap().obj).as_dict().unwrap().reference(b"MK").unwrap();
@@ -17392,7 +17358,7 @@ fn script_colors_do_not_mutate_another_fields_shared_mk() {
                 }
                 for name in ["qty", "total"] {
                     let f = doc.form.iter().find(|f| f.name == name).unwrap();
-                    let look = baya_pdf_forms::look(cos, f);
+                    let look = skaf_forms::look(cos, f);
                     assert_eq!(look.fill, Some([1., 1., 1.]));
                     assert_eq!(look.border, Some([0., 0., 0.]));
                     let mk = cos.get(f.widgets.first().unwrap().obj).as_dict().unwrap().get(b"MK").cloned().unwrap();
@@ -17452,7 +17418,7 @@ fn exact_button_target_ids_are_validated_before_script_execution() {
 #[test]
 fn imported_bookmarks_undo_in_one_step() {
     let (mut s, id) = session_with(2);
-    let node = |title: &str, page, children| baya_pdf_organize::OutlineNode {
+    let node = |title: &str, page, children| skaf_organize::OutlineNode {
         title: title.into(),
         page,
         view: None,
@@ -17539,13 +17505,13 @@ fn exact_image_import_targets_only_the_selected_duplicate_button() {
         s.apply(id, Edit::AddField { page: 0, rect: [x, 20.0, x + 100.0, 80.0], kind: NewField::Image, name: Some(name.into()) }).unwrap();
     }
     let mut cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    for field in baya_pdf_forms::fields(&cos) {
+    for field in skaf_forms::fields(&cos) {
         cos.update_dict(field.obj, |d| d.set(b"T".to_vec(), craft_pdf::cos::PdfString::text("same"))).unwrap();
     }
     let bytes = craft_pdf::cos::write_full(&cos, &Default::default()).unwrap();
     let id = s.open("duplicate-image.pdf", None, Arc::new(bytes), None).unwrap();
     let target = s.get(id).unwrap().form[1].obj;
-    let edit = Edit::SetFieldImageTarget { name: "same".into(), object: target, image: Arc::new(baya_pdf_xfa::fixtures::TINY_GIF.to_vec()) };
+    let edit = Edit::SetFieldImageTarget { name: "same".into(), object: target, image: Arc::new(skaf_xfa::fixtures::TINY_GIF.to_vec()) };
     let has_icons = |s: &Session, id| {
         let doc = s.get(id).unwrap();
         let cos = &doc.editor.as_ref().unwrap().cos;
@@ -17586,14 +17552,14 @@ fn multiselect_calculation_matches_explicit_script_and_saved_result() {
         id,
         Edit::SetFieldProps {
             name: "sum".into(),
-            props: Box::new(baya_pdf_forms::FieldProps {
-                calculate: Some(baya_pdf_forms::af::Calculate::Simple { op: baya_pdf_forms::af::CalcOp::Sum, fields: vec!["choices".into()] }),
+            props: Box::new(skaf_forms::FieldProps {
+                calculate: Some(skaf_forms::af::Calculate::Simple { op: skaf_forms::af::CalcOp::Sum, fields: vec!["choices".into()] }),
                 ..Default::default()
             }),
         },
     )
     .unwrap();
-    s.apply(id, Edit::SetFieldValue { name: "choices".into(), value: baya_pdf_forms::FieldValue::Choice(vec!["2".into(), "5".into()]) }).unwrap();
+    s.apply(id, Edit::SetFieldValue { name: "choices".into(), value: skaf_forms::FieldValue::Choice(vec!["2".into(), "5".into()]) }).unwrap();
     assert_eq!(s.get(id).unwrap().form.iter().find(|f| f.name == "sum").unwrap().value, ["2"]);
     let out = s.run_javascript(id, "calculateNow();getField('sum').value", None).unwrap();
     assert_eq!(out.error, None);
@@ -17612,7 +17578,7 @@ fn mixed_widget_icons_are_normalized_with_history_and_save() {
         for first_has_icon in [false, true] {
             use craft_pdf::cos::{Dict, ObjRef, Object, Stream};
             let mut cos = craft_pdf::cos::Document::open(Arc::new(scripted_form())).unwrap();
-            let go = baya_pdf_forms::fields(&cos).into_iter().find(|f| f.name == "go").unwrap().obj;
+            let go = skaf_forms::fields(&cos).into_iter().find(|f| f.name == "go").unwrap().obj;
             let mut dict = Dict::new();
             dict.set(b"Type".to_vec(), Object::name("XObject"));
             dict.set(b"Subtype".to_vec(), Object::name("Form"));
@@ -17660,7 +17626,7 @@ fn mixed_widget_icons_are_normalized_with_history_and_save() {
             }
             let icons = |s: &mut Session, id| {
                 let cos = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-                baya_pdf_forms::fields(&cos)
+                skaf_forms::fields(&cos)
                     .iter()
                     .find(|f| f.name == "go")
                     .unwrap()
@@ -17795,11 +17761,11 @@ fn save_as_pdfa_saves_a_compliant_file_header() {
     for bytes in [plain, newer] {
         let mut s = Session::new();
         let id = s.open("x.pdf", None, Arc::new(bytes), None).unwrap();
-        s.apply(id, Edit::ConvertPdfA { level: baya_pdf_preflight::Level::A2b }).unwrap();
+        s.apply(id, Edit::ConvertPdfA { level: skaf_preflight::Level::A2b }).unwrap();
         let saved = s.save_bytes(id).unwrap();
         assert!(saved.starts_with(b"%PDF-1.7\n%\xE2\xE3\xCF\xD3\n"), "{:?}", String::from_utf8_lossy(&saved[..20]));
         let reopened = craft_pdf::cos::Document::open(saved).unwrap();
-        assert!(baya_pdf_preflight::verify(&reopened, baya_pdf_preflight::Level::A2b).iter().all(|i| i.clause != "6.1.2"));
+        assert!(skaf_preflight::verify(&reopened, skaf_preflight::Level::A2b).iter().all(|i| i.clause != "6.1.2"));
     }
 }
 
@@ -17911,8 +17877,8 @@ fn javascript_non_rgb_field_colours_convert_and_keep_the_scripts_other_changes()
         let f = s.get(id).unwrap().form.iter().find(|f| f.name == "price").unwrap().clone();
         assert_eq!(f.value, ["9"], "{colour}: the value write is kept");
         let doc = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-        let f = baya_pdf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
-        let look = baya_pdf_forms::look(&doc, &f);
+        let f = skaf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
+        let look = skaf_forms::look(&doc, &f);
         (look.fill, look.text)
     };
     assert_eq!(fill_after("color.white"), (Some([1.0, 1.0, 1.0]), [1.0, 1.0, 1.0]));
@@ -17960,15 +17926,15 @@ fn a_document_script_helper_can_set_field_colours() {
     let id = s.open("helpers.pdf", None, Arc::new(scripted_form_with(helpers)), None).unwrap();
     s.run_javascript(id, "mark('price');", None).unwrap();
     let doc = craft_pdf::cos::Document::open(s.save_bytes(id).unwrap()).unwrap();
-    let f = baya_pdf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
-    assert_eq!(baya_pdf_forms::look(&doc, &f).fill, Some([1.0, 0.0, 0.0]));
+    let f = skaf_forms::fields(&doc).into_iter().find(|f| f.name == "price").unwrap();
+    assert_eq!(skaf_forms::look(&doc, &f).fill, Some([1.0, 0.0, 0.0]));
 }
 
 #[test]
 fn calculate_now_simple_calculation_reads_formatted_values_and_groups_as_the_native_path_does() {
     // amount (4), group b (5) with kids b.c (6) and b.d (7), total (8) = SUM(amount, b).
     let widget = |rest: &str, y: u32| format!("<< /Type /Annot /Subtype /Widget /Rect [20 {y} 180 {}] /P 3 0 R /F 4 {rest} >>", y + 20);
-    let pdf = baya_pdf_testkit::Pdf::new()
+    let pdf = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R /AcroForm << /Fields [4 0 R 5 0 R 8 0 R] /CO [8 0 R] /DA (/Helv 0 Tf 0 g) >> >>")
         .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 200 300] >>")
         .obj("<< /Type /Page /Parent 2 0 R /Annots [4 0 R 6 0 R 7 0 R 8 0 R] >>")
@@ -18067,7 +18033,7 @@ fn planning_untagged_artifacts_on_a_read_only_document_is_refused() {
 
 #[test]
 fn review_attachment_indexes_survive_comment_deletion_and_history() {
-    let bytes = baya_pdf_testkit::Pdf::new()
+    let bytes = skaf_testkit::Pdf::new()
         .obj("<< /Type /Catalog /Pages 2 0 R >>")
         .obj("<< /Type /Pages /Count 1 /Kids [3 0 R] >>")
         .obj("<< /Type /Page /Parent 2 0 R /MediaBox [0 0 300 400] /Annots [4 0 R 5 0 R 6 0 R] >>")
@@ -18143,7 +18109,7 @@ fn detected_radio_options_keep_separate_positions_on_a_rotated_scan() {
     let mut session = Session::new();
     let id = session.open("scan.pdf", None, scanned_form(Scan::Sideways, printed_approval()), None).unwrap();
     let found = session.detect_fields(id, &[]);
-    let options: Vec<_> = found.iter().filter(|(_, c)| matches!(c.kind, baya_pdf_forms::detect::Kind::Radio { .. })).collect();
+    let options: Vec<_> = found.iter().filter(|(_, c)| matches!(c.kind, skaf_forms::detect::Kind::Radio { .. })).collect();
     assert_eq!(options.len(), 2, "{found:?}");
     session.auto_detect_fields(id, &[]).unwrap();
     let radio = session.get(id).unwrap().form.iter().find(|f| f.kind == FormFieldKind::Radio).unwrap();

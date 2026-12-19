@@ -10,8 +10,8 @@ cargo xtask cargo test --locked --workspace
 
 The wrapper runs [preparation](../xtask/src/patches.rs) before Cargo and
 keeps Cargo's stdout available for tools that parse JSON. It forwards offline
-mode from `--offline`, `--frozen` or `CARGO_NET_OFFLINE=true`. The macOS package,
-license collector, development launcher and CI also prepare their dependencies.
+mode from `--offline`, `--frozen` or `CARGO_NET_OFFLINE=true`. The macOS packaging
+script, license collector and development launcher also prepare their dependencies.
 
 ## Using Cargo directly
 
@@ -55,10 +55,9 @@ node's path. All retain the original destination. The regression tests adapt
 [AT-SPI's proxy tests](https://github.com/odilia-app/atspi/blob/2f3e21e5ad8811b8d8967bf787a2289be03dfb40/atspi-proxies/src/proxy_ext/tests.rs)
 and cover the Bus, Status and Socket proxies that AccessKit uses directly.
 
-The [CI workflow](../.github/workflows/format.yml) copies the prepared proxy
-crate to a temporary directory for its standalone tests. This keeps Cargo's
-test lockfile outside the verified tree. On Linux, run the same check after
-preparing the packages.
+On Linux, run the standalone proxy tests after preparing the packages. The
+command below copies the prepared crate to a temporary directory so Cargo
+writes its test lockfile outside the verified tree.
 
 ```sh
 (
@@ -94,10 +93,6 @@ or add `--json` for tooling. It compares stable, non-yanked registry versions
 and default-branch Git heads against the manifest. A different head can be
 unrelated to the patch. The command never updates pins. Lookup errors exit 2.
 With `--fail-on-updates`, candidates exit 1 and an unchanged set exits 0.
-
-The [maintenance workflow](../.github/workflows/patch-upstreams.yml) runs
-Mondays at 01:17 UTC and on manual dispatch. Candidates produce a warning
-and a job summary. Lookup failures and strict audit failures fail their jobs.
 
 1. Check the candidate's dependency declarations, enabled features and API.
    Remove its override and corresponding manifest entry and patch together

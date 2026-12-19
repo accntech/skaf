@@ -1,7 +1,7 @@
 //! Suggest outline (#6020): a bookmark tree proposed for the whole document, for review before
 //! it is applied. Tagged headings (H, H1–H6) are used when the document has them. Otherwise the
 //! headings are inferred from how the text looks, by the rules Auto-tag uses
-//! ([`baya_pdf_a11y::heading_levels`]): lines in one style that follow each other down the page
+//! ([`skaf_a11y::heading_levels`]): lines in one style that follow each other down the page
 //! are one block (a heading that wraps is one bookmark), the body style is the size carrying the
 //! most characters, a short block larger than the body (or bold where the body is not) is a
 //! heading, and levels rank the heading styles over the document without skipping a level.
@@ -9,9 +9,9 @@
 //! inferred bookmark goes to the top of its heading as displayed (ISO 32000-2 §12.3.2.2 `/XYZ`);
 //! tagged ones go to their page.
 
-use baya_pdf_a11y::TextBlock;
-use baya_pdf_organize::{OutlineEntry, OutlineNode};
 use craft_pdf::cos::Document;
+use skaf_a11y::TextBlock;
+use skaf_organize::{OutlineEntry, OutlineNode};
 
 use crate::text_style_bookmarks::{Line, MAX_BOOKMARKS, MAX_TITLE_CHARS, SIZE_TOLERANCE, read_lines};
 
@@ -50,7 +50,7 @@ pub struct OutlineSuggestion {
     pub pages_read: usize,
     /// Headings may have been left out: pages weren't read, layout found more than
     /// [`MAX_BOOKMARKS`], or the structure tree ran past a limit of
-    /// [`baya_pdf_a11y::headings_with_truncation`].
+    /// [`skaf_a11y::headings_with_truncation`].
     pub truncated: bool,
 }
 
@@ -86,9 +86,9 @@ fn node(e: &OutlineEntry) -> OutlineNode {
 }
 
 /// The tagged headings as outline entries, each linked to its element (`/SE`), and whether
-/// headings may be missing ([`baya_pdf_a11y::headings_with_truncation`]).
+/// headings may be missing ([`skaf_a11y::headings_with_truncation`]).
 pub(crate) fn structure_entries(doc: &Document) -> (Vec<OutlineEntry>, bool) {
-    let (found, cut) = baya_pdf_a11y::headings_with_truncation(doc);
+    let (found, cut) = skaf_a11y::headings_with_truncation(doc);
     let entries =
         found.into_iter().map(|h| OutlineEntry { level: h.level, title: h.title, page: h.page, element: h.obj, left: None, top: None }).collect();
     (entries, cut)
@@ -98,7 +98,7 @@ pub(crate) fn structure_entries(doc: &Document) -> (Vec<OutlineEntry>, bool) {
 /// first [`MAX_PAGES`](crate::text_style_bookmarks::MAX_PAGES) pages' text. Empty when neither
 /// finds a heading.
 pub fn suggest(doc: &Document) -> OutlineSuggestion {
-    let pages = baya_pdf_organize::page_count(doc).unwrap_or(0);
+    let pages = skaf_organize::page_count(doc).unwrap_or(0);
     let (tagged, cut) = structure_entries(doc);
     if !tagged.is_empty() {
         return OutlineSuggestion { source: OutlineSource::Structure, entries: tagged, pages, pages_read: pages, truncated: cut };
@@ -228,7 +228,7 @@ fn inferred(lines: Vec<Line>) -> (Vec<OutlineEntry>, bool) {
     let evidence: Vec<TextBlock> = blocks.iter().map(Block::evidence).collect();
     let mut entries: Vec<OutlineEntry> = blocks
         .iter()
-        .zip(baya_pdf_a11y::heading_levels(&evidence))
+        .zip(skaf_a11y::heading_levels(&evidence))
         .filter_map(|(b, level)| {
             let [left, top] = b.first.anchor;
             Some(OutlineEntry { level: level?, title: b.title.clone(), page: b.first.page, element: None, left, top })
@@ -459,7 +459,7 @@ mod tests {
             objs.extend((0..count).map(|_| b"<< /S /H1 /Pg 3 0 R /ActualText (Head) >>".to_vec()));
             suggest(&doc_of(&objs))
         };
-        let cap = baya_pdf_a11y::MAX_HEADINGS;
+        let cap = skaf_a11y::MAX_HEADINGS;
         let at_cap = tagged(cap);
         assert_eq!((at_cap.source, at_cap.entries.len(), at_cap.truncated), (OutlineSource::Structure, cap, false));
         let over = tagged(cap + 1);

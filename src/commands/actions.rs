@@ -159,9 +159,8 @@ impl Editor {
             .attachments
             .get(i)
             .context("Attachment not found")?;
-        let data =
-            baya_pdf_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
-                .map_err(anyhow::Error::msg)?;
+        let data = skaf_engine::render::attachment_data(&doc.bytes, doc.password.as_deref(), att)
+            .map_err(anyhow::Error::msg)?;
         self.export(
             document::attachment_name(&att.name),
             Arc::new(data),
@@ -209,7 +208,7 @@ impl Editor {
         let style = match &mark {
             Some(mark) => mark.style().clone(),
             None if matches!(shape, Shape::Note { .. }) => self.markup.style(Tool::Note),
-            None => baya_pdf_engine::Style::default_for(&shape),
+            None => skaf_engine::Style::default_for(&shape),
         };
         let page = self.page();
         let annotation = NewAnnotation {

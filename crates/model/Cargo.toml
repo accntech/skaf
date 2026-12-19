@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf-model"
+name = "skaf-model"
 description = "Typed views over the PDF object graph (page tree with inherited attributes, page geometry)"
 version.workspace = true
 edition.workspace = true

@@ -63,17 +63,17 @@ fn paper(settings: &Settings, auto_landscape: bool) -> (f64, f64) {
 }
 
 pub fn text_reads_up(doc: &Document, index: usize) -> bool {
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     pages.get(index).is_some_and(|page| page_reads_up(doc, page))
 }
 
 pub fn texts_read_up(doc: &Document, indices: &[usize]) -> Vec<bool> {
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     let mut known = HashMap::new();
     indices.iter().map(|&index| *known.entry(index).or_insert_with(|| pages.get(index).is_some_and(|page| page_reads_up(doc, page)))).collect()
 }
 
-fn page_reads_up(doc: &Document, page: &baya_pdf_model::Page) -> bool {
+fn page_reads_up(doc: &Document, page: &skaf_model::Page) -> bool {
     let mut budget = DecodeBudget::page();
     let Some(content) = decoded_contents(doc, &page.dict, &mut budget) else { return false };
     let transform = Matrix(page.view_matrix(doc)).invert().unwrap_or_default();

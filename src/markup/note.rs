@@ -25,12 +25,12 @@ pub(crate) fn draw_symbol(
     area: BoxFrame,
     zoom: f32,
 ) -> impl IntoElement + use<> {
-    use baya_pdf_engine::NoteSegment;
+    use skaf_engine::NoteSegment;
     let ink = |value| rgb(color_number(value)).alpha(style.opacity as f32);
     let stroke = ink(style.color);
     let fill = style.fill.map(ink);
-    let symbol = baya_pdf_engine::note_symbol(icon, fill.is_some());
-    let (pen, inset) = baya_pdf_engine::note_stroke(style.width);
+    let symbol = skaf_engine::note_symbol(icon, fill.is_some());
+    let (pen, inset) = skaf_engine::note_stroke(style.width);
     gpui::canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {

@@ -21,7 +21,7 @@ const MAX_STDERR: u64 = 256 * 1024;
 /// is truncated at the cap — corrupt or runaway output must not become unbounded memory in
 /// the word list, the text layer and the review UI.
 pub const MAX_WORDS: usize = 50_000;
-/// Tesseract's code for each language Baya PDF offers (ISO 639-1 → tessdata name). Only these
+/// Tesseract's code for each language Skaf offers (ISO 639-1 → tessdata name). Only these
 /// codes ever reach the process, whatever the settings say.
 pub const LANGUAGE_CODES: &[(&str, &str)] = &[
     ("en", "eng"),
@@ -442,7 +442,7 @@ impl TempDir {
         std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
         for _ in 0..4 {
             let ticket = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path = root.join(format!("baya-pdf-ocr-{pid}-{stamp}-{ticket}"));
+            let path = root.join(format!("skaf-ocr-{pid}-{stamp}-{ticket}"));
             match directory.create(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -671,7 +671,7 @@ mod tests {
         assert!(!path.exists());
     }
 
-    /// A set `BAYA_PDF_TESSERACT` decides alone: when it is invalid, [`TesseractCli::find`] does
+    /// A set `SKAF_TESSERACT` decides alone: when it is invalid, [`TesseractCli::find`] does
     /// not fall back to a PATH copy (which would run a program the user did not name); the PATH
     /// search only runs when nothing is configured.
     #[test]
@@ -816,7 +816,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_hung_program_is_killed_at_the_timeout() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-ocr-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tesseract-hang");
@@ -837,7 +837,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn flooding_output_is_capped_and_killed_early() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-test-cap-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-ocr-test-cap-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tesseract-flood");
@@ -859,7 +859,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn an_stderr_flood_does_not_cause_a_false_timeout() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-test-err-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-ocr-test-err-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tesseract-err-flood");
@@ -879,7 +879,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn the_child_gets_a_minimal_environment() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-test-env-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-ocr-test-env-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let script = dir.join("tesseract-env");
@@ -907,10 +907,10 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn the_program_starts_without_a_console_window() {
-        const PROBE: &str = r#"Add-Type -Namespace BayaPdfOcrProbe -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);'
+        const PROBE: &str = r#"Add-Type -Namespace SkafOcrProbe -Name Console -MemberDefinition '[DllImport("kernel32.dll")] public static extern System.IntPtr GetConsoleWindow(); [DllImport("kernel32.dll")] public static extern uint GetConsoleProcessList(uint[] ids, uint count);'
 $ids = New-Object uint32[] 256
-$n = [BayaPdfOcrProbe.Console]::GetConsoleProcessList($ids, 256)
-"$([BayaPdfOcrProbe.Console]::GetConsoleWindow()) $($ids[0..($n-1)] -join ',')""#;
+$n = [SkafOcrProbe.Console]::GetConsoleProcessList($ids, 256)
+"$([SkafOcrProbe.Console]::GetConsoleWindow()) $($ids[0..($n-1)] -join ',')""#;
         let root = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
         let t = TesseractCli::new(root.join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
         let (text, _) = t.run_capture(&["-NoProfile", "-NonInteractive", "-Command", PROBE], t.timeout, t.max_output).unwrap();
@@ -947,7 +947,7 @@ $n = [BayaPdfOcrProbe.Console]::GetConsoleProcessList($ids, 256)
         assert!(!program_is_usable(Path::new("definitely/missing/tesseract")), "missing");
         let temp = std::env::temp_dir();
         assert!(!program_is_usable(&temp), "a directory is not a program");
-        let file = temp.join(format!("baya-pdf-ocr-not-a-program-{}", std::process::id()));
+        let file = temp.join(format!("skaf-ocr-not-a-program-{}", std::process::id()));
         std::fs::write(&file, b"").unwrap();
         #[cfg(unix)]
         {
@@ -968,7 +968,7 @@ $n = [BayaPdfOcrProbe.Console]::GetConsoleProcessList($ids, 256)
     /// relative PATH entry would resolve against the caller's working directory.
     #[test]
     fn path_search_skips_relative_entries() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-ocr-path-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-ocr-path-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join(program_file_names()[0]);
@@ -1030,7 +1030,7 @@ mod process_tests {
     /// The fixture needs a Unix shell, like the other process fixtures.
     #[test]
     fn a_stderr_flood_is_killed_while_the_child_runs() {
-        let dir = std::env::temp_dir().join(format!("baya-pdf-tesseract-flood-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("skaf-tesseract-flood-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let program = dir.join("flood-tesseract");
         std::fs::write(&program, "#!/bin/sh\nwhile true; do echo aaaaaaaaaaaaaaaaaaaaaaaa >&2; done\n").unwrap();

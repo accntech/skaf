@@ -116,7 +116,7 @@ impl Editor {
             return side
                 .when(text_tool, |p| p.child(self.text_mode_controls(cx)))
                 .child(title(heading))
-                .child(line("This lock applies in Baya PDF.".into()))
+                .child(line("This lock applies in Skaf.".into()))
                 .child(
                     ui::labeled(
                         "unlock-content",

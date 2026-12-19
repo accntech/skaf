@@ -8,7 +8,7 @@ use super::{
 };
 use crate::document;
 use anyhow::{Context as _, Result, ensure};
-use baya_pdf_engine::{
+use skaf_engine::{
     DocId, Document, Edit, Session, SplitBy,
     export::{ExportSource, Exporter},
 };
@@ -21,7 +21,7 @@ use std::{
     },
 };
 
-type EditingJob = Box<dyn FnOnce() -> Result<(Session, DocId), baya_pdf_engine::EditError> + Send>;
+type EditingJob = Box<dyn FnOnce() -> Result<(Session, DocId), skaf_engine::EditError> + Send>;
 
 pub(super) enum Snapshot {
     Edit(EditingJob),
@@ -201,7 +201,7 @@ impl SplitPlan {
             check_cancelled()?;
             (|| {
                 let name = document::name(path);
-                let bytes = baya_pdf_engine::input::read(path)?;
+                let bytes = skaf_engine::input::read(path)?;
                 let mut session = document::session();
                 let id = session.open(&name, None, Arc::new(bytes), None)?;
                 let (rule, files) = self.parts(&session, id, pattern, false)?;

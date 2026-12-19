@@ -10,10 +10,10 @@ use crate::ui::{
     NumberControl, NumberStyle,
     inspector::{checkbox, color_swatch, panel_control},
 };
-use baya_pdf_engine::text_fonts;
 use font_catalog::{FontChoice, Row};
 use gpui_base::Popover;
 use gpui_component::{Sizable as _, Size};
+use skaf_engine::text_fonts;
 use std::{collections::VecDeque, fs::File, io::Read as _, ops::Range};
 
 const FONT_FILE_LIMIT: u64 = 16 << 20;

@@ -1,6 +1,6 @@
-# Baya PDF
+# Skaf
 
-Baya PDF is a local PDF editor built with Rust and Zed GPUI. The desktop app, CLI and in-process automation tools share the [Baya PDF engine](engine/README.md) and [backend crates](crates). There is no automation server or remote control endpoint.
+Skaf is a local PDF editor built with Rust and Zed GPUI. The desktop app uses the [Skaf engine](engine/README.md) and [backend crates](crates). The [standalone CLI](cli/) implements the command and automation interfaces in its own Rust workspace. There is no automation server or remote control endpoint.
 
 ## Run
 
@@ -12,16 +12,18 @@ To use rust-analyzer or Cargo directly, run `cargo xtask prepare` once after clo
 
 ```sh
 cargo xtask prepare
-cargo run --locked -p baya-pdf
-cargo run --locked -p baya-pdf -- "assets/Alpine Field Notes.pdf"
-cargo run --locked -p baya-pdf-cli -- --help
+cargo run --locked -p skaf
+cargo run --locked -p skaf -- document.pdf
+cargo run --locked --manifest-path cli/Cargo.toml -- --help
 ```
 
-On macOS, `scripts/package-macos.sh` builds a local, ad-hoc-signed release in `dist/Baya PDF.app` and a companion `dist/baya-pdf-cli`. Pass `debug` for a development build. Xcode 26 or newer adds the native Dock icon. The bundle is for local use and is not notarized.
+On macOS, `scripts/package-macos.sh` builds an ad-hoc-signed `dist/Skaf.app` and the standalone `dist/skaf-cli`. The CLI packager runs in a separate Rust workspace. Use `scripts/package-macos.sh --cli-only` to replace just the CLI and its notices. Pass `debug` for a development build. The app is not notarized.
+
+Distribute [the verified CLI archive](dist/skaf-cli-macos.tar.gz) or keep the executable with `dist/skaf-cli-licenses/`. Release packaging checks the executable and archive against [the qualification record](cli/QUALIFICATION.json). Changes to shipped bytes require [new qualification](cli/verification/src/preflight.rs). Replaced products are saved together under `target/package-rollback/`.
 
 ### GPUI hot reload
 
-Use the [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.12) to run the editor with GPUI's Subsecond integration. If the Dioxus `dx` is on your `PATH`, run the script directly. If another tool provides `dx`, set `DIOXUS_DX` to the absolute path of the Dioxus executable or place it at `~/.local/share/baya-pdf-dev/bin/dx`.
+Use the [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/releases/tag/v0.7.12) to run the editor with GPUI's Subsecond integration. If the Dioxus `dx` is on your `PATH`, run the script directly. If another tool provides `dx`, set `DIOXUS_DX` to the absolute path of the Dioxus executable or place it at `~/.local/share/skaf-dev/bin/dx`.
 
 ```sh
 ./scripts/dev-hot-reload.sh
@@ -35,12 +37,12 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 
 - Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. For a single portrait Letter page, press ⌘N and then Return. Name the file when you save it.
 - To jump to a page, click the page number in the bottom toolbar, type a number and press **Return**. Press **Escape** or click away to cancel. You can also use thumbnails, bookmarks, arrow keys or the scroll wheel in fit mode. The two controls after the zoom percentage fit the page or its width.
-- Open **Baya PDF → Settings…** (⌘, on macOS or Ctrl+, elsewhere). Valid changes save automatically. Incomplete entries keep their previous value. **Reset section** asks for confirmation and restores only the selected section.
+- Open **Skaf → Settings…** (⌘, on macOS or Ctrl+, elsewhere). Valid changes save automatically. Incomplete entries keep their previous value. **Reset section** asks for confirmation and restores only the selected section.
 - **General** controls startup, new document size and workspace panels. **Reading** sets the initial layout and zoom, optional reading history and the canvas color. **Editing** manages comment authorship, markup styles and alignment.
-- In **Appearance**, choose **System**, **Light** or **Dark**. Each theme has its own accent, background, foreground and contrast. Enter a hex color such as `#0285FF` to preview it. Use the buttons on each theme to import from the clipboard, copy a Baya PDF theme or reset it. PDF page colors are unchanged.
+- In **Appearance**, choose **System**, **Light** or **Dark**. Each theme has its own accent, background, foreground and contrast. Enter a hex color such as `#0285FF` to preview it. Use the buttons on each theme to import from the clipboard, copy a Skaf theme or reset it. PDF page colors are unchanged.
 - **Saving** sets export defaults and optional crash recovery. Recovery is off by default. When enabled, it periodically writes separate copies of unsaved PDFs. After a crash, use **Saving → Show folder**, open the recovery PDF and save it to your chosen location.
 - **Privacy** controls local history, export folder history and printer presets. Turning off recent files clears saved file paths, reading positions and the list of tabs to restore. **Accessibility** includes contrast, reduced motion and keyboard shortcuts.
-- Find the app version in **Settings → About**. On macOS, **Baya PDF → About Baya PDF** opens that page directly.
+- Find the app version in **Settings → About**. On macOS, **Skaf → About Skaf** opens that page directly.
 - Choose **View → Focus Mode** to read continuously in your selected theme. **View → Toggle Dark Mode** switches to a fixed light or dark theme. Choose **System** in Settings to follow the operating system again. The edges fade where more pages follow or precede the current view. Drag the grip on the floating toolbar to move it. When it fades out, move the pointer to the bottom edge or back to its last position. Press **Escape** to restore your previous page layout. If the window is in full screen, it also returns to windowed mode.
 - Open **Canvas alignment** with the magnet in the page toolbar. **Show Grid** and **Snap to Grid** work independently, and grid spacing is measured in PDF points. **Snap to Page** aligns dragged objects to the page edges and centerlines. These settings are saved in your app preferences.
 - Select text on the page and copy it. Drag with Highlight or Underline to annotate text. In Underline, set **Stroke width** from 0.5 to 24 pt. To change an existing underline, edit it in **Comments**. Draw and sign with the pointer. The signature tool creates an ink annotation, without a digital certificate.
@@ -56,13 +58,13 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 - With **Select** (V), double-click a note or highlighted passage to edit its comment on the page. You can also choose **Edit comment** from the **…** menu in **Comments**. Editing a comment leaves the PDF text unchanged.
 - Click a row in **Comments** to bring the mark into view and show its selection while keeping the list open. Replies select their original mark. A lock above a note means its handles are read-only.
 - To lock or unlock a comment, use its **…** menu or select it and click the padlock in the panel header. Select highlights and underlines from **Comments**. You can also click notes, drawings, rectangles and drawn signatures directly on the page with **Select**. Locking prevents moving, resizing, formatting and deleting a mark. You can still reply.
-- For text, images and artwork, select the object in **Edit PDF** and use the padlock in the panel header. Apply any pending changes first. Select a locked object and choose **Unlock** to edit it again. Save to keep the lock. Baya PDF stores these page-content locks by object type and position, so two objects of the same type with identical bounds share the lock. Other PDF editors can ignore these locks.
-- Press **V** and select a Baya PDF sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
+- For text, images and artwork, select the object in **Edit PDF** and use the padlock in the panel header. Apply any pending changes first. Select a locked object and choose **Unlock** to edit it again. Save to keep the lock. Skaf stores these page-content locks by object type and position, so two objects of the same type with identical bounds share the lock. Other PDF editors can ignore these locks.
+- Press **V** and select a Skaf sticky note to use the same resize and rotation handles. **Background** fills the inside of the symbol. Older notes with a colored tile appear with the new fill when opened. Move, resize, rotate or recolor the note and save to update its appearance in other PDF viewers.
 - In **Organize pages**, Shift-click to select a range, Command-click to toggle individual pages, and drag to reorder. Double-click a page to read it.
 - In **Organize pages → Split**, choose number of pages, file size, top-level bookmarks, or page dividers. Select dividers between thumbnails to set custom split points. Use **Output options** or **Continue** to choose the destination and filename pattern.
 - Choose **File → Save As** (⇧⌘S) to save the full document as a PDF or export pages as PNG, JPEG or TIFF. Saving a PDF updates the open tab to the new file. Saving images leaves the PDF and its unsaved changes open. If copying is restricted, Save As offers only PDF.
 - Choose **File → Export → Pages as Images** to save one PNG, JPEG or TIFF per page. Select the current page, all pages or a custom range such as `1, 3-5`. Check the pixel dimensions and use **Rename** to adjust the filenames. Choose **Export** and confirm the folder with **Export here**. For a single TXT file containing selectable text, use **File → Export → Plain Text**.
-- The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `baya-pdf/preferences.json`.
+- The editor disables embedded PDF JavaScript. It stores recent file paths and the theme under the operating system's per-user configuration directory in `skaf/preferences.json`.
 
 | Shortcut on macOS | Action |
 | --- | --- |
@@ -80,29 +82,29 @@ Open a PDF or drop files into the window. The macOS bundle also registers for Fi
 
 On macOS, the pointer over the page shows the active markup tool. For Underline, drag from the tip of the pen beside the dashed line. For other tools, use the pencil tip, marker nib, start of the signature line, or top-left corner of the rectangle or note to place a mark. Turn Caps Lock off to return to the tool pointer.
 
-The toolbar, panels and dialogs use short native motion effects. Baya PDF reads the macOS Reduce Motion preference when it starts. Press Escape to dismiss a dialog and Tab or Shift+Tab to cycle through its controls.
+The toolbar, panels and dialogs use short native motion effects. Skaf reads the macOS Reduce Motion preference when it starts. Press Escape to dismiss a dialog and Tab or Shift+Tab to cycle through its controls.
 
 ## CLI
 
 ```sh
-dist/baya-pdf-cli info "assets/Alpine Field Notes.pdf"
-dist/baya-pdf-cli text "assets/Alpine Field Notes.pdf" --page 2
-dist/baya-pdf-cli render "assets/Alpine Field Notes.pdf" --page 1 --dpi 144 --out cover.png
-dist/baya-pdf-cli extract "assets/Alpine Field Notes.pdf" --pages 3-5 --out chapters.pdf
-dist/baya-pdf-cli edit chapters.pdf --rotate 1:90 --out rotated.pdf
-dist/baya-pdf-cli combine chapters.pdf rotated.pdf --out combined.pdf
-dist/baya-pdf-cli split combined.pdf --every 2 --out-dir parts
+dist/skaf-cli info document.pdf
+dist/skaf-cli text document.pdf --page 2
+dist/skaf-cli render document.pdf --page 1 --dpi 144 --out cover.png
+dist/skaf-cli extract document.pdf --pages 3-5 --out chapters.pdf
+dist/skaf-cli edit chapters.pdf --rotate 1:90 --out rotated.pdf
+dist/skaf-cli combine chapters.pdf rotated.pdf --out combined.pdf
+dist/skaf-cli split combined.pdf --every 2 --out-dir parts
 ```
 
 The CLI also supports `audit`, `check`, `batch`, `tools` and `run`. The last two expose the local tool catalogue and in-process scripts. Use `--help` for arguments. Use trusted scripts and `--root DIR` to constrain script file access.
 
 ## Engine limits
 
-Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. The desktop, CLI and batch tools accept regular input files up to 512 MiB each. See the [engine notes](engine/README.md) for limits on history, rendering and file operations.
+Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. See the [desktop engine notes](engine/README.md) and [CLI compatibility tests](cli/tests/) for limits on document processing, providers and file operations.
 
 ## Scope and verification
 
-This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI exposes additional engine capabilities.
+This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI provides additional automation workflows.
 
 ```sh
 cargo fmt --manifest-path xtask/Cargo.toml --check
@@ -110,6 +112,9 @@ cargo test --locked --manifest-path xtask/Cargo.toml
 cargo xtask cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
 cargo test --locked --workspace
+cargo test --locked --manifest-path cli/Cargo.toml --workspace
+cargo test --locked --manifest-path cli/verification/Cargo.toml
+cargo run --locked --manifest-path cli/verification/Cargo.toml -- --help
 cargo audit --deny unmaintained  # requires cargo-audit
 ```
 
@@ -117,10 +122,10 @@ Run `cargo xtask --help` for the full task list. On macOS or Linux, `cargo xtask
 
 ## License
 
-Baya PDF is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain their own licenses.
+Skaf is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain their own licenses.
 
-The macOS packaging script uses `cargo xtask licenses` to collect notices for the locked native build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Baya PDF.app/Contents/Resources/`. Distribute `dist/baya-pdf-cli-licenses/` with the standalone `dist/baya-pdf-cli`. See [packaging notes](licenses/README.md) for how to update the notices.
+The macOS packaging script uses `cargo xtask licenses` to collect notices for the locked desktop build. The app includes `LICENSE`, `THIRD-PARTY-NOTICES.txt` and the accompanying license files in `Skaf.app/Contents/Resources/`. The CLI uses a separate inventory based on its own lockfile and renderer sources. See [packaging notes](licenses/README.md) for how to update the notices.
 
 ## Sources
 
-See the [engine attribution](engine/NOTICE.md), [CLI attribution](cli/NOTICE.md) and [original MIT license](engine/LICENSE-MIT). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and bundled [Solar icons](assets/LICENSE-SOLAR). The editor has its own baya weaver mark and an original sample document. Rebuild the latter with `cargo xtask guide`.
+See the [desktop engine attribution](engine/NOTICE.md), [original MIT license](engine/LICENSE-MIT) and [standalone CLI notices](cli/notices/). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and bundled [Solar icons](assets/LICENSE-SOLAR). The editor has a paper boat icon.

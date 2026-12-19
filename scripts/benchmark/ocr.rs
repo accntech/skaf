@@ -1,11 +1,11 @@
-//! Time the public Baya PDF OCR preprocessing API on a deterministic synthetic page.
-//! Build with Cargo's release profile and a path dependency on baya-pdf-ocr.
+//! Time the public Skaf OCR preprocessing API on a deterministic synthetic page.
+//! Build with Cargo's release profile and a path dependency on skaf-ocr.
 //! Run without arguments to print the elapsed nanoseconds and raster digest.
 //! Pass "dump" and an output path to save the checked RGBA raster for comparison.
 #![forbid(unsafe_code)]
 
-use baya_pdf_ocr::OcrImage;
-use baya_pdf_ocr::preprocess::{InverseTransform, PreprocessOptions, preprocess};
+use skaf_ocr::OcrImage;
+use skaf_ocr::preprocess::{InverseTransform, PreprocessOptions, preprocess};
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::hint::black_box;

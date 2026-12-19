@@ -1,16 +1,16 @@
-//! What this build calls itself. A local or patched build sets `BAYA_PDF_BUILD_LABEL` at compile
-//! time (`BAYA_PDF_BUILD_LABEL=titlebar cargo build`, or through `packaging/linux/package.sh`), so
+//! What this build calls itself. A local or patched build sets `SKAF_BUILD_LABEL` at compile
+//! time (`SKAF_BUILD_LABEL=titlebar cargo build`, or through `packaging/linux/package.sh`), so
 //! it can be told from the release of the same version. The version itself stays the release's:
 //! the update check compares it with published releases.
 
 /// The name shown in the desktop app and build information.
-pub const APP_NAME: &str = "Baya PDF";
+pub const APP_NAME: &str = "Skaf";
 
 /// The release version from the workspace `Cargo.toml`.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 /// The compile-time build label, if any.
-pub const LABEL: Option<&str> = option_env!("BAYA_PDF_BUILD_LABEL");
+pub const LABEL: Option<&str> = option_env!("SKAF_BUILD_LABEL");
 
 /// The version as shown to people: `0.7.1`, or `0.7.1 (titlebar)` for a labelled build.
 pub fn version() -> String {
@@ -43,7 +43,7 @@ pub fn renderer_wgpu(name: &str, backend: &str, device_type: &str, software: boo
 /// The text the About window's Copy button puts on the clipboard, for a bug report:
 ///
 /// ```text
-/// Baya PDF 0.7.1 (titlebar, c8cf30aa, built 2026-12-02)
+/// Skaf 0.7.1 (titlebar, c8cf30aa, built 2026-12-02)
 /// OS: windows x86_64
 /// Renderer: GPU, AMD Radeon (TM) Graphics (Dx12, IntegratedGpu)
 /// ```
@@ -124,7 +124,7 @@ mod tests {
         let sha = "c8cf30aa1b2c3d4e5f60718293a4b5c6d7e8f901";
         let renderer = renderer_wgpu("AMD Radeon", "Dx12", "IntegratedGpu", false);
         let text = about_text("0.7.1", None, Some(sha), Some("2026-12-02"), "windows", "x86_64", Some(&renderer));
-        assert!(in_order(&text, &["Baya PDF 0.7.1", "c8cf30aa", "2026-12-02", "OS: windows x86_64", "Renderer: ", &renderer]), "{text}");
+        assert!(in_order(&text, &["Skaf 0.7.1", "c8cf30aa", "2026-12-02", "OS: windows x86_64", "Renderer: ", &renderer]), "{text}");
         assert!(!text.contains("c8cf30aa1"), "only 8 characters of the commit: {text}");
     }
 
@@ -136,14 +136,14 @@ mod tests {
         assert_eq!(first_line.matches(')').count(), 1, "one parenthesised group: {text}");
         let open = first_line.find('(').unwrap_or(0);
         let close = first_line.find(')').unwrap_or(0);
-        assert!(first_line.starts_with("Baya PDF 0.7.1") && open > "Baya PDF 0.7.1".len() - 1 && close > open, "{text}");
+        assert!(first_line.starts_with("Skaf 0.7.1") && open > "Skaf 0.7.1".len() - 1 && close > open, "{text}");
         assert!(in_order(&first_line[open..=close], &["titlebar", "c8cf30aa", "2026-12-02"]), "{text}");
         assert!(in_order(&text, &["(", ")", "\nOS: linux x86_64"]), "{text}");
         assert!(!first_line.contains("c8cf30aa1"), "8-character commit: {text}");
         let label_only = about_text("0.7.1", Some("titlebar"), None, None, "linux", "x86_64", None);
         let line = label_only.lines().next().unwrap_or_default();
-        assert!(line.starts_with("Baya PDF 0.7.1"), "{label_only}");
-        let group = line.strip_prefix("Baya PDF 0.7.1").unwrap_or_default().trim();
+        assert!(line.starts_with("Skaf 0.7.1"), "{label_only}");
+        let group = line.strip_prefix("Skaf 0.7.1").unwrap_or_default().trim();
         assert!(group.starts_with('(') && group.ends_with(')') && group.matches('(').count() == 1, "{label_only}");
         assert_eq!(group.trim_matches(|c| c == '(' || c == ')'), "titlebar", "the group holds only the label: {label_only}");
     }
@@ -162,10 +162,10 @@ mod tests {
     #[test]
     fn about_text_falls_back_when_the_build_or_renderer_is_unknown() {
         let bare = about_text("0.7.1", None, None, None, "linux", "aarch64", None);
-        assert!(in_order(&bare, &["Baya PDF 0.7.1\n", "OS: linux aarch64", "Renderer: unknown"]), "{bare}");
+        assert!(in_order(&bare, &["Skaf 0.7.1\n", "OS: linux aarch64", "Renderer: unknown"]), "{bare}");
         assert!(!bare.contains('('), "{bare}");
-        assert!(about_text("1", None, Some(" "), Some("2026-12-02"), "linux", "x", Some(" ")).starts_with("Baya PDF 1 (built 2026-12-02)\n"));
-        assert!(about_text("1", None, Some("abc"), None, "linux", "x", None).starts_with("Baya PDF 1 (abc)\n"));
+        assert!(about_text("1", None, Some(" "), Some("2026-12-02"), "linux", "x", Some(" ")).starts_with("Skaf 1 (built 2026-12-02)\n"));
+        assert!(about_text("1", None, Some("abc"), None, "linux", "x", None).starts_with("Skaf 1 (abc)\n"));
         assert!(renderer_wgpu("llvmpipe", "Vulkan", "Cpu", true).starts_with("Software, llvmpipe"));
     }
 

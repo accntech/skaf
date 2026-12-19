@@ -1,5 +1,5 @@
-use baya_pdf_annot::{AnnotError, Meta};
 use craft_pdf::cos::{Document, Object};
+use skaf_annot::{AnnotError, Meta};
 
 const ANGLE: &[u8] = b"POXInkAngle";
 const ASPECT: &[u8] = b"POXInkAspect";
@@ -42,8 +42,8 @@ pub(crate) fn transform(
     {
         return Err(AnnotError::Invalid("The drawing has invalid bounds or points.".into()));
     }
-    // Baya PDF checks the lock, promotes inline annotations and updates the edit date.
-    baya_pdf_annot::set_info(doc, page, index, None, None, None, meta)?;
+    // Skaf checks the lock, promotes inline annotations and updates the edit date.
+    skaf_annot::set_info(doc, page, index, None, None, None, meta)?;
     let missing = || AnnotError::NoSuchAnnotation { page, index };
     let (_, list) = super::annotations(doc, page).ok_or_else(missing)?;
     let reference = list.as_array().and_then(|a| a.get(index)).and_then(Object::as_ref).ok_or_else(missing)?;
@@ -57,5 +57,5 @@ pub(crate) fn transform(
         d.set(ANGLE.to_vec(), Object::Real(angle));
         d.set(ASPECT.to_vec(), Object::Real(aspect));
     })?;
-    baya_pdf_annot::set_appearance(doc, reference)
+    skaf_annot::set_appearance(doc, reference)
 }

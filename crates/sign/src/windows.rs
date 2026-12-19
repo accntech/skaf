@@ -1,7 +1,7 @@
 //! Signing identities in the Windows Current User Personal ("My") certificate store.
 //! Private keys remain in CNG; Windows may ask permission to use a key.
 //!
-//! Certificates that can't sign through Baya PDF (no usable private key, a key type it doesn't
+//! Certificates that can't sign through Skaf (no usable private key, a key type it doesn't
 //! sign with, a key usage or extended key usage that doesn't allow signing documents) are reported in [`Listing::unusable`] with the reason rather than left out
 //! silently, so a missing identity can be explained (issue #179).
 
@@ -47,7 +47,7 @@ fn signing_error(operation: &str, error: &CngError) -> SignError {
     SignError::Crypto(format!("{operation}: {}", describe(error)))
 }
 
-/// A Personal store certificate Baya PDF can't sign with, and why.
+/// A Personal store certificate Skaf can't sign with, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unusable {
     /// The subject's common name (else organization, else the DN), or a placeholder when
@@ -179,9 +179,10 @@ struct KeyProblem {
 
 fn check_signing_key(context: &CertContext, certificate: &Certificate) -> Result<(), KeyProblem> {
     let reason = |reason| KeyProblem { reason, no_private_key: false };
-    let want = certificate.public_key.store_signing_key().ok_or_else(|| {
-        reason(format!("its {} key can't sign through Baya PDF yet (RSA, P-256 and P-384 only)", certificate.public_key.describe()))
-    })?;
+    let want = certificate
+        .public_key
+        .store_signing_key()
+        .ok_or_else(|| reason(format!("its {} key can't sign through Skaf yet (RSA, P-256 and P-384 only)", certificate.public_key.describe())))?;
     // Probe silently. A key that requires a prompt is usable, and the actual sign call
     // reacquires a handle that permits the provider to show its prompt.
     match context.acquire_key(true) {

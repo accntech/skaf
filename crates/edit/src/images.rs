@@ -62,7 +62,7 @@ impl PageImage {
         self.op
     }
 
-    /// Whether an active clip was written by Baya PDF's image crop tool.
+    /// Whether an active clip was written by Skaf's image crop tool.
     pub fn has_editor_crop(&self) -> bool {
         self.clips.iter().any(|clip| clip.app_crop)
     }
@@ -112,8 +112,8 @@ fn too_many_images() -> EditError {
     EditError::Invalid(format!("the page draws more than {MAX_PAGE_IMAGES} images"))
 }
 
-pub(crate) fn page_of(doc: &Document, page: usize) -> Result<baya_pdf_model::Page, EditError> {
-    baya_pdf_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))
+pub(crate) fn page_of(doc: &Document, page: usize) -> Result<skaf_model::Page, EditError> {
+    skaf_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))
 }
 
 const IMAGE_CENSUS_MAX_OBJECTS: usize = 100_000;
@@ -474,7 +474,7 @@ fn prune_unused_image(doc: &mut Document, target: ObjRef) {
         return;
     }
     let mut census = ImageUseCensus { doc, target, used: false, incomplete: false, bytes: 0, operators: 0, visits: 0, read_images: HashSet::new() };
-    let tree = baya_pdf_model::pages(doc);
+    let tree = skaf_model::pages(doc);
     if tree.len() > IMAGE_CENSUS_MAX_OBJECTS {
         return;
     }
@@ -875,7 +875,7 @@ pub fn page_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditEr
 }
 
 struct ImagePage {
-    page: baya_pdf_model::Page,
+    page: skaf_model::Page,
     streams: Vec<ContentStream>,
     pieces: Pieces,
     ops: Vec<Op>,
@@ -910,7 +910,7 @@ impl ImagePage {
     }
 }
 
-fn inventory(doc: &Document, page: &baya_pdf_model::Page, content: &Pieces, operators: &[Op]) -> Result<Vec<PageImage>, EditError> {
+fn inventory(doc: &Document, page: &skaf_model::Page, content: &Pieces, operators: &[Op]) -> Result<Vec<PageImage>, EditError> {
     let resources = resolved_dictionary(doc, &page.dict, b"Resources");
     let objects = resources.as_deref().and_then(Object::as_dict).and_then(|resources| resolved_dictionary(doc, resources, b"XObject"));
     let empty = Dict::new();
@@ -2243,7 +2243,7 @@ fn scan_image_scopes(
     Ok(out)
 }
 
-const CROP_MARKER: &[u8] = b"BayaPDFImageCrop";
+const CROP_MARKER: &[u8] = b"SkafImageCrop";
 
 /// A marked-content point identifies only the clipping path written by this editor.
 /// It does not open a marked-content sequence or change the document's structure tags.
@@ -2272,7 +2272,7 @@ fn app_crop_ranges(ops: &[Op], start: usize, target: usize) -> Vec<std::ops::Ran
     crops
 }
 
-/// Remove only crops written by Baya PDF, preserving the document author's clipping paths.
+/// Remove only crops written by Skaf, preserving the document author's clipping paths.
 fn remove_image_crop(doc: &mut Document, input: &ImagePage, img: &PageImage) -> Result<(), EditError> {
     let ImagePage { pieces, ops, .. } = input;
     let target = img.op;
@@ -2283,15 +2283,15 @@ fn remove_image_crop(doc: &mut Document, input: &ImagePage, img: &PageImage) -> 
     let crops_there = crops(input.first_damage())?;
     if crops_there.is_empty() {
         // A crop in a scope that closes past a stream not read whole may clip what that stream draws.
-        // Enumeration can also see a Baya PDF crop marker whose path (`W q Q n`, for example)
+        // Enumeration can also see a Skaf crop marker whose path (`W q Q n`, for example)
         // scope detection does not treat as a removable crop; say it cannot be removed rather
         // than that no crop exists.
         return Err(EditError::Invalid(if !crops(ops.len())?.is_empty() {
             "the image's crop may also clip what a content stream that is damaged or can't be decoded draws, so it isn't removed".into()
         } else if img.has_editor_crop() {
-            "the image's Baya PDF crop cannot be safely removed from its current scope".into()
+            "the image's Skaf crop cannot be safely removed from its current scope".into()
         } else {
-            "the image has no Baya PDF crop to remove".into()
+            "the image has no Skaf crop to remove".into()
         }));
     }
     let crops = crops_there;

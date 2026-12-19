@@ -1,4 +1,4 @@
-//! baya-pdf-organize — page and document-structure edits (L4).
+//! skaf-organize — page and document-structure edits (L4).
 //!
 //! Every operation mutates a `craft_pdf::cos::Document` (copy-on-write), so callers snapshot the
 //! document before an edit for undo. Operations never drop data they do not understand.

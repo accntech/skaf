@@ -398,7 +398,7 @@ pub(crate) fn page_refs(doc: &Document) -> Vec<ObjRef> {
 
 /// Depth-first walk over the leaf pages under `top`. It keeps one cursor per open `/Kids` array,
 /// never one entry per child, so a child listed many times or shared between nodes is skipped by
-/// the seen check without being queued first (`baya_pdf_model::pages` walks the same way).
+/// the seen check without being queued first (`skaf_model::pages` walks the same way).
 /// Cycles end at the seen check and at most a million nodes are visited.
 pub(crate) struct PageWalk<'a> {
     doc: &'a Document,

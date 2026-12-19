@@ -1,8 +1,8 @@
 use crate::{Edit, Editor, Preferences, Root, Tool};
-use baya_pdf_engine::{AddedText, Shape};
 use gpui::{
     AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
 };
+use skaf_engine::{AddedText, Shape};
 use std::sync::Arc;
 
 #[gpui::test]

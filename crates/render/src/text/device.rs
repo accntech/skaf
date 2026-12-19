@@ -366,7 +366,7 @@ pub(super) fn ligature_letters(text: String) -> String {
     }
     value
 }
-static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("BAYA_PDF_TEXT_DEBUG").is_some());
+static TRACE: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("SKAF_TEXT_DEBUG").is_some());
 
 impl<'a> Device<'a> for TextDevice {
     fn set_soft_mask(&mut self, _: Option<SoftMask<'a>>) {}
@@ -441,7 +441,7 @@ impl<'a> Device<'a> for TextDevice {
             None if replacing => String::new(),
             None => {
                 if *TRACE {
-                    eprintln!("Baya PDF unmapped glyph {:?}", m.as_coeffs())
+                    eprintln!("Skaf unmapped glyph {:?}", m.as_coeffs())
                 }
                 return;
             }
@@ -450,7 +450,7 @@ impl<'a> Device<'a> for TextDevice {
             return;
         }
         if *TRACE {
-            eprintln!("Baya PDF glyph transform {:?}", m.as_coeffs())
+            eprintln!("Skaf glyph transform {:?}", m.as_coeffs())
         }
         let width = |v: Option<f32>| v.filter(|&n| n > 0. && n.is_finite()).map(f64::from);
         let (step, vertical) = match g {

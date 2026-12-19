@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use baya_pdf_fonts::shaped_text::{Piece, ShapedFonts, clusters, first_undrawable_in_line, is_thai, thai_message, thai_pieces};
+use skaf_fonts::shaped_text::{Piece, ShapedFonts, clusters, first_undrawable_in_line, is_thai, thai_message, thai_pieces};
 
 use super::{Dict, Document, EditError, Object, Rgb, added};
 
@@ -21,7 +21,7 @@ impl MarkText {
     /// face, or the face lacks a character) is refused, saying what to do.
     pub(crate) fn new<'a>(
         doc: &mut Document,
-        all: &[baya_pdf_model::Page],
+        all: &[skaf_model::Page],
         pages: &[usize],
         lines: impl IntoIterator<Item = &'a str>,
     ) -> Result<Self, EditError> {
@@ -45,9 +45,8 @@ impl MarkText {
 
         let mut fonts = Dict::new();
         let glyphs = clusters(unique.iter().map(|(_, pieces)| pieces.as_slice()));
-        let shaped =
-            ShapedFonts::new(glyphs, baya_pdf_fonts::shaped_glyph, &occupied, &mut fonts, "PCTh", &mut |object| Object::Ref(doc.add(object)))
-                .map_err(|(error, cluster)| EditError::Invalid(thai_message(error, &cluster.text)))?;
+        let shaped = ShapedFonts::new(glyphs, skaf_fonts::shaped_glyph, &occupied, &mut fonts, "PCTh", &mut |object| Object::Ref(doc.add(object)))
+            .map_err(|(error, cluster)| EditError::Invalid(thai_message(error, &cluster.text)))?;
         let pieces = unique.into_iter().map(|(line, pieces)| (line.to_owned(), pieces)).collect();
         Ok(Self { shaped, fonts, pieces })
     }
@@ -77,11 +76,11 @@ impl MarkText {
             };
             &fallback
         };
-        self.shaped.show_line(out, pieces, x, y, size, latin, baya_pdf_fonts::win_ansi, width, current);
+        self.shaped.show_line(out, pieces, x, y, size, latin, skaf_fonts::win_ansi, width, current);
     }
 
     /// Add the fonts to `page`'s own resources.
-    pub(crate) fn add_to(&self, doc: &mut Document, page: &baya_pdf_model::Page) -> Result<(), EditError> {
+    pub(crate) fn add_to(&self, doc: &mut Document, page: &skaf_model::Page) -> Result<(), EditError> {
         if self.fonts.is_empty() {
             return Ok(());
         }
@@ -201,7 +200,7 @@ pub struct HeaderFooterMark {
 
 /// The entry of a header and footer's content streams that keeps its settings, so Update can tell
 /// several apart and fill the dialog with the one chosen (#5785). Drawn text alone can't say
-/// which tokens made it. Private to Baya PDF (like `/PCMark`); other readers ignore it.
+/// which tokens made it. Private to Skaf (like `/PCMark`); other readers ignore it.
 pub(crate) const SETTINGS_KEY: &[u8] = b"PCHeaderFooter";
 
 /// The most bytes one recorded text box may take. A dialog box never needs more, and it bounds
@@ -460,8 +459,8 @@ pub(crate) fn picture(source: &MarkSource, page: (f64, f64), scale: f64, rotatio
 }
 
 /// Register a mark picture in the page's own resources (`/PCPic<num>`).
-pub(crate) fn add_picture_resource(doc: &mut Document, page: &baya_pdf_model::Page, source: &MarkSource) -> Result<(), EditError> {
-    let current = baya_pdf_model::Page { obj: page.obj, dict: doc.get(page.obj).as_dict().cloned().unwrap_or_default() };
+pub(crate) fn add_picture_resource(doc: &mut Document, page: &skaf_model::Page, source: &MarkSource) -> Result<(), EditError> {
+    let current = skaf_model::Page { obj: page.obj, dict: doc.get(page.obj).as_dict().cloned().unwrap_or_default() };
     crate::place::edit_resources(doc, &current, |doc, resources| {
         let mut pictures = crate::place::copied_dict(doc, resources, b"XObject");
         let name = format!("PCPic{}", source.xobject.num).into_bytes();

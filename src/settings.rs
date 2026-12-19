@@ -15,7 +15,7 @@ impl Recovery {
     pub fn folder() -> Result<PathBuf> {
         let path = Preferences::config_dir()
             .context("Missing settings directory")?
-            .join("baya-pdf/recovery");
+            .join("skaf/recovery");
         fs::create_dir_all(&path)?;
         Ok(path)
     }
@@ -24,7 +24,7 @@ impl Recovery {
         self.copies.remove(&id);
     }
 
-    fn write(snapshot: baya_pdf_engine::RecoverySnapshot, folder: PathBuf) -> Result<TempPath> {
+    fn write(snapshot: skaf_engine::RecoverySnapshot, folder: PathBuf) -> Result<TempPath> {
         let mut file = tempfile::Builder::new()
             .prefix("Recovered-")
             .suffix(".pdf")

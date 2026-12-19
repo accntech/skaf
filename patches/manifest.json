@@ -78,8 +78,8 @@
         "README.md",
         "src"
       ],
-      "tree": "95bf884d089d92e17cf825b65447f24ab8705f6fdf53af17ad57099a019d2bd5",
-      "patch_sha256": "fbfb1d4e9b84f4bbd191f35f3fcc2bbfc0838672dbd9d3bbe915df1328018bb2"
+      "tree": "a19794a984e3e1da71482f381791e516b2b7eaa03db3ef9860d2f18a3ea58341",
+      "patch_sha256": "e73c9309b4c6714b4dd1d812ca3766883e82895b7e650d80c8ea520d113a41a2"
     },
     {
       "name": "craft-docx",

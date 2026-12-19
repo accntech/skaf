@@ -1,4 +1,4 @@
-//! Read-only Baya PDF inspection. Resolve only reachable objects, preserving
+//! Read-only Skaf inspection. Resolve only reachable objects, preserving
 //! generations. Page walks allocate one iterator per tree level.
 use craft_pdf::cos::{Document, Object as CosObject};
 use lopdf::{Dictionary, Error, Object, ObjectId, Result};

@@ -34,9 +34,6 @@ mod workspace;
 use workspace::{Tabs, View, Zoom};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use baya_pdf_engine::build_info::APP_NAME;
-use baya_pdf_engine::render::PageText;
-use baya_pdf_engine::{DocId, Document, Edit, Session};
 use commands::{Command, Pick};
 use dialogs::{Dialog, Form, SettingsSection};
 use document::{EXAMPLE, GUIDE};
@@ -48,6 +45,9 @@ use gpui_component::{
 use panels::Panel;
 use preferences::Preferences;
 use preview::Preview;
+use skaf_engine::build_info::APP_NAME;
+use skaf_engine::render::PageText;
+use skaf_engine::{DocId, Document, Edit, Session};
 use std::{
     cell::Cell,
     collections::{BTreeSet, HashMap},
@@ -362,7 +362,7 @@ impl Editor {
 }
 
 actions!(
-    baya_pdf,
+    skaf,
     [
         Quit,
         About,
@@ -420,7 +420,7 @@ fn main() {
     )
     .init();
 
-    baya_pdf_engine::sign::init_crypto();
+    skaf_engine::sign::init_crypto();
     let paths = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))

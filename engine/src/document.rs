@@ -2,8 +2,8 @@
 
 use std::sync::{Arc, OnceLock};
 
-use baya_pdf_render::{DocInfo, RenderConfig, RenderPool};
 use craft_pdf::cos::{SaveOptions, write_incremental};
+use skaf_render::{DocInfo, RenderConfig, RenderPool};
 
 use crate::history::{Editor, Scope};
 use crate::{
@@ -35,16 +35,16 @@ pub struct Document {
     /// Why the document cannot be edited (e.g. encryption), if so.
     pub read_only_reason: Option<String>,
     /// Interactive form fields of the current state (empty without a form).
-    pub form: Arc<Vec<baya_pdf_forms::Field>>,
-    pub(crate) marker_scan: OnceLock<baya_pdf_edit::MarkerScan>,
-    pub(crate) links: OnceLock<Vec<baya_pdf_annot::links::LinkItem>>,
+    pub form: Arc<Vec<skaf_forms::Field>>,
+    pub(crate) marker_scan: OnceLock<skaf_edit::MarkerScan>,
+    pub(crate) links: OnceLock<Vec<skaf_annot::links::LinkItem>>,
     /// Signature fields, validated against the session's trust store (Signatures panel).
     pub signatures: Arc<Vec<SignatureInfo>>,
     pub(crate) trust: Arc<TrustStore>,
     /// The words signature status layers are drawn with (the session's, see
     /// [`Session::set_signature_captions`](crate::Session::set_signature_captions)).
     pub(crate) captions: Arc<StatusCaptions>,
-    pub(crate) sig_cache: Arc<baya_pdf_sign::DigestCache>,
+    pub(crate) sig_cache: Arc<skaf_sign::DigestCache>,
     pub(crate) editor: Option<Editor>,
     pub(crate) config: RenderConfig,
     /// What field scripts printed or asked for (see [`Session::take_js_output`]).
@@ -55,10 +55,10 @@ pub struct Document {
     /// How its page actions and timers show it while it is read (see [`Session::show_page`](crate::Session::show_page)).
     pub(crate) live: crate::live_scripts::LiveView,
     /// Dynamic XFA forms: what laying the template out produced (pages and fields are
-    /// Baya PDF's; Adobe's viewers draw the form from the XFA packets themselves).
+    /// Skaf's; Adobe's viewers draw the form from the XFA packets themselves).
     pub xfa: Option<XfaLayout>,
     /// The parsed template of a laid-out XFA form, for its scripts.
-    pub(crate) xfa_template: Option<Arc<baya_pdf_xfa::model::Template>>,
+    pub(crate) xfa_template: Option<Arc<skaf_xfa::model::Template>>,
     /// A script of the XFA form ran away, so its scripts are off (see [`Document::xfa_scripts_off`]).
     pub(crate) xfa_scripts_off: bool,
     /// SOM paths of the XFA fields whose exit scripts ran with a value change ([`xfa::on_changes`])
@@ -92,22 +92,22 @@ pub enum EditNotice {
     Undrawn(TextNotice),
     /// Remove background couldn't turn back on the white backdrop these pages (0-based,
     /// ascending) paint themselves: their content changed after the background replaced it, so
-    /// turning it on could paint over something (`baya_pdf_edit::backdrops_left_off`). They look
+    /// turning it on could paint over something (`skaf_edit::backdrops_left_off`). They look
     /// the same on white paper.
     BackdropsLeftOff { pages: Vec<usize> },
     /// Applying redactions left these places as they were, and they still hold the removed text
     /// (bookmark titles, attachments, the comments that remain, XMP on other objects; see
     /// [`RedactionElsewhere`](crate::RedactionElsewhere)). Only when one is counted, or the text
     /// couldn't be searched for.
-    RedactionElsewhere(baya_pdf_redact::Elsewhere),
+    RedactionElsewhere(skaf_redact::Elsewhere),
     /// Applying redactions removed the document's XMP packet, which held the removed text and
     /// said the file conforms to PDF/A or PDF/UA: each claim was written back in a packet of its
     /// own, or lost (see [`RedactionIdentification`](crate::RedactionIdentification)).
-    RedactionIdentification(baya_pdf_redact::Identification),
+    RedactionIdentification(skaf_redact::Identification),
 }
 
 /// The standards whose identification `id` has as `claim`: "PDF/A", "PDF/UA" or both, joined.
-pub(crate) fn standards_with(id: &baya_pdf_redact::Identification, claim: baya_pdf_redact::Claim) -> Option<String> {
+pub(crate) fn standards_with(id: &skaf_redact::Identification, claim: skaf_redact::Claim) -> Option<String> {
     let names: Vec<&str> = [("PDF/A", id.pdfa), ("PDF/UA", id.pdfua)].into_iter().filter(|(_, c)| *c == claim).map(|(n, _)| n).collect();
     (!names.is_empty()).then(|| names.join(" and "))
 }
@@ -126,7 +126,7 @@ impl std::fmt::Display for EditNotice {
             }
             EditNotice::RedactionElsewhere(e) => elsewhere_text(e, f),
             EditNotice::RedactionIdentification(id) => {
-                use baya_pdf_redact::Claim;
+                use skaf_redact::Claim;
                 write!(f, "the document's XMP metadata held the redacted text and was removed")?;
                 if let Some(kept) = standards_with(id, Claim::Kept) {
                     write!(f, "; its {kept} identification was written back on its own")?;
@@ -141,7 +141,7 @@ impl std::fmt::Display for EditNotice {
 }
 
 /// [`EditNotice::RedactionElsewhere`] in words (English; the interface has its own wording).
-fn elsewhere_text(e: &baya_pdf_redact::Elsewhere, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+fn elsewhere_text(e: &skaf_redact::Elsewhere, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let count = |n: usize, one: &str, many: &str| match n {
         0 => None,
         1 => Some(format!("1 {one}")),
@@ -183,7 +183,7 @@ pub(crate) fn page_runs(pages: &[usize]) -> String {
 
 /// Text an edit stored as typed but drew with `?` in place of `ch`, because the font it is drawn
 /// with (a form field's, or the standard fonts for comments) can't draw that character. Acrobat
-/// keeps such text too, drawing it with fonts Baya PDF can't embed yet.
+/// keeps such text too, drawing it with fonts Skaf can't embed yet.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TextNotice {
     /// The form field's full name, or `None` for a comment.
@@ -218,7 +218,7 @@ impl std::fmt::Display for TextNotice {
         match (&self.field, self.redrawn_elsewhere) {
             (Some(name), true) => write!(
                 f,
-                "form field {name:?} (page {page}) holds {ch}, which its font can't draw: the value is saved, Baya PDF shows ? in its place, and other PDF viewers redraw the field from the value"
+                "form field {name:?} (page {page}) holds {ch}, which its font can't draw: the value is saved, Skaf shows ? in its place, and other PDF viewers redraw the field from the value"
             ),
             (Some(name), false) => write!(
                 f,
@@ -233,10 +233,10 @@ impl std::fmt::Display for TextNotice {
 }
 
 /// What `next` drew with `?` that `prev` didn't (a new or redrawn appearance carrying
-/// `baya_pdf_fonts::UNDRAWN_MARK`), one notice per field or comment, in page order.
+/// `skaf_fonts::UNDRAWN_MARK`), one notice per field or comment, in page order.
 pub(crate) fn undrawn_notices(prev: &craft_pdf::cos::Document, next: &craft_pdf::cos::Document) -> Vec<TextNotice> {
-    let Ok(pages) = baya_pdf_annot::page_refs(next) else { return Vec::new() };
-    let redrawn_elsewhere = baya_pdf_forms::need_appearances(next);
+    let Ok(pages) = skaf_annot::page_refs(next) else { return Vec::new() };
+    let redrawn_elsewhere = skaf_forms::need_appearances(next);
     let mut names: Option<std::collections::HashMap<craft_pdf::cos::ObjRef, String>> = None;
     let mut out: Vec<TextNotice> = Vec::new();
     for (page, p) in pages.iter().enumerate() {
@@ -244,18 +244,15 @@ pub(crate) fn undrawn_notices(prev: &craft_pdf::cos::Document, next: &craft_pdf:
         for r in annots.as_deref().and_then(craft_pdf::cos::Object::as_array).into_iter().flatten().filter_map(craft_pdf::cos::Object::as_ref) {
             let now = next.get(r);
             let Some(d) = now.as_dict() else { continue };
-            let Some(ch) = baya_pdf_fonts::undrawn_mark(d) else { continue };
+            let Some(ch) = skaf_fonts::undrawn_mark(d) else { continue };
             // Only what this edit drew: a new annotation, or a new appearance.
             let was = prev.get(r);
-            if was.as_dict().is_some_and(|w| w.get(b"AP") == d.get(b"AP") && baya_pdf_fonts::undrawn_mark(w) == Some(ch)) {
+            if was.as_dict().is_some_and(|w| w.get(b"AP") == d.get(b"AP") && skaf_fonts::undrawn_mark(w) == Some(ch)) {
                 continue;
             }
             let field = (d.name(b"Subtype") == Some(b"Widget")).then(|| {
                 let names = names.get_or_insert_with(|| {
-                    baya_pdf_forms::fields(next)
-                        .into_iter()
-                        .flat_map(|f| f.widgets.iter().map(|w| (w.obj, f.name.clone())).collect::<Vec<_>>())
-                        .collect()
+                    skaf_forms::fields(next).into_iter().flat_map(|f| f.widgets.iter().map(|w| (w.obj, f.name.clone())).collect::<Vec<_>>()).collect()
                 });
                 names.get(&r).cloned().unwrap_or_default()
             });
@@ -272,7 +269,7 @@ impl Document {
     /// The places the last edit's applied redactions left that still hold the removed text
     /// ([`EditNotice::RedactionElsewhere`]), or `None` when there are none or the last edit
     /// applied none.
-    pub fn redaction_elsewhere(&self) -> Option<baya_pdf_redact::Elsewhere> {
+    pub fn redaction_elsewhere(&self) -> Option<skaf_redact::Elsewhere> {
         self.edit_notices.iter().find_map(|n| match n {
             EditNotice::RedactionElsewhere(e) => Some(*e),
             _ => None,
@@ -282,7 +279,7 @@ impl Document {
     /// What became of the PDF/A and PDF/UA identification when the last edit's applied
     /// redactions removed the document's XMP packet ([`EditNotice::RedactionIdentification`]),
     /// or `None` when no packet that made such a claim was removed.
-    pub fn redaction_identification(&self) -> Option<baya_pdf_redact::Identification> {
+    pub fn redaction_identification(&self) -> Option<skaf_redact::Identification> {
         self.edit_notices.iter().find_map(|n| match n {
             EditNotice::RedactionIdentification(id) => Some(*id),
             _ => None,
@@ -314,34 +311,34 @@ impl Document {
     }
 
     /// The backdrop `page` (0-based) paints itself, which hides a background (Add Background).
-    pub fn page_backdrop(&self, page: usize) -> Option<baya_pdf_edit::Backdrop> {
-        self.editor.as_ref().and_then(|e| baya_pdf_edit::page_backdrop(&e.cos, page).ok().flatten())
+    pub fn page_backdrop(&self, page: usize) -> Option<skaf_edit::Backdrop> {
+        self.editor.as_ref().and_then(|e| skaf_edit::page_backdrop(&e.cos, page).ok().flatten())
     }
 
     /// [`Self::page_backdrop`] for each of `pages`, in order, walking the page tree once: the
     /// way to check many pages. A page out of range has none.
-    pub fn page_backdrops(&self, pages: &[usize]) -> Vec<Option<baya_pdf_edit::Backdrop>> {
+    pub fn page_backdrops(&self, pages: &[usize]) -> Vec<Option<skaf_edit::Backdrop>> {
         match &self.editor {
-            Some(e) => baya_pdf_edit::page_backdrops(&e.cos, pages),
+            Some(e) => skaf_edit::page_backdrops(&e.cos, pages),
             None => vec![None; pages.len()],
         }
     }
 
     /// Edit a PDF: the images `page` draws (0-based).
-    pub fn page_images(&self, page: usize) -> Vec<baya_pdf_edit::PageImage> {
-        self.editor.as_ref().and_then(|e| baya_pdf_edit::page_images(&e.cos, page).ok()).unwrap_or_default()
+    pub fn page_images(&self, page: usize) -> Vec<skaf_edit::PageImage> {
+        self.editor.as_ref().and_then(|e| skaf_edit::page_images(&e.cos, page).ok()).unwrap_or_default()
     }
 
     /// The fill opacity each of [`Self::page_images`] is drawn at, in the same order.
     pub fn page_image_opacities(&self, page: usize) -> Vec<f64> {
-        self.editor.as_ref().and_then(|e| baya_pdf_edit::image_opacities(&e.cos, page).ok()).unwrap_or_default()
+        self.editor.as_ref().and_then(|e| skaf_edit::image_opacities(&e.cos, page).ok()).unwrap_or_default()
     }
 
     /// Mixed editable objects on one page. Source inventories are zero-based and added items
     /// appear once. Rectangles are user-space points, independent of the viewer's zoom.
     pub fn editable_objects(&self, page: usize) -> Result<Vec<EditableObject>, String> {
         let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-        baya_pdf_edit::editable_objects(&editor.cos, page).map_err(|e| e.to_string())
+        skaf_edit::editable_objects(&editor.cos, page).map_err(|e| e.to_string())
     }
 
     /// Displayed top-left-origin motion to a user-space vector. Use the linear map only,
@@ -371,7 +368,7 @@ impl Document {
         if img.is_form {
             return Err("grouped Form artwork is not a bitmap; Save Image As is only available for raster images".into());
         }
-        baya_pdf_create::image_file(&editor.cos, img.object.ok_or("the image has no object")?)
+        skaf_create::image_file(&editor.cos, img.object.ok_or("the image has no object")?)
     }
 
     /// Edit text: whether grouped artwork `index` on `page` (0-based, as [`Self::page_images`]
@@ -380,11 +377,11 @@ impl Document {
     /// opened or a page that can't be read.
     pub fn grouped_text_at(&self, page: usize, index: usize) -> bool {
         let Some(editor) = self.editor.as_ref() else { return false };
-        crate::guard(|| baya_pdf_edit::text::forms::grouped_text_at(&editor.cos, page, index)).is_ok_and(|r| r.is_ok_and(|yes| yes))
+        crate::guard(|| skaf_edit::text::forms::grouped_text_at(&editor.cos, page, index)).is_ok_and(|r| r.is_ok_and(|yes| yes))
     }
 
     /// Edit a PDF ▸ Edit text: the paragraphs on `page` (0-based).
-    pub fn text_blocks(&self, page: usize) -> Vec<baya_pdf_edit::TextBlock> {
+    pub fn text_blocks(&self, page: usize) -> Vec<skaf_edit::TextBlock> {
         self.editor.as_ref().and_then(|e| e.text_blocks(page).ok()).map(|b| b.as_ref().clone()).unwrap_or_default()
     }
 
@@ -464,19 +461,19 @@ impl Document {
     }
 
     /// Edit a PDF ▸ Edit text: the lines of existing text on `page` (0-based).
-    pub fn text_lines(&self, page: usize) -> Vec<baya_pdf_edit::TextLine> {
-        self.editor.as_ref().and_then(|e| baya_pdf_edit::text_lines(&e.cos, page).ok()).unwrap_or_default()
+    pub fn text_lines(&self, page: usize) -> Vec<skaf_edit::TextLine> {
+        self.editor.as_ref().and_then(|e| skaf_edit::text_lines(&e.cos, page).ok()).unwrap_or_default()
     }
 
     /// The form's calculation order: its calculated fields in the order they calculate, what each
     /// formula reads, what is wrong with the order, and the order Fix order writes.
     pub fn calculation_order(&self) -> CalculationOrder {
-        self.editor.as_ref().map(|e| baya_pdf_forms::calculation_order(&e.cos, &self.form)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_forms::calculation_order(&e.cos, &self.form)).unwrap_or_default()
     }
 
     /// Page properties ▸ Tab order: each page's tab order, in page order.
     pub fn tab_orders(&self) -> Vec<TabOrder> {
-        self.editor.as_ref().map(|e| baya_pdf_forms::tab_orders(&e.cos)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_forms::tab_orders(&e.cos)).unwrap_or_default()
     }
 
     /// Add alternate text: the figures, in document order.
@@ -534,7 +531,7 @@ impl Document {
     }
 
     pub fn initial_view(&self) -> InitialView {
-        self.editor.as_ref().map(|e| baya_pdf_organize::initial_view(&e.cos)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_organize::initial_view(&e.cos)).unwrap_or_default()
     }
 
     /// Signed: at least one signature field holds a signature.
@@ -551,7 +548,7 @@ impl Document {
     /// engine's own check (it, and every reply that would go with it, unlocked), for a Delete
     /// command to ask before it is offered.
     pub fn annotation_deletable(&self, page: usize, index: usize) -> bool {
-        self.editor.as_ref().is_some_and(|e| baya_pdf_annot::deletable(&e.cos, page, index).is_ok())
+        self.editor.as_ref().is_some_and(|e| skaf_annot::deletable(&e.cos, page, index).is_ok())
     }
 
     pub fn can_undo(&self) -> Option<&str> {
@@ -647,30 +644,30 @@ impl Document {
                     .map(|e| {
                         #[cfg(test)]
                         record_marker_scan();
-                        baya_pdf_edit::scan_markers(&e.cos)
+                        skaf_edit::scan_markers(&e.cos)
                     })
                     .unwrap_or_default()
             })
             .marks
     }
 
-    /// The headers and footers Update can tell apart (`baya_pdf_edit::header_footers`).
-    pub fn header_footers(&self) -> Vec<baya_pdf_edit::HeaderFooterMark> {
-        self.editor.as_ref().map(|e| baya_pdf_edit::header_footers(&e.cos)).unwrap_or_default()
+    /// The headers and footers Update can tell apart (`skaf_edit::header_footers`).
+    pub fn header_footers(&self) -> Vec<skaf_edit::HeaderFooterMark> {
+        self.editor.as_ref().map(|e| skaf_edit::header_footers(&e.cos)).unwrap_or_default()
     }
 
-    /// The header and footer added last to page `page` (`baya_pdf_edit::newest_header_footer`).
-    pub fn newest_header_footer(&self, page: usize) -> Option<Option<baya_pdf_edit::HeaderFooter>> {
-        self.editor.as_ref().and_then(|e| baya_pdf_edit::newest_header_footer(&e.cos, page))
+    /// The header and footer added last to page `page` (`skaf_edit::newest_header_footer`).
+    pub fn newest_header_footer(&self, page: usize) -> Option<Option<skaf_edit::HeaderFooter>> {
+        self.editor.as_ref().and_then(|e| skaf_edit::newest_header_footer(&e.cos, page))
     }
 
-    /// Pages whose header and footer records no settings (`baya_pdf_edit::unrecorded_header_footer_pages`).
+    /// Pages whose header and footer records no settings (`skaf_edit::unrecorded_header_footer_pages`).
     pub fn unrecorded_header_footer_pages(&self) -> Vec<usize> {
-        self.editor.as_ref().map(|e| baya_pdf_edit::unrecorded_header_footer_pages(&e.cos)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_edit::unrecorded_header_footer_pages(&e.cos)).unwrap_or_default()
     }
 
     /// Text and images added with Edit a PDF ▸ Add content (still editable).
-    pub fn added(&self) -> &[baya_pdf_edit::Added] {
+    pub fn added(&self) -> &[skaf_edit::Added] {
         &self
             .marker_scan
             .get_or_init(|| {
@@ -679,7 +676,7 @@ impl Document {
                     .map(|e| {
                         #[cfg(test)]
                         record_marker_scan();
-                        baya_pdf_edit::scan_markers(&e.cos)
+                        skaf_edit::scan_markers(&e.cos)
                     })
                     .unwrap_or_default()
             })
@@ -687,14 +684,14 @@ impl Document {
     }
 
     /// Link annotations, for Edit a PDF ▸ Link.
-    pub fn links(&self) -> &[baya_pdf_annot::links::LinkItem] {
+    pub fn links(&self) -> &[skaf_annot::links::LinkItem] {
         self.links.get_or_init(|| {
             self.editor
                 .as_ref()
                 .map(|e| {
                     #[cfg(test)]
                     record_link_scan();
-                    baya_pdf_annot::links::list(&e.cos)
+                    skaf_annot::links::list(&e.cos)
                 })
                 .unwrap_or_default()
         })
@@ -763,15 +760,15 @@ impl Document {
     }
 
     /// Comment properties of the comment at `(page, index)` (Comment Properties dialog).
-    pub fn comment_props(&self, page: usize, index: usize) -> Option<baya_pdf_annot::Props> {
+    pub fn comment_props(&self, page: usize, index: usize) -> Option<skaf_annot::Props> {
         let doc = &self.editor.as_ref()?.cos;
-        let mut props = baya_pdf_annot::props(doc, page, index)?;
+        let mut props = skaf_annot::props(doc, page, index)?;
         if props.subtype == "Text" {
             props.width = crate::comments::note_width(doc, page, index);
         } else if props.subtype == "Underline" {
             props.width = crate::comments::underline::width(doc, page, index);
         }
-        // Baya PDF already reads legacy borders for FreeText. Other stroke-based annotations
+        // Skaf already reads legacy borders for FreeText. Other stroke-based annotations
         // can report the default width even when their appearance uses a legacy border.
         if props.width == Some(1.0)
             && !matches!(props.subtype.as_str(), "FreeText" | "Text")
@@ -788,87 +785,87 @@ impl Document {
     }
 
     /// A form field's Appearance-tab look (borders, colours, font).
-    pub fn field_look(&self, name: &str) -> Option<baya_pdf_forms::Look> {
+    pub fn field_look(&self, name: &str) -> Option<skaf_forms::Look> {
         let e = self.editor.as_ref()?;
         let f = self.form.iter().find(|f| f.name == name)?;
-        Some(baya_pdf_forms::look(&e.cos, f))
+        Some(skaf_forms::look(&e.cos, f))
     }
 
     /// A check box's or radio button's mark (Field Properties ▸ Options), `None` for other fields.
     pub fn field_check_style(&self, name: &str) -> Option<CheckStyle> {
         let e = self.editor.as_ref()?;
         let f = self.form.iter().find(|f| f.name == name)?;
-        matches!(f.kind, FormFieldKind::CheckBox | FormFieldKind::Radio).then(|| baya_pdf_forms::check_style(&e.cos, f))
+        matches!(f.kind, FormFieldKind::CheckBox | FormFieldKind::Radio).then(|| skaf_forms::check_style(&e.cos, f))
     }
 
     /// Whether text field `name`'s value is cut off by its box at the field's font size (#4018):
     /// the page (0-based) of the first widget that cuts it, and how.
-    pub fn field_overflow(&self, name: &str) -> Option<(Option<usize>, baya_pdf_forms::appearance::Overflow)> {
+    pub fn field_overflow(&self, name: &str) -> Option<(Option<usize>, skaf_forms::appearance::Overflow)> {
         let e = self.editor.as_ref()?;
         let f = self.form.iter().find(|f| f.name == name)?;
-        f.widgets.iter().find_map(|w| baya_pdf_forms::appearance::value_overflow(&e.cos, f, w).map(|o| (w.page, o)))
+        f.widgets.iter().find_map(|w| skaf_forms::appearance::value_overflow(&e.cos, f, w).map(|o| (w.page, o)))
     }
 
     /// Remove Hidden Information: what each category would remove.
     pub fn hidden_info(&self) -> Vec<(Hidden, usize)> {
-        self.editor.as_ref().map(|e| baya_pdf_redact::sanitize::scan(&e.cos)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_redact::sanitize::scan(&e.cos)).unwrap_or_default()
     }
 
     /// [`Self::hidden_info`] for the categories in `which` alone, without the reading the others
-    /// need (see [`baya_pdf_redact::sanitize::scan_only`]).
+    /// need (see [`skaf_redact::sanitize::scan_only`]).
     pub fn hidden_info_of(&self, which: &[Hidden]) -> Vec<(Hidden, usize)> {
-        self.editor.as_ref().map(|e| baya_pdf_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_redact::sanitize::scan_only(&e.cos, which)).unwrap_or_default()
     }
 
     /// Verification: faux redactions (opaque covers over extractable text) and redaction
     /// marks that were never applied. Fails closed: any read error is returned, never an
     /// empty list.
-    pub fn audit_redactions(&self) -> Result<Vec<baya_pdf_audit::AuditFinding>, String> {
+    pub fn audit_redactions(&self) -> Result<Vec<skaf_audit::AuditFinding>, String> {
         // Each finding includes the text beneath the mark.
         self.check_copying().map_err(|e| e.to_string())?;
         let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-        baya_pdf_audit::audit_redactions(&editor.cos).map_err(|e| e.to_string())
+        skaf_audit::audit_redactions(&editor.cos).map_err(|e| e.to_string())
     }
 
     /// Every page's media, crop, bleed, trim and art boxes (user space), for Set Page Boxes.
     pub fn page_boxes(&self) -> Vec<[[f64; 4]; 5]> {
-        self.editor.as_ref().and_then(|e| baya_pdf_organize::page_boxes(&e.cos).ok()).unwrap_or_default()
+        self.editor.as_ref().and_then(|e| skaf_organize::page_boxes(&e.cos).ok()).unwrap_or_default()
     }
 
     /// The page-defined bleed, trim and art boxes in user space, without fallback boxes.
     pub fn defined_page_boxes(&self) -> Vec<[Option<[f64; 4]>; 3]> {
-        self.editor.as_ref().and_then(|e| baya_pdf_organize::defined_page_boxes(&e.cos).ok()).unwrap_or_default()
+        self.editor.as_ref().and_then(|e| skaf_organize::defined_page_boxes(&e.cos).ok()).unwrap_or_default()
     }
 
     /// Every page's `/UserUnit`: points per user-space unit, read as Acrobat reads it (1 when absent or invalid).
     pub fn page_user_units(&self) -> Vec<f64> {
-        self.editor.as_ref().map(|e| baya_pdf_model::pages(&e.cos).iter().map(|p| p.user_unit(&e.cos)).collect()).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_model::pages(&e.cos).iter().map(|p| p.user_unit(&e.cos)).collect()).unwrap_or_default()
     }
 
     /// Page `page`'s `/UserUnit` (see [`Self::page_user_units`]); 1 when there is no such page.
     pub fn page_user_unit(&self, page: usize) -> f64 {
         let Some(e) = self.editor.as_ref() else { return 1.0 };
-        baya_pdf_model::page_at(&e.cos, page).map_or(1.0, |p| p.user_unit(&e.cos))
+        skaf_model::page_at(&e.cos, page).map_or(1.0, |p| p.user_unit(&e.cos))
     }
 
     /// Current value of a document-information entry (Title, Author, …).
     pub fn info_value(&self, key: &str) -> Option<String> {
-        self.editor.as_ref().and_then(|e| baya_pdf_organize::info(&e.cos, key))
+        self.editor.as_ref().and_then(|e| skaf_organize::info(&e.cos, key))
     }
 
     /// Whether the document information has an entry `key`, of any type, listed or not.
     pub fn has_info(&self, key: &str) -> bool {
-        self.editor.as_ref().is_some_and(|e| baya_pdf_organize::has_info(&e.cos, key))
+        self.editor.as_ref().is_some_and(|e| skaf_organize::has_info(&e.cos, key))
     }
 
     /// The custom document properties as they are now (name, text), Document Properties ▸ Custom.
     pub fn custom_info(&self) -> Vec<(String, String)> {
-        self.editor.as_ref().map(|e| baya_pdf_organize::custom_info(&e.cos)).unwrap_or_default()
+        self.editor.as_ref().map(|e| skaf_organize::custom_info(&e.cos)).unwrap_or_default()
     }
 
     /// The page templates as they are now: the hidden ones, then the named visible pages (#1429).
-    pub fn templates(&self) -> Vec<baya_pdf_organize::Template> {
-        self.editor.as_ref().map(|e| baya_pdf_organize::templates(&e.cos)).unwrap_or_default()
+    pub fn templates(&self) -> Vec<skaf_organize::Template> {
+        self.editor.as_ref().map(|e| skaf_organize::templates(&e.cos)).unwrap_or_default()
     }
 
     /// The name shown on the tab and window: the document title when the document asks for it
@@ -876,8 +873,8 @@ impl Document {
     pub fn display_name(&self) -> String {
         self.editor
             .as_ref()
-            .filter(|e| baya_pdf_organize::displays_doc_title(&e.cos))
-            .and_then(|e| baya_pdf_organize::info(&e.cos, "Title"))
+            .filter(|e| skaf_organize::displays_doc_title(&e.cos))
+            .and_then(|e| skaf_organize::info(&e.cos, "Title"))
             .map(|t| t.trim().to_owned())
             .filter(|t| !t.is_empty() && !is_placeholder_title(t))
             .unwrap_or_else(|| self.name.clone())
@@ -931,9 +928,9 @@ pub(crate) fn is_placeholder_title(title: &str) -> bool {
 }
 
 /// What is displayed: the working file plus, in memory only and never saved, the appearances
-/// Baya PDF draws for comments that have none ([`baya_pdf_annot::with_missing_appearances`]) and
+/// Skaf draws for comments that have none ([`skaf_annot::with_missing_appearances`]) and
 /// for form fields the file leaves to the viewer (#3470), and the signature states drawn into
-/// named-layer signature appearances ([`baya_pdf_sign::show_status_layers`]). The working file is
+/// named-layer signature appearances ([`skaf_sign::show_status_layers`]). The working file is
 /// unchanged, and so is everything that reads it (saving, signatures, …). Image and text exports
 /// and Print as Image read these bytes, so they show the page as displayed; validation badges
 /// belong to the viewer and never enter them.
@@ -951,20 +948,20 @@ pub(crate) fn display_bytes(
         sig.verdict_shown = false;
     }
     let Some(e) = editor else { return bytes.clone() };
-    let comments = baya_pdf_annot::with_missing_appearances_cached(&e.cos, &mut e.appearances);
-    let fields = baya_pdf_forms::with_field_appearances_cached(comments.as_ref().unwrap_or(&e.cos), &mut e.field_appearances);
+    let comments = skaf_annot::with_missing_appearances_cached(&e.cos, &mut e.appearances);
+    let fields = skaf_forms::with_field_appearances_cached(comments.as_ref().unwrap_or(&e.cos), &mut e.field_appearances);
     if let Some(mut display) = fields.or(comments) {
         // Written whether or not a signature changed: the copy exists for the comments and fields.
-        let _ = baya_pdf_sign::show_status_layers(&mut display, signatures, captions);
+        let _ = skaf_sign::show_status_layers(&mut display, signatures, captions);
         return write_display_copy(e, bytes, &display, signatures);
     }
     // No comment or field needed an appearance, so there is no copy yet: build one only when a
     // signature's state would change it.
-    if !baya_pdf_sign::has_status_layers(&e.cos, signatures) {
+    if !skaf_sign::has_status_layers(&e.cos, signatures) {
         return bytes.clone();
     }
     let mut display = e.cos.clone();
-    if !baya_pdf_sign::show_status_layers(&mut display, signatures, captions) {
+    if !skaf_sign::show_status_layers(&mut display, signatures, captions) {
         return bytes.clone();
     }
     write_display_copy(e, bytes, &display, signatures)
@@ -995,11 +992,11 @@ pub(crate) fn write_display_copy(
 }
 
 /// `doc` as the reader shows it: comments without an appearance stream drawn
-/// (`baya_pdf_annot::with_missing_appearances`) and form fields drawn from their values where the
+/// (`skaf_annot::with_missing_appearances`) and form fields drawn from their values where the
 /// file leaves that to the viewer. `None` when `doc` needs neither. The vector print draws from
 /// this copy too, so what prints is what the page shows (#371, #3475 draw them for display only).
 pub(crate) fn as_displayed(doc: &craft_pdf::cos::Document) -> Option<craft_pdf::cos::Document> {
-    with_field_appearances(baya_pdf_annot::with_missing_appearances(doc), doc)
+    with_field_appearances(skaf_annot::with_missing_appearances(doc), doc)
 }
 
 /// Carry the marks across a revalidation that leaves the display copy alone, when it may: only
@@ -1019,11 +1016,11 @@ pub(crate) fn carry_verdict_marks(previous: &[SignatureInfo], next: &mut [Signat
 /// `comments` (the display copy with comment appearances, if it needed any; else the document
 /// itself) with its form fields drawn from their values where the file leaves that to the viewer.
 fn with_field_appearances(comments: Option<craft_pdf::cos::Document>, doc: &craft_pdf::cos::Document) -> Option<craft_pdf::cos::Document> {
-    baya_pdf_forms::with_field_appearances(comments.as_ref().unwrap_or(doc)).or(comments)
+    skaf_forms::with_field_appearances(comments.as_ref().unwrap_or(doc)).or(comments)
 }
 
 /// The reader shows the same pages in `a` and `b`: count, displayed size and rotation.
-pub(crate) fn same_pages(a: &[baya_pdf_render::PageInfo], b: &[baya_pdf_render::PageInfo]) -> bool {
+pub(crate) fn same_pages(a: &[skaf_render::PageInfo], b: &[skaf_render::PageInfo]) -> bool {
     a.len() == b.len()
         && a.iter().zip(b).all(|(x, y)| (x.width - y.width).abs() < 0.01 && (x.height - y.height).abs() < 0.01 && x.rotation == y.rotation)
 }
@@ -1031,7 +1028,7 @@ pub(crate) fn same_pages(a: &[baya_pdf_render::PageInfo], b: &[baya_pdf_render::
 /// Each document-information field of `info` with its value in `cos` (`/Info`, else XMP), read
 /// the way the full inspection reads them: NULs and spaces trimmed, empty is none.
 pub(crate) fn info_fields<'a>(info: &'a mut DocInfo, cos: &craft_pdf::cos::Document) -> [(&'a mut Option<String>, Option<String>); 6] {
-    let read = |key| baya_pdf_organize::info(cos, key).map(|v| v.trim_matches('\0').trim().to_string()).filter(|v| !v.is_empty());
+    let read = |key| skaf_organize::info(cos, key).map(|v| v.trim_matches('\0').trim().to_string()).filter(|v| !v.is_empty());
     [
         (&mut info.title, read("Title")),
         (&mut info.author, read("Author")),
@@ -1042,7 +1039,7 @@ pub(crate) fn info_fields<'a>(info: &'a mut DocInfo, cos: &craft_pdf::cos::Docum
     ]
 }
 
-/// The copy Baya PDF displays when opening `bytes` with no trusted certificates and English
+/// The copy Skaf displays when opening `bytes` with no trusted certificates and English
 /// captions ([`display_bytes`]): appearances drawn, in memory only, for comments that have none
 /// and form fields the file leaves to the viewer, and the state of each named-layer signature.
 /// Render paths outside the app, such as the CLI, use this so their page images agree with the app
@@ -1051,15 +1048,15 @@ pub(crate) fn info_fields<'a>(info: &'a mut DocInfo, cos: &craft_pdf::cos::Docum
 pub fn display_bytes_for(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Arc<Vec<u8>> {
     guard(|| {
         let cos = craft_pdf::cos::Document::open_with_password(bytes.clone(), password).ok()?;
-        let mut signatures = signatures_of(&cos, &bytes, &TrustStore::default(), &baya_pdf_sign::DigestCache::default());
-        let layered = baya_pdf_sign::has_status_layers(&cos, &signatures);
+        let mut signatures = signatures_of(&cos, &bytes, &TrustStore::default(), &skaf_sign::DigestCache::default());
+        let layered = skaf_sign::has_status_layers(&cos, &signatures);
         let (mut display, added) = match as_displayed(&cos) {
             Some(display) => (display, true),
             None if layered => (cos, false),
             None => return None,
         };
         // As in the app, a layer recognised but not drawn after all makes no copy.
-        let drawn = layered && baya_pdf_sign::show_status_layers(&mut display, &mut signatures, &StatusCaptions::default());
+        let drawn = layered && skaf_sign::show_status_layers(&mut display, &mut signatures, &StatusCaptions::default());
         if !(added || drawn) {
             return None;
         }
@@ -1101,14 +1098,14 @@ pub(crate) fn recovered_render_password(cos: &craft_pdf::cos::Document) -> Optio
 /// the document as it was.
 pub(crate) fn shown_under_redactions(
     after: &craft_pdf::cos::Document,
-    marks: &[(craft_pdf::cos::ObjRef, baya_pdf_redact::Mark)],
+    marks: &[(craft_pdf::cos::ObjRef, skaf_redact::Mark)],
     overlays: &[craft_pdf::cos::ObjRef],
     password: Option<&str>,
 ) -> Result<(), EditError> {
-    use baya_pdf_redact::RedactError;
     use craft_pdf::cos::Object;
+    use skaf_redact::RedactError;
     let mut shown = after.clone();
-    let model = baya_pdf_model::pages(&shown);
+    let model = skaf_model::pages(&shown);
     // A batch can move pages after the marks were collected: a mark is found by the page object it
     // was placed on, not by the index that page had when it was drawn. A page the batch deleted
     // takes its marks with it, so they are not checked against whatever page now holds the index.
@@ -1140,7 +1137,7 @@ pub(crate) fn shown_under_redactions(
     let bytes = Arc::new(write_incremental(&shown, &SaveOptions::default()).map_err(|e| EditError::Write(e.to_string()))?);
     // Page geometry comes from the document as it is now written: a page moved earlier in the batch
     // brings its own size and rotation with it.
-    let pages = baya_pdf_render::inspect(bytes.clone(), password).map_err(|e| EditError::Write(e.to_string()))?.pages;
+    let pages = skaf_render::inspect(bytes.clone(), password).map_err(|e| EditError::Write(e.to_string()))?.pages;
     // The model counts one entry per `/Kids` entry; the renderer one per page it draws. If they
     // disagree, a mark's index could land on another page's text, and the check cannot confirm
     // the redaction.
@@ -1148,10 +1145,10 @@ pub(crate) fn shown_under_redactions(
         return Err(RedactError::AmbiguousPages.into());
     }
     let config = RenderConfig { password: password.map(Arc::from), ..Default::default() };
-    let mut renderer = baya_pdf_render::PageRenderer::new(bytes, config);
+    let mut renderer = skaf_render::PageRenderer::new(bytes, config);
     let mut residue = 0;
     for &pi in &marked {
-        let request = baya_pdf_render::RenderRequest { page: pi, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() };
+        let request = skaf_render::RenderRequest { page: pi, kind: skaf_render::RequestKind::Text, scale: 1.0, ..Default::default() };
         // A page that cannot be read back cannot be confirmed clean.
         let (Some(info), Some(text)) = (pages.get(pi), renderer.render(request).text) else { return Err(RedactError::Unreadable(pi + 1).into()) };
         let rects = rects_of.get(&pi).cloned().unwrap_or_default();

@@ -1,6 +1,6 @@
 use super::handles::BoxFrame;
 use crate::geometry::Rect;
-use baya_pdf_engine::{BlockStyle, ParagraphRequest, render::PageInfo};
+use skaf_engine::{BlockStyle, ParagraphRequest, render::PageInfo};
 use std::sync::Arc;
 
 // The same flip converts between top-left view and bottom-left added-content coordinates.

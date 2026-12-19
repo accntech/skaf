@@ -1,6 +1,6 @@
 use super::{Args, Automation, Result, Value, child, failed, json, with_warnings, write_atomic};
 use crate::printing::bad;
-use baya_pdf_engine::{
+use skaf_engine::{
     DocId,
     actions::{self, Action, Step},
     compare::{Kind, MAX_FORM_DEPTH, MAX_FORM_VISITS, OfficeFormat, Side},
@@ -75,7 +75,7 @@ impl Automation {
         )
     }
     pub(crate) fn pdfa_convert(&mut self, a: &Args) -> Result<Value> {
-        let edit = baya_pdf_engine::Edit::ConvertPdfA { level: level(a)? };
+        let edit = skaf_engine::Edit::ConvertPdfA { level: level(a)? };
         let messages = self.apply_with_warnings(self.doc(a)?.id, edit)?;
         self.pdfa_verify(a).map(|result| with_warnings(result, messages))
     }

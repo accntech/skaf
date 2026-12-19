@@ -57,15 +57,15 @@ fn texts(s: &Session, id: DocId, page: usize) -> Vec<String> {
 }
 
 /// The find bar's matches of `q` on page 0, each where it is drawn.
-fn found(text: &baya_pdf_render::PageText, q: &Replace) -> Found {
+fn found(text: &skaf_render::PageText, q: &Replace) -> Found {
     BTreeMap::from([(0, text.find_opts(&q.find, q.case_sensitive, q.whole_words).iter().map(|m| match_ends(text, m)).collect())])
 }
 
 /// The page text as the find bar reads it (the text layer's glyphs).
-fn page_text(s: &Session, id: DocId, page: usize) -> baya_pdf_render::PageText {
+fn page_text(s: &Session, id: DocId, page: usize) -> skaf_render::PageText {
     let doc = s.get(id).unwrap();
-    let mut r = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), baya_pdf_render::RenderConfig::default());
-    let out = r.render(baya_pdf_render::RenderRequest { page, kind: baya_pdf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
+    let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), skaf_render::RenderConfig::default());
+    let out = r.render(skaf_render::RenderRequest { page, kind: skaf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
     out.text.map(|t| t.as_ref().clone()).unwrap_or_default()
 }
 

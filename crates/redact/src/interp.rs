@@ -24,7 +24,7 @@ use craft_pdf::cos::content::{Matrix, Op, Pieces, contains, num, overlaps, seria
 use craft_pdf::cos::{CosError, DecodeBudget, Dict, Document, ImageBudget, MAX_PAGE_FORMS, ObjRef, Object, Stream};
 
 use crate::{RedactError, Report, image, page_streams, tags};
-use baya_pdf_fonts::pdf::Metrics;
+use skaf_fonts::pdf::Metrics;
 
 mod layers;
 mod prune;
@@ -47,7 +47,7 @@ pub(crate) const MAX_DEPTH: usize = 50;
 
 // A form a reader still shows must be walkable here, or a redaction removes content that is
 // visible; the build says so rather than a test, so the two limits cannot drift apart.
-const _: () = assert!(MAX_DEPTH >= baya_pdf_edit::text::MAX_FORM_DEPTH);
+const _: () = assert!(MAX_DEPTH >= skaf_edit::text::MAX_FORM_DEPTH);
 /// Bounds on the removed text collected for the metadata check (#2448).
 const MAX_RUNS: usize = 100_000;
 const MAX_RUN_BYTES: usize = 64 * 1024;

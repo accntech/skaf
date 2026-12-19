@@ -4,8 +4,8 @@
 
 use std::sync::Arc;
 
-use baya_pdf_render::{PageRenderer, Pixels, RenderConfig, RenderRequest, RenderedPage, effective_scale};
 use craft_pdf::cos::Object;
+use skaf_render::{PageRenderer, Pixels, RenderConfig, RenderRequest, RenderedPage, effective_scale};
 
 use crate::{MarkFile, guard, mark_source};
 
@@ -20,7 +20,7 @@ const SHEET: f64 = 1000.0;
 #[derive(Clone, Debug, PartialEq)]
 pub struct MarkPicture {
     /// The picture's size in points, which a watermark or background fits to the page at its
-    /// scale (`picture` in `baya-pdf-edit`).
+    /// scale (`picture` in `skaf-edit`).
     pub size: (f64, f64),
     /// The raster's size in pixels.
     pub width: u32,
@@ -40,7 +40,7 @@ pub fn mark_picture(f: &MarkFile, max_side: u32) -> Result<MarkPicture, String> 
 fn render(f: &MarkFile, max_side: u32) -> Result<MarkPicture, String> {
     // Two pages of the picture's shape: the picture alone, on the renderer's white paper, and
     // the picture over black. Between them they give its transparency.
-    let mut doc = baya_pdf_create::blank(SHEET, SHEET, 2).map_err(|e| e.to_string())?;
+    let mut doc = skaf_create::blank(SHEET, SHEET, 2).map_err(|e| e.to_string())?;
     let src = mark_source(&mut doc, f).map_err(|e| e.to_string())?;
     let (w, h) = src.size;
     if !(w.is_finite() && h.is_finite() && w > 0.0 && h > 0.0) {
@@ -49,13 +49,13 @@ fn render(f: &MarkFile, max_side: u32) -> Result<MarkPicture, String> {
     let k = SHEET / w.max(h);
     let (pw, ph) = ((w * k).max(1.0), (h * k).max(1.0));
     let media = Object::Array(vec![0.into(), 0.into(), Object::Real(pw), Object::Real(ph)]);
-    for page in baya_pdf_model::pages(&doc) {
+    for page in skaf_model::pages(&doc) {
         doc.update_dict(page.obj, |d| d.set(b"MediaBox".to_vec(), media.clone())).map_err(|e| e.to_string())?;
     }
-    let black = baya_pdf_edit::Background { color: [0.0; 3], opacity: 1.0, source: None, scale: 1.0, replace_backdrop: false };
-    baya_pdf_edit::add_background(&mut doc, &[1], &black, false).map_err(|e| e.to_string())?;
-    let whole = baya_pdf_edit::Watermark { source: Some(src), scale: 1.0, opacity: 1.0, rotation: 0.0, ..Default::default() };
-    baya_pdf_edit::add_watermark(&mut doc, &[0, 1], &whole, false).map_err(|e| e.to_string())?;
+    let black = skaf_edit::Background { color: [0.0; 3], opacity: 1.0, source: None, scale: 1.0, replace_backdrop: false };
+    skaf_edit::add_background(&mut doc, &[1], &black, false).map_err(|e| e.to_string())?;
+    let whole = skaf_edit::Watermark { source: Some(src), scale: 1.0, opacity: 1.0, rotation: 0.0, ..Default::default() };
+    skaf_edit::add_watermark(&mut doc, &[0, 1], &whole, false).map_err(|e| e.to_string())?;
     let bytes = Arc::new(craft_pdf::cos::write_full(&doc, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
 
     let side = max_side.clamp(1, MAX_MARK_PICTURE_SIDE) as f32;

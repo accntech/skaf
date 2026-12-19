@@ -16,7 +16,7 @@ use serde_json::Value;
 use wait_timeout::ChildExt;
 
 const INDEX: &str = "https://index.crates.io/";
-const USER_AGENT: &str = "baya-pdf-patch-upstream-check";
+const USER_AGENT: &str = "skaf-patch-upstream-check";
 const TIMEOUT: Duration = Duration::from_secs(20);
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]

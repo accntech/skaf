@@ -1,6 +1,6 @@
 use super::*;
-use baya_pdf_engine::FieldLookPatch;
 use panel::{heading, note, section};
+use skaf_engine::FieldLookPatch;
 use ui::{button, inspector, labeled};
 
 impl Measure {
@@ -134,10 +134,8 @@ impl Editor {
                 Property::Cells,
             )),
             FormFieldKind::Text
-                if !matches!(
-                    f.actions.format,
-                    baya_pdf_engine::form_scripts::Format::Date(_)
-                ) && !f.has(field_flags::PASSWORD) =>
+                if !matches!(f.actions.format, skaf_engine::form_scripts::Format::Date(_))
+                    && !f.has(field_flags::PASSWORD) =>
             {
                 block.child(check(
                     "studio-multiline",

@@ -1,5 +1,5 @@
 use anyhow::{Context as _, Result, ensure};
-use baya_pdf_engine::{DocId, Document, Edit, render::Annotation};
+use skaf_engine::{DocId, Document, Edit, render::Annotation};
 
 pub(super) type Key = (usize, usize);
 
@@ -104,7 +104,7 @@ pub(super) fn contents_edit(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use baya_pdf_engine::{NewAnnotation, Session, Shape, Style};
+    use skaf_engine::{NewAnnotation, Session, Shape, Style};
 
     #[test]
     fn comment_text_is_preserved_and_stale_targets_are_rejected() {

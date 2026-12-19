@@ -25,10 +25,10 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("p", PrintFile, None),
         shortcut!("s", SaveFile, None),
         shortcut!("shift-s", SaveAs, None),
-        shortcut!("z", Undo, Some("BayaPDF")),
-        shortcut!("shift-z", Redo, Some("BayaPDF")),
-        shortcut!("c", Copy, Some("BayaPDF")),
-        shortcut!("a", SelectAll, Some("BayaPDF")),
+        shortcut!("z", Undo, Some("Skaf")),
+        shortcut!("shift-z", Redo, Some("Skaf")),
+        shortcut!("c", Copy, Some("Skaf")),
+        shortcut!("a", SelectAll, Some("Skaf")),
         shortcut!("f", Find, None),
         shortcut!("g", FindNext, None),
         shortcut!("shift-g", FindPrevious, None),
@@ -39,7 +39,7 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("-", ZoomOut, None),
         shortcut!("0", FitPage, None),
         shortcut!("l", GoToPage, None),
-        shortcut!("shift-f", ToggleFocusMode, Some("BayaPDF")),
+        shortcut!("shift-f", ToggleFocusMode, Some("Skaf")),
         KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
     ]);
     #[cfg(target_os = "macos")]

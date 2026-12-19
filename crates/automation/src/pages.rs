@@ -66,7 +66,7 @@ fn index(n: i64) -> Option<usize> {
 fn request(page: usize, kind: RequestKind, scale: f32) -> RenderRequest {
     RenderRequest { page, kind, scale, tag: 0, preview: false, tile: None }
 }
-fn checked(out: baya_pdf_render::RenderedPage, page: usize) -> Result<baya_pdf_render::RenderedPage> {
+fn checked(out: skaf_render::RenderedPage, page: usize) -> Result<skaf_render::RenderedPage> {
     match &out.error {
         Some(err) => Err(failed(format!("page {} could not be rendered: {err}", page + 1))),
         None => Ok(out),
@@ -147,7 +147,7 @@ impl Automation {
         };
         rendered_content(&checked(out, p)?, p)
     }
-    pub fn render_pixels(&mut self, doc: u64, page: usize, scale: f32) -> Result<(u32, u32, baya_pdf_render::Pixels)> {
+    pub fn render_pixels(&mut self, doc: u64, page: usize, scale: f32) -> Result<(u32, u32, skaf_render::Pixels)> {
         let max = MAX_DPI / 72.;
         if !(0. < scale && scale <= max as f32) {
             return Err(invalid(format!("scale must be between 0 and {max}")));
@@ -206,7 +206,7 @@ impl Automation {
         Ok(output)
     }
     pub(crate) fn text_word_count(&self, a: &Args) -> Result<Value> {
-        use baya_pdf_engine::word_count::{Counts, Options, count};
+        use skaf_engine::word_count::{Counts, Options, count};
         let d = self.doc_to_copy(a)?;
         let select = self.selection(a, d.info.pages.len())?;
         let enabled = |k| a.opt_bool(k).map(Option::unwrap_or_default);
@@ -257,7 +257,7 @@ impl Automation {
                     row["truncated"] = true.into()
                 }
                 if html {
-                    let mut copy = baya_pdf_engine::RichCopy::default();
+                    let mut copy = skaf_engine::RichCopy::default();
                     if let Some(remaining) = left {
                         let glyphs = indices.unwrap_or_else(|| (0..page.glyphs.len()).collect());
                         let rich = d.rich_copy(n, &page, &glyphs).map_err(failed)?;
@@ -350,7 +350,7 @@ impl Automation {
         a: &Args,
         extract: &mut impl FnMut(&Arc<Vec<u8>>, Option<Arc<str>>, &[usize]) -> PageTexts,
     ) -> Result<Value> {
-        use baya_pdf_engine::find_replace::{Found, Replace, Which, match_ends};
+        use skaf_engine::find_replace::{Found, Replace, Which, match_ends};
         let d = self.doc(a)?;
         let id = d.id;
         let mut pages = self.selection(a, d.info.pages.len())?;
@@ -474,10 +474,10 @@ impl HitList {
     }
 }
 pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
-    let encoded = baya_pdf_engine::export::encode_png(width, height, rgba);
+    let encoded = skaf_engine::export::encode_png(width, height, rgba);
     encoded.map_err(failed)
 }
-pub(crate) fn rendered_content(page: &baya_pdf_render::RenderedPage, index: usize) -> Result<Vec<Content>> {
+pub(crate) fn rendered_content(page: &skaf_render::RenderedPage, index: usize) -> Result<Vec<Content>> {
     let (width, height) = (page.width, page.height);
     let data = encode_png(width, height, &page.rgba)?;
     let mut result = vec![Content::Png { width, height, data }];
@@ -487,8 +487,8 @@ pub(crate) fn rendered_content(page: &baya_pdf_render::RenderedPage, index: usiz
     }
     Ok(result)
 }
-fn render_warning_text(warning: baya_pdf_render::RenderWarning) -> &'static str {
-    use baya_pdf_render::RenderWarning::*;
+fn render_warning_text(warning: skaf_render::RenderWarning) -> &'static str {
+    use skaf_render::RenderWarning::*;
     match warning {
         ContentTruncated => "content past the page's safety budget, or a picture whose JBIG2 mask is past a decoder limit, was skipped",
         ColourFallback => "a colour that could not be computed was painted in a fallback colour",

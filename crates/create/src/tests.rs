@@ -163,7 +163,7 @@ fn text_keeps_leading_spaces_and_tabs() {
 }
 
 /// Text Helvetica can't draw is refused with its line and character, never set as `?`; text
-/// Baya PDF generates writes such characters as [U+XXXX] and says so.
+/// Skaf generates writes such characters as [U+XXXX] and says so.
 #[test]
 fn text_helvetica_cannot_draw_is_refused_or_escaped() {
     let err = from_text("notes", "Café —\tok\r\n\u{c}第二页 notes", LETTER, 11.0).unwrap_err();
@@ -204,7 +204,7 @@ fn page_text(doc: &Document, page: &Dict) -> Vec<String> {
     let res = doc.resolve(page.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
     let font = doc.resolve(fonts.get(b"F1").unwrap()).as_dict().cloned().unwrap();
-    let metrics = baya_pdf_fonts::pdf::Metrics::from_dict(doc, &font);
+    let metrics = skaf_fonts::pdf::Metrics::from_dict(doc, &font);
     let Object::Stream(s) = &*doc.resolve(page.get(b"Contents").unwrap()) else { panic!("no content stream") };
     let content = String::from_utf8_lossy(&s.decoded().unwrap()).into_owned();
     content
@@ -241,7 +241,7 @@ fn text_with_cyrillic_is_set_in_the_bundled_face() {
     // Each line fits between the margins in Inter's widths, and long lines wrap.
     let lines: Vec<String> = p.iter().flat_map(|page| page_text(&doc, page)).collect();
     assert!(lines.len() > 120, "{} lines", lines.len());
-    assert!(lines.iter().all(|l| baya_pdf_fonts::inter_width(l, 11.0) <= 612.0 - 144.0 + 1e-6), "{lines:?}");
+    assert!(lines.iter().all(|l| skaf_fonts::inter_width(l, 11.0) <= 612.0 - 144.0 + 1e-6), "{lines:?}");
     let joined = lines.join(" ");
     assert!(joined.contains("Ред 0: Жълтата дюля") && joined.contains("Ред 119:"), "{joined}");
     assert!(joined.contains("    Таб, „кавички“, № 5 и Ελληνικά"), "a tab is four spaces: {joined}");
@@ -255,7 +255,7 @@ fn text_with_cyrillic_is_set_in_the_bundled_face() {
 }
 
 /// Text the bundled face can't draw all of keeps the Helvetica way: refused, naming the first
-/// character neither face draws, or, for text Baya PDF generates, escaped as before. Text it draws
+/// character neither face draws, or, for text Skaf generates, escaped as before. Text it draws
 /// all of is set in it with nothing escaped, and Western European text stays in Helvetica.
 #[test]
 fn text_the_bundled_face_cannot_draw_is_refused_or_escaped_as_before() {
@@ -515,7 +515,7 @@ fn images_export_as_jpeg_unchanged_and_others_as_png() {
 fn indexed_and_one_bit_images_decode() {
     let mut doc = from_images(&[("flat.png".into(), png_bytes(false))]).unwrap();
     // Replace the page's image with a 4×1 indexed image (two colours) and add a 1-bit mask.
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let (_, r) = xo.iter().next().map(|(k, v)| (k.clone(), v.as_ref().unwrap())).unwrap();
@@ -864,7 +864,7 @@ fn embedded_icc_profiles_tag_the_image_colour_space() {
 
 /// Replaces page 0's image with the stream `image` builds (it can add objects, e.g. a mask).
 fn with_image(doc: &mut Document, image: impl FnOnce(&mut Document) -> Stream) {
-    let page = baya_pdf_model::pages(doc)[0].clone();
+    let page = skaf_model::pages(doc)[0].clone();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let r = xo.iter().next().map(|(_, v)| v.as_ref().unwrap()).unwrap();
@@ -1064,7 +1064,7 @@ fn damaged_masks_and_sizes_never_panic() {
             d.set(b"Mask".to_vec(), Object::Array(vec![Object::Real(f64::NAN), Object::Int(-5)]));
             Stream::from_raw(d, vec![10; 24])
         });
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         let r = xo.iter().next().map(|(_, v)| v.as_ref().unwrap()).unwrap();
@@ -1114,7 +1114,7 @@ fn a_jpeg_with_thousands_of_extended_xmp_chunks_keeps_its_mask() {
 fn indexed_image_export_clamps_samples_to_hival() {
     for palette in [vec![255, 0, 0, 0, 0, 255], vec![255, 0, 0, 0, 0, 255, 0, 255, 0, 255, 255, 255]] {
         let mut doc = from_images(&[("flat.png".into(), png_bytes(false))]).unwrap();
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         let image = xo.iter().next().unwrap().1.as_ref().unwrap();
@@ -1151,7 +1151,7 @@ fn indexed_export_fixture(
     samples: Vec<u8>,
 ) -> (Document, craft_pdf::cos::ObjRef) {
     let mut doc = from_images(&[("flat.png".into(), png_bytes(false))]).unwrap();
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
     let image = xo.iter().next().unwrap().1.as_ref().unwrap();
@@ -1251,7 +1251,7 @@ fn decode_fixture(dict: Dict, samples: Vec<u8>) -> (Document, craft_pdf::cos::Ob
     let mut doc = from_images(&[("flat.png".into(), png_bytes(false))]).unwrap();
     with_image(&mut doc, |_| Stream::from_raw(dict, samples));
     let doc = reopen(&doc);
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap());
     let xo = doc.resolve(res.as_dict().unwrap().get(b"XObject").unwrap());
     let image = xo.as_dict().unwrap().iter().next().unwrap().1.as_ref().unwrap();
@@ -1927,7 +1927,7 @@ fn ccitt_fax_images_export_as_their_picture() {
 
     // The same picture coded with 1 for black, which /BlackIs1 says.
     let r = {
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         xo.get(b"Im0").and_then(Object::as_ref).unwrap()
@@ -2125,7 +2125,7 @@ fn group_3_ccitt_masks_and_parameters_by_reference_export_as_their_picture() {
     let picture: Vec<bool> = (0..(w * h) as usize).map(|i| bits[i / 8] & (0x80 >> (i % 8)) != 0).collect();
     let mut doc = from_images(&[("scan.png".into(), png_of(w, h, ColorType::Grayscale, BitDepth::One, &bits, None, None))]).unwrap();
     let r = {
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = doc.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         xo.get(b"Im0").and_then(Object::as_ref).unwrap()
@@ -2404,7 +2404,7 @@ fn symbol_coded_jbig2_images_export_as_their_picture() {
 /// Export ▸ Images reads JBIG2 images (ISO 32000-2 §7.4.7), JBIG2 black as 0: as the image, and as
 /// a stencil `/Mask` of another. Their `/JBIG2Globals` are read, from a dictionary or the one in
 /// an array, so globals that can't be read skip the image rather than being ignored. A JBIG2 page
-/// of another size than the image (a taller one too: Baya PDF's renderer draws the whole page into
+/// of another size than the image (a taller one too: Skaf's renderer draws the whole page into
 /// the image), refused before it is decoded however large, or data that isn't JBIG2, skips the
 /// image.
 #[test]
@@ -2607,7 +2607,7 @@ fn jbig2_images_past_the_exports_allowance_are_left_out_with_the_reason() {
     xobjects.set(b"B".to_vec(), Object::Ref(b));
     let mut resources = Dict::new();
     resources.set(b"XObject".to_vec(), Object::Dict(xobjects));
-    let page = baya_pdf_model::pages(&doc).swap_remove(0).obj;
+    let page = skaf_model::pages(&doc).swap_remove(0).obj;
     doc.update_dict(page, |p| p.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
 
     let export = crate::extract::extract_images_within(&doc, &[0], 1, &mut ImageBudget::with_work(cost), usize::MAX);
@@ -3187,7 +3187,7 @@ fn shared_pcx_keeps_version_four_rgb_and_palette_pixels() {
     assert!(from_images(&[("windows.pcx".into(), rgb)]).is_ok());
 }
 
-/// A4 in points, as `baya-pdf-print`'s paper table has it (the tools resolve the name there).
+/// A4 in points, as `skaf-print`'s paper table has it (the tools resolve the name there).
 const A4: (f64, f64) = (595.28, 841.89);
 
 #[test]

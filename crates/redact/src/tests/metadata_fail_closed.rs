@@ -33,7 +33,7 @@ fn catalog_has_xmp(doc: &Document) -> bool {
 }
 
 fn page_has_xmp(doc: &Document) -> bool {
-    baya_pdf_model::pages(doc)[0].dict.contains(b"Metadata")
+    skaf_model::pages(doc)[0].dict.contains(b"Metadata")
 }
 
 /// Mark the line at y 100 across the page and apply.

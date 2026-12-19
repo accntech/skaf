@@ -5,9 +5,9 @@ pub(crate) use tabs::TabPreviews;
 mod request;
 use super::*;
 mod detail;
-use baya_pdf_engine::Style;
-use baya_pdf_engine::render::{RenderRequest, RequestKind};
 pub(crate) use detail::PageView;
+use skaf_engine::Style;
+use skaf_engine::render::{RenderRequest, RequestKind};
 use std::cell::RefCell;
 
 type HighlightFactor = [u16; 3];

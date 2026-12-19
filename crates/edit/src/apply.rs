@@ -1,4 +1,4 @@
-use baya_pdf_fonts::shaped_text::{is_thai, thai_refusal, thai_width};
+use skaf_fonts::shaped_text::{is_thai, thai_refusal, thai_width};
 
 use super::marks::{
     Background, Context, HeaderFooter, HeaderFooterMark, MarkKind, MarkText, SETTINGS_KEY, Watermark, add_picture_resource, bates_start, expand,
@@ -11,7 +11,7 @@ use super::place::{
 use super::{Document, EditError, ObjRef, Object, added, backdrop, helvetica_width};
 
 use MarkKind::{Background as Back, HeaderFooter as Header, Watermark as Water};
-use baya_pdf_model::Page;
+use skaf_model::Page;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::io::Write;
 type Result<T> = std::result::Result<T, EditError>;

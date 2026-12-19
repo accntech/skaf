@@ -309,7 +309,7 @@ pub(super) fn validate_into(context: SignatureValidation<'_>, v: &Dict) {
     let unsupported = |info: &mut SignatureInfo, why: &str| {
         info.status = Status::Unknown;
         // What is not supported yet is named by the reader, in its own words.
-        info.details.push(Detail::of("Baya PDF can't check this signature yet: {}.", Fill::Reason(why.to_owned())));
+        info.details.push(Detail::of("Skaf can't check this signature yet: {}.", Fill::Reason(why.to_owned())));
     };
     if info.sub_filter.as_deref() == Some("adbe.x509.rsa_sha1") {
         return validate_x509_rsa_sha1(
@@ -448,10 +448,9 @@ fn report_signature_value(
             };
             (Status::Invalid, Detail::plain(message))
         }
-        Err(SignError::Unsupported(reason)) => (
-            if refused { Status::Invalid } else { Status::Unknown },
-            Detail::of("Baya PDF can't check this signature yet: {}.", Fill::Reason(reason)),
-        ),
+        Err(SignError::Unsupported(reason)) => {
+            (if refused { Status::Invalid } else { Status::Unknown }, Detail::of("Skaf can't check this signature yet: {}.", Fill::Reason(reason)))
+        }
         Err(error) => {
             let message = if legacy { "The signature could not be verified ({})." } else { "The signature could not be checked ({})." };
             (Status::Invalid, Detail::of(message, Fill::Reason(error.to_string())))
@@ -780,7 +779,7 @@ fn check_dss_revocation(doc: &Document, signer: Option<&Certificate>, at: &Optio
         if cut {
             info.details.push(Detail::of(
                 "The signature could not be checked ({}).",
-                Fill::Reason("the /DSS holds more revocation evidence than Baya PDF reads".into()),
+                Fill::Reason("the /DSS holds more revocation evidence than Skaf reads".into()),
             ));
             return DssRevocation::Incomplete;
         }

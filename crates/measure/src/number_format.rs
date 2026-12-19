@@ -350,7 +350,7 @@ mod tests {
 
     /// A file of a catalog, an empty page tree and `objects`, numbered from 3.
     fn doc_with(objects: &[&str]) -> Document {
-        let pdf = baya_pdf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [] /Count 0 >>").objs(objects);
+        let pdf = skaf_testkit::Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>").obj("<< /Type /Pages /Kids [] /Count 0 >>").objs(objects);
         Document::open(Arc::new(pdf.build())).unwrap()
     }
 

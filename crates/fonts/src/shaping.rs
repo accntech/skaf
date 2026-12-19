@@ -1,4 +1,4 @@
-//! Shape a directional run using Baya PDF's bundled fallback faces.
+//! Shape a directional run using Skaf's bundled fallback faces.
 
 use std::sync::OnceLock;
 

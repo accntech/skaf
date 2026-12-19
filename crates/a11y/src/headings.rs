@@ -1,11 +1,11 @@
-//! Baya PDF bookmarks from structure, with a lazy cache of text by marked content.
+//! Skaf bookmarks from structure, with a lazy cache of text by marked content.
 use craft_pdf::cos::content::Op;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use baya_pdf_fonts::pdf::Metrics;
 use craft_pdf::cos::content::Matrix;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
+use skaf_fonts::pdf::Metrics;
 
 use crate::alt::{page_content, standard, tree_root};
 
@@ -80,7 +80,7 @@ pub fn headings_with_truncation(doc: &Document) -> (Vec<Heading>, bool) {
     let Some(mut root) = tree_root(doc) else { return Default::default() };
     let Some(first) = root.remove(b"K") else { return Default::default() };
     let roles = resource(doc, &root, b"RoleMap");
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     let indexes: HashMap<_, _> = pages.iter().map(|p| p.obj).zip(0..).collect();
     let mut cache = HashMap::new();
     let mut remaining = 32usize << 20;

@@ -1,8 +1,8 @@
-use baya_pdf_engine::{
+use serde_json::{Value, json};
+use skaf_engine::{
     Edit, LinkAction, LinkHighlight, LinkStyle, LinkZoom, read_remote_document, remote_document_path_is_absolute, resolve_remote_document_path,
 };
-use baya_pdf_render::{DestView, LinkTarget, RemoteDestination};
-use serde_json::{Value, json};
+use skaf_render::{DestView, LinkTarget, RemoteDestination};
 use std::path::Path;
 
 use crate::comments::parse_color;
@@ -10,7 +10,7 @@ use crate::{Args, Automation, Result, failed};
 
 use super::printing::bad;
 use crate::comments::rect_to_user;
-use baya_pdf_engine::Document;
+use skaf_engine::Document;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn destination_report(doc: &Document, destination: RemoteDestination) -> (bool, Value, Option<&'static str>) {
@@ -19,7 +19,7 @@ pub(crate) fn destination_report(doc: &Document, destination: RemoteDestination)
         RemoteDestination::Default => return (true, json!({"kind":"default"}), None),
         RemoteDestination::Named(key) => {
             detail = json!({"kind":"named","name":key});
-            let Some(pos) = baya_pdf_render::named_destination(doc.bytes.clone(), doc.password.as_deref(), &key) else {
+            let Some(pos) = skaf_render::named_destination(doc.bytes.clone(), doc.password.as_deref(), &key) else {
                 return (false, detail, Some("The PDF opened, but the named destination was not applied."));
             };
             pos
@@ -111,7 +111,7 @@ fn show_target(row: &mut Value, doc: &Document, action: &LinkAction, to: Option<
         match to {
             Some(LinkTarget::Uri(url)) if url != raw => row["resolved_url"] = json!(url),
             None => {
-                if let Some(url) = baya_pdf_render::resolve_uri(doc.info.uri_base.as_deref(), raw)
+                if let Some(url) = skaf_render::resolve_uri(doc.info.uri_base.as_deref(), raw)
                     && url != *raw
                 {
                     row["resolved_url"] = Value::String(url)
@@ -183,7 +183,7 @@ impl Automation {
             let mut detected = Vec::with_capacity(page.links.len());
             for (i, hit) in page.links {
                 let mut row = json!({"url":hit.uri,"rects":hit.rects,"page":i+1});
-                if let Err(e) = baya_pdf_engine::links::document_url(&hit.uri) {
+                if let Err(e) = skaf_engine::links::document_url(&hit.uri) {
                     row["blocked"] = Value::String(e.to_string())
                 }
                 detected.push(row)
@@ -229,8 +229,8 @@ impl Automation {
                     .iter()
                     .find(|f| &f.source == source)
                     .ok_or_else(|| failed("the file this GoToE link names is not attached to the document"))?;
-                let data = baya_pdf_render::attachment_data(&doc.bytes, doc.password.as_deref(), file).map_err(failed)?;
-                if !baya_pdf_render::looks_like_pdf(&data) {
+                let data = skaf_render::attachment_data(&doc.bytes, doc.password.as_deref(), file).map_err(failed)?;
+                if !skaf_render::looks_like_pdf(&data) {
                     return Err(failed(format!("{} is not a PDF, so the GoToE link can't open it", file.name)));
                 }
                 out["embedded_file"] = json!(file.name);

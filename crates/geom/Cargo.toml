@@ -1,6 +1,6 @@
 [package]
-name = "baya-pdf-geom"
-description = "Geometry primitives for Baya PDF (points, rects, page transforms)"
+name = "skaf-geom"
+description = "Geometry primitives for Skaf (points, rects, page transforms)"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

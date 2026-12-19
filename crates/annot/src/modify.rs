@@ -14,13 +14,13 @@ use super::types::{
     Shape, Style, StyleChange, TextReplacement,
 };
 use super::{AnnotError, Dict, Document, HashMap, HashSet, ObjRef, Object, PdfString, appearance};
-use baya_pdf_fonts::Std14;
+use skaf_fonts::Std14;
 use std::fmt::Write;
 
 /// A comment another program drew, whose text the standard fonts can't draw. Redrawing it would
 /// replace those characters with `?`, so the edit is refused before the dictionary changes.
 pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotError> {
-    if baya_pdf_fonts::undrawn_mark(d).is_some() {
+    if skaf_fonts::undrawn_mark(d).is_some() {
         return Ok(());
     }
     let Some(appearance) = d.get(b"AP") else { return Ok(()) };
@@ -30,7 +30,7 @@ pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotE
     }
     match appearance::undrawable_text(d) {
         Some((field, character)) => Err(AnnotError::Undrawable(format!(
-            "Baya PDF can't redraw this comment: the standard fonts can't draw \"{}\" (U+{:04X}) in {field}, which would then show as ? (the comment was left as it is)",
+            "Skaf can't redraw this comment: the standard fonts can't draw \"{}\" (U+{:04X}) in {field}, which would then show as ? (the comment was left as it is)",
             character.escape_debug(),
             u32::from(character)
         ))),
@@ -41,7 +41,7 @@ pub(crate) fn refuse_foreign_text(doc: &Document, d: &Dict) -> Result<(), AnnotE
 /// Thai typed into a text box (`free_text`) that this build can't draw (it has no Thai face): refused
 /// with what to do, rather than drawn as `?`.
 pub(crate) fn refuse_undrawable_thai(free_text: bool, text: &str) -> Result<(), AnnotError> {
-    if free_text && let Some(reason) = baya_pdf_fonts::shaped_text::thai_refusal(text) {
+    if free_text && let Some(reason) = skaf_fonts::shaped_text::thai_refusal(text) {
         return Err(AnnotError::Undrawable(reason));
     }
     Ok(())
@@ -88,7 +88,7 @@ impl std::fmt::Display for PdfCoordinate {
 
 // ── edits ───────────────────────────────────────────────────────────────────────────────────
 
-/// [`rich_text_in`] for a text box whose `/DA` was just written (in Helvetica, as Baya PDF writes it).
+/// [`rich_text_in`] for a text box whose `/DA` was just written (in Helvetica, as Skaf writes it).
 pub(crate) fn rich_text(d: &mut Dict) {
     let (color, size) = appearance::parse_da(d);
     rich_text_in(d, TextStyle { face: Std14::Helvetica, size, color });
@@ -156,7 +156,7 @@ fn rich_text_in(d: &mut Dict, style: TextStyle) {
         rc.push_str("</p>");
     }
     rc.push_str("</body>");
-    // "font: Helvetica 12pt" for Baya PDF's own boxes; other faces add their slant and weight.
+    // "font: Helvetica 12pt" for Skaf's own boxes; other faces add their slant and weight.
     let keywords = format!("{}{}", if slant == "normal" { "" } else { "italic " }, if weight == "normal" { "" } else { "bold " });
     d.set(b"DS".to_vec(), PdfString::text(&format!("font: {keywords}{family} {}pt; text-align:{align}; color:{hex}", n(size))));
     d.set(b"RC".to_vec(), PdfString::text(&rc));
@@ -344,7 +344,7 @@ fn hangs_off(doc: &Document, d: &Dict) -> [Option<ObjRef>; 2] {
 /// Whether the annotation `d` stays when its group's primary is deleted: a group subordinate
 /// (`/RT /Group`) does, as Acrobat deletes only the member clicked, unless it is half of Replace
 /// Text, which Acrobat deletes as one comment: the strikeout (`/IT /StrikeOutTextEdit`) under its
-/// caret, or a caret under such a strikeout, as earlier Baya PDF builds wrote the pair.
+/// caret, or a caret under such a strikeout, as earlier Skaf builds wrote the pair.
 fn own_deletion(doc: &Document, d: &Dict) -> bool {
     if !is_group_subordinate(d) {
         return false;
@@ -451,7 +451,7 @@ fn fitted_box(doc: &Document, d: &Dict, text: &str) -> Option<[f64; 4]> {
         let longest = text.lines().map(|line| measure(line, size)).fold(0.0, f64::max);
         (longest + 2.0 * pad + 4.0).clamp(40.0, 300.0)
     };
-    let lines = baya_pdf_fonts::wrap_with(text, size, (width - 2.0 * pad).max(1.0), measure);
+    let lines = skaf_fonts::wrap_with(text, size, (width - 2.0 * pad).max(1.0), measure);
     let height = appearance::text_lines_height(&lines, size) + 2.0 * pad + 2.0;
     Some([x, top - height, x + width, top])
 }
@@ -830,7 +830,7 @@ fn text_extent(d: &Dict, wrap: f64) -> [f64; 2] {
     let text = d.get(b"Contents").and_then(Object::as_string).map(PdfString::to_text).unwrap_or_default();
     let style = text_style::text_style(d, None);
     let measure = |text: &str, size| appearance::text_width_in(style.face, text, size);
-    let lines = baya_pdf_fonts::wrap_with(&text, style.size, wrap.max(1.0), measure);
+    let lines = skaf_fonts::wrap_with(&text, style.size, wrap.max(1.0), measure);
     let height = appearance::text_lines_height(&lines, style.size);
     let width = lines.iter().fold(0.0_f64, |width, line| width.max(measure(line, style.size)));
     [width, height]
@@ -1213,7 +1213,7 @@ pub(crate) fn callout_text_box(doc: &Document, d: &Dict) -> Option<[f64; 4]> {
 ///   line doesn't change;
 /// - otherwise (that side moved): the line meets the middle of that side, the knee
 ///   [`CALLOUT_KNEE_LINE`] out from it ([`callout_knee_on`]). Acrobat also moves the box next to
-///   the arrow point then; Baya PDF leaves the box where it was put.
+///   the arrow point then; Skaf leaves the box where it was put.
 ///
 /// With `lead`, the end stays where it is while it is on the side facing the knee (dragging the
 /// knee or the arrow point leaves it in Acrobat), and otherwise meets the middle of that side.
@@ -1662,7 +1662,7 @@ fn pair_points(d: &Dict, key: &[u8]) -> Option<Vec<[f64; 2]>> {
 /// /Replace`. The strikeout is its subordinate (`/IRT` to the caret, `/RT /Group`, `/IT
 /// /StrikeOutTextEdit`) with no `/Contents`, since a reader ignores a subordinate's text.
 /// Groups written before this the other way round (the strikeout primary, the text only on
-/// the caret) still list their text: see `baya_pdf_render::fill_group_text`.
+/// the caret) still list their text: see `skaf_render::fill_group_text`.
 ///
 /// The two annotations need their own `/NM`: XFDF names a reply by the `/NM` of what it replies
 /// to, so one id for both writes `inreplyto` equal to the strikeout's own `name`, and a reader that

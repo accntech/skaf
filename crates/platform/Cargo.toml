@@ -1,6 +1,6 @@
 [package]
-name = "baya-pdf-platform"
-description = "Operating-system services shared by the Baya PDF desktop app and automation tools"
+name = "skaf-platform"
+description = "Operating-system services shared by the Skaf desktop app and automation tools"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

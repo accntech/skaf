@@ -159,7 +159,7 @@ fn an_item_below_the_old_limit_is_drawn_exactly_as_before() {
     // Check that metadata separately, then normalize those two fields to the original golden.
     // ActualText is new metadata: check each line's value and remove only its added wrappers
     // before hashing. Drawing bytes and font objects still match the original golden exactly.
-    let family = baya_pdf_fonts::document_arabic_font().map_or("Arabic", |face| face.family);
+    let family = skaf_fonts::document_arabic_font().map_or("Arabic", |face| face.family);
     for (_, font) in fonts.iter() {
         let descriptor = doc.dict(font).unwrap().get(b"FontDescriptor").and_then(Object::as_ref).unwrap();
         let dict = doc.dict(&Object::Ref(descriptor)).unwrap();

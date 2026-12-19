@@ -232,7 +232,7 @@ impl Editor {
 }
 
 fn outlines(
-    items: &[baya_pdf_engine::render::OutlineItem],
+    items: &[skaf_engine::render::OutlineItem],
     depth: usize,
     list: &mut Vec<(String, usize, usize)>,
 ) {

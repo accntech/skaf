@@ -342,14 +342,14 @@ impl PanelView<'_> {
             )
             .child(div().text_color(self.c.muted).child(format!(
                 "Version {}",
-                baya_pdf_engine::build_info::version()
+                skaf_engine::build_info::version()
             )))
             .child(
                 div()
                     .mt(px(18.))
                     .child("Read, edit and annotate PDFs on your device."),
             )
-            .child(self.hint("© 2026 Baya PDF contributors · MIT License"))
+            .child(self.hint("© 2026 Skaf contributors · MIT License"))
     }
 
     pub(super) fn accessibility(&self) -> Div {

@@ -49,7 +49,7 @@ impl Editor {
         id: DocId,
         page: usize,
         revision: u64,
-        result: std::result::Result<Vec<Edit>, baya_pdf_engine::EditError>,
+        result: std::result::Result<Vec<Edit>, skaf_engine::EditError>,
         cx: &mut Context<Self>,
     ) {
         let key = (id, page);

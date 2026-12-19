@@ -1,16 +1,16 @@
-# Baya PDF desktop editor
+# Skaf desktop editor
 
-The Baya PDF workspace uses shadcn's quiet surfaces, compact controls and Solar Linear icons. The open PDF is the main focus. On first launch, show an editable, bundled field guide, never a simulated file history.
+The Skaf workspace uses shadcn's quiet surfaces, compact controls and Solar Linear icons. The open PDF is the main focus. On first launch, show an editable, bundled field guide, never a simulated file history.
 
 ## Layout
 Use a draggable tab strip, a single command bar, a page navigator to the left and a contextual tool panel to the right. Keep one consistent canvas between them. The zoom and page controls belong to the paper and stay together as panels collapse. At narrow widths the panels can be hidden. Switch to a grid of the actual pages to reorder them.
 
 ## Visual system
-Use the platform sans with medium labels and semibold headings. Utility labels are 12 px, body text and commands 13–14 px, and panel titles 15 px. Use a 4 px spacing rhythm, 32 px compact targets, 6–8 px corners and one pixel boundaries. Reserve soft shadows for raised controls, paper, and overlays. Use [shadcn’s neutral theme](https://ui.shadcn.com/docs/theming) with light ink #0a0a0a, secondary text #737373, borders #e5e5e5 and orange #ea580c for the fox mark. In dark mode use #0a0a0a for the canvas, #171717 for raised surfaces, #262626 for the dialog footer and #e5e5e5 for primary actions. Preserve document colors.
+Use the platform sans with medium labels and semibold headings. Utility labels are 12 px, body text and commands 13–14 px, and panel titles 15 px. Use a 4 px spacing rhythm, 32 px compact targets, 6–8 px corners and one pixel boundaries. Reserve soft shadows for raised controls, paper, and overlays. Use [shadcn’s neutral theme](https://ui.shadcn.com/docs/theming) with light ink #0a0a0a, secondary text #737373 and borders #e5e5e5. Use the paper boat for the Skaf icon. In dark mode use #0a0a0a for the canvas, #171717 for raised surfaces, #262626 for the dialog footer and #e5e5e5 for primary actions. Preserve document colors.
 
 Use the shared squircle contour for rounded UI surfaces, borders and focus rings. The corners should flow gradually into the straight edges. Inset nested corners by the spacing between surfaces. Keep document paper square and status dots circular.
 
-Keep the native macOS title bar and window controls in sync with the selected Baya PDF theme at launch and on every theme change.
+Keep the native macOS title bar and window controls in sync with the selected Skaf theme at launch and on every theme change.
 
 ## Interaction
 Tool selection changes what happens on the actual page. Highlight text by dragging, then see the new annotation in the review panel. Keep selection and page numbers synchronized through zoom, edits and tab changes. Provide focus indication, tooltips, and shortcuts. Prompt on unsaved changes and put errors next to the action.

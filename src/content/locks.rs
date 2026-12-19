@@ -193,7 +193,7 @@ mod tests {
                 e.edit(
                     Edit::AddText {
                         page: 0,
-                        text: baya_pdf_engine::AddedText {
+                        text: skaf_engine::AddedText {
                             rect: [50., 290., 220., 330.],
                             text: "Schedule".into(),
                             size: 16.,

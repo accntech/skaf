@@ -140,7 +140,7 @@ impl Encoder<'_> {
         write!(self.text, "<{tag}")?;
         if let Some(key) = key {
             self.text.write_str(" KEY=\"")?;
-            self.text.xml(&baya_pdf_forms::name_text(key), true)?;
+            self.text.xml(&skaf_forms::name_text(key), true)?;
             self.text.write_char('"')?;
         }
         Ok(())
@@ -173,7 +173,7 @@ impl Encoder<'_> {
             Object::Name(bytes) => {
                 self.begin("NAME", key)?;
                 self.text.write_str(" VAL=\"")?;
-                self.text.xml(&baya_pdf_forms::name_text(bytes), true)?;
+                self.text.xml(&skaf_forms::name_text(bytes), true)?;
                 self.text.write_str("\"/>\n")
             }
             Object::String(string) => {
@@ -307,7 +307,7 @@ fn parse_object(node: &craft_xml::El, level: usize, remaining: &mut usize) -> Re
                     }
                 } else {
                     let name = attribute(item, "KEY").ok_or("appearance dictionary entry lacks KEY")?;
-                    content.push((baya_pdf_forms::name_bytes(name), parse_object(item, level + 1, remaining)?));
+                    content.push((skaf_forms::name_bytes(name), parse_object(item, level + 1, remaining)?));
                 }
             }
             if tag == "DICT" {
@@ -333,7 +333,7 @@ fn parse_object(node: &craft_xml::El, level: usize, remaining: &mut usize) -> Re
     let value = || attribute(node, "VAL").ok_or_else(|| format!("{tag} has no VAL"));
     let leaf = match tag.as_str() {
         "NULL" => Object::Null,
-        "NAME" => Object::Name(baya_pdf_forms::name_bytes(value()?)),
+        "NAME" => Object::Name(skaf_forms::name_bytes(value()?)),
         "INT" => Object::Int(value()?.trim().parse().map_err(|_| "INT is not an integer")?),
         "FIXED" => Object::Real(value()?.trim().parse::<f64>().ok().filter(|x| x.is_finite()).ok_or("FIXED is not a number")?),
         "BOOL" => Object::Bool(value()?.trim().parse().map_err(|_| "BOOL is neither true nor false")?),

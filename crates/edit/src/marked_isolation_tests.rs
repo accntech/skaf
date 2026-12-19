@@ -42,7 +42,7 @@ fn closes_only_marked_operators_not_strings_names_comments_or_image_samples() {
     {
         let mut input = b"/OC /L1 BDC\n".to_vec();
         input.extend_from_slice(tail);
-        assert_eq!(close(&[&input]), b"\nEMC\nQ %Baya PDF\n", "{tail:?}");
+        assert_eq!(close(&[&input]), b"\nEMC\nQ %Skaf\n", "{tail:?}");
     }
 }
 
@@ -51,21 +51,21 @@ fn safe_suffix_stays_outside_marked_content_across_balanced_graphics() {
     let (doc, list) = placed(&[b"q /OC /L1 BDC Q", b"50 Tz"]);
     assert_eq!(stream_bytes(&doc, &list[0]).unwrap(), WRAP_OPEN);
     assert_eq!(stream_bytes(&doc, &list[1]).unwrap(), b"q /OC /L1 BDC Q");
-    assert_eq!(stream_bytes(&doc, &list[list.len() - 2]).unwrap(), b"\nEMC\nQ %Baya PDF\n");
-    assert_eq!(close(&[b"q /OC /L1 BDC Q"]), b"\nEMC\nQ %Baya PDF\n");
+    assert_eq!(stream_bytes(&doc, &list[list.len() - 2]).unwrap(), b"\nEMC\nQ %Skaf\n");
+    assert_eq!(close(&[b"q /OC /L1 BDC Q"]), b"\nEMC\nQ %Skaf\n");
 }
 
 #[test]
 fn known_marked_depth_survives_unknown_graphics_and_tolerant_operands() {
     for (input, expected) in [
-        (b"/OC /L1 BDC q".as_slice(), b"\nEMC\nQ\nQ %Baya PDF\n".as_slice()),
-        (b"Q /OC /L1 BDC", b"\nEMC\nQ %Baya PDF\n"),
-        (b"/OC /L1 BDC BT", b"\nEMC\nQ %Baya PDF\n"),
-        (b"/OC /L1 BDC 0 0 m", b"\nEMC\nQ %Baya PDF\n"),
-        (b"/OC /L1 BDC 123 BMC /Artifact BDC", b"\nEMC\nQ %Baya PDF\n"),
-        (b"EMC 123 /OC /L1 BDC 123 /Artifact BMC", b"\nEMC\nEMC\nQ %Baya PDF\n"),
-        (b"/OC /L1 BDC 123 EMC", b"\nQ %Baya PDF\n"),
-        (b"/Span 123 BDC", b"\nEMC\nQ %Baya PDF\n"),
+        (b"/OC /L1 BDC q".as_slice(), b"\nEMC\nQ\nQ %Skaf\n".as_slice()),
+        (b"Q /OC /L1 BDC", b"\nEMC\nQ %Skaf\n"),
+        (b"/OC /L1 BDC BT", b"\nEMC\nQ %Skaf\n"),
+        (b"/OC /L1 BDC 0 0 m", b"\nEMC\nQ %Skaf\n"),
+        (b"/OC /L1 BDC 123 BMC /Artifact BDC", b"\nEMC\nQ %Skaf\n"),
+        (b"EMC 123 /OC /L1 BDC 123 /Artifact BMC", b"\nEMC\nEMC\nQ %Skaf\n"),
+        (b"/OC /L1 BDC 123 EMC", b"\nQ %Skaf\n"),
+        (b"/Span 123 BDC", b"\nEMC\nQ %Skaf\n"),
     ] {
         assert_eq!(close(&[input]), expected, "{input:?}");
     }
@@ -73,24 +73,24 @@ fn known_marked_depth_survives_unknown_graphics_and_tolerant_operands() {
 
 #[test]
 fn closes_cross_stream_begins_without_closing_balanced_sequences_twice() {
-    assert_eq!(close(&[b"/OC", b"/L1 BDC"]), b"\nEMC\nQ %Baya PDF\n");
+    assert_eq!(close(&[b"/OC", b"/L1 BDC"]), b"\nEMC\nQ %Skaf\n");
     assert_eq!(close(&[b"/OC /L1 BDC", b"EMC"]), WRAP_CLOSE);
-    assert_eq!(close(&[b"/OC /L1 BDC % EMC", b"EMC\n"]), b"\nEMC\nQ %Baya PDF\n");
+    assert_eq!(close(&[b"/OC /L1 BDC % EMC", b"EMC\n"]), b"\nEMC\nQ %Skaf\n");
 }
 
 #[test]
 fn recognizes_only_canonical_wrapper_closes() {
-    for bytes in [WRAP_CLOSE, b"\nQ\nQ %Baya PDF\n", b"\nEMC\nQ %Baya PDF\n", b"\nEMC\nEMC\nQ\nQ %Baya PDF\n"] {
+    for bytes in [WRAP_CLOSE, b"\nQ\nQ %Skaf\n", b"\nEMC\nQ %Skaf\n", b"\nEMC\nEMC\nQ\nQ %Skaf\n"] {
         assert!(is_wrap_close(bytes), "{bytes:?}");
     }
     for bytes in [
-        b"Q %Baya PDF\n".as_slice(),
-        b"\nEMCQ %Baya PDF\n",
-        b"\nEMC\nQQ %Baya PDF\n",
-        b"\nQ\nEMC\nQ %Baya PDF\n",
-        b"EMC\nQ %Baya PDF\n",
-        b"\nEMC 1 w\nQ %Baya PDF\n",
-        b"\nEMC\nQ %Baya PDF\nq Q",
+        b"Q %Skaf\n".as_slice(),
+        b"\nEMCQ %Skaf\n",
+        b"\nEMC\nQQ %Skaf\n",
+        b"\nQ\nEMC\nQ %Skaf\n",
+        b"EMC\nQ %Skaf\n",
+        b"\nEMC 1 w\nQ %Skaf\n",
+        b"\nEMC\nQ %Skaf\nq Q",
     ] {
         assert!(!is_wrap_close(bytes), "{bytes:?}");
     }

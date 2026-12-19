@@ -1,53 +1,54 @@
 #!/bin/bash
-# Build both executables and assemble the local, ad-hoc-signed macOS application.
+# Stage each product independently. Publish only after all requested checks pass.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-profile="${1:-release}"
-case "$profile" in
-  release) flags=(--release) ;;
-  debug) flags=() ;;
-  *) echo 'Choose debug or release.' >&2; exit 2 ;;
-esac
-if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
-  cargo xtask build ${flags[@]+"${flags[@]}"}
+profile=release
+cli_only=0
+for option in "$@"; do
+  case "$option" in
+    release|debug) profile="$option" ;;
+    --cli-only) cli_only=1 ;;
+    *) echo 'Usage: scripts/package-macos.sh [release|debug] [--cli-only]' >&2; exit 2 ;;
+  esac
+done
+cli=(cargo run --quiet --locked --manifest-path cli/verification/Cargo.toml -- package-macos "$profile")
+if [[ "${SKIP_BUILD:-0}" == 1 ]]; then
+  cli+=(--skip-build)
 fi
-# Generate the notices and icons before replacing either executable.
-staging="$(mktemp -d "${TMPDIR:-/tmp}/baya-pdf-package.XXXXXX")"
+if [[ "$cli_only" == 1 ]]; then
+  exec "${cli[@]}"
+fi
+if [[ "${SKIP_BUILD:-0}" != 1 ]]; then
+  flags=(--desktop-only)
+  if [[ "$profile" == release ]]; then flags+=(--release); fi
+  cargo xtask build "${flags[@]}"
+fi
+mkdir -p dist
+staging="$(mktemp -d dist/.desktop-stage.XXXXXX)"
 trap 'rm -rf "$staging"' EXIT
 licenses="$staging/licenses"
-icons="$staging/icons"
 cargo xtask licenses "$licenses"
-xcode_major="$(xcrun xcodebuild -version 2>/dev/null | sed -nE 's/^Xcode ([0-9]+).*$/\1/p')" || xcode_major=0
-if [[ "${xcode_major:-0}" -ge 26 ]]; then
-  mkdir "$icons"
-  xcrun actool --compile "$icons" --app-icon BayaPDF --platform macosx \
-    --minimum-deployment-target 11.0 --output-partial-info-plist "$staging/icon.plist" \
-    assets/BayaPDF.icon
-fi
-app="dist/Baya PDF.app"
+app="$staging/Skaf.app"
 bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
-cp -c "target/$profile/baya-pdf" "$bundle/MacOS/baya-pdf.new"
-mv -f "$bundle/MacOS/baya-pdf.new" "$bundle/MacOS/baya-pdf"
-rm -f "$bundle/MacOS/Baya PDF"
-cp -c "target/$profile/baya-pdf-cli" dist/baya-pdf-cli.new
-mv -f dist/baya-pdf-cli.new dist/baya-pdf-cli
-mkdir -p dist/baya-pdf-cli-licenses
-cp "$licenses"/* dist/baya-pdf-cli-licenses/
-cp "$licenses"/* assets/BayaPDF.icns "$bundle/Resources/"
+cp "${CARGO_TARGET_DIR:-target}/$profile/skaf" "$bundle/MacOS/skaf"
+cp "$licenses"/* assets/Skaf.icns "$bundle/Resources/"
+cmp engine/LICENSE-MIT "$bundle/Resources/LICENSE-MIT"
+cmp engine/NOTICE.md "$bundle/Resources/ENGINE-NOTICE.md"
+grep -q 'ArtCraft Team' "$bundle/Resources/THIRD-PARTY-NOTICES.txt"
 cat > "$bundle/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
-<key>CFBundleExecutable</key><string>baya-pdf</string>
-<key>CFBundleName</key><string>Baya PDF</string>
-<key>CFBundleDisplayName</key><string>Baya PDF</string>
-<key>CFBundleIdentifier</key><string>app.baya-pdf.desktop</string>
+<key>CFBundleExecutable</key><string>skaf</string>
+<key>CFBundleName</key><string>Skaf</string>
+<key>CFBundleDisplayName</key><string>Skaf</string>
+<key>CFBundleIdentifier</key><string>app.skaf.desktop</string>
 <key>CFBundleShortVersionString</key><string>0.1.0</string>
 <key>CFBundleVersion</key><string>2</string>
-<key>CFBundleIconFile</key><string>BayaPDF.icns</string>
+<key>CFBundleIconFile</key><string>Skaf.icns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>NSAppleEventsUsageDescription</key><string>Baya PDF uses Microsoft Office to export the files you select as PDF pages.</string>
+<key>NSAppleEventsUsageDescription</key><string>Skaf uses Microsoft Office to export the files you select as PDF pages.</string>
 <key>CFBundleDocumentTypes</key>
 <array><dict>
 <key>CFBundleTypeName</key><string>PDF document</string>
@@ -59,13 +60,7 @@ cat > "$bundle/Info.plist" <<'PLIST'
 <key>NSPrincipalClass</key><string>NSApplication</string>
 </dict></plist>
 PLIST
-if [[ -d "$icons" ]]; then
-  cp "$icons/Assets.car" "$icons/BayaPDF.icns" "$bundle/Resources/"
-  icon_name="$(plutil -extract CFBundleIconName raw -o - "$staging/icon.plist")"
-  plutil -insert CFBundleIconName -string "$icon_name" "$bundle/Info.plist"
-else
-  rm -f "$bundle/Resources/Assets.car"
-fi
 plutil -lint "$bundle/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify "$app"
+"${cli[@]}" --desktop "$app"

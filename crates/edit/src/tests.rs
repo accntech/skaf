@@ -51,7 +51,7 @@ fn reopen(doc: &Document) -> Document {
 
 /// The decoded content streams of a page, in order.
 fn streams(doc: &Document, page: usize) -> Vec<String> {
-    let p = &baya_pdf_model::pages(doc)[page];
+    let p = &skaf_model::pages(doc)[page];
     let c = p.dict.get(b"Contents").cloned();
     let list = match c.map(|c| doc.resolve(&c)).as_deref() {
         Some(Object::Array(a)) => a.clone(),
@@ -137,7 +137,7 @@ fn header_and_footer_are_drawn_in_display_space_and_wrap_the_original_content() 
     // q-wrapper, original, Q-wrapper, header/footer.
     assert_eq!(s0.len(), 4, "{s0:?}");
     // The close starts on a new line, so a comment the original ends in can't swallow it.
-    assert_eq!((s0[0].as_str(), s0[2].as_str()), ("q %Baya PDF\n", "\nQ %Baya PDF\n"));
+    assert_eq!((s0[0].as_str(), s0[2].as_str()), ("q %Skaf\n", "\nQ %Skaf\n"));
     let mark = &s0[3];
     assert!(mark.contains("/PCMark /HeaderFooter") && mark.contains("(Page 1 of 3) Tj") && mark.contains("(Confidential \\(draft\\)) Tj"), "{mark}");
     assert!(mark.contains("1 0 0 1 0 0 cm"), "upright page: identity");
@@ -146,7 +146,7 @@ fn header_and_footer_are_drawn_in_display_space_and_wrap_the_original_content() 
     assert!(s1.last().unwrap().contains("0 1 -1 0 600 0 cm") && s1.last().unwrap().contains("(Page 2 of 3)"), "{s1:?}");
     // A page without content gets just the mark; its inherited resources are copied, not changed.
     assert_eq!(streams(&doc, 2).len(), 1);
-    let p2 = &baya_pdf_model::pages(&doc)[2];
+    let p2 = &skaf_model::pages(&doc)[2];
     let res = doc.resolve(p2.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     assert!(fonts.as_dict().unwrap().contains(b"PCHelv") && fonts.as_dict().unwrap().contains(b"F1"));
@@ -173,9 +173,9 @@ fn header_and_footer_are_drawn_in_the_chosen_standard_face() {
         let mark = streams(&doc, 0).last().cloned().unwrap();
         assert!(mark.contains(&format!("/{resource} 8 Tf")), "{base}: {mark}");
         let x = 600.0 - 72.0 - font.width(text, 8.0, false, false);
-        assert!((x - (600.0 - 72.0 - baya_pdf_fonts::helvetica_width(text, 8.0))).abs() > 1.0, "{base}: the faces differ in width");
+        assert!((x - (600.0 - 72.0 - skaf_fonts::helvetica_width(text, 8.0))).abs() > 1.0, "{base}: the faces differ in width");
         assert!(mark.contains(&format!("1 0 0 1 {} ", n(x))), "{base}: right-aligned by its own widths: {mark}");
-        let page = &baya_pdf_model::pages(&doc)[0];
+        let page = &skaf_model::pages(&doc)[0];
         let res = doc.resolve(page.dict.get(b"Resources").unwrap());
         let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().cloned().unwrap();
         let face = doc.resolve(fonts.get(resource.as_bytes()).unwrap()).as_dict().cloned().unwrap();
@@ -195,7 +195,7 @@ fn a_header_never_takes_over_a_font_name_the_page_already_draws_with() {
     // From review of #3756: a page that already draws a different font as /PCTimes keeps it; the
     // header's Times goes under a free name, and an update reuses that name, not a third one.
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let mut fonts = Dict::new();
     let mut theirs = Dict::new();
     theirs.set(b"Type".to_vec(), Object::name("Font"));
@@ -211,7 +211,7 @@ fn a_header_never_takes_over_a_font_name_the_page_already_draws_with() {
         ..HeaderFooter::default()
     };
     let base_of = |doc: &Document, name: &[u8]| {
-        let fonts = page_fonts(doc, &baya_pdf_model::pages(doc)[0]);
+        let fonts = page_fonts(doc, &skaf_model::pages(doc)[0]);
         fonts.get(name).map(|f| doc.resolve(f)).and_then(|f| f.as_dict().and_then(|d| d.name(b"BaseFont")).map(<[u8]>::to_vec))
     };
     add_header_footer(&mut doc, &[0], &hf, false, &cx()).unwrap();
@@ -229,7 +229,7 @@ fn a_header_never_takes_over_a_font_name_the_page_already_draws_with() {
     assert_eq!(base_of(&doc, b"PCTimes").as_deref(), Some(&b"Helvetica-Bold"[..]));
     // The same face with more to it (here a /ToUnicode map) is the page's own too: kept whole.
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let map = doc.add(Object::Stream(craft_pdf::cos::Stream::flate(Dict::new(), b"/CIDInit /ProcSet findresource begin")));
     let mut theirs = Dict::new();
     for (k, v) in [("Type", "Font"), ("Subtype", "Type1"), ("BaseFont", "Times-Roman"), ("Encoding", "WinAnsiEncoding")] {
@@ -243,7 +243,7 @@ fn a_header_never_takes_over_a_font_name_the_page_already_draws_with() {
     doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
     add_header_footer(&mut doc, &[0], &hf, false, &cx()).unwrap();
     let doc = reopen(&doc);
-    let fonts = page_fonts(&doc, &baya_pdf_model::pages(&doc)[0]);
+    let fonts = page_fonts(&doc, &skaf_model::pages(&doc)[0]);
     let kept = doc.resolve(fonts.get(b"PCTimes").unwrap()).as_dict().cloned().unwrap();
     assert!(kept.contains(b"ToUnicode"), "the page's map is kept");
     assert!(streams(&doc, 0).last().unwrap().contains("/PCTimes_1 8 Tf"));
@@ -335,12 +335,12 @@ fn a_header_and_bates_numbers_with_shrink_on_a_page_with_an_unclosed_text_object
     add_header_footer(&mut doc, &[0], &shrinking("CONFIDENTIAL", "<<Bates Number#6#1#X-#>>"), false, &cx()).unwrap();
     let s = streams(&reopen(&doc), 0);
     let at = |needle: &str| s.iter().position(|x| x.contains(needle)).unwrap_or_else(|| panic!("{needle} missing: {s:?}"));
-    let wrapper = |open: bool| s.iter().position(|x| x.trim() == if open { "q %Baya PDF" } else { "Q %Baya PDF" });
+    let wrapper = |open: bool| s.iter().position(|x| x.trim() == if open { "q %Skaf" } else { "Q %Skaf" });
     let (open, close) = (wrapper(true).expect("a wrapper opens"), wrapper(false).expect("a wrapper closes"));
     let shrink = s.iter().position(|x| x.contains(" cm") && !x.contains("/PCMark")).expect("a shrink");
     assert!(open < shrink && shrink < close, "the shrink is inside the wrapper: {s:?}");
     assert!(close < at("(CONFIDENTIAL)") && close < at("X-000001"), "the header and the numbers draw after it: {s:?}");
-    assert_eq!(s.iter().filter(|x| x.trim() == "q %Baya PDF").count(), 1, "the page is wrapped once: {s:?}");
+    assert_eq!(s.iter().filter(|x| x.trim() == "q %Skaf").count(), 1, "the page is wrapped once: {s:?}");
 }
 
 #[test]
@@ -433,7 +433,7 @@ fn removing_one_headers_bates_leaves_a_shared_stream_of_another_header_alone() {
 #[test]
 fn headers_without_the_bates_key_survive_remove_bates() {
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let mut list = contents(&mut doc, &page).unwrap();
     let label = b"q
 BT /PCHelv 10 Tf 500 30 Td (X-000001) Tj ET
@@ -773,7 +773,7 @@ fn shrink_scales_the_original_content_into_the_band_between_header_and_footer() 
     let s = streams(&doc, 0);
     // q-wrapper, shrink, original, Q-wrapper, header, Bates footer.
     assert_eq!(s.len(), 6, "{s:?}");
-    assert_eq!((s[0].as_str(), s[3].as_str()), ("q %Baya PDF\n", "\nQ %Baya PDF\n"));
+    assert_eq!((s[0].as_str(), s[3].as_str()), ("q %Skaf\n", "\nQ %Skaf\n"));
     assert!(s[2].contains("(Hi) Tj"), "the original content follows the shrink: {s:?}");
     let m = first_cm(&s[1]);
     let k = (800.0 - 48.0 - 46.4) / 800.0;
@@ -792,7 +792,7 @@ fn shrink_follows_the_display_space_of_a_rotated_page() {
     add_header_footer(&mut doc, &[1], &shrinking("", "<<1>>"), false, &cx()).unwrap();
     let s = streams(&doc, 1);
     let m = first_cm(&s[1]);
-    let page = &baya_pdf_model::pages(&doc)[1];
+    let page = &skaf_model::pages(&doc)[1];
     let v = page.view_matrix(&doc);
     let k = (600.0 - 46.4) / 600.0;
     // Display (x, y) is user v·(x, y): the shrunk content's display corners.
@@ -922,7 +922,7 @@ fn invalid_requests_change_nothing() {
 
 #[test]
 fn flattening_draws_appearances_into_the_page_and_removes_the_comments() {
-    use baya_pdf_annot::{Meta, NewAnnotation, NoteIcon, Shape, Style, add_annotation, add_reply};
+    use skaf_annot::{Meta, NewAnnotation, NoteIcon, Shape, Style, add_annotation, add_reply};
     let mut doc = fixture();
     let meta = Meta { date: None, id: "x".into() };
     let add = |doc: &mut Document, shape: Shape| {
@@ -936,7 +936,7 @@ fn flattening_draws_appearances_into_the_page_and_removes_the_comments() {
     let n = flatten(&mut doc, &[0], true, false).unwrap();
     assert_eq!(n, 2, "the rectangle and the note icon are drawn; the reply has nothing to draw");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "comments, pop-up and reply are gone");
     let s = streams(&doc, 0);
     assert_eq!(s.len(), before.len() + 3, "wrapped original + flattened content: {s:?}");
@@ -1007,7 +1007,7 @@ fn flattening_draws_cloudy_squares_and_keeps_one_it_cannot_draw() {
         let before = streams(&doc, 0);
         assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), drawn);
         let doc = reopen(&doc);
-        let p = &baya_pdf_model::pages(&doc)[0];
+        let p = &skaf_model::pages(&doc)[0];
         assert_eq!(p.dict.contains(b"Annots"), left);
         if drawn == 0 {
             assert_eq!(streams(&doc, 0), before, "nothing was drawn in place of the comment");
@@ -1057,7 +1057,7 @@ fn flattening_transfers_annotation_optional_content_to_marked_content() {
         let expected_oc = doc.get(craft_pdf::cos::ObjRef::new(4, 0)).as_dict().and_then(|d| d.get(b"OC").cloned());
         assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), drawn, "{extra}");
         let doc = reopen(&doc);
-        let p = &baya_pdf_model::pages(&doc)[0];
+        let p = &skaf_model::pages(&doc)[0];
         assert_eq!(p.dict.contains(b"Annots"), left, "{extra}");
         if drawn == 0 {
             assert_eq!(streams(&doc, 0), before, "nothing was drawn in place of the retained comment: {extra}");
@@ -1113,7 +1113,7 @@ fn flattening_keeps_a_note_whose_appearance_is_missing() {
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1, "the note icon is drawn");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "the note is gone once its icon is baked in");
     let flat = streams(&doc, 0).pop().unwrap();
     assert!(flat.contains("q 1 0 0 1 10 10 cm /PCFl0 Do Q"), "{flat}");
@@ -1506,7 +1506,7 @@ fn flattening_keeps_a_valued_widget_it_cannot_draw() {
     assert_eq!(flatten(&mut doc, &[0], false, true).unwrap(), 1, "only the field with an appearance is drawn");
     let doc = reopen(&doc);
     let refs = |o: &Object| -> Vec<u32> { doc.resolve(o).as_array().unwrap().iter().filter_map(|f| f.as_ref()).map(|r| r.num).collect() };
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert_eq!(refs(p.dict.get(b"Annots").unwrap()), [5, 6], "the undrawable widgets stay on the page");
     let root = doc.root().unwrap();
     let af = doc.resolve(doc.get(root).as_dict().unwrap().get(b"AcroForm").unwrap());
@@ -1537,7 +1537,7 @@ fn flattening_removes_an_empty_widget_it_cannot_draw() {
     assert_eq!(flatten(&mut doc, &[0], false, true).unwrap(), 1, "only the field with an appearance is drawn");
     let doc = reopen(&doc);
     let refs = |o: &Object| -> Vec<u32> { doc.resolve(o).as_array().unwrap().iter().filter_map(|f| f.as_ref()).map(|r| r.num).collect() };
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert_eq!(refs(p.dict.get(b"Annots").unwrap()), [9], "only the widget with an inherited value stays on the page");
     let root = doc.root().unwrap();
     let af = doc.resolve(doc.get(root).as_dict().unwrap().get(b"AcroForm").unwrap());
@@ -1561,7 +1561,7 @@ fn flattening_keeps_a_widget_whose_value_is_past_the_parent_limit() {
     let mut doc = build(&objs.iter().map(String::as_str).collect::<Vec<_>>());
     flatten(&mut doc, &[0], false, true).unwrap();
     let doc = reopen(&doc);
-    let annots = baya_pdf_model::pages(&doc)[0].dict.get(b"Annots").map(|a| doc.resolve(a).as_array().map_or(0, Vec::len));
+    let annots = skaf_model::pages(&doc)[0].dict.get(b"Annots").map(|a| doc.resolve(a).as_array().map_or(0, Vec::len));
     assert_eq!(annots, Some(1), "the widget stays");
 }
 
@@ -1584,7 +1584,7 @@ fn flattening_takes_an_undrawable_reply_with_its_comment() {
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1, "the comment is drawn; the reply is not");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "the comment, its reply and its pop-up are gone");
 }
 
@@ -1617,7 +1617,7 @@ fn flattening_draws_no_reply_and_takes_the_thread_with_its_comment() {
     let n = flatten(&mut doc, &[0], true, false).unwrap();
     assert_eq!(n, 2, "the comment and the group member are drawn; the replies are not");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "the whole thread, its pop-up and the group member are gone");
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let xo = doc.resolve(res.as_dict().unwrap().get(b"XObject").unwrap());
@@ -1646,7 +1646,7 @@ fn flattening_skips_replies_in_the_question_mark_check_and_keeps_skipped_group_m
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1, "flattened, the square drawn");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let left: Vec<u32> = doc.resolve(p.dict.get(b"Annots").unwrap()).as_array().unwrap().iter().filter_map(|f| f.as_ref()).map(|r| r.num).collect();
     assert_eq!(left, [7], "the reply went with the square; the hidden group member stays");
 }
@@ -1678,7 +1678,7 @@ fn flattening_takes_a_thread_three_deep_in_reverse_order_and_a_group_members_rep
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 2, "the comment and the group member are drawn; no reply is");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "the three replies and the member's reply go with what they answer");
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let xo = doc.resolve(res.as_dict().unwrap().get(b"XObject").unwrap());
@@ -1709,7 +1709,7 @@ fn flattening_takes_inline_replies_and_popups_with_their_comment() {
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1, "only the comment is drawn");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let annots = doc.resolve(p.dict.get(b"Annots").unwrap());
     let left: Vec<String> = annots
         .as_array()
@@ -1748,7 +1748,7 @@ fn flattening_ends_on_replies_whose_irt_loops() {
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, false).unwrap(), 1, "only the comment is drawn");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let left: Vec<u32> = doc.resolve(p.dict.get(b"Annots").unwrap()).as_array().unwrap().iter().filter_map(|f| f.as_ref()).map(|r| r.num).collect();
     assert_eq!(left, [7, 8, 9, 10, 11], "the comment's reply went with it; the looping replies stay");
 }
@@ -1777,7 +1777,7 @@ fn flattening_reads_an_unknown_or_malformed_rt_as_a_reply_and_a_widget_with_irt_
     ]);
     assert_eq!(flatten(&mut doc, &[0], true, true).unwrap(), 2, "the comment and the field are drawn; neither reply is");
     let doc = reopen(&doc);
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     assert!(!p.dict.contains(b"Annots"), "both replies went with the comment, and the field was flattened");
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let xo = doc.resolve(res.as_dict().unwrap().get(b"XObject").unwrap());
@@ -1788,7 +1788,7 @@ fn flattening_reads_an_unknown_or_malformed_rt_as_a_reply_and_a_widget_with_irt_
 
 /// Flattening never makes a `?` permanent: it refuses, changing nothing, a text box without an
 /// appearance whose text Helvetica can't draw (another program's), and a comment or form field
-/// whose appearance Baya PDF drew with `?` (marked `PCUndrawn`). A comment another program drew
+/// whose appearance Skaf drew with `?` (marked `PCUndrawn`). A comment another program drew
 /// with a font that has those characters (an appearance, no mark) flattens as before.
 #[test]
 fn flattening_refuses_what_would_bake_in_question_marks() {
@@ -1806,7 +1806,7 @@ fn flattening_refuses_what_would_bake_in_question_marks() {
         let err = flatten(&mut doc, &[0], comments, fields).unwrap_err().to_string();
         assert!(err.contains(what) && err.contains("page 1") && err.contains("\"欢\" (U+6B22)") && err.contains("nothing was flattened"), "{err}");
         assert_eq!(write_incremental(&doc, &SaveOptions::default()).unwrap(), before, "a refused flatten changes nothing");
-        assert!(baya_pdf_model::pages(&doc)[0].dict.contains(b"Annots"), "the annotation is still there");
+        assert!(skaf_model::pages(&doc)[0].dict.contains(b"Annots"), "the annotation is still there");
     };
     refused(
         "<< /Type /Annot /Subtype /FreeText /Rect [10 10 150 40] /DA (0 g /Helv 12 Tf) /Contents <FEFF6B228FCE> /F 4 >>",
@@ -1844,7 +1844,7 @@ fn flattening_refuses_what_would_bake_in_question_marks() {
 #[test]
 fn added_items_follow_the_page_user_unit() {
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[2].obj;
+    let page = skaf_model::pages(&doc)[2].obj;
     doc.update_dict(page, |d| d.set(b"UserUnit".to_vec(), Object::Int(2))).unwrap();
     let text = AddedText { rect: [72.0, 600.0, 300.0, 700.0], text: "Scaled".into(), size: 14.0, ..AddedText::default() };
     add_content(&mut doc, 2, &Content::Text(text.clone())).unwrap();
@@ -1874,7 +1874,7 @@ fn added_items_follow_the_page_user_unit() {
 #[test]
 fn added_text_preserves_an_occupied_font_name() {
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[2].obj;
+    let page = skaf_model::pages(&doc)[2].obj;
     let original = Object::Ref(craft_pdf::cos::ObjRef::new(8, 0));
     let mut fonts = Dict::new();
     fonts.set(b"PCFHelvetica".to_vec(), original.clone());
@@ -1889,8 +1889,8 @@ fn added_text_preserves_an_occupied_font_name() {
     .unwrap();
     let original_pixels = |doc: &Document| {
         let bytes = write_incremental(doc, &SaveOptions::default()).unwrap();
-        let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(bytes), baya_pdf_render::RenderConfig::default());
-        let page = renderer.render(baya_pdf_render::RenderRequest { page: 2, scale: 1.0, ..Default::default() });
+        let mut renderer = skaf_render::PageRenderer::new(Arc::new(bytes), skaf_render::RenderConfig::default());
+        let page = renderer.render(skaf_render::RenderRequest { page: 2, scale: 1.0, ..Default::default() });
         page.rgba[..page.width as usize * 200 * 4].to_vec()
     };
     let before = original_pixels(&doc);
@@ -1901,7 +1901,7 @@ fn added_text_preserves_an_occupied_font_name() {
         text.text = replacement.into();
         update_content(&mut doc, 2, 0, &Content::Text(text.clone())).unwrap();
         doc = reopen(&doc);
-        let p = &baya_pdf_model::pages(&doc)[2];
+        let p = &skaf_model::pages(&doc)[2];
         let res = doc.resolve(p.dict.get(b"Resources").unwrap());
         let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
         let fonts = fonts.as_dict().unwrap();
@@ -1921,7 +1921,7 @@ fn added_text_preserves_an_occupied_font_name() {
 fn added_text_does_not_reuse_a_helvetica_that_differs() {
     for (key, value) in [("Encoding", Some("MacRomanEncoding")), ("Encoding", None), ("Name", Some("F1"))] {
         let mut doc = fixture();
-        let page = baya_pdf_model::pages(&doc)[2].obj;
+        let page = skaf_model::pages(&doc)[2].obj;
         let mut other = Dict::new();
         for (key, value) in [("Type", "Font"), ("Subtype", "Type1"), ("BaseFont", "Helvetica"), ("Encoding", "WinAnsiEncoding")] {
             other.set(key.as_bytes().to_vec(), Object::name(value));
@@ -1939,7 +1939,7 @@ fn added_text_does_not_reuse_a_helvetica_that_differs() {
         let text = AddedText { text: "Added".into(), rect: [72.0, 500.0, 300.0, 550.0], ..Default::default() };
         add_content(&mut doc, 2, &Content::Text(text)).unwrap();
         doc = reopen(&doc);
-        let p = &baya_pdf_model::pages(&doc)[2];
+        let p = &skaf_model::pages(&doc)[2];
         let resources = doc.resolve(p.dict.get(b"Resources").unwrap());
         let fonts = doc.resolve(resources.as_dict().unwrap().get(b"Font").unwrap());
         assert_eq!(fonts.as_dict().unwrap().get(b"PCFHelvetica"), Some(&other), "{key} {value:?}: the page's font stays");
@@ -1963,7 +1963,7 @@ fn added_text_reuses_a_matching_font_whatever_its_key_order() {
 
 fn reuses_indirect_font(entries: [(&str, &str); 4]) {
     let mut doc = fixture();
-    let page = baya_pdf_model::pages(&doc)[2].obj;
+    let page = skaf_model::pages(&doc)[2].obj;
     let mut matching = Dict::new();
     for (key, value) in entries {
         matching.set(key.as_bytes().to_vec(), Object::name(value));
@@ -1981,7 +1981,7 @@ fn reuses_indirect_font(entries: [(&str, &str); 4]) {
         text.text = value.into();
         update_content(&mut doc, 2, 0, &Content::Text(text.clone())).unwrap();
         doc = reopen(&doc);
-        let p = &baya_pdf_model::pages(&doc)[2];
+        let p = &skaf_model::pages(&doc)[2];
         let resources = doc.resolve(p.dict.get(b"Resources").unwrap());
         let fonts = doc.resolve(resources.as_dict().unwrap().get(b"Font").unwrap());
         assert_eq!(fonts.as_dict().unwrap().get(b"PCFHelvetica1"), Some(&matching));
@@ -2021,7 +2021,7 @@ fn added_image_params(image: craft_pdf::cos::ObjRef) -> Dict {
 }
 
 fn set_page_contents(doc: &mut Document, contents: Object, user_unit: Option<Object>) {
-    let page = baya_pdf_model::pages(doc)[0].obj;
+    let page = skaf_model::pages(doc)[0].obj;
     doc.update_dict(page, |dict| {
         dict.set(b"Contents".to_vec(), contents);
         if let Some(user_unit) = user_unit {
@@ -2295,7 +2295,7 @@ fn a_hand_edited_ink_reads_back_only_when_it_is_the_stored_colours_look() {
         t
     };
     let read = |entries: &[(&[u8], Object)]| read_text(entries).ink;
-    // As Baya PDF writes it: the ink stands.
+    // As Skaf writes it: the ink stands.
     assert_eq!(read(&[(b"Color", real(&[0.5; 3])), (b"Gray", Object::Real(0.5))]), Some(Ink::Gray(0.5)));
     assert_eq!(read(&[(b"Color", real(&[0.0; 3])), (b"CMYK", real(&[0.0, 0.0, 0.0, 1.0]))]), Some(Ink::Cmyk([0.0, 0.0, 0.0, 1.0])));
     assert_eq!(read(&[(b"Color", real(&[0.0; 3])), (b"CMYK", ink_ref)]), Some(Ink::Cmyk([0.0, 0.0, 0.0, 1.0])), "by reference");
@@ -2376,12 +2376,12 @@ fn an_isolated_item_is_all_that_is_left_on_its_page() {
     assert!(before.contains("(First) Tj") && before.contains("(Second) Tj"), "{before}");
     assert!(isolate_content(&mut doc, 0, 2).is_err(), "no third item");
     assert!(isolate_content(&mut doc, 9, 0).is_err(), "no such page");
-    let page = baya_pdf_model::pages(&doc).swap_remove(0);
+    let page = skaf_model::pages(&doc).swap_remove(0);
     doc.update_dict(page.obj, |d| d.set(b"Annots".to_vec(), Object::Array(Vec::new()))).unwrap();
     isolate_content(&mut doc, 0, 1).unwrap();
     let after = streams(&doc, 0).join("\n");
     assert!(after.contains("(Second) Tj") && !after.contains("(First) Tj"), "{after}");
-    let page = baya_pdf_model::pages(&doc).swap_remove(0);
+    let page = skaf_model::pages(&doc).swap_remove(0);
     assert!(page.dict.get(b"Annots").is_none(), "no annotations are drawn over it");
     assert_eq!(list_added(&doc).len(), 1);
 }
@@ -2437,7 +2437,7 @@ fn added_arabic_text_is_shaped_in_display_order_and_stays_searchable() {
     let mut doc = fixture();
     let text =
         AddedText { rect: [72.0, 600.0, 400.0, 700.0], text: "مرحبا World".into(), size: 14.0, align: Align::Right, ..AddedText::default() };
-    if baya_pdf_fonts::document_arabic_font().is_none() {
+    if skaf_fonts::document_arabic_font().is_none() {
         eprintln!("skipping the Arabic drawing checks: built without a craft-fonts Arab face (set CRAFT_FONTS_DIR)");
         let err = add_content(&mut doc, 0, &Content::Text(text)).unwrap_err();
         assert!(matches!(&err, EditError::Invalid(m) if m.contains("CRAFT_FONTS_DIR")), "{err:?}");
@@ -2463,7 +2463,7 @@ fn added_arabic_text_is_shaped_in_display_order_and_stays_searchable() {
     let arabic_x = x_before(item, item[arabic_at..].find(" Tj").unwrap() + arabic_at);
     assert!(latin_x < arabic_x, "{item}");
     // The Arabic glyphs come from Type 3 fonts whose ToUnicode maps give back each letter.
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
     let arabic: Vec<_> = fonts.iter().filter(|(k, _)| k.starts_with(b"PCAr")).map(|(_, v)| doc.resolve(v).as_dict().unwrap().clone()).collect();
@@ -2488,7 +2488,7 @@ fn added_hebrew_text_is_drawn_right_to_left_and_stays_searchable() {
         align: Align::Right,
         ..AddedText::default()
     };
-    if baya_pdf_fonts::document_hebrew_font(false).is_none() {
+    if skaf_fonts::document_hebrew_font(false).is_none() {
         eprintln!("skipping the Hebrew drawing checks: built without a craft-fonts Hebr face (set CRAFT_FONTS_DIR)");
         assert_eq!(first_undrawable(&text), Some('ש'));
         let err = add_content(&mut doc, 0, &Content::Text(text)).unwrap_err();
@@ -2501,7 +2501,7 @@ fn added_hebrew_text_is_drawn_right_to_left_and_stays_searchable() {
     // Points stay on their letters; a Hebrew line in an Arabic item and Arabic in a Hebrew one.
     for other in ["שָׁלוֹם", "שלום مرحبا"] {
         let other = AddedText { text: other.into(), rect: [72.0, 500.0, 400.0, 520.0], ..text.clone() };
-        if other.text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && baya_pdf_fonts::document_arabic_font().is_none() {
+        if other.text.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c)) && skaf_fonts::document_arabic_font().is_none() {
             continue;
         }
         add_content(&mut doc, 0, &Content::Text(other)).unwrap();
@@ -2526,7 +2526,7 @@ fn added_hebrew_text_is_drawn_right_to_left_and_stays_searchable() {
     assert!(item.contains(&format!("/ActualText <FEFF{logical}>")), "{item}");
     // The Hebrew glyphs come from a Type 3 font named after the face, whose ToUnicode map gives
     // back each letter.
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
     let shaped: Vec<_> = fonts.iter().filter(|(k, _)| k.starts_with(b"PCAr")).map(|(_, v)| doc.resolve(v).as_dict().unwrap().clone()).collect();
@@ -2550,7 +2550,7 @@ fn added_hebrew_text_is_drawn_right_to_left_and_stays_searchable() {
 fn added_greek_text_is_drawn_with_the_embedded_face() {
     let mut doc = fixture();
     let text = AddedText { rect: [72.0, 600.0, 400.0, 700.0], text: "Καλημέρα".into(), size: 14.0, ..AddedText::default() };
-    if baya_pdf_fonts::document_latin_fonts(false).is_empty() {
+    if skaf_fonts::document_latin_fonts(false).is_empty() {
         eprintln!("skipping the Greek drawing checks: built without a craft-fonts Latin face (set CRAFT_FONTS_DIR)");
         let err = add_content(&mut doc, 0, &Content::Text(text)).unwrap_err();
         assert!(err.to_string().contains("U+039A"), "{err}");
@@ -2571,7 +2571,7 @@ fn added_greek_text_is_drawn_with_the_embedded_face() {
     assert!(item.contains("Tf"), "the embedded face is set: {item}");
     // The embedded face is a real embedded font (a FontFile in its descriptor) that maps its
     // codes to Greek — not the WinAnsi standard font (Type 1).
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
     let font = fonts
@@ -2592,8 +2592,8 @@ fn added_greek_text_is_drawn_with_the_embedded_face() {
 fn added_mixed_hebrew_greek_text_draws_greek_with_the_embedded_face() {
     let mut doc = fixture();
     let text = AddedText { rect: [72.0, 600.0, 400.0, 700.0], text: "שלום Καλημέρα".into(), size: 14.0, ..AddedText::default() };
-    let hebrew = baya_pdf_fonts::document_hebrew_font(false).is_some();
-    let latin = !baya_pdf_fonts::document_latin_fonts(false).is_empty();
+    let hebrew = skaf_fonts::document_hebrew_font(false).is_some();
+    let latin = !skaf_fonts::document_latin_fonts(false).is_empty();
     if !hebrew || !latin {
         eprintln!("skipping the mixed Hebrew+Greek drawing checks: built without a Hebrew ({hebrew}) or Inter ({latin}) face");
         return;
@@ -2611,7 +2611,7 @@ fn added_mixed_hebrew_greek_text_draws_greek_with_the_embedded_face() {
     assert!(item.contains("PCAr"), "the Hebrew is drawn with the shaped face: {item}");
     assert!(!item.contains("(??????"), "the Greek is not WinAnsi placeholders: {item}");
     // The embedded face maps its codes to Greek.
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
     let font = fonts
@@ -2627,7 +2627,7 @@ fn added_mixed_hebrew_greek_text_draws_greek_with_the_embedded_face() {
 
 /// The base font of each `PCFull*` resource on page 0, by resource name.
 fn embedded_faces_by_resource(doc: &Document) -> std::collections::BTreeMap<String, String> {
-    let p = &baya_pdf_model::pages(doc)[0];
+    let p = &skaf_model::pages(doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
     fonts
@@ -2645,7 +2645,7 @@ fn embedded_faces_by_resource(doc: &Document) -> std::collections::BTreeMap<Stri
 #[test]
 fn a_second_greek_item_does_not_repoint_the_first_items_embedded_face() {
     let mut doc = fixture();
-    if baya_pdf_fonts::document_latin_fonts(false).is_empty() {
+    if skaf_fonts::document_latin_fonts(false).is_empty() {
         eprintln!("skipping: built without a craft-fonts Latin face (set CRAFT_FONTS_DIR)");
         return;
     }
@@ -2659,8 +2659,8 @@ fn a_second_greek_item_does_not_repoint_the_first_items_embedded_face() {
     for (name, base) in &before {
         assert_eq!(after.get(name), Some(base), "the first item's /{name} still resolves to its own face: {before:?} -> {after:?}");
     }
-    let regular = baya_pdf_fonts::document_latin_fonts(false).into_iter().next().map(|f| f.bytes);
-    let bold = baya_pdf_fonts::document_latin_fonts(true).into_iter().next().map(|f| f.bytes);
+    let regular = skaf_fonts::document_latin_fonts(false).into_iter().next().map(|f| f.bytes);
+    let bold = skaf_fonts::document_latin_fonts(true).into_iter().next().map(|f| f.bytes);
     if regular != bold {
         assert_eq!(after.len(), before.len() + 1, "a different face gets its own resource: {before:?} -> {after:?}");
     }
@@ -2672,13 +2672,13 @@ fn odd_hebrew_text_never_panics() {
     let long = "שלום עולם ".repeat(2_000);
     for s in ["\u{202E}ש\u{05B8}\u{05B8} (]", "\u{05B8}", "א\u{200F}\u{2067}b\u{2069}", "א\n\nב\tc", "׳״ 456", long.as_str()] {
         let r = add_content(&mut doc, 0, &Content::Text(AddedText { rect: [0.0, 800.0, 300.0, 780.0], text: s.into(), ..AddedText::default() }));
-        assert_eq!(r.is_ok(), baya_pdf_fonts::document_hebrew_font(false).is_some(), "{:?}: {r:?}", s.chars().take(12).collect::<String>());
+        assert_eq!(r.is_ok(), skaf_fonts::document_hebrew_font(false).is_some(), "{:?}: {r:?}", s.chars().take(12).collect::<String>());
     }
 }
 
 /// The `PCAr` font names in page `page`'s resources.
 fn arabic_font_names(doc: &Document, page: usize) -> Vec<String> {
-    let p = &baya_pdf_model::pages(doc)[page];
+    let p = &skaf_model::pages(doc)[page];
     let Some(res) = p.dict.get(b"Resources").map(|r| doc.resolve(r)) else { return vec![] };
     let Some(fonts) = res.as_dict().and_then(|r| r.get(b"Font")).map(|f| doc.resolve(f)) else { return vec![] };
     fonts.as_dict().unwrap().iter().map(|(k, _)| String::from_utf8_lossy(k).into_owned()).filter(|k| k.starts_with("PCAr")).collect()
@@ -2688,7 +2688,7 @@ fn arabic_font_names(doc: &Document, page: usize) -> Vec<String> {
 /// The page's own content stream also has a `Tj`, so the added stream is found by tag, not by
 /// searching for `Tj`.
 fn added_stream(doc: &Document, page: usize) -> Option<String> {
-    let p = &baya_pdf_model::pages(doc)[page];
+    let p = &skaf_model::pages(doc)[page];
     let c = p.dict.get(b"Contents").cloned()?;
     let resolved = doc.resolve(&c);
     let list = match resolved.as_ref() {
@@ -2713,7 +2713,7 @@ fn font_has_font_file(doc: &Document, font: &Dict) -> bool {
 fn arabic_items_keep_their_own_fonts_through_saves_updates_and_deletes() {
     let mut doc = fixture();
     let text = AddedText { rect: [72.0, 600.0, 400.0, 700.0], text: "مرحبا".into(), size: 14.0, ..AddedText::default() };
-    if baya_pdf_fonts::document_arabic_font().is_none() {
+    if skaf_fonts::document_arabic_font().is_none() {
         // An item that already holds Arabic (stored by an older version, drawn as "?") can still
         // be moved and retyped without the face.
         add_content(&mut doc, 0, &Content::Text(AddedText { text: "x".into(), ..text.clone() })).unwrap();
@@ -2729,13 +2729,13 @@ fn arabic_items_keep_their_own_fonts_through_saves_updates_and_deletes() {
     }
     let mut res = Dict::new();
     res.set(b"Font".to_vec(), Object::Dict(taken));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(res))).unwrap();
     add_content(&mut doc, 0, &Content::Text(text.clone())).unwrap();
     add_content(&mut doc, 0, &Content::Text(AddedText { text: "شكرا".into(), rect: [72.0, 500.0, 400.0, 520.0], ..text.clone() })).unwrap();
     let names = arabic_font_names(&doc, 0);
     assert_eq!(names.len(), 1_999 + 2, "nothing replaced");
-    let p = &baya_pdf_model::pages(&doc)[0];
+    let p = &skaf_model::pages(&doc)[0];
     let fonts = doc.resolve(p.dict.get(b"Resources").unwrap()).as_dict().unwrap().get(b"Font").cloned().unwrap();
     let fonts = doc.resolve(&fonts).as_dict().unwrap().clone();
     assert_eq!(fonts.iter().filter(|(_, v)| v.as_name() == Some(&b"Taken"[..])).count(), 1_999);
@@ -2766,7 +2766,7 @@ fn odd_arabic_text_never_panics() {
     let long = "بسم الله ".repeat(2_000);
     for s in ["\u{202E}ب\u{064B}\u{064B} (]", "\u{064B}", "ا\u{200F}\u{2067}b\u{2069}", "ا\n\nب\tc", "ﷺ ١٢٣ 456", long.as_str()] {
         let r = add_content(&mut doc, 0, &Content::Text(AddedText { rect: [0.0, 800.0, 300.0, 780.0], text: s.into(), ..AddedText::default() }));
-        assert_eq!(r.is_ok(), baya_pdf_fonts::document_arabic_font().is_some(), "{:?}: {r:?}", s.chars().take(12).collect::<String>());
+        assert_eq!(r.is_ok(), skaf_fonts::document_arabic_font().is_some(), "{:?}: {r:?}", s.chars().take(12).collect::<String>());
     }
     // U+2029 and U+0085 (paragraph and line separators) have no WinAnsi code, so the standard font
     // would draw them as `?`: refused, by name, rather than written (#125). Laying it out still
@@ -2777,11 +2777,11 @@ fn odd_arabic_text_never_panics() {
         &Content::Text(AddedText { rect: [0.0, 800.0, 300.0, 780.0], text: "ا\u{2029}ب\rc\u{85}د\n".into(), ..AddedText::default() }),
     );
     assert!(r.is_err(), "{r:?}");
-    if baya_pdf_fonts::document_arabic_font().is_some() {
+    if skaf_fonts::document_arabic_font().is_some() {
         assert!(matches!(&r, Err(EditError::Invalid(m)) if m.contains("U+2029") || m.contains("U+0085")), "{r:?}");
     }
     // A character the face lacks is an error that names it, not a box or a crash.
-    if baya_pdf_fonts::document_arabic_font().is_some() && !baya_pdf_fonts::arabic_has('\u{FDFD}') {
+    if skaf_fonts::document_arabic_font().is_some() && !skaf_fonts::arabic_has('\u{FDFD}') {
         let r = add_content(
             &mut doc,
             0,
@@ -2850,7 +2850,7 @@ fn edit_lines_in_a_type3_font_are_as_high_as_their_glyphs() {
                 .unwrap()
                 .1,
             );
-            let p = baya_pdf_model::pages(&doc)[0].obj;
+            let p = skaf_model::pages(&doc)[0].obj;
             doc.update_dict(p, |d| {
                 d.set(
                     b"Resources".to_vec(),
@@ -2965,7 +2965,7 @@ fn tracked_text_positions_do_not_count_character_spacing_twice() {
             let mut x = 72.0;
             for c in expected.chars() {
                 content.push_str(&format!("1 0 0 1 {x:.4} 700 Tm ({c}) Tj "));
-                x += baya_pdf_fonts::helvetica_width(&c.to_string(), 10.0) + 2.0001;
+                x += skaf_fonts::helvetica_width(&c.to_string(), 10.0) + 2.0001;
             }
             content.push_str("ET Q");
             let doc = text_page(&content);
@@ -3002,7 +3002,7 @@ fn descriptor_text_page() -> Document {
 
 /// The Japanese fallback face comes from craft-fonts, an optional build input.
 fn without_craft_fonts(test: &str) -> bool {
-    if baya_pdf_fonts::document_japanese_font().is_some() {
+    if skaf_fonts::document_japanese_font().is_some() {
         return false;
     }
     eprintln!("skipping {test}: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
@@ -3035,7 +3035,7 @@ fn styled_text_page(base: &str) -> Document {
 }
 
 fn fallback_paths(doc: &Document) -> Vec<Vec<u8>> {
-    let p = baya_pdf_model::pages(doc).swap_remove(0);
+    let p = skaf_model::pages(doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     let font = doc.resolve(fonts.as_dict().unwrap().get(b"PCJp").unwrap());
@@ -3064,7 +3064,7 @@ fn japanese_line_fallback_uses_real_source_family_and_weight() {
     text::replace_line(&mut bold, 0, 0, replacement).unwrap();
     text::replace_line(&mut serif, 0, 0, replacement).unwrap();
     assert_ne!(fallback_paths(&sans), fallback_paths(&serif), "sans source must not use Mincho outlines");
-    if baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
+    if skaf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
         assert_ne!(fallback_paths(&sans), fallback_paths(&bold), "bold must change the actual glyph paths");
     }
     for doc in [&sans, &bold, &serif] {
@@ -3099,7 +3099,7 @@ fn japanese_paragraph_fallback_honors_requested_family_and_weight() {
     )
     .unwrap();
     assert_ne!(fallback_paths(&regular), fallback_paths(&serif), "requested serif must change actual outlines");
-    if baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
+    if skaf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
         assert_ne!(fallback_paths(&regular), fallback_paths(&bold), "requested bold must change actual outlines");
         let mut source_bold = styled_text_page("Helvetica-Bold");
         text::replace_block(&mut source_bold, 0, 0, replacement).unwrap();
@@ -3116,7 +3116,7 @@ fn japanese_fallback_reports_the_face_after_save_and_reopen() {
         return;
     }
     // F2 is (a subset of) Arial: a regular sans face, so the fallback is the regular Gothic.
-    let face = baya_pdf_fonts::document_japanese_font_for_style(false, false).unwrap();
+    let face = skaf_fonts::document_japanese_font_for_style(false, false).unwrap();
     let expected = format!("{}-{}", face.family, face.style).replace(' ', "");
     for paragraph in [false, true] {
         let mut doc = text_page("BT /F2 12 Tf 72 700 Td (ab) Tj ET");
@@ -3138,7 +3138,7 @@ fn japanese_fallback_reports_the_face_after_save_and_reopen() {
 #[test]
 #[ignore = "manual mixed-script rewrite timing probe; run with --ignored --nocapture"]
 fn mixed_script_paragraph_rewrite_timing_probe() {
-    assert!(baya_pdf_fonts::document_japanese_font().is_some(), "the timing probe requires the release-pinned craft-fonts input");
+    assert!(skaf_fonts::document_japanese_font().is_some(), "the timing probe requires the release-pinned craft-fonts input");
     for (repeats, width) in [(32, 480.0), (512, 480.0), (2048, 480.0), (512, 14_400.0)] {
         let draft = "The quick brown fox шалом ".repeat(repeats);
         let mut samples = Vec::new();
@@ -3207,7 +3207,7 @@ fn mixed_script_cached_widths_follow_each_rewrite_state() {
         assert_eq!(doc.get(craft_pdf::cos::ObjRef::new(if resource == "F1" { 5 } else { 6 }, 0)).as_ref(), &original_font);
         let lines = text::text_lines(&doc, 0).unwrap();
         assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].text.split_whitespace().collect::<Vec<_>>(), draft.split_whitespace().collect::<Vec<_>>());
-        let page = baya_pdf_model::pages(&doc).remove(0);
+        let page = skaf_model::pages(&doc).remove(0);
         let fonts = doc.dict(doc.dict(page.dict.get(b"Resources").unwrap()).unwrap().get(b"Font").unwrap()).unwrap();
         let ops = craft_pdf::cos::content::parse(&page_content_bytes(&doc, 0)).ops;
         let underlines: Vec<_> = ops.iter().filter(|op| op.is("m") || op.is("l")).collect();
@@ -3222,7 +3222,7 @@ fn mixed_script_cached_widths_follow_each_rewrite_state() {
                     if line.text.chars().any(|ch| ch.is_ascii_alphabetic()) {
                         assert_eq!(line.font, resource);
                     }
-                    let m = baya_pdf_fonts::pdf::Metrics::from_dict(&doc, &doc.dict(fonts.get(line.font.as_bytes()).unwrap()).unwrap());
+                    let m = skaf_fonts::pdf::Metrics::from_dict(&doc, &doc.dict(fonts.get(line.font.as_bytes()).unwrap()).unwrap());
                     let bytes = m.encode(&line.text).unwrap_or_else(|| panic!("saved font {} cannot encode {line:?}", m.base_font));
                     m.codes(&bytes).iter().map(|(code, _)| m.width(*code) * size + spacing).sum::<f64>() * scale / 100.0
                 })
@@ -3326,7 +3326,7 @@ fn mixed_script_runs_use_source_and_fallback_advances_for_alignment() {
         let lines = text::text_lines(&doc, 0).unwrap();
         assert_eq!(text::text_blocks(&doc, 0).unwrap()[0].text, draft);
         assert_eq!((lines[0].font.as_str(), lines[2].font.as_str()), (resource, resource));
-        let page = baya_pdf_model::pages(&doc).remove(0);
+        let page = skaf_model::pages(&doc).remove(0);
         let resources = doc.dict(page.dict.get(b"Resources").unwrap()).unwrap();
         let fonts = doc.dict(resources.get(b"Font").unwrap()).unwrap();
         let advances: Vec<f64> = lines
@@ -3334,7 +3334,7 @@ fn mixed_script_runs_use_source_and_fallback_advances_for_alignment() {
             .zip([prefix, "шалом", suffix])
             .map(|(line, part)| {
                 let font = doc.dict(fonts.get(line.font.as_bytes()).unwrap()).unwrap();
-                let m = baya_pdf_fonts::pdf::Metrics::from_dict(&doc, &font);
+                let m = skaf_fonts::pdf::Metrics::from_dict(&doc, &font);
                 let bytes = m.encode(part).unwrap();
                 (m.codes(&bytes).iter().map(|(c, _)| m.width(*c) * 12.0).sum::<f64>() + part.chars().count() as f64 * 1.25) * 0.8
             })
@@ -3364,8 +3364,8 @@ fn cyrillic_in_a_serif_line_falls_back_to_a_face_that_has_it() {
         return;
     }
     let replacement = "Привет, world";
-    let has_all = |f: &baya_pdf_fonts::EmbeddedFace| replacement.chars().all(|ch| baya_pdf_fonts::japanese_glyph_from(f, ch).is_ok());
-    if !baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.has_script("Jpan") && has_all(f)) {
+    let has_all = |f: &skaf_fonts::EmbeddedFace| replacement.chars().all(|ch| skaf_fonts::japanese_glyph_from(f, ch).is_ok());
+    if !skaf_fonts::CRAFT_FONTS.iter().any(|f| f.has_script("Jpan") && has_all(f)) {
         eprintln!("skipping: no Japanese fallback face has Cyrillic");
         return;
     }
@@ -3446,8 +3446,8 @@ fn cyrillic_the_japanese_faces_carry_keeps_them() {
     if without_craft_fonts("cyrillic_the_japanese_faces_carry_keeps_them") {
         return;
     }
-    let face = baya_pdf_fonts::document_japanese_font_for_style(false, false).unwrap();
-    if baya_pdf_fonts::japanese_glyph_from(face, 'ф').is_err() {
+    let face = skaf_fonts::document_japanese_font_for_style(false, false).unwrap();
+    if skaf_fonts::japanese_glyph_from(face, 'ф').is_err() {
         eprintln!("skipping: the Japanese fallback face has no Cyrillic");
         return;
     }
@@ -3473,10 +3473,10 @@ fn japanese_paragraph_uses_unicode_type3_fallback() {
 /// whichever face an edit picks has them all. Without craft-fonts there are no faces, every character
 /// passes, and the text is still long.
 fn covered_japanese_chars(n: usize) -> String {
-    let faces = baya_pdf_fonts::document_japanese_fonts_for_style(false, false);
+    let faces = skaf_fonts::document_japanese_fonts_for_style(false, false);
     (0x4E00..0xA000)
         .filter_map(char::from_u32)
-        .filter(|ch| faces.iter().all(|face| baya_pdf_fonts::japanese_glyph_from(face, *ch).is_ok()))
+        .filter(|ch| faces.iter().all(|face| skaf_fonts::japanese_glyph_from(face, *ch).is_ok()))
         .take(n)
         .collect()
 }
@@ -3499,7 +3499,7 @@ fn fallback_fonts_nothing_shows_any_more_leave_with_a_rewrite() {
         Dict::from_iter([(b"Subtype".to_vec(), Object::name("Form")), (b"BBox".to_vec(), Object::Array(vec![Object::Int(0); 4]))]),
         b"BT /PCJp2 12 Tf ET".to_vec(),
     )));
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let mut fonts = Dict::from_iter([(b"F1".to_vec(), Object::Ref(craft_pdf::cos::ObjRef::new(5, 0)))]);
     for (name, font) in [("PCJp", unused), ("PCJp1", page_shown), ("PCJp2", form_shown), ("PCJpOther", own)] {
         fonts.set(name.as_bytes().to_vec(), Object::Ref(font));
@@ -3510,7 +3510,7 @@ fn fallback_fonts_nothing_shows_any_more_leave_with_a_rewrite() {
     ]);
     doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(resources.clone()))).unwrap();
     let names = |doc: &Document| {
-        let page = baya_pdf_model::pages(doc).remove(0);
+        let page = skaf_model::pages(doc).remove(0);
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
         let mut names: Vec<String> =
             doc.resolve(res.get(b"Font").unwrap()).as_dict().unwrap().iter().map(|(n, _)| String::from_utf8_lossy(n).into_owned()).collect();
@@ -3533,7 +3533,7 @@ fn fallback_fonts_nothing_shows_any_more_leave_with_a_rewrite() {
         ]),
         b"not deflate data".to_vec(),
     )));
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let fonts = Dict::from_iter([(b"F1".to_vec(), Object::Ref(craft_pdf::cos::ObjRef::new(5, 0))), (b"PCJp".to_vec(), Object::Ref(unused))]);
     let resources = Dict::from_iter([
         (b"Font".to_vec(), Object::Dict(fonts)),
@@ -3548,7 +3548,7 @@ fn fallback_fonts_nothing_shows_any_more_leave_with_a_rewrite() {
 fn rewriting_japanese_twice_keeps_only_the_fallback_fonts_it_shows() {
     let mut doc = text_page("BT /F1 12 Tf 72 700 Td (Hello) Tj ET");
     if text::rewrite_block(&mut doc, 0, 0, Some("日本語の文章"), &text::BlockStyle::default()).is_err() {
-        assert!(baya_pdf_fonts::document_japanese_font().is_none());
+        assert!(skaf_fonts::document_japanese_font().is_none());
         eprintln!("built without a craft-fonts Japanese face: the Type 3 path is checked with CRAFT_FONTS_DIR");
         return;
     }
@@ -3564,7 +3564,7 @@ fn rewriting_japanese_twice_keeps_only_the_fallback_fonts_it_shows() {
 
 /// The page's Type 3 fallback fonts (`PCJp`, `PCJp1`, ...) by resource name.
 fn fallback_fonts(doc: &Document) -> Vec<(Vec<u8>, Dict)> {
-    let p = baya_pdf_model::pages(doc).swap_remove(0);
+    let p = skaf_model::pages(doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     fonts
@@ -3657,7 +3657,7 @@ fn styled_fallback_batches_keep_face_choices_and_range_styles() {
     if without_craft_fonts("styled_fallback_batches_keep_face_choices_and_range_styles") {
         return;
     }
-    if !baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
+    if !skaf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
         eprintln!("skipping: no bold Gothic face");
         return;
     }
@@ -3691,7 +3691,7 @@ fn styled_fallback_batches_keep_face_choices_and_range_styles() {
     let mut summary: Vec<_> = fonts
         .iter()
         .map(|(_, f)| {
-            let face = baya_pdf_fonts::pdf::Metrics::from_dict(&doc, f).base_font;
+            let face = skaf_fonts::pdf::Metrics::from_dict(&doc, f).base_font;
             let count = doc.dict(f.get(b"CharProcs").unwrap()).unwrap().len();
             (face, count)
         })
@@ -3739,7 +3739,7 @@ fn styled_fallback_same_base_font_and_character_keep_both_weights() {
     if without_craft_fonts("styled_fallback_same_base_font_and_character_keep_both_weights") {
         return;
     }
-    if !baya_pdf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
+    if !skaf_fonts::CRAFT_FONTS.iter().any(|f| f.family == "BIZ UDPGothic" && f.style == "Bold") {
         eprintln!("skipping: no bold Gothic face");
         return;
     }
@@ -3772,7 +3772,7 @@ fn styled_fallback_same_base_font_and_character_keep_both_weights() {
     text::replace_block(&mut doc, 0, 0, "alpha ш beta ш").unwrap();
     let doc = reopen(&doc);
     let fonts = fallback_fonts(&doc);
-    let mut names: Vec<_> = fonts.iter().map(|(_, f)| baya_pdf_fonts::pdf::Metrics::from_dict(&doc, f).base_font).collect();
+    let mut names: Vec<_> = fonts.iter().map(|(_, f)| skaf_fonts::pdf::Metrics::from_dict(&doc, f).base_font).collect();
     names.sort();
     assert_eq!(names, ["BIZUDPGothic-Bold", "BIZUDPGothic-Regular"]);
     let outlines: Vec<_> = fonts
@@ -3822,10 +3822,10 @@ fn japanese_replacement_missing_a_glyph_after_240_changes_nothing() {
         return;
     }
     // The first CJK character that no face draws: the 242nd unique character, in a second font.
-    let faces = baya_pdf_fonts::document_japanese_fonts_for_style(false, false);
+    let faces = skaf_fonts::document_japanese_fonts_for_style(false, false);
     let missing = (0x4E00u32..0x9FFF)
         .filter_map(char::from_u32)
-        .find(|ch| faces.iter().all(|face| baya_pdf_fonts::japanese_glyph_from(face, *ch).is_err()))
+        .find(|ch| faces.iter().all(|face| skaf_fonts::japanese_glyph_from(face, *ch).is_err()))
         .expect("some CJK character is outside every face");
     let replacement = format!("{}{missing}", covered_japanese_chars(241));
     let mut doc = text_page("BT /F2 12 Tf 72 700 Td (ab) Tj ET");
@@ -3990,7 +3990,7 @@ fn cyrillic_replacement_in_a_serif_line_uses_a_face_with_the_letters() {
 
 /// The `/Widths` of the page's Type 3 fallback font, for its Cyrillic letters.
 fn fallback_widths(doc: &Document) -> Vec<f64> {
-    let p = baya_pdf_model::pages(doc).swap_remove(0);
+    let p = skaf_model::pages(doc).swap_remove(0);
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     let font = doc.resolve(fonts.as_dict().unwrap().get(b"PCJp").unwrap());
@@ -4028,7 +4028,7 @@ fn japanese_edit_without_craft_fonts_is_a_clear_error() {
     let before = page_content_bytes(&doc, 0);
     let line = text::replace_line(&mut doc, 0, 0, "日本語の文字");
     let block = text::replace_block(&mut doc, 0, 0, "日本語の文字");
-    if baya_pdf_fonts::document_japanese_font().is_some() {
+    if skaf_fonts::document_japanese_font().is_some() {
         eprintln!("built with craft-fonts: the Japanese edits succeed (checked by the tests above)");
         assert!(line.is_ok() && block.is_ok());
         return;
@@ -4127,7 +4127,7 @@ fn skia_subset_page() -> Document {
         (b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(cid_font)])),
         (b"ToUnicode".to_vec(), Object::Ref(unicode)),
     ]);
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let fonts = Dict::from_iter([(b"F3".to_vec(), Object::Dict(font))]);
     doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
     doc
@@ -4177,7 +4177,7 @@ fn a_long_draft_in_a_font_without_a_space_works_out_the_space_width_once() {
         (b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(cid_font)])),
         (b"ToUnicode".to_vec(), Object::Ref(unicode)),
     ]);
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let fonts = Dict::from_iter([(b"F3".to_vec(), Object::Dict(font))]);
     doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
     let blocks = text::text_blocks(&doc, 0).unwrap();
@@ -5412,7 +5412,7 @@ fn narrowing_then_widening_keeps_a_typed_double_space() {
 /// them. Checked on both the single-style rewrite path and the row-editor (mixed-style) path.
 #[test]
 fn narrowing_then_widening_a_japanese_word_adds_no_space() {
-    if baya_pdf_fonts::document_japanese_font().is_none() {
+    if skaf_fonts::document_japanese_font().is_none() {
         eprintln!("skipping narrowing_then_widening_a_japanese_word_adds_no_space: built without craft-fonts (set CRAFT_FONTS_DIR)");
         return;
     }
@@ -5531,7 +5531,7 @@ fn paragraphs_are_found_and_rewrapped() {
     assert_eq!(blocks[0].lines, [0, 1, 2]);
     let width = blocks[0].rect[2] - blocks[0].rect[0];
     let next = blocks[1].rect;
-    let long = "Baya PDF rewraps a paragraph to its own width when its text changes, keeping the font, size, colour and line spacing.";
+    let long = "Skaf rewraps a paragraph to its own width when its text changes, keeping the font, size, colour and line spacing.";
     assert_eq!(text::replace_block(&mut doc, 0, 0, long).unwrap().substituted, None);
     let doc = reopen(&doc);
     let lines = text::text_lines(&doc, 0).unwrap();
@@ -5588,7 +5588,7 @@ fn a_wrapped_list_item_keeps_its_continuation_and_the_items_after_it() {
 }
 
 fn page_content_bytes(doc: &Document, page: usize) -> Vec<u8> {
-    let p = baya_pdf_model::pages(doc).swap_remove(page);
+    let p = skaf_model::pages(doc).swap_remove(page);
     let c = p.dict.get(b"Contents").unwrap();
     match &*doc.resolve(c) {
         craft_pdf::cos::Object::Stream(s) => s.decoded().unwrap(),
@@ -5779,9 +5779,8 @@ fn moving_an_image_moves_its_own_clip_too() {
 /// Dark pixels of page 0 (an 800 pt page rendered at scale 1) inside user-space box `r`.
 fn ink_in(doc: &Document, r: [f64; 4]) -> usize {
     let bytes = write_incremental(doc, &SaveOptions::default()).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(bytes), baya_pdf_render::RenderConfig::default());
-    let page =
-        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(bytes), skaf_render::RenderConfig::default());
+    let page = renderer.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let mut dark = 0;
     for y in (800.0 - r[3]) as u32..(800.0 - r[1]) as u32 {
         for x in r[0] as u32..r[2] as u32 {
@@ -6067,7 +6066,7 @@ fn deleting_a_page_image_keeps_it_when_a_nested_resource_less_form_inherits_it()
     form.set(b"Resources".to_vec(), Object::Null);
     let inner = doc.add(Object::Stream(Stream::flate(form.clone(), b"/Im0 Do")));
     let outer = doc.add(Object::Stream(Stream::flate(form, b"/Inner Do")));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let mut resources = doc.get(page).as_dict().unwrap().get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
     let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
     xobjects.set(b"Inner".to_vec(), Object::Ref(inner));
@@ -6094,7 +6093,7 @@ fn deleting_an_image_with_too_many_aliases_skips_optional_pruning() {
     let mut doc = image_page();
     let image = images::page_images(&doc, 0).unwrap()[0].object.unwrap();
     doc.set(image, Object::Stream(identifiable_test_image(PRIVATE)));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -6115,7 +6114,7 @@ fn deleting_an_image_with_too_many_aliases_skips_optional_pruning() {
 }
 
 fn set_image_content(doc: &mut Document, page: usize, pieces: &[&[u8]]) {
-    let page = baya_pdf_model::pages(doc)[page].obj;
+    let page = skaf_model::pages(doc)[page].obj;
     let contents = pieces.iter().map(|data| Object::Ref(doc.add(Object::Stream(Stream::flate(Dict::new(), data))))).collect::<Vec<_>>();
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).unwrap();
 }
@@ -6146,7 +6145,7 @@ fn image_pruning_fixture(blank_resources: Option<Option<Object>>, font_count: us
     }
     if font_count > 0 {
         let mut fonts = doc
-            .get(baya_pdf_model::pages(&doc)[0].obj)
+            .get(skaf_model::pages(&doc)[0].obj)
             .as_dict()
             .and_then(|d| d.get(b"Resources"))
             .and_then(Object::as_dict)
@@ -6165,7 +6164,7 @@ fn image_pruning_fixture(blank_resources: Option<Option<Object>>, font_count: us
             ])));
             fonts.set(format!("ReviewFont{index}").into_bytes(), Object::Ref(font));
         }
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
             resources.set(b"Font".to_vec(), Object::Dict(fonts));
@@ -6193,7 +6192,7 @@ fn deleted_image_is_kept_when_reachable_through_each_non_page_consumer() {
         font.set(b"Subtype".to_vec(), Object::name("Type3"));
         font.set(b"CharProcs".to_vec(), Object::Dict(charprocs));
         let font = doc.add(Object::Dict(font));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             let mut fonts = resources.get(b"Font").and_then(Object::as_dict).cloned().unwrap();
@@ -6220,7 +6219,7 @@ fn deleted_image_is_kept_when_reachable_through_each_non_page_consumer() {
         soft_mask.set(b"G".to_vec(), Object::Ref(form));
         let mut gs = Dict::new();
         gs.set(b"SMask".to_vec(), Object::Dict(soft_mask));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             let mut states = Dict::new();
@@ -6251,7 +6250,7 @@ fn deleted_image_is_kept_when_reachable_through_each_non_page_consumer() {
             pattern_dict.set(key.to_vec(), value);
         }
         let pattern = doc.add(Object::Stream(Stream::flate(pattern_dict, b"/Im0 Do")));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             let mut patterns = Dict::new();
@@ -6283,7 +6282,7 @@ fn deleted_image_is_kept_when_reachable_through_each_non_page_consumer() {
         ap.set(b"D".to_vec(), Object::Dict(states));
         let mut annotation = Dict::new();
         annotation.set(b"AP".to_vec(), Object::Dict(ap));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(vec![Object::Dict(annotation)]))).unwrap();
         images::change_image(&mut doc, 0, 0, &images::ImageChange::Delete).unwrap();
         assert!(write_full(&doc, &SaveOptions::default()).unwrap().windows(PRIVATE.len()).any(|w| w == PRIVATE));
@@ -6317,7 +6316,7 @@ fn deleted_image_census_joins_content_pieces_and_checks_each_page_scope() {
         ]),
         b"/Im0 Do",
     )));
-    let page0 = baya_pdf_model::pages(&doc)[0].obj;
+    let page0 = skaf_model::pages(&doc)[0].obj;
     let mut res0 = doc.get(page0).as_dict().unwrap().get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
     let mut xo0 = res0.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
     xo0.set(b"Target".to_vec(), Object::Ref(target));
@@ -6387,7 +6386,7 @@ fn extgstate_selected_type3_font_keeps_its_glyph_image_after_page_image_delete()
     }
     let font = doc.add(Object::Dict(font_dict));
     let ext_gstate = Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Array(vec![Object::Ref(font), Object::Int(10)]))]));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         resources.set(b"ExtGState".to_vec(), Object::Dict(Dict::from_iter([(b"GS".to_vec(), ext_gstate)])));
@@ -6400,7 +6399,7 @@ fn extgstate_selected_type3_font_keeps_its_glyph_image_after_page_image_delete()
     let bytes = write_full(&doc, &SaveOptions::default()).unwrap();
     assert!(bytes.windows(PRIVATE.len()).any(|w| w == PRIVATE));
     let saved = Document::open(Arc::new(bytes)).unwrap();
-    let page = baya_pdf_model::pages(&saved)[0].clone();
+    let page = skaf_model::pages(&saved)[0].clone();
     let resources = page.dict.get(b"Resources").map(|o| saved.resolve(o)).unwrap();
     let ext_gstates = resources.as_dict().unwrap().get(b"ExtGState").map(|o| saved.resolve(o)).unwrap();
     let selected = ext_gstates.as_dict().unwrap().get(b"GS").map(|o| saved.resolve(o)).unwrap();
@@ -6436,7 +6435,7 @@ fn appearance_dictionary_dag_exhaustion_skips_optional_image_pruning() {
     }
     let appearance = Dict::from_iter([(b"N".to_vec(), Object::Ref(child))]);
     let annotation = Dict::from_iter([(b"AP".to_vec(), Object::Dict(appearance))]);
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(vec![Object::Dict(annotation)]))).unwrap();
 
     images::change_image(&mut doc, 0, 0, &images::ImageChange::Delete).unwrap();
@@ -6462,7 +6461,7 @@ fn unused_image_mask_dependency_is_removed_before_full_save() {
     let mut alternate_owner = identifiable_test_image(b"INACTIVE_ALTERNATE_OWNER");
     alternate_owner.dict.set(b"Alternates".to_vec(), Object::Array(vec![Object::Dict(alternate)]));
     let alternate_owner = doc.add(Object::Stream(alternate_owner));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -6561,7 +6560,7 @@ fn rewrite_entry_budget_failure_keeps_earlier_staged_image_mappings() {
         ]),
         b"",
     )));
-    let page = baya_pdf_model::pages(&source)[0].obj;
+    let page = skaf_model::pages(&source)[0].obj;
     source
         .update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
@@ -6608,7 +6607,7 @@ fn image_mask_dependency_keeps_a_deleted_image_live() {
     chain_owner.set(b"SMask".to_vec(), Object::Ref(dependent));
     let chain_owner = doc.add(Object::Stream(Stream::from_raw(chain_owner, vec![1])));
     set_image_content(&mut doc, 0, &[b"q 200 0 0 100 100 100 cm /Im0 Do Q /Source Do"]);
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -6637,7 +6636,7 @@ fn malformed_extgstate_soft_masks_skip_optional_image_pruning() {
         doc.set(target, Object::Stream(identifiable_test_image(PRIVATE)));
         let mut gs = Dict::new();
         gs.set(b"SMask".to_vec(), mask);
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             resources.set(b"ExtGState".to_vec(), Object::Dict(Dict::from_iter([(b"GS".to_vec(), Object::Dict(gs))])));
@@ -6661,7 +6660,7 @@ fn malformed_extgstate_soft_masks_skip_optional_image_pruning() {
     doc.set(target, Object::Stream(identifiable_test_image(PRIVATE)));
     let mut gs = Dict::new();
     gs.set(b"SMask".to_vec(), Object::name("None"));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         resources.set(b"ExtGState".to_vec(), Object::Dict(Dict::from_iter([(b"GS".to_vec(), Object::Dict(gs))])));
@@ -6695,7 +6694,7 @@ fn image_typed_soft_mask_group_skips_optional_image_pruning() {
     soft_mask.set(b"G".to_vec(), Object::Ref(group));
     let mut gs = Dict::new();
     gs.set(b"SMask".to_vec(), Object::Dict(soft_mask));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         resources.set(b"ExtGState".to_vec(), Object::Dict(Dict::from_iter([(b"GS".to_vec(), Object::Dict(gs))])));
@@ -6750,7 +6749,7 @@ fn image_alternate_dependency_keeps_a_deleted_image_live() {
     primary.dict.set(b"Alternates".to_vec(), Object::Array(vec![Object::Dict(alternate)]));
     let primary = doc.add(Object::Stream(primary));
     set_image_content(&mut doc, 0, &[b"q 200 0 0 100 100 100 cm /Im0 Do Q /Source Do"]);
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -6826,7 +6825,7 @@ fn deleting_an_image_prunes_unused_aliases_when_no_alias_is_drawn_and_keeps_live
     let mut doc = image_page();
     let image = images::page_images(&doc, 0).unwrap()[0].object.unwrap();
     doc.set(image, Object::Stream(identifiable_test_image(ALIASED)));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -6845,7 +6844,7 @@ fn deleting_an_image_prunes_unused_aliases_when_no_alias_is_drawn_and_keeps_live
     let mut doc = image_page_with("q 200 0 0 100 100 100 cm /Im0 Do Q /Alias Do");
     let image = images::page_images(&doc, 0).unwrap()[0].object.unwrap();
     doc.set(image, Object::Stream(identifiable_test_image(ALIASED)));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap();
@@ -7599,9 +7598,8 @@ fn nested_soft_masks_replay_in_correct_order_and_effective_mask_is_rendered() {
 
     // 3. Rendered-pixel assertion: render output and verify Mask B (left 50x100) is effective, not Mask A (bottom 100x50)
     let pdf_bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes), baya_pdf_render::RenderConfig::default());
-    let page =
-        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(pdf_bytes), skaf_render::RenderConfig::default());
+    let page = renderer.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let px = |x: u32, y: u32| {
         let idx = ((y * page.width + x) * 4) as usize;
         page.rgba[idx..idx + 4].to_vec()
@@ -7671,13 +7669,9 @@ fn non_identity_cm_before_gs_preserves_mask_coordinates_and_rendering() {
 
     // Render baseline before reordering
     let pdf_bytes_before = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let mut renderer_before = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes_before), baya_pdf_render::RenderConfig::default());
-    let page_before = renderer_before.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut renderer_before = skaf_render::PageRenderer::new(Arc::new(pdf_bytes_before), skaf_render::RenderConfig::default());
+    let page_before =
+        renderer_before.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let px_before = |x: u32, y: u32| {
         let idx = ((y * page_before.width + x) * 4) as usize;
         page_before.rgba[idx..idx + 4].to_vec()
@@ -7709,13 +7703,9 @@ fn non_identity_cm_before_gs_preserves_mask_coordinates_and_rendering() {
 
     // 3. Render reopened document and assert non-overlapping pixels remain unchanged
     let pdf_bytes_after = write_incremental(&reopened_doc, &SaveOptions::default()).unwrap();
-    let mut renderer_after = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes_after), baya_pdf_render::RenderConfig::default());
-    let page_after = renderer_after.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut renderer_after = skaf_render::PageRenderer::new(Arc::new(pdf_bytes_after), skaf_render::RenderConfig::default());
+    let page_after =
+        renderer_after.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let px_after = |x: u32, y: u32| {
         let idx = ((y * page_after.width + x) * 4) as usize;
         page_after.rgba[idx..idx + 4].to_vec()
@@ -7863,7 +7853,7 @@ fn ungrouping_form_artwork_makes_its_text_editable() {
     assert_eq!(*doc.get(artwork), *original, "the form object is untouched");
     assert_eq!(texts(&doc, 1), ["Caption"], "page 2 shared the content stream and keeps drawing the form");
     assert_eq!(images::page_images(&doc, 1).unwrap().len(), 2);
-    let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+    let page = skaf_model::pages(&doc).into_iter().next().unwrap();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
     assert_eq!(fonts.get(b"F1"), Some(&Object::Ref(craft_pdf::cos::ObjRef::new(8, 0))), "the page's F1 is kept");
@@ -7982,7 +7972,7 @@ fn ungroup_refuses_a_group_blending_in_another_colour_space() {
     let ungroup = |cs: Option<&str>, page_cs: Option<&str>| {
         let (mut doc, _) = page_with_form(&[("Group", group(cs))], fill, "", None);
         if let Some(page_cs) = page_cs {
-            let page = baya_pdf_model::pages(&doc)[0].obj;
+            let page = skaf_model::pages(&doc)[0].obj;
             doc.update_dict(page, |d| d.set(b"Group".to_vec(), group(Some(page_cs)))).unwrap();
         }
         images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup)
@@ -8072,7 +8062,7 @@ fn ungroup_refuses_a_form_with_its_own_default_colour_space() {
 #[test]
 fn ungroup_allows_a_form_whose_default_colour_space_matches_the_page() {
     let check = |doc: &Document, page_entry: &Object| {
-        let page = baya_pdf_model::pages(doc).into_iter().next().unwrap();
+        let page = skaf_model::pages(doc).into_iter().next().unwrap();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let cs = doc.resolve(res.get(b"ColorSpace").unwrap()).as_dict().cloned().unwrap();
         assert_eq!(cs.get(b"DefaultRGB"), Some(page_entry), "the page's DefaultRGB is kept");
@@ -8577,7 +8567,7 @@ fn an_edit_never_rewrites_a_content_stream_damaged_partway() {
     let (mut doc, damaged) = damaged_page();
     let texts = |doc: &Document| text::text_lines(doc, 0).unwrap().into_iter().map(|l| l.text).collect::<Vec<_>>();
     assert_eq!(texts(&doc), ["Damaged", "Whole"], "read up to the damage");
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
     let listed = contents(&doc);
 
     let refused = text::replace_line(&mut doc, 0, 0, "Edited").unwrap_err();
@@ -8610,10 +8600,10 @@ fn text_a_damaged_stream_runs_on_into_is_not_edited() {
     doc.set(craft_pdf::cos::ObjRef::new(4, 0), damaged_flate(b"0 g % a comment", b"\n"));
     let texts = |doc: &Document| text::text_lines(doc, 0).unwrap().into_iter().map(|l| l.text).collect::<Vec<_>>();
     assert_eq!(texts(&doc), ["Inside a string"], "the comment runs on into the next stream");
-    let listed = baya_pdf_model::pages(&doc)[0].dict.get(b"Contents").cloned();
+    let listed = skaf_model::pages(&doc)[0].dict.get(b"Contents").cloned();
     let refused = text::replace_line(&mut doc, 0, 0, "Edited").unwrap_err();
     assert!(refused.to_string().contains("comes after"), "{refused}");
-    assert_eq!(baya_pdf_model::pages(&doc)[0].dict.get(b"Contents").cloned(), listed);
+    assert_eq!(skaf_model::pages(&doc)[0].dict.get(b"Contents").cloned(), listed);
 }
 
 /// A content stream that doesn't decode is never written over. A partial rewrite of the page's
@@ -8627,7 +8617,7 @@ fn a_content_stream_that_does_not_decode_is_never_written_over() {
     let mut dict = craft_pdf::cos::Dict::new();
     dict.set(b"Filter".to_vec(), Object::name("NoSuchFilter"));
     doc.set(craft_pdf::cos::ObjRef::new(5, 0), craft_pdf::cos::Stream::from_raw(dict, b"0 0 1 rg 0 0 10 10 re f".to_vec()));
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
     let listed = contents(&doc);
     let refused = text::replace_block(&mut doc, 0, 0, "One.\nAlpha next row.").unwrap_err();
     assert!(refused.to_string().contains("can't be decoded"), "{refused}");
@@ -8672,7 +8662,7 @@ fn content_after_a_stream_that_does_not_decode_is_not_edited() {
         s.dict.set(b"Filter".to_vec(), Object::Ref(filter));
         doc.set(ObjRef::new(4, 0), s);
     };
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
 
     let mut doc = split_page("", "BT /F1 12 Tf 72 600 Td (After) Tj ET");
     hidden_move(&mut doc);
@@ -8697,7 +8687,7 @@ fn content_after_a_stream_that_does_not_decode_is_not_edited() {
 #[test]
 fn text_a_stream_not_read_whole_goes_on_from_is_not_edited() {
     use craft_pdf::cos::{Dict, ObjRef, Stream};
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
     // The hidden stream between the text and a stream closing it, or the page's last.
     for (damaged, last) in [(false, false), (true, false), (false, true), (true, true)] {
         let what = format!("damaged: {damaged}, last: {last}");
@@ -8732,12 +8722,12 @@ fn text_a_stream_not_read_whole_goes_on_from_is_not_edited() {
 /// the square's operands end the stream before it and only its keyword is hidden. Moving the image
 /// leaves that `cm` as it is and gives the `Do` a `cm` of its own, so the square stays, with a clip
 /// on the image too, which then stays where it is as one the square may share. A crop goes around
-/// the `Do` alone, and a crop Baya PDF put in that scope isn't removed. A scope that closes in a
+/// the `Do` alone, and a crop Skaf put in that scope isn't removed. A scope that closes in a
 /// damaged stream before its damage holds none of it: its `cm` takes the move.
 #[test]
 fn an_image_whose_scope_closes_past_a_stream_not_read_whole_moves_alone() {
     use craft_pdf::cos::{Dict, ObjRef, Stream};
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
     let first_stream = |doc: &Document| {
         let Some(Object::Array(list)) = contents(doc) else { panic!("contents {:?}", contents(doc)) };
         let Some(Object::Stream(first)) = list.first().map(|f| (*doc.resolve(f)).clone()) else { panic!("no first stream") };
@@ -8770,7 +8760,7 @@ fn an_image_whose_scope_closes_past_a_stream_not_read_whole_moves_alone() {
     let shift = images::ImageChange::Transform([1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
     for damaged in [false, true] {
         for split in [false, true] {
-            for clip in ["", "0 0 1 1 re W n ", "/BayaPDFImageCrop MP 0 0 1 1 re W n "] {
+            for clip in ["", "0 0 1 1 re W n ", "/SkafImageCrop MP 0 0 1 1 re W n "] {
                 let what = format!("damaged: {damaged}, split: {split}, clip: {clip:?}");
                 let mut doc = page(clip, damaged, split);
                 let later = later_streams(&doc);
@@ -8786,7 +8776,7 @@ fn an_image_whose_scope_closes_past_a_stream_not_read_whole_moves_alone() {
                 let first = first_stream(&doc);
                 assert!(first.starts_with("q 100 0 0 100 50 50 cm"), "{what}: nothing put at the scope's start: {first}");
 
-                if clip.contains("BayaPDFImageCrop") {
+                if clip.contains("SkafImageCrop") {
                     let mut doc = page(clip, damaged, split);
                     let listed = contents(&doc);
                     let refused = images::change_image(&mut doc, 0, 0, &images::ImageChange::RemoveCrop).unwrap_err();
@@ -8906,7 +8896,7 @@ fn images_after_a_content_stream_damaged_partway_are_not_moved() {
     let image = "q 100 0 0 100 200 200 cm /Im1 Do Q";
     let hidden_scale = || damaged_flate(b"0 g\n", b"2 0 0 2 0 0 cm");
     let shift = images::ImageChange::Transform([1.0, 0.0, 0.0, 1.0, 10.0, 0.0]);
-    let contents = |doc: &Document| baya_pdf_model::pages(doc)[0].dict.get(b"Contents").cloned();
+    let contents = |doc: &Document| skaf_model::pages(doc)[0].dict.get(b"Contents").cloned();
 
     let mut doc = two_stream_image_page("", image);
     doc.set(ObjRef::new(4, 0), hidden_scale());
@@ -9049,7 +9039,7 @@ fn justified_text_in_the_type3_fallback_stretches_its_spaces() {
     let typed = "日本語の 文章を 書きます 東京 大阪 京都 名古屋 札幌 福岡 神戸 横浜 仙台 広島 千葉 新潟 静岡 熊本 岡山 金沢";
     let style = text::BlockStyle { align: Some(added::Align::Justify), ..Default::default() };
     let rewritten = text::rewrite_block(&mut doc, 0, 0, Some(typed), &style);
-    if baya_pdf_fonts::document_japanese_font().is_none() {
+    if skaf_fonts::document_japanese_font().is_none() {
         assert!(rewritten.is_err());
         eprintln!("built without a craft-fonts Japanese face: the Type 3 path is checked with CRAFT_FONTS_DIR");
         return;
@@ -9079,7 +9069,7 @@ fn hebrew_letters_the_page_font_lacks_use_the_hebrew_face() {
     // ע and ה aren't in the page's font.
     let typed = "שלום עולם, עמוד 12 (PDF)";
     let line = text::replace_line(&mut doc, 0, 0, typed);
-    if baya_pdf_fonts::document_hebrew_font(false).is_none() {
+    if skaf_fonts::document_hebrew_font(false).is_none() {
         let Err(EditError::Invalid(msg)) = line else { panic!("expected a clear error, got {line:?}") };
         assert!(msg.contains("Hebrew fallback font") && msg.contains("CRAFT_FONTS_DIR"), "{msg}");
         assert_eq!(page_content_bytes(&doc, 0), before);
@@ -9092,7 +9082,7 @@ fn hebrew_letters_the_page_font_lacks_use_the_hebrew_face() {
     let reopened = reopen(&doc);
     assert_eq!(text::text_lines(&reopened, 0).unwrap()[0].text, typed);
     // Every glyph has an outline, so nothing is drawn as a box.
-    let p = baya_pdf_model::pages(&reopened).swap_remove(0);
+    let p = skaf_model::pages(&reopened).swap_remove(0);
     let res = reopened.resolve(p.dict.get(b"Resources").unwrap());
     let fonts = reopened.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     let font = reopened.resolve(fonts.as_dict().unwrap().get(b"PCHe").unwrap());
@@ -9153,7 +9143,7 @@ fn thai_headers_footers_and_watermarks_are_drawn_from_the_thai_face() {
         ..HeaderFooter::default()
     };
     let wm = Watermark { text: "ลับ ปั้น\nDRAFT".into(), ..Watermark::default() };
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         let mut doc = fixture();
         for err in [add_header_footer(&mut doc, &[0], &footer, false, &cx()).unwrap_err(), add_watermark(&mut doc, &[0], &wm, false).unwrap_err()] {
             assert!(matches!(&err, EditError::Invalid(m) if m.contains("Thai") && m.contains("CRAFT_FONTS_DIR")), "{err:?}");
@@ -9171,7 +9161,7 @@ fn thai_headers_footers_and_watermarks_are_drawn_from_the_thai_face() {
     for page in 0..2 {
         let drawn = streams(&doc, page).concat();
         assert!(drawn.contains("/PCTh") && drawn.contains("(DRAFT) Tj") && !drawn.contains("(?"), "{drawn}");
-        let p = &baya_pdf_model::pages(&doc)[page];
+        let p = &skaf_model::pages(&doc)[page];
         let res = doc.resolve(p.dict.get(b"Resources").unwrap());
         let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap()).as_dict().unwrap().clone();
         let thai: Vec<_> = fonts.iter().filter(|(k, _)| k.starts_with(b"PCTh")).map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -9233,7 +9223,7 @@ fn page_text_the_standard_fonts_cant_draw_is_refused() {
     // U+061C is in the Arabic block but is a direction mark that's dropped, not shaped: it never
     // makes text drawable, nor (with the face) undrawable.
     assert!(add_content(&mut doc, 0, &Content::Text(arabic("\u{061C}中"))).is_err());
-    if baya_pdf_fonts::arabic_has('م') {
+    if skaf_fonts::arabic_has('م') {
         add_content(&mut doc, 0, &Content::Text(arabic("مرحبا Hello"))).unwrap();
         add_content(&mut doc, 0, &Content::Text(arabic("\u{061C}Hello"))).unwrap();
         for text in ["مرحبا 中", "\u{061C}中"] {
@@ -9256,21 +9246,21 @@ fn page_text_the_standard_fonts_cant_draw_is_refused() {
 }
 
 fn xobject(doc: &Document, page: usize, name: &[u8]) -> Option<craft_pdf::cos::ObjRef> {
-    let p = &baya_pdf_model::pages(doc)[page];
+    let p = &skaf_model::pages(doc)[page];
     let res = doc.resolve(p.dict.get(b"Resources")?);
     let xo = doc.resolve(res.as_dict()?.get(b"XObject")?);
     xo.as_dict()?.get(name).and_then(Object::as_ref)
 }
 
 fn annot_at(doc: &Document, page: usize, index: usize) -> craft_pdf::cos::ObjRef {
-    let p = &baya_pdf_model::pages(doc)[page];
+    let p = &skaf_model::pages(doc)[page];
     let list = doc.resolve(p.dict.get(b"Annots").unwrap());
     list.as_array().unwrap()[index].as_ref().unwrap()
 }
 
 #[test]
 fn fill_sign_flatten_bakes_marks_keeps_other_comments_and_does_not_reuse_pcfl0() {
-    use baya_pdf_annot::{FillMark, Markup, Meta, NewAnnotation, Shape, Style, add_annotation, summaries};
+    use skaf_annot::{FillMark, Markup, Meta, NewAnnotation, Shape, Style, add_annotation, summaries};
     let mut doc = fixture();
     assert_eq!(flatten_fill_sign(&mut doc, &[0]).unwrap(), 0);
     assert!(!doc.is_modified(), "nothing to flatten leaves the file alone");
@@ -9771,7 +9761,7 @@ fn added_thai_text_wraps_clusters_and_survives_reopen() {
     let t = AddedText {
         rect: [20.0, 100.0, 250.0, 300.0], text: "สวัสดี น้ำ ผู้ใช้ ปู่ ๑๒๓ Hello 123".into(), size: 16.0, ..AddedText::default()
     };
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         assert_eq!(first_undrawable(&t), Some('ส'));
         let before = list_added(&doc);
         let err = add_content(&mut doc, 0, &Content::Text(t)).unwrap_err().to_string();
@@ -9798,7 +9788,7 @@ fn added_thai_text_wraps_clusters_and_survives_reopen() {
 
 #[test]
 fn added_thai_text_wraps_between_dictionary_words() {
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         eprintln!("skipping the Thai word wrapping checks: built without craft-fonts (set CRAFT_FONTS_DIR)");
         return;
     }
@@ -9903,7 +9893,7 @@ fn group_moves_preserve_glyph_bytes_and_unselected_text_state() {
 #[test]
 fn group_moves_preserve_small_offsets_under_large_transforms() {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let content = doc.add(Object::Stream(Stream::flate(
         Dict::new(),
         b"q 100000 0 0 100000 100 100 cm /Im0 Do Q q 10000 0 0 10000 0 0 cm BT /F1 0.00123456789 Tf 0.02 0.06 Td (Small) Tj 1 0 0 rg (Neighbour) Tj ET Q",
@@ -9985,7 +9975,7 @@ fn group_move_refusals_leave_the_object_graph_untouched() {
 fn added_and_native_objects_move_together_on_cropped_rotated_user_unit_pages() {
     for rotation in [0, 90, 180, 270] {
         let mut doc = image_page();
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             d.set(b"CropBox".to_vec(), Object::Array([10, 20, 500, 750].map(Object::Int).to_vec()));
             d.set(b"Rotate".to_vec(), Object::Int(rotation));
@@ -10091,7 +10081,7 @@ fn justified_text_in_a_composite_font_fills_each_row_with_adjustments_after_its_
             ]))]),
         ),
     ]);
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let resources = Dict::from_iter([(b"Font".to_vec(), Object::Dict(Dict::from_iter([(b"F1".to_vec(), Object::Dict(font))])))]);
     doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(resources))).unwrap();
     let before = text::text_blocks(&doc, 0).unwrap()[0].clone();
@@ -10130,7 +10120,7 @@ fn group_moves_preserve_encoded_glyphs_and_refuse_vertical_cmaps() {
         Object::Array(vec![Object::Dict(Dict::from_iter([(b"Subtype".to_vec(), Object::name("CIDFontType2")), (b"DW".to_vec(), Object::Int(600))]))]),
     );
     // No external font asset: this synthetic font is enough to exercise raw CID bytes.
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let mut resources = Dict::new();
     let mut fonts = Dict::new();
     fonts.set(b"F1".to_vec(), Object::Dict(font.clone()));
@@ -10171,8 +10161,8 @@ fn moving_added_content_after_page_rotation_preserves_streams_and_resources() {
         &Content::Text(added::AddedText { text: "Added label".into(), rect: [50.0, 300.0, 200.0, 330.0], ..Default::default() }),
     )
     .unwrap();
-    let p = baya_pdf_model::pages(&doc)[0].obj;
-    let resources = baya_pdf_model::pages(&doc)[0].dict.get(b"Resources").cloned();
+    let p = skaf_model::pages(&doc)[0].obj;
+    let resources = skaf_model::pages(&doc)[0].dict.get(b"Resources").cloned();
     let item = added::list_added(&doc)[0].clone();
     let source = stream_bytes(&doc, &Object::Ref(item.obj)).unwrap();
     let content_after_cm = |bytes: &[u8]| {
@@ -10202,7 +10192,7 @@ fn moving_added_content_after_page_rotation_preserves_streams_and_resources() {
         let current = added::list_added(&doc)[0].clone();
         let bytes = stream_bytes(&doc, &Object::Ref(current.obj)).unwrap();
         assert_eq!(content_after_cm(&bytes), content_after_cm(&source), "all drawing bytes after the placement, including glyphs, remain identical");
-        assert_eq!(baya_pdf_model::pages(&doc)[0].dict.get(b"Resources").cloned(), resources);
+        assert_eq!(skaf_model::pages(&doc)[0].dict.get(b"Resources").cloned(), resources);
         doc = reopen(&doc);
     }
 }
@@ -10216,7 +10206,7 @@ fn group_moves_of_shared_added_streams_change_only_the_selected_page() {
         &Content::Text(added::AddedText { text: "Shared added label".into(), rect: [40.0, 400.0, 240.0, 420.0], ..Default::default() }),
     )
     .unwrap();
-    let pages = baya_pdf_model::pages(&doc);
+    let pages = skaf_model::pages(&doc);
     let contents = pages[0].dict.get(b"Contents").cloned().unwrap();
     doc.update_dict(pages[1].obj, |d| d.set(b"Contents".to_vec(), contents)).unwrap();
     let doc = reopen(&doc);
@@ -10261,7 +10251,7 @@ fn group_selection_refuses_incomplete_content_and_resource_budget_overruns() {
         assert_eq!(craft_pdf::cos::write_full(&doc, &SaveOptions::default()).unwrap(), before);
     }
     let mut doc = text_page("BT /F1 12 Tf 40 400 Td (Target) Tj ET");
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(craft_pdf::cos::ObjRef::new(999999, 0)))).unwrap();
     assert!(editable_objects(&doc, 0).is_err(), "a missing stream cannot produce a partial inventory");
     let mut filter = Dict::new();
@@ -10396,7 +10386,7 @@ fn group_move_budget_refusals_keep_the_original_page_selectable() {
     let text = text_page(&format!("{} BT /F1 12 Tf 40 400 Td (Target) Tj ET", "n ".repeat(99_995)));
     assert_eq!(craft_pdf::cos::content::parse(&page_content_bytes(&text, 0)).ops.len(), 100_000);
     let mut image = image_page();
-    let page = baya_pdf_model::pages(&image)[0].obj;
+    let page = skaf_model::pages(&image)[0].obj;
     let bytes = format!("{} /Im0 Do {}", "q ".repeat(1024), "Q ".repeat(1024));
     let content = image.add(Object::Stream(Stream::flate(Dict::new(), bytes.as_bytes())));
     image.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(content))).unwrap();
@@ -10613,7 +10603,7 @@ fn mixed_region_page() -> Document {
     f.set(b"BaseFont".to_vec(), Object::name("Courier-Oblique"));
     f.set(b"Encoding".to_vec(), Object::name("WinAnsiEncoding"));
     let font = doc.add(Object::Dict(f));
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
     let mut fonts = doc.resolve(resources.get(b"Font").unwrap()).as_dict().unwrap().clone();
     fonts.set(b"F3".to_vec(), Object::Ref(font));
@@ -10893,7 +10883,7 @@ fn oversized_painted_paths_do_not_hide_images_or_weaken_clips() {
 #[test]
 fn image_selection_bounds_respect_clips_and_restore_graphics_state() {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let content = b"q 1 0 0 1 10 20 cm 20 30 100 80 re W* n q 1200 0 0 1400 -500 -600 cm /Im0 Do Q Q q 200 0 0 100 100 100 cm /Im0 Do Q q 0 0 10 10 re W n 100 0 0 100 200 200 cm /Im0 Do Q";
     let stream = doc.add(Object::Stream(Stream::flate(Dict::new(), content)));
     doc.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), Object::Ref(stream))).unwrap();
@@ -10923,7 +10913,7 @@ fn image_selection_bounds_respect_clips_and_restore_graphics_state() {
 #[test]
 fn image_clip_path_and_graphics_state_continue_across_content_streams() {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let pieces: [&[u8]; 3] = [b"q 20 30 40 50 re W", b"n 1000 0 0 1000 -300 -400 cm /Im0 Do", b"Q q 50 0 0 50 100 200 cm /Im0 Do Q"];
     let refs: Vec<_> = pieces.into_iter().map(|b| Object::Ref(doc.add(Object::Stream(Stream::flate(Dict::new(), b))))).collect();
     doc.update_dict(page.obj, |d| d.set(b"Contents".to_vec(), Object::Array(refs))).unwrap();
@@ -10945,7 +10935,7 @@ fn image_clip_path_and_graphics_state_continue_across_content_streams() {
 #[test]
 fn cropped_image_resizing_moves_private_clips_and_keeps_shared_ones() {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let stream = doc.add(Object::Stream(Stream::flate(
         Dict::new(),
         b"q 30 170 130 80 re W* n 800 0 0 900 -300 -400 cm /Im0 Do Q BT /F1 12 Tf 30 130 Td (Caption) Tj ET",
@@ -10964,7 +10954,7 @@ fn cropped_image_resizing_moves_private_clips_and_keeps_shared_ones() {
         assert_eq!(after.object, before.object, "pixels are never resampled or replaced");
         assert_eq!(text::text_lines(&doc, 0).unwrap()[0].baseline(), [30.0, 130.0]);
     }
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let stream = doc.add(Object::Stream(Stream::flate(
         Dict::new(),
         b"q 30 170 130 80 re W n q 800 0 0 900 -300 -400 cm /Im0 Do Q BT /F1 12 Tf 40 200 Td (Shared caption) Tj ET Q",
@@ -11028,7 +11018,7 @@ fn private_image_crop_with_intervening_state_resizes_across_streams() {
     ];
     for pieces in variants {
         let mut doc = image_page();
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         let refs = pieces.iter().map(|b| Object::Ref(doc.add(Object::Stream(Stream::flate(Dict::new(), b))))).collect();
         doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Array(refs))).unwrap();
         let caption = text::text_lines(&doc, 0).unwrap();
@@ -11052,13 +11042,13 @@ fn private_image_crop_with_intervening_state_resizes_across_streams() {
 /// [`image_page`] with `pieces` as its `/Contents` array and a Form /Fm0 drawing 72,500–172,600.
 fn split_image_page(pieces: &[&[u8]]) -> Document {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let mut form = Dict::new();
     form.set(b"Type".to_vec(), Object::name("XObject"));
     form.set(b"Subtype".to_vec(), Object::name("Form"));
     form.set(b"BBox".to_vec(), Object::Array([72, 500, 172, 600].map(Object::Int).to_vec()));
     let form = doc.add(Object::Stream(Stream::flate(form, b"0.5 g 72 500 100 100 re f")));
-    let image = doc.get(baya_pdf_model::pages(&doc)[0].obj);
+    let image = doc.get(skaf_model::pages(&doc)[0].obj);
     let mut res = image.as_dict().and_then(|d| d.get(b"Resources")).and_then(|r| r.as_dict().cloned()).unwrap();
     let mut xo = res.get(b"XObject").and_then(|x| x.as_dict().cloned()).unwrap();
     xo.set(b"Fm0".to_vec(), Object::Ref(form));
@@ -11120,7 +11110,7 @@ fn an_image_whose_operator_starts_the_next_stream_can_be_selected_moved_and_dele
 #[test]
 fn curved_image_clips_have_analytic_bounds_and_holes_do_not_capture_points() {
     let mut doc = image_page();
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let bytes =
         b"q 0 0 m 0 200 100 200 100 0 c h W n 300 0 0 300 0 0 cm /Im0 Do Q q 100 100 100 100 re 125 125 50 50 re W* n 400 0 0 400 0 0 cm /Im0 Do Q";
     let content = doc.add(Object::Stream(Stream::flate(Dict::new(), bytes)));
@@ -11143,7 +11133,7 @@ fn marked_paragraph_boundaries_and_cross_stream_transforms_survive_rewrite() {
     let mut doc =
         text_page("/P << /MCID 0 >> BDC BT /F1 12 Tf 40 500 Td (One) Tj ET EMC /P << /MCID 1 >> BDC BT /F1 12 Tf 40 482 Td (Two) Tj ET EMC");
     assert_eq!(text::text_blocks(&doc, 0).unwrap().len(), 2, "distinct explicit paragraphs win over nearby geometry");
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     let parts: [&[u8]; 2] =
         [b"/P << /MCID 2 >> BDC BT /F1 12 Tf 40 500 Td (First row) Tj ET", b"q 1 0 0 1 10 12 cm BT /F1 12 Tf 30 470 Td (Second row) Tj ET Q EMC"];
     let refs = parts.iter().map(|p| Object::Ref(doc.add(Object::Stream(Stream::flate(Dict::new(), p))))).collect();
@@ -11354,7 +11344,7 @@ fn default_width_subset_paragraph_keeps_its_rows_when_a_word_is_added() {
     font.set(b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(cid)]));
     font.set(b"ToUnicode".to_vec(), Object::Ref(to_unicode));
     let font = doc.add(Object::Dict(font));
-    let page = baya_pdf_model::pages(&doc)[0].clone();
+    let page = skaf_model::pages(&doc)[0].clone();
     let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
     let mut fonts = doc.resolve(resources.get(b"Font").unwrap()).as_dict().unwrap().clone();
     fonts.set(b"F3".to_vec(), Object::Ref(font));
@@ -11472,7 +11462,7 @@ fn an_items_measured_face_is_the_face_it_is_written_as() {
 fn page_marks_and_added_content_preserve_fractional_user_unit_matrices() {
     for rotation in [0, 90] {
         let mut doc = fixture();
-        let page = baya_pdf_model::pages(&doc)[2].obj;
+        let page = skaf_model::pages(&doc)[2].obj;
         doc.update_dict(page, |d| {
             let bounds = Object::Array([0.0, 0.0, 0.1, 0.1].into_iter().map(Object::Real).collect());
             d.set(b"MediaBox".to_vec(), bounds.clone());
@@ -11633,13 +11623,13 @@ fn embedded_program_page(content: &str, base_font: &str) -> Document {
 
 /// The font programs and subtypes of the page's font resources.
 fn page_font_programs(doc: &Document) -> Vec<(Vec<u8>, Option<Vec<u8>>)> {
-    let page = baya_pdf_model::pages(doc).remove(0);
+    let page = skaf_model::pages(doc).remove(0);
     let resources = page.dict.get(b"Resources").and_then(|r| doc.resolve(r).as_dict().cloned()).unwrap_or_default();
     let fonts = resources.get(b"Font").and_then(|f| doc.resolve(f).as_dict().cloned()).unwrap_or_default();
     fonts
         .iter()
         .filter_map(|(_, f)| doc.resolve(f).as_dict().cloned())
-        .map(|f| (f.name(b"Subtype").unwrap_or_default().to_vec(), baya_pdf_fonts::pdf::embedded_sfnt(doc, &f)))
+        .map(|f| (f.name(b"Subtype").unwrap_or_default().to_vec(), skaf_fonts::pdf::embedded_sfnt(doc, &f)))
         .collect()
 }
 
@@ -11673,7 +11663,7 @@ fn turned_paragraph_takes_a_document_font_in_its_displayed_writing_direction() {
     let inter = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
     for (rotation, matrix) in [(90, "0 1 -1 0"), (180, "-1 0 0 -1"), (270, "0 -1 1 0")] {
         let mut doc = text_page(&format!("q 1 0 0 1 11 17 cm BT /F1 14 Tf {matrix} 240 360 Tm (Site survey) Tj ET Q"));
-        let page = baya_pdf_model::pages(&doc).remove(0);
+        let page = skaf_model::pages(&doc).remove(0);
         doc.update_dict(page.obj, |p| {
             p.set(b"Rotate".to_vec(), Object::Int(rotation));
             p.set(b"CropBox".to_vec(), Object::Array([20, 40, 550, 690].map(Object::Int).to_vec()));
@@ -11727,10 +11717,10 @@ fn a_shaped_run_is_one_text_object_with_each_glyph_where_shaping_put_it() {
     // Each glyph's origin, read back with the text-space displacements of ISO 32000-1 §9.4.4.
     let font = run.iter().find(|o| o.is("Tf")).unwrap();
     let (resource, size) = (font.operands[0].as_name().unwrap().to_vec(), font.operands[1].as_f64().unwrap());
-    let page = baya_pdf_model::pages(&doc).remove(0);
+    let page = skaf_model::pages(&doc).remove(0);
     let resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
     let fonts = doc.resolve(resources.get(b"Font").unwrap()).as_dict().unwrap().clone();
-    let metrics = baya_pdf_fonts::pdf::Metrics::from_dict(&doc, doc.resolve(fonts.get(&resource).unwrap()).as_dict().unwrap());
+    let metrics = skaf_fonts::pdf::Metrics::from_dict(&doc, doc.resolve(fonts.get(&resource).unwrap()).as_dict().unwrap());
     let (mut x, mut rise, mut drawn) = (0.0, 0.0, Vec::new());
     for op in run {
         match op.op.as_slice() {
@@ -11753,7 +11743,7 @@ fn a_shaped_run_is_one_text_object_with_each_glyph_where_shaping_put_it() {
             _ => {}
         }
     }
-    let shaped = baya_pdf_fonts::source_shaping::shape(inter, typed).unwrap();
+    let shaped = skaf_fonts::source_shaping::shape(inter, typed).unwrap();
     assert_eq!(drawn.len(), shaped.glyphs.len());
     assert!(shaped.glyphs.iter().any(|g| g.position[1] != 0.0), "a mark is raised");
     for (glyph, (x, y)) in shaped.glyphs.iter().zip(&drawn) {
@@ -11769,7 +11759,7 @@ fn a_subset_program_is_not_trusted_for_new_characters_and_the_error_names_the_ch
     // generated font instead (the subset may map a code whose outline was dropped). The Japanese
     // sans face leads the fallbacks when built with craft-fonts; the bundled Inter face otherwise.
     let edit = text::rewrite_block(&mut doc, 0, 0, Some("Stable tőxt"), &text::BlockStyle::default()).unwrap();
-    let face = baya_pdf_fonts::document_japanese_font_for_style(false, false).map_or("Inter", |f| f.family);
+    let face = skaf_fonts::document_japanese_font_for_style(false, false).map_or("Inter", |f| f.family);
     assert_eq!(edit.substituted, Some(format!("{face} Type3")));
     assert_eq!(text::text_blocks(&reopen(&doc), 0).unwrap()[0].editor_text, "Stable tőxt");
     // A character no fallback face has is refused, named, and left as it was.
@@ -11812,7 +11802,7 @@ fn draft_layout_matches_the_paragraph_an_applied_edit_draws() {
 
 #[test]
 fn japanese_paragraphs_wrap_between_characters_without_closing_marks_at_a_row_start() {
-    if baya_pdf_fonts::document_japanese_font().is_none() {
+    if skaf_fonts::document_japanese_font().is_none() {
         eprintln!("skipping the Japanese wrapping checks: built without craft-fonts (set CRAFT_FONTS_DIR)");
         return;
     }
@@ -11983,9 +11973,9 @@ fn new_marks_isolate_state_appended_after_old_wrappers() {
     for dirt in ["0.5 0 0 0.5 0 0 cm", "0 0 200 200 re W n", "50 Tz", "5 Tc 20 Tw", "3 Tr", "/Pattern cs"] {
         for tag in ["", "OCR", "Wrap"] {
             let mut doc = isolation_fixture(&[
-                ("Wrap", "q %Baya PDF\n"),
+                ("Wrap", "q %Skaf\n"),
                 ("", "2 0 0 2 0 0 cm"),
-                ("Wrap", "\nQ %Baya PDF\n"),
+                ("Wrap", "\nQ %Skaf\n"),
                 ("Added", "q /PCProbe Do Q"),
                 (tag, dirt),
             ]);
@@ -12037,7 +12027,7 @@ fn new_marks_wrap_unbalanced_graphics_state_whole_without_changing_it() {
         place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
         let after = streams(&doc, 0);
         assert_eq!(after.len(), 4, "{data}: {after:?}");
-        assert_eq!((after[0].as_str(), after[1].as_str()), ("q %Baya PDF\n", data), "{data}");
+        assert_eq!((after[0].as_str(), after[1].as_str()), ("q %Skaf\n", data), "{data}");
         // A `q` the content leaves open is closed after it, so the mark starts clean. A stray
         // `Q` pops the wrapper itself: nothing placed after it can undo that.
         let probe = probe_states_lenient(&doc);
@@ -12076,9 +12066,9 @@ fn new_marks_preserve_cross_stream_operands_and_q_pairs() {
 #[test]
 fn removing_marks_keeps_wrappers_needed_by_later_external_content() {
     let mut doc = isolation_fixture(&[
-        ("Wrap", "q %Baya PDF\n"),
+        ("Wrap", "q %Skaf\n"),
         ("", "2 0 0 2 0 0 cm"),
-        ("Wrap", "\nQ %Baya PDF\n"),
+        ("Wrap", "\nQ %Skaf\n"),
         ("HeaderFooter", "q /PCProbe Do Q"),
         ("", "/PCProbe Do"),
     ]);
@@ -12094,7 +12084,7 @@ fn new_marks_wrap_unfinished_text_paths_and_operands_whole() {
         let page = page_list(&doc).remove(0);
         place_tagged(&mut doc, &page, "Probe", b"q /PCProbe Do Q".to_vec(), false).unwrap();
         // The behind-mark stays outside the wrapper and the content itself is untouched.
-        assert_eq!(streams(&doc, 0), ["q Q", "q %Baya PDF\n", data, "\nQ %Baya PDF\n", "q /PCProbe Do Q"], "{data}");
+        assert_eq!(streams(&doc, 0), ["q Q", "q %Skaf\n", data, "\nQ %Skaf\n", "q /PCProbe Do Q"], "{data}");
     }
 }
 
@@ -12125,11 +12115,11 @@ fn removing_marks_does_not_strip_arbitrary_wrap_tagged_content() {
 #[test]
 fn removing_marks_strips_nested_trailing_wrapper_pairs() {
     let mut doc = isolation_fixture(&[
-        ("Wrap", "q %Baya PDF\n"),
-        ("Wrap", "q %Baya PDF\n"),
+        ("Wrap", "q %Skaf\n"),
+        ("Wrap", "q %Skaf\n"),
         ("", "2 0 0 2 0 0 cm"),
-        ("Wrap", "\nQ %Baya PDF\n"),
-        ("Wrap", "\nQ %Baya PDF\n"),
+        ("Wrap", "\nQ %Skaf\n"),
+        ("Wrap", "\nQ %Skaf\n"),
         ("HeaderFooter", "q Q"),
     ]);
     assert_eq!(remove_marks(&mut doc, &[0], MarkKind::HeaderFooter).unwrap(), 1);
@@ -12377,7 +12367,7 @@ fn flattening_comments_keeps_annotations_that_are_not_comments() {
     let mut objs: Vec<&str> = vec!["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", &page, form, &content];
     objs.extend(annots.iter().map(String::as_str));
     let left = |doc: &Document| -> Vec<String> {
-        let p = &baya_pdf_model::pages(doc)[0];
+        let p = &skaf_model::pages(doc)[0];
         let Some(a) = p.dict.get(b"Annots").map(|a| doc.resolve(a)) else { return Vec::new() };
         a.as_array()
             .unwrap()
@@ -12760,7 +12750,7 @@ fn vertical_page(content: &str) -> Document {
             (b"DW".to_vec(), Object::Int(1000)),
         ]))]),
     );
-    let p = baya_pdf_model::pages(&doc)[0].obj;
+    let p = skaf_model::pages(&doc)[0].obj;
     let helvetica = Dict::from_iter([
         (b"Type".to_vec(), Object::name("Font")),
         (b"Subtype".to_vec(), Object::name("Type1")),
@@ -12812,7 +12802,7 @@ fn make_cmap_cyclic(doc: &mut Document) {
             b"1 begincodespacerange <0000> <ffff> endcodespacerange",
         )),
     );
-    let p = baya_pdf_model::pages(doc)[0].obj;
+    let p = skaf_model::pages(doc)[0].obj;
     doc.update_dict(p, |d| {
         if let Some(Object::Dict(res)) = d.get_mut(b"Resources")
             && let Some(Object::Dict(fonts)) = res.get_mut(b"Font")
@@ -13170,7 +13160,7 @@ fn editing_glyphless_ocr_text_substitutes_a_visible_font() {
             (b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(cid_font)])),
             (b"ToUnicode".to_vec(), Object::Ref(unicode)),
         ]);
-        let p = baya_pdf_model::pages(&doc)[0].obj;
+        let p = skaf_model::pages(&doc)[0].obj;
         let fonts = Dict::from_iter([(b"F0".to_vec(), Object::Dict(font))]);
         doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
         doc
@@ -13274,7 +13264,7 @@ fn editing_glyphless_ocr_text_substitutes_a_visible_font() {
         (b"DescendantFonts".to_vec(), Object::Array(vec![Object::Dict(alias_cid)])),
         (b"ToUnicode".to_vec(), Object::Ref(alias_tu)),
     ]);
-    let p = baya_pdf_model::pages(&ws_doc)[0].obj;
+    let p = skaf_model::pages(&ws_doc)[0].obj;
     let fonts = Dict::from_iter([(b"F0".to_vec(), Object::Dict(alias_font)), (b"WS".to_vec(), Object::Dict(ws_font))]);
     ws_doc.update_dict(p, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
     let editor_resources: Vec<_> = text::text_editor_fonts(&ws_doc, 0).unwrap().into_iter().map(|f| f.resource).collect();
@@ -13324,7 +13314,7 @@ fn split_subset_source_keeps_calibrated_advance() {
             (b"BaseFont".to_vec(), Object::name("Helvetica")),
         ])),
     );
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Resources".to_vec(), Object::Dict(Dict::from_iter([(b"Font".to_vec(), Object::Dict(fonts))])))).unwrap();
     let before = text::text_lines(&doc, 0).unwrap();
     assert_eq!(before[0].text, "AB");
@@ -13866,9 +13856,8 @@ fn arrange_preserves_leaked_color_and_text_state() {
 
     // Pixel test: 0 0 10 10 re f still fills red [255, 0, 0] after arrange
     let pdf_bytes = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(pdf_bytes), baya_pdf_render::RenderConfig::default());
-    let page =
-        renderer.render(baya_pdf_render::RenderRequest { page: 0, kind: baya_pdf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(pdf_bytes), skaf_render::RenderConfig::default());
+    let page = renderer.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let idx = (((page.height - 5) * page.width + 5) * 4) as usize;
     assert_eq!(page.rgba[idx..idx + 3], [255, 0, 0], "point (5, 5 from bottom) inside 10x10 rect fills red");
 }
@@ -13883,13 +13872,9 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
 
     // Render before move:
     let pdf_before = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let mut renderer_before = baya_pdf_render::PageRenderer::new(Arc::new(pdf_before), baya_pdf_render::RenderConfig::default());
-    let page_before = renderer_before.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut renderer_before = skaf_render::PageRenderer::new(Arc::new(pdf_before), skaf_render::RenderConfig::default());
+    let page_before =
+        renderer_before.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let stencil_pixel_idx = (((page_before.height - 75) * page_before.width + 75) * 4) as usize;
     assert_eq!(page_before.rgba[stencil_pixel_idx..stencil_pixel_idx + 3], [255, 0, 0], "stencil starts red");
 
@@ -13906,13 +13891,9 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
 
     // Render after reopen and verify stencil remains red:
     let pdf_after = write_incremental(&doc, &SaveOptions::default()).unwrap();
-    let mut renderer_after = baya_pdf_render::PageRenderer::new(Arc::new(pdf_after), baya_pdf_render::RenderConfig::default());
-    let page_after = renderer_after.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut renderer_after = skaf_render::PageRenderer::new(Arc::new(pdf_after), skaf_render::RenderConfig::default());
+    let page_after =
+        renderer_after.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     assert_eq!(page_after.rgba[stencil_pixel_idx..stencil_pixel_idx + 3], [255, 0, 0], "stencil stays red after BringToFront and reopen");
 
     // 2. Form XObject test:
@@ -13921,13 +13902,9 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
     let mut form_doc = form_page_with(form_content);
 
     let form_pdf_before = write_incremental(&form_doc, &SaveOptions::default()).unwrap();
-    let mut form_renderer_before = baya_pdf_render::PageRenderer::new(Arc::new(form_pdf_before), baya_pdf_render::RenderConfig::default());
-    let form_page_before = form_renderer_before.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut form_renderer_before = skaf_render::PageRenderer::new(Arc::new(form_pdf_before), skaf_render::RenderConfig::default());
+    let form_page_before =
+        form_renderer_before.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     let form_pixel_idx = (((form_page_before.height - 75) * form_page_before.width + 75) * 4) as usize;
     assert_eq!(form_page_before.rgba[form_pixel_idx..form_pixel_idx + 3], [0, 255, 0], "form starts green");
 
@@ -13935,13 +13912,9 @@ fn arrange_preserves_inherited_drawing_state_for_stencil_and_form() {
     let form_doc = reopen(&form_doc);
 
     let form_pdf_after = write_incremental(&form_doc, &SaveOptions::default()).unwrap();
-    let mut form_renderer_after = baya_pdf_render::PageRenderer::new(Arc::new(form_pdf_after), baya_pdf_render::RenderConfig::default());
-    let form_page_after = form_renderer_after.render(baya_pdf_render::RenderRequest {
-        page: 0,
-        kind: baya_pdf_render::RequestKind::Pixels,
-        scale: 1.0,
-        ..Default::default()
-    });
+    let mut form_renderer_after = skaf_render::PageRenderer::new(Arc::new(form_pdf_after), skaf_render::RenderConfig::default());
+    let form_page_after =
+        form_renderer_after.render(skaf_render::RenderRequest { page: 0, kind: skaf_render::RequestKind::Pixels, scale: 1.0, ..Default::default() });
     assert_eq!(form_page_after.rgba[form_pixel_idx..form_pixel_idx + 3], [0, 255, 0], "form stays green after BringToFront and reopen");
 }
 /// Existing-row alignment is explicitly refused without mutating the paragraph.
@@ -14284,7 +14257,7 @@ struct Painted {
 
 fn painted_shows(doc: &Document) -> Vec<Painted> {
     let (_, ops) = joined_ops(doc);
-    let p = &baya_pdf_model::pages(doc)[0];
+    let p = &skaf_model::pages(doc)[0];
     let res = doc.resolve(p.dict.get(b"Resources").unwrap());
     let ext = res.as_dict().unwrap().get(b"ExtGState").map(|g| doc.resolve(g).as_dict().cloned().unwrap()).unwrap_or_default();
     let mut state = Painted { text: String::new(), render_mode: 0, stroke: Vec::new(), line_width: 1.0, gs: Vec::new() };
@@ -15164,7 +15137,7 @@ fn remove_crop_preserves_cm_before_extgstate() {
     let bytes = page_content_bytes(&doc, 0);
     let s = String::from_utf8_lossy(&bytes);
     assert!(s.contains("W n"), "the author clipping path must remain: {s}");
-    assert!(!s.contains("BayaPDFImageCrop"), "the editor crop must be removed: {s}");
+    assert!(!s.contains("SkafImageCrop"), "the editor crop must be removed: {s}");
     // Verify that the initial cm appears before /GS0 gs
     let cm_pos = s.find("2 0 0 2 0 0 cm").expect("cm must be preserved");
     let gs_pos = s.find("/GS0 gs").expect("gs must be preserved");
@@ -15200,7 +15173,7 @@ fn variation_source_letters_and_selectors_survive_paragraph_save() {
     for font in ["F1", "F2"] {
         for replacement in ["a\u{FE0F}", "ab\u{FE00}", "a\u{FE0F}b\u{FE00}"] {
             let mut doc = text_page(&format!("BT /{font} 12 Tf 72 700 Td (ab) Tj ET"));
-            let fonts = page_fonts(&doc, &baya_pdf_model::pages(&doc)[0]);
+            let fonts = page_fonts(&doc, &skaf_model::pages(&doc)[0]);
             let original_font = doc.resolve(fonts.get(font.as_bytes()).unwrap()).as_dict().unwrap().clone();
             let mut explicit = doc.clone();
             let style = text::BlockStyle { width: Some(100.0), align: Some(added::Align::Center), char_spacing: Some(2.0), ..Default::default() };
@@ -15213,7 +15186,7 @@ fn variation_source_letters_and_selectors_survive_paragraph_save() {
             assert_eq!(lines.len(), 1, "{font}: {replacement:?}");
             assert_eq!(lines[0].text, replacement, "{font}");
             assert!(close(lines[0].rect, expected[0].rect), "{font}: {:?} != {:?}", lines[0].rect, expected[0].rect);
-            let fonts = page_fonts(&doc, &baya_pdf_model::pages(&doc)[0]);
+            let fonts = page_fonts(&doc, &skaf_model::pages(&doc)[0]);
             assert_eq!(doc.resolve(fonts.get(font.as_bytes()).unwrap()).as_dict(), Some(&original_font), "the source font is unchanged");
         }
     }
@@ -15347,7 +15320,7 @@ fn ungroup_renames_every_kind_of_resource() {
     let mut doc = reopen(&doc);
     images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup).unwrap();
     let doc = reopen(&doc);
-    let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+    let page = skaf_model::pages(&doc).into_iter().next().unwrap();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let contents = doc.resolve(page.dict.get(b"Contents").unwrap());
     let Object::Stream(s) = contents.as_ref() else { panic!("one content stream") };
@@ -15431,7 +15404,7 @@ fn ungroup_renames_the_name_operand_the_renderer_reads() {
     let mut doc = reopen(&doc);
     images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup).unwrap();
     let doc = reopen(&doc);
-    let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+    let page = skaf_model::pages(&doc).into_iter().next().unwrap();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let contents = doc.resolve(page.dict.get(b"Contents").unwrap());
     let Object::Stream(s) = contents.as_ref() else { panic!("one content stream") };
@@ -15571,7 +15544,7 @@ fn ungroup_carries_the_placement_into_the_patterns_it_selects() {
     let (mut doc, artwork) = form_with(own.clone());
     images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup).unwrap();
     let doc = reopen(&doc);
-    let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+    let page = skaf_model::pages(&doc).into_iter().next().unwrap();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let table = doc.resolve(res.get(b"Pattern").unwrap()).as_dict().cloned().unwrap();
     let Object::Stream(s) = doc.resolve(page.dict.get(b"Contents").unwrap()).as_ref().clone() else { panic!("one content stream") };
@@ -15608,7 +15581,7 @@ fn ungroup_carries_the_placement_into_the_patterns_it_selects() {
 fn ungrouped_content_keeps_the_forms_matrix_and_clip() {
     let content = b"0 0 1 rg -50 -50 300 300 re f";
     let page_ops = |doc: &Document| {
-        let page = baya_pdf_model::pages(doc).into_iter().next().unwrap();
+        let page = skaf_model::pages(doc).into_iter().next().unwrap();
         let Object::Stream(s) = doc.resolve(page.dict.get(b"Contents").unwrap()).as_ref().clone() else { panic!("one stream") };
         craft_pdf::cos::content::parse(&s.decoded().unwrap()).ops
     };
@@ -15660,7 +15633,7 @@ fn ungroup_merges_resources_without_duplicates_or_clashes() {
     .unwrap();
     let mut doc = reopen(&doc);
     images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup).unwrap();
-    let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+    let page = skaf_model::pages(&doc).into_iter().next().unwrap();
     let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
     let fonts = doc.resolve(res.get(b"Font").unwrap()).as_dict().cloned().unwrap();
     let names: Vec<String> = fonts.iter().map(|(k, _)| String::from_utf8_lossy(k).into_owned()).collect();
@@ -16304,7 +16277,7 @@ fn ungroup_keeps_a_forms_layer_and_refuses_tagged_content() {
         let mut doc = reopen(&doc);
         images::change_image(&mut doc, 0, 0, &images::ImageChange::Ungroup).unwrap();
         let doc = reopen(&doc);
-        let page = baya_pdf_model::pages(&doc).into_iter().next().unwrap();
+        let page = skaf_model::pages(&doc).into_iter().next().unwrap();
         let res = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let props = doc.resolve(res.get(b"Properties").unwrap()).as_dict().cloned().unwrap();
         let Object::Stream(s) = doc.resolve(page.dict.get(b"Contents").unwrap()).as_ref().clone() else { panic!("one stream") };
@@ -16389,12 +16362,12 @@ fn stamp_with_fonts_registers_the_planned_type3_faces() {
         return;
     }
     let mut doc = text_page("BT /F2 12 Tf 72 700 Td (ab) Tj ET");
-    let mut plan = baya_pdf_fonts::TextPlan::for_words(["日本"]);
+    let mut plan = skaf_fonts::TextPlan::for_words(["日本"]);
     assert_eq!(plan.missing(), 0);
     stamp_with_fonts(&mut doc, 0, "OCR", &mut plan, |p| {
         let codes: Vec<u8> = p.encoding(0).iter().map(|&(_, c)| c).collect();
         let mut c = format!("BT 3 Tr /PCHelv 1 Tf\n/{} 1 Tf 100 700 Td ", p.fonts[0].name).into_bytes();
-        c.extend_from_slice(&baya_pdf_fonts::literal(&codes));
+        c.extend_from_slice(&skaf_fonts::literal(&codes));
         c.extend_from_slice(b" Tj ET");
         c
     })
@@ -16405,7 +16378,7 @@ fn stamp_with_fonts_registers_the_planned_type3_faces() {
     let lines = text::text_lines(&reopened, 0).unwrap();
     assert!(lines.iter().any(|l| l.text.contains("日本")), "{lines:?}");
     // A second stamp on the same page takes the next free name; the first layer's font stands.
-    let mut second = baya_pdf_fonts::TextPlan::for_words(["語"]);
+    let mut second = skaf_fonts::TextPlan::for_words(["語"]);
     stamp_with_fonts(&mut doc, 0, "OCR", &mut second, |p| format!("BT 3 Tr /{} 1 Tf 100 600 Td (\u{1}) Tj ET", p.fonts[0].name).into_bytes())
         .unwrap();
     assert_eq!(second.fonts[0].name, format!("{}1", plan.fonts[0].name));
@@ -16426,16 +16399,16 @@ fn a_reused_type3_face_never_replaces_a_later_page_s_font_of_the_same_name() {
         &stream("", "BT /PCOcr 12 Tf 72 700 Td (own) Tj ET"),
         "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>",
     ]);
-    let glyph = baya_pdf_fonts::GlyphOutline { contours: vec![vec![[0.1, 0.0], [0.9, 0.0], [0.5, 0.8]]], width: 1.0, bbox: [0.1, 0.0, 0.9, 0.8] };
-    let mut plan = baya_pdf_fonts::TextPlan::default();
-    plan.fonts.push(baya_pdf_fonts::PlannedType3 { family: "Test", glyphs: vec![('日', glyph)], name: String::new(), object: None });
-    let draw = |p: &baya_pdf_fonts::TextPlan| format!("BT 3 Tr /{} 1 Tf 100 600 Td (\u{1}) Tj ET", p.fonts[0].name).into_bytes();
+    let glyph = skaf_fonts::GlyphOutline { contours: vec![vec![[0.1, 0.0], [0.9, 0.0], [0.5, 0.8]]], width: 1.0, bbox: [0.1, 0.0, 0.9, 0.8] };
+    let mut plan = skaf_fonts::TextPlan::default();
+    plan.fonts.push(skaf_fonts::PlannedType3 { family: "Test", glyphs: vec![('日', glyph)], name: String::new(), object: None });
+    let draw = |p: &skaf_fonts::TextPlan| format!("BT 3 Tr /{} 1 Tf 100 600 Td (\u{1}) Tj ET", p.fonts[0].name).into_bytes();
     stamp_with_fonts(&mut doc, 0, "OCR", &mut plan, draw).unwrap();
     assert_eq!(plan.fonts[0].name, "PCOcr", "free on page 1");
     let face = plan.fonts[0].object.expect("built once");
     stamp_with_fonts(&mut doc, 1, "OCR", &mut plan, draw).unwrap();
     assert_ne!(plan.fonts[0].name, "PCOcr", "page 2 already has a PCOcr");
-    let page2 = &baya_pdf_model::pages(&doc)[1];
+    let page2 = &skaf_model::pages(&doc)[1];
     let res = doc.resolve(page2.dict.get(b"Resources").unwrap());
     let fonts = doc.resolve(res.as_dict().unwrap().get(b"Font").unwrap());
     let fonts = fonts.as_dict().unwrap();
@@ -16446,11 +16419,8 @@ fn a_reused_type3_face_never_replaces_a_later_page_s_font_of_the_same_name() {
 
 #[test]
 fn planned_type3_charproc_has_valid_metrics_and_encloses_its_ink() {
-    let glyph = baya_pdf_fonts::GlyphOutline {
-        contours: vec![vec![[-0.1001, -0.2001], [0.9001, 1.1001]]],
-        width: 0.8,
-        bbox: [-0.1001, -0.2001, 0.9001, 1.1001],
-    };
+    let glyph =
+        skaf_fonts::GlyphOutline { contours: vec![vec![[-0.1001, -0.2001], [0.9001, 1.1001]]], width: 0.8, bbox: [-0.1001, -0.2001, 0.9001, 1.1001] };
     let parsed = craft_pdf::cos::content::parse(&text::glyph_path(&glyph));
     assert_eq!(parsed.skipped, 0);
     let metrics = &parsed.ops[0];
@@ -16476,7 +16446,7 @@ fn removing_a_crop_preserves_author_clips_and_works_under_outer_clip() {
         let mut doc = image_page_with(content);
         let original = images::page_images(&doc, 0).unwrap()[0].clone();
         crop(&mut doc, 0, 0, [52.0, 52.0, 55.0, 55.0]).unwrap();
-        assert!(streams(&doc, 0).concat().contains("/BayaPDFImageCrop MP"));
+        assert!(streams(&doc, 0).concat().contains("/SkafImageCrop MP"));
         let mut doc = reopen(&doc);
         remove_crop(&mut doc, 0, 0).unwrap();
         let mut doc = reopen(&doc);
@@ -16496,16 +16466,16 @@ fn remove_crop_refuses_an_unmarked_author_clip_without_changes() {
     assert_eq!(page_content_bytes(&doc, 0), before);
 }
 
-/// A Baya PDF crop marker whose clip is written as `W q Q n` is still recorded on the image, but
+/// A Skaf crop marker whose clip is written as `W q Q n` is still recorded on the image, but
 /// scope detection does not treat that path as a removable crop. The error says the crop cannot
 /// be removed, not that none exists.
 #[test]
 fn remove_crop_reports_a_recorded_crop_it_cannot_strip() {
-    let mut doc = image_page_with("q /BayaPDFImageCrop MP 100 100 50 50 re W q Q n 200 0 0 100 100 100 cm /Im0 Do Q");
+    let mut doc = image_page_with("q /SkafImageCrop MP 100 100 50 50 re W q Q n 200 0 0 100 100 100 cm /Im0 Do Q");
     assert!(images::page_images(&doc, 0).unwrap()[0].has_editor_crop());
     let before = page_content_bytes(&doc, 0);
     let err = remove_crop(&mut doc, 0, 0).unwrap_err().to_string();
-    assert!(err.contains("cannot be safely removed") && !err.contains("has no Baya PDF crop"), "{err}");
+    assert!(err.contains("cannot be safely removed") && !err.contains("has no Skaf crop"), "{err}");
     assert_eq!(page_content_bytes(&doc, 0), before);
 }
 
@@ -16525,7 +16495,7 @@ fn arrange_refuses_unrestorable_extended_print_state() {
         ("HT", Object::name("Default")),
     ] {
         let mut doc = image_page_with("q 100 0 0 100 50 50 cm /Im0 Do Q /Print gs BT /F1 12 Tf 20 700 Td (Text) Tj ET");
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
         resources.set(
             b"ExtGState".to_vec(),
@@ -16579,7 +16549,7 @@ fn arrange_keeps_implicit_device_spaces_before_sc_and_scn() {
 fn arrange_restores_initial_rendering_intent_from_ri_and_gs() {
     for selection in ["/Saturation ri", "/Print gs"] {
         let mut doc = image_page_with(&format!("q 100 0 0 100 50 50 cm /Im0 Do Q {selection} BT /F1 12 Tf 20 700 Td (Text) Tj ET"));
-        let page = baya_pdf_model::pages(&doc)[0].clone();
+        let page = skaf_model::pages(&doc)[0].clone();
         let mut resources = doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone();
         resources.set(
             b"ExtGState".to_vec(),
@@ -16702,8 +16672,8 @@ fn editor_crop_group_move_keeps_an_outer_author_clip_fixed() {
 
 fn review_state_raster(doc: &Document) -> Vec<u8> {
     let bytes = write_full(doc, &SaveOptions::default()).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(Arc::new(bytes), Default::default());
-    renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() }).rgba.to_vec()
+    let mut renderer = skaf_render::PageRenderer::new(Arc::new(bytes), Default::default());
+    renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() }).rgba.to_vec()
 }
 
 #[test]
@@ -16942,7 +16912,7 @@ fn dropped_advances_past_the_text_budget_keep_none_rather_than_refuse() {
     let doc = text_page("BT /F1 12 Tf 72 700 Td (Drop) Tj [-20000] TJ (Far) Tj ET");
     let ops = craft_pdf::cos::content::parse(&page_content_bytes(&doc, 0)).ops;
     let drop: std::collections::HashSet<usize> = ops.iter().position(|o| o.is("Tj")).into_iter().collect();
-    let page = baya_pdf_model::pages(&doc)[0].dict.clone();
+    let page = skaf_model::pages(&doc)[0].dict.clone();
     let res = page.get(b"Resources").map(|r| doc.resolve(r)).and_then(|r| r.as_dict().cloned()).unwrap_or_default();
     assert_eq!(text::dropped_advances_within(&doc, &ops, &res, &drop, None).len(), 1, "the advance Far relies on");
     assert!(text::dropped_advances_within(&doc, &ops, &res, &drop, Some(2)).is_empty(), "too much text to read: none");
@@ -16971,13 +16941,13 @@ fn image_editing_frame_keeps_page_edge_outside_explicit_clips() {
     for (prefix, expected) in [
         ("", [-30.0, -20.0, 70.0, 80.0]),
         ("-10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
-        ("/BayaPDFImageCrop MP -10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
+        ("/SkafImageCrop MP -10 -5 60 65 re W n ", [-10.0, -5.0, 50.0, 60.0]),
     ] {
         let doc = image_page_with(&format!("q {prefix}100 0 0 100 -30 -20 cm /Im0 Do Q"));
         for doc in [&doc, &reopen(&doc)] {
             let im = images::page_images(doc, 0).unwrap().remove(0);
             assert_eq!(im.frame_rect(), Some(expected));
-            assert_eq!(im.has_editor_crop(), prefix.starts_with("/BayaPDFImageCrop"));
+            assert_eq!(im.has_editor_crop(), prefix.starts_with("/SkafImageCrop"));
             assert_eq!(im.visible_rect.unwrap()[0..2], [0.0, 0.0]);
             assert!(!im.contains([-5.0, 10.0]), "out-of-page pixels stay unselectable");
             assert!(im.contains([10.0, 10.0]));
@@ -17001,7 +16971,7 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
     let before = text::text_lines(&doc, 0).unwrap();
     let choice = text::text_editor_fonts(&doc, 0).unwrap().into_iter().find(|f| f.resource == "builtin:thai");
     let style = text::BlockStyle { resource: Some("builtin:thai".into()), ..Default::default() };
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         assert!(choice.is_none());
         assert!(text::rewrite_block(&mut doc, 0, 0, Some("น้ำ"), &style).is_err());
         assert_eq!(text::text_lines(&doc, 0).unwrap()[0].text, before[0].text);
@@ -17042,7 +17012,7 @@ fn explicit_builtin_thai_replaces_an_unavailable_source_without_installing_a_fon
 #[test]
 fn existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_font() {
     // The matching full face is the optional craft-fonts input; CI builds with it.
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         eprintln!(
             "skipping existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_font: built without craft-fonts (set CRAFT_FONTS_DIR to run it)"
         );
@@ -17080,7 +17050,7 @@ fn existing_thai_subset_uses_shaped_matching_face_without_embedding_variable_fon
 /// edit is refused, unchanged, until a replacement is chosen explicitly.
 #[test]
 fn a_bold_thai_subset_is_not_completed_with_the_regular_bundled_face() {
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         eprintln!(
             "skipping a_bold_thai_subset_is_not_completed_with_the_regular_bundled_face: built without craft-fonts (set CRAFT_FONTS_DIR to run it)"
         );
@@ -17109,7 +17079,7 @@ fn a_bold_thai_subset_is_not_completed_with_the_regular_bundled_face() {
 /// drawn in the bold program instead.
 #[test]
 fn a_complete_program_in_another_style_does_not_keep_the_bundled_thai_face_out() {
-    if baya_pdf_fonts::document_thai_font().is_none() {
+    if skaf_fonts::document_thai_font().is_none() {
         eprintln!(
             "skipping a_complete_program_in_another_style_does_not_keep_the_bundled_thai_face_out: built without craft-fonts (set CRAFT_FONTS_DIR to run it)"
         );
@@ -17133,14 +17103,14 @@ fn a_complete_program_in_another_style_does_not_keep_the_bundled_thai_face_out()
     bold.set(b"DescendantFonts".to_vec(), Object::Array(descendants));
     doc.set(craft_pdf::cos::ObjRef::new(6, 0), Object::Dict(bold));
     let edited = text::rewrite_block(&mut doc, 0, 0, Some("ผู้ใช้"), &text::BlockStyle::default()).expect("completed with the bundled face");
-    assert_eq!(edited.substituted.as_deref(), baya_pdf_fonts::document_thai_font().map(|f| f.family));
+    assert_eq!(edited.substituted.as_deref(), skaf_fonts::document_thai_font().map(|f| f.family));
 }
 
 #[test]
 fn grouped_source_text_preparation_edits_original_operators_without_changing_shared_forms() {
     let mut doc = page_with_forms("q 1 0 0 1 12 20 cm /Body Do Q", &[("Body".into(), "BT /F1 14 Tf 40 500 Td (Original body) Tj ET".into())]);
     let original_form = doc.get(craft_pdf::cos::ObjRef::new(7, 0)).clone();
-    let first = baya_pdf_model::pages(&doc)[0].clone();
+    let first = skaf_model::pages(&doc)[0].clone();
     let second = doc.add(Object::Dict(first.dict.clone()));
     doc.update_dict(craft_pdf::cos::ObjRef::new(2, 0), |d| {
         d.set(b"Kids".to_vec(), Object::Array(vec![Object::Ref(first.obj), Object::Ref(second)]));
@@ -17155,7 +17125,7 @@ fn grouped_source_text_preparation_edits_original_operators_without_changing_sha
     assert!((block.rect[0] - 52.0).abs() < 0.01, "placement must survive preparation: {block:?}");
     rewrite_block(&mut doc, 0, index, Some("Changed body"), &BlockStyle::default()).unwrap();
     assert!(
-        !text::glyph_text_lines(&doc, &baya_pdf_model::pages(&doc)[0]).unwrap().iter().any(|l| l.text.contains("Original body")),
+        !text::glyph_text_lines(&doc, &skaf_model::pages(&doc)[0]).unwrap().iter().any(|l| l.text.contains("Original body")),
         "old glyphs must be removed, not covered"
     );
     assert!(text::text_blocks(&doc, 0).unwrap().iter().any(|b| b.text == "Changed body"));
@@ -17251,7 +17221,7 @@ fn grouped_text_with_a_surplus_resource_operand_renames_the_operand_drawn() {
         ];
         let mut doc = build(&objs.iter().map(String::as_str).collect::<Vec<_>>());
         assert_eq!(text::forms::prepare(&mut doc, 0).unwrap().expanded, 1, "{body}");
-        let page = &baya_pdf_model::pages(&doc)[0];
+        let page = &skaf_model::pages(&doc)[0];
         let xobjects = page.dict.get(b"Resources").and_then(|r| doc.dict(r)).and_then(|r| r.get(b"XObject").and_then(|x| doc.dict(x))).unwrap();
         for op in craft_pdf::cos::content::parse(&page_content_bytes(&doc, 0)).ops.iter().filter(|op| op.is("Do")) {
             assert!(xobjects.contains(op.last_name().unwrap()), "every drawn name resolves: {op:?}");
@@ -17809,7 +17779,7 @@ fn a_legacy_subset_is_completed_by_a_complete_program_it_cannot_reuse_in_place()
     let lines = text::text_lines(&doc, 0).unwrap();
     assert_eq!(lines.iter().map(|l| l.text.as_str()).collect::<String>(), "กขค");
     assert!(
-        lines.iter().all(|l| baya_pdf_fonts::embedding::face_key(&l.base_font) == "thsarabunpsk"),
+        lines.iter().all(|l| skaf_fonts::embedding::face_key(&l.base_font) == "thsarabunpsk"),
         "the same face throughout: {:?}",
         lines.iter().map(|l| &l.base_font).collect::<Vec<_>>()
     );
@@ -18172,7 +18142,7 @@ fn unicode_row_breaks_break_the_row_instead_of_needing_a_glyph() {
 #[test]
 fn thai_paragraphs_break_the_row_on_unicode_row_breaks() {
     let rows = |doc: &Document| -> Vec<String> { text::text_lines(&reopen(doc), 0).unwrap().into_iter().map(|l| l.text).collect() };
-    let thai_face = baya_pdf_fonts::document_thai_font().is_some();
+    let thai_face = skaf_fonts::document_thai_font().is_some();
     if !thai_face {
         eprintln!("thai_paragraphs_break_the_row_on_unicode_row_breaks: built without craft-fonts, so only the legacy subset is checked");
     }
@@ -18226,7 +18196,7 @@ fn add_form(doc: &mut Document, name: &[u8], body: &[u8], xobjects: Dict) -> Obj
     }
     dict.set(b"Resources".to_vec(), Object::Dict(resources));
     let form = doc.add(Object::Stream(Stream::flate(dict, body)));
-    let page = baya_pdf_model::pages(doc)[0].obj;
+    let page = skaf_model::pages(doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         let mut names = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap_or_default();
@@ -18248,7 +18218,7 @@ fn private_page(private: &[u8]) -> (Document, ObjRef) {
 
 /// The page's `/ExtGState` gains `name` with `entries`.
 fn add_extgstate(doc: &mut Document, name: &[u8], entries: Dict) {
-    let page = baya_pdf_model::pages(doc)[0].obj;
+    let page = skaf_model::pages(doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         let mut states = resources.get(b"ExtGState").and_then(Object::as_dict).cloned().unwrap_or_default();
@@ -18367,7 +18337,7 @@ fn a_shading_painted_through_scn_does_not_keep_the_image() {
     // /Pattern names a Type 2 pattern, not the shading dictionary itself. Its shading has no
     // ExtGState and cannot consume an XObject, so the positive cleanup assertion stays unchanged.
     let pattern = doc.add(Object::Dict(Dict::from_iter([(b"PatternType".to_vec(), Object::Int(2)), (b"Shading".to_vec(), Object::Ref(shading))])));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         resources.set(b"Pattern".to_vec(), Object::Dict(Dict::from_iter([(b"P1".to_vec(), Object::Ref(pattern))])));
@@ -18385,7 +18355,7 @@ fn a_page_drawing_something_that_is_not_an_xobject_keeps_the_image() {
     const PRIVATE: &[u8] = b"PRIVATE_NOT_A_STREAM_IMAGE";
     let (mut doc, _target) = private_page(PRIVATE);
     let not_a_stream = doc.add(Object::Dict(Dict::from_iter([(b"Type".to_vec(), Object::name("Font"))])));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         let mut names = resources.get(b"XObject").and_then(Object::as_dict).cloned().unwrap_or_default();
@@ -18403,7 +18373,7 @@ fn a_page_drawing_something_that_is_not_an_xobject_keeps_the_image() {
 fn annots_that_are_not_an_array_keep_the_image() {
     const PRIVATE: &[u8] = b"PRIVATE_ANNOTS_IMAGE";
     let (mut doc, _target) = private_page(PRIVATE);
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Int(1))).unwrap();
     assert!(payload_after_delete(&mut doc, PRIVATE), "unreadable /Annots must keep the image");
 }
@@ -18417,7 +18387,7 @@ fn an_indirect_xobject_dictionary_is_rewritten_so_an_unused_image_still_goes() {
     // An orphan dictionary, referenced by nothing the census reads, naming the image.
     let orphan =
         doc.add(Object::Dict(Dict::from_iter([(b"XObject".to_vec(), Object::Dict(Dict::from_iter([(b"Unused".to_vec(), Object::Ref(target))])))])));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         resources.set(b"Properties".to_vec(), Object::Dict(Dict::from_iter([(b"L9".to_vec(), Object::Ref(orphan))])));
@@ -18438,7 +18408,7 @@ fn more_aliases_than_the_rewrite_will_stage_keeps_the_image() {
         aliases.set(format!("Unused{index}").into_bytes(), Object::Ref(target));
     }
     let orphan = doc.add(Object::Dict(Dict::from_iter([(b"XObject".to_vec(), Object::Dict(aliases))])));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         resources.set(b"Properties".to_vec(), Object::Dict(Dict::from_iter([(b"L9".to_vec(), Object::Ref(orphan))])));
@@ -18461,7 +18431,7 @@ fn annotation_appearances_are_walked_and_the_unreadable_ones_keep_the_image() {
     let states = doc.add(Object::Dict(Dict::from_iter([(b"N".to_vec(), Object::Ref(drawing)), (b"On".to_vec(), Object::Ref(drawing))])));
     let selected = doc.add(Object::Array(vec![Object::Ref(states)]));
     let annot = doc.add(Object::Dict(Dict::from_iter([(b"AP".to_vec(), Object::Dict(Dict::from_iter([(b"N".to_vec(), Object::Ref(selected))])))])));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(vec![Object::Ref(annot)]))).unwrap();
     assert!(payload_after_delete(&mut doc, PRIVATE), "an appearance that draws the image keeps it");
 
@@ -18476,7 +18446,7 @@ fn annotation_appearances_are_walked_and_the_unreadable_ones_keep_the_image() {
             Object::Dict(Dict::from_iter([(b"Resources".to_vec(), Object::Dict(Dict::new()))]))
         };
         let annot = doc.add(Object::Dict(Dict::from_iter([(b"AP".to_vec(), Object::Dict(Dict::from_iter([(b"N".to_vec(), state)])))])));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(vec![Object::Ref(annot)]))).unwrap();
         assert!(payload_after_delete(&mut doc, KEPT), "{label} must keep the image");
     }
@@ -18518,7 +18488,7 @@ fn alternate_arrays_naming_the_image_are_rewritten_through_references() {
         ]),
         vec![0u8; 8],
     )));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
         resources.set(
@@ -18565,7 +18535,7 @@ fn type3_glyph_programs_are_walked_and_a_broken_one_keeps_the_image() {
             font_dict.set(key.to_vec(), value);
         }
         let font = doc.add(Object::Dict(font_dict));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap_or_default();
             let mut fonts = resources.get(b"Font").and_then(Object::as_dict).cloned().unwrap_or_default();
@@ -18587,7 +18557,7 @@ fn another_page_with_contents_that_are_not_a_stream_keeps_the_image() {
     let (mut doc, _target) = private_page(PRIVATE);
     add_blank_page(&mut doc, None);
     let not_a_stream = doc.add(Object::Int(1));
-    let second = baya_pdf_model::pages(&doc)[1].obj;
+    let second = skaf_model::pages(&doc)[1].obj;
     doc.update_dict(second, |d| d.set(b"Contents".to_vec(), Object::Ref(not_a_stream))).unwrap();
     assert!(payload_after_delete(&mut doc, PRIVATE), "a page with unreadable /Contents must keep the image");
 }
@@ -18604,7 +18574,7 @@ fn census_retains_images_drawn_by_each_widget_icon() {
             (b"FT".to_vec(), Object::name("Btn")),
             (b"MK".to_vec(), Object::Ref(mk)),
         ]));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| d.set(b"Annots".to_vec(), Object::Array(vec![annotation]))).unwrap();
         assert!(payload_after_delete(&mut doc, PRIVATE), "widget icon {key:?} lost its image");
         let saved = reopen(&doc);
@@ -18632,7 +18602,7 @@ fn census_retains_images_in_shading_pattern_soft_masks() {
             pattern.set(b"PatternType".to_vec(), kind);
         }
         let pattern = Object::Dict(pattern);
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             resources.set(b"Pattern".to_vec(), Object::Dict(Dict::from_iter([(b"P".to_vec(), pattern)])));
@@ -18665,7 +18635,7 @@ fn census_keeps_inherited_type3_glyph_scope_but_prunes_with_a_private_font_scope
         }
         let font = doc.add(Object::Dict(font));
         let form = add_form(&mut doc, b"TextForm", b"BT (A) Tj ET", Dict::from_iter([(b"GlyphImg".to_vec(), Object::Ref(target))]));
-        let page = baya_pdf_model::pages(&doc)[0].obj;
+        let page = skaf_model::pages(&doc)[0].obj;
         doc.update_dict(page, |d| {
             let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
             resources.set(b"Font".to_vec(), Object::Dict(Dict::from_iter([(b"T3".to_vec(), Object::Ref(font))])));
@@ -18693,7 +18663,7 @@ fn census_does_not_use_a_corrupt_streams_tolerated_prefix_as_a_nonuse_proof() {
     assert_eq!(stream.decoded().unwrap(), b"q Q\n");
     assert!(stream.decoded_strict().is_err());
     let content = doc.add(Object::Stream(stream));
-    let page = baya_pdf_model::pages(&doc)[1].obj;
+    let page = skaf_model::pages(&doc)[1].obj;
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(content))).unwrap();
     assert!(payload_after_delete(&mut doc, PRIVATE), "corruption cannot authorize destructive cleanup");
 }
@@ -18713,7 +18683,7 @@ fn census_retains_images_drawn_by_tiling_patterns_with_indirect_types() {
         ]),
         b"/TileImg Do",
     )));
-    let page = baya_pdf_model::pages(&doc)[0].obj;
+    let page = skaf_model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| {
         let mut resources = d.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         resources.set(b"Pattern".to_vec(), Object::Dict(Dict::from_iter([(b"P".to_vec(), Object::Ref(pattern))])));

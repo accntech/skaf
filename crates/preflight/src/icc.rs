@@ -60,7 +60,7 @@ impl Icc {
 fn srgb_profile() -> Vec<u8> {
     let mut profile = Icc::new();
     profile.append(b"desc", b"desc", |bytes| {
-        let description = b"sRGB (Baya PDF)\0";
+        let description = b"sRGB (Skaf)\0";
         bytes.extend((description.len() as u32).to_be_bytes());
         bytes.extend(description);
         bytes.extend([0; 78]); // Empty Unicode and ScriptCode descriptions.
@@ -93,7 +93,7 @@ mod tests {
     #[test]
     fn profile_is_well_formed() {
         let p = super::srgb();
-        assert!(p.windows(b"sRGB (Baya PDF)".len()).any(|text| text == b"sRGB (Baya PDF)"));
+        assert!(p.windows(b"sRGB (Skaf)".len()).any(|text| text == b"sRGB (Skaf)"));
         assert_eq!(u32::from_be_bytes(p[0..4].try_into().unwrap()) as usize, p.len());
         assert_eq!(&p[36..40], b"acsp");
         assert_eq!(&p[12..20], b"mntrRGB ");

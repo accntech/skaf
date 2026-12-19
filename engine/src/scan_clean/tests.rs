@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use baya_pdf_testkit::Pdf;
+use skaf_testkit::Pdf;
 
 use super::*;
 
@@ -161,7 +161,7 @@ fn a_jpeg_scan_stays_a_jpeg_in_colour() {
     assert!(at(150, 63).iter().all(|&v| v <= 60), "stroke: {:?}", at(150, 63));
     // The file still renders.
     let doc = s.get(id).unwrap();
-    let shot = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone()).render(baya_pdf_render::RenderRequest {
+    let shot = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone()).render(skaf_render::RenderRequest {
         page: 0,
         scale: 1.0,
         ..Default::default()

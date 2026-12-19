@@ -18,10 +18,10 @@ pub(crate) use note::{draw_symbol, note_glyph};
 mod resize;
 use crate::color::{color_channels, color_number, hex_color, hex_value};
 use crate::content::handles::{BoxFrame, Control as BoxControl, normalize};
-use baya_pdf_engine::{NoteIcon, Style, render::Annotation};
 use controls::Number;
 pub(crate) use resize::measurement;
 use resize::{Frame, SizeFields};
+use skaf_engine::{NoteIcon, Style, render::Annotation};
 
 pub(super) const FORMAT_MARKUP_LABEL: &str = "Format annotation";
 
@@ -57,7 +57,7 @@ fn mark_tool(a: &Annotation) -> Option<Tool> {
     if a.parent.is_some() || a.is_group_member() {
         return None;
     }
-    // Baya PDF's drawn signatures are editable ink, also tagged as Fill & Sign.
+    // Skaf's drawn signatures are editable ink, also tagged as Fill & Sign.
     if review::drawn_signature(a) {
         return Some(Tool::Sign);
     }

@@ -1,8 +1,8 @@
 //! Read and update measurement groups in the catalog's PieceInfo record.
 use super::{MAX_ANNOTATIONS, MAX_LISTED_WORK, MAX_POINTS, Result, claimed_kind, invalid, put};
-use baya_pdf_annot::Meta;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use serde::Serialize;
+use skaf_annot::Meta;
 use std::collections::{HashMap, HashSet};
 
 pub const PIECE: &[u8] = b"PCft_Measure";
@@ -260,7 +260,7 @@ impl PageIndex {
     fn of(doc: &Document) -> Self {
         let mut index = Self::default();
         let mut remaining = MAX_ANNOTATIONS;
-        for (page, p) in baya_pdf_model::pages(doc).into_iter().enumerate() {
+        for (page, p) in skaf_model::pages(doc).into_iter().enumerate() {
             let Some(resolved) = p.dict.get(b"Annots").map(|o| doc.resolve(o)) else { continue };
             let Some(array) = resolved.as_array() else { continue };
             for (i, object) in array.iter().enumerate() {
@@ -300,14 +300,14 @@ pub fn groups(doc: &Document) -> Groups {
 pub fn apply(doc: &mut Document, edit: &GroupEdit, meta: &Meta) -> Result<u32> {
     let mut record = read(doc);
     if record.newer {
-        return Err(invalid("the measurement groups were saved by a newer version of Baya PDF and can't be changed here"));
+        return Err(invalid("the measurement groups were saved by a newer version of Skaf and can't be changed here"));
     }
     let pages = PageIndex::of(doc);
     if record.capped || pages.truncated {
-        return Err(invalid("the document has more measurement groups or annotations than Baya PDF can change"));
+        return Err(invalid("the document has more measurement groups or annotations than Skaf can change"));
     }
     if record.damaged {
-        return Err(invalid("the measurement groups are damaged, so Baya PDF can't change them without losing what it can't read"));
+        return Err(invalid("the measurement groups are damaged, so Skaf can't change them without losing what it can't read"));
     }
     let mut shapes = HashMap::new();
     let group = match edit {
@@ -607,7 +607,7 @@ fn prepare(coordinates: usize, shape: &Dict) -> Option<usize> {
 }
 
 fn full_record() -> super::MeasureError {
-    invalid("the document would have more measurement groups or measurements than Baya PDF can read back")
+    invalid("the document would have more measurement groups or measurements than Skaf can read back")
 }
 fn too_large() -> super::MeasureError {
     invalid("the measurements are too large to add to the measurement groups")

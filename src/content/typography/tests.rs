@@ -1,10 +1,10 @@
 use super::{FontChoice, color_number, hex_color, set_typeface};
-use baya_pdf_engine::{BlockStyle, FontFamily};
+use skaf_engine::{BlockStyle, FontFamily};
 
 use super::{Draft, FormatChange};
 use crate::{Command, Editor, Preferences, Root, Tool};
-use baya_pdf_engine::{AddedText, Edit};
 use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, point, px, size};
+use skaf_engine::{AddedText, Edit};
 
 fn formatting_view(cx: &mut TestAppContext, obstacle: bool) -> (Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
@@ -46,7 +46,7 @@ fn formatting_view(cx: &mut TestAppContext, obstacle: bool) -> (Entity<Editor>, 
                         Edit::AddField {
                             page: 0,
                             rect: [170., 430., 220., 495.],
-                            kind: baya_pdf_engine::NewField::Text { multiline: false },
+                            kind: skaf_engine::NewField::Text { multiline: false },
                             name: Some("Obstacle".into()),
                         },
                     )
@@ -71,7 +71,7 @@ fn formatting_view(cx: &mut TestAppContext, obstacle: bool) -> (Entity<Editor>, 
 }
 
 fn count_ink(editor: &Editor) -> usize {
-    use baya_pdf_engine::render::{PageRenderer, RenderRequest};
+    use skaf_engine::render::{PageRenderer, RenderRequest};
     let doc = editor.doc().unwrap();
     let mut renderer = PageRenderer::new(
         doc.display.clone(),

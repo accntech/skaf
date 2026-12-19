@@ -279,7 +279,7 @@ impl<'a> Inspector<'a> {
         };
         let values =
             self.list(d, b"QuadPoints").unwrap_or_default().iter().take(panel.bytes / 4 + 8).map(|v| self.resolve(v).as_float().ok().map(f64::from));
-        let quads = baya_pdf_geom::quad_points::usable_quads(values).into_iter().map(|q| q.map(|x| x as f32)).collect();
+        let quads = skaf_geom::quad_points::usable_quads(values).into_iter().map(|q| q.map(|x| x as f32)).collect();
         Annotation {
             index,
             page,

@@ -121,7 +121,7 @@ impl Settings {
 }
 
 impl crate::preferences::Preferences {
-    pub(super) fn initial_reading_view(&self, doc: Option<&baya_pdf_engine::Document>) -> View {
+    pub(super) fn initial_reading_view(&self, doc: Option<&skaf_engine::Document>) -> View {
         let Some(doc) = doc else {
             return self.reading.view(None, 0);
         };

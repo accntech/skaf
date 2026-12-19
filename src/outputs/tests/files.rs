@@ -139,7 +139,7 @@ fn png_export_honors_resolution() -> Result<()> {
 
 #[test]
 fn static_copy_preserves_source_fields_and_open_password() -> Result<()> {
-    use baya_pdf_engine::{Edit, FieldValue, Protection};
+    use skaf_engine::{Edit, FieldValue, Protection};
     use std::sync::Arc;
 
     let mut session = document::session();
@@ -226,7 +226,7 @@ fn extraction_respects_requested_page_order() -> Result<()> {
 
 #[test]
 fn legacy_encryption_preserves_owner_rights_without_disclosing_credentials() -> Result<()> {
-    use baya_pdf_engine::{Algorithm, Edit, Protection};
+    use skaf_engine::{Algorithm, Edit, Protection};
     let mut session = document::session();
     let id = session.open_new("Source.pdf", session.create_blank(612., 792., 2)?)?;
     session.apply(

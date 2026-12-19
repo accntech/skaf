@@ -229,11 +229,11 @@ mod tests {
     fn other_shares_and_devices_are_refused_before_they_are_resolved() {
         let (base, roots) = folders("shares");
         for p in [
-            r"\\.\pipe\baya-pdf-4003.pdf",
+            r"\\.\pipe\skaf-4003.pdf",
             r"\\?\GLOBALROOT\Device\Null",
-            r"\\baya-pdf-no-such-host.invalid\share\a.pdf",
-            "//baya-pdf-no-such-host.invalid/share/a.pdf",
-            r"\\?\UNC\baya-pdf-no-such-host.invalid\share\a.pdf",
+            r"\\skaf-no-such-host.invalid\share\a.pdf",
+            "//skaf-no-such-host.invalid/share/a.pdf",
+            r"\\?\UNC\skaf-no-such-host.invalid\share\a.pdf",
         ] {
             let e = roots.check(p, Access::Read).unwrap_err();
             assert!(e.starts_with("automation path rejected: outside the read root"), "{p}: {e}");

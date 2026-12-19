@@ -3,7 +3,7 @@
 use icu_properties::props::Script;
 use std::path::{Path, PathBuf};
 
-/// The kinds of address a document may ask Baya PDF to open: web pages and email. Anything
+/// The kinds of address a document may ask Skaf to open: web pages and email. Anything
 /// else (`file:`, `javascript:`, `data:`, `smb:`, app handlers such as `ms-settings:`) is refused,
 /// because the operating system would hand it to whichever program claims it (#90, #91).
 pub const DOCUMENT_SCHEMES: &[&str] = &["https", "http", "mailto"];
@@ -57,8 +57,8 @@ fn hides_text(c: char) -> bool {
 }
 
 /// Check an address that came from a document (a link, a button's URI action or a script's
-/// `app.launchURL`) before Baya PDF offers to open it. Returns the address trimmed of
-/// surrounding whitespace. Baya PDF's own links (Help, About, updates) don't come through here.
+/// `app.launchURL`) before Skaf offers to open it. Returns the address trimmed of
+/// surrounding whitespace. Skaf's own links (Help, About, updates) don't come through here.
 pub fn document_url(raw: &str) -> Result<String, BlockedLink> {
     let url = raw.trim();
     if url.is_empty() {
@@ -244,7 +244,7 @@ const MAIL_DECODE_LAYERS: usize = 8;
 /// argument). The check is repeated after each layer of percent-decoding (KMail decodes names, so
 /// `%61ttach` is `attach`). A word without `=` (`Please attach the invoice`) is fine.
 ///
-/// The address is refused, not stripped of the parameter: Baya PDF never rewrites what a document
+/// The address is refused, not stripped of the parameter: Skaf never rewrites what a document
 /// asks to open, and a stripped address could still be read differently by some email app.
 fn check_mail_parameters(rest: &str) -> Result<(), BlockedLink> {
     let mut text = rest.to_string();

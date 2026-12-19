@@ -6,7 +6,7 @@ fn widgets(doc: &Document) -> Vec<(ObjRef, ObjRef)> {
     let mut found = Vec::new();
     let mut arrays = HashSet::new();
     let mut seen = HashSet::new();
-    for page in baya_pdf_model::pages(doc) {
+    for page in skaf_model::pages(doc) {
         let Some(list) = page.dict.get(b"Annots") else { continue };
         if let Some(id) = list.as_ref()
             && !arrays.insert(id)

@@ -1,12 +1,12 @@
 //! Thread identity comes from the PDF object links. Annotation names can repeat on different pages.
 mod comments;
 use super::*;
-use baya_pdf_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
-use baya_pdf_engine::{Markup, Shape};
 use gpui_component::{
     button::{Button as MenuButton, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
 };
+use skaf_engine::render::{Annotation, PageInfo, PageRenderer, RenderRequest, RequestKind};
+use skaf_engine::{Markup, Shape};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::AtomicBool,

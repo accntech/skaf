@@ -8,7 +8,7 @@
 //! already installed on this machine, used for the viewer only (`RenderConfig::system_fonts`, off
 //! for exports, printing and OCR). It is read at runtime and never embedded or shipped
 //! (docs/development.md "Fonts and attribution"), Noto CJK and Source Han are left out on purpose (clean-room.md), and
-//! `BAYA_PDF_SYSTEM_FONTS=0` turns it off, as for the interface font.
+//! `SKAF_SYSTEM_FONTS=0` turns it off, as for the interface font.
 
 use std::collections::HashMap;
 use std::io::Read as _;
@@ -98,7 +98,7 @@ fn memo<K: Eq + std::hash::Hash, V: Clone>(cache: &Cache<K, V>, key: K, load: im
 }
 pub(crate) fn fallback(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
     static FACES: Cache<(Script, ChineseFamily, bool), Face> = Cache::new(Mutex::default);
-    if cfg!(target_arch = "wasm32") || std::env::var_os("BAYA_PDF_SYSTEM_FONTS").as_deref() == Some(std::ffi::OsStr::new("0")) {
+    if cfg!(target_arch = "wasm32") || std::env::var_os("SKAF_SYSTEM_FONTS").as_deref() == Some(std::ffi::OsStr::new("0")) {
         return None;
     }
     let script = Script::of(&query.character_collection.as_ref()?.family)?;
@@ -107,7 +107,7 @@ pub(crate) fn fallback(query: &FallbackFontQuery) -> Option<(FontData, u32)> {
     let (bytes, n) = memo(&FACES, (script, family, bold), || {
         for candidate in candidates(script, family, bold) {
             if let Some(face) = read(&candidate, script.probe(), bold) {
-                log::info!("Baya PDF font fallback {:?}, face {}", candidate.path, face.1);
+                log::info!("Skaf font fallback {:?}, face {}", candidate.path, face.1);
                 return Some(face);
             }
         }

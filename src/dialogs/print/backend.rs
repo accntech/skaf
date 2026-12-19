@@ -3,7 +3,8 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use baya_pdf_engine::{
+use gpui::RenderImage;
+use skaf_engine::{
     DocId, EditError, Session,
     print::{
         self, BookletSubset, Layout, PageOrder, Settings, Sheet,
@@ -11,7 +12,6 @@ use baya_pdf_engine::{
     },
     render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest},
 };
-use gpui::RenderImage;
 
 type OpenSnapshot = Box<dyn FnOnce() -> Result<(Session, DocId), EditError> + Send>;
 
@@ -21,7 +21,7 @@ pub(super) struct Snapshot {
     layers: Vec<bool>,
 }
 
-pub(super) fn can_save(doc: &baya_pdf_engine::Document) -> bool {
+pub(super) fn can_save(doc: &skaf_engine::Document) -> bool {
     doc.allows_copying()
         && doc
             .permissions()
@@ -171,7 +171,7 @@ impl Prepared {
         job.options.extend(driver_options);
         let gdi = spool::gdi_driver(&printer.name);
         let payload = if cfg!(windows) {
-            std::borrow::Cow::Owned(baya_pdf_engine::spooler::spooler_copy(
+            std::borrow::Cow::Owned(skaf_engine::spooler::spooler_copy(
                 (*self.bytes).clone(),
                 &mut job,
                 gdi,
@@ -289,7 +289,7 @@ mod tests {
 
     #[test]
     fn restricted_user_can_preview_low_resolution_print_but_cannot_save_pdf() -> Result<()> {
-        use baya_pdf_engine::{Algorithm, Edit, Printing, Protection};
+        use skaf_engine::{Algorithm, Edit, Printing, Protection};
 
         let mut session = Session::new();
         let id = session.open_new("Protected.pdf", session.create_blank(300., 400., 1)?)?;

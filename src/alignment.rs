@@ -381,7 +381,7 @@ mod tests {
     #[test]
     fn placement_preserves_pdf_coordinates_on_rotated_crops() {
         use crate::geometry::{user_to_view, view_to_user};
-        use baya_pdf_engine::render::PageInfo;
+        use skaf_engine::render::PageInfo;
         for (rotation, expected) in [
             (0, [0.25, 264.75, 20.25, 284.75]),
             (90, [10.25, 15.25, 30.25, 35.25]),

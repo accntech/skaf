@@ -14,7 +14,7 @@ use tempfile::NamedTempFile;
 use wait_timeout::ChildExt;
 use walkdir::WalkDir;
 
-const MARKER: &str = ".baya-generated";
+const MARKER: &str = ".skaf-generated";
 const MAX_ARCHIVE: u64 = 64 * 1024 * 1024;
 const SHARED: [&str; 3] = ["LICENSE-APACHE", "LICENSE-MIT", "NOTICE"];
 

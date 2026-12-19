@@ -12,7 +12,7 @@
 //! can't hold (outside WinAnsi in Helvetica, or beyond U+FFFF in a UCS-2 CMap) is drawn as `?`, as
 //! Acrobat keeps a value its field font can't show: the value itself is stored as typed,
 //! [`field_appearance_drawn`] returns the first such character, and the caller marks the widget
-//! (`baya_pdf_fonts::UNDRAWN_MARK`) and asks other viewers to redraw the field
+//! (`skaf_fonts::UNDRAWN_MARK`) and asks other viewers to redraw the field
 //! (`/NeedAppearances`). Widths are the field font's own (its `/Widths`, or the standard-14
 //! metrics), Helvetica's when Helvetica stands in, and one em per full-width character in
 //! composite fonts.
@@ -21,10 +21,10 @@
 //! the appearance `/Matrix` so that box lands on the widget rectangle. Any other value is 0, and
 //! rotation 0 leaves `/Matrix` off.
 
-use baya_pdf_fonts::pdf::Metrics;
-use baya_pdf_fonts::shaped_text::{self, Piece, ShapedFonts};
-use baya_pdf_fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
 use craft_pdf::cos::{Dict, Document, Object, Stream};
+use skaf_fonts::pdf::Metrics;
+use skaf_fonts::shaped_text::{self, Piece, ShapedFonts};
+use skaf_fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
 
 use crate::{Field, FieldKind, Widget, acroform, flags};
 
@@ -369,7 +369,7 @@ impl FontText {
     /// [`field_appearance_drawn`], so that `?` is never silent (app-agents.md rule 13).
     fn first_unencodable(&self, text: &str) -> Option<char> {
         match self {
-            Self::WinAnsi => baya_pdf_fonts::first_undrawable(text),
+            Self::WinAnsi => skaf_fonts::first_undrawable(text),
             Self::Unicode(cmap) => cmap.first_unencodable(text),
             Self::Simple(metrics) => {
                 let text = font_space(text, false);
@@ -645,7 +645,7 @@ fn comb_dividers(doc: &Document, widget: &Dict, w: f64, h: f64, cells: usize) ->
 }
 
 /// Where a list box draws its options: one row per option from the top, starting with option
-/// `top` (`/TI`, §12.7.4.4). The appearance Baya PDF writes and the viewer's in-place list share
+/// `top` (`/TI`, §12.7.4.4). The appearance Skaf writes and the viewer's in-place list share
 /// it, so a click picks the option drawn under the pointer (#1524).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ListRows {
@@ -735,7 +735,7 @@ pub fn field_appearance_as(doc: &Document, f: &Field, w: &Widget, values: &[Stri
 }
 
 /// [`field_appearance_as`] with the first character it drew as `?` because no font it draws with
-/// holds it: the form's font is a simple (WinAnsi) font, or Helvetica stands in for one Baya PDF
+/// holds it: the form's font is a simple (WinAnsi) font, or Helvetica stands in for one Skaf
 /// can't write with (an embedded subset, `Identity-H`), and the character is not one the bundled
 /// Inter face draws either (CJK, emoji, Thai without a Thai face); or a UCS-2 CMap meets a
 /// character beyond U+FFFF. Greek such as "Γειά σου" is drawn, not reported (#6822).
@@ -1288,7 +1288,7 @@ pub(crate) fn button_state_shown(doc: &Document, field: &Field, widget: &Widget,
         canvas.content.extend(mark.into_bytes());
         return canvas.finish(None);
     }
-    let dingbats = baya_pdf_fonts::Std14::ZapfDingbats;
+    let dingbats = skaf_fonts::Std14::ZapfDingbats;
     let caption = dict.get(b"MK").map(|value| doc.resolve(value)).and_then(|value| widget_text(doc, value.as_dict()?, b"CA"));
     let code = caption
         .as_deref()

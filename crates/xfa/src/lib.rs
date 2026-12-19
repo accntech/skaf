@@ -1,9 +1,9 @@
-//! baya-pdf-xfa — XFA forms (L3). See the README.
+//! skaf-xfa — XFA forms (L3). See the README.
 //!
 //! A dynamic XFA form is a PDF shell around an XML template; viewers without an XFA engine
 //! show its one placeholder page ("requires Adobe Reader"). This crate reads the template,
 //! lays it out and writes ordinary pages and AcroForm fields into the document, so the rest
-//! of Baya PDF (rendering, filling, saving, printing, tools) works on it unchanged.
+//! of Skaf (rendering, filling, saving, printing, tools) works on it unchanged.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -87,7 +87,7 @@ pub struct Report {
     pub warnings: Vec<String>,
 }
 
-/// Is this a dynamic XFA form still showing its placeholder pages (one Baya PDF has not laid
+/// Is this a dynamic XFA form still showing its placeholder pages (one Skaf has not laid
 /// out yet)? That is a form that asks to be laid out (`/NeedsRendering`), one with no fields of
 /// its own, or one a viewer saved with its pages drawn whose configuration says it must be
 /// rendered dynamically (`<dynamicRender>required</dynamicRender>`): its fields live in the

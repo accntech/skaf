@@ -1,8 +1,8 @@
 //! Notes, comments and QR codes share the same anchored text editor.
 mod qr;
 use super::*;
-use baya_pdf_engine::{NOTE_SIZE, render::quad_contains};
 use gpui_component::input::{Textarea, TextareaState};
+use skaf_engine::{NOTE_SIZE, render::quad_contains};
 
 #[derive(Default)]
 struct QrDraft {

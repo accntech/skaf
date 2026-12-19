@@ -1,4 +1,4 @@
-//! Baya PDF export pipeline for extracted text, artwork and table rules.
+//! Skaf export pipeline for extracted text, artwork and table rules.
 //! Each output format shares one reading order and layout analysis.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 mod as_docx;

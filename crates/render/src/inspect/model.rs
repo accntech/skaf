@@ -89,7 +89,7 @@ pub enum LinkTarget {
     Page(usize, DestView),
     /// A URI action's address, resolved against the catalog's `/URI /Base` when it is a relative
     /// reference ([`crate::resolve_uri`]); not yet checked, as the opener must
-    /// (`baya_pdf_engine::links::document_url`).
+    /// (`skaf_engine::links::document_url`).
     Uri(String),
     /// Source of a JavaScript action, decoded with a bounded stream reader (never run while
     /// inspecting).
@@ -103,7 +103,7 @@ pub enum LinkTarget {
     },
     /// A local-file remote Go-To action. The caller resolves `file` relative to the source path.
     /// `launch` marks a Launch action that names a PDF file (see `launch_pdf`), opened the same
-    /// way: as a document in Baya PDF, never by the operating system.
+    /// way: as a document in Skaf, never by the operating system.
     RemoteGoTo {
         launch: bool,
         file: String,
@@ -218,7 +218,7 @@ pub struct Annotation {
     /// `/IT`, the intent: `FreeTextCallout`, `PolygonCloud`, `FreeTextTypeWriter`…
     pub intent: Option<String>,
     /// A Fill & Sign mark: typed text, a check, cross, dot or line, or a typed, drawn or picture
-    /// signature or initials (the rules of `baya_pdf_annot::is_fill_sign`).
+    /// signature or initials (the rules of `skaf_annot::is_fill_sign`).
     pub fill_sign: bool,
     /// The NoRotate flag (`/F` bit 5), set on sticky notes and attachments: on a turned page the
     /// appearance stays upright, turned about the upper-left corner of `rect`
@@ -755,7 +755,7 @@ mod review_state_tests {
             ("m3", Some("c"), "Carol", Some("Marked")),
             ("n", None, "Alice", None),
             ("n1", Some("n"), "Bob", Some("Completed")),
-            ("n2", Some("n"), "Bob", Some("None")), // unchained, as Baya PDF wrote it before
+            ("n2", Some("n"), "Bob", Some("None")), // unchained, as Skaf wrote it before
             // A loop of state replies belongs to nothing.
             ("x", Some("y"), "Eve", Some("Accepted")),
             ("y", Some("x"), "Eve", Some("Accepted")),

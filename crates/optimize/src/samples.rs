@@ -22,7 +22,7 @@ pub enum NotDecoded {
     BitDepth(i64),
     #[error("the Decode array changes the sample values")]
     Decode,
-    #[error("Baya PDF cannot edit samples through this image filter")]
+    #[error("Skaf cannot edit samples through this image filter")]
     Filter,
     #[error("the JPEG colour transform is ambiguous")]
     Ambiguous,

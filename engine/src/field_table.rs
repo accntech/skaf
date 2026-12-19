@@ -1,11 +1,11 @@
 //! Prepare a form ▸ Text field table: one undoable edit adding a [`FieldTable`]'s cells as text
-//! fields. The table is laid out and named in `baya_pdf_forms::table`; this maps its cells from
+//! fields. The table is laid out and named in `skaf_forms::table`; this maps its cells from
 //! view space onto the page and refuses, before anything is added, what `add_field` would refuse.
 
-pub use baya_pdf_forms::table::*;
+pub use skaf_forms::table::*;
 
-use baya_pdf_forms::MIN_FIELD_SIDE;
-use baya_pdf_render::PageInfo;
+use skaf_forms::MIN_FIELD_SIDE;
+use skaf_render::PageInfo;
 
 use crate::{Edit, FormField, NewField};
 
@@ -43,10 +43,10 @@ pub fn edit(table: &FieldTable, page: usize, info: &PageInfo, form: &[FormField]
     Ok(Edit::Batch { label: LABEL.to_owned(), edits })
 }
 
-/// Whether a grid can copy widget `widget` of `field`: `baya_pdf_forms::copy_field`'s own test
-/// ([`baya_pdf_forms::copyable_widget`]), so the preview and the copy agree.
+/// Whether a grid can copy widget `widget` of `field`: `skaf_forms::copy_field`'s own test
+/// ([`skaf_forms::copyable_widget`]), so the preview and the copy agree.
 pub fn copyable(field: &FormField, widget: usize) -> bool {
-    baya_pdf_forms::copyable_widget(field, widget).is_ok()
+    skaf_forms::copyable_widget(field, widget).is_ok()
 }
 
 /// The edit laying `table` out as independent copies of widget `widget` of the field `source`,
@@ -130,7 +130,7 @@ mod tests {
         let form = &s.get(id).unwrap().form;
         assert_eq!(form.len(), 5);
         for name in ["a_1", "b_1", "a_2", "b_2"] {
-            assert!(form.iter().find(|f| f.name == name).unwrap().has(baya_pdf_forms::flags::MULTILINE));
+            assert!(form.iter().find(|f| f.name == name).unwrap().has(skaf_forms::flags::MULTILINE));
         }
         assert_eq!(s.undo(id).unwrap().to_string(), COPY_LABEL);
         assert_eq!(s.get(id).unwrap().form.len(), 1);

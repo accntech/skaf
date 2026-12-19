@@ -11,7 +11,7 @@ mod clip;
 pub use clip::{CopiedObjects, copy_objects, image_drag_layers, paste_objects};
 
 /// Private marked-content point shared by paragraph writing and object placement.
-pub const TEXT_FRAME_NAME: &str = "BayaPDFText";
+pub const TEXT_FRAME_NAME: &str = "SkafText";
 
 pub const MAX_MOVE_OBJECTS: usize = 1_000;
 const MAX_PAGE_OBJECTS: usize = 10_000;
@@ -76,7 +76,7 @@ enum ReadFor {
 }
 
 struct PageObjects {
-    page: baya_pdf_model::Page,
+    page: skaf_model::Page,
     streams: Vec<ContentStream>,
     added: Vec<crate::Added>,
     content: Pieces,
@@ -84,7 +84,7 @@ struct PageObjects {
 
 impl PageObjects {
     fn read(doc: &Document, index: usize, purpose: ReadFor) -> Result<Self, EditError> {
-        let page = baya_pdf_model::pages(doc).into_iter().nth(index).ok_or(EditError::NoSuchPage(index))?;
+        let page = skaf_model::pages(doc).into_iter().nth(index).ok_or(EditError::NoSuchPage(index))?;
         let limit = if purpose == ReadFor::MoveAdded { MAX_PLACEMENT_OPERATORS } else { MAX_GROUP_OPERATORS };
         let streams = read_streams(doc, &page, limit)?;
         let added = crate::added::added_at(doc, index, &page);
@@ -223,7 +223,7 @@ pub fn move_canvas_content(doc: &mut Document, page: usize, text: &[usize], imag
     if text.is_empty() && images.is_empty() {
         return Ok(());
     }
-    let leaf = baya_pdf_model::page_at(doc, page).ok_or(EditError::NoSuchPage(page))?;
+    let leaf = skaf_model::page_at(doc, page).ok_or(EditError::NoSuchPage(page))?;
     let added = crate::added::added_at(doc, page, &leaf);
     if added.is_empty() {
         crate::text::translate_blocks(doc, page, text, offset)?;
@@ -371,7 +371,7 @@ fn translate_added(doc: &mut Document, page: usize, indexes: &[usize], offset: [
     Ok(())
 }
 
-fn read_streams(doc: &Document, page: &baya_pdf_model::Page, limit: usize) -> Result<Vec<ContentStream>, EditError> {
+fn read_streams(doc: &Document, page: &skaf_model::Page, limit: usize) -> Result<Vec<ContentStream>, EditError> {
     let Some(contents) = page.dict.get(b"Contents") else { return Ok(Vec::new()) };
     let resolved = contents.as_ref().map(|_| doc.resolve(contents));
     let entries = resolved.as_deref().unwrap_or(contents).as_array().map_or(std::slice::from_ref(contents), Vec::as_slice);

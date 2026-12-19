@@ -1,22 +1,22 @@
-# Baya PDF engine
+# Skaf engine
 
 The desktop, CLI and [local automation](../crates/automation) depend directly on
-`baya-pdf-engine`. The [backend crates](../crates) live in the same workspace.
+`skaf-engine`. The [backend crates](../crates) live in the same workspace.
 They share the parser, codecs and font support from the pinned `craft-libs`
 revision. The [workspace manifest](../Cargo.toml) also selects local patches for
 `lopdf`, `vello_common` and `vello_cpu` under `vendor/`. Use
-`cargo tree --locked -i baya-pdf-engine` to inspect the dependency graph.
+`cargo tree --locked -i skaf-engine` to inspect the dependency graph.
 See the [source and license notice](NOTICE.md).
 
 ## Configuration
 
-Use `BAYA_PDF_MODELS` for the OCR model directory, `BAYA_PDF_TESSERACT` for a custom
-Tesseract executable and `BAYA_PDF_SOFFICE` for LibreOffice. The OCR add-on manifest
-is named `baya-pdf-ocr-model.txt`. Set `BAYA_PDF_SYSTEM_FONTS=0` to disable rendering
-with installed fonts. Set `BAYA_PDF_BUILD_LABEL` at compile time to label a build.
+Use `SKAF_MODELS` for the OCR model directory, `SKAF_TESSERACT` for a custom
+Tesseract executable and `SKAF_SOFFICE` for LibreOffice. The OCR add-on manifest
+is named `skaf-ocr-model.txt`. Set `SKAF_SYSTEM_FONTS=0` to disable rendering
+with installed fonts. Set `SKAF_BUILD_LABEL` at compile time to label a build.
 
-Baya PDF uses its own markers for image crops, text frames, page wrappers and
-content locks. Clipboard transfers use the `urn:baya-pdf:xfdf:1` namespace for
+Skaf uses its own markers for image crops, text frames, page wrappers and
+content locks. Clipboard transfers use the `urn:skaf:xfdf:1` namespace for
 private XFDF attributes. Earlier private markers and settings are no longer
 recognized. Opening a document leaves its existing content and author intact.
 
@@ -82,7 +82,7 @@ object, preserving step order and skipped-step reporting.
 Run `cargo xtask cargo test --locked --workspace` from the repository root.
 This prepares the [pinned dependencies](../vendor/MAINTENANCE.md) first. The test suite
 uses a synthetic signing identity in `tests/data`. For the optional recognition
-assertions, set `BAYA_PDF_MODELS` to a directory containing `text-detection.onnx`
+assertions, set `SKAF_MODELS` to a directory containing `text-detection.onnx`
 and `text-recognition.onnx` matching the [pinned model hashes](../ATTRIBUTION.toml).
 Run `cargo test --locked --workspace -- --ignored --test-threads=1` separately
 for the large form and signed-document timing probes.

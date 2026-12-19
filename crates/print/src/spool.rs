@@ -1,4 +1,4 @@
-//! Baya PDF's native print submission, driver discovery, and CUPS option handling.
+//! Skaf's native print submission, driver discovery, and CUPS option handling.
 
 use std::borrow::Cow;
 #[cfg(any(test, all(unix, not(target_arch = "wasm32"))))]
@@ -239,7 +239,7 @@ pub(crate) fn output_within(command: &mut Command, limit: Duration) -> io::Resul
     let mut child = Running(command.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?);
     let mut output = child.0.stdout.take().ok_or_else(|| io::Error::other("command output could not be read"))?;
     let (sender, receiver) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new().name("baya-pdf-printer-output".into()).spawn(move || {
+    std::thread::Builder::new().name("skaf-printer-output".into()).spawn(move || {
         let mut bytes = Vec::new();
         let result = (&mut output).take(OUTPUT_CAP as u64).read_to_end(&mut bytes).and_then(|_| io::copy(&mut output, &mut io::sink()));
         let _ = sender.send(result.map(|_| bytes));

@@ -9,10 +9,10 @@ pub mod groups;
 pub mod length;
 pub mod number_format;
 pub mod snap;
-use baya_pdf_annot::{Meta, NewAnnotation, Shape, Style};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString};
 use number_format::{Formats, NumberFormat};
 use serde::Serialize;
+use skaf_annot::{Meta, NewAnnotation, Shape, Style};
 
 pub type Point = [f64; 2];
 pub const MAX_POINTS: usize = 2048;
@@ -23,7 +23,7 @@ pub enum MeasureError {
     #[error("{0}")]
     Invalid(String),
     #[error(transparent)]
-    Annotation(#[from] baya_pdf_annot::AnnotError),
+    Annotation(#[from] skaf_annot::AnnotError),
     /// An angle smaller than [`angle::MIN_DEGREES`], which its label would show as 0.0°.
     #[error("an angle of {degrees:.3}° is under {min}° and would be labelled 0.0°")]
     AngleTooSmall { degrees: f64, min: f64 },
@@ -464,10 +464,10 @@ fn nums(values: impl IntoIterator<Item = f64>) -> Object {
     Object::Array(values.into_iter().map(Object::Real).collect())
 }
 
-fn page(doc: &Document, index: usize) -> Result<baya_pdf_model::Page> {
+fn page(doc: &Document, index: usize) -> Result<skaf_model::Page> {
     #[cfg(test)]
     PAGE_LOOKUPS.with(|n| n.set(n.get() + 1));
-    baya_pdf_model::pages(doc).into_iter().nth(index).ok_or_else(|| invalid("measurement page does not exist"))
+    skaf_model::pages(doc).into_iter().nth(index).ok_or_else(|| invalid("measurement page does not exist"))
 }
 
 #[cfg(test)]
@@ -478,7 +478,7 @@ fn annot(doc: &Document, page_index: usize, index: usize) -> Result<(ObjRef, Dic
     object.as_dict().cloned().map(|d| (reference, d)).ok_or_else(|| invalid("invalid annotation dictionary"))
 }
 
-fn annotation_ref(doc: &Document, p: &baya_pdf_model::Page, index: usize) -> Result<ObjRef> {
+fn annotation_ref(doc: &Document, p: &skaf_model::Page, index: usize) -> Result<ObjRef> {
     let object = p.dict.get(b"Annots").ok_or_else(|| invalid("page has no annotations"))?;
     let list = doc.resolve(object);
     let value = list.as_array().and_then(|a| a.get(index)).ok_or_else(|| invalid("measurement annotation does not exist"))?;
@@ -486,7 +486,7 @@ fn annotation_ref(doc: &Document, p: &baya_pdf_model::Page, index: usize) -> Res
 }
 
 pub fn add(doc: &mut Document, new: &NewMeasurement, meta: &Meta) -> Result<usize> {
-    use baya_pdf_annot::LineEnding;
+    use skaf_annot::LineEnding;
     let kind = new.kind;
     if !circle::is_circular(kind) {
         validate_geometry(kind, &new.points)?;
@@ -520,7 +520,7 @@ pub fn add(doc: &mut Document, new: &NewMeasurement, meta: &Meta) -> Result<usiz
         },
     };
     let annotation = NewAnnotation { page: new.page, shape, style: new.style.clone(), contents: read.label.clone(), author: new.author.clone() };
-    let index = baya_pdf_annot::add_annotation(doc, &annotation, meta)?;
+    let index = skaf_annot::add_annotation(doc, &annotation, meta)?;
     let p = page(doc, new.page)?;
     let reference = annotation_ref(doc, &p, index)?;
     doc.update_dict(reference, |d| {
@@ -551,7 +551,7 @@ pub fn add(doc: &mut Document, new: &NewMeasurement, meta: &Meta) -> Result<usiz
         }
     })
     .map_err(|e| invalid(&e.to_string()))?;
-    baya_pdf_annot::set_appearance(doc, reference)?;
+    skaf_annot::set_appearance(doc, reference)?;
     Ok(index)
 }
 
@@ -685,7 +685,7 @@ struct Inventory {
 }
 
 impl Inventory {
-    fn page(&mut self, doc: &Document, number: usize, page: &baya_pdf_model::Page) {
+    fn page(&mut self, doc: &Document, number: usize, page: &skaf_model::Page) {
         let Some(annotations) = page.dict.get(b"Annots").map(|x| doc.resolve(x)) else { return };
         let Some(array) = annotations.as_array() else { return };
         for (index, object) in array.iter().enumerate() {
@@ -706,7 +706,7 @@ impl Inventory {
         }
     }
 
-    fn entry(&mut self, doc: &Document, page: &baya_pdf_model::Page, number: usize, index: usize, dict: &Dict) {
+    fn entry(&mut self, doc: &Document, page: &skaf_model::Page, number: usize, index: usize, dict: &Dict) {
         let Some(kind) = saved_kind(doc, dict, &mut self.circles, &mut self.work, MAX_LISTED_WORK) else {
             self.result.truncated |= self.work > MAX_LISTED_WORK;
             return;
@@ -748,7 +748,7 @@ impl Inventory {
 
 pub fn list(doc: &Document) -> Listing {
     let mut inventory = Inventory::default();
-    for (n, p) in baya_pdf_model::pages(doc).into_iter().enumerate() {
+    for (n, p) in skaf_model::pages(doc).into_iter().enumerate() {
         inventory.page(doc, n, &p);
         if inventory.result.truncated {
             break;
@@ -774,7 +774,7 @@ pub fn scale_at_or(doc: &Document, index: usize, point: Point, per_point: f64, u
     scale_on(doc, &page(doc, index)?, point, per_point, unit)
 }
 
-fn scale_on(doc: &Document, p: &baya_pdf_model::Page, at: Point, per_point: f64, unit: &str) -> Result<Scale> {
+fn scale_on(doc: &Document, p: &skaf_model::Page, at: Point, per_point: f64, unit: &str) -> Result<Scale> {
     let Some(viewports) = p.dict.get(b"VP").map(|o| doc.resolve(o)) else { return Scale::new(p.user_unit(doc) * per_point, unit, 2) };
     let all = viewports.as_array().ok_or_else(|| invalid("invalid page viewports"))?;
     for item in all.iter().rev().take(MAX_VIEWPORTS) {

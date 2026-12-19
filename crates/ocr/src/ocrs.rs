@@ -30,12 +30,12 @@ impl Models {
         let mut paths = vec![exe_dir.join("models")];
         if let Some(root) = exe_dir.parent() {
             paths.push(root.join("Resources/models"));
-            paths.push(root.join("share/baya-pdf/models"));
+            paths.push(root.join("share/skaf/models"));
         }
         paths
     }
     pub fn search_dirs() -> Vec<PathBuf> {
-        let override_dir = std::env::var_os("BAYA_PDF_MODELS").filter(|dir| !dir.is_empty());
+        let override_dir = std::env::var_os("SKAF_MODELS").filter(|dir| !dir.is_empty());
         let mut result: Vec<_> = override_dir.into_iter().map(PathBuf::from).collect();
         if let Ok(path) = std::env::current_exe()
             && let Some(folder) = path.parent()
@@ -91,7 +91,7 @@ impl Ocr {
             detection_model: Some(detect),
             ..Default::default()
         })
-        .map_err(|err| OcrError::Load("Baya PDF OCR".into(), err.to_string()))?;
+        .map_err(|err| OcrError::Load("Skaf OCR".into(), err.to_string()))?;
         Ok(Self { engine, detector_input })
     }
     pub fn find() -> Result<Self, OcrError> {
@@ -116,7 +116,7 @@ impl Ocr {
                 return Err(OcrError::Load(name.into(), "model digest mismatch".into()));
             }
         }
-        Self::from_installed_bytes("Baya PDF OCR", detection, recognition)
+        Self::from_installed_bytes("Skaf OCR", detection, recognition)
     }
     pub fn from_installed_bytes(name: &str, detection: Vec<u8>, recognition: Vec<u8>) -> Result<Self, OcrError> {
         let err = |e: rten::LoadError| OcrError::Load(name.to_owned(), e.to_string());
@@ -323,7 +323,7 @@ mod tests {
         }
     }
 
-    /// Existing source builds and BAYA_PDF_MODELS overrides retain their complete RTEN pair.
+    /// Existing source builds and SKAF_MODELS overrides retain their complete RTEN pair.
     #[test]
     fn model_discovery_keeps_legacy_only_installations() {
         let dir = tempfile::tempdir().unwrap();

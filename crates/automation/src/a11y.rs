@@ -1,8 +1,8 @@
 //! Accessibility tools: the full check, the accessibility report, and the automatic fixes.
 
-use baya_pdf_engine::DocId;
-use baya_pdf_engine::a11y::{Category, Options, Report, Rule, Status};
 use serde_json::{Value, json};
+use skaf_engine::DocId;
+use skaf_engine::a11y::{Category, Options, Report, Rule, Status};
 
 use std::collections::BTreeSet;
 
@@ -14,13 +14,13 @@ mod ocr;
 
 mod review;
 use crate::printing::bad;
-use baya_pdf_engine::{
-    Edit,
-    a11y::{TagPlacement, TagProperty},
-};
 use craft_pdf::cos::ObjRef;
 #[cfg(test)]
 use review::review_html;
+use skaf_engine::{
+    Edit,
+    a11y::{TagPlacement, TagProperty},
+};
 const MAX_RUNNING_LISTED: usize = 200;
 const MAX_TAG_PAGE: usize = 1000;
 const TAG_PAGE: usize = 200;
@@ -171,7 +171,7 @@ impl Automation {
     pub(crate) fn a11y_report(&self, a: &Args) -> Result<Value> {
         let file = self.resolve(a.str("path")?, true)?;
         let report = self.checked(a, false)?;
-        let content = baya_pdf_engine::a11y::report_html(&report, &self.doc(a)?.name, &self.today_string(), "en", &baya_pdf_engine::a11y::in_english);
+        let content = skaf_engine::a11y::report_html(&report, &self.doc(a)?.name, &self.today_string(), "en", &skaf_engine::a11y::in_english);
         write_atomic(&file, content.as_bytes())?;
         let mut data = report_json(&report);
         data["path"] = json!(file.to_string_lossy());

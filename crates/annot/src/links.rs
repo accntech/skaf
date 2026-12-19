@@ -18,7 +18,7 @@ pub enum LinkAction {
         zoom: LinkZoom,
     },
     Uri(String),
-    /// Something Baya PDF doesn't edit yet (named destination, JavaScript…): kept as is.
+    /// Something Skaf doesn't edit yet (named destination, JavaScript…): kept as is.
     Other(String),
 }
 

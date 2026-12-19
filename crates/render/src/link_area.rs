@@ -1,4 +1,4 @@
-//! Baya PDF hit tests for both clockwise and crossed PDF QuadPoints.
+//! Skaf hit tests for both clockwise and crossed PDF QuadPoints.
 pub const MAX_LINK_QUADS: usize = 1024;
 pub const MAX_URI_BASE_BYTES: usize = 8192;
 pub(crate) const RECT_SLACK: f32 = 0.01;

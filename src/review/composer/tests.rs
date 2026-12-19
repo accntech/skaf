@@ -1,9 +1,9 @@
 use crate::{Command, Edit, Editor, Panel, Preferences, Root, Tool};
-use baya_pdf_engine::{Markup, Shape};
 use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, MouseButton, MouseDownEvent,
     TestAppContext, VisualTestContext, point, px, size,
 };
+use skaf_engine::{Markup, Shape};
 
 fn setup(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
@@ -63,7 +63,7 @@ fn qr_click_edits_in_place_and_survives_reopen(cx: &mut TestAppContext) {
             e.edit(
                 Edit::AddText {
                     page: 0,
-                    text: baya_pdf_engine::AddedText {
+                    text: skaf_engine::AddedText {
                         rect: [15., 420., 150., 460.],
                         text: "Keep this label".into(),
                         ..Default::default()
@@ -168,7 +168,7 @@ fn qr_click_edits_in_place_and_survives_reopen(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn placement_respects_annotation_and_modification_permissions(cx: &mut TestAppContext) {
-    use baya_pdf_engine::{Algorithm, Changes, Protection};
+    use skaf_engine::{Algorithm, Changes, Protection};
     let (editor, mut view) = setup(cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {

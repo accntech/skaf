@@ -3,7 +3,7 @@
 use std::ffi::OsStr;
 
 pub const IA32CAP: &str = "OPENSSL_ia32cap";
-pub const DROPPED: &str = "BAYA_PDF_DROPPED_OPENSSL_IA32CAP";
+pub const DROPPED: &str = "SKAF_DROPPED_OPENSSL_IA32CAP";
 
 /// Start with the OS-detected crypto features on eligible x86 hosts. macOS keeps
 /// the process launched by Finder because document events are addressed to it.
@@ -16,7 +16,7 @@ pub fn run_without_cpu_override() -> Option<i32> {
         Ok(exit) => Some(exit),
         Err(error) => {
             use std::io::Write;
-            let _ = writeln!(std::io::stderr().lock(), "Baya PDF could not restart without {IA32CAP}: {error}");
+            let _ = writeln!(std::io::stderr().lock(), "Skaf could not restart without {IA32CAP}: {error}");
             None
         }
     }
@@ -40,7 +40,7 @@ fn restart(exe: std::path::PathBuf, original: &OsStr) -> std::io::Result<i32> {
 /// A bounded diagnostic containing the removed override.
 pub fn dropped() -> Option<String> {
     // The parent has already escaped the value. Cap and remove control
-    // characters as well when this environment variable comes from outside Baya PDF.
+    // characters as well when this environment variable comes from outside Skaf.
     let flag = std::env::var_os(DROPPED)?;
     Some(flag.to_string_lossy().chars().take(640).filter(|c| !c.is_control()).collect())
 }

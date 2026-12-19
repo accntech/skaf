@@ -1,4 +1,4 @@
-//! Baya PDF structure traversal, figure measurement and validated artifact edits.
+//! Skaf structure traversal, figure measurement and validated artifact edits.
 use craft_pdf::cos::{
     CosError,
     content::{Op, Pieces},
@@ -346,7 +346,7 @@ fn is_figure(doc: &Document, roles: &Dict, d: &Dict) -> bool {
 }
 pub fn figures(doc: &Document) -> Vec<Figure> {
     let roles = tree_root(doc).and_then(|d| dictionary(doc, &d, b"RoleMap")).unwrap_or_default();
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     let positions: HashMap<_, _> = pages.iter().map(|p| p.obj).zip(0..).collect();
     let mut answers = Vec::new();
     let mut owners: HashMap<usize, HashMap<i64, Vec<usize>>> = HashMap::new();
@@ -462,7 +462,7 @@ pub(crate) fn write_streams(doc: &mut Document, page: ObjRef, streams: Vec<Decod
     doc.update_dict(page, |d| d.set("Contents", contents))
 }
 /// Verify every change before touching any /Contents or /ParentTree slot.
-fn detach_content(doc: &mut Document, page: &baya_pdf_model::Page, ids: &HashSet<i64>, obj: ObjRef, strict: bool) -> Result<(), ArtifactError> {
+fn detach_content(doc: &mut Document, page: &skaf_model::Page, ids: &HashSet<i64>, obj: ObjRef, strict: bool) -> Result<(), ArtifactError> {
     use ArtifactError::{ContentNotFound, Damaged, TooLarge};
     let streams = decode_page_streams(doc, &page.dict).ok_or(TooLarge)?;
     let (buffers, states): (Vec<_>, Vec<_>) = streams.iter().filter_map(|(_, e)| e.as_ref().map(|(_, b, r)| (b.as_slice(), *r))).unzip();
@@ -554,7 +554,7 @@ pub fn mark_decorative(doc: &mut Document, obj: ObjRef) -> Result<(), AltError> 
         _ => AltError::UnsupportedContent,
     })?;
     if !ids.is_empty() {
-        let page = baya_pdf_model::pages(doc).into_iter().find(|p| Some(p.obj) == pg).ok_or(AltError::UnsupportedContent)?;
+        let page = skaf_model::pages(doc).into_iter().find(|p| Some(p.obj) == pg).ok_or(AltError::UnsupportedContent)?;
         detach_content(doc, &page, &ids, obj, false).map_err(|e| match e {
             ArtifactError::Cos(err) => AltError::Cos(err),
             ArtifactError::TooLarge => AltError::TooLarge,
@@ -576,7 +576,7 @@ pub fn mark_tag_artifact(doc: &mut Document, obj: ObjRef) -> Result<(), Artifact
     if ids.is_empty() {
         return Err(NoMarkedContent);
     }
-    let page = baya_pdf_model::pages(doc).into_iter().find(|p| Some(p.obj) == e.page).ok_or(NoPage)?;
+    let page = skaf_model::pages(doc).into_iter().find(|p| Some(p.obj) == e.page).ok_or(NoPage)?;
     let owner = e.parent.or_else(|| doc.get(doc.root()?).as_dict()?.reference(b"StructTreeRoot")).ok_or(NoParent)?;
     if e.dict.reference(b"P") != Some(owner) {
         return Err(NoParent);

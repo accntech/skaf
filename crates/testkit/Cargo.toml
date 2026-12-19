@@ -1,6 +1,6 @@
 [package]
-name = "baya-pdf-testkit"
-description = "Synthetic PDF fixtures for Baya PDF's tests: one way to write the bytes, so the tests differ only where they mean to"
+name = "skaf-testkit"
+description = "Synthetic PDF fixtures for Skaf's tests: one way to write the bytes, so the tests differ only where they mean to"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

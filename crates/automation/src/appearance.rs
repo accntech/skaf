@@ -1,8 +1,8 @@
 //! Viewer state and print-production actions that share renderer invalidation and preflight reports.
 use crate::{Args, Automation, Result, ToolError, failed, json::summary};
-use baya_pdf_engine::{Edit, Hairlines};
-use baya_pdf_render::ReadingColors;
 use serde_json::{Value, json};
+use skaf_engine::{Edit, Hairlines};
+use skaf_render::ReadingColors;
 
 impl Automation {
     pub(crate) fn layer_set(&mut self, a: &Args) -> Result<Value> {
@@ -76,7 +76,7 @@ impl Automation {
     }
     pub(crate) fn rename_ink(&mut self, a: &Args) -> Result<Value> {
         let (from, to) = (a.str("from")?, a.str("to")?);
-        if let Some(msg) = baya_pdf_engine::ink_rename_refusal(from, to) {
+        if let Some(msg) = skaf_engine::ink_rename_refusal(from, to) {
             return Err(ToolError::InvalidArgs(msg));
         }
         let id = self.doc(a)?.id;
@@ -101,7 +101,7 @@ impl Automation {
         } else {
             a.strs("inks").map_err(|_| ToolError::InvalidArgs("inks must be an array of ink names".into()))?.into_iter().map(str::to_string).collect()
         };
-        if let Some(message) = baya_pdf_engine::spot_selection_refusal(&inks) {
+        if let Some(message) = skaf_engine::spot_selection_refusal(&inks) {
             return Err(ToolError::InvalidArgs(message));
         }
         let id = self.doc(a)?.id;

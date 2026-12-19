@@ -162,12 +162,12 @@ fn japanese_fallback(query: &FontQuery) -> Option<(FontData, u32)> {
         JapaneseFace::Gothic { bold: false } => ("BIZ UDPGothic", "Regular"),
         JapaneseFace::Mincho => ("BIZ UDMincho", "Regular"),
     };
-    let faces = baya_pdf_fonts::ui_japanese_fonts();
+    let faces = skaf_fonts::ui_japanese_fonts();
     let face = faces
         .iter()
         .find(|face| face.family == family && face.style == style)
         .copied()
-        .or_else(|| if kind == JapaneseFace::Mincho { baya_pdf_fonts::document_japanese_font() } else { faces.first().copied() })?;
+        .or_else(|| if kind == JapaneseFace::Mincho { skaf_fonts::document_japanese_font() } else { faces.first().copied() })?;
     Some((Arc::new(face.bytes), 0))
 }
 fn system_fallback(query: &FontQuery) -> Option<(FontData, u32)> {

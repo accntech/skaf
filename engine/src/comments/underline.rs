@@ -1,7 +1,7 @@
-//! Baya PDF chooses a width per text quad. Keep its native underline paths,
+//! Skaf chooses a width per text quad. Keep its native underline paths,
 //! colour and opacity, but use the explicit stroke width when one is set.
-use baya_pdf_annot::AnnotError;
 use craft_pdf::cos::{Dict, Document, Object, Stream};
+use skaf_annot::AnnotError;
 
 fn stroke_width(doc: &Document, dict: &Dict) -> Option<f64> {
     let bs = doc.resolve(dict.get(b"BS")?);
@@ -18,7 +18,7 @@ pub(crate) fn width(doc: &Document, page: usize, index: usize) -> Option<f64> {
 /// Half the line width on each edge covers any orientation of the quads.
 fn stroke_bounds(doc: &Document, dict: &Dict, width: f64) -> Option<Object> {
     let points = doc.resolve(dict.get(b"QuadPoints")?);
-    let quads = baya_pdf_geom::quad_points::usable_quads(points.as_array()?.iter().map(|p| doc.resolve(p).as_f64()));
+    let quads = skaf_geom::quad_points::usable_quads(points.as_array()?.iter().map(|p| doc.resolve(p).as_f64()));
     let [x, y, ..] = *quads.first()?;
     let mut bounds = [x, y, x, y];
     for &[x, y] in quads.as_flattened().as_chunks::<2>().0 {
@@ -29,7 +29,7 @@ fn stroke_bounds(doc: &Document, dict: &Dict, width: f64) -> Option<Object> {
     Some(Object::Array([l - half, b - half, r + half, t + half].map(Object::Real).into()))
 }
 
-/// Only called immediately after Baya PDF creates a fresh normal appearance.
+/// Only called immediately after Skaf creates a fresh normal appearance.
 /// Style edits already write /BS /W. Creation needs to store it here.
 pub(crate) fn apply(doc: &mut Document, page: usize, index: usize, initial_width: Option<f64>) -> Result<(), AnnotError> {
     let missing = || AnnotError::NoSuchAnnotation { page, index };

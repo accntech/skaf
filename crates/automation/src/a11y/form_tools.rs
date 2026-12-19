@@ -1,6 +1,6 @@
 use super::{Args, Automation, Result, Value, failed, json, with_warnings, write_atomic};
 use crate::printing::bad;
-use baya_pdf_engine::{
+use skaf_engine::{
     DocId, Document, Edit, FieldAction as Action, FieldTrigger, ScriptRun,
     js::{self, FieldFocus, JsOutput, Message, Outcome, Request},
 };
@@ -127,7 +127,7 @@ impl Automation {
         let replies = answers(a)?;
         let doc = self.doc(a)?;
         let id = doc.id;
-        if !doc.info.links.iter().any(|it| (it.page, it.index) == (page, index) && matches!(it.target, baya_pdf_render::LinkTarget::JavaScript(_))) {
+        if !doc.info.links.iter().any(|it| (it.page, it.index) == (page, index) && matches!(it.target, skaf_render::LinkTarget::JavaScript(_))) {
             return Err(failed(format!("page {} has no JavaScript link {} (see link_list)", page + 1, index + 1)));
         }
         self.session.with_own_js_output(id, |api| api.run_link_javascript(id, page, index, &replies)).map(|r| outcome(r, false)).map_err(failed)
@@ -258,12 +258,12 @@ impl Automation {
                 Ok((name.to_owned(), data))
             })
             .collect::<Result<Vec<_>>>()?;
-        let (content, labels) = baya_pdf_engine::merge_data_files_with_columns(&files).map_err(failed)?;
+        let (content, labels) = skaf_engine::merge_data_files_with_columns(&files).map_err(failed)?;
         write_atomic(&out, content.as_bytes())?;
         Ok(json!({"columns":labels,"rows":files.len(),"path":out.to_string_lossy()}))
     }
     pub(crate) fn form_detect_fields(&mut self, a: &Args) -> Result<Value> {
-        use baya_pdf_engine::detect::Kind;
+        use skaf_engine::detect::Kind;
         let id = self.doc(a)?.id;
         let pages = a.get("pages").map(|_| self.pages(a, "pages")).transpose()?.unwrap_or_default();
         let mut rows = vec![];
@@ -312,7 +312,7 @@ impl Automation {
     }
     pub(crate) fn form_set_actions(&mut self, a: &Args) -> Result<Value> {
         let rows = a.0["actions"].as_array().ok_or_else(|| bad("actions must be an array"))?;
-        let props = baya_pdf_engine::FieldProps { actions: Some(rows.iter().map(read_action).collect::<Result<_>>()?), ..Default::default() };
+        let props = skaf_engine::FieldProps { actions: Some(rows.iter().map(read_action).collect::<Result<_>>()?), ..Default::default() };
         let edit = Edit::SetFieldProps { name: a.str("field")?.to_owned(), props: Box::new(props) };
         let errors = self.apply_with_warnings(self.doc(a)?.id, edit)?;
         self.form_actions(a).map(|data| with_warnings(data, errors))

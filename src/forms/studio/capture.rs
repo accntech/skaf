@@ -10,7 +10,7 @@ use gpui::{
 fn capture_form_studio() -> anyhow::Result<()> {
     use Action::*;
     use Command::Studio as Act;
-    let Some(dir) = std::env::var_os("BAYA_STUDIO_SCREENSHOTS") else {
+    let Some(dir) = std::env::var_os("SKAF_STUDIO_SCREENSHOTS") else {
         return Ok(());
     };
     for (prefix, width, height, dark) in [

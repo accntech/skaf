@@ -21,17 +21,17 @@ pub(super) fn duplicate_pages(
         order.dedup();
         if let Some(last) = order.last() {
             let src = doc.clone();
-            let copied = baya_pdf_organize::import_pages_with(
+            let copied = skaf_organize::import_pages_with(
                 doc,
                 &src,
                 &order,
                 at.unwrap_or_else(|| last.saturating_add(1)),
-                baya_pdf_organize::FieldConflicts::Rename,
+                skaf_organize::FieldConflicts::Rename,
             )?;
             cx.renamed_fields = copied.renamed_fields;
         }
     } else {
-        baya_pdf_organize::duplicate_pages(doc, pages, at)?;
+        skaf_organize::duplicate_pages(doc, pages, at)?;
     }
     invalidate_form_script_snapshot(cx);
     Ok(())
@@ -44,16 +44,16 @@ pub(super) fn insert_pages_from(
     bytes: &Arc<Vec<u8>>,
     pages: &Option<Vec<usize>>,
     at: usize,
-    field_conflicts: baya_pdf_organize::FieldConflicts,
+    field_conflicts: skaf_organize::FieldConflicts,
 ) -> Result<(), EditError> {
     let src = crate::sources::open_source_into(name, bytes, doc)?;
     let pages = match pages {
         Some(p) => p.clone(),
-        None => (0..baya_pdf_organize::page_count(&src)?).collect(),
+        None => (0..skaf_organize::page_count(&src)?).collect(),
     };
     // The file's bookmarks come along under one named after it, as in Combine Files.
     let title = std::path::Path::new(name).file_stem().map_or_else(|| name.to_owned(), |s| s.to_string_lossy().into_owned());
-    let outcome = baya_pdf_organize::insert_file_pages(doc, &src, &title, &pages, at, field_conflicts)?;
+    let outcome = skaf_organize::insert_file_pages(doc, &src, &title, &pages, at, field_conflicts)?;
     cx.renamed_fields = outcome.renamed_fields;
     invalidate_form_script_snapshot(cx);
     Ok(())
@@ -80,6 +80,6 @@ pub(super) fn bookmarks_from_text_styles(
     if entries.is_empty() {
         return Err(EditError::Invalid("no text is set in the chosen styles".into()));
     }
-    baya_pdf_organize::add_bookmark_tree(doc, "Untitled", &entries)?;
+    skaf_organize::add_bookmark_tree(doc, "Untitled", &entries)?;
     Ok(())
 }

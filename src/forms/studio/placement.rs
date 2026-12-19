@@ -1,5 +1,5 @@
 use crate::{alignment, geometry::normalized};
-use baya_pdf_engine::{Edit, FieldProps, FormField, NewField};
+use skaf_engine::{Edit, FieldProps, FormField, NewField};
 use std::collections::BTreeSet;
 
 pub(super) use crate::geometry::Rect;
@@ -335,7 +335,7 @@ mod tests {
 
     #[test]
     fn radio_placement_avoids_existing_names_and_exports() {
-        let mut session = baya_pdf_engine::Session::new();
+        let mut session = skaf_engine::Session::new();
         let bytes = session.create_blank(200., 200., 1).unwrap();
         let id = session.open_new("fields.pdf", bytes).unwrap();
         let rect = [10., 10., 26., 26.];

@@ -1,7 +1,7 @@
 //! PDF choice transitions. Visible row positions and PDF widget indices can differ.
 use super::fields::option_label;
 use anyhow::{Result, ensure};
-use baya_pdf_engine::{FieldValue, FormField, FormFieldKind, field_flags};
+use skaf_engine::{FieldValue, FormField, FormFieldKind, field_flags};
 use std::collections::BTreeSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -261,7 +261,7 @@ pub(super) fn toggle_checkbox(
 #[cfg(test)]
 mod tests {
     use super::{ChoiceState, FieldValue, FormField, FormFieldKind, field_flags, toggle_checkbox};
-    use baya_pdf_engine::{Edit, NewField, Session};
+    use skaf_engine::{Edit, NewField, Session};
 
     fn field(kind: FormFieldKind) -> FormField {
         let mut session = Session::new();

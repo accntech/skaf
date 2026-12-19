@@ -31,7 +31,7 @@ fn comment_rows_select_reveal_and_protect_the_page_handles(cx: &mut TestAppConte
                 e.annotate(
                     Shape::Note {
                         at,
-                        icon: baya_pdf_engine::NoteIcon::Star,
+                        icon: skaf_engine::NoteIcon::Star,
                     },
                     text.into(),
                     None,
@@ -242,7 +242,7 @@ fn lock_commands_in_comments_and_inspector_survive_reopening(cx: &mut TestAppCon
 
 #[gpui::test]
 fn lock_commands_cover_each_markup_tool_and_keep_pending_edits(cx: &mut TestAppContext) {
-    use baya_pdf_engine::Markup;
+    use skaf_engine::Markup;
     cx.update(gpui_component::init);
     let mut entity = None;
     let window = cx.open_window(size(px(960.), px(730.)), |w, cx| {

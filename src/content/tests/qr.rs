@@ -102,7 +102,7 @@ fn move_tool_picks_qr_over_smaller_page_items(cx: &mut TestAppContext) {
             e.edit(
                 Edit::AddText {
                     page: 0,
-                    text: baya_pdf_engine::AddedText {
+                    text: skaf_engine::AddedText {
                         rect: [165., 290., 230., 320.],
                         text: "Label".into(),
                         size: 14.,
@@ -214,7 +214,7 @@ fn qr_placement_survives_pdf_reopen_and_image_export(cx: &mut TestAppContext) {
                     super::super::user_to_view(&saved.info.pages[0], saved.page_images(0)[1].rect);
                 let [width, height] = dimensions(rect);
                 assert!((width - height).abs() < 0.01);
-                let png = baya_pdf_engine::export::Exporter::new(saved)
+                let png = skaf_engine::export::Exporter::new(saved)
                     .png(0, 144.)
                     .unwrap();
                 let page = image::load_from_memory(&png).unwrap().into_luma8();

@@ -1,8 +1,8 @@
-//! One workload per process. Build the same workloads separately for each Baya PDF snapshot.
+//! One workload per process. Build the same workloads separately for each Skaf snapshot.
 #![forbid(unsafe_code)]
 
-use baya_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
-use baya_pdf_engine::{DocId, Edit, Session, SplitBy};
+use skaf_engine::render::{PageRenderer, RenderRequest, RequestKind};
+use skaf_engine::{DocId, Edit, Session, SplitBy};
 use std::collections::hash_map::DefaultHasher;
 use std::env;
 use std::fs;
@@ -69,7 +69,7 @@ fn main() {
     let args: Vec<_> = env::args().collect();
     let case = args[1].as_str();
     let path = Path::new(&args[2]);
-    baya_pdf_engine::sign::init_crypto();
+    skaf_engine::sign::init_crypto();
     let mut s = Session::new().with_clock(|| 1_700_000_000);
     s.set_javascript(false);
     let bytes = Arc::new(if case == "combine" {
@@ -100,7 +100,7 @@ fn main() {
     let start = Instant::now();
     let result = match case {
         "conflict" => {
-            assert!(baya_pdf_engine::input::matches_file(path, &bytes).unwrap());
+            assert!(skaf_engine::input::matches_file(path, &bytes).unwrap());
             1
         }
         "combine" => combine(&s, path),

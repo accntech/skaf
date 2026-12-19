@@ -30,7 +30,7 @@ const NO_VIEW: i64 = 32;
 /// its comment. A `/RT /Group` member is part of its group's look and is flattened as any other
 /// annotation. `/IRT` is a markup annotation's entry: a widget, link or pop-up with one is no
 /// reply, and is flattened (or kept) as it would be without. Keep in step with hayro-interpret's
-/// Baya PDF patch (81).
+/// Skaf patch (81).
 fn is_reply(doc: &Document, d: &Dict) -> bool {
     let Some(parent) = d.get(b"IRT") else { return false };
     if matches!(d.name(b"Subtype"), Some(b"Widget" | b"Link" | b"Popup")) {
@@ -142,9 +142,9 @@ fn selected(doc: &Document, d: &Dict, which: Which) -> bool {
     let subtype = d.name(b"Subtype").unwrap_or_default();
     match (which, subtype) {
         (Which::Comments { fields, .. }, b"Widget") => fields,
-        (Which::Comments { comments: true, .. }, name) => std::str::from_utf8(name).is_ok_and(baya_pdf_annot::is_comment_subtype),
+        (Which::Comments { comments: true, .. }, name) => std::str::from_utf8(name).is_ok_and(skaf_annot::is_comment_subtype),
         (Which::Comments { .. }, _) | (Which::FillSign, b"Widget" | b"Link" | b"Popup") => false,
-        (Which::FillSign, _) => baya_pdf_annot::is_fill_sign(doc, d),
+        (Which::FillSign, _) => skaf_annot::is_fill_sign(doc, d),
     }
 }
 
@@ -348,11 +348,11 @@ pub fn flatten_fill_sign(doc: &mut Document, pages: &[usize]) -> Result<usize, E
 }
 
 /// The first annotation flattening would turn into page content with `?` in it, before anything
-/// changes: one whose appearance Baya PDF drew with `?` for characters its fonts can't draw
-/// (`baya_pdf_fonts::UNDRAWN_MARK`: a form field's value, a comment's text), or a comment without
+/// changes: one whose appearance Skaf drew with `?` for characters its fonts can't draw
+/// (`skaf_fonts::UNDRAWN_MARK`: a form field's value, a comment's text), or a comment without
 /// an appearance whose text the standard fonts can't draw. Its page (0-based), whether it is a
 /// form field, and the character.
-fn undrawn_on(doc: &Document, all: &[baya_pdf_model::Page], pages: &[usize], which: Which) -> Option<(usize, bool, char)> {
+fn undrawn_on(doc: &Document, all: &[skaf_model::Page], pages: &[usize], which: Which) -> Option<(usize, bool, char)> {
     for &index in pages {
         let page = all.get(index)?;
         let object = page.dict.get(b"Annots").map(|entry| doc.resolve(entry));
@@ -366,12 +366,12 @@ fn undrawn_on(doc: &Document, all: &[baya_pdf_model::Page], pages: &[usize], whi
                 continue;
             }
             let widget = dict.name(b"Subtype") == Some(b"Widget");
-            if let Some(ch) = baya_pdf_fonts::undrawn_mark(dict) {
+            if let Some(ch) = skaf_fonts::undrawn_mark(dict) {
                 return Some((index, widget, ch));
             }
             if !widget
                 && appearance(doc, dict).is_none()
-                && let Some((_, ch)) = baya_pdf_annot::appearance::undrawable_text(dict)
+                && let Some((_, ch)) = skaf_annot::appearance::undrawable_text(dict)
             {
                 return Some((index, false, ch));
             }
@@ -399,7 +399,7 @@ fn prepare_appearances(doc: &mut Document, list: &[Object], which: Which, retain
         })
         .collect();
     for reference in build {
-        let _ = baya_pdf_annot::set_appearance(doc, reference);
+        let _ = skaf_annot::set_appearance(doc, reference);
     }
 }
 
@@ -428,7 +428,7 @@ fn flatten_which(doc: &mut Document, pages: &[usize], which: Which) -> Result<us
 /// `page` with what its own dictionary holds now, after an edit: re-reading this one page,
 /// where walking the whole page tree again for every flattened page would be quadratic.
 /// Inherited attributes stay as they were collected, under the page's own entries.
-fn refreshed(doc: &Document, page: &baya_pdf_model::Page) -> baya_pdf_model::Page {
+fn refreshed(doc: &Document, page: &skaf_model::Page) -> skaf_model::Page {
     let stored = doc.get(page.obj);
     let mut dict = stored.as_dict().cloned().unwrap_or_default();
     for (key, value) in page.dict.iter() {
@@ -436,7 +436,7 @@ fn refreshed(doc: &Document, page: &baya_pdf_model::Page) -> baya_pdf_model::Pag
             dict.set(key.clone(), value.clone());
         }
     }
-    baya_pdf_model::Page { obj: page.obj, dict }
+    skaf_model::Page { obj: page.obj, dict }
 }
 
 fn flatten_in(doc: &mut Document, pages: &[usize], which: Which) -> Result<usize, EditError> {
@@ -538,7 +538,7 @@ struct FlattenedPage {
 }
 
 impl FlattenedPage {
-    fn new(doc: &Document, page: &baya_pdf_model::Page, entries: &[Object]) -> Self {
+    fn new(doc: &Document, page: &skaf_model::Page, entries: &[Object]) -> Self {
         let resources = crate::place::copied_dict(doc, &page.dict, b"Resources");
         let appearances = crate::place::copied_dict(doc, &resources, b"XObject");
         let optional_content = properties(doc, &page.dict);
@@ -582,7 +582,7 @@ impl FlattenedPage {
         true
     }
 
-    fn commit(mut self, doc: &mut Document, page: &baya_pdf_model::Page, entries: &[Object]) -> Result<(), EditError> {
+    fn commit(mut self, doc: &mut Document, page: &skaf_model::Page, entries: &[Object]) -> Result<(), EditError> {
         if self.removed.refs.is_empty() && self.removed.inline.is_empty() {
             return Ok(());
         }

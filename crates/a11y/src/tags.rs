@@ -1,4 +1,4 @@
-//! Baya PDF structure property reads, sibling ordering and direct content indexes.
+//! Skaf structure property reads, sibling ordering and direct content indexes.
 use craft_pdf::cos::{CosError, Dict, Document, ObjRef, Object, PdfString};
 use std::{
     collections::{HashMap, HashSet},
@@ -180,11 +180,11 @@ fn attr_pair(doc: &Document, d: &Dict) -> (Option<String>, Option<String>) {
     }
     (summary, scope)
 }
-fn page_lookup(pages: &[baya_pdf_model::Page]) -> HashMap<ObjRef, usize> {
+fn page_lookup(pages: &[skaf_model::Page]) -> HashMap<ObjRef, usize> {
     pages.iter().map(|page| page.obj).zip(0..).collect()
 }
 pub fn tags(doc: &Document) -> Vec<TagInfo> {
-    let indexes = page_lookup(&baya_pdf_model::pages(doc));
+    let indexes = page_lookup(&skaf_model::pages(doc));
     let mut out = Vec::new();
     for element in alt::elements(doc) {
         let d = &element.dict;
@@ -270,7 +270,7 @@ pub fn tag_content(doc: &Document, object: ObjRef) -> Result<Vec<TagContentItem>
     let mut element = alt::elements(doc).into_iter().find(|entry| entry.object == object).ok_or(NotATag(object))?;
     let Some(kids) = element.dict.remove(b"K") else { return Ok(Vec::new()) };
     let hits = marks(doc, kids, element.page)?;
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     let indexes = page_lookup(&pages);
     let mut cache = HashMap::new();
     let mut out = Vec::with_capacity(hits.len());

@@ -70,12 +70,12 @@ fn normalized([x0, y0, x1, y1]: [f64; 4]) -> [f64; 4] {
 
 const BOUNDARY_BOXES: [&[u8]; 3] = [b"BleedBox", b"TrimBox", b"ArtBox"];
 
-fn model_page(obj: craft_pdf::cos::ObjRef, attributes: impl IntoIterator<Item = (&'static [u8], Object)>) -> baya_pdf_model::Page {
+fn model_page(obj: craft_pdf::cos::ObjRef, attributes: impl IntoIterator<Item = (&'static [u8], Object)>) -> skaf_model::Page {
     let mut dict = craft_pdf::cos::Dict::new();
     for (key, value) in attributes {
         dict.set(key.to_vec(), value);
     }
-    baya_pdf_model::Page { obj, dict }
+    skaf_model::Page { obj, dict }
 }
 
 /// Returns the coordinate-wise intersection of two normalized `[xmin, ymin, xmax, ymax]` rectangles.
@@ -84,7 +84,7 @@ fn intersect(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
 }
 
 /// The effective boxes of every page: media, crop, bleed, trim, art. Each is normalized and
-/// clipped as the renderer reads it ([`baya_pdf_model::Page::crop`]), so the crop box is the
+/// clipped as the renderer reads it ([`skaf_model::Page::crop`]), so the crop box is the
 /// region a viewer shows, whatever corners, extra entries or overflowing numbers the file has.
 pub fn page_boxes(doc: &Document) -> Result<Vec<[[f64; 4]; 5]>, OrganizeError> {
     let mut result = Vec::new();

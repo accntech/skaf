@@ -216,7 +216,7 @@ impl Edit {
             Edit::SetPageBox { pages, which: PageBox::Crop, .. } => plural("Crop page", "Crop pages", pages.len()),
             Edit::SetPageBox { .. } => Label::of("Set page boxes"),
             Edit::SetTransition { .. } => Label::of("Set page transitions"),
-            // The four `/Info` keys Baya PDF itself offers get a wording of their own, so each can
+            // The four `/Info` keys Skaf itself offers get a wording of their own, so each can
             // be said in another language; any other key is the document's and goes in as it stands.
             Edit::SetInfo { key, .. } => match key.as_str() {
                 "Title" => Label::of("Change Title"),
@@ -240,19 +240,19 @@ impl Edit {
             Edit::NumberPages { .. } => Label::of("Number pages"),
             // What was measured is part of the wording too, for the same reason.
             Edit::AddMeasurement(m) => Label::of(match m.kind {
-                baya_pdf_measure::Kind::Distance => "Measure distance",
-                baya_pdf_measure::Kind::Perimeter => "Measure perimeter",
-                baya_pdf_measure::Kind::Area => "Measure area",
-                baya_pdf_measure::Kind::Angle => "Measure angle",
-                baya_pdf_measure::Kind::Radius => "Measure radius",
-                baya_pdf_measure::Kind::Diameter => "Measure diameter",
+                skaf_measure::Kind::Distance => "Measure distance",
+                skaf_measure::Kind::Perimeter => "Measure perimeter",
+                skaf_measure::Kind::Area => "Measure area",
+                skaf_measure::Kind::Angle => "Measure angle",
+                skaf_measure::Kind::Radius => "Measure radius",
+                skaf_measure::Kind::Diameter => "Measure diameter",
             }),
             Edit::SetMeasurementScale { .. } => Label::of("Set measurement scale"),
             Edit::MeasurementGroup(g) => Label::of(match g {
-                baya_pdf_measure::groups::GroupEdit::Add { .. } => "Add measurement group",
-                baya_pdf_measure::groups::GroupEdit::Rename { .. } => "Rename measurement group",
-                baya_pdf_measure::groups::GroupEdit::Delete { .. } => "Delete measurement group",
-                baya_pdf_measure::groups::GroupEdit::Assign { .. } => "Move to measurement group",
+                skaf_measure::groups::GroupEdit::Add { .. } => "Add measurement group",
+                skaf_measure::groups::GroupEdit::Rename { .. } => "Rename measurement group",
+                skaf_measure::groups::GroupEdit::Delete { .. } => "Delete measurement group",
+                skaf_measure::groups::GroupEdit::Assign { .. } => "Move to measurement group",
             }),
             Edit::AddAnnotation(a) => Label::of(add_annotation(&a.shape)),
             Edit::AddRoundedRectangle { annotation, .. } => Label::of(add_annotation(&annotation.shape)),
@@ -353,10 +353,10 @@ impl Edit {
                 ImageEdit::Replace { .. } => "Replace image",
                 ImageEdit::Delete => "Delete image",
                 ImageEdit::Arrange(ord) => match ord {
-                    baya_pdf_edit::ArrangeOrder::BringToFront => "Bring to front",
-                    baya_pdf_edit::ArrangeOrder::BringForward => "Bring forward",
-                    baya_pdf_edit::ArrangeOrder::SendBackward => "Send backward",
-                    baya_pdf_edit::ArrangeOrder::SendToBack => "Send to back",
+                    skaf_edit::ArrangeOrder::BringToFront => "Bring to front",
+                    skaf_edit::ArrangeOrder::BringForward => "Bring forward",
+                    skaf_edit::ArrangeOrder::SendBackward => "Send backward",
+                    skaf_edit::ArrangeOrder::SendToBack => "Send to back",
                 },
                 ImageEdit::RemoveCrop => "Remove crop",
                 ImageEdit::Ungroup => "Ungroup artwork",

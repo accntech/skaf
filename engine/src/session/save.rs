@@ -88,7 +88,7 @@ impl Session {
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let Some(editor) = doc.editor.as_ref() else { return Ok(()) };
         craft_pdf::cos::Document::open_with_password(bytes.clone(), editor.keys.reopen.as_deref()).map_err(|e| EditError::Reopen(e.to_string()))?;
-        baya_pdf_render::check_pages(bytes.clone(), doc.password.as_deref(), doc.info.pages.len()).map_err(|e| EditError::Reopen(e.to_string()))
+        skaf_render::check_pages(bytes.clone(), doc.password.as_deref(), doc.info.pages.len()).map_err(|e| EditError::Reopen(e.to_string()))
     }
 
     /// Record a successful save of `bytes` (to `path`, if any): rebase editing on the saved file
@@ -101,7 +101,7 @@ impl Session {
             // password when known, so saving never downgrades this session's rights).
             let keys = editor.keys.clone();
             // The saved file carries no Password-field values (#3943, #3944); the open document keeps them.
-            let typed = baya_pdf_forms::password_values(&editor.cos);
+            let typed = skaf_forms::password_values(&editor.cos);
             // An incremental save keeps the old byte prefix and its object identities. A
             // rewrite can reuse the same numbers for unrelated fields and icons.
             let preserves_objects = bytes.starts_with(editor.saved.as_slice()) || bytes.starts_with(editor.cos.bytes().as_slice());
@@ -112,7 +112,7 @@ impl Session {
                 crate::js::replace_runtime(&mut doc.js_runtime);
             }
             editor.cos = reopened;
-            baya_pdf_forms::restore_password_values(&mut editor.cos, &typed).map_err(|e| EditError::Reopen(e.to_string()))?;
+            skaf_forms::restore_password_values(&mut editor.cos, &typed).map_err(|e| EditError::Reopen(e.to_string()))?;
             if !typed.is_empty() && doc.info.xfa.is_some() {
                 let mut datasets = None;
                 let _ = xfa_sync_datasets(&mut editor.cos, doc.xfa_template.as_deref(), &mut datasets);
@@ -248,7 +248,7 @@ impl Session {
         let d = self.get(id).filter(|d| d.dirty)?;
         // The working bytes hold typed Password-field values (#3926, #3944): a recovery file
         // is written from a copy without them, and none is written if that copy fails.
-        let bytes = match d.editor.as_ref().filter(|e| baya_pdf_forms::has_password_values(&e.cos) || baya_pdf_xfa::has_password_values(&e.cos)) {
+        let bytes = match d.editor.as_ref().filter(|e| skaf_forms::has_password_values(&e.cos) || skaf_xfa::has_password_values(&e.cos)) {
             Some(e) => {
                 match writable(&e.cos).and_then(|c| write_incremental(&c, &SaveOptions::default()).map_err(|e| EditError::Write(e.to_string()))) {
                     Ok(b) => Arc::new(b),
@@ -280,7 +280,7 @@ impl Session {
     }
 
     /// The certificates trusted for signing.
-    pub fn trusted_certificates(&self) -> &[baya_pdf_sign::Certificate] {
+    pub fn trusted_certificates(&self) -> &[skaf_sign::Certificate] {
         &self.trust.certs
     }
 
@@ -297,18 +297,18 @@ impl Session {
     }
 
     /// Replace the trusted certificates (see [`Session::update_trust`]).
-    pub fn set_trusted_certificates(&mut self, certs: Vec<baya_pdf_sign::Certificate>) {
+    pub fn set_trusted_certificates(&mut self, certs: Vec<skaf_sign::Certificate>) {
         self.update_trust(|trust| trust.certs = certs);
     }
 
     /// The trust lists the user loaded (e.g. the EU Trusted Lists' qualified CAs), none by default.
     /// They are not part of [`Session::trusted_certificates`].
-    pub fn trust_lists(&self) -> &[baya_pdf_sign::trust::TrustList] {
+    pub fn trust_lists(&self) -> &[skaf_sign::trust::TrustList] {
         &self.trust.lists
     }
 
     /// Load `list` (replacing a list of the same name) and revalidate every open document.
-    pub fn add_trust_list(&mut self, list: baya_pdf_sign::trust::TrustList) {
+    pub fn add_trust_list(&mut self, list: skaf_sign::trust::TrustList) {
         self.update_trust(|trust| trust.add_list(list));
     }
 
@@ -343,7 +343,7 @@ impl Session {
     }
 
     /// The words the caption of a named-layer signature appearance is drawn with
-    /// ([`baya_pdf_sign::show_status_layers`]), in the interface language. When they change, every
+    /// ([`skaf_sign::show_status_layers`]), in the interface language. When they change, every
     /// open document's display copy and renderer are rebuilt; like trust, this is not an edit.
     /// Returns whether they changed.
     pub fn set_signature_captions(&mut self, captions: StatusCaptions) -> bool {
@@ -395,7 +395,7 @@ impl Session {
     /// Sign the document's current state with `id` (Use a certificate ▸ Digitally sign). Returns
     /// the signed file; the caller saves it and then calls [`Session::mark_signed`]. An empty
     /// `opts.date` takes the session clock.
-    pub fn sign(&self, doc: DocId, id: &baya_pdf_sign::DigitalId, mut opts: SignOptions) -> Result<Arc<Vec<u8>>, EditError> {
+    pub fn sign(&self, doc: DocId, id: &skaf_sign::DigitalId, mut opts: SignOptions) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
         // Encrypted documents are signed under their permissions (the signer checks them).
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
@@ -405,7 +405,7 @@ impl Session {
         }
         // A typed Password-field value is not signed into the file (#3926), as it isn't saved.
         let cos = drawn_for_first_signature(writable(&editor.cos)?);
-        Ok(Arc::new(baya_pdf_sign::sign(&cos, id, &opts)?))
+        Ok(Arc::new(skaf_sign::sign(&cos, id, &opts)?))
     }
 
     /// [`Session::sign`], embedding an RFC 3161 signature timestamp (PAdES B-T) produced by
@@ -413,9 +413,9 @@ impl Session {
     pub fn sign_with_timestamp(
         &self,
         doc: DocId,
-        id: &baya_pdf_sign::DigitalId,
+        id: &skaf_sign::DigitalId,
         mut opts: SignOptions,
-        tsa: &dyn baya_pdf_sign::TimestampAuthority,
+        tsa: &dyn skaf_sign::TimestampAuthority,
     ) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
@@ -424,7 +424,7 @@ impl Session {
             opts.date = self.signing_date();
         }
         let cos = drawn_for_first_signature(writable(&editor.cos)?);
-        let signed = Arc::new(baya_pdf_sign::sign_with_timestamp(&cos, id, &opts, tsa)?);
+        let signed = Arc::new(skaf_sign::sign_with_timestamp(&cos, id, &opts, tsa)?);
         // Checked like a save before anyone writes it (#2166).
         self.check_save(doc, &signed)?;
         Ok(signed)
@@ -432,26 +432,26 @@ impl Session {
 
     /// Append a standalone document timestamp (RFC 3161, `/ETSI.RFC3161`) covering the file's
     /// current state. An empty `date` takes the session clock; the transport is the caller's.
-    pub fn timestamp_document(&self, doc: DocId, tsa: &dyn baya_pdf_sign::TimestampAuthority, date: String) -> Result<Arc<Vec<u8>>, EditError> {
+    pub fn timestamp_document(&self, doc: DocId, tsa: &dyn skaf_sign::TimestampAuthority, date: String) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         shows_what_is_signed(d, &editor.cos)?;
         let date = if date.is_empty() { self.signing_date() } else { date };
         let cos = writable(&editor.cos)?;
-        let stamped = Arc::new(baya_pdf_sign::timestamp_document(&cos, tsa, &date)?);
+        let stamped = Arc::new(skaf_sign::timestamp_document(&cos, tsa, &date)?);
         self.check_save(doc, &stamped)?;
         Ok(stamped)
     }
 
     /// Embed revocation evidence into the catalog's `/DSS` with `/VRI` entries per signature
     /// (PAdES B-LT): an incremental update that never rewrites signed bytes.
-    pub fn embed_ltv(&self, doc: DocId, evidence: &baya_pdf_sign::dss::Evidence) -> Result<Arc<Vec<u8>>, EditError> {
+    pub fn embed_ltv(&self, doc: DocId, evidence: &skaf_sign::dss::Evidence) -> Result<Arc<Vec<u8>>, EditError> {
         let d = self.get(doc).ok_or(EditError::NoDocument)?;
         let editor = d.editor.as_ref().ok_or_else(|| EditError::ReadOnly(d.read_only_reason.clone().unwrap_or_default()))?;
         // It writes the rebuilt graph too, so it is held to what the page shows, as signing is.
         shows_what_is_signed(d, &editor.cos)?;
         let cos = writable(&editor.cos)?;
-        let embedded = Arc::new(baya_pdf_sign::dss::embed(&cos, evidence)?);
+        let embedded = Arc::new(skaf_sign::dss::embed(&cos, evidence)?);
         self.check_save(doc, &embedded)?;
         Ok(embedded)
     }
@@ -504,20 +504,20 @@ fn shows_what_is_signed(d: &Document, cos: &craft_pdf::cos::Document) -> Result<
 /// viewers show each field's stored appearance; a filled field whose stored appearance draws no
 /// text (an empty placeholder such as `/Tx BMC EMC`, or a stale look) would go blank. So every
 /// text and choice field is drawn from its value first, as the document is displayed
-/// ([`baya_pdf_forms::with_field_appearances`]), and the signature covers that look.
+/// ([`skaf_forms::with_field_appearances`]), and the signature covers that look.
 ///
-/// One exception: where Baya PDF's drawing would show a character as `?` (the field's font can't
+/// One exception: where Skaf's drawing would show a character as `?` (the field's font can't
 /// hold it) and the field's own appearance draws text, the field keeps its own appearance, which
 /// the program that filled it drew with a font that has the character. A field whose own
-/// appearance draws no text gets Baya PDF's drawing, `?` and all. Later signatures change
+/// appearance draws no text gets Skaf's drawing, `?` and all. Later signatures change
 /// nothing here: redrawing would count as a change to the earlier signatures.
 fn drawn_for_first_signature(cos: std::borrow::Cow<'_, craft_pdf::cos::Document>) -> std::borrow::Cow<'_, craft_pdf::cos::Document> {
-    use baya_pdf_forms::FieldKind;
-    if !baya_pdf_forms::need_appearances(&cos) || baya_pdf_sign::has_signatures(&cos) {
+    use skaf_forms::FieldKind;
+    if !skaf_forms::need_appearances(&cos) || skaf_sign::has_signatures(&cos) {
         return cos;
     }
-    let Some(mut drawn) = baya_pdf_forms::with_field_appearances(&cos) else { return cos };
-    for f in baya_pdf_forms::fields(&cos) {
+    let Some(mut drawn) = skaf_forms::with_field_appearances(&cos) else { return cos };
+    for f in skaf_forms::fields(&cos) {
         if !matches!(f.kind, FieldKind::Text | FieldKind::Combo | FieldKind::List) {
             continue;
         }
@@ -525,7 +525,7 @@ fn drawn_for_first_signature(cos: std::borrow::Cow<'_, craft_pdf::cos::Document>
             let own = cos.get(w.obj).as_dict().filter(|d| draws_text(&cos, d)).and_then(|d| d.get(b"AP").cloned());
             // `.1`: the first character the drawing showed as `?`.
             if let Some(ap) = own
-                && baya_pdf_forms::appearance::field_appearance_drawn(&cos, &f, w, &f.value, true).1.is_some()
+                && skaf_forms::appearance::field_appearance_drawn(&cos, &f, w, &f.value, true).1.is_some()
             {
                 drawn.update_dict(w.obj, |d| d.set(b"AP".to_vec(), ap)).ok();
             }

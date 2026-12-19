@@ -8,7 +8,7 @@ use super::{
 };
 
 /// `DocInfo::outline` holds the first this many bookmarks in outline order. Opening a document
-/// reads only this window; the rest are listed by page through `baya_pdf_organize`.
+/// reads only this window; the rest are listed by page through `skaf_organize`.
 pub(super) const OUTLINE_WINDOW: usize = 10_000;
 
 /// Deepest level `DocInfo::outline` nests (the top level is 0); deeper bookmarks are left out.

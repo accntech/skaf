@@ -9,7 +9,7 @@ use super::{AnnotError, Dict, Document, ObjRef, Object, PdfString, appearance};
 // ── reading ─────────────────────────────────────────────────────────────────────────────────
 
 /// One comment as the viewer lists it (the same fields and rules as
-/// `baya_pdf_render::Annotation`), read straight from the object graph. The engine uses it to
+/// `skaf_render::Annotation`), read straight from the object graph. The engine uses it to
 /// refresh the comment list after a comment edit without re-inspecting the whole document.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Summary {
@@ -35,7 +35,7 @@ pub struct Summary {
     pub intent: Option<String>,
     /// A Fill & Sign mark ([`is_fill_sign`]).
     pub fill_sign: bool,
-    /// The NoRotate flag (`/F` bit 5), as `baya_pdf_render::Annotation::no_rotate`.
+    /// The NoRotate flag (`/F` bit 5), as `skaf_render::Annotation::no_rotate`.
     pub no_rotate: bool,
     /// A line's two ends (`/L`), the corners of connected lines, a polygon or a cloud
     /// (`/Vertices`), or a callout's arrow point and knee (`/CL` without its end, which follows
@@ -50,7 +50,7 @@ pub struct Summary {
 impl Summary {
     /// A subordinate of a group (`/RT /Group` with an `/IRT` to a listed comment, ISO 32000-2
     /// §12.5.6.2): part of its primary's comment, not a reply. As
-    /// `baya_pdf_render::Annotation::is_group_member`, which also drops a looping `/IRT`.
+    /// `skaf_render::Annotation::is_group_member`, which also drops a looping `/IRT`.
     pub fn is_group_member(&self) -> bool {
         self.grouped && self.parent.is_some()
     }
@@ -123,7 +123,7 @@ pub fn is_comment_subtype(subtype: &str) -> bool {
     !matches!(subtype, "Link" | "Widget" | "Popup" | "Screen" | "Movie" | "RichMedia" | "3D" | "PrinterMark" | "TrapNet" | "Watermark")
 }
 
-/// Where a reference to a reference (`5 0 obj 6 0 R endobj`) ends, as `baya_pdf_render::inspect`
+/// Where a reference to a reference (`5 0 obj 6 0 R endobj`) ends, as `skaf_render::inspect`
 /// follows it, within a few steps (a cycle stops there).
 pub(crate) fn final_ref(doc: &Document, mut r: ObjRef) -> ObjRef {
     let mut remaining = 8;
@@ -143,7 +143,7 @@ pub(crate) fn final_ref(doc: &Document, mut r: ObjRef) -> ObjRef {
 /// `/IRT` reference (ISO 32000-2 §12.5.6.2, Table 172). The group's primary is the `/IRT`
 /// annotation, and the subordinate's own text, author, colour, dates and pop-up are ignored.
 /// `/RT` is `R` by default, and a value other than `Group` reads as `R` too. Keep in step with
-/// `baya_pdf_render::inspect`.
+/// `skaf_render::inspect`.
 pub fn is_group_subordinate(d: &Dict) -> bool {
     d.name(b"RT") == Some(b"Group") && d.reference(b"IRT").is_some()
 }
@@ -233,7 +233,7 @@ fn summary(
         summary_color(doc, d).or(rgb)
     };
     let quads = with_numbers(doc, d, b"QuadPoints", |values| {
-        baya_pdf_geom::quad_points::usable_quads(values.iter().map(|value| read_value(doc, value, Object::as_f64)))
+        skaf_geom::quad_points::usable_quads(values.iter().map(|value| read_value(doc, value, Object::as_f64)))
             .into_iter()
             .map(|quad| quad.map(|v| v as f32))
             .collect()
@@ -275,7 +275,7 @@ fn summary(
         subtype: subtype.into_owned(),
         author: text_value(doc, d, b"T"),
         // Acrobat ends lines with CR, which the interface would draw as nothing (keep in
-        // step with `baya_pdf_render::inspect`).
+        // step with `skaf_render::inspect`).
         contents: text_value(doc, d, b"Contents").map(|s| s.replace("\r\n", "\n").replace('\r', "\n")),
         modified: text_value(doc, d, b"M"),
         name: text_value(doc, d, b"NM"),

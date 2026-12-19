@@ -1,7 +1,7 @@
 //! Standalone comparison workloads on deterministic word lists.
 #![forbid(unsafe_code)]
 
-use baya_pdf_compare::{Word, compare};
+use skaf_compare::{Word, compare};
 use std::{
     collections::hash_map::DefaultHasher,
     env,
@@ -56,7 +56,7 @@ fn main() {
     );
     let mut output = DefaultHasher::new();
     for (change, index) in result.changes.iter().zip(edits) {
-        assert_eq!(change.kind, baya_pdf_compare::Kind::Replaced);
+        assert_eq!(change.kind, skaf_compare::Kind::Replaced);
         for (side, original) in [(&change.old, &before[index]), (&change.new, &after[index])] {
             assert_eq!(
                 (&side.text, side.page, side.last_page),

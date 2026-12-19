@@ -62,7 +62,7 @@ impl AppearanceLabels {
     /// can't draw, and that character. Signing refuses such a label when it is shown, so an
     /// interface checks its translated labels here and falls back to [`Default`] if one fails.
     pub fn first_undrawable(&self) -> Option<(&'static str, char)> {
-        self.fields().into_iter().find_map(|(field, text)| baya_pdf_fonts::first_undrawable(text).map(|c| (field, c)))
+        self.fields().into_iter().find_map(|(field, text)| skaf_fonts::first_undrawable(text).map(|c| (field, c)))
     }
 }
 
@@ -223,7 +223,7 @@ fn new_signature_field(
         }
     };
     let rect = opts.rect.unwrap_or_default();
-    let rotation = baya_pdf_model::pages(doc).get(opts.page).map_or(0, |page| page.rotation(doc));
+    let rotation = skaf_model::pages(doc).get(opts.page).map_or(0, |page| page.rotation(doc));
     let mut widget = Dict::from_iter([
         (b"Type".to_vec(), Object::name("Annot")),
         (b"Subtype".to_vec(), Object::name("Widget")),
@@ -276,7 +276,7 @@ fn new_signature_field(
         Ok((widget, rect, rotation))
     } else {
         Err(SignError::Pdf(
-            "this form has too many fields, or a field name too long, for Baya PDF to read them all, so it can't add a signature field".into(),
+            "this form has too many fields, or a field name too long, for Skaf to read them all, so it can't add a signature field".into(),
         ))
     }
 }
@@ -378,7 +378,7 @@ fn sign_inner(
         doc.update_dict(root, |catalog| catalog.set(b"Perms".to_vec(), Object::Dict(perms)))?;
     }
     // The field and its widget.
-    let pages = baya_pdf_annot::page_refs(&doc).map_err(|e| SignError::Pdf(e.to_string()))?;
+    let pages = skaf_annot::page_refs(&doc).map_err(|e| SignError::Pdf(e.to_string()))?;
     let (widget, rect, turn) = if let Some(name) = opts.field.as_deref() {
         let field = sig_fields(&doc)
             .into_iter()
@@ -609,8 +609,8 @@ fn appearance(doc: &mut Document, rect: [f64; 4], turn: i64, name: &str, cert: &
     .map(|(key, value)| (key.to_vec(), value))
     .collect::<Dict>();
     if turn != 0 {
-        let placed = baya_pdf_model::view_matrix_for(turn, rect);
-        let matrix = if placed.iter().all(|value| value.is_finite()) { placed } else { baya_pdf_model::view_matrix_for(turn, [0.0; 4]) };
+        let placed = skaf_model::view_matrix_for(turn, rect);
+        let matrix = if placed.iter().all(|value| value.is_finite()) { placed } else { skaf_model::view_matrix_for(turn, [0.0; 4]) };
         form.set(b"Matrix".to_vec(), numbers(&matrix));
     }
     Ok(Stream::flate(form, &content))
@@ -623,7 +623,7 @@ struct SignatureText {
 
 impl SignatureText {
     fn new(name: &str, cert: &Certificate, opts: &SignOptions, visible: bool) -> Result<Self, SignError> {
-        use baya_pdf_fonts::{first_undrawable, undrawable_message};
+        use skaf_fonts::{first_undrawable, undrawable_message};
         let a = &opts.appearance;
         let wording = &opts.appearance_labels;
         let distinguished = a.distinguished_name.then(|| cert.subject.display());
@@ -641,7 +641,7 @@ impl SignatureText {
                 let Some(text) = text.filter(|text| first_undrawable(text).is_some()) else { continue };
                 if let Some(character) = text.chars().filter(|ch| !matches!(ch, '\n' | '\r')).find(|ch| {
                     let mut bytes = [0u8; 4];
-                    !baya_pdf_fonts::embedding::covers(baya_pdf_fonts::INTER_REGULAR, ch.encode_utf8(&mut bytes))
+                    !skaf_fonts::embedding::covers(skaf_fonts::INTER_REGULAR, ch.encode_utf8(&mut bytes))
                 }) {
                     return Err(SignError::Unsupported(format!(
                         "{}; sign without a visible appearance, or leave {field} out of it",
@@ -692,20 +692,20 @@ impl SignatureText {
 struct SignatureFont {
     tag: String,
     resources: Dict,
-    metrics: Option<baya_pdf_fonts::pdf::Metrics>,
+    metrics: Option<skaf_fonts::pdf::Metrics>,
 }
 
 impl SignatureFont {
     fn new(doc: &mut Document, unicode: bool) -> Result<Self, SignError> {
         let mut resources = Dict::new();
         if unicode {
-            let tag = baya_pdf_fonts::embedding::embed(doc, &mut resources, baya_pdf_fonts::INTER_REGULAR, "Inter")
+            let tag = skaf_fonts::embedding::embed(doc, &mut resources, skaf_fonts::INTER_REGULAR, "Inter")
                 .map_err(|error| SignError::Pdf(format!("failed to embed signature font: {error}")))?;
             let dict = resources
                 .get(tag.as_bytes())
                 .and_then(|value| doc.dict(value))
                 .ok_or_else(|| SignError::Pdf("embedded signature font dictionary not found".into()))?;
-            return Ok(Self { tag, resources, metrics: Some(baya_pdf_fonts::pdf::Metrics::from_dict(doc, &dict)) });
+            return Ok(Self { tag, resources, metrics: Some(skaf_fonts::pdf::Metrics::from_dict(doc, &dict)) });
         }
         let font = [(b"Type".as_slice(), "Font"), (b"Subtype", "Type1"), (b"BaseFont", "Helvetica"), (b"Encoding", "WinAnsiEncoding")]
             .into_iter()
@@ -716,18 +716,18 @@ impl SignatureFont {
     }
 
     fn measure(&self, line: &str, size: f64) -> f64 {
-        if self.metrics.is_some() { baya_pdf_fonts::inter_width(line, size) } else { baya_pdf_fonts::helvetica_width(line, size) }
+        if self.metrics.is_some() { skaf_fonts::inter_width(line, size) } else { skaf_fonts::helvetica_width(line, size) }
     }
 
     fn wrap(&self, line: &str, size: f64, width: f64) -> Vec<String> {
-        baya_pdf_fonts::wrap_with(line, size, width, |line, size| self.measure(line, size))
+        skaf_fonts::wrap_with(line, size, width, |line, size| self.measure(line, size))
     }
 
     fn write(&self, content: &mut Vec<u8>, lines: &[String], size: f64, x: f64, mut y: f64, spacing: f64) {
         for line in lines {
-            let encoded = self.metrics.as_ref().and_then(|metrics| metrics.encode(line)).unwrap_or_else(|| baya_pdf_fonts::win_ansi(line));
+            let encoded = self.metrics.as_ref().and_then(|metrics| metrics.encode(line)).unwrap_or_else(|| skaf_fonts::win_ansi(line));
             content.extend(format!("/{} {} Tf 1 0 0 1 {} {} Tm ", self.tag, fmt(size), fmt(x), fmt(y)).bytes());
-            content.extend(baya_pdf_fonts::literal(&encoded));
+            content.extend(skaf_fonts::literal(&encoded));
             content.extend_from_slice(b" Tj\n");
             y -= size * spacing;
         }

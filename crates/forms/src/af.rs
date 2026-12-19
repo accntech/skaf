@@ -114,7 +114,7 @@ pub struct Actions {
     pub unsupported: Vec<&'static str>,
     /// Those scripts' JavaScript, run through [`crate::Scripts`].
     pub scripts: Scripts,
-    /// A date field Baya PDF laid out for an XFA form (`/PCXfaDate true`): text its format doesn't
+    /// A date field Skaf laid out for an XFA form (`/PCXfaDate true`): text its format doesn't
     /// read is kept and shown as typed rather than refused, as an XFA form keeps it.
     pub xfa_date: bool,
     /// Such a field's edit pattern (its `AFDate_KeystrokeEx`) when it differs from the display
@@ -139,7 +139,7 @@ pub struct Scripts {
 const XFA_CENTURY_SPLIT: i32 = 30;
 
 impl Actions {
-    /// Whether the field has no format, validation or calculation Baya PDF recognises.
+    /// Whether the field has no format, validation or calculation Skaf recognises.
     pub fn is_empty(&self) -> bool {
         self.format == Format::None && self.validate == Validate::None && self.calculate == Calculate::None
     }
@@ -198,8 +198,8 @@ impl Actions {
 
     fn parse_xfa_time(&self, value: &str, display: &str) -> Option<String> {
         let edit = self.edit_time.as_deref().unwrap_or(display);
-        let canonical = baya_pdf_model::time_picture::pattern_to_canonical(value, edit);
-        if canonical.is_some() || edit == display { canonical } else { baya_pdf_model::time_picture::pattern_to_canonical(value, display) }
+        let canonical = skaf_model::time_picture::pattern_to_canonical(value, edit);
+        if canonical.is_some() || edit == display { canonical } else { skaf_model::time_picture::pattern_to_canonical(value, display) }
     }
 
     /// An XFA date field's edit pattern: [`Actions::edit_date`], else its display pattern.
@@ -257,7 +257,7 @@ mod tests;
 
 // ── push buttons ────────────────────────────────────────────────────────────────────────────
 
-/// What clicking a push button does (its mouse-up action), as far as Baya PDF can run it
+/// What clicking a push button does (its mouse-up action), as far as Skaf can run it
 /// without a JavaScript engine.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ButtonAction {
@@ -286,11 +286,11 @@ pub enum ButtonAction {
     },
     /// `app.alert("…")`.
     Alert(String),
-    /// Submit the form to a URL (not sent: Baya PDF never posts form data on its own).
+    /// Submit the form to a URL (not sent: Skaf never posts form data on its own).
     Submit(String),
     /// `event.target.buttonImportIcon()`: choose an image for the button (an image field).
     ImportIcon,
-    /// A script Baya PDF can't run yet.
+    /// A script Skaf can't run yet.
     Script(String),
 }
 

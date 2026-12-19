@@ -222,7 +222,7 @@ pub struct AddedImage {
     pub rect: [f64; 4],
     /// The image XObject.
     pub image: ObjRef,
-    /// Source text for a QR code created in Baya PDF.
+    /// Source text for a QR code created in Skaf.
     pub qr_text: Option<String>,
     /// Quarter turns counter-clockwise (0–3).
     pub rotation: u8,
@@ -306,7 +306,7 @@ pub struct Added {
     pub content: Content,
 }
 
-/// Baya PDF-owned page content discovered in one page/content traversal.
+/// Skaf-owned page content discovered in one page/content traversal.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct MarkerScan {
     pub marks: Vec<MarkKind>,

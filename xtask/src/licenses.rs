@@ -413,10 +413,7 @@ impl Notices {
     }
 
     fn write(&self, mut out: impl Write) -> io::Result<()> {
-        writeln!(
-            out,
-            "Baya PDF and baya-pdf-cli — third-party licenses and notices\n"
-        )?;
+        writeln!(out, "Skaf desktop — third-party licenses and notices\n")?;
         writeln!(
             out,
             "The index includes native build dependencies. Numbers refer to the full"
@@ -455,14 +452,8 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
 
     let mut notices = Notices::default();
     notices.add(
-        "Engine, CLI and library crates • adapted from ArtCraft Team release 0.23.1",
-        [
-            "engine/LICENSE-MIT",
-            "cli/LICENSE-MIT",
-            "engine/NOTICE.md",
-            "cli/NOTICE.md",
-        ]
-        .map(|file| root.join(file)),
+        "Engine and library crates • adapted from ArtCraft Team release 0.23.1",
+        ["engine/LICENSE-MIT", "engine/NOTICE.md"].map(|file| root.join(file)),
     )?;
     notices.add(
         "Additional source code and data notices",
@@ -472,10 +463,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         "Microsoft Office conversion scripts",
         [root.join("LICENSE")],
     )?;
-    notices.add(
-        "Solar icons",
-        [root.join("assets/LICENSE-SOLAR")],
-    )?;
+    notices.add("Solar icons", [root.join("assets/LICENSE-SOLAR")])?;
     notices.add("Tabler UI file icon", [root.join("assets/tabler/LICENSE")])?;
     let craft_fonts = std::env::var_os("CRAFT_FONTS_DIR").map(PathBuf::from);
     for (family, path) in font_notices(root, craft_fonts.as_deref())? {
@@ -524,8 +512,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         .with_context(|| format!("writing {}", index.display()))?;
     for (source, filename) in [
         (root.join("LICENSE"), "LICENSE"),
-        (root.join("cli/LICENSE-MIT"), "LICENSE-MIT"),
-        (root.join("cli/NOTICE.md"), "NOTICE.md"),
+        (root.join("engine/LICENSE-MIT"), "LICENSE-MIT"),
         (root.join("assets/LICENSE-SOLAR"), "LICENSE-SOLAR"),
         (
             package_directory(&dirs, "gpui")?.join("LICENSE-APACHE"),

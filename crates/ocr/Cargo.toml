@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf-ocr"
+name = "skaf-ocr"
 description = "Scan & OCR: recognise text in page images (ocrs) and write it as an invisible, searchable text layer"
 version.workspace = true
 edition.workspace = true
@@ -11,7 +11,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-baya-pdf-fonts.workspace = true
+skaf-fonts.workspace = true
 ocrs = { version = "0.14.0", default-features = false, features = ["rten"] }
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "rten_format"] }
 rten-imageproc = "0.28.0"

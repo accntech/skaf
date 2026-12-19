@@ -27,7 +27,7 @@ fn text_drag_mode_moves_and_deletes_blocks_without_typing(cx: &mut TestAppContex
                 e.edit(
                     Edit::AddText {
                         page: 0,
-                        text: baya_pdf_engine::AddedText {
+                        text: skaf_engine::AddedText {
                             rect: [60., y, 260., y + 30.],
                             text: text.into(),
                             size: 20.,

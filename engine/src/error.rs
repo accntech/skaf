@@ -24,11 +24,11 @@ pub enum EditError {
     #[error("the document's security settings don't allow {0}; open it with the owner password to make this change")]
     NotPermitted(&'static str),
     #[error("{0}")]
-    Organize(#[from] baya_pdf_organize::OrganizeError),
+    Organize(#[from] skaf_organize::OrganizeError),
     #[error("{0}")]
-    Bookmark(#[from] baya_pdf_organize::OutlineError),
+    Bookmark(#[from] skaf_organize::OutlineError),
     #[error("{0}")]
-    Comment(#[from] baya_pdf_annot::AnnotError),
+    Comment(#[from] skaf_annot::AnnotError),
     #[error(transparent)]
     Measure(#[from] measure::MeasureError),
     #[error("{0}")]
@@ -36,19 +36,19 @@ pub enum EditError {
     #[error("the password is incorrect")]
     WrongPassword,
     #[error("{0}")]
-    Form(#[from] baya_pdf_forms::FormError),
+    Form(#[from] skaf_forms::FormError),
     #[error(transparent)]
-    Redact(#[from] baya_pdf_redact::RedactError),
+    Redact(#[from] skaf_redact::RedactError),
     #[error("{0}")]
     Print(String),
     #[error("{0}")]
     Accessibility(String),
     #[error(transparent)]
-    Data(#[from] baya_pdf_xfdf::DataError),
+    Data(#[from] skaf_xfdf::DataError),
     #[error("{0}")]
-    Edit(#[from] baya_pdf_edit::EditError),
+    Edit(#[from] skaf_edit::EditError),
     #[error("{0}")]
-    Create(#[from] baya_pdf_create::CreateError),
+    Create(#[from] skaf_create::CreateError),
     #[error("the edited document could not be written: {0}")]
     Write(String),
     #[error("the edited document could not be reopened: {0}")]
@@ -73,8 +73,8 @@ pub enum EditError {
     Invalid(String),
 }
 
-impl From<baya_pdf_sign::SignError> for EditError {
-    fn from(e: baya_pdf_sign::SignError) -> Self {
+impl From<skaf_sign::SignError> for EditError {
+    fn from(e: skaf_sign::SignError) -> Self {
         EditError::Sign(e.to_string())
     }
 }
@@ -84,6 +84,6 @@ impl EditError {
     /// The document is unchanged and the field keeps its value; an interface drops the typing
     /// rather than holding the user in the field.
     pub fn is_rejected_value(&self) -> bool {
-        matches!(self, EditError::Form(baya_pdf_forms::FormError::Rejected(_)))
+        matches!(self, EditError::Form(skaf_forms::FormError::Rejected(_)))
     }
 }

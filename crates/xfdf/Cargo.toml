@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf-xfdf"
+name = "skaf-xfdf"
 description = "Comment and form data exchange: XFDF (ISO 19444-1) and FDF import/export, form data as XML, CSV and tab-delimited text"
 version.workspace = true
 edition.workspace = true
@@ -12,9 +12,9 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 craft-xfdf.workspace = true
-baya-pdf-annot.workspace = true
-baya-pdf-forms.workspace = true
-baya-pdf-model.workspace = true
+skaf-annot.workspace = true
+skaf-forms.workspace = true
+skaf-model.workspace = true
 craft-xml.workspace = true
 base64 = "0.23"
 thiserror.workspace = true

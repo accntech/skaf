@@ -1,5 +1,5 @@
 //! Per-document reading state. The editor owns the active ID and the live session.
-use baya_pdf_engine::DocId;
+use skaf_engine::DocId;
 use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]

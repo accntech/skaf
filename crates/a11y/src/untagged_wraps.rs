@@ -1,4 +1,4 @@
-//! Baya PDF streaming artifact planner. Reduce a balanced scope to a single span
+//! Skaf streaming artifact planner. Reduce a balanced scope to a single span
 //! when its content can be wrapped together. Barriers split runs as they arrive.
 use std::collections::HashMap;
 use std::ops::Range;

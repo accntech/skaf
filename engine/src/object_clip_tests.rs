@@ -67,14 +67,14 @@ fn copy_all_but_left(s: &Session, id: DocId) -> ObjectClip {
     doc.copy_objects(0, &targets).unwrap()
 }
 
-fn render(s: &Session, id: DocId) -> baya_pdf_render::RenderedPage {
+fn render(s: &Session, id: DocId) -> skaf_render::RenderedPage {
     let doc = s.get(id).unwrap();
-    let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-    renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
+    let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+    renderer.render(skaf_render::RenderRequest { page: 0, scale: 1.0, ..Default::default() })
 }
 
 /// The pixels in user-space box `r` of a 300 pt page rendered at scale 1.
-fn pixels(page: &baya_pdf_render::RenderedPage, r: [f64; 4]) -> Vec<u8> {
+fn pixels(page: &skaf_render::RenderedPage, r: [f64; 4]) -> Vec<u8> {
     let mut out = Vec::new();
     for y in (300.0 - r[3]) as u32..(300.0 - r[1]) as u32 {
         for x in r[0] as u32..r[2] as u32 {

@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf-organize"
+name = "skaf-organize"
 description = "Page and document-structure edits: rotate, delete, move, insert pages; document info"
 version.workspace = true
 edition.workspace = true
@@ -11,9 +11,9 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-baya-pdf-model.workspace = true
+skaf-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-baya-pdf-oracle.workspace = true
+skaf-oracle.workspace = true
 hayro-syntax.workspace = true

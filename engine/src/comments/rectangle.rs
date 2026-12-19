@@ -1,5 +1,5 @@
-use baya_pdf_annot::{AnnotError, Meta, NewAnnotation, Shape};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
+use skaf_annot::{AnnotError, Meta, NewAnnotation, Shape};
 
 const RADIUS: &[u8] = b"POXCornerRadius";
 const SQUIRCLE: &[u8] = b"POXCornerSquircle";
@@ -176,7 +176,7 @@ pub(crate) fn add(doc: &mut Document, annotation: &NewAnnotation, radius: f64, s
     if !matches!(annotation.shape, Shape::Rectangle { .. }) {
         return Err(AnnotError::Invalid("Only rectangles have adjustable corners.".into()));
     }
-    let index = baya_pdf_annot::add_annotation(doc, annotation, meta)?;
+    let index = skaf_annot::add_annotation(doc, annotation, meta)?;
     store(doc, annotation.page, index, radius, squircle)
 }
 
@@ -187,10 +187,10 @@ pub(crate) fn set(doc: &mut Document, page: usize, index: usize, radius: f64, sq
         return Err(AnnotError::Invalid("This annotation does not support adjustable corners.".into()));
     }
     // Validate the lock, promote inline dictionaries, and update the modification date.
-    baya_pdf_annot::set_info(doc, page, index, None, None, None, meta)?;
+    skaf_annot::set_info(doc, page, index, None, None, None, meta)?;
     let (reference, _) = entry(doc, page, index).ok_or(AnnotError::NoSuchAnnotation { page, index })?;
     if !object.as_dict().and_then(|dict| orientation(doc, dict)).is_some_and(|[angle, _]| angle != 0.) {
-        baya_pdf_annot::set_appearance(doc, reference.ok_or(AnnotError::NoSuchAnnotation { page, index })?)?;
+        skaf_annot::set_appearance(doc, reference.ok_or(AnnotError::NoSuchAnnotation { page, index })?)?;
     }
     store(doc, page, index, radius, squircle)
 }
@@ -220,7 +220,7 @@ pub(crate) fn transform(
     if !object.as_dict().is_some_and(|d| supports_shape(doc, d)) {
         return Err(AnnotError::Invalid("This annotation does not support rotation.".into()));
     }
-    baya_pdf_annot::set_rect(doc, page, index, rect, meta)?;
+    skaf_annot::set_rect(doc, page, index, rect, meta)?;
     let (reference, _) = entry(doc, page, index).ok_or_else(missing)?;
     doc.update_dict(reference.ok_or_else(missing)?, |d| {
         d.set(ANGLE.to_vec(), Object::Real(angle));
@@ -246,7 +246,7 @@ fn store(doc: &mut Document, page: usize, index: usize, radius: f64, squircle: b
     apply(doc, page, index)
 }
 
-/// Replace the rectangle path in a freshly generated Baya PDF appearance. This
+/// Replace the rectangle path in a freshly generated Skaf appearance. This
 /// keeps its graphics state, dash pattern, fill/stroke colors and opacity.
 pub(crate) fn apply(doc: &mut Document, page: usize, index: usize) -> Result<(), AnnotError> {
     let Some((reference, object)) = entry(doc, page, index) else { return Ok(()) };
@@ -254,14 +254,14 @@ pub(crate) fn apply(doc: &mut Document, page: usize, index: usize) -> Result<(),
     let (radius, squircle) = spec(doc, dict);
     let invalid = || AnnotError::Invalid("The rectangle appearance cannot be rounded or rotated.".into());
     let angle = orientation(doc, dict).filter(|[angle, _]| *angle != 0.);
-    // Baya PDF uses the annotation rectangle as both the drawing box and form /BBox.
+    // Skaf uses the annotation rectangle as both the drawing box and form /BBox.
     // Build in the centered, unrotated frame, then turn the appearance as a whole.
     if let Some(rotation) = angle {
         let reference = reference.ok_or_else(invalid)?;
         let outer = crate::stamp_preview::annotation_bounds(doc, dict).ok_or_else(invalid)?;
         let local = local_rect(outer, rotation);
         doc.update_dict(reference, |d| d.set(b"Rect".to_vec(), Object::Array(local.map(Object::Real).into())))?;
-        baya_pdf_annot::set_appearance(doc, reference)?;
+        skaf_annot::set_appearance(doc, reference)?;
         doc.update_dict(reference, |d| d.set(b"Rect".to_vec(), Object::Array(outer.map(Object::Real).into())))?;
     } else if radius == 0. {
         return Ok(());
@@ -486,12 +486,12 @@ mod tests {
 
         let render = |s: &Session| {
             let doc = s.get(id).unwrap();
-            let mut renderer = baya_pdf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
-            let page = renderer.render(baya_pdf_render::RenderRequest { page: 0, scale: 1., ..Default::default() });
+            let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+            let page = renderer.render(skaf_render::RenderRequest { page: 0, scale: 1., ..Default::default() });
             assert!(page.error.is_none(), "{:?}", page.error);
             page
         };
-        let sample = |page: &baya_pdf_render::RenderedPage, x: u32, y: u32| {
+        let sample = |page: &skaf_render::RenderedPage, x: u32, y: u32| {
             let offset = ((page.height - y) * page.width + x) as usize * 4;
             <[u8; 3]>::try_from(&page.rgba[offset..offset + 3]).unwrap()
         };

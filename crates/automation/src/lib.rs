@@ -1,4 +1,4 @@
-//! Local Baya PDF automation for batch jobs and the CLI. Pages are one-based and
+//! Local Skaf automation for batch jobs and the CLI. Pages are one-based and
 //! coordinates are in points from the top left of the displayed page.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
@@ -30,11 +30,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use baya_pdf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
-use baya_pdf_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 use serde_json::{Value, json};
+use skaf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
+use skaf_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
-pub use baya_pdf_render::Pixels;
+pub use skaf_render::Pixels;
 pub use tools::{ToolDef, tools};
 
 use text_cache::TextCache;
@@ -48,8 +48,6 @@ mod json;
 mod pages;
 mod paths;
 
-#[cfg(test)]
-use baya_pdf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 pub use dispatch::Content;
 pub use error::ToolError;
 use error::{Result, failed};
@@ -61,14 +59,16 @@ use pages::{DEFAULT_DPI, MAX_DPI, encode_png, rendered_content};
 use pages::{FIND_FIRST_BATCH, FIND_MAX_WARNING_BYTES, FIND_MAX_WARNINGS, extract_parallel};
 use paths::{child, lexical, write_atomic};
 pub(crate) use paths::{read_input, read_input_bytes};
+#[cfg(test)]
+use skaf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 
 struct OcrReview {
     handle: u64,
-    guard: baya_pdf_engine::ocr::OcrGuard,
-    pages: Vec<baya_pdf_engine::ocr::OcrPage>,
+    guard: skaf_engine::ocr::OcrGuard,
+    pages: Vec<skaf_engine::ocr::OcrPage>,
 }
 
-/// A headless Baya PDF session driven by tool calls.
+/// A headless Skaf session driven by tool calls.
 #[derive(Default)]
 pub struct Automation {
     session: Session,
@@ -89,7 +89,7 @@ pub struct Automation {
     ocr_reviews: HashMap<DocId, OcrReview>,
     next_ocr_review: u64,
     /// What object_copy copied, for object_paste into any open document.
-    objects_clipboard: Option<baya_pdf_engine::ObjectClipboard>,
+    objects_clipboard: Option<skaf_engine::ObjectClipboard>,
     /// The header and footer ids handed out, by document (see `documents::HeaderFooterIds`).
     header_footer_ids: HashMap<DocId, documents::HeaderFooterIds>,
     /// The last serial a header and footer id was given; none is given twice.

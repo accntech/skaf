@@ -28,7 +28,7 @@ pub fn docx(pages: &[Page], title: &str) -> Vec<u8> {
 pub fn docx_with_language(pages: &[Page], title: &str, language: Option<&str>) -> Vec<u8> {
     let settings = as_word::Meta { title, language, font: "Arial" };
     let document = as_word::word_doc(pages, &settings);
-    craft_docx::set_application_name("Baya PDF");
+    craft_docx::set_application_name("Skaf");
     craft_docx::write(&document).unwrap_or_default()
 }
 #[cfg(test)]

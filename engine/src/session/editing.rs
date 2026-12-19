@@ -9,12 +9,12 @@ use super::{
 use crate::{EditNotice, MarkKind, print_preview_layers};
 
 /// Add scan cover and ink to edits of invisible OCR text, returning no edit for an unchanged draft.
-fn prepare_ocr_text_edit(editor: &mut crate::history::Editor, info: &baya_pdf_render::DocInfo, edit: Edit) -> Option<Edit> {
+fn prepare_ocr_text_edit(editor: &mut crate::history::Editor, info: &skaf_render::DocInfo, edit: Edit) -> Option<Edit> {
     // Rewriting an OCR word (invisible text over a scan) also hides the scanned word: cover it
     // in the paper's colour and draw the new text in the ink's.
     Some(match edit {
         Edit::EditTextBlock { page, block, text, mut style } => {
-            let plain = style == baya_pdf_edit::BlockStyle::default();
+            let plain = style == skaf_edit::BlockStyle::default();
             // Only invisible text is sampled; the blocks are usually cached from opening it.
             if style.cover.is_none()
                 && let Some(info) = info.pages.get(page)
@@ -156,13 +156,13 @@ impl Session {
     /// Edit a PDF ▸ Edit text: make the grouped text on `page` (0-based) editable, as one undoable
     /// [`Edit::PrepareText`], and say what it prepared, which fonts' maps it repaired and which
     /// groups it left as they were (and why). The counts are this edit's own, not a preview's.
-    pub fn prepare_text(&mut self, id: DocId, page: usize) -> Result<baya_pdf_edit::text::forms::Preparation, EditError> {
+    pub fn prepare_text(&mut self, id: DocId, page: usize) -> Result<skaf_edit::text::forms::Preparation, EditError> {
         self.apply_reporting(id, Edit::PrepareText { page })?
             .ok_or_else(|| EditError::Invalid("preparing grouped text gave no result; the document was not changed".into()))
     }
 
     /// [`Session::apply`], giving back what an [`Edit::PrepareText`] did (`None` for other edits).
-    fn apply_reporting(&mut self, id: DocId, edit: Edit) -> Result<Option<baya_pdf_edit::text::forms::Preparation>, EditError> {
+    fn apply_reporting(&mut self, id: DocId, edit: Edit) -> Result<Option<skaf_edit::text::forms::Preparation>, EditError> {
         let Some(mut begun) = self.begin_edit(id, edit)? else { return Ok(None) };
         // `next` is a copy: if the edit fails or crashes, the document is unchanged.
         let checked = run_checked_edit(&mut begun.next, &begun.edit, &mut begun.cx);
@@ -213,7 +213,7 @@ impl Session {
             return Ok(None);
         };
         // Nothing to bake: leave undo history and the dirty flag alone.
-        if matches!(&edit, Edit::FlattenFillSign) && !baya_pdf_annot::has_visible_fill_sign(&editor.cos) {
+        if matches!(&edit, Edit::FlattenFillSign) && !skaf_annot::has_visible_fill_sign(&editor.cos) {
             return Ok(None);
         }
         let next = editor.cos.clone();
@@ -239,7 +239,7 @@ impl Session {
         id: DocId,
         begun: BegunEdit,
         checked: Result<(), EditError>,
-    ) -> Result<Option<baya_pdf_edit::text::forms::Preparation>, EditError> {
+    ) -> Result<Option<skaf_edit::text::forms::Preparation>, EditError> {
         let BegunEdit { edit, mut next, mut cx, mut scope, is_xfa, signed, generation } = begun;
         let doc = self.doc_mut(id)?;
         if doc.generation != generation {
@@ -263,8 +263,8 @@ impl Session {
             // A batch that deletes a marked page and adds pages cannot be tied back to the marks:
             // a copy of a page may carry the text the redaction removed from the original only.
             // Fail closed.
-            let before: std::collections::HashSet<_> = baya_pdf_model::pages(&editor.cos).iter().map(|p| p.obj).collect();
-            let after: std::collections::HashSet<_> = baya_pdf_model::pages(&next).iter().map(|p| p.obj).collect();
+            let before: std::collections::HashSet<_> = skaf_model::pages(&editor.cos).iter().map(|p| p.obj).collect();
+            let after: std::collections::HashSet<_> = skaf_model::pages(&next).iter().map(|p| p.obj).collect();
             // Either refusal also discards what the batch's field scripts left in the realm.
             if cx.redaction_marks.iter().any(|(o, _)| !after.contains(o)) && after.iter().any(|o| !before.contains(o)) {
                 discard_edit_callbacks(&cx);
@@ -407,7 +407,7 @@ impl Session {
         // Places applied redactions left that still hold the removed text, and what became of
         // the PDF/A or PDF/UA identification in the XMP they removed: said, not silent.
         notices.extend(cx.redaction_elsewhere.filter(|e| e.total() > 0 || e.unsearched).map(EditNotice::RedactionElsewhere));
-        if cx.redaction_identification != baya_pdf_redact::Identification::default() {
+        if cx.redaction_identification != skaf_redact::Identification::default() {
             notices.push(EditNotice::RedactionIdentification(cx.redaction_identification));
         }
         let previous = std::mem::replace(&mut editor.cos, next);
@@ -598,7 +598,7 @@ impl Session {
             for (field, value) in info_fields(&mut doc.info, &editor.cos) {
                 *field = value;
             }
-            doc.info.custom = baya_pdf_organize::custom_info(&editor.cos);
+            doc.info.custom = skaf_organize::custom_info(&editor.cos);
             doc.info.file_size = bytes.len();
             #[cfg(test)]
             check_refresh_panic();
@@ -616,7 +616,7 @@ impl Session {
             doc.bytes = bytes;
             return Ok(());
         }
-        let mut form = baya_pdf_forms::fields(&editor.cos);
+        let mut form = skaf_forms::fields(&editor.cos);
         xfa::mark_script_buttons(&editor.cos, &mut form);
         let form = Arc::new(form);
         if scope == Scope::Comments {
@@ -634,7 +634,7 @@ impl Session {
             for f in &mut doc.info.fields {
                 if let Some(ff) = by_name.get(f.name.as_str()) {
                     f.value = match ff.kind {
-                        baya_pdf_forms::FieldKind::CheckBox | baya_pdf_forms::FieldKind::Radio => {
+                        skaf_forms::FieldKind::CheckBox | skaf_forms::FieldKind::Radio => {
                             Some(ff.value.first().cloned().unwrap_or_else(|| "Off".into()))
                         }
                         _ if ff.value.is_empty() => None,
@@ -710,7 +710,7 @@ impl Session {
             editor.cos.bytes().clone()
         };
         // The edit must still leave a file the viewer can open; anything else rolls back above.
-        baya_pdf_render::check_pages(bytes.clone(), doc.password.as_deref(), doc.info.pages.len()).map_err(|e| EditError::Reopen(e.to_string()))?;
+        skaf_render::check_pages(bytes.clone(), doc.password.as_deref(), doc.info.pages.len()).map_err(|e| EditError::Reopen(e.to_string()))?;
         let (touches_added, touches_marks) = Self::content_refresh_lists(edit);
         if touches_added || touches_marks {
             doc.marker_scan = OnceLock::new();
@@ -815,7 +815,7 @@ impl Session {
         doc.info = info;
         doc.config.print_layers = print_preview_layers(Some(&editor.cos), &doc.info.layers);
         doc.fonts_stale = false;
-        let mut form = baya_pdf_forms::fields(&editor.cos);
+        let mut form = skaf_forms::fields(&editor.cos);
         xfa::mark_script_buttons(&editor.cos, &mut form);
         doc.form = Arc::new(form);
         if invalidate_markers {
@@ -842,7 +842,7 @@ fn rerun_layout_ready(next: &mut craft_pdf::cos::Document, cx: &mut EditCtx) {
     }
     let Some(tpl) = cx.xfa.clone() else { return };
     let highlight = cx.highlight();
-    let page_count = baya_pdf_organize::page_count(next).unwrap_or(cx.pages);
+    let page_count = skaf_organize::page_count(next).unwrap_or(cx.pages);
     let mut run = xfa::XfaRun {
         page_count,
         out: &mut cx.xfa_out,
@@ -885,7 +885,7 @@ fn layer_ids(cos: &craft_pdf::cos::Document) -> Vec<(u32, u16)> {
 /// `old`. The numbers say nothing across a rewrite (one may now belong to another layer), so each
 /// layer is matched by name: the nth layer called so in `new` is the nth one called so in `old`
 /// (the writer keeps the `/OCGs` order). A layer with no counterpart keeps the file's own default.
-fn carry_renumbered_layer_choices(old: &[baya_pdf_render::Layer], new: &mut [baya_pdf_render::Layer]) {
+fn carry_renumbered_layer_choices(old: &[skaf_render::Layer], new: &mut [skaf_render::Layer]) {
     let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
     for layer in new {
         let nth = seen.entry(layer.name.as_str()).or_insert(0);
@@ -916,7 +916,7 @@ fn edit_notices(edit: &Edit, prev: &craft_pdf::cos::Document, next: &craft_pdf::
     };
     // Pages whose own white backdrop Remove background couldn't turn back on.
     if matches!(edit, Edit::RemoveMarks { kind: MarkKind::Background }) {
-        let pages = guard(|| baya_pdf_edit::backdrops_left_off(next)).unwrap_or_default();
+        let pages = guard(|| skaf_edit::backdrops_left_off(next)).unwrap_or_default();
         if !pages.is_empty() {
             notices.push(EditNotice::BackdropsLeftOff { pages });
         }

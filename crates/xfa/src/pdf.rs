@@ -4,8 +4,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use baya_pdf_fonts::{literal, win_ansi};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, PdfString, Stream};
+use skaf_fonts::{literal, win_ansi};
 
 use crate::XfaError;
 use crate::layout::{Action, BorderShape, Form, Item, Page, Rounded, Turned, Widget, WidgetKind};
@@ -32,7 +32,7 @@ pub const SOM_KEY: &[u8] = b"PCSom";
 /// laid out again.
 pub const LAYOUT_KEY: &[u8] = b"PCXfaLayout";
 /// Private key on generated push buttons whose template has a click script: the button has no
-/// PDF action (the script is XFA's, not Acrobat JavaScript); Baya PDF runs the script by the
+/// PDF action (the script is XFA's, not Acrobat JavaScript); Skaf runs the script by the
 /// field's SOM path.
 pub const CLICK_KEY: &[u8] = b"PCXfaClick";
 /// Private key on generated date fields: text the date pattern doesn't read is kept, and shown,
@@ -60,7 +60,7 @@ pub struct Written {
 /// layer reads this key).
 pub const IMAGE_FIELD_KEY: &[u8] = b"PCXfaImage";
 
-/// On an optional content group Baya PDF made for what a form shows only on screen (`/Screen`)
+/// On an optional content group Skaf made for what a form shows only on screen (`/Screen`)
 /// or only in print (`/Print`): a later layout of the form finds and reuses it.
 pub const RELEVANT_KEY: &[u8] = b"PCXfaRelevant";
 
@@ -756,8 +756,8 @@ impl Emitter<'_> {
                     images.set(key.into_bytes(), Object::Ref(image));
                 }
                 Item::Text(span) => {
-                    if !warned && let Some(ch) = baya_pdf_fonts::first_undrawable(&span.text) {
-                        self.warnings.push(format!("some of the form's text has characters the standard fonts can't draw (the first is \"{}\" (U+{:04X})); they are shown as ? until Baya PDF can embed fonts for them",ch.escape_debug(),u32::from(ch)));
+                    if !warned && let Some(ch) = skaf_fonts::first_undrawable(&span.text) {
+                        self.warnings.push(format!("some of the form's text has characters the standard fonts can't draw (the first is \"{}\" (U+{:04X})); they are shown as ? until Skaf can embed fonts for them",ch.escape_debug(),u32::from(ch)));
                         warned = true;
                     }
                     let font = span.face.resource_name();
@@ -815,7 +815,7 @@ impl Emitter<'_> {
     /// A link annotation over span `s` (on a page `page_height` tall), when its text links
     /// somewhere: over the text it draws, without the spaces around it, and opening its address.
     /// A span that goes on the link `last` ended in, on the same line, widens that annotation
-    /// instead (a link whose text changes style partway is one link). An address Baya PDF
+    /// instead (a link whose text changes style partway is one link). An address Skaf
     /// wouldn't open from a document leaves the text as plain text, with one warning for the form.
     fn text_link(
         &mut self,
@@ -862,7 +862,7 @@ impl Emitter<'_> {
 
     /// Where span `s` links to and the rectangle (PDF user space, on a page `page_height` tall)
     /// over the text it draws, without the spaces around it. `None` for text that links nowhere,
-    /// draws nothing, or links to an address Baya PDF wouldn't open from a document, which is
+    /// draws nothing, or links to an address Skaf wouldn't open from a document, which is
     /// warned about once for the form.
     fn link_piece(&mut self, s: &Span, page_height: f64) -> Option<(String, [f64; 4])> {
         let href = s.link.as_deref()?;
@@ -872,7 +872,7 @@ impl Emitter<'_> {
         }
         let target = link_target(href).or_else(|| {
             if self.warnings.iter().all(|w| !w.starts_with(LINK_LEFT_OUT)) {
-                self.warnings.push(format!("{LINK_LEFT_OUT}: Baya PDF makes links only of web (http, https) and email (mailto) addresses"));
+                self.warnings.push(format!("{LINK_LEFT_OUT}: Skaf makes links only of web (http, https) and email (mailto) addresses"));
             }
             None
         })?;
@@ -974,10 +974,10 @@ struct LinkPiece {
 /// How the layout warning about a link left out starts.
 const LINK_LEFT_OUT: &str = "a link in the form's text was left as plain text";
 
-/// The longest link address kept, in characters: as long as Baya PDF opens from a document.
+/// The longest link address kept, in characters: as long as Skaf opens from a document.
 const MAX_LINK: usize = 2048;
 
-/// `href` as the address of a link Baya PDF makes from a form's text: a web (http, https) or
+/// `href` as the address of a link Skaf makes from a form's text: a web (http, https) or
 /// email (mailto) address, trimmed, of at most [`MAX_LINK`] characters and without control
 /// characters. `None` for anything else (scripts, files, data, relative paths). Opening it still
 /// goes through the app's own checks and prompt.

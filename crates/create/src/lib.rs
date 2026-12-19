@@ -1,4 +1,4 @@
-//! baya-pdf-create — create PDFs from nothing, images, text or Office documents (L4). See the README.
+//! skaf-create — create PDFs from nothing, images, text or Office documents (L4). See the README.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -14,10 +14,10 @@ use craft_image_codecs::jpeg_probe::probe_jpeg;
 pub use extract::{ExtractedImage, ImageExport, extract_images, image_file, image_file_within};
 pub use upright_image::jpeg_exif_orientation;
 mod office;
-use baya_pdf_fonts::wrap_with;
 #[cfg(not(target_arch = "wasm32"))]
 pub use office::libreoffice;
 pub use office::{OFFICE_EXTENSIONS, OfficeMerge, is_office, office_to_pdf, office_to_pdf_prefer_microsoft};
+use skaf_fonts::wrap_with;
 use text_font::TextFont;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
@@ -95,7 +95,7 @@ impl DocumentPages {
         if let Some(title) = title {
             let info = self
                 .document
-                .add(fields([(b"Title", Object::String(PdfString::text(title))), (b"Producer", Object::String(PdfString::text("Baya PDF")))]));
+                .add(fields([(b"Title", Object::String(PdfString::text(title))), (b"Producer", Object::String(PdfString::text("Skaf")))]));
             self.document.trailer_mut().set(b"Info".to_vec(), Object::Ref(info));
         }
         Ok(self.document)
@@ -431,7 +431,7 @@ fn raster_image(bytes: &[u8], mode: InboundImage) -> Result<Embedded, String> {
             }
             (Format::Gif, bytes.into(), None)
         }
-        InboundImage::Bmp => (Format::Bmp, baya_pdf_xfa::image::bmp_with_pixel_offset(bytes), None),
+        InboundImage::Bmp => (Format::Bmp, skaf_xfa::image::bmp_with_pixel_offset(bytes), None),
         InboundImage::Pcx => {
             let PcxRaster { source, dpi } = pcx_bytes(bytes)?;
             (Format::Pcx, source, Some(dpi))
@@ -699,7 +699,7 @@ pub fn decode_text(bytes: &[u8]) -> String {
 pub const ESCAPED_NOTE: &str = "Characters Helvetica can't draw are written as [U+XXXX] code points.";
 
 fn standard_supports(character: char) -> bool {
-    matches!(character, '\n' | '\r' | '\u{c}') || baya_pdf_fonts::first_undrawable(character.encode_utf8(&mut [0; 4])).is_none()
+    matches!(character, '\n' | '\r' | '\u{c}') || skaf_fonts::first_undrawable(character.encode_utf8(&mut [0; 4])).is_none()
 }
 
 fn normalize_inter(text: &str) -> std::borrow::Cow<'_, str> {

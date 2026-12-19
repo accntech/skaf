@@ -107,7 +107,7 @@ mod native {
     const FILENAMES: &[&str] = &["soffice", "libreoffice"];
 
     pub(super) fn locate() -> Option<PathBuf> {
-        let configured = std::env::var_os("BAYA_PDF_SOFFICE");
+        let configured = std::env::var_os("SKAF_SOFFICE");
         candidates(configured, std::env::var_os("PATH"), default_locations(&|name| std::env::var_os(name))).into_iter().find(|path| path.is_file())
     }
 
@@ -162,7 +162,7 @@ mod native {
             std::os::unix::fs::DirBuilderExt::mode(builder, 0o700);
             for _ in 0..16 {
                 let serial = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-                let candidate = temporary.join(format!("baya-pdf-office-{}-{stamp:x}-{serial:x}", std::process::id()));
+                let candidate = temporary.join(format!("skaf-office-{}-{stamp:x}-{serial:x}", std::process::id()));
                 match builder.create(&candidate) {
                     Ok(()) => return Ok(Self(candidate, false)),
                     Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -478,7 +478,7 @@ mod tests {
 
         #[test]
         fn a_missing_converter_is_an_error_not_a_crash() {
-            let missing = std::env::temp_dir().join("baya-pdf-no-such-soffice").join("soffice");
+            let missing = std::env::temp_dir().join("skaf-no-such-soffice").join("soffice");
             let error = convert_with(&missing, "docx", "Report.docx", DOCX_HEAD, Duration::from_secs(5)).unwrap_err();
             assert!(error.to_string().contains("couldn't start LibreOffice"), "{error}");
         }
@@ -510,7 +510,7 @@ mod tests {
         }
 
         /// Where the stand-ins below write their heartbeat.
-        const HEARTBEAT: &str = "BAYA_PDF_TEST_OFFICE_HEARTBEAT";
+        const HEARTBEAT: &str = "SKAF_TEST_OFFICE_HEARTBEAT";
 
         /// This test binary run as one of its own ignored tests, with the heartbeat file set.
         fn stand_in(test: &str, heartbeat: &Path) -> std::process::Command {
@@ -563,7 +563,7 @@ mod tests {
         }
 
         /// Where the stand-in below writes.
-        const FILL_DIR: &str = "BAYA_PDF_TEST_OFFICE_FILL_DIR";
+        const FILL_DIR: &str = "SKAF_TEST_OFFICE_FILL_DIR";
 
         /// A converter that writes without end is stopped as soon as its output passes the
         /// limit, not after it has run out its time.
@@ -603,7 +603,7 @@ mod tests {
 
         #[test]
         fn a_folder_that_cannot_be_read_counts_as_empty() {
-            assert_eq!(folder_size(&std::env::temp_dir().join("baya-pdf-no-such-folder")), 0);
+            assert_eq!(folder_size(&std::env::temp_dir().join("skaf-no-such-folder")), 0);
         }
 
         /// The temporary folder holds a confidential document and its PDF: on Unix only the owner
@@ -636,7 +636,7 @@ mod tests {
                 eprintln!("skipped: LibreOffice isn't installed");
                 return;
             };
-            let rtf = b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard Hello from Baya PDF.\\par}";
+            let rtf = b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\f0\\pard Hello from Skaf.\\par}";
             let pdf = convert_with(&program, "rtf", "hello.rtf", rtf, super::super::TIMEOUT).unwrap();
             assert!(pdf.starts_with(b"%PDF-"));
         }

@@ -538,7 +538,7 @@ struct WidgetPages {
 impl WidgetPages {
     fn read(doc: &Document) -> Self {
         let mut indices = Self::default();
-        for (index, reference) in baya_pdf_annot::page_refs(doc).unwrap_or_default().into_iter().enumerate() {
+        for (index, reference) in skaf_annot::page_refs(doc).unwrap_or_default().into_iter().enumerate() {
             indices.pages.insert(reference, index);
             let object = doc.get(reference);
             let Some(entries) = object.as_dict().and_then(|dict| dict.get(b"Annots")) else { continue };
@@ -683,13 +683,13 @@ fn unread_fields() -> SignatureInfo {
     let mut row = empty_signature("UnreadFields".to_owned());
     row.signed = true;
     row.details.push(Detail::plain(
-        "This form has too many fields, or a field name too long, for Baya PDF to read them all. Any signature among the rest is not listed, so the document is treated as signed.",
+        "This form has too many fields, or a field name too long, for Skaf to read them all. Any signature among the rest is not listed, so the document is treated as signed.",
     ));
     row
 }
 
 /// A widget's `/MK /R` as a quarter turn (0, 90, 180 or 270); missing, malformed or not a
-/// multiple of 90 counts as 0, as `baya-pdf-forms` reads it for the fields it draws.
+/// multiple of 90 counts as 0, as `skaf-forms` reads it for the fields it draws.
 pub(super) fn mk_rotation(doc: &Document, widget: &Dict) -> i64 {
     let rotation = widget.get(b"MK").and_then(|value| {
         resolved(doc, value, |appearance| {

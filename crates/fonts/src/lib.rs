@@ -1,4 +1,4 @@
-//! Baya PDF font services for text layout, PDF encoding and appearance streams.
+//! Skaf font services for text layout, PDF encoding and appearance streams.
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 #[cfg(test)]
 mod cjk_scripts;

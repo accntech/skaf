@@ -1,4 +1,4 @@
-//! Baya PDF sheet layout, print-ready PDF export and system spooler integration.
+//! Skaf sheet layout, print-ready PDF export and system spooler integration.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 

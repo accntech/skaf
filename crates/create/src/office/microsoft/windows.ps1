@@ -1,11 +1,11 @@
-# Invoked by Baya PDF with Windows PowerShell 5.1 in an STA process.
+# Invoked by Skaf with Windows PowerShell 5.1 in an STA process.
 # Environment variables carry paths without evaluating them as PowerShell.
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version 2.0
-$appName = $env:BAYA_PDF_OFFICE_APP
-$inputPath = $env:BAYA_PDF_OFFICE_INPUT
-$outputPath = $env:BAYA_PDF_OFFICE_OUTPUT
-$recoveryPath = $env:BAYA_PDF_OFFICE_RECOVERY
+$appName = $env:SKAF_OFFICE_APP
+$inputPath = $env:SKAF_OFFICE_INPUT
+$outputPath = $env:SKAF_OFFICE_OUTPUT
+$recoveryPath = $env:SKAF_OFFICE_RECOVERY
 $application = $null
 $documents = $null
 $document = $null
@@ -28,13 +28,13 @@ try {
 
     # PowerPoint can share a running instance; serialize app-wide settings.
     $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    $mutex = New-Object Threading.Mutex($false, "Local\baya-pdf-office-$sid")
+    $mutex = New-Object Threading.Mutex($false, "Local\skaf-office-$sid")
     try {
-        $locked = $mutex.WaitOne([int]$env:BAYA_PDF_OFFICE_TIMEOUT_MS)
+        $locked = $mutex.WaitOne([int]$env:SKAF_OFFICE_TIMEOUT_MS)
     } catch [Threading.AbandonedMutexException] {
         $locked = $true
     }
-    if (-not $locked) { throw 'Another Baya PDF Office conversion is running' }
+    if (-not $locked) { throw 'Another Skaf Office conversion is running' }
 
     # Word and Excel create separate automation instances. PowerPoint may reuse
     # an existing process, which must never be quit by this worker.

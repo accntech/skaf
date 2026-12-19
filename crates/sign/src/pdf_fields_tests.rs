@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use super::*;
-use baya_pdf_testkit::Pdf;
+use skaf_testkit::Pdf;
 
 /// A document whose form lists `fields`, with `objects` numbered from 3.
 fn form(fields: &str, objects: &[String]) -> Document {

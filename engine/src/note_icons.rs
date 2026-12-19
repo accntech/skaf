@@ -1,7 +1,7 @@
 //! Sticky note appearances in saved PDFs. Use the same Solar icons as the picker,
 //! so annotations remain vector art at any zoom, with no dependency on a viewer font.
-use baya_pdf_annot::{AnnotError, NOTE_SIZE, NoteIcon};
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
+use skaf_annot::{AnnotError, NOTE_SIZE, NoteIcon};
 
 pub const MAX_NOTE_STROKE_WIDTH: f64 = 6.;
 
@@ -320,7 +320,7 @@ pub(crate) fn appearance(doc: &mut Document, reference: ObjRef) -> Result<(), An
     let mut ap = Dict::new();
     ap.set(b"N".to_vec(), Object::Ref(normal));
     doc.update_dict(reference, |d| {
-        // An empty interior color explicitly records a transparent Baya PDF icon.
+        // An empty interior color explicitly records a transparent Skaf icon.
         // Imported notes without /IC can have any background baked into their /AP.
         if !d.contains(b"IC") {
             d.set(b"IC".to_vec(), Object::Array(Vec::new()));
@@ -359,7 +359,7 @@ mod tests {
         let doc = reopened.get(id).unwrap();
         let badges = doc.note_icons();
         assert_eq!(badges.len(), icons.len());
-        let page = cos.get(baya_pdf_annot::page_refs(&cos).unwrap()[0]);
+        let page = cos.get(skaf_annot::page_refs(&cos).unwrap()[0]);
         let annots = cos.resolve(page.as_dict().unwrap().get(b"Annots").unwrap());
         let mut unique = std::collections::HashSet::new();
         for (n, icon) in icons.into_iter().enumerate() {

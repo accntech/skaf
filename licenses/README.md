@@ -1,8 +1,14 @@
-# Baya PDF release notices
+# Skaf release notices
 
-Run `cargo xtask licenses target/notices` to inspect the files without rebuilding the app. The macOS packaging script runs the same collector before signing. It reads the active Rust toolchain, Cargo's locked native dependency tree and the local sources. The app and CLI share one set of notices, including build dependencies. Crate license expressions in the index describe upstream choices. A single Apache 2.0 text covers packages distributed under that option when their archives omit a license file.
+Run `cargo xtask licenses target/notices` to inspect the files without rebuilding the app. The macOS packaging script runs the same collector before signing. It reads the active Rust toolchain, Cargo's locked native dependency tree and the local sources. This collector is for the desktop app, including its build dependencies. It preserves the engine attribution, original MIT text and embedded source notices. Crate license expressions in the index describe upstream choices. A single Apache 2.0 text covers packages distributed under that option when their archives omit a license file.
 
 When dependencies change, review new licenses and nested data files, especially fonts, copied code, and packages with multiple simultaneous obligations. Check `extra_notices` and `upstream_notices` in the [collector](../xtask/src/licenses.rs) against the new revisions. The generator includes the license paths from optional Craft font manifests when `CRAFT_FONTS_DIR` is set. The OCR models in `ATTRIBUTION.toml` are separate downloads and are absent from the app and CLI packages.
+
+## Standalone CLI
+
+`scripts/package-macos.sh --cli-only` runs the [standalone packager](../cli/verification/src/package.rs). It stages the executable, Skaf license and target-specific notices using the same checks as [preflight](../cli/verification/src/preflight.rs). The archive contains `skaf-cli`, `LICENSE` and `notices/`. The unpacked distribution keeps the latter two inside `dist/skaf-cli-licenses/`. This directory is replaced as a unit, so notices from an older release cannot be mixed into a new one.
+
+The release gate compares both binary and archive hashes with the [qualification record](../cli/QUALIFICATION.json). Debug builds still check the dependency graph, native libraries, notices, and command inventory. Keep old executable and license pairs together for rollback. The independent `cli/` workspace uses its own manifest and lockfile. The desktop attribution comes from `engine/`.
 
 ## Supplementary files
 

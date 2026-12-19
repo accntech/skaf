@@ -1,10 +1,10 @@
-//! Baya PDF page-content locks follow the object in user space as inventory indexes change.
-use baya_pdf_model::page_at;
+//! Skaf page-content locks follow the object in user space as inventory indexes change.
 use craft_pdf::cos::{Document as Cos, ObjRef, Object};
+use skaf_model::page_at;
 
 use crate::{ComponentTarget, Document, Edit, EditError, ObjectKind, ObjectTarget};
 
-const KEY: &[u8] = b"BayaPDFContentLocks";
+const KEY: &[u8] = b"SkafContentLocks";
 type Rect = [f64; 4];
 
 /// An existing page object, indexed by the same inventory as its editing tool.
@@ -26,8 +26,8 @@ impl ContentTarget {
 
     fn rect(self, doc: &Cos, page: usize) -> Result<Rect, EditError> {
         let rect = match self {
-            Self::Text(index) => baya_pdf_edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
-            Self::Image(index) => baya_pdf_edit::page_images(doc, page)?.get(index).map(|i| i.rect),
+            Self::Text(index) => skaf_edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
+            Self::Image(index) => skaf_edit::page_images(doc, page)?.get(index).map(|i| i.rect),
             Self::Vector(index) => crate::artwork::vector_artwork(doc, page)?.into_iter().find(|v| v.index == index).map(|v| v.rect),
         };
         rect.filter(|r| r.iter().all(|n| n.is_finite() && n.abs() <= 1e9))
@@ -75,14 +75,14 @@ fn locked(doc: &Cos, page: usize, target: ContentTarget) -> Result<bool, EditErr
 }
 
 impl Document {
-    /// Whether the selected page object has a Baya PDF edit lock.
+    /// Whether the selected page object has a Skaf edit lock.
     pub fn content_locked(&self, page: usize, target: ContentTarget) -> bool {
         self.editor.as_ref().is_some_and(|editor| locked(&editor.cos, page, target).unwrap_or(false))
     }
 }
 
 pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool) -> Result<(), EditError> {
-    let (reference, mut entries) = page_locks(doc, page).ok_or(baya_pdf_edit::EditError::NoSuchPage(page))?;
+    let (reference, mut entries) = page_locks(doc, page).ok_or(skaf_edit::EditError::NoSuchPage(page))?;
     let entry = Entry::new(target.kind(), target.rect(doc, page)?);
     if entries.contains(&entry) == lock {
         return Ok(());
@@ -99,7 +99,7 @@ pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool)
             d.set(KEY.to_vec(), Object::Array(entries.into_iter().map(Entry::object).collect()));
         }
     })
-    .map_err(baya_pdf_edit::EditError::from)?;
+    .map_err(skaf_edit::EditError::from)?;
     Ok(())
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
             if !entries.iter().any(|entry| entry.kind == 0) {
                 return Ok(());
             }
-            let matches = baya_pdf_edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
+            let matches = skaf_edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
             return if matches { Err(refuse()) } else { Ok(()) };
         }
         Edit::MoveObjects { page, objects, .. } | Edit::DeleteObjects { page, objects } => return check_objects(doc, *page, objects),
@@ -148,13 +148,13 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
 }
 
 // Mixed-object inventory uses a cropped image rectangle and the full text box for
-// Baya PDF-added paragraphs. Those may contain or be contained by the lock bounds.
+// Skaf-added paragraphs. Those may contain or be contained by the lock bounds.
 fn check_objects(doc: &Cos, page: usize, targets: &[ObjectTarget]) -> Result<(), EditError> {
     let Some((_, entries)) = page_locks(doc, page) else { return Ok(()) };
     if entries.is_empty() {
         return Ok(());
     }
-    let inventory = baya_pdf_edit::editable_objects(doc, page)?;
+    let inventory = skaf_edit::editable_objects(doc, page)?;
     let contains = |outer: [i64; 4], inner: [i64; 4]| outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
     for item in inventory.into_iter().filter(|item| targets.contains(&item.target)) {
         let kind = match item.target.kind {
@@ -184,17 +184,17 @@ pub(crate) fn text_lock_test(doc: &Cos, page: usize) -> impl Fn(Rect) -> bool + 
 mod tests {
     use super::*;
     use crate::{ImageEdit, Session};
-    use baya_pdf_testkit::Pdf;
+    use skaf_testkit::Pdf;
     use std::sync::Arc;
 
     #[test]
-    fn page_locks_use_the_baya_pdf_key() {
+    fn page_locks_use_the_skaf_key() {
         let mut doc = Cos::open(Arc::new(crate::tests::fixture(1))).unwrap();
         let target = ContentTarget::Text(0);
         set(&mut doc, 0, target, true).unwrap();
-        assert!(page_at(&doc, 0).unwrap().dict.contains(b"BayaPDFContentLocks"));
+        assert!(page_at(&doc, 0).unwrap().dict.contains(b"SkafContentLocks"));
         set(&mut doc, 0, target, false).unwrap();
-        assert!(!page_at(&doc, 0).unwrap().dict.contains(b"BayaPDFContentLocks"));
+        assert!(!page_at(&doc, 0).unwrap().dict.contains(b"SkafContentLocks"));
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Baya PDF surfaces use a continuous curve at the junction with each straight edge.
+//! Skaf surfaces use a continuous curve at the junction with each straight edge.
 //! GPUI's rounded quads are still useful for the soft, blurred shadows underneath.
 use gpui::{
     App, Bounds, Canvas, Div, ElementId, FocusHandle, Hsla, InteractiveElement, ParentElement,
@@ -134,7 +134,7 @@ pub fn outline(radius: Pixels, width: Pixels, color: impl Into<Hsla>) -> Canvas<
     .inset(-width)
 }
 
-pub const GROUP: &str = "baya-pdf-control";
+pub const GROUP: &str = "skaf-control";
 
 /// An isolated background layer uses the group's current colors, like a
 /// tinted SVG. GPUI owns hover, press and drag state on the actual control.

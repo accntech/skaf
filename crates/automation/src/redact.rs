@@ -1,8 +1,8 @@
-use baya_pdf_engine::{
+use serde_json::{Value, json};
+use skaf_engine::{
     Edit, HIDDEN, Hidden, NewAnnotation, REDACT_MAX_WORDS, REDACT_VALIDATORS, REDACTION_CODE_SETS, RedactPattern, RedactRegex, RedactValidator,
     RedactionCodeSet, Shape, Style, find_pattern, rect_quad, redact_word_list, redacted_file_name,
 };
-use serde_json::{Value, json};
 
 use crate::comments::parse_color;
 use crate::{Args, Automation, Result, ToolError, failed};
@@ -192,7 +192,7 @@ impl Automation {
     }
 
     pub(crate) fn redact_apply(&mut self, a: &Args) -> Result<Value> {
-        use baya_pdf_engine::RedactionClaim::*;
+        use skaf_engine::RedactionClaim::*;
         let pages = a.get("pages").map(|_| self.pages(a, "pages")).transpose()?;
         let initial = self.doc(a)?.redaction_marks();
         if initial == 0 {

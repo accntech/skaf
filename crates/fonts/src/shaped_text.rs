@@ -471,7 +471,7 @@ fn type3_font(run: &[&ShapedCluster], outlines: &HashMap<(ShapedScript, u32), Gl
             },
             |face| face.family,
         ),
-        _ => "Baya PDF Shaped Text",
+        _ => "Skaf Shaped Text",
     };
     let descriptor = [
         (b"Type".to_vec(), Object::name("FontDescriptor")),

@@ -615,439 +615,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2af50177e190e07a26ab74f8b1efbfe2ef87da2116221318cb1c2e82baf7de06"
 
 [[package]]
-name = "baya-pdf"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-channel",
- "baya-pdf-engine",
- "dirs 7.0.0",
- "env_logger",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui_platform",
- "image",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "qrcodegen",
- "rfd",
- "rust-embed",
- "serde",
- "serde_json",
- "tempfile",
- "url",
-]
-
-[[package]]
-name = "baya-pdf-a11y"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "baya-pdf-model",
- "craft-pdf",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-annot"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "baya-pdf-geom",
- "baya-pdf-model",
- "craft-pdf",
- "hayro-syntax",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-audit"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-edit",
- "baya-pdf-model",
- "craft-pdf",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-automation"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-engine",
- "baya-pdf-organize",
- "baya-pdf-prc-render",
- "baya-pdf-render",
- "craft",
- "craft-pdf",
- "craft-prc",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
-]
-
-[[package]]
-name = "baya-pdf-compare"
-version = "0.1.0"
-
-[[package]]
-name = "baya-pdf-create"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "baya-pdf-model",
- "baya-pdf-organize",
- "baya-pdf-xfa",
- "craft-image-codecs",
- "craft-jpeg",
- "craft-pdf",
- "craft-tiff",
- "encoding_rs",
- "hayro-ccitt 0.6.0",
- "hayro-syntax",
- "image",
- "rustix",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-edit"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-annot",
- "baya-pdf-fonts",
- "baya-pdf-model",
- "baya-pdf-render",
- "craft-pdf",
- "hayro-syntax",
- "icu_segmenter 2.4.0",
- "kurbo",
- "proptest",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "unicode-bidi",
-]
-
-[[package]]
-name = "baya-pdf-engine"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-a11y",
- "baya-pdf-annot",
- "baya-pdf-audit",
- "baya-pdf-compare",
- "baya-pdf-create",
- "baya-pdf-edit",
- "baya-pdf-export",
- "baya-pdf-fonts",
- "baya-pdf-forms",
- "baya-pdf-geom",
- "baya-pdf-js",
- "baya-pdf-measure",
- "baya-pdf-model",
- "baya-pdf-ocr",
- "baya-pdf-optimize",
- "baya-pdf-organize",
- "baya-pdf-preflight",
- "baya-pdf-print",
- "baya-pdf-redact",
- "baya-pdf-render",
- "baya-pdf-sign",
- "baya-pdf-testkit",
- "baya-pdf-xfa",
- "baya-pdf-xfdf",
- "craft-cms",
- "craft-docpath",
- "craft-font-catalog",
- "craft-image-codecs",
- "craft-pdf",
- "craft-tiff",
- "getrandom 0.4.4",
- "icu_properties 2.4.0",
- "idna",
- "image",
- "rustix",
- "tempfile",
- "thiserror 2.0.21",
- "time",
- "unicode-segmentation",
- "url",
-]
-
-[[package]]
-name = "baya-pdf-export"
-version = "0.1.0"
-dependencies = [
- "craft-docx",
- "craft-html",
- "craft-markdown",
- "craft-pptx",
- "craft-rtf",
- "craft-wordmodel",
- "craft-xml",
- "craft-zip",
- "flate2",
- "image",
-]
-
-[[package]]
-name = "baya-pdf-fonts"
-version = "0.1.0"
-dependencies = [
- "craft-fonts-build",
- "craft-pdf",
- "harfrust 0.16.2",
- "skrifa 0.50.0",
- "unicode-bidi",
-]
-
-[[package]]
-name = "baya-pdf-forms"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "baya-pdf-model",
- "craft-pdf",
- "hayro-syntax",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-geom"
-version = "0.1.0"
-
-[[package]]
-name = "baya-pdf-js"
-version = "0.1.0"
-dependencies = [
- "boa_engine",
- "time",
-]
-
-[[package]]
-name = "baya-pdf-measure"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-annot",
- "baya-pdf-model",
- "baya-pdf-testkit",
- "craft-pdf",
- "serde",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-model"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
-]
-
-[[package]]
-name = "baya-pdf-ocr"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "craft-image-codecs",
- "ocrs",
- "rten",
- "rten-imageproc",
- "serde_json",
- "sha2 0.11.3",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-optimize"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-annot",
- "baya-pdf-model",
- "craft-image-codecs",
- "craft-jpeg",
- "craft-pdf",
- "image",
- "proptest",
- "thiserror 2.0.21",
- "thread-priority",
-]
-
-[[package]]
-name = "baya-pdf-oracle"
-version = "0.1.0"
-
-[[package]]
-name = "baya-pdf-organize"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-model",
- "baya-pdf-oracle",
- "craft-pdf",
- "hayro-syntax",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-platform"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "futures-lite",
- "zbus",
-]
-
-[[package]]
-name = "baya-pdf-prc-render"
-version = "0.1.0"
-dependencies = [
- "craft-prc",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-preflight"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-model",
- "craft-pdf",
- "craft-xml",
- "flate2",
-]
-
-[[package]]
-name = "baya-pdf-print"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-model",
- "baya-pdf-render",
- "craft-cms",
- "craft-pdf",
- "craft-print",
- "log",
- "skrifa 0.50.0",
- "thiserror 2.0.21",
- "winprint",
-]
-
-[[package]]
-name = "baya-pdf-redact"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "baya-pdf-annot",
- "baya-pdf-edit",
- "baya-pdf-fonts",
- "baya-pdf-forms",
- "baya-pdf-geom",
- "baya-pdf-model",
- "baya-pdf-render",
- "baya-pdf-testkit",
- "baya-pdf-xfa",
- "craft-pdf",
- "craft-xml",
- "regex-automata",
- "regex-syntax",
- "sha2 0.11.3",
- "thiserror 2.0.21",
- "unicode-normalization",
-]
-
-[[package]]
-name = "baya-pdf-render"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-fonts",
- "baya-pdf-geom",
- "baya-pdf-testkit",
- "bytemuck",
- "craft-pdf",
- "flate2",
- "getrandom 0.4.4",
- "hayro",
- "hayro-syntax",
- "kurbo",
- "log",
- "lopdf",
- "quick-xml 0.42.0",
- "serde",
- "skrifa 0.50.0",
- "thiserror 2.0.21",
- "unicode-bidi",
- "url",
-]
-
-[[package]]
-name = "baya-pdf-sign"
-version = "0.1.0"
-dependencies = [
- "aes",
- "aws-lc-rs",
- "base64",
- "baya-pdf-annot",
- "baya-pdf-fonts",
- "baya-pdf-model",
- "baya-pdf-testkit",
- "cbc",
- "craft-pdf",
- "craft-pkcs7",
- "des",
- "ecdsa",
- "getrandom 0.4.4",
- "hmac",
- "p256",
- "p384",
- "pbkdf2",
- "rc2",
- "ripemd",
- "rustls-cng",
- "security-framework",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "sha3",
- "thiserror 2.0.21",
- "time",
- "zeroize",
-]
-
-[[package]]
-name = "baya-pdf-testkit"
-version = "0.1.0"
-
-[[package]]
-name = "baya-pdf-xfa"
-version = "0.1.0"
-dependencies = [
- "base64",
- "baya-pdf-fonts",
- "baya-pdf-model",
- "craft-image-codecs",
- "craft-pdf",
- "craft-xfa",
- "quick-xml 0.42.0",
- "sha2 0.11.3",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "baya-pdf-xfdf"
-version = "0.1.0"
-dependencies = [
- "base64",
- "baya-pdf-annot",
- "baya-pdf-forms",
- "baya-pdf-model",
- "craft-pdf",
- "craft-xfdf",
- "craft-xml",
- "proptest",
- "thiserror 2.0.21",
-]
-
-[[package]]
 name = "bit-set"
 version = "0.11.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8604,6 +8171,439 @@ name = "siphasher"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
+
+[[package]]
+name = "skaf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "dirs 7.0.0",
+ "env_logger",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "qrcodegen",
+ "rfd",
+ "rust-embed",
+ "serde",
+ "serde_json",
+ "skaf-engine",
+ "tempfile",
+ "url",
+]
+
+[[package]]
+name = "skaf-a11y"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "skaf-fonts",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-annot"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "hayro-syntax",
+ "skaf-fonts",
+ "skaf-geom",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-audit"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "skaf-edit",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-automation"
+version = "0.1.0"
+dependencies = [
+ "craft",
+ "craft-pdf",
+ "craft-prc",
+ "serde_json",
+ "sha2 0.11.3",
+ "skaf-engine",
+ "skaf-organize",
+ "skaf-prc-render",
+ "skaf-render",
+ "tempfile",
+]
+
+[[package]]
+name = "skaf-compare"
+version = "0.1.0"
+
+[[package]]
+name = "skaf-create"
+version = "0.1.0"
+dependencies = [
+ "craft-image-codecs",
+ "craft-jpeg",
+ "craft-pdf",
+ "craft-tiff",
+ "encoding_rs",
+ "hayro-ccitt 0.6.0",
+ "hayro-syntax",
+ "image",
+ "rustix",
+ "skaf-fonts",
+ "skaf-model",
+ "skaf-organize",
+ "skaf-xfa",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-edit"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "hayro-syntax",
+ "icu_segmenter 2.4.0",
+ "kurbo",
+ "proptest",
+ "sha2 0.11.3",
+ "skaf-annot",
+ "skaf-fonts",
+ "skaf-model",
+ "skaf-render",
+ "thiserror 2.0.21",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "skaf-engine"
+version = "0.1.0"
+dependencies = [
+ "craft-cms",
+ "craft-docpath",
+ "craft-font-catalog",
+ "craft-image-codecs",
+ "craft-pdf",
+ "craft-tiff",
+ "getrandom 0.4.4",
+ "icu_properties 2.4.0",
+ "idna",
+ "image",
+ "rustix",
+ "skaf-a11y",
+ "skaf-annot",
+ "skaf-audit",
+ "skaf-compare",
+ "skaf-create",
+ "skaf-edit",
+ "skaf-export",
+ "skaf-fonts",
+ "skaf-forms",
+ "skaf-geom",
+ "skaf-js",
+ "skaf-measure",
+ "skaf-model",
+ "skaf-ocr",
+ "skaf-optimize",
+ "skaf-organize",
+ "skaf-preflight",
+ "skaf-print",
+ "skaf-redact",
+ "skaf-render",
+ "skaf-sign",
+ "skaf-testkit",
+ "skaf-xfa",
+ "skaf-xfdf",
+ "tempfile",
+ "thiserror 2.0.21",
+ "time",
+ "unicode-segmentation",
+ "url",
+]
+
+[[package]]
+name = "skaf-export"
+version = "0.1.0"
+dependencies = [
+ "craft-docx",
+ "craft-html",
+ "craft-markdown",
+ "craft-pptx",
+ "craft-rtf",
+ "craft-wordmodel",
+ "craft-xml",
+ "craft-zip",
+ "flate2",
+ "image",
+]
+
+[[package]]
+name = "skaf-fonts"
+version = "0.1.0"
+dependencies = [
+ "craft-fonts-build",
+ "craft-pdf",
+ "harfrust 0.16.2",
+ "skrifa 0.50.0",
+ "unicode-bidi",
+]
+
+[[package]]
+name = "skaf-forms"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "hayro-syntax",
+ "proptest",
+ "skaf-fonts",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-geom"
+version = "0.1.0"
+
+[[package]]
+name = "skaf-js"
+version = "0.1.0"
+dependencies = [
+ "boa_engine",
+ "time",
+]
+
+[[package]]
+name = "skaf-measure"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "serde",
+ "skaf-annot",
+ "skaf-model",
+ "skaf-testkit",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-model"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+]
+
+[[package]]
+name = "skaf-ocr"
+version = "0.1.0"
+dependencies = [
+ "craft-image-codecs",
+ "ocrs",
+ "rten",
+ "rten-imageproc",
+ "serde_json",
+ "sha2 0.11.3",
+ "skaf-fonts",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-optimize"
+version = "0.1.0"
+dependencies = [
+ "craft-image-codecs",
+ "craft-jpeg",
+ "craft-pdf",
+ "image",
+ "proptest",
+ "skaf-annot",
+ "skaf-model",
+ "thiserror 2.0.21",
+ "thread-priority",
+]
+
+[[package]]
+name = "skaf-oracle"
+version = "0.1.0"
+
+[[package]]
+name = "skaf-organize"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "hayro-syntax",
+ "skaf-model",
+ "skaf-oracle",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-platform"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "zbus",
+]
+
+[[package]]
+name = "skaf-prc-render"
+version = "0.1.0"
+dependencies = [
+ "craft-prc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-preflight"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "craft-xml",
+ "flate2",
+ "skaf-model",
+]
+
+[[package]]
+name = "skaf-print"
+version = "0.1.0"
+dependencies = [
+ "craft-cms",
+ "craft-pdf",
+ "craft-print",
+ "log",
+ "skaf-model",
+ "skaf-render",
+ "skrifa 0.50.0",
+ "thiserror 2.0.21",
+ "winprint",
+]
+
+[[package]]
+name = "skaf-redact"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "craft-pdf",
+ "craft-xml",
+ "regex-automata",
+ "regex-syntax",
+ "sha2 0.11.3",
+ "skaf-annot",
+ "skaf-edit",
+ "skaf-fonts",
+ "skaf-forms",
+ "skaf-geom",
+ "skaf-model",
+ "skaf-render",
+ "skaf-testkit",
+ "skaf-xfa",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+]
+
+[[package]]
+name = "skaf-render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "craft-pdf",
+ "flate2",
+ "getrandom 0.4.4",
+ "hayro",
+ "hayro-syntax",
+ "kurbo",
+ "log",
+ "lopdf",
+ "quick-xml 0.42.0",
+ "serde",
+ "skaf-fonts",
+ "skaf-geom",
+ "skaf-testkit",
+ "skrifa 0.50.0",
+ "thiserror 2.0.21",
+ "unicode-bidi",
+ "url",
+]
+
+[[package]]
+name = "skaf-sign"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aws-lc-rs",
+ "base64",
+ "cbc",
+ "craft-pdf",
+ "craft-pkcs7",
+ "des",
+ "ecdsa",
+ "getrandom 0.4.4",
+ "hmac",
+ "p256",
+ "p384",
+ "pbkdf2",
+ "rc2",
+ "ripemd",
+ "rustls-cng",
+ "security-framework",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "sha3",
+ "skaf-annot",
+ "skaf-fonts",
+ "skaf-model",
+ "skaf-testkit",
+ "thiserror 2.0.21",
+ "time",
+ "zeroize",
+]
+
+[[package]]
+name = "skaf-testkit"
+version = "0.1.0"
+
+[[package]]
+name = "skaf-xfa"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "craft-image-codecs",
+ "craft-pdf",
+ "craft-xfa",
+ "quick-xml 0.42.0",
+ "sha2 0.11.3",
+ "skaf-fonts",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "skaf-xfdf"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "craft-pdf",
+ "craft-xfdf",
+ "craft-xml",
+ "proptest",
+ "skaf-annot",
+ "skaf-forms",
+ "skaf-model",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "skrifa"

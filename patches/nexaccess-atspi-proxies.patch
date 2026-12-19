@@ -77,7 +77,7 @@ index 0000000..f499ae0
 +}
 +
 +#[tokio::test]
-+async fn check_targets_used_by_baya_accesskit() {
++async fn check_targets_used_by_skaf_accesskit() {
 +	use crate::{
 +		bus::{BusProxy, StatusProxy},
 +		socket::SocketProxy,

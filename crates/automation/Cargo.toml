@@ -1,6 +1,6 @@
 [package]
-name = "baya-pdf-automation"
-description = "Local script and batch tools for Baya PDF"
+name = "skaf-automation"
+description = "Local script and batch tools for Skaf"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,13 +11,13 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-baya-pdf-engine.workspace = true
+skaf-engine.workspace = true
 # The framework, through its facade: `craft::atomic` for crash-safe writes.
 craft = { workspace = true, features = ["atomic"] }
-baya-pdf-render.workspace = true
-baya-pdf-organize.workspace = true
+skaf-render.workspace = true
+skaf-organize.workspace = true
 craft-prc.workspace = true
-baya-pdf-prc-render.workspace = true
+skaf-prc-render.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tempfile = "3.27"

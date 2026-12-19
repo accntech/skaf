@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const PREFERENCES_FILE: &str = "baya-pdf/preferences.json";
+const PREFERENCES_FILE: &str = "skaf/preferences.json";
 
 impl Preferences {
     pub fn set_comment_author(&mut self, name: &str) -> Result<()> {

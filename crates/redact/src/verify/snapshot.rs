@@ -77,7 +77,7 @@ impl Snapshot {
         for &mark in chosen {
             selected.entry(mark.page).or_default().push(mark);
         }
-        let source = baya_pdf_model::pages(doc);
+        let source = skaf_model::pages(doc);
         let ctx = Ctx::new(HashSet::new());
         let mut images = craft_pdf::cos::ImageBudget::new(doc);
         for (index, marks) in selected {
@@ -210,7 +210,7 @@ impl Snapshot {
         // Capture visits pages in ascending order. Process that same sequence in
         // place so the indices of needles and marks stay aligned, including on
         // missing pages. Only one page of geometry needs to be live at a time.
-        let pages = parsed.as_ref().map(baya_pdf_model::pages).unwrap_or_default();
+        let pages = parsed.as_ref().map(skaf_model::pages).unwrap_or_default();
         let mut entries = Vec::with_capacity(self.regions.len());
         for group in self.regions.chunk_by(|a, b| a.page == b.page) {
             let number = group[0].page;
@@ -358,7 +358,7 @@ impl Capture {
     fn prepare_page(
         &mut self,
         doc: &Document,
-        page: &baya_pdf_model::Page,
+        page: &skaf_model::Page,
         index: usize,
         marks: &[&Mark],
         images: &mut craft_pdf::cos::ImageBudget,
@@ -407,7 +407,7 @@ impl Capture {
         Ok(())
     }
 
-    fn read_source(&mut self, doc: &Document, pages: &[baya_pdf_model::Page], ctx: &Ctx) {
+    fn read_source(&mut self, doc: &Document, pages: &[skaf_model::Page], ctx: &Ctx) {
         for (index, page) in pages.iter().enumerate() {
             match extract_page(doc, &page.dict, ctx, &[]) {
                 Ok(extracted) => {

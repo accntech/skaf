@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf-annot"
+name = "skaf-annot"
 description = "Annotations (comments): builders, appearance streams and edits, ISO 32000-2 §12.5"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-baya-pdf-fonts.workspace = true
+skaf-fonts.workspace = true
 # The usable-quad rule `/QuadPoints` readers share.
-baya-pdf-geom.workspace = true
-baya-pdf-model.workspace = true
+skaf-geom.workspace = true
+skaf-model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

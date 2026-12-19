@@ -1,14 +1,14 @@
 //! Prepare a form ▸ field detection on scanned pages. A page that is a picture has no text and
 //! no drawn shapes to read, so it is rendered and its lines, boxes and radio rings are read from
-//! the pixels ([`baya_pdf_forms::detect::raster`]). The labels come from the page's text layer
+//! the pixels ([`skaf_forms::detect::raster`]). The labels come from the page's text layer
 //! (an earlier Recognize text), else from text recognition when its models are installed.
 //!
 //! Detection works in the page as displayed (after `/Rotate`), in points with y up, so a scan
 //! stored sideways and turned upright by `/Rotate` reads like any other page. The fields are
 //! mapped back to user space and turned with the page (`/MK /R`), so typed text reads upright.
 
-use baya_pdf_forms::detect::{Candidate, Word, detect, raster};
-use baya_pdf_render::{PageInfo, PageRenderer, PageText, RenderRequest};
+use skaf_forms::detect::{Candidate, Word, detect, raster};
+use skaf_render::{PageInfo, PageRenderer, PageText, RenderRequest};
 
 use crate::{DocId, Document, Session, ocr};
 
@@ -33,9 +33,9 @@ pub(crate) fn is_scan(doc: &Document, page: usize, info: &PageInfo) -> bool {
 /// The raster images (larger than one pixel) `page` draws, each with the share of the page (its
 /// crop box) it covers, when together they cover most of it ([`is_scan`]); `None` otherwise.
 /// Enhance ▸ Scanned document cleans these up ([`crate::scan_clean`]).
-pub(crate) fn scan_images(doc: &Document, page: usize, info: &PageInfo) -> Option<Vec<(baya_pdf_edit::PageImage, f64)>> {
+pub(crate) fn scan_images(doc: &Document, page: usize, info: &PageInfo) -> Option<Vec<(skaf_edit::PageImage, f64)>> {
     let area = page_area(info)?;
-    let images: Vec<(baya_pdf_edit::PageImage, f64)> = doc
+    let images: Vec<(skaf_edit::PageImage, f64)> = doc
         .page_images(page)
         .into_iter()
         .filter(|i| !i.is_form && i.width > 1 && i.height > 1)
@@ -56,7 +56,7 @@ pub(crate) fn scan_parts(
     doc: &Document,
     page: usize,
     info: &PageInfo,
-) -> Option<(Vec<(baya_pdf_edit::PageImage, f64)>, Vec<(baya_pdf_edit::PageImage, f64)>, bool)> {
+) -> Option<(Vec<(skaf_edit::PageImage, f64)>, Vec<(skaf_edit::PageImage, f64)>, bool)> {
     let area = page_area(info)?;
     let editor = doc.editor.as_ref();
     let (mut images, mut forms) = (Vec::new(), Vec::new());
@@ -99,7 +99,7 @@ fn page_area(info: &PageInfo) -> Option<f64> {
 }
 
 /// The share of the crop box (of area `area`) that `image` covers, when it is a number.
-fn share(info: &PageInfo, area: f64, image: &baya_pdf_edit::PageImage) -> Option<f64> {
+fn share(info: &PageInfo, area: f64, image: &skaf_edit::PageImage) -> Option<f64> {
     let [cx0, cy0, cx1, cy1] = info.crop.map(f64::from);
     let r = image.visible_rect.unwrap_or(image.rect);
     let w = (r[2].min(cx1) - r[0].max(cx0)).max(0.0);

@@ -187,7 +187,7 @@ pub(crate) fn brand_icon(size: f32) -> Img {
     static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
         Arc::new(Image::from_bytes(
             ImageFormat::Png,
-            include_bytes!("../assets/baya-pdf.png").to_vec(),
+            include_bytes!("../assets/skaf.png").to_vec(),
         ))
     });
     img(Arc::clone(&ICON)).size(px(size)).flex_none()
@@ -445,7 +445,7 @@ impl Render for Editor {
             .text_size(px(13.))
             .line_height(px(19.))
             .track_focus(&self.focus)
-            .key_context("BayaPDF")
+            .key_context("Skaf")
             .capture_key_down(cx.listener(|editor, event, w, cx| {
                 if !editor.text_format_key(event, w, cx) {
                     editor.modal_key(event, w, cx);

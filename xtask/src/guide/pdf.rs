@@ -256,7 +256,7 @@ pub(super) fn save(output: &Path, canvases: [Canvas; 6]) -> Result<()> {
         ),
     );
     let info = objects.add(format!(
-        "<< /Title (Alpine Field Notes) /Creator (Baya PDF) \
+        "<< /Title (Alpine Field Notes) /Creator (Skaf) \
          /Subject ({}) /CreationDate (D:20000101000000Z) /ModDate (D:20000101000000Z) >>",
         literal("An illustrated walker’s guide to air, trees and snow", 0x90)
     ));

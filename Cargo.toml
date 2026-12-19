@@ -1,5 +1,5 @@
 [package]
-name = "baya-pdf"
+name = "skaf"
 version = "0.1.0"
 edition = "2024"
 license = "MIT"
@@ -27,7 +27,7 @@ image = { version = "0.25", default-features = false, features = ["png","jpeg"] 
 tempfile = "3"
 dirs = "7"
 env_logger = { version = "0.11", default-features = false, optional = true }
-baya-pdf-engine.workspace = true
+skaf-engine.workspace = true
 qrcodegen = "1.8.0"
 rfd = "0.18.0"
 
@@ -45,10 +45,10 @@ opt-level = 1
 
 # Preserve the small stack frames used by bounded PDF object traversal and
 # FormCalc evaluation now that both crates are local workspace members.
-[profile.dev.package.baya-pdf-organize]
+[profile.dev.package.skaf-organize]
 opt-level = 1
 
-[profile.dev.package.baya-pdf-js]
+[profile.dev.package.skaf-js]
 opt-level = 1
 
 [profile.dev.package.hayro]
@@ -114,33 +114,33 @@ disallowed_methods = "deny"
 disallowed_types = "deny"
 
 [workspace.dependencies]
-baya-pdf-engine = { path = "engine" }
-baya-pdf-a11y = { path = "crates/a11y" }
-baya-pdf-annot = { path = "crates/annot" }
-baya-pdf-audit = { path = "crates/audit" }
-baya-pdf-compare = { path = "crates/compare" }
-baya-pdf-create = { path = "crates/create" }
-baya-pdf-edit = { path = "crates/edit" }
-baya-pdf-export = { path = "crates/export" }
-baya-pdf-fonts = { path = "crates/fonts" }
-baya-pdf-forms = { path = "crates/forms" }
-baya-pdf-geom = { path = "crates/geom" }
-baya-pdf-js = { path = "crates/js" }
-baya-pdf-measure = { path = "crates/measure" }
-baya-pdf-model = { path = "crates/model" }
-baya-pdf-ocr = { path = "crates/ocr" }
-baya-pdf-optimize = { path = "crates/optimize" }
-baya-pdf-oracle = { path = "crates/oracle" }
-baya-pdf-organize = { path = "crates/organize" }
-baya-pdf-prc-render = { path = "crates/prc-render" }
-baya-pdf-preflight = { path = "crates/preflight" }
-baya-pdf-print = { path = "crates/print" }
-baya-pdf-redact = { path = "crates/redact" }
-baya-pdf-render = { path = "crates/render" }
-baya-pdf-sign = { path = "crates/sign" }
-baya-pdf-testkit = { path = "crates/testkit" }
-baya-pdf-xfa = { path = "crates/xfa" }
-baya-pdf-xfdf = { path = "crates/xfdf" }
+skaf-engine = { path = "engine" }
+skaf-a11y = { path = "crates/a11y" }
+skaf-annot = { path = "crates/annot" }
+skaf-audit = { path = "crates/audit" }
+skaf-compare = { path = "crates/compare" }
+skaf-create = { path = "crates/create" }
+skaf-edit = { path = "crates/edit" }
+skaf-export = { path = "crates/export" }
+skaf-fonts = { path = "crates/fonts" }
+skaf-forms = { path = "crates/forms" }
+skaf-geom = { path = "crates/geom" }
+skaf-js = { path = "crates/js" }
+skaf-measure = { path = "crates/measure" }
+skaf-model = { path = "crates/model" }
+skaf-ocr = { path = "crates/ocr" }
+skaf-optimize = { path = "crates/optimize" }
+skaf-oracle = { path = "crates/oracle" }
+skaf-organize = { path = "crates/organize" }
+skaf-prc-render = { path = "crates/prc-render" }
+skaf-preflight = { path = "crates/preflight" }
+skaf-print = { path = "crates/print" }
+skaf-redact = { path = "crates/redact" }
+skaf-render = { path = "crates/render" }
+skaf-sign = { path = "crates/sign" }
+skaf-testkit = { path = "crates/testkit" }
+skaf-xfa = { path = "crates/xfa" }
+skaf-xfdf = { path = "crates/xfdf" }
 
 craft = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29", default-features = false }
 craft-markdown = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }

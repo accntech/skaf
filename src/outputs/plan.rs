@@ -1,7 +1,7 @@
 use super::split_plan::SplitPlan;
 use crate::{document, saving::IMAGE_DPI};
 use anyhow::{Context as _, Result, ensure};
-use baya_pdf_engine::export::ImageFormat;
+use skaf_engine::export::ImageFormat;
 use std::{collections::BTreeSet, path::Path};
 
 pub(super) enum Operation {

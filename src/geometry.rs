@@ -1,5 +1,5 @@
 //! Desktop rectangles in PDF user space or top-left page view coordinates.
-use baya_pdf_engine::render::PageInfo;
+use skaf_engine::render::PageInfo;
 
 pub(crate) type Rect = [f64; 4];
 

@@ -88,12 +88,12 @@ pub struct XfaShape {
     pub needs_rendering: bool,
     /// The AcroForm has fields of its own.
     pub has_fields: bool,
-    /// Baya PDF laid the form out (the layout mark is there).
+    /// Skaf laid the form out (the layout mark is there).
     pub laid_out: bool,
 }
 
 impl XfaShape {
-    /// Whether taking the XFA out leaves a form every viewer shows: the pages Baya PDF laid out
+    /// Whether taking the XFA out leaves a form every viewer shows: the pages Skaf laid out
     /// (with their fields), or a static form's own pages and fields. A dynamic form that was
     /// never laid out has only placeholder pages: stripping it would leave nothing.
     pub fn strippable(self) -> bool {
@@ -120,7 +120,7 @@ pub fn xfa_shape(doc: &Document) -> Option<XfaShape> {
 /// A field's values to write: the key (`/V` or `/DV`) and its new text.
 type NewValues = Vec<(&'static [u8], String)>;
 
-/// A date or time field Baya PDF laid out, made one a static form keeps working in other viewers. The
+/// A date or time field Skaf laid out, made one a static form keeps working in other viewers. The
 /// layout keeps its value as an ISO date (or as typed), types it in its edit pattern (`/AA /K`)
 /// and shows it in its display pattern (`/AA /F`). A static form can do neither: another viewer
 /// checks typing against the keystroke pattern but reads the value again in the format's, so
@@ -260,7 +260,7 @@ fn removed_packets(doc: &Document, xfa: &Object, names: &mut Vec<String>) -> Vec
 /// Take the XFA out of a document, leaving what every viewer shows: the pages as laid out
 /// and, when the fields were kept, an ordinary AcroForm. The packets (template, data and
 /// all), `/NeedsRendering`, the layout mark, the overrides and Reader usage rights go, and
-/// the fields lose the private keys Baya PDF gave them. A flattened form (no fields left)
+/// the fields lose the private keys Skaf gave them. A flattened form (no fields left)
 /// becomes a plain PDF; one with its fields becomes a static form that Adobe's viewers no
 /// longer lay out again. What the packets held beyond the fields is counted in the report,
 /// so the user can be told; the caller decides whether the form is one to strip

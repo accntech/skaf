@@ -52,7 +52,7 @@ impl Document {
     /// Whether `image` shows at user-space `point` (assumed inside its placement): `false` only
     /// where a picture with transparency is see-through. Form artwork, pictures without
     /// transparency and pictures that can't be read show everywhere in their box.
-    pub fn image_shows_at(&self, image: &baya_pdf_edit::PageImage, point: [f64; 2]) -> bool {
+    pub fn image_shows_at(&self, image: &skaf_edit::PageImage, point: [f64; 2]) -> bool {
         if image.is_form {
             return true;
         }
@@ -117,7 +117,7 @@ fn build(cos: &craft_pdf::cos::Document, object: ObjRef) -> Option<Opacity> {
             return None;
         }
     }
-    let (_, bytes) = baya_pdf_create::image_file_within(cos, object, &mut budget).ok()?;
+    let (_, bytes) = skaf_create::image_file_within(cos, object, &mut budget).ok()?;
     let format = image::guess_format(&bytes).ok()?;
     let mut reader = image::ImageReader::with_format(std::io::Cursor::new(bytes.as_slice()), format);
     let mut limits = image::Limits::default();

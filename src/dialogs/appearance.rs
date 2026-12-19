@@ -37,13 +37,13 @@ impl ThemeValues {
     }
 
     fn share(self) -> String {
-        format!("BayaPDF/1 {} {}", self.fields().join(" "), self.contrast)
+        format!("Skaf/1 {} {}", self.fields().join(" "), self.contrast)
     }
 
     fn import(text: &str, dark: bool) -> Result<Self> {
-        let message = "Copy a Baya PDF theme before importing.";
+        let message = "Copy a Skaf theme before importing.";
         let mut parts = text.split_whitespace();
-        ensure!(parts.next() == Some("BayaPDF/1"), message);
+        ensure!(parts.next() == Some("Skaf/1"), message);
         let mut next = || parts.next().and_then(parse).context(message);
         let values = Self {
             accent: next()?,
@@ -398,9 +398,9 @@ mod tests {
         };
         assert_eq!(ThemeValues::import(&light.share(), false).unwrap(), light);
         assert!(ThemeValues::import(&light.share(), true).is_err());
-        assert!(ThemeValues::import("BayaPDF/1 #abc #fff #eee 50", false).is_err());
-        assert!(ThemeValues::import("BayaPDF/1 #fff #fff #111 101", false).is_err());
-        assert!(ThemeValues::import("BayaPDF/1 #oops #fff #111 50", false).is_err());
+        assert!(ThemeValues::import("Skaf/1 #abc #fff #eee 50", false).is_err());
+        assert!(ThemeValues::import("Skaf/1 #fff #fff #111 101", false).is_err());
+        assert!(ThemeValues::import("Skaf/1 #oops #fff #111 50", false).is_err());
         let legacy: Preferences = serde_json::from_str(r#"{"dark":true,"recent":[]}"#).unwrap();
         assert!(legacy.dark && !legacy.follow_system);
         assert_eq!(legacy.themes, Themes::default());

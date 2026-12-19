@@ -1,4 +1,4 @@
-//! Embedded-file media types recognized by Baya PDF.
+//! Embedded-file media types recognized by Skaf.
 
 pub fn mime_for_name(name: &str) -> Option<&'static str> {
     let (_, suffix) = name.trim().rsplit_once('.')?;

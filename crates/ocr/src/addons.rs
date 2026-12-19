@@ -591,7 +591,7 @@ mod tests {
     }
 
     #[test]
-    fn only_the_baya_pdf_manifest_identifies_an_addon() {
+    fn only_the_skaf_manifest_identifies_an_addon() {
         let root = scratch();
         let folder = root.path().join("example");
         std::fs::create_dir(&folder).unwrap();
@@ -599,7 +599,7 @@ mod tests {
         std::fs::write(&manifest, "name = example\nengine = ocrs\n").unwrap();
         let roots = [root.path().to_path_buf()];
         assert!(discover_ocr_models(&roots).models.is_empty());
-        std::fs::rename(manifest, folder.join("baya-pdf-ocr-model.txt")).unwrap();
+        std::fs::rename(manifest, folder.join("skaf-ocr-model.txt")).unwrap();
         assert_eq!(names(&discover_ocr_models(&roots)), ["example"]);
     }
 

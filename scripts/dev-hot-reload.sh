@@ -3,7 +3,7 @@ set -eu
 
 cd "$(dirname "$0")/.."
 
-dx=${DIOXUS_DX:-"$HOME/.local/share/baya-pdf-dev/bin/dx"}
+dx=${DIOXUS_DX:-"$HOME/.local/share/skaf-dev/bin/dx"}
 if [ -z "${DIOXUS_DX:-}" ] && [ ! -x "$dx" ]; then
     dx=dx
 fi
@@ -17,5 +17,5 @@ case $("$dx" --version 2>/dev/null || true) in
 esac
 
 cargo xtask prepare
-CARGO_INCREMENTAL=0 exec "$dx" serve --hot-patch --package baya-pdf \
+CARGO_INCREMENTAL=0 exec "$dx" serve --hot-patch --package skaf \
     --features hot-reload --locked --open false "$@"

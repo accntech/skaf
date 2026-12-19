@@ -110,7 +110,7 @@ pub(crate) fn distinct_within(pdf: &[u8], budget: &mut DecodeBudget) -> Result<O
         let source = doc.get(plan.stream);
         let Object::Stream(stream) = source.as_ref() else { continue };
         let Ok(decoded) = budget.decode_within(stream, PROGRAM_LIMIT) else { continue };
-        let name = format!("BayaPDFPrint{}", index + 1);
+        let name = format!("SkafPrint{}", index + 1);
         let Some(program) = renamed_sfnt(&decoded, &name) else { continue };
         let mut dictionary = stream.dict.clone();
         dictionary.remove(b"DL");

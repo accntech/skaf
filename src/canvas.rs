@@ -1,6 +1,6 @@
 use super::*;
-use baya_pdf_engine::{Markup, Shape, Style};
 use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
+use skaf_engine::{Markup, Shape, Style};
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, control, rule};
 
@@ -322,7 +322,7 @@ impl Editor {
                 if let Some(target) = doc.info.links.iter().find_map(|l| {
                     if l.page == page
                         && l.contains(user[0], user[1])
-                        && let baya_pdf_engine::render::LinkTarget::Page(target, _) = l.target
+                        && let skaf_engine::render::LinkTarget::Page(target, _) = l.target
                     {
                         Some(target)
                     } else {

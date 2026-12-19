@@ -1,4 +1,4 @@
-//! Independent bootstrap for commands that must run before Cargo can resolve Baya PDF.
+//! Independent bootstrap for commands that must run before Cargo can resolve Skaf.
 #![forbid(unsafe_code)]
 
 mod benchmark;
@@ -19,7 +19,7 @@ use clap::Parser;
 #[command(
     name = "cargo xtask",
     bin_name = "cargo xtask",
-    about = "Baya PDF development tools"
+    about = "Skaf development tools"
 )]
 enum Task {
     /// Verify or reconstruct the patched Cargo dependencies.

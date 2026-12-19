@@ -130,7 +130,7 @@ impl Path {
 /// The page's first painted opaque, device-color rectangle, if it covers the visible page.
 /// A different first paint, a complex clipping path, or no paint yields `None`.
 pub fn page_background(doc: &Document, page: usize) -> Result<Option<Rgb>, EditError> {
-    let pages = baya_pdf_model::pages(doc);
+    let pages = skaf_model::pages(doc);
     let page = pages.get(page).ok_or(EditError::NoSuchPage(page))?;
     let viewport = inset_quad(page.crop(doc));
     let resources = page.dict.get(b"Resources").map(|value| doc.resolve(value));

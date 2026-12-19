@@ -734,7 +734,7 @@ pub fn page_as_form(dst: &mut Document, src: &Document, page: usize) -> Result<(
                 dict.set(key.to_vec(), value.clone());
             }
         }
-        std::ops::ControlFlow::Break(baya_pdf_model::Page { obj, dict })
+        std::ops::ControlFlow::Break(skaf_model::Page { obj, dict })
     })?
     .ok_or(OrganizeError::NoSuchPage(page))?;
     let source_object = src.get(source_page.obj);
@@ -751,7 +751,7 @@ pub fn page_as_form(dst: &mut Document, src: &Document, page: usize) -> Result<(
         raw_rect(b"CropBox").or_else(|| raw_rect(b"MediaBox")).filter(|b| b[0] == b[2] || b[1] == b[3]).unwrap_or_else(|| source_page.crop(src));
     let rotation = d.get(b"Rotate").and_then(|angle| src.resolve(angle).as_int()).unwrap_or_default().rem_euclid(360);
     // Page to form is the inverse of the model's orthonormal view transform.
-    let [a, b, c, direction, x, y] = baya_pdf_model::view_matrix_for(rotation, bbox);
+    let [a, b, c, direction, x, y] = skaf_model::view_matrix_for(rotation, bbox);
     let transform = [a, c, b, direction, -(a * x + b * y), -(c * x + direction * y)];
     let (width, height) = (bbox[2] - bbox[0], bbox[3] - bbox[1]);
     let size = if a == 0.0 { (height, width) } else { (width, height) };
