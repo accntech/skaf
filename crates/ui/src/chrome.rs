@@ -1,0 +1,99 @@
+//! Window frames and document tabs. The host supplies the controls and their actions.
+use super::*;
+
+pub const TITLEBAR_HEIGHT: f32 = 47.;
+pub const TOOLBAR_HEIGHT: f32 = 52.;
+
+/// Reserve room for macOS window controls outside full screen.
+pub fn titlebar(compact: bool, window: &Window, c: Colors) -> Div {
+    row()
+        .h(px(TITLEBAR_HEIGHT))
+        .w_full()
+        .flex_none()
+        .bg(c.soft)
+        .px(px(if compact { 8. } else { 14. }))
+        .gap(px(if compact { 4. } else { 8. }))
+        .border_b_1()
+        .border_color(c.line)
+        .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |s| {
+            s.pl(px(84.))
+        })
+}
+
+pub fn toolbar(compact: bool, c: Colors) -> Div {
+    row()
+        .h(px(TOOLBAR_HEIGHT))
+        .w_full()
+        .flex_none()
+        .bg(c.bg)
+        .px(px(if compact { 8. } else { 14. }))
+        .gap(px(4.))
+        .border_b_1()
+        .border_color(c.line)
+}
+
+/// The empty area of the title bar moves the window and zooms on double click.
+pub fn drag_region(compact: bool) -> Div {
+    div()
+        .when(compact, |s| s.w(px(8.)).flex_none())
+        .when(!compact, |s| s.flex_1())
+        .h_full()
+        .on_mouse_down(MouseButton::Left, |ev, w, _| {
+            if ev.click_count == 2 {
+                w.zoom_window()
+            } else {
+                w.start_window_move()
+            }
+        })
+}
+
+pub fn tab_strip(compact: bool) -> Stateful<Div> {
+    row()
+        .id("tabs")
+        .min_w_0()
+        .when(compact, |s| s.flex_1())
+        .overflow_x_scroll()
+        .gap(px(4.))
+}
+
+pub struct DocumentTab {
+    pub name: SharedString,
+    pub symbol: &'static str,
+    pub active: bool,
+    pub dirty: bool,
+}
+
+impl DocumentTab {
+    pub fn render(self, select: Control, close: Button, compact: bool, c: Colors) -> Control {
+        select
+            .without_pressed_fill()
+            .h(px(if compact { TOUCH_TARGET } else { 33. }))
+            .min_w(px(if compact { 112. } else { 95. }))
+            .max_w(px(225.))
+            .flex_shrink(1.)
+            .gap(px(8.))
+            .pl(px(10.))
+            .pr(px(4.))
+            .text_color(if self.active { c.fg } else { c.muted })
+            .font_weight(FontWeight::MEDIUM)
+            .when(self.active, |s| {
+                s.debug_selector(|| "active-tab".into())
+                    .surface(c.bg, Some(c.line))
+            })
+            .child(icon(self.symbol, 15.).text_color(if self.active {
+                c.file_icon
+            } else {
+                c.muted
+            }))
+            .child(div().min_w_0().truncate().child(self.name))
+            .when(self.dirty, |s| {
+                s.child(div().size(px(6.)).rounded_full().bg(c.accent))
+            })
+            .child(
+                close
+                    .size(px(if compact { 36. } else { 21. }))
+                    .justify_center()
+                    .child(icon("x", 13.).text_color(c.muted)),
+            )
+    }
+}

@@ -12,28 +12,14 @@ workspace = true
 hot-reload = ["gpui/hot-reload", "dep:env_logger"]
 
 [dependencies]
-gpui = "0.3.0"
-gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
-gpui-component = "1.0.0"
-gpui-base = { version = "1.0.0", default-features = false }
-# Include the GPUI Kit icon set even in a standalone development bundle.
-rust-embed = {version = "8", features = ["debug-embed"]}
-async-channel = "2"
+gpui.workspace = true
+gpui_platform.workspace = true
+async-channel.workspace = true
 url = "2"
-anyhow = "1"
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-image = { version = "0.25", default-features = false, features = ["png","jpeg"] }
-tempfile = "3"
-dirs = "7"
 env_logger = { version = "0.11", default-features = false, optional = true }
 skaf-engine.workspace = true
-qrcodegen = "1.8.0"
-rfd = "0.18.0"
-
-[dev-dependencies]
-gpui_platform = { version = "0.3.0", features = ["test-support"] }
-gpui = { version = "0.3.0", features = ["bench-support", "test-support"] }
+skaf-pdf.workspace = true
+skaf-ui.workspace = true
 
 [profile.dev]
 debug = 0
@@ -87,15 +73,10 @@ craft-mime = { path = "vendor/.prepared/craft-mime" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 
 [workspace]
-members = ["engine", "crates/*", "editors/docs", "editors/sheets", "editors/slides"]
+members = ["engine", "crates/*", "editors/*"]
 exclude = ["vendor", "cli"]
-default-members = [".", "engine"]
+default-members = [".", "engine", "crates/ui", "editors/*"]
 resolver = "3"
-
-[target.'cfg(target_os = "macos")'.dependencies]
-objc2 = "0.6.5"
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSCursor", "NSImage", "NSResponder", "NSWindow"] }
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSData", "NSGeometry"] }
 
 [workspace.package]
 version = "0.1.0"
@@ -114,6 +95,13 @@ disallowed_methods = "deny"
 disallowed_types = "deny"
 
 [workspace.dependencies]
+gpui = "0.3.0"
+gpui-component = "1.0.0"
+gpui-base = { version = "1.0.0", default-features = false }
+gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
+async-channel = "2"
+skaf-ui = { path = "crates/ui" }
+skaf-pdf = { path = "editors/pdf" }
 skaf-docs = { path = "editors/docs" }
 skaf-sheets = { path = "editors/sheets" }
 skaf-slides = { path = "editors/slides" }

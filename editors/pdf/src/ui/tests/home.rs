@@ -1,0 +1,342 @@
+use super::*;
+
+#[gpui::test]
+fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let keep = dir.path().join("other/check.pdf");
+    let remove = dir.path().join("check.pdf");
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&remove, pdf.as_slice()).unwrap();
+    let prefs = Preferences {
+        recent: vec![keep.clone(), remove.clone()],
+        ..Default::default()
+    };
+    let mut editor = None;
+    let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    for (id, expected) in [("remove-recent-1", vec![keep]), ("remove-recent-0", vec![])] {
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let bounds = view.debug_bounds(id).unwrap();
+        view.simulate_click(bounds.center(), Modifiers::default());
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let editor = editor.read(cx);
+            assert!(editor.active.is_none() && !editor.opening && editor.dialog.is_none());
+            assert_eq!(editor.prefs.recent, expected);
+            assert_eq!(Preferences::load().recent, expected);
+        });
+    }
+    assert_eq!(std::fs::read(remove).unwrap(), pdf.as_slice());
+    assert!(view.debug_bounds("clear").is_none());
+    assert!(view.debug_bounds("empty-recents").is_some());
+}
+
+#[gpui::test]
+fn missing_recent_document_can_be_kept_retried_or_removed(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("check.pdf");
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    let keep = other.canonicalize().unwrap().join("check.pdf");
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&keep, pdf.as_slice()).unwrap();
+    let prefs = Preferences {
+        recent: vec![missing.clone(), keep.clone()],
+        ..Default::default()
+    };
+    let mut editor = None;
+    let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let bounds = view
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        view.simulate_click(bounds.center(), Modifiers::default());
+        draw(view);
+    };
+    draw(&mut view);
+    assert!(view.debug_bounds("missing-recent-0").is_some());
+    assert!(view.debug_bounds("missing-recent-1").is_none());
+    click(&mut view, "recent-0");
+    assert!(view.debug_bounds("remove-from-list").is_some());
+    click(&mut view, "accept");
+    assert!(view.debug_bounds("missing-recent-0").is_some());
+
+    std::fs::write(&missing, b"broken PDF").unwrap();
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Home, w, cx)));
+    draw(&mut view);
+    assert!(view.debug_bounds("missing-recent-0").is_none());
+    click(&mut view, "recent-0");
+    assert!(view.debug_bounds("remove-from-list").is_none());
+    click(&mut view, "accept");
+
+    std::fs::remove_file(&missing).unwrap();
+    click(&mut view, "recent-0");
+    assert!(view.debug_bounds("missing-recent-0").is_some());
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.enqueue(vec![dir.path().join("unlisted.pdf"), keep.clone()], w, cx);
+        })
+    });
+    click(&mut view, "remove-from-list");
+    assert!(view.debug_bounds("remove-from-list").is_none());
+    click(&mut view, "accept");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none());
+        assert!(editor.active.is_some());
+        assert_eq!(editor.prefs.recent, std::slice::from_ref(&keep));
+        assert_eq!(Preferences::load().recent, [keep]);
+    });
+}
+
+#[gpui::test]
+fn expiring_a_notice_does_not_clear_its_replacement(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let mut editor = None;
+    let window = cx.open_window(size(px(970.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    for message in ["First", "Second"] {
+        view.update(|_, cx| editor.update(cx, |e, cx| e.message(message, cx)));
+        view.run_until_parked();
+        view.executor().advance_clock(Duration::from_millis(2100));
+        view.run_until_parked();
+        view.update(|_, cx| {
+            let toast = editor.read(cx).toast.as_ref().unwrap();
+            assert_eq!(toast.1, message);
+        });
+    }
+    view.executor().advance_clock(Duration::from_secs(2));
+    view.run_until_parked();
+    view.update(|_, cx| assert!(editor.read(cx).toast.is_none()));
+}
+
+#[gpui::test]
+fn empty_recents_opens_the_picker_and_accepts_dropped_files(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(320.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let bounds = view.debug_bounds("empty-recents").unwrap();
+    assert!(bounds.left() >= px(16.) && bounds.right() <= px(304.));
+    let position = bounds.center();
+    view.simulate_click(position, Modifiers::default());
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    view.run_until_parked();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("report.pdf");
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&path, pdf.as_slice()).unwrap();
+    view.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: gpui::ExternalPaths([path.clone()].into_iter().collect()),
+    });
+    view.simulate_event(gpui::FileDropEvent::Submit { position });
+    view.simulate_event(gpui::FileDropEvent::Ended);
+    view.run_until_parked();
+    assert_eq!(Preferences::load().recent, [path]);
+    assert!(!cx.did_prompt_for_paths());
+}
+
+#[gpui::test]
+fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAppContext) {
+    use crate::{FileFormat, Form};
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(980.), px(640.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        draw(v);
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        draw(v);
+    };
+    let check = |v: &mut VisualTestContext, expected| {
+        draw(v);
+        v.update(|_, cx| {
+            let e = editor.read(cx);
+            assert!(e.session.docs().is_empty());
+            match &e.dialog.as_ref().expect("creation dialog").form {
+                Form::New(_) => assert_eq!(expected, FileFormat::Pdf),
+                Form::ComingSoon(format) => assert_eq!(*format, expected),
+                _ => panic!("unexpected creation dialog for {expected:?}"),
+            }
+        });
+        if expected == FileFormat::Pdf {
+            v.simulate_keystrokes("escape");
+        } else {
+            click(v, "accept");
+        }
+        draw(v);
+        v.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
+    };
+    for width in [980., 700., 320.] {
+        view.simulate_resize(size(px(width), px(530.)));
+        for (format, id, item) in [
+            (FileFormat::Pdf, "new-pdf", "run-0"),
+            (FileFormat::Docs, "new-docs", "run-1"),
+            (FileFormat::Sheets, "new-sheets", "run-2"),
+            (FileFormat::Slides, "new-slides", "run-3"),
+        ] {
+            draw(&mut view);
+            let bounds = view.debug_bounds(id).unwrap();
+            assert!(
+                bounds.left() >= px(16.) && bounds.right() <= px(width - 16.),
+                "{id}: {bounds:?}"
+            );
+            assert!(bounds.size.height >= px(44.) && bounds.bottom() <= px(530.));
+            click(&mut view, id);
+            check(&mut view, format);
+            click(&mut view, "new");
+            click(&mut view, item);
+            check(&mut view, format);
+        }
+    }
+    view.dispatch_action(crate::NewFile);
+    draw(&mut view);
+    view.simulate_keystrokes("down down enter");
+    check(&mut view, FileFormat::Sheets);
+    view.dispatch_action(crate::NewDocument);
+    check(&mut view, FileFormat::Docs);
+    view.dispatch_action(crate::NewSheet);
+    check(&mut view, FileFormat::Sheets);
+    view.dispatch_action(crate::NewSlide);
+    check(&mut view, FileFormat::Slides);
+    view.dispatch_action(crate::NewPdfFile);
+    check(&mut view, FileFormat::Pdf);
+    assert!(!cx.did_prompt_for_paths());
+}
+
+#[gpui::test]
+fn planned_editors_use_the_same_notice_at_startup_and_in_search(cx: &mut TestAppContext) {
+    use crate::{FileFormat, Form, preferences::Startup};
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    for (startup, format, query) in [
+        (Startup::NewDocument, FileFormat::Docs, "new word"),
+        (Startup::NewSheet, FileFormat::Sheets, "new excel"),
+        (Startup::NewSlide, FileFormat::Slides, "new powerpoint"),
+    ] {
+        let prefs = Preferences {
+            startup,
+            ..Default::default()
+        };
+        let mut editor = None;
+        let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+            editor = Some(view.clone());
+            assert!(matches!(&view.read(cx).dialog.as_ref().unwrap().form, Form::ComingSoon(f) if *f == format));
+            Root::new(view, w, cx)
+        });
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("accept").is_some());
+        view.simulate_keystrokes("escape");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.dispatch_action(crate::Palette);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.simulate_input(query);
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.simulate_keystrokes("enter");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let editor = editor.unwrap();
+        view.update(|_, cx| assert!(matches!(editor.read(cx).dialog.as_ref().map(|d| &d.form), Some(Form::ComingSoon(f)) if *f == format), "{query}"));
+    }
+}
+
+#[test]
+fn capture_home() -> anyhow::Result<()> {
+    let Some(dir) = std::env::var_os("SKAF_HOME_SCREENSHOTS") else {
+        return Ok(());
+    };
+    for (name, width, height, dark) in [
+        ("home", 1120., 740., false),
+        ("home-dark", 840., 600., true),
+        ("home-narrow", 320., 530., false),
+        ("home-medium", 700., 530., false),
+        ("new-file", 920., 680., false),
+        ("coming-soon", 840., 600., true),
+    ] {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(skaf_ui::SolarIcons),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(|cx| {
+            skaf_ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |w, cx| {
+            let prefs = Preferences {
+                follow_system: false,
+                dark,
+                ..Default::default()
+            };
+            let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+            view.update(cx, |editor, cx| match name {
+                "new-file" => editor.dispatch(Command::Ask(crate::Form::NewFile), w, cx),
+                "coming-soon" => editor.dispatch(Command::New(crate::FileFormat::Sheets), w, cx),
+                _ => {}
+            });
+            cx.new(|cx| Root::new(view, w, cx))
+        })?;
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        cx.capture_screenshot(window.into())?
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))?;
+    }
+    Ok(())
+}

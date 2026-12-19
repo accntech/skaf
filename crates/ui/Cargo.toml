@@ -1,0 +1,23 @@
+[package]
+name = "skaf-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+image = { version = "0.25", default-features = false }
+rust-embed = { version = "8", features = ["debug-embed"] }
+serde.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support", "bench-support"] }
+gpui_platform = { workspace = true, features = ["test-support"] }

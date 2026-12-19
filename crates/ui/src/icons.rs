@@ -1,0 +1,255 @@
+//! Maps the app and GPUI Component's icon paths to bundled Solar artwork.
+
+use gpui::{AssetSource, Result, SharedString};
+use rust_embed::RustEmbed;
+use std::borrow::Cow;
+
+pub const RECTANGLE_TOOL: &str = "rectangle-tool";
+
+#[derive(RustEmbed)]
+#[folder = "../../assets/solar"]
+pub struct SolarIcons;
+
+impl AssetSource for SolarIcons {
+    fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        Ok(ICON_PATHS
+            .binary_search_by_key(&path, |&(key, _)| key)
+            .ok()
+            .and_then(|index| Self::get(ICON_PATHS[index].1))
+            .map(|asset| asset.data))
+    }
+
+    fn list(&self, prefix: &str) -> Result<Vec<SharedString>> {
+        Ok(ICON_PATHS
+            .iter()
+            .filter(|(path, _)| path.starts_with(prefix))
+            .map(|&(path, _)| path.into())
+            .collect())
+    }
+}
+
+// Sorted by request path. GPUI Component uses these same paths for its own controls.
+const ICON_PATHS: &[(&str, &str)] = &[
+    ("icons/accessibility.svg", "accessibility-linear.svg"),
+    ("icons/arrow-down.svg", "arrow-down-linear.svg"),
+    ("icons/arrow-left.svg", "arrow-left-linear.svg"),
+    ("icons/arrow-right.svg", "arrow-right-linear.svg"),
+    ("icons/arrow-up.svg", "arrow-up-linear.svg"),
+    ("icons/asterisk.svg", "asterisk-linear.svg"),
+    ("icons/ban.svg", "forbidden-circle-linear.svg"),
+    ("icons/bold.svg", "text-bold-linear.svg"),
+    ("icons/book-open.svg", "book-linear.svg"),
+    ("icons/bookmark-plus.svg", "bookmark-square-linear.svg"),
+    ("icons/bookmark.svg", "bookmark-linear.svg"),
+    ("icons/calendar-days.svg", "calendar-date-linear.svg"),
+    ("icons/calendar.svg", "calendar-linear.svg"),
+    ("icons/case-sensitive.svg", "text-format-linear.svg"),
+    ("icons/check.svg", "check-linear.svg"),
+    ("icons/chevron-down.svg", "alt-arrow-down-linear.svg"),
+    ("icons/chevron-left.svg", "alt-arrow-left-linear.svg"),
+    ("icons/chevron-right.svg", "alt-arrow-right-linear.svg"),
+    ("icons/chevron-up.svg", "alt-arrow-up-linear.svg"),
+    ("icons/chevrons-up-down.svg", "chevrons-up-down-linear.svg"),
+    ("icons/circle-check.svg", "check-circle-linear.svg"),
+    ("icons/circle-dot.svg", "circle-dot-linear.svg"),
+    (
+        "icons/circle-question-mark.svg",
+        "question-circle-linear.svg",
+    ),
+    ("icons/circle-x.svg", "close-circle-linear.svg"),
+    ("icons/circle.svg", "circle-linear.svg"),
+    ("icons/clipboard-list.svg", "clipboard-list-linear.svg"),
+    ("icons/clipboard.svg", "clipboard-linear.svg"),
+    ("icons/close.svg", "close-linear.svg"),
+    ("icons/columns-3.svg", "columns-3-linear.svg"),
+    ("icons/combine.svg", "documents-linear.svg"),
+    ("icons/command.svg", "command-linear.svg"),
+    ("icons/copy-plus.svg", "copy-plus-linear.svg"),
+    ("icons/copy.svg", "copy-linear.svg"),
+    ("icons/corner-down-right.svg", "undo-right-linear.svg"),
+    ("icons/delete.svg", "backspace-linear.svg"),
+    ("icons/download.svg", "download-linear.svg"),
+    ("icons/ellipsis.svg", "menu-dots-linear.svg"),
+    ("icons/expand.svg", "full-screen-linear.svg"),
+    ("icons/external-link.svg", "arrow-to-top-right-linear.svg"),
+    ("icons/eye-off.svg", "eye-closed-linear.svg"),
+    ("icons/eye.svg", "eye-linear.svg"),
+    ("icons/file-image.svg", "file-image-linear.svg"),
+    ("icons/file-input.svg", "file-left-linear.svg"),
+    ("icons/file-output.svg", "file-send-linear.svg"),
+    ("icons/file-pen-line.svg", "file-pen-linear.svg"),
+    ("icons/file-plus.svg", "file-plus-linear.svg"),
+    ("icons/file-text.svg", "file-text-linear.svg"),
+    ("icons/file.svg", "file-linear.svg"),
+    ("icons/files.svg", "file-stack-linear.svg"),
+    ("icons/focus.svg", "full-screen-square-linear.svg"),
+    ("icons/folder-open.svg", "folder-open-linear.svg"),
+    ("icons/grid-2x2.svg", "widget-linear.svg"),
+    ("icons/grid-3x3.svg", "grid-3x3-linear.svg"),
+    ("icons/grip-vertical.svg", "menu-dots-vertical-linear.svg"),
+    ("icons/group.svg", "layers-linear.svg"),
+    ("icons/hand.svg", "hand-linear.svg"),
+    ("icons/highlighter.svg", "highlighter-linear.svg"),
+    ("icons/house.svg", "home-angle-linear.svg"),
+    ("icons/image-plus.svg", "gallery-plus-linear.svg"),
+    ("icons/image.svg", "gallery-linear.svg"),
+    ("icons/inbox.svg", "inbox-in-linear.svg"),
+    ("icons/info.svg", "info-circle-linear.svg"),
+    ("icons/inspector.svg", "panel-right-linear.svg"),
+    ("icons/italic.svg", "text-italic-linear.svg"),
+    ("icons/layers-2.svg", "layers-minimalistic-linear.svg"),
+    ("icons/layers.svg", "layers-linear.svg"),
+    ("icons/layout-grid.svg", "widget-linear.svg"),
+    ("icons/link-2.svg", "link-minimalistic-2-linear.svg"),
+    ("icons/list-checks.svg", "list-check-linear.svg"),
+    ("icons/list-filter.svg", "filters-linear.svg"),
+    ("icons/list-ordered.svg", "list-ordered-linear.svg"),
+    ("icons/list.svg", "list-unordered-linear.svg"),
+    ("icons/loader.svg", "loader-linear.svg"),
+    ("icons/lock-keyhole.svg", "lock-keyhole-linear.svg"),
+    ("icons/lock-open.svg", "lock-unlocked-linear.svg"),
+    ("icons/lock.svg", "lock-linear.svg"),
+    ("icons/magnet.svg", "magnet-linear.svg"),
+    ("icons/maximize-2.svg", "maximize-linear.svg"),
+    ("icons/maximize.svg", "full-screen-linear.svg"),
+    ("icons/merge.svg", "table-cells-merge-linear.svg"),
+    (
+        "icons/message-square-text.svg",
+        "chat-square-line-linear.svg",
+    ),
+    ("icons/message-square.svg", "chat-square-linear.svg"),
+    ("icons/mic.svg", "microphone-linear.svg"),
+    ("icons/minimize-2.svg", "quit-full-screen-linear.svg"),
+    ("icons/minimize.svg", "quit-full-screen-linear.svg"),
+    ("icons/minus.svg", "subtract-linear.svg"),
+    ("icons/monitor.svg", "monitor-linear.svg"),
+    ("icons/moon.svg", "moon-linear.svg"),
+    ("icons/mouse-pointer-2.svg", "cursor-linear.svg"),
+    ("icons/move-down.svg", "arrow-down-linear.svg"),
+    ("icons/move-horizontal.svg", "move-horizontal-linear.svg"),
+    ("icons/move-up.svg", "arrow-up-linear.svg"),
+    ("icons/move.svg", "move-linear.svg"),
+    ("icons/palette.svg", "palette-linear.svg"),
+    (
+        "icons/panel-bottom-open.svg",
+        "panel-bottom-open-linear.svg",
+    ),
+    ("icons/panel-bottom.svg", "panel-bottom-linear.svg"),
+    ("icons/panel-left-close.svg", "panel-left-close-linear.svg"),
+    ("icons/panel-left-open.svg", "panel-left-open-linear.svg"),
+    ("icons/panel-left.svg", "panel-left-linear.svg"),
+    (
+        "icons/panel-right-close.svg",
+        "panel-right-close-linear.svg",
+    ),
+    ("icons/panel-right-open.svg", "panel-right-open-linear.svg"),
+    ("icons/panel-right.svg", "panel-right-linear.svg"),
+    ("icons/paperclip.svg", "paperclip-linear.svg"),
+    ("icons/pen.svg", "pen-linear.svg"),
+    ("icons/pencil.svg", "pen-linear.svg"),
+    ("icons/percent.svg", "sale-linear.svg"),
+    ("icons/phone.svg", "phone-linear.svg"),
+    ("icons/plus.svg", "add-linear.svg"),
+    ("icons/printer.svg", "printer-linear.svg"),
+    ("icons/qr-code.svg", "qr-code-linear.svg"),
+    ("icons/radio.svg", "record-circle-linear.svg"),
+    ("icons/rectangle-horizontal.svg", "rectangle-linear.svg"),
+    (
+        "icons/rectangle-vertical.svg",
+        "rectangle-vertical-linear.svg",
+    ),
+    ("icons/redo-2.svg", "undo-right-linear.svg"),
+    ("icons/redo.svg", "undo-right-round-linear.svg"),
+    ("icons/refresh-cw.svg", "refresh-linear.svg"),
+    ("icons/replace.svg", "transfer-horizontal-linear.svg"),
+    ("icons/reply.svg", "undo-left-linear.svg"),
+    ("icons/rotate-ccw.svg", "rotate-anticlockwise-linear.svg"),
+    ("icons/rotate-cw.svg", "rotate-clockwise-linear.svg"),
+    ("icons/save-all.svg", "file-download-linear.svg"),
+    ("icons/save.svg", "diskette-linear.svg"),
+    ("icons/scale.svg", "ruler-linear.svg"),
+    ("icons/scan-line.svg", "scanner-linear.svg"),
+    ("icons/scan.svg", "full-screen-square-linear.svg"),
+    ("icons/scissors.svg", "scissors-linear.svg"),
+    ("icons/search.svg", "magnifier-linear.svg"),
+    ("icons/settings-2.svg", "tuning-2-linear.svg"),
+    ("icons/settings.svg", "settings-linear.svg"),
+    ("icons/shield.svg", "shield-linear.svg"),
+    ("icons/shrink.svg", "quit-full-screen-linear.svg"),
+    ("icons/signature.svg", "pen-2-linear.svg"),
+    ("icons/sliders-horizontal.svg", "tuning-2-linear.svg"),
+    (
+        "icons/sort-ascending.svg",
+        "sort-from-bottom-to-top-linear.svg",
+    ),
+    (
+        "icons/sort-descending.svg",
+        "sort-from-top-to-bottom-linear.svg",
+    ),
+    ("icons/spline.svg", "pen-tool-linear.svg"),
+    ("icons/square-check.svg", "check-square-linear.svg"),
+    ("icons/square-mouse-pointer.svg", "cursor-square-linear.svg"),
+    ("icons/square.svg", "stop-linear.svg"),
+    ("icons/stamp.svg", "verified-check-linear.svg"),
+    ("icons/star-fill.svg", "star-bold.svg"),
+    ("icons/star.svg", "star-linear.svg"),
+    ("icons/sticky-note.svg", "document-linear.svg"),
+    ("icons/strikethrough.svg", "text-cross-linear.svg"),
+    ("icons/sun.svg", "sun-linear.svg"),
+    ("icons/tablet.svg", "tablet-linear.svg"),
+    (
+        "icons/text-align-center.svg",
+        "text-align-center-linear.svg",
+    ),
+    ("icons/text-align-end.svg", "text-align-right-linear.svg"),
+    ("icons/text-align-start.svg", "text-align-left-linear.svg"),
+    ("icons/text-cursor-input.svg", "text-field-focus-linear.svg"),
+    ("icons/trash.svg", "trash-bin-trash-linear.svg"),
+    ("icons/triangle-alert.svg", "danger-triangle-linear.svg"),
+    ("icons/type.svg", "text-format-linear.svg"),
+    ("icons/underline.svg", "text-underline-linear.svg"),
+    ("icons/undo-2.svg", "undo-left-linear.svg"),
+    ("icons/undo.svg", "undo-left-round-linear.svg"),
+    ("icons/user-round.svg", "user-rounded-linear.svg"),
+    ("icons/user.svg", "user-linear.svg"),
+    ("icons/whole-word.svg", "text-selection-linear.svg"),
+    ("icons/window-close.svg", "close-linear.svg"),
+    ("icons/window-maximize.svg", "stop-linear.svg"),
+    ("icons/window-minimize.svg", "subtract-linear.svg"),
+    ("icons/window-restore.svg", "copy-linear.svg"),
+    ("icons/x.svg", "close-linear.svg"),
+    ("icons/zoom-in.svg", "magnifier-zoom-in-linear.svg"),
+    ("icons/zoom-out.svg", "magnifier-zoom-out-linear.svg"),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{SvgRenderer, TestAppContext};
+    use std::sync::Arc;
+
+    #[gpui::test]
+    fn every_icon_path_resolves_and_renders(cx: &mut TestAppContext) {
+        assert!(ICON_PATHS.windows(2).all(|pair| pair[0].0 < pair[1].0));
+        let renderer = SvgRenderer::new(Arc::new(SolarIcons), Arc::clone(cx.text_system()));
+        for path in SolarIcons.list("icons/").unwrap() {
+            let svg = SolarIcons
+                .load(&path)
+                .unwrap()
+                .unwrap_or_else(|| panic!("missing {path}"));
+            let image = renderer
+                .render_single_frame(&svg, 1.)
+                .unwrap_or_else(|error| panic!("{path}: {error}"));
+            assert!(
+                image
+                    .as_bytes(0)
+                    .unwrap()
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .any(|pixel| pixel[3] != 0),
+                "{path}"
+            );
+        }
+    }
+}

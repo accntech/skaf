@@ -8176,25 +8176,13 @@ checksum = "54b968a05db2b6e4775083dace666558c5ebb5fce602385006c48dfe8d68454e"
 name = "skaf"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "async-channel",
- "dirs 7.0.0",
  "env_logger",
  "gpui",
- "gpui-base",
- "gpui-component",
  "gpui_platform",
- "image",
- "objc2 0.6.5",
- "objc2-app-kit 0.3.2",
- "objc2-foundation 0.3.2",
- "qrcodegen",
- "rfd",
- "rust-embed",
- "serde",
- "serde_json",
  "skaf-engine",
- "tempfile",
+ "skaf-pdf",
+ "skaf-ui",
  "url",
 ]
 
@@ -8457,6 +8445,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "skaf-pdf"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "async-channel",
+ "dirs 7.0.0",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
+ "image",
+ "objc2 0.6.5",
+ "objc2-app-kit 0.3.2",
+ "objc2-foundation 0.3.2",
+ "qrcodegen",
+ "rfd",
+ "serde",
+ "serde_json",
+ "skaf-engine",
+ "skaf-ui",
+ "tempfile",
+]
+
+[[package]]
 name = "skaf-platform"
 version = "0.1.0"
 dependencies = [
@@ -8589,6 +8601,20 @@ version = "0.1.0"
 [[package]]
 name = "skaf-testkit"
 version = "0.1.0"
+
+[[package]]
+name = "skaf-ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
+ "image",
+ "rust-embed",
+ "serde",
+]
 
 [[package]]
 name = "skaf-xfa"
