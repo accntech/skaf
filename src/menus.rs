@@ -123,6 +123,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             ])),
             M::separator(),
             M::action("Toggle Dark Mode", ToggleTheme),
+            M::action("Use System Theme", UseSystemTheme),
             // AppKit adds its own Enter/Exit Full Screen item to View.
             #[cfg(not(target_os = "macos"))]
             M::action("Toggle Full Screen", ToggleFullscreen),
@@ -215,7 +216,8 @@ impl Editor {
                 CombineFiles => Command::Pick(Pick::Combine),
                 RecentFiles => Command::Home,
                 Palette => Command::Ask(Form::Commands),
-                ToggleTheme => Command::Theme,
+                ToggleTheme => Command::SwitchTheme,
+                UseSystemTheme => Command::SetTheme(ThemeMode::System),
             )
         })
         .when_some(self.active.filter(|_| can_use_pdf), |root, id| {

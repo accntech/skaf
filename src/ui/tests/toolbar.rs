@@ -134,6 +134,56 @@ fn button_state(view: &mut VisualTestContext, label: &str) -> serde_json::Value 
 }
 
 #[gpui::test]
+fn titlebar_theme_button_cycles_from_system_and_saves_each_mode(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(900.), px(640.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.simulate_accessibility_activation();
+    let system_dark = view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        matches!(
+            cx.window_appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        )
+    });
+    button_state(&mut view, "Theme, System. Switch to Light");
+    for (label, system, dark) in [
+        ("Theme, Light. Switch to Dark", false, false),
+        ("Theme, Dark. Switch to System", false, true),
+        ("Theme, System. Switch to Light", true, system_dark),
+    ] {
+        let trigger = view.debug_bounds("theme").unwrap();
+        view.simulate_click(trigger.center(), Modifiers::default());
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let editor = editor.read(cx);
+            assert_eq!(editor.prefs.follow_system, system);
+            assert_eq!(editor.colors().dark, dark);
+            let saved = Preferences::load();
+            assert_eq!(saved.follow_system, system);
+            if !system {
+                assert_eq!(saved.dark, dark);
+            }
+        });
+        assert!(view.debug_bounds("menu-panel").is_none());
+        button_state(&mut view, label);
+    }
+    view.dispatch_action(crate::ToggleTheme);
+    assert!(!Preferences::load().follow_system);
+    view.dispatch_action(crate::UseSystemTheme);
+    assert!(Preferences::load().follow_system);
+}
+
+#[gpui::test]
 fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

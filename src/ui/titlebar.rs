@@ -1,6 +1,22 @@
 use super::*;
 
 impl Editor {
+    fn theme_button(&self, cx: &Context<Self>) -> Button {
+        let current = self.prefs.theme_mode();
+        let next = match current {
+            ThemeMode::System => ThemeMode::Light,
+            ThemeMode::Light => ThemeMode::Dark,
+            ThemeMode::Dark => ThemeMode::System,
+        };
+        let (label, symbol) = current.presentation();
+        let (next_label, _) = next.presentation();
+        let tip = SharedString::from(format!("Theme, {label}. Switch to {next_label}"));
+        button("theme", tip.clone(), Command::SetTheme(next), cx)
+            .size(px(32.))
+            .tip(tip)
+            .child(icon(symbol, TOOL_ICON_SIZE))
+    }
+
     pub(super) fn titlebar(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let compact = compact_workspace(width);
@@ -162,14 +178,7 @@ impl Editor {
                 ))
             })
             .when(!phone, |s| {
-                s.child(btn(
-                    "theme",
-                    if self.prefs.dark { "sun" } else { "moon" },
-                    "Switch theme",
-                    Command::Theme,
-                    cx,
-                ))
-                .child(btn(
+                s.child(self.theme_button(cx)).child(btn(
                     "titlebar-settings",
                     "settings",
                     "Settings",

@@ -411,6 +411,7 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
             view.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
             view.update(|w, cx| {
                 editor.update(cx, |e, cx| {
+                    e.prefs.follow_system = false;
                     e.prefs.dark = dark;
                     e.colors = crate::ui::appearance::apply(&mut e.prefs, w, cx);
                     e.reveal_page(0);

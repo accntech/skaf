@@ -209,6 +209,7 @@ fn capture_print() -> anyhow::Result<()> {
         let window = cx.open_window(size(px(width), px(height)), |w, cx| {
             let view = cx.new(|cx| {
                 let mut prefs = Preferences {
+                    follow_system: false,
                     dark,
                     ..Default::default()
                 };

@@ -116,7 +116,8 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
     let mut list = vec![
         ("folder-open", "Open file", Pick(crate::Pick::Open)),
         ("file-plus", "New PDF", New),
-        ("moon", "Switch theme", Theme),
+        ("moon", "Switch theme", SwitchTheme),
+        ("monitor", "Use system theme", SetTheme(ThemeMode::System)),
         (
             "settings",
             "Settings",

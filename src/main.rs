@@ -42,7 +42,7 @@ use gpui_component::{
     input::{Input, InputEvent, InputState},
 };
 use panels::Panel;
-use preferences::Preferences;
+use preferences::{Preferences, theme::ThemeMode};
 use preview::Preview;
 use skaf_engine::build_info::APP_NAME;
 use skaf_engine::render::PageText;
@@ -409,6 +409,7 @@ actions!(
         ToggleContinuous,
         ToggleFocusMode,
         ToggleTheme,
+        UseSystemTheme,
         ToggleCanvasGrid,
         ToggleGridSnap,
         TogglePageSnap,

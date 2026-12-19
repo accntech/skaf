@@ -3,6 +3,7 @@ use super::*;
 #[gpui::test]
 fn empty_drop_card_uses_custom_theme(cx: &mut TestAppContext) {
     let mut prefs = Preferences {
+        follow_system: false,
         dark: true,
         ..Preferences::default()
     };

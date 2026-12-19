@@ -33,6 +33,7 @@ fn capture_form_studio() -> anyhow::Result<()> {
         let mut editor = None;
         let window = cx.open_window(size(px(width), px(height)), |w, cx| {
             let mut prefs = Preferences {
+                follow_system: false,
                 dark,
                 ..Preferences::default()
             };

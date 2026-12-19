@@ -2,6 +2,18 @@
 use super::*;
 use crate::preferences::theme::{self, ThemeValues};
 
+impl ThemeMode {
+    pub(crate) const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub(crate) fn presentation(self) -> (&'static str, &'static str) {
+        match self {
+            Self::System => ("System", "monitor"),
+            Self::Light => ("Light", "sun"),
+            Self::Dark => ("Dark", "moon"),
+        }
+    }
+}
+
 fn ratio(a: Rgba, b: Rgba) -> f32 {
     theme::ratio([a.r, a.g, a.b], [b.r, b.g, b.b])
 }
@@ -100,10 +112,15 @@ fn install(prefs: &Preferences, window: &mut Window, cx: &mut App) -> Colors {
 impl Editor {
     pub(crate) fn save_appearance(
         &mut self,
-        mut prefs: Preferences,
+        mode: ThemeMode,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        if mode == self.prefs.theme_mode() {
+            return Ok(());
+        }
+        let mut prefs = self.prefs.clone();
+        prefs.set_theme_mode(mode);
         prefs.persist()?;
         self.colors = apply(&mut prefs, w, cx);
         self.prefs = prefs;

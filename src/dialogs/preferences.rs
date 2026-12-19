@@ -158,16 +158,7 @@ impl Setup {
                 p.reading.show_sidebar = true;
                 p.reading.show_tools = true;
             }
-            Appearance => {
-                self.appearance = appearance::Setup::new(
-                    &Preferences {
-                        follow_system: true,
-                        ..defaults
-                    },
-                    w,
-                    cx,
-                )
-            }
+            Appearance => self.appearance = appearance::Setup::new(&defaults, w, cx),
             Reading => {
                 p.reading.zoom = defaults.reading.zoom;
                 p.reading.continuous = false;

@@ -4,15 +4,8 @@ use crate::color::{color_number, hex_color};
 use crate::preferences::theme::ThemeValues;
 use gpui_component::slider::{Slider, SliderState};
 
-#[derive(Clone, Copy, PartialEq)]
-enum Mode {
-    System,
-    Light,
-    Dark,
-}
-
 pub(super) struct Setup {
-    mode: Mode,
+    mode: ThemeMode,
     cards: [Card; 2],
 }
 
@@ -58,15 +51,8 @@ impl ThemeValues {
 
 impl Setup {
     pub(super) fn new(prefs: &Preferences, w: &mut Window, cx: &mut Context<Editor>) -> Self {
-        let mode = if prefs.follow_system {
-            Mode::System
-        } else if prefs.dark {
-            Mode::Dark
-        } else {
-            Mode::Light
-        };
         Self {
-            mode,
+            mode: prefs.theme_mode(),
             cards: [
                 Card::new(false, prefs.themes.light, w, cx),
                 Card::new(true, prefs.themes.dark, w, cx),
@@ -75,10 +61,7 @@ impl Setup {
     }
 
     pub(super) fn update(&self, prefs: &mut Preferences, cx: &App) {
-        prefs.follow_system = self.mode == Mode::System;
-        if !prefs.follow_system {
-            prefs.dark = self.mode == Mode::Dark;
-        }
+        prefs.set_theme_mode(self.mode);
         for (card, theme) in self
             .cards
             .iter()
@@ -102,35 +85,29 @@ impl Setup {
             [0, 1]
         };
         let themes = [prefs.themes.light, prefs.themes.dark];
-        let modes = [
-            (Mode::System, "System", "monitor"),
-            (Mode::Light, "Light", "sun"),
-            (Mode::Dark, "Dark", "moon"),
-        ];
-        let selector = row()
-            .gap(px(4.))
-            .children(modes.map(|(mode, label, symbol)| {
-                ui::action_button(
-                    SharedString::from(format!("theme-mode-{label}")),
-                    label,
-                    cx.listener(move |editor, _, w, cx| {
-                        if let Some(setup) = editor
-                            .dialog
-                            .as_mut()
-                            .and_then(|d| d.settings.as_mut().map(|s| &mut s.appearance))
-                        {
-                            setup.mode = mode;
-                            editor.save_settings(w, cx);
-                        }
-                    }),
-                )
-                .selected(self.mode == mode)
-                .h(px(32.))
-                .px(px(9.))
-                .gap(px(6.))
-                .when(width >= 390., |b| b.child(icon(symbol, 15.)))
-                .child(label)
-            }));
+        let selector = row().gap(px(4.)).children(ThemeMode::ALL.map(|mode| {
+            let (label, symbol) = mode.presentation();
+            ui::action_button(
+                SharedString::from(format!("theme-mode-{label}")),
+                label,
+                cx.listener(move |editor, _, w, cx| {
+                    if let Some(setup) = editor
+                        .dialog
+                        .as_mut()
+                        .and_then(|d| d.settings.as_mut().map(|s| &mut s.appearance))
+                    {
+                        setup.mode = mode;
+                        editor.save_settings(w, cx);
+                    }
+                }),
+            )
+            .selected(self.mode == mode)
+            .h(px(32.))
+            .px(px(9.))
+            .gap(px(6.))
+            .when(width >= 390., |b| b.child(icon(symbol, 15.)))
+            .child(label)
+        }));
         col()
             .gap(px(16.))
             .mt(px(16.))

@@ -79,7 +79,8 @@ impl Editor {
                     self.combine_escape(window, cx);
                     return Ok(None);
                 }
-                Theme
+                SwitchTheme
+                | SetTheme(_)
                 | Fullscreen
                 | Quit
                 | Pick(crate::Pick::Combine)
@@ -104,7 +105,7 @@ impl Editor {
             return None;
         }
         let policy = drafts::policy(match &cmd {
-            Fit | Width | Actual | Zoom(_) | Theme | Fullscreen => Intent::View,
+            Fit | Width | Actual | Zoom(_) | SwitchTheme | SetTheme(_) | Fullscreen => Intent::View,
             Undo | Redo => Intent::History,
             Copy | SelectAll => Intent::Clipboard,
             SetContentLock(_) => Intent::Lock,

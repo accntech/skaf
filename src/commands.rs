@@ -48,7 +48,8 @@ pub enum Command {
     Redo,
     ToggleLeft,
     TogglePanel(Panel),
-    Theme,
+    SwitchTheme,
+    SetTheme(ThemeMode),
     Fullscreen,
     ToggleContinuous,
     ToggleFocusMode,
@@ -210,12 +211,15 @@ impl Editor {
                     return Ok(());
                 }
             }
-            Theme => {
-                let mut prefs = self.prefs.clone();
-                prefs.follow_system = false;
-                prefs.dark = !prefs.dark;
-                self.save_appearance(prefs, window, cx)?;
+            SwitchTheme => {
+                let mode = if self.prefs.dark {
+                    ThemeMode::Light
+                } else {
+                    ThemeMode::Dark
+                };
+                self.save_appearance(mode, window, cx)?;
             }
+            SetTheme(mode) => self.save_appearance(mode, window, cx)?,
             ToggleLeft => self.toggle_navigation(page, window),
             SelectComment(page, index) => self.select_comment(page, index, window, cx)?,
             EditComment(target) => self.edit_comment(target, window, cx)?,

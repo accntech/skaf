@@ -20,12 +20,12 @@ fn button_paint(view: &mut VisualTestContext, id: &'static str) -> (Hsla, Option
 
 #[gpui::test]
 fn print_choices_keep_their_fill_through_click(cx: &mut TestAppContext) {
-    let (mut view, _) = open(cx);
+    let (mut view, editor) = open(cx);
     view.update(|_, cx| cx.set_reduce_motion(false));
     let fill = |view: &mut VisualTestContext, id| button_paint(view, id).0;
     let modifiers = Modifiers::default();
     let mouse = MouseButton::Left;
-    let selected = Hsla::from(super::super::Colors::new(Preferences::default().dark).tint);
+    let selected = view.update(|_, cx| Hsla::from(editor.read(cx).colors().tint));
     for id in ["Current", "Landscape", "Multiple"] {
         let center = view.debug_bounds(id).unwrap().center();
         view.simulate_mouse_move(center, None, modifiers);
@@ -51,6 +51,7 @@ fn print_choices_keep_their_fill_through_click(cx: &mut TestAppContext) {
 #[gpui::test]
 fn print_page_choices_fade_the_dark_outline_and_fill_together(cx: &mut TestAppContext) {
     let mut prefs = Preferences {
+        follow_system: false,
         dark: true,
         ..Preferences::default()
     };

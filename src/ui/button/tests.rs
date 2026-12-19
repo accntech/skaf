@@ -74,6 +74,7 @@ fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(530.)), |w, cx| {
         let prefs = Preferences {
+            follow_system: false,
             dark: true,
             ..Preferences::default()
         };
@@ -133,6 +134,7 @@ fn settings_sidebar_fill_stays_continuous_through_click(cx: &mut TestAppContext)
     let window = cx.open_window(size(px(1040.), px(740.)), |w, cx| {
         let view = cx.new(|cx| {
             let prefs = Preferences {
+                follow_system: false,
                 dark: true,
                 ..Default::default()
             };
@@ -194,6 +196,7 @@ fn dialog_buttons_keep_their_variant_on_hover(cx: &mut TestAppContext) {
         cx.simulate_mouse_move(point(px(1.), px(1.)), None, Modifiers::default());
         cx.update(|w, cx| {
             editor.update(cx, |s, cx| {
+                s.prefs.follow_system = false;
                 s.prefs.dark = dark;
                 s.colors = crate::ui::appearance::apply(&mut s.prefs, w, cx);
                 s.dispatch(Command::New, w, cx);

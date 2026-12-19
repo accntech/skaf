@@ -177,13 +177,14 @@ mod tests {
             .unwrap()
             .join("skaf/preferences.json");
         let mut preferences = Preferences {
+            follow_system: false,
             dark: true,
             ..Default::default()
         };
         preferences.set_comment_author("Jordan").unwrap();
         assert!(path.is_file());
         let saved = Preferences::load();
-        assert!(saved.dark);
+        assert!(saved.dark && !saved.follow_system);
         assert_eq!(saved.comment_author, "Jordan");
     }
 

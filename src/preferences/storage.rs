@@ -36,11 +36,8 @@ impl Preferences {
     pub fn load() -> Self {
         let mut prefs = Self::config_dir()
             .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
-            .and_then(|data| serde_json::from_slice(&data).ok())
-            .unwrap_or_else(|| Self {
-                follow_system: true,
-                ..Self::default()
-            });
+            .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
+            .unwrap_or_default();
         prefs.prune_history();
         prefs
     }

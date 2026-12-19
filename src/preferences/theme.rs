@@ -1,6 +1,33 @@
 //! Serialized theme values and contrast policy. Only the UI converts these to GPUI colors.
+use super::Preferences;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ThemeMode {
+    System,
+    Light,
+    Dark,
+}
+
+impl Preferences {
+    pub(crate) fn theme_mode(&self) -> ThemeMode {
+        if self.follow_system {
+            ThemeMode::System
+        } else if self.dark {
+            ThemeMode::Dark
+        } else {
+            ThemeMode::Light
+        }
+    }
+
+    pub(crate) fn set_theme_mode(&mut self, mode: ThemeMode) {
+        self.follow_system = mode == ThemeMode::System;
+        if !self.follow_system {
+            self.dark = mode == ThemeMode::Dark;
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct ThemeValues {

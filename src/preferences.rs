@@ -67,7 +67,7 @@ impl Default for Preferences {
             recovery_minutes: 0,
             recent: vec![],
             dark: false,
-            follow_system: false,
+            follow_system: true,
             themes: Default::default(),
             comment_author: String::new(),
             combine: Default::default(),
