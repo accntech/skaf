@@ -1,23 +1,6 @@
 use super::*;
 
 impl Editor {
-    pub(super) fn open_example_document(&mut self, cx: &mut Context<Self>) -> Result<()> {
-        let id = if let Some(d) = self
-            .session
-            .docs()
-            .iter()
-            .find(|d| d.path.is_none() && d.name == EXAMPLE)
-        {
-            d.id
-        } else {
-            self.session
-                .open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?
-        };
-        self.switch(Some(id), cx);
-
-        Ok(())
-    }
-
     pub(crate) fn refresh_recents(&mut self, cx: &mut Context<Self>) {
         // A disconnected volume can block metadata lookups. Keep them out of render
         // and replace the previous check so it cannot overwrite a newer result.

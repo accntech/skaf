@@ -8,9 +8,6 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-pub const EXAMPLE: &str = "Alpine Field Notes.pdf";
-pub const GUIDE: &[u8] = include_bytes!("../assets/Alpine Field Notes.pdf");
-
 pub fn write_file(path: &Path, bytes: &[u8], overwrite: bool) -> Result<()> {
     let parent = path.parent().context("Choose a file name")?;
     let mut file = NamedTempFile::new_in(parent)?;
@@ -211,7 +208,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("example.pdf");
         let mut app = session();
-        let id = app.open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?;
+        let id = app.open_new("Example.pdf", app.create_blank(612., 792., 2)?)?;
         let n = app.get(id).unwrap().info.pages.len();
         app.apply(id, Edit::DeletePages { pages: vec![0] })?;
         app.undo(id)?;
@@ -233,13 +230,14 @@ mod tests {
     fn saving_to_another_open_tab_is_refused_even_if_both_are_current() -> Result<()> {
         let folder = tempfile::tempdir()?;
         let path = folder.path().join("example.pdf");
-        fs::write(&path, GUIDE)?;
         let mut app = session();
+        let bytes = app.create_blank(612., 792., 1)?;
+        fs::write(&path, bytes.as_slice())?;
         let name = Some(path.to_string_lossy().into_owned());
-        let id = app.open(EXAMPLE, name.clone(), Arc::new(GUIDE.to_vec()), None)?;
-        let other = app.open(EXAMPLE, name, Arc::new(GUIDE.to_vec()), None)?;
+        let id = app.open("Example.pdf", name.clone(), bytes.clone(), None)?;
+        let other = app.open("Example.pdf", name, bytes.clone(), None)?;
         assert!(save(&mut app, id, &path).is_err());
-        assert_eq!(fs::read(&path)?, GUIDE);
+        assert_eq!(fs::read(&path)?, bytes.as_slice());
         app.close(other);
         save(&mut app, id, &path)
     }
@@ -257,7 +255,8 @@ mod tests {
     fn extracted_pages_and_annotations_round_trip() -> Result<()> {
         use skaf_engine::{NewAnnotation, Shape, Style};
         let mut app = session();
-        let original = app.open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?;
+        let bytes = app.create_blank(612., 792., 6)?;
+        let original = app.open("Example.pdf", None, bytes, None)?;
         let bytes = app.extract(original, &pages("2-3, 5", 6)?)?;
         let id = app.open_new("Excerpt.pdf", bytes)?;
         let shape = Shape::Note {
@@ -292,8 +291,17 @@ mod tests {
     #[test]
     fn fill_then_flatten_preserves_pages_and_allows_undo() -> Result<()> {
         let mut app = session();
-        let id = app.open(EXAMPLE, None, Arc::new(GUIDE.to_vec()), None)?;
-        let name = app.get(id).unwrap().info.fields[0].name.clone();
+        let id = app.open_new("Example.pdf", app.create_blank(612., 792., 6)?)?;
+        let name = "Observation".to_owned();
+        app.apply(
+            id,
+            Edit::AddField {
+                page: 0,
+                rect: [72., 72., 252., 96.],
+                kind: skaf_engine::NewField::Text { multiline: false },
+                name: Some(name.clone()),
+            },
+        )?;
         app.apply(
             id,
             Edit::SetFieldValue {

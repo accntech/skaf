@@ -25,7 +25,21 @@ fn open_with_preferences(
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(850.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        let view = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], prefs, w, cx);
+            // The late-render tests need distinct pixels on otherwise identical sheets.
+            let pages = ["One", "Two", "Three", "Four", "Five", "Six"].join("\u{c}");
+            let pdf = editor
+                .session
+                .create_from_text("Print test", &pages)
+                .unwrap();
+            let id = editor
+                .session
+                .open("Test document.pdf", None, pdf, None)
+                .unwrap();
+            editor.switch(Some(id), cx);
+            editor
+        });
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

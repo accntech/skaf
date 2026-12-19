@@ -460,7 +460,7 @@ fn backend_report(
     ));
 
     let sample = work.join("sample.pdf");
-    fs::copy(root.join("assets/Alpine Field Notes.pdf"), &sample)?;
+    crate::guide::generate(&sample)?;
     let large = work.join("images.pdf");
     let seeds: Vec<_> = (0..24).collect();
     pdf::image_pdf(&large, &seeds)?;

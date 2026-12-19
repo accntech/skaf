@@ -47,10 +47,8 @@ fn returning_to_a_tab_reuses_only_its_unchanged_page_and_thumbnails(cx: &mut Tes
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let first = e.active.unwrap();
-            let second = e
-                .session
-                .open_new("Second.pdf", Arc::new(crate::GUIDE.to_vec()))
-                .unwrap();
+            let bytes = e.session.create_blank(612., 792., 6).unwrap();
+            let second = e.session.open_new("Second.pdf", bytes).unwrap();
             e.preview.page = Some((RenderRequest::default(), pixels()));
             e.preview.thumbs.insert(0, pixels());
             let image = e.preview.image(0, true).unwrap();

@@ -33,7 +33,7 @@ Save a change to a GPUI render function while the editor is running. The window 
 
 ## Editor
 
-Open a PDF or drop files into the window. The macOS bundle also registers for Finder’s Open With menu. You can also convert supported image, text and office files on open. The built-in sample opens when there are no recent documents or command-line paths. Open Home with the fox mark. It lists recent files and can reopen the sample.
+Open a PDF or drop files into the window. The macOS bundle also registers for Finder’s Open With menu. You can also convert supported image, text and office files on open. Skaf opens to Home by default when launched without a file. Select Home to see recent files.
 
 - Choose **New PDF** to start with Letter, Long Bond, Legal, A5, A4 or A3 paper. Select portrait or landscape, enter 1–1,000 pages and choose **Create PDF**. For a single portrait Letter page, press ⌘N and then Return. Name the file when you save it.
 - To jump to a page, click the page number in the bottom toolbar, type a number and press **Return**. Press **Escape** or click away to cancel. You can also use thumbnails, bookmarks, arrow keys or the scroll wheel in fit mode. The two controls after the zoom percentage fit the page or its width.

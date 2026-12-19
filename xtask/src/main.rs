@@ -50,7 +50,7 @@ enum Task {
     /// Collect notices for the native desktop build.
     Licenses { output: PathBuf },
     /// Generate the six-page Alpine Field Notes sample document.
-    Guide { output: Option<PathBuf> },
+    Guide { output: PathBuf },
     /// Measure the engine, optionally against another source snapshot.
     Benchmark(benchmark::Options),
     /// Benchmark word matching and OCR against a baseline snapshot.
@@ -128,7 +128,7 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             licenses::collect(root, &output)?;
         }
         Task::Guide { output } => {
-            guide::generate(&output.unwrap_or_else(|| root.join("assets/Alpine Field Notes.pdf")))?;
+            guide::generate(&output)?;
         }
         Task::Benchmark(options) => {
             patches::prepare(root, offline, false)?;

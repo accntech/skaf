@@ -30,7 +30,7 @@ fn selected_snap_and_fit_share_the_same_fill(cx: &mut TestAppContext) {
     let window = cx.open_window(size(px(1100.), px(530.)), |w, cx| {
         let mut prefs = Preferences::default();
         prefs.alignment.snap_grid = true;
-        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
         Root::new(view, w, cx)
     });
     let mut view = VisualTestContext::from_window(window.into(), cx);
@@ -45,7 +45,7 @@ fn view_choices_keep_their_hover_fill_on_mouse_down(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(640.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -77,7 +77,7 @@ fn toolbar_tool_fill_stays_continuous_through_click(cx: &mut TestAppContext) {
             dark: true,
             ..Preferences::default()
         };
-        let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+        let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

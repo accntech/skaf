@@ -145,22 +145,7 @@ impl Editor {
                                         .tip("Remove from recent documents"),
                                     )
                             }))
-                    })
-                    .child(
-                        labeled(
-                            "example",
-                            "book-open",
-                            if compact_workspace(width) {
-                                "Open Alpine Field Notes"
-                            } else {
-                                "Open Alpine Field Notes  ·  Sample PDF"
-                            },
-                            Command::Example,
-                            cx,
-                        )
-                        .text_color(c.accent)
-                        .self_start(),
-                    ),
+                    }),
             )
     }
 }

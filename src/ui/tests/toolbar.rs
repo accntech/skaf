@@ -5,7 +5,7 @@ use super::*;
 fn fullscreen_titlebar_reclaims_the_window_controls_space(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         Root::new(editor, w, cx)
     });
     let mut view = VisualTestContext::from_window(window.into(), cx);
@@ -34,7 +34,7 @@ fn add_image_is_the_only_image_button_in_the_toolbar_and_inspector(cx: &mut Test
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -141,7 +141,7 @@ fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppC
     });
     let mut editor = None;
     let window = cx.open_window(size(px(970.), px(760.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -230,7 +230,7 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
     });
     let mut editor = None;
     let window = cx.open_window(size(px(969.), px(760.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

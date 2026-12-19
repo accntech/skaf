@@ -1,8 +1,32 @@
 use super::*;
 
+fn searchable_editor(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
+    let (editor, mut view) = open_editor(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            for page in [0, 2] {
+                e.edit(
+                    crate::Edit::AddText {
+                        page,
+                        text: skaf_engine::AddedText {
+                            rect: [72., 660., 180., 690.],
+                            text: "Orchard".into(),
+                            size: 14.,
+                            ..Default::default()
+                        },
+                    },
+                    cx,
+                )
+                .unwrap();
+            }
+        });
+    });
+    (editor, view)
+}
+
 #[gpui::test]
 fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext) {
-    let (editor, mut view) = open_editor(cx);
+    let (editor, mut view) = searchable_editor(cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| e.dispatch(Command::Search, w, cx));
         w.draw(cx).clear(cx);
@@ -10,7 +34,7 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
     let controls = view.debug_bounds("next-find").unwrap();
     view.update(|w, cx| {
         cx.set_reduce_motion(false);
-        editor.update(cx, |e, cx| e.find("Alpine".into(), true, cx));
+        editor.update(cx, |e, cx| e.find("Orchard".into(), true, cx));
         w.draw(cx).clear(cx);
     });
     assert!(view.debug_bounds("find-spinner").is_some());
@@ -46,8 +70,8 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
     view.update(|w, cx| {
         cx.set_reduce_motion(true);
         editor.update(cx, |e, cx| {
-            e.find("needle-never-in-the-sample".into(), true, cx);
-            e.find("Alpine".into(), true, cx);
+            e.find("needle-never-in-the-document".into(), true, cx);
+            e.find("Orchard".into(), true, cx);
         });
         w.draw(cx).clear(cx);
     });
@@ -69,12 +93,12 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn refreshing_search_after_undo_does_not_jump_to_the_first_match(cx: &mut TestAppContext) {
-    let (editor, mut view) = open_editor(cx);
+    let (editor, mut view) = searchable_editor(cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             e.dispatch(Command::Jump(2), w, cx);
             e.panel = Some(super::super::Panel::Search);
-            e.query = "Alpine".into();
+            e.query = "Orchard".into();
             add_stroke(e, cx);
             e.dispatch(Command::Undo, w, cx);
             assert!(e.searching);

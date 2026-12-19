@@ -70,7 +70,6 @@ impl Editor {
                 | Switch(_)
                 | New
                 | Recent(_)
-                | Example
                 | Close(_)
                 | OpenPaths(_)
                 | Pick(crate::Pick::Open) => {

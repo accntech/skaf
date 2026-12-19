@@ -1,4 +1,4 @@
-//! Generate the bundled, interactive Alpine Field Notes sample.
+//! Generate the interactive Alpine Field Notes benchmark fixture.
 
 mod art;
 mod pdf;

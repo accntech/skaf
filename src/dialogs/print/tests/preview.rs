@@ -172,7 +172,7 @@ fn late_print_sheet_cannot_replace_the_current_image_or_job(cx: &mut TestAppCont
 #[test]
 fn capture_print() -> anyhow::Result<()> {
     use super::super::Arc;
-    let Some(dir) = std::env::var_os("BAYA_PRINT_SCREENSHOTS") else {
+    let Some(dir) = std::env::var_os("SKAF_PRINT_SCREENSHOTS") else {
         return Ok(());
     };
     for (name, width, height, dark, preview) in [
@@ -215,7 +215,7 @@ fn capture_print() -> anyhow::Result<()> {
                 if name == "checkbox" {
                     prefs.themes.dark.accent = 0xcaa4f5;
                 }
-                Editor::new(vec![], prefs, w, cx)
+                Editor::with_test_document_and_preferences(prefs, w, cx)
             });
             editor = Some(view.clone());
             cx.new(|cx| Root::new(view, w, cx))
@@ -330,7 +330,7 @@ fn capture_print() -> anyhow::Result<()> {
             })?;
         }
         cx.capture_screenshot(window.into())?
-            .save(std::path::Path::new(&dir).join(format!("baya-print-{name}.png")))?;
+            .save(std::path::Path::new(&dir).join(format!("skaf-print-{name}.png")))?;
     }
     Ok(())
 }

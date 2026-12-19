@@ -139,12 +139,22 @@ fn png_export_honors_resolution() -> Result<()> {
 
 #[test]
 fn static_copy_preserves_source_fields_and_open_password() -> Result<()> {
-    use skaf_engine::{Edit, FieldValue, Protection};
+    use skaf_engine::{Edit, FieldValue, NewField, Protection};
     use std::sync::Arc;
 
     let mut session = document::session();
-    let id = session.open_new("Source.pdf", Arc::new(document::GUIDE.to_vec()))?;
-    let name = session.get(id).unwrap().info.fields[0].name.clone();
+    let pdf = session.create_blank(612., 792., 1)?;
+    let id = session.open_new("Source.pdf", pdf)?;
+    let name = "Visitor".to_owned();
+    session.apply(
+        id,
+        Edit::AddField {
+            page: 0,
+            rect: [20., 20., 180., 42.],
+            kind: NewField::Text { multiline: false },
+            name: Some(name.clone()),
+        },
+    )?;
     session.apply(
         id,
         Edit::SetFieldValue {

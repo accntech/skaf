@@ -9,7 +9,10 @@ fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
     let dir = tempfile::tempdir().unwrap();
     let keep = dir.path().join("other/check.pdf");
     let remove = dir.path().join("check.pdf");
-    std::fs::write(&remove, GUIDE).unwrap();
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&remove, pdf.as_slice()).unwrap();
     let prefs = Preferences {
         recent: vec![keep.clone(), remove.clone()],
         ..Default::default()
@@ -34,7 +37,7 @@ fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
             assert_eq!(Preferences::load().recent, expected);
         });
     }
-    assert_eq!(std::fs::read(remove).unwrap(), GUIDE);
+    assert_eq!(std::fs::read(remove).unwrap(), pdf.as_slice());
     assert!(view.debug_bounds("clear").is_none());
 }
 
@@ -49,7 +52,10 @@ fn missing_recent_document_can_be_kept_retried_or_removed(cx: &mut TestAppContex
     let other = dir.path().join("other");
     std::fs::create_dir(&other).unwrap();
     let keep = other.canonicalize().unwrap().join("check.pdf");
-    std::fs::write(&keep, GUIDE).unwrap();
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&keep, pdf.as_slice()).unwrap();
     let prefs = Preferences {
         recent: vec![missing.clone(), keep.clone()],
         ..Default::default()

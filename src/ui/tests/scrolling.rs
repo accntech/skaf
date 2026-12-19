@@ -8,7 +8,7 @@ fn continuous_sidebar_scroll_keeps_the_selected_page(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(760.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -77,7 +77,7 @@ fn continuous_page_buttons_scroll_the_document_and_sidebar(cx: &mut TestAppConte
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(560.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -353,7 +353,7 @@ fn continuous_wheel_and_bookmarks_animate_and_yield_to_direct_scrolling(cx: &mut
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let mut editor = Editor::with_test_document(w, cx);
             editor
                 .edit(
                     crate::Edit::AddBookmark {
@@ -436,7 +436,7 @@ fn continuous_keyboard_navigation_eases_turns_and_accumulates_steps(cx: &mut Tes
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

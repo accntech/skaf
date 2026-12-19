@@ -4,8 +4,8 @@ mod navigation;
 mod search;
 
 use super::{
-    Arc, Command, Context, Duration, Editor, Entity, HashMap, Instant, PageText, Preferences,
-    Preview, Raster, Rc, RenderImage, RenderRequest, Root, Style, Tool, canvas, highlight_factor,
+    Arc, Command, Context, Duration, Editor, Entity, HashMap, Instant, PageText, Preview, Raster,
+    Rc, RenderImage, RenderRequest, Root, Style, Tool, canvas, highlight_factor,
 };
 use gpui::{
     AppContext as _, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px, size,
@@ -42,7 +42,7 @@ fn open_editor(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1000.), px(800.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

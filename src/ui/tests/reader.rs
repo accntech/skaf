@@ -8,7 +8,7 @@ fn compact_drawers_slide_in_and_out(cx: &mut TestAppContext) {
     });
     let width = px(320.);
     let window = cx.open_window(size(width, px(640.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         Root::new(editor, w, cx)
     });
     let mut view = VisualTestContext::from_window(window.into(), cx);
@@ -71,7 +71,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     });
     let mut editor = None;
     let window = cx.open_window(size(px(320.), px(640.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -189,7 +189,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     assert!(view.debug_bounds("accept").unwrap().right() <= dialog.right());
     view.simulate_keystrokes("escape");
     click(&mut view, "home");
-    for id in ["open-file", "new", "merge", "example"] {
+    for id in ["open-file", "new", "merge"] {
         let bounds = view
             .debug_bounds(id)
             .unwrap_or_else(|| panic!("missing {id}"));
@@ -233,12 +233,13 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
+    let original = view.update(|_, cx| editor.read(cx).active.unwrap());
     let click = |view: &mut VisualTestContext, id: &'static str| {
         view.update(|w, cx| w.draw(cx).clear(cx));
         let center = view.debug_bounds(id).unwrap().center();
@@ -283,7 +284,7 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
     click(&mut view, "jump");
     view.simulate_keystrokes("1 2 enter");
     check(&mut view, 12, "12", false);
-    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Example, w, cx)));
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Switch(original), w, cx)));
     check(&mut view, 3, "3", false);
 }
 
@@ -295,7 +296,7 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -366,7 +367,7 @@ fn thumbnail_hover_and_keyboard_focus_follow_the_paper(cx: &mut TestAppContext) 
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(640.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -483,7 +484,7 @@ fn organizer_actions_fit_in_the_left_panel(cx: &mut TestAppContext) {
         cx.set_reduce_motion(true);
     });
     let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         editor.update(cx, |s, cx| {
             s.dispatch(Command::Grid, w, cx);
             s.dispatch(Command::TogglePanel(crate::Panel::Tools), w, cx);

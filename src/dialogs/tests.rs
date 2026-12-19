@@ -325,7 +325,7 @@ fn search_advances_exactly_one_result_per_return(cx: &mut TestAppContext) {
     });
     let mut entity = None;
     let window = cx.open_window(size(px(1000.), px(700.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         entity = Some(editor.clone());
         Root::new(editor, w, cx)
     });
@@ -353,7 +353,7 @@ fn compact_menus_keep_selection_and_respond_to_keyboard(cx: &mut TestAppContext)
     });
     let mut entity = None;
     let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         entity = Some(editor.clone());
         Root::new(editor, w, cx)
     });

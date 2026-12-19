@@ -3,11 +3,7 @@ use super::*;
 impl PanelView<'_> {
     pub(super) fn general(&self) -> Div {
         let p = &self.setup.draft;
-        let mut startup = vec![
-            (Startup::Sample, "Automatic"),
-            (Startup::Home, "Home"),
-            (Startup::New, "New PDF"),
-        ];
+        let mut startup = vec![(Startup::Home, "Home"), (Startup::New, "New PDF")];
         if p.remember_recent {
             startup.push((Startup::Restore, "Restore tabs"));
         }
@@ -18,9 +14,6 @@ impl PanelView<'_> {
                 [self.choices("On launch", p.startup, startup, |p, v| p.startup = v)],
             ))
             .child(self.hint(match p.startup {
-                Startup::Sample if p.remember_recent => {
-                    "Show Home, or open the sample PDF when the recent list is empty."
-                }
                 Startup::Restore => {
                     "Reopen files from the last session that are still in your recent list."
                 }
@@ -340,10 +333,11 @@ impl PanelView<'_> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(APP_NAME),
             )
-            .child(div().text_color(self.c.muted).child(format!(
-                "Version {}",
-                skaf_engine::build_info::version()
-            )))
+            .child(
+                div()
+                    .text_color(self.c.muted)
+                    .child(format!("Version {}", skaf_engine::build_info::version())),
+            )
             .child(
                 div()
                     .mt(px(18.))

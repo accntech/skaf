@@ -12,10 +12,6 @@ fn open_organizer(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Editor>
     let window = cx.open_window(size(px(780.), px(530.)), |window, cx| {
         let view = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), window, cx);
-            if let Some(guide) = editor.active {
-                editor.session.close(guide);
-                editor.tabs.remove(&guide);
-            }
             let bytes = editor.session.create_blank(612., 792., 4).unwrap();
             let id = editor
                 .session

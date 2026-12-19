@@ -39,7 +39,7 @@ fn radius_stepper_keeps_its_squircle_when_focus_leaves(cx: &mut TestAppContext) 
     });
     let mut editor = None;
     let window = cx.open_window(size(px(900.), px(800.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         view.update(cx, |e, cx| e.dispatch(Command::Mode(Tool::Box), w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
@@ -78,7 +78,7 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
     });
     let mut entity = None;
     let window = cx.open_window(size(px(780.), px(720.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         entity = Some(editor.clone());
         Root::new(editor, w, cx)
     });
@@ -196,7 +196,16 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
     });
     let mut entity = None;
     let window = cx.open_window(size(px(900.), px(720.)), |w, cx| {
-        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let editor = cx.new(|cx| {
+            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let pdf = editor
+                .session
+                .create_from_text("Notes", "Selected text")
+                .unwrap();
+            let id = editor.session.open_new("Notes.pdf", pdf).unwrap();
+            editor.switch(Some(id), cx);
+            editor
+        });
         entity = Some(editor.clone());
         Root::new(editor, w, cx)
     });

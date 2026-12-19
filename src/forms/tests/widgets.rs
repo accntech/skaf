@@ -8,7 +8,7 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1060.), px(760.)), |w, cx| {
-        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let entity = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(entity.clone());
         Root::new(entity, w, cx)
     });
@@ -16,7 +16,17 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let name = e.doc().unwrap().info.fields[0].name.clone();
+            let name = "Visitor".to_owned();
+            e.edit(
+                Edit::AddField {
+                    page: 0,
+                    rect: [20., 20., 180., 42.],
+                    kind: NewField::Text { multiline: false },
+                    name: Some(name.clone()),
+                },
+                cx,
+            )
+            .unwrap();
             e.edit(
                 Edit::SetFieldValue {
                     name,

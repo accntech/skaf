@@ -142,10 +142,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             M::action("Show Previous Tab", PreviousTab),
             M::action("Show Next Tab", NextTab),
         ]),
-        Menu::new("Help").items([
-            M::action("Find a Command…", Palette),
-            M::action("Open Sample PDF", OpenSample),
-        ]),
+        Menu::new("Help").items([M::action("Find a Command…", Palette)]),
     ]);
 }
 
@@ -217,7 +214,6 @@ impl Editor {
                 OpenFile => Command::Pick(Pick::Open),
                 CombineFiles => Command::Pick(Pick::Combine),
                 RecentFiles => Command::Home,
-                OpenSample => Command::Example,
                 Palette => Command::Ask(Form::Commands),
                 ToggleTheme => Command::Theme,
             )
@@ -323,8 +319,8 @@ impl Editor {
 #[cfg(test)]
 mod tests {
     use super::{
-        CloseTab, CombineFiles, Command, Editor, Find, FitPage, GoToPage, NextPage, OpenSample,
-        Organize, Preferences, PreviousPage, RecentFiles, Redo, Root, SaveFile, Undo, install,
+        CloseTab, CombineFiles, Command, Editor, Find, FitPage, GoToPage, NextPage, Organize,
+        PreviousPage, RecentFiles, Redo, Root, SaveFile, Undo, install,
     };
     use gpui::{AppContext as _, Focusable as _, TestAppContext, VisualTestContext, px, size};
 
@@ -337,7 +333,7 @@ mod tests {
         });
         let mut editor = None;
         let window = cx.open_window(size(px(1000.), px(800.)), |window, cx| {
-            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+            let view = cx.new(|cx| Editor::with_test_document(window, cx));
             editor = Some(view.clone());
             Root::new(view, window, cx)
         });
@@ -346,7 +342,7 @@ mod tests {
         let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
 
         draw(&mut view);
-        let sample = view.update(|w, cx| {
+        let document = view.update(|w, cx| {
             assert!(w.is_action_available(&NextPage, cx));
             assert!(!w.is_action_available(&PreviousPage, cx));
             assert!(!w.is_action_available(&Undo, cx));
@@ -379,7 +375,7 @@ mod tests {
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(!editor.combine_open());
-            assert_eq!(editor.active, sample);
+            assert_eq!(editor.active, document);
         });
 
         view.dispatch_action(RecentFiles);
@@ -390,9 +386,6 @@ mod tests {
             assert!(!w.is_action_available(&FitPage, cx));
             assert!(w.is_action_available(&CombineFiles, cx));
         });
-        view.dispatch_action(OpenSample);
-        draw(&mut view);
-        view.update(|_, cx| assert_eq!(editor.read(cx).active, sample));
     }
 
     #[gpui::test]
@@ -404,7 +397,7 @@ mod tests {
         });
         let mut editor = None;
         let window = cx.open_window(size(px(1000.), px(800.)), |window, cx| {
-            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+            let view = cx.new(|cx| Editor::with_test_document(window, cx));
             editor = Some(view.clone());
             Root::new(view, window, cx)
         });

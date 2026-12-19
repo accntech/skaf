@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn move_tool_selects_imported_image_and_qr_on_guide_cover(cx: &mut TestAppContext) {
+fn move_tool_selects_imported_image_and_qr(cx: &mut TestAppContext) {
     let (editor, mut view) = picture_view(cx, false);
     let mut file = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
     image::RgbImage::new(160, 160)
@@ -9,7 +9,9 @@ fn move_tool_selects_imported_image_and_qr_on_guide_cover(cx: &mut TestAppContex
         .unwrap();
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.dispatch(Command::Example, w, cx);
+            let bytes = e.session.create_blank(612., 792., 1).unwrap();
+            let id = e.session.open_new("Cover.pdf", bytes).unwrap();
+            e.switch(Some(id), cx);
             e.stage_image(file.path(), w, cx).unwrap();
         });
     });

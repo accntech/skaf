@@ -36,7 +36,6 @@ use workspace::{Tabs, View, Zoom};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use commands::{Command, Pick};
 use dialogs::{Dialog, Form, SettingsSection};
-use document::{EXAMPLE, GUIDE};
 use gpui::{prelude::*, *};
 use gpui_component::{
     Root, Theme,
@@ -278,11 +277,6 @@ impl Editor {
         } else {
             use crate::preferences::Startup;
             match editor.prefs.startup {
-                Startup::Sample
-                    if editor.prefs.remember_recent && editor.prefs.recent.is_empty() =>
-                {
-                    editor.dispatch(Command::Example, window, cx);
-                }
                 Startup::New => editor.dispatch(Command::New, window, cx),
                 Startup::Restore if editor.prefs.remember_recent => {
                     let paths = editor
@@ -294,7 +288,7 @@ impl Editor {
                         .collect();
                     editor.enqueue(paths, window, cx);
                 }
-                Startup::Home | Startup::Sample | Startup::Restore => {}
+                Startup::Home | Startup::Restore => {}
             }
         }
         editor
@@ -361,6 +355,28 @@ impl Editor {
     }
 }
 
+#[cfg(test)]
+impl Editor {
+    fn with_test_document(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self::with_test_document_and_preferences(Preferences::default(), window, cx)
+    }
+
+    fn with_test_document_and_preferences(
+        prefs: Preferences,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut editor = Self::new(vec![], prefs, window, cx);
+        let pdf = editor.session.create_blank(612., 792., 6).unwrap();
+        let id = editor
+            .session
+            .open("Test document.pdf", None, pdf, None)
+            .unwrap();
+        editor.switch(Some(id), cx);
+        editor
+    }
+}
+
 actions!(
     skaf,
     [
@@ -408,8 +424,7 @@ actions!(
         MinimizeWindow,
         ZoomWindow,
         PreviousTab,
-        NextTab,
-        OpenSample
+        NextTab
     ]
 );
 

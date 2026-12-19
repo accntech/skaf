@@ -8,7 +8,7 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -107,7 +107,7 @@ fn focus_motion_view(cx: &mut TestAppContext) -> (VisualTestContext, gpui::Entit
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -359,7 +359,7 @@ fn focus_fades_pass_scroll_through_and_leave_with_the_reader(cx: &mut TestAppCon
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -404,7 +404,7 @@ fn focus_toolbar_floats_over_continuous_pages_and_restores_single_page(cx: &mut 
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1720.), px(1080.)), |w, cx| {
-        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

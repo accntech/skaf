@@ -389,11 +389,24 @@ mod tests {
     }
 
     #[test]
-    fn sample_title_can_be_turned_and_edited_again_after_saving() {
+    fn title_can_be_turned_and_edited_again_after_saving() {
         let mut session = Session::new();
-        let bytes = include_bytes!("../../assets/Alpine Field Notes.pdf");
-        let mut id = session.open("sample.pdf", None, bytes.to_vec().into(), None).unwrap();
-        let title = |b: &TextBlock| b.editor_text.contains("Alpine");
+        let bytes = Pdf::new()
+            .objs([
+                "<< /Type /Catalog /Pages 2 0 R >>",
+                "<< /Type /Pages /Kids [3 0 R] /Count 1 /MediaBox [0 0 612 792] >>",
+                "<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F 5 0 R >> >> >>",
+            ])
+            .stream(
+                "",
+                "BT /F 89 Tf 1 0 0 1 50 642 Tm (Project) Tj ET
+                 BT /F 89 Tf 1 0 0 1 49 560 Tm (Status Report) Tj ET
+                 BT /F 12 Tf 1 0 0 1 58 522 Tm (Untouched caption) Tj ET",
+            )
+            .obj("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding >>")
+            .build();
+        let mut id = session.open("title.pdf", None, bytes.into(), None).unwrap();
+        let title = |b: &TextBlock| b.editor_text.contains("Project");
         let before = session.get(id).unwrap().text_blocks(0);
         let [x, y, r, t] = before.iter().find(|b| title(b)).unwrap().rect;
         for rotation in [-8., 0.] {

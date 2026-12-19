@@ -34,7 +34,6 @@ pub enum Pick {
 #[derive(Clone)]
 pub enum Command {
     Home,
-    Example,
     Recent(PathBuf),
     RemoveRecent(PathBuf),
     ClearRecent,
@@ -184,7 +183,6 @@ impl Editor {
         match cmd {
             Alignment(_) => unreachable!("handled before PDF edits"),
             Home => self.switch(None, cx),
-            Example => self.open_example_document(cx)?,
             Recent(path) => self.enqueue(vec![path], window, cx),
             RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {

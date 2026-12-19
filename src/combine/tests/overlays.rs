@@ -273,7 +273,8 @@ fn a_late_file_picker_cannot_add_sources_to_a_reopened_workspace(cx: &mut TestAp
     let (editor, mut view) = empty_workspace(cx);
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("picked.pdf");
-    std::fs::write(&file, document::GUIDE).unwrap();
+    let bytes = document::session().create_blank(300., 400., 1).unwrap();
+    std::fs::write(&file, bytes.as_slice()).unwrap();
     click(&mut view, "combine-empty-add");
     assert!(cx.did_prompt_for_paths());
     let current = view.update(|w, cx| {

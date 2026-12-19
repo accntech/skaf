@@ -11,7 +11,7 @@ use std::path::PathBuf;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) enum Startup {
     #[default]
-    Sample,
+    #[serde(alias = "Sample")]
     Home,
     Restore,
     New,
@@ -53,7 +53,7 @@ pub struct Preferences {
 impl Default for Preferences {
     fn default() -> Self {
         Self {
-            startup: Startup::Sample,
+            startup: Startup::Home,
             open_tabs: vec![],
             remember_recent: true,
             recent_limit: 12,
@@ -226,6 +226,12 @@ mod tests {
         assert_eq!(canvas_color(" "), Ok(None));
         assert!(Field::Quality.parse("101").is_err());
         assert!(Field::Dpi.parse("1201").is_err());
+    }
+
+    #[test]
+    fn old_sample_startup_setting_opens_home() {
+        let preferences: Preferences = serde_json::from_str(r#"{"startup":"Sample"}"#).unwrap();
+        assert_eq!(preferences.startup, Startup::Home);
     }
 
     #[test]
