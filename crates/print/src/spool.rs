@@ -87,12 +87,7 @@ thread_local! {
 
 #[cfg(windows)]
 pub(crate) fn missing_print_dll_in(system: &std::path::Path) -> Option<&'static str> {
-    for name in PRINT_DLLS {
-        if !system.join(name).is_file() {
-            return Some(name);
-        }
-    }
-    None
+    PRINT_DLLS.into_iter().find(|name| !system.join(name).is_file())
 }
 
 fn required_libraries() -> Result<(), PrintError> {

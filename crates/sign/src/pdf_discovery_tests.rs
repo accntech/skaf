@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 const STAMP: &str = "<< /Type /Sig /SubFilter /ETSI.RFC3161 /ByteRange [0 1 2 1] >>";
 
-fn fixture(extra: &[&str]) -> Document {
+fn fixture_bytes(extra: &[&str]) -> Arc<Vec<u8>> {
     let mut objects = vec!["<< /Type /Catalog /Pages 2 0 R /Unknown 3 0 R >>", "<< /Type /Pages /Kids [] /Count 0 >>"];
     objects.extend_from_slice(extra);
     let mut bytes = b"%PDF-1.7\n".to_vec();
@@ -19,7 +19,11 @@ fn fixture(extra: &[&str]) -> Document {
         bytes.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
     }
     bytes.extend_from_slice(format!("trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n", objects.len() + 1).as_bytes());
-    Document::open(Arc::new(bytes)).unwrap()
+    Arc::new(bytes)
+}
+
+fn fixture(extra: &[&str]) -> Document {
+    Document::open(fixture_bytes(extra)).unwrap()
 }
 
 fn stamp() -> Dict {
@@ -291,13 +295,13 @@ fn overlay_cache_is_bounded_and_new_documents_take_the_fallback() {
     assert_eq!(scans(&cache), 4);
 }
 
-/// Local, read-only corpus diagnostic; intentionally separate from ordinary timing.
-/// The source PDF is never copied into the repository or written by this probe.
+/// Use a timestamp fixture by default. An optional local corpus file is only read.
 #[test]
-#[ignore = "set SKAF_SIGNATURE_PROBE_SOURCE to a local PDF; parent coordinates resource use"]
 fn real_file_discovery_cache_diagnostic() {
-    let path = std::env::var_os("SKAF_SIGNATURE_PROBE_SOURCE").expect("SKAF_SIGNATURE_PROBE_SOURCE");
-    let bytes = Arc::new(std::fs::read(path).unwrap());
+    let bytes = match std::env::var_os("SKAF_SIGNATURE_PROBE_SOURCE") {
+        Some(path) => Arc::new(std::fs::read(path).unwrap()),
+        None => fixture_bytes(&[STAMP, "<< /Type /Example >>"]),
+    };
     let doc = Document::open(bytes.clone()).unwrap();
     let mut objects = 0usize;
     let mut candidates = 0usize;

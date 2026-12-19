@@ -128,6 +128,16 @@ fn common_tool_names_find_the_intended_command() {
     assert!(super::matching_tools(false, "marker").is_empty());
 }
 
+fn backdrop_opacity(w: &gpui::Window) -> f32 {
+    w.rendered_scene()
+        .quads
+        .iter()
+        .filter(|q| q.bounds.size == w.viewport_size().scale(w.scale_factor()))
+        .filter_map(|q| q.background.as_solid())
+        .find(|color| color.l == 0. && color.a < 1.)
+        .map_or(0., |color| color.a)
+}
+
 #[gpui::test]
 fn dialog_fade_is_continuous_when_interrupted(cx: &mut TestAppContext) {
     cx.update(|cx| {
@@ -160,13 +170,7 @@ fn dialog_fade_is_continuous_when_interrupted(cx: &mut TestAppContext) {
                 });
             }
             w.draw(cx).clear(cx);
-            w.rendered_scene()
-                .quads
-                .iter()
-                .filter(|q| q.bounds.size == w.viewport_size().scale(w.scale_factor()))
-                .filter_map(|q| q.background.as_solid())
-                .find(|color| color.l == 0. && color.a < 1.)
-                .map_or(0., |color| color.a)
+            backdrop_opacity(w)
         })
     };
     assert_eq!(frame(0, Some(Command::New)), 0.);
@@ -185,12 +189,18 @@ fn dialog_fade_is_continuous_when_interrupted(cx: &mut TestAppContext) {
 }
 
 #[test]
-#[ignore = "requires a graphics device for GPUI scene capture"]
 fn dialogs_dim_the_workspace_without_a_snapshot() -> anyhow::Result<()> {
+    let capture = std::env::var("SKAF_TEST_GPU").as_deref() == Ok("1");
     let mut cx = gpui::HeadlessAppContext::with_platform(
         gpui_platform::current_text_system(),
         std::sync::Arc::new(crate::icons::SolarIcons),
-        gpui_platform::current_headless_renderer,
+        move || {
+            if capture {
+                gpui_platform::current_headless_renderer()
+            } else {
+                Ok(None)
+            }
+        },
     );
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -254,18 +264,29 @@ fn dialogs_dim_the_workspace_without_a_snapshot() -> anyhow::Result<()> {
     assert!(!draw(&mut cx, Some(Command::Dismiss))?);
     cx.update(|cx| cx.set_reduce_motion(false));
     assert!(draw(&mut cx, Some(Command::Ask(Form::Commands)))?);
-    // Sample the rendered workspace outside the card during a normal entrance.
-    let brightness = |cx: &mut gpui::HeadlessAppContext| -> anyhow::Result<u8> {
-        Ok(cx.capture_screenshot(window.into())?.get_pixel(16, 300)[0])
+    // Inspect the scene on every platform. Also check actual composited pixels
+    // when running with a graphics device.
+    let sample = |cx: &mut gpui::HeadlessAppContext| -> anyhow::Result<_> {
+        let opacity = cx.update_window(window.into(), |_, w, _| backdrop_opacity(w))?;
+        let brightness = capture
+            .then(|| {
+                cx.capture_screenshot(window.into())
+                    .map(|image| image.get_pixel(16, 300)[0])
+            })
+            .transpose()?;
+        Ok((opacity, brightness))
     };
-    let start = brightness(&mut cx)?;
+    let (start, first) = sample(&mut cx)?;
     cx.advance_clock(std::time::Duration::from_millis(48));
     assert!(draw(&mut cx, None)?);
-    let middle = brightness(&mut cx)?;
+    let (middle, second) = sample(&mut cx)?;
     cx.advance_clock(std::time::Duration::from_millis(147));
     assert!(draw(&mut cx, None)?);
-    let end = brightness(&mut cx)?;
-    assert!(start > middle && middle > end, "{start} → {middle} → {end}");
+    let (end, third) = sample(&mut cx)?;
+    assert!(start < middle && middle < end, "{start} → {middle} → {end}");
+    if let (Some(a), Some(b), Some(c)) = (first, second, third) {
+        assert!(a > b && b > c, "{a} → {b} → {c}");
+    }
     Ok(())
 }
 

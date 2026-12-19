@@ -3136,9 +3136,8 @@ fn japanese_fallback_reports_the_face_after_save_and_reopen() {
 }
 
 #[test]
-#[ignore = "manual mixed-script rewrite timing probe; run with --ignored --nocapture"]
 fn mixed_script_paragraph_rewrite_timing_probe() {
-    assert!(skaf_fonts::document_japanese_font().is_some(), "the timing probe requires the release-pinned craft-fonts input");
+    // Bundled Inter covers the Cyrillic run even in builds without optional Japanese faces.
     for (repeats, width) in [(32, 480.0), (512, 480.0), (2048, 480.0), (512, 14_400.0)] {
         let draft = "The quick brown fox шалом ".repeat(repeats);
         let mut samples = Vec::new();
@@ -3155,7 +3154,9 @@ fn mixed_script_paragraph_rewrite_timing_probe() {
             let start = std::time::Instant::now();
             text::rewrite_block(&mut doc, 0, 0, Some(&draft), &style).unwrap();
             samples.push(start.elapsed().as_micros());
-            assert!(text::text_lines(&doc, 0).unwrap().iter().any(|line| line.base_font == "Helvetica"));
+            let lines = text::text_lines(&doc, 0).unwrap();
+            assert!(lines.iter().any(|line| line.base_font == "Helvetica" && line.text.contains("fox")));
+            assert_eq!(lines.iter().map(|line| line.text.matches("шалом").count()).sum::<usize>(), repeats);
             std::hint::black_box(doc);
         }
         samples.sort_unstable();

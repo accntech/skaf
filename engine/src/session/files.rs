@@ -7,12 +7,14 @@ use super::{
 /// Why printer's marks were refused for a print that goes as pictures.
 const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are, not as pictures: leave out as_image and app-managed colour (a document that allows only low-resolution printing always prints as pictures)";
 
+type OfficeConverter = fn(&str, &[u8]) -> Result<Vec<u8>, skaf_create::CreateError>;
+
 /// Whether a conversion may launch an Office application (seconds, in another
 /// process) or must refuse it because the caller is on the frame thread.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy)]
 enum Office {
     Convert,
-    PreferMicrosoft,
+    Desktop(OfficeConverter),
     Refuse,
 }
 
@@ -99,21 +101,19 @@ impl Session {
                 "{name}: this file type can't be converted; use a PDF, an image, a .txt file or a Word, Excel or PowerPoint file"
             )));
         };
-        if kind == SourceKind::Office && office == Office::Refuse {
-            return Err(EditError::Source(format!(
-                "{name}: Word, Excel and PowerPoint files can't be added here yet; open it with File ▸ Open, which converts it to a PDF"
-            )));
-        }
         let title = name.rsplit_once('.').map_or(name, |(s, _)| s);
         // Image decoders read untrusted bytes: a panic in one must not take the app down.
         let created = guard(|| match kind {
             SourceKind::Pdf => open_source(name, bytes).map(|_| bytes.clone()),
             SourceKind::Image => self.create_from_images_with(&[(name.to_string(), bytes.to_vec())], ImageResolution::Embedded, page),
             SourceKind::Text => self.create_from_text(title, &decode_text(bytes)),
-            SourceKind::Office if office == Office::PreferMicrosoft => {
-                crate::sources::office_to_pdf_with(name, bytes, skaf_create::office_to_pdf_prefer_microsoft)
-            }
-            SourceKind::Office => office_to_pdf(name, bytes),
+            SourceKind::Office => match office {
+                Office::Desktop(convert) => crate::sources::office_to_pdf_with(name, bytes, convert),
+                Office::Convert => office_to_pdf(name, bytes),
+                Office::Refuse => Err(EditError::Source(format!(
+                    "{name}: Word, Excel and PowerPoint files can't be added here yet; open it with File ▸ Open, which converts it to a PDF"
+                ))),
+            },
         })
         .map_err(|_| EditError::Source(format!("{name}: the file could not be read")))?;
         Ok((kind, created?))
@@ -160,7 +160,16 @@ impl Session {
 
     /// [`Self::as_pdf`] for the desktop Combine Files workspace, which can automate Microsoft Office.
     pub fn as_pdf_for_desktop_combine(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
-        self.as_pdf_with(name, bytes, Office::PreferMicrosoft)
+        self.as_pdf_for_desktop_combine_with(name, bytes, skaf_create::office_to_pdf_prefer_microsoft)
+    }
+
+    pub(crate) fn as_pdf_for_desktop_combine_with(
+        &self,
+        name: &str,
+        bytes: &Arc<Vec<u8>>,
+        convert: OfficeConverter,
+    ) -> Result<Arc<Vec<u8>>, EditError> {
+        self.as_pdf_with(name, bytes, Office::Desktop(convert))
     }
 
     /// [`Self::as_pdf`] on the frame thread: Office documents are refused, as

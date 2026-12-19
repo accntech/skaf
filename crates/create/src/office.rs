@@ -492,32 +492,92 @@ mod tests {
             assert!(error.to_string().contains("LibreOffice"), "{error}");
         }
 
+        // Only the explicitly selected subprocess runs a simulated converter. Each
+        // command has its own temporary working directory, including the grandchild.
+        const ROLE: &str = "SKAF_TEST_OFFICE_ROLE";
+        const CHUNK: usize = 64 * 1024;
+
+        fn stand_in(role: &str, dir: &Path) -> std::process::Command {
+            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+            command.args(["--exact", "office::tests::native::a_converter_can_exit_successfully", "--nocapture"]).env(ROLE, role).current_dir(dir);
+            command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            command
+        }
+
+        fn simulate_converter(role: &str) {
+            use std::io::Write;
+            match role {
+                "finish" => std::fs::File::create_new("done").unwrap().write_all(b"ok").unwrap(),
+                "hang" => std::thread::sleep(Duration::from_secs(60)),
+                "parent" | "hanging-parent" => {
+                    let child = if role == "parent" { "beat" } else { "keep-beating" };
+                    assert!(stand_in(child, Path::new(".")).status().unwrap().success());
+                }
+                "beat" | "keep-beating" => {
+                    let mut file = std::fs::OpenOptions::new().create(true).append(true).open("heartbeat").unwrap();
+                    for _ in 0..if role == "beat" { 1 } else { 1200 } {
+                        file.write_all(b".").unwrap();
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                }
+                "fill" | "overflow" => {
+                    let mut file = std::fs::File::create_new("document.pdf").unwrap();
+                    let chunk = vec![0u8; CHUNK];
+                    for _ in 0..if role == "fill" { 4 } else { 6000 } {
+                        file.write_all(&chunk).unwrap();
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                }
+                _ => panic!("unknown converter role {role}"),
+            }
+        }
+
+        fn assert_completed(role: &str, dir: &Path, limit: u64) {
+            let run = run_limited(stand_in(role, dir), Duration::from_secs(30), Some((dir, limit)));
+            assert!(matches!(run, Ok(Run::Exited(status)) if status.success()));
+        }
+
+        #[test]
+        fn a_converter_can_exit_successfully() {
+            if let Ok(role) = std::env::var(ROLE) {
+                return simulate_converter(&role);
+            }
+            let work = WorkDir::new().unwrap();
+            assert_completed("finish", &work.0, 1024);
+            assert_eq!(std::fs::read(work.0.join("done")).unwrap(), b"ok");
+        }
+
         #[test]
         fn a_converter_that_hangs_is_stopped() {
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--ignored", "--exact", "office::tests::native::sleeps_for_a_minute", "--nocapture"]);
-            command.stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let work = WorkDir::new().unwrap();
+            let command = stand_in("hang", &work.0);
             let started = std::time::Instant::now();
             assert!(matches!(run_limited(command, Duration::from_millis(500), None), Ok(Run::TimedOut)));
             assert!(started.elapsed() < Duration::from_secs(30));
         }
 
-        /// The stand-in for a LibreOffice that never finishes (run only by the test above).
         #[test]
-        #[ignore]
-        fn sleeps_for_a_minute() {
-            std::thread::sleep(Duration::from_secs(60));
+        fn a_converter_can_finish_with_its_child() {
+            let work = WorkDir::new().unwrap();
+            assert_completed("parent", &work.0, 1024);
+            assert_eq!(std::fs::read(work.0.join("heartbeat")).unwrap(), b".");
         }
 
-        /// Where the stand-ins below write their heartbeat.
-        const HEARTBEAT: &str = "SKAF_TEST_OFFICE_HEARTBEAT";
+        #[test]
+        fn a_converter_can_append_to_an_existing_file() {
+            let work = WorkDir::new().unwrap();
+            let path = work.0.join("heartbeat");
+            std::fs::write(&path, b"start").unwrap();
+            assert_completed("beat", &work.0, 6);
+            assert_eq!(std::fs::read(path).unwrap(), b"start.");
+        }
 
-        /// This test binary run as one of its own ignored tests, with the heartbeat file set.
-        fn stand_in(test: &str, heartbeat: &Path) -> std::process::Command {
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--ignored", "--exact", test, "--nocapture"]).env(HEARTBEAT, heartbeat);
-            command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            command
+        #[test]
+        fn a_converter_can_write_exactly_the_output_limit() {
+            let work = WorkDir::new().unwrap();
+            let limit = (4 * CHUNK) as u64;
+            assert_completed("fill", &work.0, limit);
+            assert_eq!(folder_size(&work.0), limit);
         }
 
         /// `soffice` starts `soffice.bin` as its own child: a timeout must stop both, or the
@@ -526,7 +586,7 @@ mod tests {
         fn a_timeout_stops_the_processes_the_converter_started() {
             let work = WorkDir::new().unwrap();
             let heartbeat = work.0.join("heartbeat");
-            let parent = stand_in("office::tests::native::starts_a_child_that_keeps_beating", &heartbeat);
+            let parent = stand_in("hanging-parent", &work.0);
             assert!(matches!(run_limited(parent, Duration::from_secs(5), None), Ok(Run::TimedOut)));
             let beats = || std::fs::metadata(&heartbeat).map_or(0, |m| m.len());
             // A killed process may take a moment to go.
@@ -537,42 +597,12 @@ mod tests {
             assert_eq!(beats(), after_kill, "the grandchild was stopped with its parent");
         }
 
-        /// The stand-in for `soffice`: starts [`beats_until_stopped`] and waits (run only by the
-        /// test above).
-        #[test]
-        #[ignore]
-        fn starts_a_child_that_keeps_beating() {
-            let Some(heartbeat) = std::env::var_os(HEARTBEAT) else { return };
-            let mut child = stand_in("office::tests::native::beats_until_stopped", Path::new(&heartbeat)).spawn().unwrap();
-            std::thread::sleep(Duration::from_secs(60));
-            let _ = child.kill();
-            let _ = child.wait();
-        }
-
-        /// The stand-in for `soffice.bin`: appends to the heartbeat file every 50 ms for a minute.
-        #[test]
-        #[ignore]
-        fn beats_until_stopped() {
-            use std::io::Write;
-            let Some(heartbeat) = std::env::var_os(HEARTBEAT) else { return };
-            let mut file = std::fs::OpenOptions::new().create(true).append(true).open(heartbeat).unwrap();
-            for _ in 0..1200 {
-                file.write_all(b".").unwrap();
-                std::thread::sleep(Duration::from_millis(50));
-            }
-        }
-
-        /// Where the stand-in below writes.
-        const FILL_DIR: &str = "SKAF_TEST_OFFICE_FILL_DIR";
-
         /// A converter that writes without end is stopped as soon as its output passes the
         /// limit, not after it has run out its time.
         #[test]
         fn a_converter_whose_output_grows_past_the_limit_is_stopped() {
             let work = WorkDir::new().unwrap();
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["--ignored", "--exact", "office::tests::native::writes_without_end", "--nocapture"]).env(FILL_DIR, &work.0);
-            command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            let command = stand_in("overflow", &work.0);
             let limit = 256 * 1024;
             let started = std::time::Instant::now();
             let run = run_limited(command, Duration::from_secs(60), Some((&work.0, limit)));
@@ -584,21 +614,6 @@ mod tests {
             assert!(after_kill > limit, "the stand-in had written past the limit");
             std::thread::sleep(Duration::from_secs(1));
             assert_eq!(folder_size(&work.0), after_kill, "the converter was stopped");
-        }
-
-        /// The stand-in for a LibreOffice that fills the disk: 64 KiB every 10 ms for a minute
-        /// (run only by the test above).
-        #[test]
-        #[ignore]
-        fn writes_without_end() {
-            use std::io::Write;
-            let Some(dir) = std::env::var_os(FILL_DIR) else { return };
-            let mut file = std::fs::File::create(Path::new(&dir).join("document.pdf")).unwrap();
-            let chunk = vec![0u8; 64 * 1024];
-            for _ in 0..6000 {
-                file.write_all(&chunk).unwrap();
-                std::thread::sleep(Duration::from_millis(10));
-            }
         }
 
         #[test]

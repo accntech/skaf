@@ -54,20 +54,27 @@ fn invalid_field() -> PrintError {
 
 #[cfg(windows)]
 pub(super) fn job(requested: &Job) -> Cow<'_, Job> {
+    job_with(requested, craft_print::rgb::default_printer, craft_print::rgb::default_settings, craft_print::two_sided)
+}
+
+fn job_with(
+    requested: &Job,
+    default_printer: impl FnOnce() -> craft_print::rgb::Result<Option<String>>,
+    default_settings: impl FnOnce(&str) -> craft_print::rgb::Result<craft_print::rgb::DevMode>,
+    two_sided: impl FnOnce(&str) -> Option<bool>,
+) -> Cow<'_, Job> {
     resolve(requested, |name| {
         let failed = |error| PrintError::Spool(format!("could not read the printer's two-sided default: {error}"));
         let destination = if let Some(name) = name {
             name.to_owned()
         } else {
-            craft_print::rgb::default_printer()
-                .map_err(failed)?
-                .ok_or_else(|| PrintError::Spool("there is no default printer; choose a printer".into()))?
+            default_printer().map_err(failed)?.ok_or_else(|| PrintError::Spool("there is no default printer; choose a printer".into()))?
         };
-        let preferred = match craft_print::rgb::default_settings(&destination) {
+        let preferred = match default_settings(&destination) {
             Ok(devmode) => duplex(&devmode),
             Err(error) => Err(failed(error)),
         };
-        let duplex = supported_default(driver_default(preferred), || craft_print::two_sided(&destination));
+        let duplex = supported_default(driver_default(preferred), || two_sided(&destination));
         Ok((destination, duplex))
     })
 }
@@ -124,10 +131,18 @@ mod tests {
     #[test]
     fn system_default_queue_is_resolved_once_and_pinned_to_the_job() {
         let original = Job::default();
-        let resolved = resolve(&original, |selected| {
-            assert_eq!(selected, None);
-            Ok(("System default".into(), Some(Duplex::ShortEdge)))
-        });
+        let resolved = job_with(
+            &original,
+            || Ok(Some("System default".into())),
+            |name| {
+                assert_eq!(name, "System default");
+                Ok(settings(0x1000, 3))
+            },
+            |name| {
+                assert_eq!(name, "System default");
+                Some(true)
+            },
+        );
         assert_eq!(resolved.printer.as_deref(), Some("System default"));
         assert_eq!(resolved.duplex, Some(Duplex::ShortEdge));
     }
@@ -180,19 +195,40 @@ mod tests {
         assert_eq!(supported_default(None, || panic!("unspecified needs no capability query")), None);
     }
 
-    /// Reads settings only: never submits a job or changes the printer's preferences.
-    #[cfg(windows)]
     #[test]
-    #[ignore = "needs SKAF_PRINT_TEST_PRINTER naming an installed Windows printer; sends no job"]
-    fn installed_windows_printer_default_is_carried_explicitly() {
-        let printer = std::env::var("SKAF_PRINT_TEST_PRINTER").unwrap();
-        let original = Job { printer: Some(printer.clone()), ..Job::default() };
-        let expected = supported_default(duplex(&craft_print::rgb::default_settings(&printer).unwrap()).unwrap(), || {
-            super::super::printers().into_iter().find(|p| p.name == printer).and_then(|p| p.two_sided)
-        });
-        let resolved = job(&original);
-        assert_eq!(resolved.printer.as_deref(), Some(printer.as_str()));
-        assert_eq!(resolved.duplex, expected);
-        eprintln!("native Windows default: {expected:?}; resolved job: {:?}", resolved.duplex);
+    fn selected_windows_printer_default_is_carried_explicitly() {
+        let original = Job { printer: Some("Selected".into()), ..Job::default() };
+        for (support, expected) in [(Some(true), Some(Duplex::LongEdge)), (Some(false), None), (None, None)] {
+            let resolved = job_with(
+                &original,
+                || panic!("an explicit printer must bypass the system default"),
+                |name| {
+                    assert_eq!(name, "Selected");
+                    Ok(settings(0x1000, 2))
+                },
+                |name| {
+                    assert_eq!(name, "Selected");
+                    support
+                },
+            );
+            assert_eq!(resolved.printer, original.printer);
+            assert_eq!(resolved.duplex, expected);
+        }
+        assert_eq!(original.duplex, None);
+
+        // An explicitly supplied queue also exercises the real driver. Read settings
+        // only, without submitting a job or changing preferences.
+        #[cfg(windows)]
+        if let Some(printer) = std::env::var_os("SKAF_PRINT_TEST_PRINTER") {
+            let printer = printer.into_string().unwrap();
+            let original = Job { printer: Some(printer.clone()), ..Job::default() };
+            let expected = supported_default(duplex(&craft_print::rgb::default_settings(&printer).unwrap()).unwrap(), || {
+                super::super::printers().into_iter().find(|p| p.name == printer).and_then(|p| p.two_sided)
+            });
+            let resolved = job(&original);
+            assert_eq!(resolved.printer.as_deref(), Some(printer.as_str()));
+            assert_eq!(resolved.duplex, expected);
+            eprintln!("native Windows default: {expected:?}; resolved job: {:?}", resolved.duplex);
+        }
     }
 }

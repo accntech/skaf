@@ -17,6 +17,6 @@ futures-lite = "2"
 
 [dev-dependencies]
 # Exercise the actual portal wire decoder and cancellable worker on every native test host.
-zbus = { version = "6.6.0", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.6.0", default-features = false, features = ["default-rt", "p2p", "proxy", "service"] }
 async-channel = "2"
 futures-lite = "2"

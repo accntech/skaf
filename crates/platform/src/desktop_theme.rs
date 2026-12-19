@@ -361,22 +361,12 @@ mod portal {
         }
 
         #[test]
-        #[cfg(target_os = "linux")]
-        #[ignore = "requires dbus-daemon; uses only a private test session bus"]
         fn private_bus_delayed_read_keeps_queued_changes_and_wakes_idle_tracker() {
             use crate::desktop_theme::DesktopTheme;
-            use std::io::BufRead;
-            use std::process::{Command, Stdio};
             use std::sync::{OnceLock, Weak, mpsc};
             use std::time::{Duration, Instant};
+            use zbus::connection::{Builder, socket::Channel};
 
-            struct Daemon(std::process::Child);
-            impl Drop for Daemon {
-                fn drop(&mut self) {
-                    let _ = self.0.kill();
-                    let _ = self.0.wait();
-                }
-            }
             struct Settings {
                 captured: mpsc::Sender<()>,
                 release: async_channel::Receiver<()>,
@@ -413,26 +403,18 @@ mod portal {
                 .unwrap();
             }
 
-            let child = Command::new("dbus-daemon")
-                .args(["--session", "--nofork", "--print-address=1"])
-                // Abstract sockets disappear with the daemon, even if a test fails.
-                .arg(format!("--address=unix:abstract=skaf-theme-test-{}", std::process::id()))
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()
-                .unwrap();
-            let mut daemon = Daemon(child);
-            let mut address = String::new();
-            std::io::BufReader::new(daemon.0.stdout.take().unwrap()).read_line(&mut address).unwrap();
-            assert!(!address.trim().is_empty());
+            // Exercise the portal interface and production signal stream over a private
+            // pair of D-Bus peers. No session bus, daemon or desktop is needed.
             let (captured, capture_seen) = mpsc::channel();
             let (release, released) = async_channel::bounded(1);
+            let (service, watcher) = Channel::pair();
+            let guid = zbus::Guid::generate();
             let server = futures_lite::future::block_on(
-                zbus::connection::Builder::address(address.trim()).name(DESTINATION).serve_at(PATH, Settings { captured, release: released }).build(),
+                Builder::authenticated_socket(service, guid.clone()).p2p().serve_at(PATH, Settings { captured, release: released }).build(),
             )
             .unwrap();
             let client =
-                futures_lite::future::block_on(zbus::connection::Builder::address(address.trim()).method_timeout(Duration::from_secs(5)).build())
+                futures_lite::future::block_on(Builder::authenticated_socket(watcher, guid).p2p().method_timeout(Duration::from_secs(5)).build())
                     .unwrap();
             let source = Arc::new(OnceLock::<Weak<Shared>>::new());
             let observed = Arc::clone(&source);
@@ -442,10 +424,10 @@ mod portal {
                     wake.send(observed.get().unwrap().upgrade().unwrap().get()).unwrap();
                 },
                 move |shared| async move {
+                    source.set(Arc::downgrade(&shared)).unwrap();
                     watch_connection(&shared, client).await.unwrap();
                 },
             );
-            source.set(Arc::downgrade(&tracker.shared)).unwrap();
             capture_seen.recv_timeout(Duration::from_secs(5)).unwrap();
             emit(&server, 1);
             release.send_blocking(()).unwrap();

@@ -7127,10 +7127,10 @@ fn non_win_ansi_captions_embed_inter_in_the_display_copy_only() {
 }
 
 #[test]
-#[ignore = "timing probe"]
 fn probe_edit_latency_on_a_large_signed_document() {
-    // ~120 MB: one page whose content stream is large.
-    let big: Vec<u8> = (0..120_000_000u32).map(|i| b"0123456789 "[(i % 11) as usize]).collect();
+    // Bound peak memory when running in parallel with other workspace tests.
+    let size = if std::env::var("SKAF_FULL_BENCH").as_deref() == Ok("1") { 120_000_000u32 } else { 4 * 1024 * 1024 };
+    let big: Vec<u8> = (0..size).map(|i| b"0123456789 "[(i % 11) as usize]).collect();
     let mut pdf = b"%PDF-1.7\n".to_vec();
     let mut offs = vec![];
     let objs: Vec<Vec<u8>> = vec![
@@ -7171,6 +7171,10 @@ fn probe_edit_latency_on_a_large_signed_document() {
         let t = std::time::Instant::now();
         s.apply(id, rect_comment(0, [10.0 + k as f64, 10.0, 50.0, 50.0])).unwrap();
         eprintln!("comment edit {k}: {:?}", t.elapsed());
+        let doc = s.get(id).unwrap();
+        assert_eq!(doc.info.annotations.len(), k + 1);
+        assert!(doc.is_signed());
+        assert_eq!(doc.signatures[0].modification, sign::Modification::Allowed(vec![sign::kind::COMMENTS]));
     }
 }
 
@@ -13823,7 +13827,6 @@ fn synthetic_acroform(field_count: usize, calculation_count: usize) -> Vec<u8> {
 }
 
 #[test]
-#[ignore = "manual performance measurement: 3,129 fields, 190 scripts"]
 fn acroform_interaction_benchmark() {
     let bytes = Arc::new(synthetic_acroform(3129, 190));
     // Optional local export for comparing CLI build profiles. Never overwrite an input.
@@ -17986,13 +17989,35 @@ fn office_documents_convert_through_libreoffice_or_explain_why_not() {
 }
 
 #[test]
-#[ignore = "requires an installed Office converter and permission to automate it"]
 fn office_documents_convert_for_desktop_combine() {
+    const REPORT: &[u8] = br"{\rtf1\ansi{\fonttbl{\f0 Georgia;}}\f0\fs24 Quarterly report}";
+    fn export(name: &str, input: &[u8]) -> Result<Vec<u8>, skaf_create::CreateError> {
+        assert_eq!(name, "Report.rtf");
+        assert_eq!(input, REPORT);
+        let pdf = Session::new().create_from_text("Report", "Quarterly report").unwrap();
+        Ok((*pdf).clone())
+    }
+
     let mut s = Session::new();
-    let rtf = Arc::new(br"{\rtf1\ansi{\fonttbl{\f0 Georgia;}}\f0\fs24 Quarterly report}".to_vec());
-    let pdf = s.as_pdf_for_desktop_combine("Report.rtf", &rtf).unwrap();
+    let rtf = Arc::new(REPORT.to_vec());
+    // Desktop automation can prompt for permission. Always exercise the same routing
+    // and PDF validation with a controlled exporter, even without an Office install.
+    let pdf = s.as_pdf_for_desktop_combine_with("Report.rtf", &rtf, export).unwrap();
     let combined = s.open_new("Combined.pdf", pdf).unwrap();
     assert!(page_texts(&s, combined).concat().contains("Quarterly report"));
+    assert!(s.as_pdf_for_desktop_combine_with("Report.rtf", &rtf, |_, _| Ok(b"not a PDF".to_vec())).is_err());
+
+    #[cfg(not(target_arch = "wasm32"))]
+    let live = if std::env::var("SKAF_TEST_NATIVE_OFFICE").as_deref() == Ok("1") {
+        Some(s.as_pdf_for_desktop_combine("Report.rtf", &rtf))
+    } else {
+        skaf_create::libreoffice().map(|_| s.as_pdf_for_desktop_combine_with("Report.rtf", &rtf, skaf_create::office_to_pdf))
+    };
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(pdf) = live {
+        let combined = s.open_new("Converted.pdf", pdf.unwrap()).unwrap();
+        assert!(page_texts(&s, combined).concat().contains("Quarterly report"));
+    }
 }
 
 /// The frame thread never waits for Office automation: Insert, Combine and Create Multiple refuse an

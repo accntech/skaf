@@ -84,8 +84,18 @@ This prepares the [pinned dependencies](../vendor/MAINTENANCE.md) first. The tes
 uses a synthetic signing identity in `tests/data`. For the optional recognition
 assertions, set `SKAF_MODELS` to a directory containing `text-detection.onnx`
 and `text-recognition.onnx` matching the [pinned model hashes](../ATTRIBUTION.toml).
-Run `cargo test --locked --workspace -- --ignored --test-threads=1` separately
-for the large form and signed-document timing probes.
+The large form and signed-document timing probes run in the normal suite.
+The signed-document probe uses a 4 MiB stream to bound memory use during parallel
+runs. To measure the original 120 MB case, run
+`SKAF_FULL_BENCH=1 cargo test --locked --workspace probe_edit_latency_on_a_large_signed_document -- --nocapture`.
+
+The signature discovery test uses a generated PDF unless you set
+`SKAF_SIGNATURE_PROBE_SOURCE` to a local PDF to read. The desktop Combine test
+checks an injected exporter and uses headless LibreOffice when available.
+Set `SKAF_TEST_NATIVE_OFFICE=1` to exercise the desktop converter instead of
+headless LibreOffice. This can launch Microsoft Office and prompt for permission.
+The dialog test checks the rendered scene on every run. Set `SKAF_TEST_GPU=1`
+to check screenshot pixels as well.
 
 ### Dependency audit on 17 December 2026
 
