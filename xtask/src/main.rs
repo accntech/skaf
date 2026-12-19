@@ -31,8 +31,11 @@ enum Task {
         #[arg(long)]
         check: bool,
     },
-    /// Build the app and CLI with the locked workspace dependencies.
+    /// Build the desktop workspace and the independently locked CLI.
     Build {
+        /// Only build the desktop workspace (the macOS packager stages the CLI separately).
+        #[arg(long)]
+        desktop_only: bool,
         #[arg(long)]
         release: bool,
         #[arg(long)]
@@ -44,7 +47,7 @@ enum Task {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<OsString>,
     },
-    /// Collect notices for the native app and CLI build.
+    /// Collect notices for the native desktop build.
     Licenses { output: PathBuf },
     /// Generate the six-page Alpine Field Notes sample document.
     Guide { output: Option<PathBuf> },
@@ -95,6 +98,7 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             check,
         } => patches::prepare(root, flag || offline, check)?,
         Task::Build {
+            desktop_only,
             release,
             offline: flag,
         } => {
@@ -104,6 +108,17 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             }
             if flag {
                 args.push("--offline".into());
+            }
+            if !desktop_only {
+                // The CLI has its own lockfile and must never pick up the desktop patches.
+                let status = Command::new("cargo")
+                    .current_dir(root.join("cli"))
+                    .args(&args)
+                    .status()
+                    .context("Cannot start standalone CLI build")?;
+                if !status.success() {
+                    return Ok(status.code().unwrap_or(1));
+                }
             }
             return run_cargo(root, &args, offline);
         }

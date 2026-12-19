@@ -87,9 +87,9 @@ craft-mime = { path = "vendor/.prepared/craft-mime" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 
 [workspace]
-members = ["cli", "engine", "crates/*"]
-exclude = ["vendor"]
-default-members = [".", "cli", "engine"]
+members = ["engine", "crates/*"]
+exclude = ["vendor", "cli"]
+default-members = [".", "engine"]
 resolver = "3"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -118,7 +118,6 @@ baya-pdf-engine = { path = "engine" }
 baya-pdf-a11y = { path = "crates/a11y" }
 baya-pdf-annot = { path = "crates/annot" }
 baya-pdf-audit = { path = "crates/audit" }
-baya-pdf-automation = { path = "crates/automation" }
 baya-pdf-compare = { path = "crates/compare" }
 baya-pdf-create = { path = "crates/create" }
 baya-pdf-edit = { path = "crates/edit" }
@@ -133,7 +132,6 @@ baya-pdf-ocr = { path = "crates/ocr" }
 baya-pdf-optimize = { path = "crates/optimize" }
 baya-pdf-oracle = { path = "crates/oracle" }
 baya-pdf-organize = { path = "crates/organize" }
-baya-pdf-platform = { path = "crates/platform" }
 baya-pdf-prc-render = { path = "crates/prc-render" }
 baya-pdf-preflight = { path = "crates/preflight" }
 baya-pdf-print = { path = "crates/print" }

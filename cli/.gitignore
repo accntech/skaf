@@ -1,0 +1,4 @@
+!/verification/Cargo.lock
+/verification/target/
+!/verification/prc/Cargo.lock
+/verification/prc/target/

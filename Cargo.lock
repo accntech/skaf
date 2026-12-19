@@ -689,19 +689,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "baya-pdf-cli"
-version = "0.1.0"
-dependencies = [
- "baya-pdf-automation",
- "baya-pdf-engine",
- "baya-pdf-platform",
- "craft",
- "craft-image-codecs",
- "craft-pdf",
- "serde_json",
-]
-
-[[package]]
 name = "baya-pdf-compare"
 version = "0.1.0"
 

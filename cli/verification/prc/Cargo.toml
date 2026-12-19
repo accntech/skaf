@@ -1,0 +1,10 @@
+[package]
+name = "prc_measure"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+bitstream-io = "=4.10.0"
+prc = "=0.3.0"
+
+[workspace]
