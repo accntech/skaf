@@ -31,7 +31,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use skaf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
+use skaf_pdf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
 use skaf_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
 pub use skaf_render::Pixels;
@@ -60,12 +60,12 @@ use pages::{FIND_FIRST_BATCH, FIND_MAX_WARNING_BYTES, FIND_MAX_WARNINGS, extract
 use paths::{child, lexical, write_atomic};
 pub(crate) use paths::{read_input, read_input_bytes};
 #[cfg(test)]
-use skaf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
+use skaf_pdf_engine::input::MAX_INPUT_BYTES as MAX_INPUT;
 
 struct OcrReview {
     handle: u64,
-    guard: skaf_engine::ocr::OcrGuard,
-    pages: Vec<skaf_engine::ocr::OcrPage>,
+    guard: skaf_pdf_engine::ocr::OcrGuard,
+    pages: Vec<skaf_pdf_engine::ocr::OcrPage>,
 }
 
 /// A headless Skaf session driven by tool calls.
@@ -89,7 +89,7 @@ pub struct Automation {
     ocr_reviews: HashMap<DocId, OcrReview>,
     next_ocr_review: u64,
     /// What object_copy copied, for object_paste into any open document.
-    objects_clipboard: Option<skaf_engine::ObjectClipboard>,
+    objects_clipboard: Option<skaf_pdf_engine::ObjectClipboard>,
     /// The header and footer ids handed out, by document (see `documents::HeaderFooterIds`).
     header_footer_ids: HashMap<DocId, documents::HeaderFooterIds>,
     /// The last serial a header and footer id was given; none is given twice.

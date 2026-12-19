@@ -2,7 +2,7 @@
 //! Glyph hit testing, the insertion point, selection and handles live in PDF page space.
 use super::*;
 use handles::{BoxFrame, Control, bounds_of, normalize, unit};
-use skaf_engine::{ParagraphSource, PreparedParagraph, TextFrame};
+use skaf_pdf_engine::{ParagraphSource, PreparedParagraph, TextFrame};
 
 mod deletion;
 mod history;

@@ -21,7 +21,7 @@ use crate::content::handles::{BoxFrame, Control as BoxControl, normalize};
 use controls::Number;
 pub(crate) use resize::measurement;
 use resize::{Frame, SizeFields};
-use skaf_engine::{NoteIcon, Style, render::Annotation};
+use skaf_pdf_engine::{NoteIcon, Style, render::Annotation};
 
 pub(super) const FORMAT_MARKUP_LABEL: &str = "Format annotation";
 

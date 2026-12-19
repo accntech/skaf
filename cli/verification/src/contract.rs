@@ -238,6 +238,8 @@ pub fn source_inventory() -> Result<Value> {
             "storytold/",
             "craft-libs",
             "skaf-engine",
+            "skaf-pdf-engine",
+            "skaf_pdf_engine",
             "skaf-automation",
             "skaf-platform",
         ] {
@@ -315,6 +317,8 @@ pub fn dependency_check(target: &str) -> Result<Value> {
             "storytold/",
             "artcraft",
             "skaf-engine",
+            "skaf-pdf-engine",
+            "skaf_pdf_engine",
             "skaf-automation",
             "skaf-platform",
         ]

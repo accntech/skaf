@@ -44,9 +44,9 @@ use gpui_component::{
 use panels::Panel;
 use preferences::{Preferences, theme::ThemeMode};
 use preview::Preview;
-use skaf_engine::build_info::APP_NAME;
-use skaf_engine::render::PageText;
-use skaf_engine::{DocId, Document, Edit, Session};
+use skaf_pdf_engine::build_info::APP_NAME;
+use skaf_pdf_engine::render::PageText;
+use skaf_pdf_engine::{DocId, Document, Edit, Session};
 use skaf_ui::{color, home::Format as FileFormat};
 use std::{
     cell::Cell,

@@ -4,7 +4,7 @@ mod overlay;
 use super::resize::Grip;
 use super::*;
 use crate::geometry::dimensions;
-use skaf_engine::render::PageInfo;
+use skaf_pdf_engine::render::PageInfo;
 
 type Rect = [f64; 4];
 

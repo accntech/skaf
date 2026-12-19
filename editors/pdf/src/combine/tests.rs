@@ -12,7 +12,7 @@ use gpui::{
     AppContext as _, ExternalPaths, FileDropEvent, Modifiers, MouseButton, TestAppContext,
     VisualTestContext, point, px, size,
 };
-use skaf_engine::{
+use skaf_pdf_engine::{
     SourceKind,
     render::{PageRenderer, RenderRequest},
 };

@@ -1,5 +1,5 @@
 use crate::geometry::{Rect, user_to_view};
-use skaf_engine::{ComponentTarget, PageImage, TextBlock, VectorArtwork, render::PageInfo};
+use skaf_pdf_engine::{ComponentTarget, PageImage, TextBlock, VectorArtwork, render::PageInfo};
 
 pub(super) struct MovedComponent {
     pub(super) target: ComponentTarget,
@@ -111,7 +111,7 @@ mod tests {
 
     #[test]
     fn artwork_reselection_rejects_ambiguous_bounds_and_preserves_annotation_ids() {
-        use skaf_engine::{Edit, Session};
+        use skaf_pdf_engine::{Edit, Session};
         let mut session = Session::new();
         let bytes = crate::content::tests::page_fixture("0 0 1 rg 240 200 100 80 re f");
         let id = session.open_new("Artwork.pdf", bytes).unwrap();

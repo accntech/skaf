@@ -2,7 +2,7 @@
 //! bottom-left coordinates for added images, including QR codes.
 use super::plan::view_to_added;
 use crate::geometry::{Rect, dimensions, view_to_user};
-use skaf_engine::{AddedContent, AddedImage, ContentTarget, Edit, ImageEdit, render::PageInfo};
+use skaf_pdf_engine::{AddedContent, AddedImage, ContentTarget, Edit, ImageEdit, render::PageInfo};
 use std::sync::Arc;
 
 pub(super) enum ImageSource {
@@ -150,7 +150,7 @@ mod tests {
 
     #[test]
     fn new_and_added_images_keep_their_source_and_vectors_use_pdf_space() {
-        use skaf_engine::Session;
+        use skaf_pdf_engine::Session;
         let rect = [10., 20., 50., 80.];
         let mut session = Session::new();
         let bytes = session.create_blank(200., 300., 1).unwrap();

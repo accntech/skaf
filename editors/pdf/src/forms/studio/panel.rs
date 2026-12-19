@@ -52,7 +52,7 @@ pub(super) fn describe(field: &FormField) -> (&'static str, &'static str) {
         FormFieldKind::Text
             if matches!(
                 field.actions.format,
-                skaf_engine::form_scripts::Format::Date(_)
+                skaf_pdf_engine::form_scripts::Format::Date(_)
             ) =>
         {
             Kind::Date

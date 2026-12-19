@@ -1,6 +1,6 @@
 # Skaf development guide
 
-The desktop app is built with Rust and Zed GPUI and uses the [Skaf engine](../engine/README.md) and [backend crates](../crates). The [standalone CLI](../cli/) implements the command and automation interfaces in its own Rust workspace. There is no automation server or remote control endpoint.
+The desktop app is built with Rust and Zed GPUI and uses the [Skaf PDF engine](../engines/pdf/README.md) and [backend crates](../crates). The [standalone CLI](../cli/) implements the command and automation interfaces in its own Rust workspace. There is no automation server or remote control endpoint.
 
 ## Editor packages
 
@@ -73,7 +73,7 @@ The CLI also supports `audit`, `check`, `batch`, `tools` and `run`. The last two
 
 ## Engine limits
 
-Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. See the [desktop engine notes](../engine/README.md) and [CLI compatibility tests](../cli/tests/) for limits on document processing, providers and file operations.
+Document JavaScript starts disabled in desktop, CLI and automation sessions. Trusted automation can explicitly enable it within a script via `js_enabled`. See the [desktop engine notes](../engines/pdf/README.md) and [CLI compatibility tests](../cli/tests/) for limits on document processing, providers and file operations.
 
 ## Scope and verification
 
@@ -101,4 +101,4 @@ The macOS packaging script uses `cargo xtask licenses` to collect notices for th
 
 ## Sources
 
-See the [desktop engine attribution](../engine/NOTICE.md), [original MIT license](../engine/LICENSE-MIT) and [standalone CLI notices](../cli/notices/). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and bundled [Solar icons](../assets/LICENSE-SOLAR).
+See the [desktop engine attribution](../engines/pdf/NOTICE.md), [original MIT license](../engines/pdf/LICENSE-MIT) and [standalone CLI notices](../cli/notices/). The native interface uses [GPUI](https://github.com/zed-industries/gpui), GPUI Component and bundled [Solar icons](../assets/LICENSE-SOLAR).

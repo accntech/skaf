@@ -226,7 +226,7 @@ fn save_as_defaults_to_pdf_and_refuses_misleading_extensions(cx: &mut TestAppCon
 
 #[gpui::test]
 fn restricted_save_as_keeps_pdf_available_without_offering_images(cx: &mut TestAppContext) {
-    use skaf_engine::{Edit, Protection};
+    use skaf_pdf_engine::{Edit, Protection};
     let (mut view, editor) = open(cx, Command::Save(true));
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {

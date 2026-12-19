@@ -1,6 +1,6 @@
 use super::{Args, Automation, Result, Value, failed, json, with_warnings, write_atomic};
 use crate::printing::bad;
-use skaf_engine::{
+use skaf_pdf_engine::{
     DocId, Document, Edit, FieldAction as Action, FieldTrigger, ScriptRun,
     js::{self, FieldFocus, JsOutput, Message, Outcome, Request},
 };
@@ -258,12 +258,12 @@ impl Automation {
                 Ok((name.to_owned(), data))
             })
             .collect::<Result<Vec<_>>>()?;
-        let (content, labels) = skaf_engine::merge_data_files_with_columns(&files).map_err(failed)?;
+        let (content, labels) = skaf_pdf_engine::merge_data_files_with_columns(&files).map_err(failed)?;
         write_atomic(&out, content.as_bytes())?;
         Ok(json!({"columns":labels,"rows":files.len(),"path":out.to_string_lossy()}))
     }
     pub(crate) fn form_detect_fields(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::detect::Kind;
+        use skaf_pdf_engine::detect::Kind;
         let id = self.doc(a)?.id;
         let pages = a.get("pages").map(|_| self.pages(a, "pages")).transpose()?.unwrap_or_default();
         let mut rows = vec![];
@@ -312,7 +312,7 @@ impl Automation {
     }
     pub(crate) fn form_set_actions(&mut self, a: &Args) -> Result<Value> {
         let rows = a.0["actions"].as_array().ok_or_else(|| bad("actions must be an array"))?;
-        let props = skaf_engine::FieldProps { actions: Some(rows.iter().map(read_action).collect::<Result<_>>()?), ..Default::default() };
+        let props = skaf_pdf_engine::FieldProps { actions: Some(rows.iter().map(read_action).collect::<Result<_>>()?), ..Default::default() };
         let edit = Edit::SetFieldProps { name: a.str("field")?.to_owned(), props: Box::new(props) };
         let errors = self.apply_with_warnings(self.doc(a)?.id, edit)?;
         self.form_actions(a).map(|data| with_warnings(data, errors))

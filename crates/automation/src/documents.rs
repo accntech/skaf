@@ -16,7 +16,7 @@ const BOOKMARK_PAGE: usize = 100;
 const MAX_BOOKMARK_PAGE: usize = 1000;
 
 use super::printing::bad;
-use skaf_engine::{HeaderFooter, HeaderFooterMark};
+use skaf_pdf_engine::{HeaderFooter, HeaderFooterMark};
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::Weak;
@@ -137,7 +137,7 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
     pub(crate) fn doc_open(&mut self, a: &Args) -> Result<Value> {
         let input = a.str("path")?;
         let password = a.opt_str("password")?;
-        let parameters = skaf_engine::open_parameters::split(input, |name| self.resolve(name, false).is_ok_and(|path| path.is_file()));
+        let parameters = skaf_pdf_engine::open_parameters::split(input, |name| self.resolve(name, false).is_ok_and(|path| path.is_file()));
         let path = self.resolve(parameters.as_ref().map_or(input, |pair| pair.0.as_str()), false)?;
         let bytes = read_input(&path)?;
         let filename = path.file_name().unwrap_or_default().to_string_lossy();
@@ -174,7 +174,7 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
     }
 
     pub(crate) fn doc_save_with(&mut self, a: &Args, write: impl FnOnce(&Path, &[u8]) -> Result<()>) -> Result<Value> {
-        use skaf_engine::js::DocumentScriptEvent::WillSave;
+        use skaf_pdf_engine::js::DocumentScriptEvent::WillSave;
         let doc = self.doc(a)?;
         let id = doc.id;
         let explicit = a.opt_str("path")?;
@@ -231,7 +231,7 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
         let name = a.str("name")?;
         let old = source.path.as_deref().ok_or_else(|| failed("the document has no file yet: save it with doc_save and a path first"))?;
         self.resolve(old, true)?;
-        if let Some(new) = skaf_engine::rename_target(Path::new(old), name).map_err(failed)? {
+        if let Some(new) = skaf_pdf_engine::rename_target(Path::new(old), name).map_err(failed)? {
             self.resolve(new.to_str().ok_or_else(|| failed("invalid path encoding"))?, true)?;
         }
         let folder = self.roots.as_ref().and_then(|grants| grants.write_root());
@@ -259,7 +259,7 @@ Some(keys)=>keys[index].find(blocks,index).ok_or_else(||bad(format!("paragraph {
         Ok(json!({"unsaved_changes":doc.dirty,"revisions":rows}))
     }
     pub(crate) fn doc_initial_view(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::{InitialLayout as L, Magnification as M, Navigation as N};
+        use skaf_pdf_engine::{InitialLayout as L, Magnification as M, Navigation as N};
         let prior = self.doc(a)?.initial_view();
         let mut view = prior.clone();
         view.navigation = match a.opt_str("navigation")? {
@@ -318,7 +318,7 @@ state[stringify!($field)]=Value::Bool(view.$field);
     }
 
     pub(crate) fn doc_optimize(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::optimize::{Compatibility, Compression};
+        use skaf_pdf_engine::optimize::{Compatibility, Compression};
         let doc = self.doc(a)?;
         let file = self.resolve(a.str("path")?, true)?;
         let target = a
@@ -333,14 +333,15 @@ state[stringify!($field)]=Value::Bool(view.$field);
         let mut discard = vec![];
         if let Some(items) = a.get("discard") {
             for entry in items.as_array().ok_or_else(|| bad("discard must be an array"))? {
-                discard.push(entry.as_str().and_then(skaf_engine::Hidden::from_id).ok_or_else(|| bad(format!("unknown discard category {entry}")))?)
+                discard
+                    .push(entry.as_str().and_then(skaf_pdf_engine::Hidden::from_id).ok_or_else(|| bad(format!("unknown discard category {entry}")))?)
             }
         }
         if !discard.is_empty() && doc.permissions().is_some_and(|p| !p.modify()) {
-            return Err(failed(skaf_engine::EditError::NotPermitted("changes to the document")));
+            return Err(failed(skaf_pdf_engine::EditError::NotPermitted("changes to the document")));
         }
         let mut options = optimization(a)?;
-        let optimize = |config: &skaf_engine::optimize::Settings| self.session.optimized_bytes(doc.id, config, &discard).map_err(failed);
+        let optimize = |config: &skaf_pdf_engine::optimize::Settings| self.session.optimized_bytes(doc.id, config, &discard).map_err(failed);
         let (mut data, mut stats) = optimize(&options)?;
         let mut attempts = 1;
         let mut chosen = None;
@@ -432,13 +433,13 @@ state[stringify!($field)]=Value::Bool(view.$field);
         result["prepared_groups"] = json!(plan.expanded);
         Ok(result)
     }
-    fn mark_file(&self, a: &Args) -> Result<Option<skaf_engine::MarkFile>> {
+    fn mark_file(&self, a: &Args) -> Result<Option<skaf_pdf_engine::MarkFile>> {
         a.opt_str("file")?
             .map(|name| {
                 let file = self.resolve(name, false)?;
                 let page = ordinal(a.opt_int("file_page")?.unwrap_or(1)).unwrap_or_default();
                 let label = file.file_name().unwrap_or_default().to_string_lossy();
-                Ok(skaf_engine::MarkFile { page, name: label.into_owned(), bytes: read_input(&file)?.into() })
+                Ok(skaf_pdf_engine::MarkFile { page, name: label.into_owned(), bytes: read_input(&file)?.into() })
             })
             .transpose()
     }
@@ -468,7 +469,7 @@ state[stringify!($field)]=Value::Bool(view.$field);
         Ok(out)
     }
     pub(crate) fn backdrops(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::Backdrop;
+        use skaf_pdf_engine::Backdrop;
         let doc = self.doc(a)?;
         let pages = self.selection(a, doc.info.pages.len())?;
         let mut rows = vec![];
@@ -484,7 +485,7 @@ state[stringify!($field)]=Value::Bool(view.$field);
     }
 
     pub(crate) fn marks(&mut self, tool: &str, a: &Args) -> Result<Value> {
-        use skaf_engine::{Background, MarkKind, PrinterMarks, Watermark};
+        use skaf_pdf_engine::{Background, MarkKind, PrinterMarks, Watermark};
         let doc = self.doc(a)?;
         let (id, count) = (doc.id, doc.info.pages.len());
         let replace = a.opt_bool("replace")?;
@@ -581,7 +582,7 @@ state[stringify!($field)]=Value::Bool(view.$field);
         Ok(reply)
     }
     pub(crate) fn export(&mut self, tool: &str, a: &Args) -> Result<Value> {
-        use skaf_engine::export::{self, Exporter, ImageFormat};
+        use skaf_pdf_engine::export::{self, Exporter, ImageFormat};
         let doc = self.doc_to_copy(a)?;
         let total = doc.info.pages.len();
         let pages = self.selection(a, total)?;
@@ -653,7 +654,7 @@ state[stringify!($field)]=Value::Bool(view.$field);
         Ok(reply)
     }
     pub(crate) fn doc_protect(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::{Algorithm, Changes, Printing, Protection};
+        use skaf_pdf_engine::{Algorithm, Changes, Printing, Protection};
         let mut rules = Protection { permissions_password: a.opt_str("permissions_password")?.map(String::from), ..Default::default() };
         if rules.permissions_password.is_none() {
             for key in ["printing", "changes", "copy", "accessibility"] {
@@ -681,7 +682,7 @@ rules.$field=match choice{$($name=>$value,)+_=>return Err(bad(format!("unknown {
 }
 const BOXES: [&str; 6] = ["header_left", "header_center", "header_right", "footer_left", "footer_center", "footer_right"];
 fn header(a: &Args) -> Result<HeaderFooter> {
-    use skaf_engine::FontFamily;
+    use skaf_pdf_engine::FontFamily;
     let mut value = HeaderFooter::default();
     for (slot, key) in value.text.iter_mut().zip(BOXES) {
         if let Some(s) = a.opt_str(key)? {
@@ -726,8 +727,8 @@ fn pdf_version(bytes: &Arc<Vec<u8>>, retain: bool, password: Option<&str>) -> Op
     header.max(read())
 }
 
-fn optimization(a: &Args) -> Result<skaf_engine::optimize::Settings> {
-    use skaf_engine::optimize::{Compatibility, Compression, FlatePredictor, MonoCompression, Preset};
+fn optimization(a: &Args) -> Result<skaf_pdf_engine::optimize::Settings> {
+    use skaf_pdf_engine::optimize::{Compatibility, Compression, FlatePredictor, MonoCompression, Preset};
     let preset = a.opt_str("preset")?.unwrap_or("standard");
     let mut cfg = Preset::from_name(preset).ok_or_else(|| bad(format!("unknown preset {preset:?} (standard, mobile)")))?.settings();
     if let Some(ver) = a.opt_str("compatibility")? {

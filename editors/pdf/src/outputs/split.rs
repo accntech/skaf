@@ -4,7 +4,7 @@ use gpui_component::{
     IndexPath,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
-use skaf_engine::{SplitBy, split_ranges};
+use skaf_pdf_engine::{SplitBy, split_ranges};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SplitMode {

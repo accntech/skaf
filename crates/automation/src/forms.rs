@@ -2,8 +2,8 @@
 //! prepare a form (add fields one at a time or as a table, change and delete them).
 
 use serde_json::{Value, json};
-use skaf_engine::form_scripts::{CalcOp, Calculate, Format, NOTATION_NOT_STORABLE, Validate, notation_storable};
-use skaf_engine::{CalculationIssue, Edit, FieldProps, FieldValue, FormField, FormFieldKind, NewField, field_flags};
+use skaf_pdf_engine::form_scripts::{CalcOp, Calculate, Format, NOTATION_NOT_STORABLE, Validate, notation_storable};
+use skaf_pdf_engine::{CalculationIssue, Edit, FieldProps, FieldValue, FormField, FormFieldKind, NewField, field_flags};
 
 use crate::{Args, Automation, Result, ToolError, failed};
 
@@ -61,8 +61,8 @@ fn format_arg(v: &Value) -> Result<Format> {
         _ => return Err(bad(format!("unknown format type {kind:?} (none, number, percent, date, time, zip, zip4, phone, ssn, mask)"))),
     })
 }
-fn look_arg(v: &Value) -> Result<skaf_engine::FieldLookPatch> {
-    use skaf_engine::{BorderStyle, FieldFont, FieldLookPatch};
+fn look_arg(v: &Value) -> Result<skaf_pdf_engine::FieldLookPatch> {
+    use skaf_pdf_engine::{BorderStyle, FieldFont, FieldLookPatch};
     let mut patch = FieldLookPatch::default();
     for (k, val) in v.as_object().ok_or_else(|| bad("appearance must be an object"))? {
         let string = || val.as_str().ok_or_else(|| bad(format!("appearance.{k} must be a string")));
@@ -182,7 +182,7 @@ fn scripts(f: &FormField, row: &mut Value) {
     };
     if let Some(fmt) = summary {
         row["format"] = fmt;
-        row["display"] = json!(f.value.first().map(|s| skaf_engine::form_scripts::format_value(&actions.format, s)))
+        row["display"] = json!(f.value.first().map(|s| skaf_pdf_engine::form_scripts::format_value(&actions.format, s)))
     }
     if let Validate::Range { min, max } = &actions.validate {
         row["validate"] = json!({"max":max,"min":min})
@@ -294,7 +294,7 @@ fn describe(doc: &crate::Document, f: &FormField) -> Value {
         let info = doc.info.pages.get(page?)?;
         Some(crate::comments::rect_to_view(info, w.rect.map(|c| c as f32)))
     });
-    let mut row = json!({"type":name_for(&KINDS,f.kind),"field_id":skaf_engine::js::field_object_id(f.obj),"name":f.name,"page":page.map(|n|n+1),"rotation":primary.map_or(0,|w|w.rotation),"rect":rect,"read_only":f.read_only(),"required":f.has(flags::REQUIRED)});
+    let mut row = json!({"type":name_for(&KINDS,f.kind),"field_id":skaf_pdf_engine::js::field_object_id(f.obj),"name":f.name,"page":page.map(|n|n+1),"rotation":primary.map_or(0,|w|w.rotation),"rect":rect,"read_only":f.read_only(),"required":f.has(flags::REQUIRED)});
     let first = f.value.first();
     row["value"] = match f.kind {
         Kind::CheckBox => json!(first.is_some()),
@@ -439,7 +439,7 @@ impl Automation {
     }
 
     pub(crate) fn form_add_field_table(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::field_table::{self as grid, FieldTable, MAX_COLUMNS, TableColumn, TableError};
+        use skaf_pdf_engine::field_table::{self as grid, FieldTable, MAX_COLUMNS, TableColumn, TableError};
         let doc = self.doc(a)?;
         let page = self.page(a)?;
         let bounds = rect(a)?;
@@ -518,8 +518,11 @@ impl Automation {
                 if let Some((before, object)) = prior {
                     let after = &self.doc(a)?.form;
                     let own = after.iter().find(|f| f.obj == object).map(|f| &f.name);
-                    out["formulas_updated"] =
-                        skaf_engine::form_calculations_changed(&before, after).into_iter().filter(|n| Some(n) != own).map(Value::String).collect();
+                    out["formulas_updated"] = skaf_pdf_engine::form_calculations_changed(&before, after)
+                        .into_iter()
+                        .filter(|n| Some(n) != own)
+                        .map(Value::String)
+                        .collect();
                 }
                 Ok(out)
             }
@@ -553,7 +556,7 @@ impl Automation {
         }
     }
     pub(crate) fn form_tab_order(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::TabOrder::*;
+        use skaf_pdf_engine::TabOrder::*;
         let pages = self.selection(a, self.doc(a)?.info.pages.len())?;
         let mut result = if let Some(key) = a.opt_str("field")? {
             self.apply(a, Edit::MoveInTabOrder { earlier: earlier(a)?, name: key.into() })?
@@ -661,7 +664,7 @@ impl Automation {
         self.apply(a, edit)
     }
     pub(crate) fn doc_export_data(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::DataFormat;
+        use skaf_pdf_engine::DataFormat;
         let target = self.resolve(a.str("path")?, true)?;
         let kind = target
             .extension()
@@ -744,7 +747,7 @@ fn properties(a: &Args, doc: &crate::Document) -> Result<FieldProps> {
     }
     if let Some(style) = a.opt_str("check_style")? {
         props.check_style = Some(
-            skaf_engine::CheckStyle::ALL
+            skaf_pdf_engine::CheckStyle::ALL
                 .into_iter()
                 .find(|item| item.label().eq_ignore_ascii_case(style))
                 .ok_or_else(|| bad(format!("unknown check style {style:?} (check, circle, cross, diamond, square, star)")))?,

@@ -2,7 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn rapid_form_edits_keep_the_page_visible_and_scrolled(cx: &mut TestAppContext) {
-    use skaf_engine::{Edit, NewField};
+    use skaf_pdf_engine::{Edit, NewField};
 
     let (editor, mut view) = open_editor(cx);
     view.update(|w, cx| {
@@ -96,7 +96,7 @@ fn deleting_a_component_keeps_the_current_raster_until_it_rerenders(cx: &mut Tes
 
 #[gpui::test]
 fn save_keeps_the_page_thumbnail_and_pending_ink_visible(cx: &mut TestAppContext) {
-    use skaf_engine::render::Tile;
+    use skaf_pdf_engine::render::Tile;
 
     let (editor, mut view) = open_editor(cx);
     let folder = tempfile::tempdir().unwrap();
@@ -151,7 +151,7 @@ fn save_keeps_the_page_thumbnail_and_pending_ink_visible(cx: &mut TestAppContext
 
 #[gpui::test]
 fn zoomed_history_swaps_the_page_and_detail_together(cx: &mut TestAppContext) {
-    use skaf_engine::render::Tile;
+    use skaf_pdf_engine::render::Tile;
 
     cx.update(|cx| {
         let main = RenderRequest::default();

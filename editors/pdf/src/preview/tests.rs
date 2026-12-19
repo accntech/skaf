@@ -25,7 +25,7 @@ fn stroke() -> canvas::Mark {
 fn add_stroke(editor: &mut Editor, cx: &mut Context<Editor>) {
     editor
         .annotate(
-            skaf_engine::Shape::Ink {
+            skaf_pdf_engine::Shape::Ink {
                 strokes: vec![vec![[12., 24.], [30., 40.]]],
             },
             String::new(),

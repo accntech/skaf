@@ -1,8 +1,8 @@
 use super::{CommentTarget, toolbar_origin};
 use crate::{Command, Edit, Editor, Form, Preferences, Root};
 use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
-use skaf_engine::Shape;
-use skaf_engine::render::{PageRenderer, RenderRequest, RequestKind};
+use skaf_pdf_engine::Shape;
+use skaf_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
 
 #[test]
 fn selection_toolbar_stays_on_the_page_near_top_and_side_edges() {
@@ -114,7 +114,7 @@ fn selected_text_comment_has_quads_author_and_unloaded_page_excerpt(cx: &mut Tes
                 .edit(
                     Edit::AddText {
                         page: 1,
-                        text: skaf_engine::AddedText {
+                        text: skaf_pdf_engine::AddedText {
                             rect: [72., 72., 156., 90.],
                             text: "Read this".into(),
                             size: 14.,
@@ -180,7 +180,7 @@ fn selected_text_comment_has_quads_author_and_unloaded_page_excerpt(cx: &mut Tes
             let id = editor.id().unwrap();
             editor
                 .edit(
-                    Edit::Protect(skaf_engine::Protection {
+                    Edit::Protect(skaf_pdf_engine::Protection {
                         open_password: Some("fixture-reader".into()),
                         permissions_password: Some("fixture-owner".into()),
                         copy: false,

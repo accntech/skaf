@@ -36,7 +36,7 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
             )
             .unwrap();
             e.annotate(
-                skaf_engine::Shape::Note {
+                skaf_pdf_engine::Shape::Note {
                     at: [80., 300.],
                     icon: Default::default(),
                 },

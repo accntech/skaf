@@ -2548,7 +2548,7 @@ fn bookmarks_from_text_styles_nest_the_headings_and_undo() {
     // Nothing chosen, or a style no text is in: refused, nothing changes.
     let err = s.apply(id, Edit::BookmarksFromTextStyles { levels: vec![] }).unwrap_err();
     assert!(err.to_string().contains("at least one bookmark level"), "{err}");
-    let unused = skaf_engine_style(&section, 30.0);
+    let unused = skaf_pdf_engine_style(&section, 30.0);
     let err = s.apply(id, Edit::BookmarksFromTextStyles { levels: vec![unused] }).unwrap_err();
     assert!(err.to_string().contains("no text is set in the chosen styles"), "{err}");
     assert!(s.get(id).unwrap().info.outline.is_empty());
@@ -2563,7 +2563,7 @@ fn bookmarks_from_text_styles_refuse_one_style_for_two_levels() {
     let id = s.open("styled.pdf", None, Arc::new(styled_headings_fixture()), None).unwrap();
     let styles = s.get(id).unwrap().text_styles();
     let (chapter, section) = (styles[0].style.clone(), styles[1].style.clone());
-    let near = skaf_engine_style(&section, section.size + 0.1);
+    let near = skaf_pdf_engine_style(&section, section.size + 0.1);
     for levels in [vec![chapter.clone(), chapter.clone()], vec![chapter.clone(), section.clone(), near]] {
         let n = levels.len();
         let err = s.apply(id, Edit::BookmarksFromTextStyles { levels }).unwrap_err();
@@ -2778,7 +2778,7 @@ fn check_turned_headings(s: &Session, id: DocId, cropped: bool) {
 }
 
 /// `style` at another size.
-fn skaf_engine_style(style: &text_style_bookmarks::TextStyle, size: f64) -> text_style_bookmarks::TextStyle {
+fn skaf_pdf_engine_style(style: &text_style_bookmarks::TextStyle, size: f64) -> text_style_bookmarks::TextStyle {
     text_style_bookmarks::TextStyle { size, ..style.clone() }
 }
 

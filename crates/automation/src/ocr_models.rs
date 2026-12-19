@@ -1,6 +1,6 @@
 //! `ocr_models`: list the OCR model add-ons found under a folder or the default roots.
 
-use skaf_engine::ocr::addons::{DiscoveryNote, OcrModel, VerifyBudget, default_roots, discover_ocr_models_within};
+use skaf_pdf_engine::ocr::addons::{DiscoveryNote, OcrModel, VerifyBudget, default_roots, discover_ocr_models_within};
 
 use std::path::PathBuf;
 

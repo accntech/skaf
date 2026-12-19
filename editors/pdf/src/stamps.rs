@@ -118,7 +118,7 @@ impl Editor {
             let dy = [0.20, 0., -0.20][settings.layout] * f64::from(shortest);
             Edit::AddWatermark {
                 pages,
-                settings: skaf_engine::Watermark {
+                settings: skaf_pdf_engine::Watermark {
                     text: input.to_string(),
                     opacity: ALPHA[settings.opacity],
                     rotation: [45., 0., -45.][settings.style],
@@ -130,7 +130,7 @@ impl Editor {
             }
         } else {
             let start_number = d.form.parse_number(&input)? as u32;
-            let mut settings_pdf = skaf_engine::HeaderFooter {
+            let mut settings_pdf = skaf_pdf_engine::HeaderFooter {
                 start_number,
                 font_size: 11.,
                 ..Default::default()

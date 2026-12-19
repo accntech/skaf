@@ -39,7 +39,7 @@ impl Corners {
         let [width, height] = shape.size;
         let limit = width.min(height) * 0.5;
         let radius = self.radius.min(limit);
-        let segments = skaf_engine::rectangle_corner_profile(self.squircle, radius, limit);
+        let segments = skaf_pdf_engine::rectangle_corner_profile(self.squircle, radius, limit);
         let point_at = |xy| {
             let [x, y] = shape.world(xy);
             origin + point(px(x as f32 * zoom), px(y as f32 * zoom))
@@ -311,7 +311,7 @@ impl Inspector {
                                     path.line_to(at(1., 11.5));
                                     trace_corner(
                                         &mut path,
-                                        skaf_engine::rectangle_corner_segments(squircle),
+                                        skaf_pdf_engine::rectangle_corner_segments(squircle),
                                         |[u, v]| at(1. + 10. * v as f32, 1.5 + 10. * u as f32),
                                     );
                                     path.line_to(at(13., 1.5));

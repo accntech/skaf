@@ -7,12 +7,12 @@ mod validation;
 use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use preset::{is_letter, paper_choices};
 use serde::{Deserialize, Serialize};
-use skaf_engine::print::{
+use skaf_pdf_engine::print::{
     self as pdf, Binding, BookletSubset, Content, Layout, Orientation, PAPERS, PageOrder, SizeMode,
     Subset,
     spool::{Duplex, Printer},
 };
-use skaf_engine::render::PageInfo;
+use skaf_pdf_engine::render::PageInfo;
 
 mod backend;
 mod picker;

@@ -9,7 +9,7 @@ use gpui::{
     AppContext as _, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, px,
     size,
 };
-use skaf_engine::{FormFieldKind, field_flags};
+use skaf_pdf_engine::{FormFieldKind, field_flags};
 
 pub(super) fn studio_window(
     cx: &mut TestAppContext,

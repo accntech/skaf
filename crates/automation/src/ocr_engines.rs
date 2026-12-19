@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 
 #[cfg(not(target_arch = "wasm32"))]
-use skaf_engine::ocr::addons::default_roots;
-use skaf_engine::ocr::{EngineChoice, OcrSettings, addon_manifest, engines, languages};
+use skaf_pdf_engine::ocr::addons::default_roots;
+use skaf_pdf_engine::ocr::{EngineChoice, OcrSettings, addon_manifest, engines, languages};
 
 use super::{Args, Automation, Path, Result, ToolError, Value, file_access, json};
 

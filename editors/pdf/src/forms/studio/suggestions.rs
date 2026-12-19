@@ -1,6 +1,6 @@
 use super::Kind;
 use anyhow::{Context as _, Result, ensure};
-use skaf_engine::{Edit, FormField, NewField};
+use skaf_pdf_engine::{Edit, FormField, NewField};
 use std::collections::BTreeSet;
 
 pub(super) struct Suggestion<'a> {

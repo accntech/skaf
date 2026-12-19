@@ -2,7 +2,7 @@
 //! profiles it can name (`print_color_profiles`).
 
 use serde_json::{Value, json};
-use skaf_engine::print::colour::{self, Intent, ManagedColour, PrinterProfile};
+use skaf_pdf_engine::print::colour::{self, Intent, ManagedColour, PrinterProfile};
 
 use crate::{Args, Automation, Result, failed};
 

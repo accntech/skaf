@@ -1,6 +1,6 @@
 use super::{Args, Automation, DocId, Result, Rule, Status, Value, bad, counts, failed, json, options, status_id, write_atomic};
 use sha2::{Digest, Sha256};
-use skaf_engine::Document;
+use skaf_pdf_engine::Document;
 use std::fmt::Write;
 use std::path::Path;
 const MAX_SIDECAR: u64 = 1 << 20;
@@ -43,7 +43,7 @@ fn decisions(rows: &Value, pages: usize) -> Result<Vec<Value>> {
 }
 fn read_review_sidecar(path: &Path) -> Result<Value> {
     let invalid = || failed("file is not an accessibility review sidecar");
-    let data = skaf_engine::input::read_limited(path, MAX_SIDECAR)
+    let data = skaf_pdf_engine::input::read_limited(path, MAX_SIDECAR)
         .map_err(|e| if e.kind() == std::io::ErrorKind::FileTooLarge { invalid() } else { failed(e) })?;
     let doc: Value = serde_json::from_slice(&data).map_err(|_| invalid())?;
     let hash = doc["sha256"].as_str().ok_or_else(|| failed("review sidecar has no document hash"))?;

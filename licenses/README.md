@@ -8,7 +8,7 @@ When dependencies change, review new licenses and nested data files, especially 
 
 `scripts/package-macos.sh --cli-only` runs the [standalone packager](../cli/verification/src/package.rs). It stages the executable, Skaf license and target-specific notices using the same checks as [preflight](../cli/verification/src/preflight.rs). The archive contains `skaf-cli`, `LICENSE` and `notices/`. The unpacked distribution keeps the latter two inside `dist/skaf-cli-licenses/`. This directory is replaced as a unit, so notices from an older release cannot be mixed into a new one.
 
-The release gate compares both binary and archive hashes with the [qualification record](../cli/QUALIFICATION.json). Debug builds still check the dependency graph, native libraries, notices, and command inventory. Keep old executable and license pairs together for rollback. The independent `cli/` workspace uses its own manifest and lockfile. The desktop attribution comes from `engine/`.
+The release gate compares both binary and archive hashes with the [qualification record](../cli/QUALIFICATION.json). Debug builds still check the dependency graph, native libraries, notices, and command inventory. Keep old executable and license pairs together for rollback. The independent `cli/` workspace uses its own manifest and lockfile. The desktop attribution comes from `engines/pdf/`.
 
 ## Supplementary files
 

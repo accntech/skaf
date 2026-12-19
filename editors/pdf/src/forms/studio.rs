@@ -1,7 +1,7 @@
 //! Form authoring uses native widgets. No changes reach the document during a drag or scan.
 use super::*;
 use inline::widget_rect;
-use skaf_engine::{FieldProps, NewField};
+use skaf_pdf_engine::{FieldProps, NewField};
 
 mod canvas;
 #[cfg(test)]

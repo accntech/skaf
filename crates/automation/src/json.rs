@@ -100,7 +100,7 @@ impl<'v> Args<'v> {
 pub(crate) fn one_based(values: &[i64]) -> Result<Vec<usize>> {
     values.iter().map(|&n| zero(n).ok_or_else(|| invalid(format!("page numbers start at 1 (got {n})")))).collect()
 }
-pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<skaf_engine::text_style_bookmarks::TextStyle>> {
+pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<skaf_pdf_engine::text_style_bookmarks::TextStyle>> {
     let list = a.0["levels"].as_array().ok_or_else(|| invalid("levels must list a style for each bookmark level"))?;
     if !(1..=MAX_STYLE_LEVELS).contains(&list.len()) {
         return Err(invalid(format!("levels must list 1 to {MAX_STYLE_LEVELS} styles")));
@@ -111,12 +111,12 @@ pub(crate) fn text_style_levels(a: &Args) -> Result<Vec<skaf_engine::text_style_
         let Some(font) = v["font"].as_str().filter(|s| !s.is_empty()) else { return Err(bad("font must be a font name from text_styles")) };
         let Some(size) = v["size"].as_f64().filter(|&n| n > 0. && n.is_finite()) else { return Err(bad("size must be a positive number")) };
         let flag = |k| Args(v).opt_bool(k).map(|v| v.unwrap_or_default()).map_err(|_| bad(&format!("{k} must be true or false")));
-        out.push(skaf_engine::text_style_bookmarks::TextStyle { font: font.to_owned(), size, bold: flag("bold")?, italic: flag("italic")? })
+        out.push(skaf_pdf_engine::text_style_bookmarks::TextStyle { font: font.to_owned(), size, bold: flag("bold")?, italic: flag("italic")? })
     }
     Ok(out)
 }
-pub(crate) fn parse_style_ranges(input: Option<&Value>) -> Result<Vec<skaf_engine::RangeStyle>> {
-    use skaf_engine::{FontFamily, RangeStyle};
+pub(crate) fn parse_style_ranges(input: Option<&Value>) -> Result<Vec<skaf_pdf_engine::RangeStyle>> {
+    use skaf_pdf_engine::{FontFamily, RangeStyle};
     let Some(value) = input else { return Ok(vec![]) };
     let Some(rows) = value.as_array().filter(|rows| rows.len() <= 1024) else {
         return Err(Args::wrong("ranges", "an array of at most 1024 style objects"));
@@ -178,7 +178,7 @@ pub(crate) fn destination(view: &skaf_render::DestView, p: &PageInfo) -> Option<
     Some(result)
 }
 /// Build child arrays from the end of the preorder list, avoiding recursive JSON construction.
-pub(crate) fn nest_rows(rows: &[skaf_engine::BookmarkRow], pages: &[PageInfo]) -> Vec<Value> {
+pub(crate) fn nest_rows(rows: &[skaf_pdf_engine::BookmarkRow], pages: &[PageInfo]) -> Vec<Value> {
     let mut stack: Vec<(usize, Value)> = vec![];
     for row in rows.iter().rev() {
         let level = row.path.len().max(1);

@@ -28,7 +28,9 @@ impl Editor {
                     }))
                 .then(|| actual.face.0.label().to_owned())
             })
-            .unwrap_or_else(|| skaf_engine::strip_subset_tag(&draft.source.base_font).to_owned());
+            .unwrap_or_else(|| {
+                skaf_pdf_engine::strip_subset_tag(&draft.source.base_font).to_owned()
+            });
         let inset = px(3.);
         let icon_group = || row().flex_1().min_w_0().gap(inset);
         let formatting_icon = |id, label, symbol: &'static str, pressed, change: FormatChange| {

@@ -189,7 +189,7 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
 
 #[gpui::test]
 fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mut TestAppContext) {
-    use skaf_engine::render::{PageRenderer, RenderRequest, RequestKind};
+    use skaf_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);

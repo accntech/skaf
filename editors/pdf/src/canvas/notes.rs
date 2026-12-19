@@ -116,7 +116,7 @@ impl Render for NoteTip {
 mod tests {
     use crate::{Command, Edit, Editor, Preferences, Root};
     use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px, size};
-    use skaf_engine::Shape;
+    use skaf_pdf_engine::Shape;
     use std::time::Duration;
 
     #[gpui::test]

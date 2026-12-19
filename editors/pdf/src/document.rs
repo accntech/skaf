@@ -1,6 +1,6 @@
 //! Desktop file dialogs and persistence for Skaf sessions.
 use anyhow::{Context, Result, ensure};
-use skaf_engine::{DocId, Edit, Session, input};
+use skaf_pdf_engine::{DocId, Edit, Session, input};
 use std::{
     io::Write,
     path::{Path, PathBuf},
@@ -254,7 +254,7 @@ mod tests {
     }
     #[test]
     fn extracted_pages_and_annotations_round_trip() -> Result<()> {
-        use skaf_engine::{NewAnnotation, Shape, Style};
+        use skaf_pdf_engine::{NewAnnotation, Shape, Style};
         let mut app = session();
         let bytes = app.create_blank(612., 792., 6)?;
         let original = app.open("Example.pdf", None, bytes, None)?;
@@ -299,7 +299,7 @@ mod tests {
             Edit::AddField {
                 page: 0,
                 rect: [72., 72., 252., 96.],
-                kind: skaf_engine::NewField::Text { multiline: false },
+                kind: skaf_pdf_engine::NewField::Text { multiline: false },
                 name: Some(name.clone()),
             },
         )?;
@@ -307,7 +307,7 @@ mod tests {
             id,
             Edit::SetFieldValue {
                 name,
-                value: skaf_engine::FieldValue::Text("Fresh snow on the summit".into()),
+                value: skaf_pdf_engine::FieldValue::Text("Fresh snow on the summit".into()),
             },
         )?;
         app.apply(
@@ -331,7 +331,7 @@ mod tests {
 
     #[test]
     fn stamped_and_protected_document_requires_password() -> Result<()> {
-        use skaf_engine::{HeaderFooter, Protection, Watermark};
+        use skaf_pdf_engine::{HeaderFooter, Protection, Watermark};
         let mut app = session();
         let blank = app.create_blank(612., 792., 2)?;
         let id = app.open_new("Blank.pdf", blank)?;

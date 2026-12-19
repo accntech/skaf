@@ -342,11 +342,10 @@ impl PanelView<'_> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(APP_NAME),
             )
-            .child(
-                div()
-                    .text_color(self.c.muted)
-                    .child(format!("Version {}", skaf_engine::build_info::version())),
-            )
+            .child(div().text_color(self.c.muted).child(format!(
+                "Version {}",
+                skaf_pdf_engine::build_info::version()
+            )))
             .child(
                 div()
                     .mt(px(18.))

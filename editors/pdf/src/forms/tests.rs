@@ -10,4 +10,4 @@ use gpui::{
     AppContext as _, ClipboardItem, Modifiers, TestAppContext, VisualTestContext, point, px, size,
 };
 use gpui_component::input::{Copy, Cut};
-use skaf_engine::{Changes, FieldProps, NewField, Protection, Session};
+use skaf_pdf_engine::{Changes, FieldProps, NewField, Protection, Session};

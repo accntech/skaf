@@ -47,9 +47,11 @@ impl Spec {
                 // Keep these two policy values tied to the running engine.
                 match self.name {
                     "redact_mark" => {
-                        schema["properties"]["pattern"]["enum"] = skaf_engine::REDACT_PATTERNS.iter().map(|p| Value::from(p.id())).collect()
+                        schema["properties"]["pattern"]["enum"] = skaf_pdf_engine::REDACT_PATTERNS.iter().map(|p| Value::from(p.id())).collect()
                     }
-                    "sign_id_create" => schema["properties"]["password"]["minLength"] = Value::from(skaf_engine::sign::pkcs12::MIN_PASSWORD_CHARS),
+                    "sign_id_create" => {
+                        schema["properties"]["password"]["minLength"] = Value::from(skaf_pdf_engine::sign::pkcs12::MIN_PASSWORD_CHARS)
+                    }
                     _ => {}
                 }
                 Some(ToolDef {
@@ -147,7 +149,7 @@ mod tests {
     #[test]
     fn more_commands_name_real_commands_tools_and_arguments() {
         for (command, tool, arg) in super::MORE_COMMANDS {
-            assert!(skaf_engine::commands::command(command).is_some(), "{command} is not registered");
+            assert!(skaf_pdf_engine::commands::command(command).is_some(), "{command} is not registered");
             assert!(super::TOOLS.iter().all(|t| t.command != Some(*command)), "{command} already has a tool");
             let def = super::find(tool).unwrap_or_else(|| panic!("{tool} is not a tool"));
             assert!(def.input_schema["properties"].get(*arg).is_some(), "{tool} takes no {arg}");

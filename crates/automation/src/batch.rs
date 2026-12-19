@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use skaf_engine::{Session, ocr, optimize};
+use skaf_pdf_engine::{Session, ocr, optimize};
 
 use crate::{Args, Automation, Result, failed};
 
@@ -79,7 +79,7 @@ impl<'a> Recipe<'a> {
     fn accepts(&self, file: &Path) -> bool {
         file.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| {
             ext.eq_ignore_ascii_case("pdf")
-                || self.steps.first() == Some(&"convert") && skaf_engine::CONVERTIBLE.iter().any(|k| ext.eq_ignore_ascii_case(k))
+                || self.steps.first() == Some(&"convert") && skaf_pdf_engine::CONVERTIBLE.iter().any(|k| ext.eq_ignore_ascii_case(k))
         })
     }
     fn process(&self, auto: &Automation, path: &Path) -> Result<(Arc<Vec<u8>>, Vec<Value>)> {

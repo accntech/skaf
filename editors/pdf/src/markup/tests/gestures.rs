@@ -4,7 +4,7 @@ use super::*;
 fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestAppContext) {
     use crate::Edit;
     use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
-    use skaf_engine::{NewAnnotation, Style};
+    use skaf_pdf_engine::{NewAnnotation, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -141,7 +141,7 @@ fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestA
 #[gpui::test]
 fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
     use gpui::{Bounds, MouseDownEvent, MouseUpEvent, point};
-    use skaf_engine::{Edit, NewAnnotation, Style};
+    use skaf_pdf_engine::{Edit, NewAnnotation, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -233,7 +233,7 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
 fn star_note_uses_text_handles_for_resize_turn_and_move(cx: &mut TestAppContext) {
     use super::super::BoxControl;
     use gpui::{Bounds, Modifiers, MouseDownEvent, MouseMoveEvent, MouseUpEvent, point};
-    use skaf_engine::{Edit, NewAnnotation, NoteIcon, Style};
+    use skaf_pdf_engine::{Edit, NewAnnotation, NoteIcon, Style};
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);

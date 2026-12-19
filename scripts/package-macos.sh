@@ -33,8 +33,8 @@ bundle="$app/Contents"
 mkdir -p "$bundle/MacOS" "$bundle/Resources"
 cp "${CARGO_TARGET_DIR:-target}/$profile/skaf" "$bundle/MacOS/skaf"
 cp "$licenses"/* assets/Skaf.icns "$bundle/Resources/"
-cmp engine/LICENSE-MIT "$bundle/Resources/LICENSE-MIT"
-cmp engine/NOTICE.md "$bundle/Resources/ENGINE-NOTICE.md"
+cmp engines/pdf/LICENSE-MIT "$bundle/Resources/LICENSE-MIT"
+cmp engines/pdf/NOTICE.md "$bundle/Resources/ENGINE-NOTICE.md"
 grep -q 'ArtCraft Team' "$bundle/Resources/THIRD-PARTY-NOTICES.txt"
 cat > "$bundle/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

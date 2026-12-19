@@ -9,6 +9,7 @@
 !/scripts/benchmark/src/
 
 !/rustfmt.toml
+!/engines/*/rustfmt.toml
 
 # Keep the bootstrap command reproducible even with global Cargo ignores.
 !/.cargo/

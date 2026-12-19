@@ -89,7 +89,7 @@ pub enum LinkTarget {
     Page(usize, DestView),
     /// A URI action's address, resolved against the catalog's `/URI /Base` when it is a relative
     /// reference ([`crate::resolve_uri`]); not yet checked, as the opener must
-    /// (`skaf_engine::links::document_url`).
+    /// (`skaf_pdf_engine::links::document_url`).
     Uri(String),
     /// Source of a JavaScript action, decoded with a bounded stream reader (never run while
     /// inspecting).

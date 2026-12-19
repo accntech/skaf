@@ -26,7 +26,7 @@ serde.workspace = true
 # Reads rendered pixel words as bytes; already in the tree through hayro.
 bytemuck = { version = "1" }
 # Resolves relative URI actions against the catalog's /URI /Base, by the rules the browser uses;
-# already in the tree (skaf-engine checks document links with it).
+# already in the tree (skaf-pdf-engine checks document links with it).
 url = "2.5"
 # Tells combining marks (bidi class NSM: general categories Mn and Me) in extracted text; the
 # version skaf-fonts already uses.

@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use skaf_engine::{Activation3d, Edit, MAX_3D_MODEL_BYTES, MarkFile, Model3dFormat};
+use skaf_pdf_engine::{Activation3d, Edit, MAX_3D_MODEL_BYTES, MarkFile, Model3dFormat};
 
 use crate::comments::rect_to_user;
 use crate::{Args, Automation, Result, ToolError, failed};

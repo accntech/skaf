@@ -2,7 +2,7 @@
 //! closing a picker cannot create tabs or write files.
 mod view;
 use super::*;
-use skaf_engine::export::ImageFormat;
+use skaf_pdf_engine::export::ImageFormat;
 use std::{cell::RefCell, path::Path, sync::atomic::AtomicBool};
 mod plan;
 mod publish;

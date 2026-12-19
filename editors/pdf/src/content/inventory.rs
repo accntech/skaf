@@ -1,7 +1,7 @@
 //! Read-only page queries. Preserve original engine indices across every filter.
 use super::{InventoryKey, contains, intersects, plan::view_to_added};
 use crate::geometry::{Rect, dimensions, user_to_view};
-use skaf_engine::{
+use skaf_pdf_engine::{
     AddedContent, ContentTarget, Document, PageImage, TextBlock, VectorArtwork, render::PageInfo,
 };
 use std::collections::BTreeSet;
@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 pub(super) struct Inventory {
     pub(super) key: InventoryKey,
     pub(super) blocks: Vec<TextBlock>,
-    pub(super) frames: Vec<Option<skaf_engine::TextFrame>>,
+    pub(super) frames: Vec<Option<skaf_pdf_engine::TextFrame>>,
     pub(super) images: Vec<PageImage>,
     // Keep the engine's image indices intact when hiding codes from artwork tools.
     pub(super) qr_images: BTreeSet<usize>,
@@ -108,7 +108,7 @@ impl Inventory {
 pub(super) fn page_codes(
     doc: &Document,
     page: usize,
-) -> impl Iterator<Item = (usize, &skaf_engine::AddedImage)> {
+) -> impl Iterator<Item = (usize, &skaf_pdf_engine::AddedImage)> {
     doc.added()
         .iter()
         .filter(move |item| item.page == page)
@@ -135,7 +135,7 @@ pub(super) fn qr_at(doc: &Document, page: usize, at: [f64; 2]) -> Option<(usize,
 mod tests {
     use super::*;
     use crate::Tool;
-    use skaf_engine::{Edit, Session};
+    use skaf_pdf_engine::{Edit, Session};
     use std::sync::Arc;
 
     #[test]

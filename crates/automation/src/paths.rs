@@ -3,7 +3,7 @@ use super::{
     error::{Result, failed},
     file_access::{self, Access},
 };
-pub(crate) use skaf_engine::input::read as read_input_bytes;
+pub(crate) use skaf_pdf_engine::input::read as read_input_bytes;
 impl Automation {
     pub(crate) fn resolve(&self, path: &str, write: bool) -> Result<PathBuf> {
         match write {

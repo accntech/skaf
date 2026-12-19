@@ -1,6 +1,6 @@
 use super::plan::{OutputFile, output_name, safe_default_stem};
 use anyhow::{Context as _, Result, ensure};
-use skaf_engine::{DocId, Session, SplitBy, split_ranges};
+use skaf_pdf_engine::{DocId, Session, SplitBy, split_ranges};
 use std::{
     ops::Range,
     path::{Path, PathBuf},

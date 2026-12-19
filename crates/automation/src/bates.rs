@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use serde_json::{Value, json};
-use skaf_engine::{Edit, HeaderFooter};
+use skaf_pdf_engine::{Edit, HeaderFooter};
 
 use super::error::{Result, failed};
 use super::json::Args;
@@ -108,7 +108,7 @@ impl Automation {
             if resolved.metadata().map_err(failed)?.len() > remaining {
                 return Err(limit());
             }
-            let data = skaf_engine::input::read_limited(&resolved, remaining).map_err(failed)?;
+            let data = skaf_pdf_engine::input::read_limited(&resolved, remaining).map_err(failed)?;
             remaining = remaining.checked_sub(data.len() as u64).ok_or_else(limit)?;
             let title = resolved.file_name().unwrap_or_default().to_string_lossy();
             let id = self.session.open(title.as_ref(), Some(resolved.to_string_lossy().into_owned()), Arc::new(data), password).map_err(failed)?;

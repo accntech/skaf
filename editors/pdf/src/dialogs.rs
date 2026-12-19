@@ -6,8 +6,8 @@ use gpui_component::label::Label;
 #[cfg(test)]
 use menu::matching_tools;
 use menu::menu_items;
-use skaf_engine::Protection;
-use skaf_engine::input;
+use skaf_pdf_engine::Protection;
+use skaf_pdf_engine::input;
 use ui::surface::SurfaceExt as _;
 use ui::{btn, button, digits_only, labeled, spacer};
 

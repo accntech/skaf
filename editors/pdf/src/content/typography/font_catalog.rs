@@ -1,5 +1,5 @@
 //! Search the available metadata without opening any font files.
-use skaf_engine::{FontFamily, text_fonts::FontFile};
+use skaf_pdf_engine::{FontFamily, text_fonts::FontFile};
 
 #[derive(Clone)]
 pub(super) enum FontChoice {

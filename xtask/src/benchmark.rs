@@ -158,14 +158,20 @@ fn build_backend(
     project: &Path,
     sources: &Path,
 ) -> Result<PathBuf> {
+    // Older baseline snapshots keep the PDF engine at the workspace root.
+    let engine_path = if snapshot.join("engines/pdf/Cargo.toml").is_file() {
+        "engines/pdf"
+    } else {
+        "engine"
+    };
     let binary = compile_workload(
         snapshot,
         target,
         project,
         &sources.join("src/main.rs"),
         "backend-benchmark",
-        "skaf-engine",
-        "engine",
+        "skaf-pdf-engine",
+        engine_path,
     )?;
     let output = project.join("backend-benchmark");
     fs::copy(binary, &output)?;

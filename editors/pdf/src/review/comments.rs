@@ -208,7 +208,7 @@ impl Editor {
         depth: usize,
         root: Key,
         doc: &Document,
-        note_icon: Option<skaf_engine::NoteIcon>,
+        note_icon: Option<skaf_pdf_engine::NoteIcon>,
         cx: &Context<Self>,
     ) -> Div {
         let c = self.colors();
@@ -377,7 +377,7 @@ fn comment_title(a: &Annotation, reply: bool) -> (&str, &'static str) {
     if a.fill_sign {
         return ("Fill & sign", Tool::Sign.icon());
     }
-    let label = match skaf_engine::comment_kind(a) {
+    let label = match skaf_pdf_engine::comment_kind(a) {
         "Sticky Note" => "Sticky note",
         "Text Box" => "Text box",
         other => other,

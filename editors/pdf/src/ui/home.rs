@@ -1,5 +1,5 @@
 use super::*;
-use skaf_engine::OfficeKind;
+use skaf_pdf_engine::OfficeKind;
 use skaf_ui::home::{self, Format};
 
 fn recent_icon(name: &str, missing: bool, c: Colors) -> gpui_component::Icon {

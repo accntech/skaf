@@ -1,4 +1,4 @@
-//! Skaf's document engine for the desktop editor, CLI and local automation.
+//! Skaf's PDF engine for the desktop launcher, PDF editor and local automation.
 //!
 //! Sessions own document identity, permissions, history and the lifecycle of display work.
 //! The lower-level PDF libraries handle object storage, editing and rasterization.

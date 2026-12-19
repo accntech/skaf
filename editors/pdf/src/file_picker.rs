@@ -1,6 +1,6 @@
 use anyhow::{Result, bail};
 use gpui::{App, PathPromptOptions, Task, Window};
-use skaf_engine::{CONVERTIBLE, IMAGE_EXTENSIONS, OFFICE_EXTENSIONS, OfficeKind};
+use skaf_pdf_engine::{CONVERTIBLE, IMAGE_EXTENSIONS, OFFICE_EXTENSIONS, OfficeKind};
 use std::path::PathBuf;
 
 #[derive(Clone, Copy)]

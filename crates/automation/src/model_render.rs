@@ -2,7 +2,7 @@
 
 use craft_prc::PrcFile;
 use serde_json::Value;
-use skaf_engine::model3d::Model3dKind;
+use skaf_pdf_engine::model3d::Model3dKind;
 use skaf_prc_render::nav::{Axis, NamedView, Orbit, Upright, reach};
 use skaf_prc_render::{Bounds, Camera, RenderOptions, WorldMesh, assemble, render};
 

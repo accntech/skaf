@@ -1,6 +1,6 @@
 use crate::document;
 use anyhow::{Context as _, Result, anyhow, ensure};
-use skaf_engine::{
+use skaf_pdf_engine::{
     DocId, OfficeKind, Session, SourceKind, combine_source_check, input,
     render::{PageRenderer, RenderConfig},
     source_kind,
@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-type CopyJob = Box<dyn FnOnce() -> Result<(Session, DocId), skaf_engine::EditError> + Send>;
+type CopyJob = Box<dyn FnOnce() -> Result<(Session, DocId), skaf_pdf_engine::EditError> + Send>;
 
 pub(super) enum InputFile {
     Disk(PathBuf),

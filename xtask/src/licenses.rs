@@ -453,7 +453,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
     let mut notices = Notices::default();
     notices.add(
         "Engine and library crates • adapted from ArtCraft Team release 0.23.1",
-        ["engine/LICENSE-MIT", "engine/NOTICE.md"].map(|file| root.join(file)),
+        ["engines/pdf/LICENSE-MIT", "engines/pdf/NOTICE.md"].map(|file| root.join(file)),
     )?;
     notices.add(
         "Additional source code and data notices",
@@ -512,7 +512,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
         .with_context(|| format!("writing {}", index.display()))?;
     for (source, filename) in [
         (root.join("LICENSE"), "LICENSE"),
-        (root.join("engine/LICENSE-MIT"), "LICENSE-MIT"),
+        (root.join("engines/pdf/LICENSE-MIT"), "LICENSE-MIT"),
         (root.join("assets/LICENSE-SOLAR"), "LICENSE-SOLAR"),
         (
             package_directory(&dirs, "gpui")?.join("LICENSE-APACHE"),
@@ -522,7 +522,7 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
             rust.join("COPYRIGHT-library.html"),
             "COPYRIGHT-library.html",
         ),
-        (root.join("engine/NOTICE.md"), "ENGINE-NOTICE.md"),
+        (root.join("engines/pdf/NOTICE.md"), "ENGINE-NOTICE.md"),
     ] {
         let destination = output.join(filename);
         let copy = || io::copy(&mut File::open(&source)?, &mut File::create(&destination)?);

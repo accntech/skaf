@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use gpui::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px, size};
-use skaf_engine::build_info::APP_NAME;
+use skaf_pdf_engine::build_info::APP_NAME;
 use std::path::PathBuf;
 
 fn main() {
@@ -12,7 +12,7 @@ fn main() {
     )
     .init();
 
-    skaf_engine::sign::init_crypto();
+    skaf_pdf_engine::sign::init_crypto();
     let paths = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))

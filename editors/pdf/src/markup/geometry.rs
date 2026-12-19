@@ -4,7 +4,7 @@ use crate::{
     geometry::{Rect, dimensions, user_to_view, view_to_user},
 };
 use anyhow::{Context as _, Result};
-use skaf_engine::{DocId, Document, Edit, render::Annotation};
+use skaf_pdf_engine::{DocId, Document, Edit, render::Annotation};
 
 #[derive(Clone, Copy)]
 pub(super) struct Frame {
@@ -422,7 +422,7 @@ mod tests {
     #[test]
     fn comment_frames_choose_resize_or_symbol_edits_and_expire_after_commit() {
         use super::{BoxControl, Edit};
-        use skaf_engine::{NewAnnotation, Session, Shape, Style};
+        use skaf_pdf_engine::{NewAnnotation, Session, Shape, Style};
         for shape in [
             Shape::Rectangle {
                 rect: [60., 60., 140., 120.],

@@ -8,7 +8,7 @@ fn searchable_editor(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestCont
                 e.edit(
                     crate::Edit::AddText {
                         page,
-                        text: skaf_engine::AddedText {
+                        text: skaf_pdf_engine::AddedText {
                             rect: [72., 660., 180., 690.],
                             text: "Orchard".into(),
                             size: 14.,

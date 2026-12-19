@@ -244,7 +244,7 @@ impl Editor {
 }
 
 fn outlines(
-    items: &[skaf_engine::render::OutlineItem],
+    items: &[skaf_pdf_engine::render::OutlineItem],
     depth: usize,
     list: &mut Vec<(String, usize, usize)>,
 ) {

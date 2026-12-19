@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use skaf_engine::export::ImageFormat;
+use skaf_pdf_engine::export::ImageFormat;
 use std::path::{Path, PathBuf};
 
 pub(crate) const IMAGE_DPI: std::ops::RangeInclusive<u32> = 18..=1200;

@@ -4,7 +4,7 @@ use super::{
 };
 use crate::document;
 use anyhow::{Context as _, Result, anyhow, ensure};
-use skaf_engine::{
+use skaf_pdf_engine::{
     FieldConflicts, GroupedCombineSource, OfficeMerge, SourceKind, combine_source_check, input,
     source_kind,
 };

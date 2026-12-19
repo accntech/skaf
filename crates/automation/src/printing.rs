@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
-use skaf_engine::PrinterMarks;
-use skaf_engine::print::{self, Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, SizeMode, Subset, spool};
+use skaf_pdf_engine::PrinterMarks;
+use skaf_pdf_engine::print::{self, Binding, BookletSubset, Layout, Orientation, PAPERS, PageOrder, SizeMode, Subset, spool};
 
 use crate::{Args, Automation, Result, ToolError, failed, write_atomic};
 
@@ -260,7 +260,7 @@ impl Automation {
         Ok(json!({"printer":requested,"default":default.map(entry),"papers":papers,"count":papers.len()}))
     }
     pub(crate) fn convert_colours(&mut self, a: &Args) -> Result<Value> {
-        use skaf_engine::{ColourTarget, ConvertColours, Edit};
+        use skaf_pdf_engine::{ColourTarget, ConvertColours, Edit};
         let doc = self.doc(a)?;
         let pages = self.selection(a, doc.info.pages.len())?;
         let target = match a.opt_str("to")? {
@@ -318,7 +318,7 @@ impl Automation {
     }
     fn printed_sheets(
         &self,
-        id: skaf_engine::DocId,
+        id: skaf_pdf_engine::DocId,
         sizes: &[(f64, f64)],
         settings: &print::Settings,
         marks: Option<&PrinterMarks>,
@@ -392,7 +392,7 @@ impl Automation {
         let mut response = json!({"pages":settings.pages.len(),"sheets":sheets.len()});
         drop(sheets);
         if allows {
-            let effects = self.session.run_document_actions(id, skaf_engine::js::DocumentScriptEvent::WillPrint);
+            let effects = self.session.run_document_actions(id, skaf_pdf_engine::js::DocumentScriptEvent::WillPrint);
             if !effects.is_empty() {
                 response["will_print"] = crate::a11y::form_tools::js_output_json(&effects)
             }
@@ -408,7 +408,7 @@ impl Automation {
             response["path"] = json!(path.to_string_lossy())
         } else if let Some(mut job) = job {
             let gdi = job.printer.as_deref().is_some_and(spool::gdi_driver);
-            let payload = skaf_engine::spooler::spooler_copy(output, &mut job, gdi);
+            let payload = skaf_pdf_engine::spooler::spooler_copy(output, &mut job, gdi);
             let receipt = spool::submit(&payload, &job).map_err(|why| failed(why.to_string()))?;
             response["job"] = json!(receipt)
         }

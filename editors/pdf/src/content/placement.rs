@@ -81,9 +81,9 @@ impl Editor {
         let ticket = self.content.ticket.fetch_add(1, Ordering::Relaxed) + 1;
         self.content.loading = true;
         let open = cx.background_spawn(async move {
-            let bytes = skaf_engine::input::read(&path)?;
-            let (width, height, rgba) =
-                skaf_engine::Document::canvas_image_thumbnail(&bytes).map_err(|e| anyhow!(e))?;
+            let bytes = skaf_pdf_engine::input::read(&path)?;
+            let (width, height, rgba) = skaf_pdf_engine::Document::canvas_image_thumbnail(&bytes)
+                .map_err(|e| anyhow!(e))?;
             let thumbnail = raster(width, height, rgba)?;
             Ok::<_, anyhow::Error>((
                 ImageSource::New {

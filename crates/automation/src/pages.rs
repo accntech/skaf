@@ -206,7 +206,7 @@ impl Automation {
         Ok(output)
     }
     pub(crate) fn text_word_count(&self, a: &Args) -> Result<Value> {
-        use skaf_engine::word_count::{Counts, Options, count};
+        use skaf_pdf_engine::word_count::{Counts, Options, count};
         let d = self.doc_to_copy(a)?;
         let select = self.selection(a, d.info.pages.len())?;
         let enabled = |k| a.opt_bool(k).map(Option::unwrap_or_default);
@@ -257,7 +257,7 @@ impl Automation {
                     row["truncated"] = true.into()
                 }
                 if html {
-                    let mut copy = skaf_engine::RichCopy::default();
+                    let mut copy = skaf_pdf_engine::RichCopy::default();
                     if let Some(remaining) = left {
                         let glyphs = indices.unwrap_or_else(|| (0..page.glyphs.len()).collect());
                         let rich = d.rich_copy(n, &page, &glyphs).map_err(failed)?;
@@ -350,7 +350,7 @@ impl Automation {
         a: &Args,
         extract: &mut impl FnMut(&Arc<Vec<u8>>, Option<Arc<str>>, &[usize]) -> PageTexts,
     ) -> Result<Value> {
-        use skaf_engine::find_replace::{Found, Replace, Which, match_ends};
+        use skaf_pdf_engine::find_replace::{Found, Replace, Which, match_ends};
         let d = self.doc(a)?;
         let id = d.id;
         let mut pages = self.selection(a, d.info.pages.len())?;
@@ -474,7 +474,7 @@ impl HitList {
     }
 }
 pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>> {
-    let encoded = skaf_engine::export::encode_png(width, height, rgba);
+    let encoded = skaf_pdf_engine::export::encode_png(width, height, rgba);
     encoded.map_err(failed)
 }
 pub(crate) fn rendered_content(page: &skaf_render::RenderedPage, index: usize) -> Result<Vec<Content>> {

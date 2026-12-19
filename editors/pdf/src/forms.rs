@@ -1,7 +1,7 @@
 //! Form controls for PDF widgets, including value selection and page navigation.
 mod dialog;
 use super::*;
-use skaf_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
+use skaf_pdf_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
 #[cfg(all(test, debug_assertions))]
 mod choice_tests;
 mod choices;

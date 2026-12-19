@@ -174,7 +174,7 @@ fn rejected_picture_preview_drops_the_waiting_panel(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn deferred_comment_lock_follows_only_the_captured_picture_revision(cx: &mut TestAppContext) {
-    use skaf_engine::{AddedText, NewAnnotation, Shape, Style};
+    use skaf_pdf_engine::{AddedText, NewAnnotation, Shape, Style};
     let (editor, mut view) = picture_view(cx, false);
     let (id, stale) = view.update(|_, cx| {
         editor.update(cx, |e, cx| {

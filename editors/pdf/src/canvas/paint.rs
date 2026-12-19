@@ -118,7 +118,7 @@ impl Mark {
                     .map(|&[x, y]| (f64::from(x), f64::from(y)))
                     .collect();
                 let point = |(x, y): (f64, f64)| pos([x as f32, y as f32]);
-                for [a, b, end] in skaf_engine::annot_text::smooth_segments(&pts) {
+                for [a, b, end] in skaf_pdf_engine::annot_text::smooth_segments(&pts) {
                     path.cubic_bezier_to(point(end), point(a), point(b));
                 }
                 if let Ok(path) = path.build() {

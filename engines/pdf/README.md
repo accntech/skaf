@@ -1,12 +1,12 @@
-# Skaf engine
+# Skaf PDF engine
 
-The [desktop launcher](../src), [PDF editor](../editors/pdf) and
-[local automation](../crates/automation) depend directly on `skaf-engine`.
-The [standalone CLI](../cli) builds independently. The [backend crates](../crates) live in the engine workspace.
-They share the parser, codecs and font support from the pinned `craft-libs`
-revision. The [workspace manifest](../Cargo.toml) also selects local patches for
+The [desktop launcher](../../src), [PDF editor](../../editors/pdf) and
+[local automation](../../crates/automation) depend directly on `skaf-pdf-engine`.
+The [standalone CLI](../../cli) builds independently. The [backend crates](../../crates)
+in the desktop workspace share the parser, codecs and font support from the pinned `craft-libs`
+revision. The [workspace manifest](../../Cargo.toml) also selects local patches for
 `lopdf`, `vello_common` and `vello_cpu` under `vendor/`. Use
-`cargo tree --locked -i skaf-engine` to inspect the dependency graph.
+`cargo tree --locked --workspace -i skaf-pdf-engine` to inspect the dependency graph.
 See the [source and license notice](NOTICE.md).
 
 ## Configuration
@@ -81,10 +81,10 @@ object, preserving step order and skipped-step reporting.
 ## Verification
 
 Run `cargo xtask cargo test --locked --workspace` from the repository root.
-This prepares the [pinned dependencies](../vendor/MAINTENANCE.md) first. The test suite
+This prepares the [pinned dependencies](../../vendor/MAINTENANCE.md) first. The test suite
 uses a synthetic signing identity in `tests/data`. For the optional recognition
 assertions, set `SKAF_MODELS` to a directory containing `text-detection.onnx`
-and `text-recognition.onnx` matching the [pinned model hashes](../ATTRIBUTION.toml).
+and `text-recognition.onnx` matching the [pinned model hashes](../../ATTRIBUTION.toml).
 The large form and signed-document timing probes run in the normal suite.
 The signed-document probe uses a 4 MiB stream to bound memory use during parallel
 runs. To measure the original 120 MB case, run
@@ -100,14 +100,14 @@ to check screenshot pixels as well.
 
 ### Dependency audit on 17 December 2026
 
-The [local PKCS#7 patch](../vendor/craft-pkcs7/PATCH.md) uses stable `rsa` 0.10.0.
+The [local PKCS#7 patch](../../vendor/craft-pkcs7/PATCH.md) uses stable `rsa` 0.10.0.
 The signing crate no longer adds its own unused release-candidate dependency.
-The native [signing code](../crates/sign/src/keys.rs) still uses AWS-LC for
+The native [signing code](../../crates/sign/src/keys.rs) still uses AWS-LC for
 private-key operations. Running `cargo audit` with the 16 December advisory
 database found zero vulnerabilities, resolving the prior
 [RUSTSEC-2023-0071](https://rustsec.org/advisories/RUSTSEC-2023-0071.html) finding.
 
-The workspace uses [maintenance patches](../vendor/MAINTENANCE.md) for date
+The workspace uses [maintenance patches](../../vendor/MAINTENANCE.md) for date
 handling, macro diagnostics, font lookup and Linux desktop integration. Run
 `cargo audit --deny unmaintained` against the complete lockfile after updating
 dependencies. Use `cargo tree --locked --target all -i <package>` to trace a finding

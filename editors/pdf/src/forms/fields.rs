@@ -1,6 +1,6 @@
 //! Visible form targets and field presentation rules. Indices refer to the
 //! original engine arrays even when a row is hidden or grouped.
-use skaf_engine::{FormField, FormFieldKind, FormWidget, field_flags};
+use skaf_pdf_engine::{FormField, FormFieldKind, FormWidget, field_flags};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Clone, Copy, PartialEq, Eq)]

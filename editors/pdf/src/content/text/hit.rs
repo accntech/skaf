@@ -7,7 +7,7 @@ use crate::{
     },
     geometry::Rect,
 };
-use skaf_engine::render::PageText;
+use skaf_pdf_engine::render::PageText;
 use std::ops::Range;
 
 #[derive(Clone, Debug)]

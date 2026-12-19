@@ -1,7 +1,7 @@
 mod target;
 mod view;
 use super::*;
-use skaf_engine::ComponentTarget;
+use skaf_pdf_engine::ComponentTarget;
 use target::{MovedComponent, bounded_offset, enclosing_rect, translated};
 
 const HANDLE_SIZE: f32 = 20.;

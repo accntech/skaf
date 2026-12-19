@@ -2,7 +2,7 @@ use super::*;
 use crate::geometry::{Rect, dimensions, move_within, normalized, user_to_view, view_to_user};
 use crate::ui::raster;
 use gpui_component::input::{Textarea, TextareaState};
-use skaf_engine::{
+use skaf_pdf_engine::{
     AddedContent, BlockStyle, FontFamily, ImageEdit, TextAlign, TextBlock, render::PageInfo,
 };
 use std::{collections::VecDeque, path::Path};
@@ -26,7 +26,7 @@ use picture::{ImageSource, PicturePlacement, PictureTarget};
 use plan::view_to_added;
 mod text;
 mod typography;
-use skaf_engine::ContentTarget;
+use skaf_pdf_engine::ContentTarget;
 mod locks;
 use locks::Selection;
 use text::{TextApply, TextDraft};
@@ -47,7 +47,7 @@ pub struct Content {
     picture_history: Option<PictureHistory>,
     picture_drag: Option<picture_drag::PictureDrag>,
     picture_nudges: VecDeque<[f64; 2]>,
-    fonts: Option<Vec<skaf_engine::text_fonts::FontFile>>,
+    fonts: Option<Vec<skaf_pdf_engine::text_fonts::FontFile>>,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -117,7 +117,7 @@ impl PicturePlacement {
     }
 }
 
-fn added_image(doc: &Document, page: usize, index: usize) -> Option<&skaf_engine::AddedImage> {
+fn added_image(doc: &Document, page: usize, index: usize) -> Option<&skaf_pdf_engine::AddedImage> {
     let item = doc
         .added()
         .iter()

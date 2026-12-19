@@ -7,7 +7,7 @@ use super::{
 };
 use crate::document;
 use anyhow::Result;
-use skaf_engine::{SplitBy, split_ranges};
+use skaf_pdf_engine::{SplitBy, split_ranges};
 use std::fs;
 use std::sync::atomic::AtomicBool;
 

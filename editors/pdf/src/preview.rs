@@ -6,8 +6,8 @@ mod request;
 use super::*;
 mod detail;
 pub(crate) use detail::PageView;
-use skaf_engine::Style;
-use skaf_engine::render::{RenderRequest, RequestKind};
+use skaf_pdf_engine::Style;
+use skaf_pdf_engine::render::{RenderRequest, RequestKind};
 use std::cell::RefCell;
 
 type HighlightFactor = [u16; 3];

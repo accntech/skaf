@@ -23,9 +23,11 @@ const MARKERS: &[&str] = &[
     "storytold/",
     "craft-libs",
     "skaf_engine",
+    "skaf_pdf_engine",
     "skaf_automation",
     "skaf_platform",
     "skaf-engine",
+    "skaf-pdf-engine",
     "skaf-automation",
     "skaf-platform",
 ];
@@ -360,7 +362,10 @@ mod tests {
         let dir = temp.path();
         let notice = dir.join("notice");
         let link = dir.join("link");
-        fs::write(&notice, "unreviewed Skaf_Engine dependency")?;
+        fs::write(
+            &notice,
+            "unreviewed Skaf_Engine and Skaf_Pdf_Engine dependencies",
+        )?;
         std::os::unix::fs::symlink(&notice, &link)?;
         let name = "notices/example/LICENSE";
         let mut files = Files::from([(name.into(), link)]);
@@ -369,7 +374,7 @@ mod tests {
         let path = dir.join("notice.tar.gz");
         let expected = archive(&path, &files)?;
         let markers = extract(&path, &dir.join("out"), &expected)?;
-        assert_eq!(markers[name], ["skaf_engine"]);
+        assert_eq!(markers[name], ["skaf_engine", "skaf_pdf_engine"]);
         Ok(())
     }
 

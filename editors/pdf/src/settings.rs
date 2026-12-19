@@ -24,7 +24,7 @@ impl Recovery {
         self.copies.remove(&id);
     }
 
-    fn write(snapshot: skaf_engine::RecoverySnapshot, folder: PathBuf) -> Result<TempPath> {
+    fn write(snapshot: skaf_pdf_engine::RecoverySnapshot, folder: PathBuf) -> Result<TempPath> {
         let mut file = tempfile::Builder::new()
             .prefix("Recovered-")
             .suffix(".pdf")

@@ -2,7 +2,7 @@ use crate::{Command, Edit, Editor, Form, Preferences, Root};
 use gpui::{
     AppContext as _, Entity, Focusable as _, Modifiers, TestAppContext, VisualTestContext, px, size,
 };
-use skaf_engine::{FieldProps, NewField};
+use skaf_pdf_engine::{FieldProps, NewField};
 
 fn fixture(
     cx: &mut TestAppContext,

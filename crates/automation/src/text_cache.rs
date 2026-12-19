@@ -1,5 +1,5 @@
 //! One recency queue for all sessions. Keep version identity once per document.
-use skaf_engine::DocId;
+use skaf_pdf_engine::DocId;
 use skaf_render::PageText;
 #[cfg(test)]
 use skaf_render::TextGlyph;

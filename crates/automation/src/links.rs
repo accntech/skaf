@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use skaf_engine::{
+use skaf_pdf_engine::{
     Edit, LinkAction, LinkHighlight, LinkStyle, LinkZoom, read_remote_document, remote_document_path_is_absolute, resolve_remote_document_path,
 };
 use skaf_render::{DestView, LinkTarget, RemoteDestination};
@@ -10,7 +10,7 @@ use crate::{Args, Automation, Result, failed};
 
 use super::printing::bad;
 use crate::comments::rect_to_user;
-use skaf_engine::Document;
+use skaf_pdf_engine::Document;
 use std::collections::{HashMap, HashSet};
 
 pub(crate) fn destination_report(doc: &Document, destination: RemoteDestination) -> (bool, Value, Option<&'static str>) {
@@ -183,7 +183,7 @@ impl Automation {
             let mut detected = Vec::with_capacity(page.links.len());
             for (i, hit) in page.links {
                 let mut row = json!({"url":hit.uri,"rects":hit.rects,"page":i+1});
-                if let Err(e) = skaf_engine::links::document_url(&hit.uri) {
+                if let Err(e) = skaf_pdf_engine::links::document_url(&hit.uri) {
                     row["blocked"] = Value::String(e.to_string())
                 }
                 detected.push(row)

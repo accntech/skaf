@@ -9,7 +9,7 @@ use gpui::{AppContext as _, TestAppContext, VisualTestContext, point, px, size};
 use std::sync::Arc;
 
 use gpui::{Entity, MouseButton, Pixels, Point};
-use skaf_engine::ContentTarget;
+use skaf_pdf_engine::ContentTarget;
 
 pub(super) fn page_fixture(path: &str) -> Arc<Vec<u8>> {
     use std::io::Write as _;
@@ -85,7 +85,7 @@ fn picture_view(cx: &mut TestAppContext, overlap: bool) -> (Entity<Editor>, Visu
                         Edit::AddField {
                             page: 0,
                             rect: [173., 350., 226., 398.],
-                            kind: skaf_engine::NewField::Text { multiline: false },
+                            kind: skaf_pdf_engine::NewField::Text { multiline: false },
                             name: Some("Form field".into()),
                         },
                     )

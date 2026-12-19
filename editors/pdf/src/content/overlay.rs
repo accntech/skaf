@@ -5,7 +5,7 @@ use crate::{
     geometry::{Rect, dimensions},
 };
 use gpui::{prelude::*, *};
-use skaf_engine::render::PageInfo;
+use skaf_pdf_engine::render::PageInfo;
 use std::sync::Arc;
 
 pub(super) fn locked(area: BoxFrame, info: &PageInfo, scale: f32) -> Vec<AnyElement> {
