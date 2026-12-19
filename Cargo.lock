@@ -8263,12 +8263,19 @@ dependencies = [
  "hayro-syntax",
  "image",
  "rustix",
+ "skaf-docs",
  "skaf-fonts",
  "skaf-model",
  "skaf-organize",
+ "skaf-sheets",
+ "skaf-slides",
  "skaf-xfa",
  "thiserror 2.0.21",
 ]
+
+[[package]]
+name = "skaf-docs"
+version = "0.1.0"
 
 [[package]]
 name = "skaf-edit"
@@ -8539,6 +8546,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "skaf-sheets"
+version = "0.1.0"
+
+[[package]]
 name = "skaf-sign"
 version = "0.1.0"
 dependencies = [
@@ -8570,6 +8581,10 @@ dependencies = [
  "time",
  "zeroize",
 ]
+
+[[package]]
+name = "skaf-slides"
+version = "0.1.0"
 
 [[package]]
 name = "skaf-testkit"

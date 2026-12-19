@@ -1,13 +1,12 @@
 //! Microsoft Office automation.
 
-use std::fmt;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use super::CreateError;
+use super::{CreateError, OfficeKind};
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -26,6 +25,7 @@ pub(super) struct Batch;
 
 static AUTOMATION: Mutex<()> = Mutex::new(());
 
+/// Keep the external automation identifiers independent of Skaf editor names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Application {
     Word,
@@ -33,20 +33,19 @@ pub(super) enum Application {
     PowerPoint,
 }
 
-impl Application {
-    pub(super) fn for_extension(extension: &str) -> Option<Self> {
-        match extension {
-            "doc" | "docx" | "docm" | "dot" | "dotx" | "dotm" | "odt" | "ott" | "rtf" => Some(Self::Word),
-            "xls" | "xlsx" | "xlsm" | "xlt" | "xltx" | "xltm" | "ods" | "ots" => Some(Self::Excel),
-            "ppt" | "pptx" | "pptm" | "pot" | "potx" | "potm" | "pps" | "ppsx" | "ppsm" | "odp" | "otp" => Some(Self::PowerPoint),
-            _ => None,
+impl From<OfficeKind> for Application {
+    fn from(editor: OfficeKind) -> Self {
+        match editor {
+            OfficeKind::Docs => Self::Word,
+            OfficeKind::Sheets => Self::Excel,
+            OfficeKind::Slides => Self::PowerPoint,
         }
     }
 }
 
-impl fmt::Display for Application {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        fmt::Debug::fmt(self, f)
+impl std::fmt::Display for Application {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Debug::fmt(self, f)
     }
 }
 
@@ -82,13 +81,9 @@ fn log_message(path: &Path) -> String {
     read(path).unwrap_or_default()
 }
 
-#[cfg(test)]
 #[test]
-fn every_office_extension_has_a_native_application() {
-    for extension in super::OFFICE_EXTENSIONS {
-        assert!(Application::for_extension(extension).is_some(), "{extension}");
+fn native_application_names_match_the_automation_scripts() {
+    for (editor, name) in [(OfficeKind::Docs, "Word"), (OfficeKind::Sheets, "Excel"), (OfficeKind::Slides, "PowerPoint")] {
+        assert_eq!(Application::from(editor).to_string(), name);
     }
-    assert_eq!(Application::for_extension("dotx"), Some(Application::Word));
-    assert_eq!(Application::for_extension("xltm"), Some(Application::Excel));
-    assert_eq!(Application::for_extension("ppsx"), Some(Application::PowerPoint));
 }

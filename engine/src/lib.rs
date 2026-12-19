@@ -118,8 +118,8 @@ pub use skaf_organize::view::{InitialView, Layout as InitialLayout, Magnificatio
 
 pub use craft_pdf::cos::{Algorithm, civil_from_days};
 pub use skaf_create::{
-    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, OfficeMerge, SourceKind, TEXT_EXTENSIONS, decode_text,
-    source_kind,
+    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, OfficeKind, OfficeMerge, SourceKind, TEXT_EXTENSIONS,
+    decode_text, source_kind,
 };
 pub use skaf_edit::added::{
     CHAR_SPACING_LIMIT as ADDED_CHAR_SPACING_LIMIT, paste_place as added_paste_place, paste_rect as added_paste_rect, text_rect as added_text_rect,

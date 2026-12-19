@@ -17,17 +17,17 @@ const OSASCRIPT: &str = "/usr/bin/osascript";
 impl Application {
     fn bundle_id(self) -> &'static str {
         match self {
-            Self::Word => "com.microsoft.Word",
-            Self::Excel => "com.microsoft.Excel",
-            Self::PowerPoint => "com.microsoft.Powerpoint",
+            Self::Word => skaf_docs::macos::BUNDLE_ID,
+            Self::Excel => skaf_sheets::macos::BUNDLE_ID,
+            Self::PowerPoint => skaf_slides::macos::BUNDLE_ID,
         }
     }
 
     fn documents(self) -> &'static str {
         match self {
-            Self::Word => "documents",
-            Self::Excel => "workbooks",
-            Self::PowerPoint => "presentations",
+            Self::Word => skaf_docs::macos::COLLECTION,
+            Self::Excel => skaf_sheets::macos::COLLECTION,
+            Self::PowerPoint => skaf_slides::macos::COLLECTION,
         }
     }
 
@@ -40,15 +40,9 @@ impl Application {
 
     fn script(self) -> String {
         let (open, save) = match self {
-            Self::Word => (
-                "open inputFile confirm conversions false read only true add to recent files false password document \"\" password template \"\"",
-                "save as ownedDoc file name outputPath file format format PDF add to recent files false",
-            ),
-            Self::Excel => (
-                "open workbook workbook file name inputFile update links do not update links read only true password \"\" write reserved password \"\" ignore read only recommended true editable true add to mru false",
-                include_str!("excel.applescript"),
-            ),
-            Self::PowerPoint => ("open inputFile", "save ownedDoc in outputFile as save as PDF"),
+            Self::Word => skaf_docs::macos::OPEN_AND_SAVE,
+            Self::Excel => skaf_sheets::macos::OPEN_AND_SAVE,
+            Self::PowerPoint => skaf_slides::macos::OPEN_AND_SAVE,
         };
         self.render_script(include_str!("macos.applescript"))
             .replace("__ALLOW_MISSING_SECURITY__", if self == Self::PowerPoint { "true" } else { "false" })

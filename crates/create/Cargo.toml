@@ -12,6 +12,9 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 skaf-model.workspace = true
+skaf-docs.workspace = true
+skaf-sheets.workspace = true
+skaf-slides.workspace = true
 skaf-fonts.workspace = true
 # For `image::bmp_with_pixel_offset`, shared with XFA pictures.
 skaf-xfa.workspace = true

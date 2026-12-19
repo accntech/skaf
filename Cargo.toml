@@ -87,7 +87,7 @@ craft-mime = { path = "vendor/.prepared/craft-mime" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 
 [workspace]
-members = ["engine", "crates/*"]
+members = ["engine", "crates/*", "editors/docs", "editors/sheets", "editors/slides"]
 exclude = ["vendor", "cli"]
 default-members = [".", "engine"]
 resolver = "3"
@@ -114,6 +114,9 @@ disallowed_methods = "deny"
 disallowed_types = "deny"
 
 [workspace.dependencies]
+skaf-docs = { path = "editors/docs" }
+skaf-sheets = { path = "editors/sheets" }
+skaf-slides = { path = "editors/slides" }
 skaf-engine = { path = "engine" }
 skaf-a11y = { path = "crates/a11y" }
 skaf-annot = { path = "crates/annot" }

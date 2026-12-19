@@ -2,23 +2,16 @@
 
 use crate::CreateError;
 
-pub const OFFICE_EXTENSIONS: &[&str] = &[
-    "doc", "docx", "docm", "dot", "dotx", "dotm", "odt", "ott", "rtf", "xls", "xlsx", "xlsm", "xlt", "xltx", "xltm", "ods", "ots", "ppt", "pptx",
-    "pptm", "pot", "potx", "potm", "pps", "ppsx", "ppsm", "odp", "otp",
-];
+mod format;
+pub use format::{OFFICE_EXTENSIONS, OfficeKind};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 const OLE: &[u8] = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1";
 
-fn extension(name: &str) -> Option<&'static str> {
-    let suffix = name.rsplit_once('.')?.1;
-    OFFICE_EXTENSIONS.iter().find(|ext| ext.eq_ignore_ascii_case(suffix)).copied()
-}
-
 pub fn is_office(name: &str, bytes: &[u8]) -> bool {
-    [OLE, b"PK\x03\x04", b"{\\rtf"].iter().any(|signature| bytes.starts_with(signature)) && extension(name).is_some()
+    [OLE, b"PK\x03\x04", b"{\\rtf"].iter().any(|signature| bytes.starts_with(signature)) && OfficeKind::for_filename(name).is_some()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -28,7 +21,8 @@ pub fn office_to_pdf(name: &str, _bytes: &[u8]) -> Result<Vec<u8>, CreateError> 
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn office_to_pdf(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
-    convert_with_libreoffice(office_extension(name)?, name, bytes, || {
+    let (_, ext) = office_format(name)?;
+    convert_with_libreoffice(ext, name, bytes, || {
         format!("{name}: opening Word, Excel and PowerPoint files needs LibreOffice, which isn't installed (get it free from libreoffice.org)")
     })
 }
@@ -57,8 +51,8 @@ impl OfficeMerge {
 
 #[cfg(any(target_os = "macos", windows))]
 fn convert_using_microsoft(name: &str, bytes: &[u8], batch: Option<&mut microsoft::Batch>) -> Result<Vec<u8>, CreateError> {
-    let ext = office_extension(name)?;
-    let app = microsoft::Application::for_extension(ext).ok_or_else(|| CreateError::Office(format!("{name}: no matching Office application")))?;
+    let (editor, ext) = office_format(name)?;
+    let app = microsoft::Application::from(editor);
     if let Some(pdf) = microsoft::convert(app, ext, name, bytes, TIMEOUT, batch)? {
         return Ok(pdf);
     }
@@ -69,8 +63,8 @@ fn convert_using_microsoft(name: &str, bytes: &[u8], batch: Option<&mut microsof
 pub use self::office_to_pdf as office_to_pdf_prefer_microsoft;
 
 #[cfg(not(target_arch = "wasm32"))]
-fn office_extension(name: &str) -> Result<&'static str, CreateError> {
-    extension(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))
+fn office_format(name: &str) -> Result<(OfficeKind, &'static str), CreateError> {
+    OfficeKind::for_filename(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
