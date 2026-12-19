@@ -432,9 +432,9 @@ impl Editor {
             .relative()
             .bg(c.canvas)
             .child(self.scroll_viewport(cx).child(stage))
-            .child(self.canvas_scrollbar(c))
             .when(self.focus_mode.is_none(), |s| {
-                s.child(self.page_controls(viewport, 1., cx))
+                s.child(self.canvas_scrollbar(c))
+                    .child(self.page_controls(viewport, 1., cx))
             })
     }
 }
