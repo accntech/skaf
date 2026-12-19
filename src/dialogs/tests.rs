@@ -291,7 +291,7 @@ fn dialogs_dim_the_workspace_without_a_snapshot() -> anyhow::Result<()> {
 }
 
 #[gpui::test]
-fn only_the_command_palette_dismisses_on_backdrop_click(cx: &mut TestAppContext) {
+fn backdrop_click_dismisses_only_dialogs_with_a_close_button(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -304,32 +304,44 @@ fn only_the_command_palette_dismisses_on_backdrop_click(cx: &mut TestAppContext)
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
-    view.update(|w, cx| {
-        editor.update(cx, |editor, cx| {
-            editor.dispatch(Command::Ask(Form::Commands), w, cx);
+    let outside = point(px(6.), px(120.));
+    for form in [
+        Form::Commands,
+        Form::More,
+        Form::CompactTools,
+        Form::PageView,
+        Form::Error("Failed".into()),
+        Form::MissingRecent("missing.pdf".into()),
+        Form::Settings(super::SettingsSection::General),
+    ] {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.show(form, w, cx));
+            w.draw(cx).clear(cx);
         });
-        w.draw(cx).clear(cx);
-    });
+        assert!(
+            view.debug_bounds("dismiss").is_some() || view.debug_bounds("close-settings").is_some()
+        );
+        let backdrop = view.debug_bounds("dialog-backdrop").unwrap();
+        assert_eq!(backdrop.size, size(px(400.), px(850.)));
+        let card = view.debug_bounds("dialog-card").unwrap();
+        view.simulate_click(card.origin + point(px(8.), px(28.)), Default::default());
+        view.update(|_, cx| assert!(editor.read(cx).dialog.is_some()));
 
-    let backdrop = view.debug_bounds("dialog-backdrop").unwrap();
-    assert_eq!(backdrop.size, size(px(400.), px(850.)));
-    let card = view.debug_bounds("dialog-card").unwrap();
-    view.simulate_click(card.origin + point(px(30.), px(28.)), Default::default());
-    view.update(|_, cx| assert!(editor.read(cx).dialog.is_some()));
-
-    view.simulate_click(point(px(6.), px(120.)), Default::default());
-    view.update(|w, cx| {
-        let editor = editor.read(cx);
-        assert!(editor.dialog.is_none());
-        assert!(editor.focus.is_focused(w));
-    });
+        view.simulate_click(outside, Default::default());
+        view.update(|w, cx| {
+            let editor = editor.read(cx);
+            assert!(editor.dialog.is_none());
+            assert!(editor.focus.is_focused(w));
+        });
+    }
 
     view.update(|w, cx| {
         editor.update(cx, |e, cx| e.dispatch(Command::New, w, cx));
         w.draw(cx).clear(cx);
     });
-    assert_eq!(view.debug_bounds("dialog-backdrop"), Some(backdrop));
-    view.simulate_click(point(px(6.), px(120.)), Default::default());
+    assert!(view.debug_bounds("dialog-backdrop").is_some());
+    assert!(view.debug_bounds("dismiss").is_none());
+    view.simulate_click(outside, Default::default());
     view.update(|_, cx| {
         assert!(matches!(
             editor.read(cx).dialog.as_ref().map(|d| &d.form),

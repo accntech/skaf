@@ -27,7 +27,9 @@ impl Editor {
         };
         let short = (printing || suggestion.is_some()) && viewport.height < px(460.);
         let padding = px(if compact { 16. } else { 24. });
-        let cancel = !palette && !matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
+        let has_close_button = palette
+            || d.settings.is_some()
+            || matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
         let narrow = width < 530.;
         let nested = d.print.as_ref().is_some_and(|s| s.nested());
         let preview_layout = if narrow
@@ -82,7 +84,7 @@ impl Editor {
             row()
                 .flex_none()
                 .child(title().flex_1().min_w_0())
-                .when(!cancel, |s| {
+                .when(has_close_button, |s| {
                     s.child(
                         btn("dismiss", "x", "Close", Command::Dismiss, cx)
                             .size(px(28.))
@@ -377,7 +379,7 @@ impl Editor {
                             s.child(p.summary(c, narrow, inset, cx))
                         })
                         .when(!printing || (narrow && !inset), |s| s.child(spacer()))
-                        .when(cancel, |s| {
+                        .when(!has_close_button, |s| {
                             s.child(
                                 footer_button("cancel", "Cancel", Command::Dismiss)
                                     .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
@@ -393,14 +395,11 @@ impl Editor {
                 )
             })
             .focus_trap("dialog", &d.scope);
-        let shade = ui::dialog_backdrop(c).when(
-            self.dialog.is_some() && matches!(d.form, Form::Commands),
-            |s| {
-                s.on_click(cx.listener(|editor, _, w, cx| {
-                    editor.dispatch(Command::Dismiss, w, cx);
-                }))
-            },
-        );
+        let shade = ui::dialog_backdrop(c).when(self.dialog.is_some() && has_close_button, |s| {
+            s.on_click(cx.listener(|editor, _, w, cx| {
+                editor.dispatch(Command::Dismiss, w, cx);
+            }))
+        });
         row()
             .id("shade")
             .absolute()

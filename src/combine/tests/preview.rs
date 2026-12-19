@@ -157,6 +157,11 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
     assert_preview(&mut view, 3, 3);
     click(&mut view, "combine-preview-next-0");
     assert_preview(&mut view, 3, 3);
+
+    view.simulate_click(point(px(450.), px(315.)), Modifiers::default());
+    assert_preview(&mut view, 3, 3);
+    view.simulate_click(point(px(8.), px(315.)), Modifiers::default());
+    view.update(|_, cx| assert!(editor.read(cx).combine.as_ref().unwrap().overlay.is_none()));
 }
 
 #[test]

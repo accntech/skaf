@@ -62,17 +62,19 @@ impl Editor {
                     .when(matches!(overlay, Overlay::Preview(_)), |card| {
                         card.size_full().flex().items_center().justify_center()
                     })
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .child(
                         div()
                             .when(matches!(overlay, Overlay::Preview(_)), |card| {
                                 card.size_full().flex().items_center().justify_center()
                             })
                             .when(!matches!(overlay, Overlay::Preview(_)), |card| {
-                                card.max_h_full()
-                                    .squircle_frame(px(12.), c.bg, c.line)
-                                    .shadow_lg()
-                                    .overflow_hidden()
+                                card.on_mouse_down(MouseButton::Left, |_, _, cx| {
+                                    cx.stop_propagation()
+                                })
+                                .max_h_full()
+                                .squircle_frame(px(12.), c.bg, c.line)
+                                .shadow_lg()
+                                .overflow_hidden()
                             })
                             .child(content),
                     )
@@ -274,6 +276,7 @@ impl Editor {
                 .into_any_element(),
         };
         col()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .w(relative(0.84))
             .max_w(px(850.))
             .h(relative(0.90))
