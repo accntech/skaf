@@ -6,13 +6,39 @@ Choose **Open file** on Home, drop a file into the window or select a recent doc
 
 Home and **File → New** offer **New PDF**, **New document**, **New sheet** and **New slide**. The **New** button, the plus button in the tab bar and ⌘N open the same four choices. Use the arrow keys and Return to select a type.
 
-**New PDF** opens page setup. The other choices show a **Coming soon** dialog for Docs, Sheets or Slides. They leave your open files unchanged. You can also choose a startup action under **Settings → General → On launch**.
+**New PDF** opens page setup. **New document** opens a blank document in Docs. Sheets and Slides show a **Coming soon** dialog. They leave your open files unchanged. You can also choose a startup action under **Settings → General → On launch**.
 
 ## Opening Office files
 
 To filter the file picker, search **Find a tool** for **Open Word**, **Open Excel** or **Open PowerPoint**.
 
-Install [LibreOffice](https://www.libreoffice.org/) to open Word documents, Excel spreadsheets and PowerPoint presentations in Skaf. Skaf uses it to create a PDF copy on your computer. You can edit, annotate and save the PDF while keeping the original Office file intact.
+Word files open in Docs alongside PDF tabs. Install [LibreOffice](https://www.libreoffice.org/) for Excel and PowerPoint files. Those open as local PDF copies. **Combine files** converts Word documents locally with the same engine as **Export PDF**. It uses the installed Office converter for workbooks and presentations.
+
+## Write and review Word documents
+
+Choose **New document** or open a DOCX. Click on the page to type. Drag to select, double-click a word, or hold Shift while moving the caret. Use ⌘B, ⌘I or ⌘U for bold, italic or underline. Use ⌘Z to undo and ⇧⌘Z to redo. On Windows and Linux use Ctrl in place of ⌘.
+
+- Use the left panel to switch pages. Use the bottom controls for page navigation, zoom and fit. The buttons at the ends of the toolbar toggle the panels.
+- Open **Document tools** on the right to change fonts, styles, lists and alignment, insert a table or picture, set up pages, add comments or review tracked changes. Press ⌘F to find text.
+- In **Insert**, type a footnote, endnote, linear equation or web address in the text field, then choose the matching button. To format an inserted picture, select it and choose **1 in square** or **2 in wide**. The square preset changes both dimensions.
+- **Markup** shows or hides tracked edits without accepting them. Use **Next change** and **Accept** or **Reject** for a single edit. **Accept all** and **Reject all** apply to the whole document. Undo reverses the decision.
+- To start a discussion, select text, type a comment in **Review** and choose **Add comment**. Use **Reply** and **Add reply** to keep a response with its original comment. **Resolve** marks a thread complete and **Reopen** makes it active again. Save the document to share the discussion with another author. In a live tab, comments and replies sync along with the document.
+- **Check spelling and grammar** selects the next issue. Choose a suggestion to replace it, or run the check again to move on.
+- For form letters, open a UTF-8 CSV file with column names under **Mail merge**. Place the caret and click a column name to insert a field. **Create letters** opens the results in a separate unsaved tab. The list stays in the current tab and must be reselected after reopening the template. Skaf sends no email.
+- Use **Save** or **Save As** to write a Word document. Choose a new filename when prompted. Skaf checks for external changes before updating a file. **Export PDF** writes a separate PDF and leaves the Word document open.
+- Some imported documents require a new copy because rewriting them may change features. Review the copy in Word before relying on its layout. Legacy DOC and DOT, RTF, ODT and OTT imports use DOCX for edited copies. Macro-enabled, signed, protected and Strict packages detected by Skaf only allow unchanged copies. Leaving the extension off a copy keeps the format suggested by the Save dialog. Password-encrypted files cannot be edited. PDF crash recovery does not cover Docs.
+
+See the [compatibility results](word-processing-results.md) for tested examples and limitations.
+
+### Edit a shared Word copy
+
+1. In **Document tools → Live editing**, choose **Start copy…** and give the new folder a name ending in `.skaflive`. A separate tab opens. Your original stays in its own tab.
+2. In another Skaf window, open a Docs tab, choose **Join…** and select that same folder. Use a trusted location where both editors can read and write. Anyone with read access can see the document.
+3. Wait for **Syncing** to return to **Live** before closing. Skaf writes changes to `Working.docx` inside the folder. Use **Leave live editing** to continue privately, or **Save As** to save a separate document and disconnect.
+
+Edit different paragraphs when working at the same time. If changes overlap or cannot be combined safely, syncing stops and your changes stay in the tab. Save them separately before rejoining. Receiving another editor’s version resets local undo history.
+
+Live editing supports writable DOCX copies up to 32 MiB. Use a single filesystem with shared locks and atomic file replacement. Independently synced folders can lose concurrent edits. Skaf does not connect to Microsoft 365 coauthoring. To work in Word, finish syncing and open a separate copy.
 
 ## Create and read PDFs
 

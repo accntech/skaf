@@ -9,7 +9,7 @@
 
 <p align="center">
   <strong>An open-source office suite that runs on your computer.</strong><br>
-  Edit PDFs today. Skaf Docs, Sheets and Slides are planned.
+  Edit PDFs and Word documents. Sheets and Slides are planned.
 </p>
 
 <p align="center">
@@ -36,18 +36,18 @@ cd skaf
 cargo xtask cargo run --locked -p skaf
 ```
 
-Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document**, **New sheet** and **New slide** show what’s coming to Docs, Sheets and Slides. To try the sample shown above, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
+Drop a file into the window or choose **New**. **New PDF** opens the page setup dialog. **New document** opens a blank Word document. Sheets and Slides show an availability notice. To try the sample shown above, run `cargo xtask guide "Alpine Field Notes.pdf"` from the repository root and open the generated file.
 
 ## Editors and file formats
 
 | Editor | File type | What you can edit today | Direct editing |
 | --- | --- | --- | --- |
 | PDF | PDF (`.pdf`) | The original PDF | Available |
-| Docs | Word document (`.docx`) | A PDF copy | Planned |
+| Docs | Word document (`.docx`) | Text, formatting, tables and review marks | Available with [limits](docs/word-processing-results.md) |
 | Sheets | Excel workbook (`.xlsx`) | A PDF copy | Planned |
 | Slides | PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
 
-Skaf converts Office files on your computer and leaves the originals unchanged. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
+Skaf uses [WordCraft](https://github.com/storytold/wordcraft) for Docs. Excel and PowerPoint files open as local PDF copies. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
 
 ## PDF tools
 
