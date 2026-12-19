@@ -51,30 +51,28 @@ impl Editor {
                                 .outline(),
                             ),
                     )
-                    .child(
-                        row()
-                            .mt(px(18.))
-                            .border_b_1()
-                            .border_color(c.line)
-                            .pb(px(10.))
-                            .child(
-                                div()
-                                    .text_size(px(16.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Recent documents"),
-                            )
-                            .child(spacer())
-                            .when(!self.prefs.recent.is_empty(), |s| {
-                                s.child(
+                    .when(!self.prefs.recent.is_empty(), |home| {
+                        home.child(
+                            row()
+                                .mt(px(18.))
+                                .border_b_1()
+                                .border_color(c.line)
+                                .pb(px(10.))
+                                .child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child("Recent documents"),
+                                )
+                                .child(spacer())
+                                .child(
                                     labeled("clear", "", "Clear list", Command::ClearRecent, cx)
                                         .text_color(c.muted),
-                                )
-                            }),
-                    )
+                                ),
+                        )
+                    })
                     .child(if self.prefs.recent.is_empty() {
-                        div()
-                            .text_color(c.muted)
-                            .child("Drop a file here or open a document to get started.")
+                        self.empty_recents(cx)
                     } else {
                         col()
                             .gap(px(4.))
@@ -147,5 +145,49 @@ impl Editor {
                             }))
                     }),
             )
+    }
+
+    fn empty_recents(&self, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let title = if self.prefs.remember_recent {
+            "No recent documents"
+        } else {
+            "Recent file history is off"
+        };
+        div().mt(px(12.)).child(
+            bind("empty-recents", "Open file", Command::Pick(Pick::Open), cx)
+                .aria_description(title)
+                .debug_selector(|| "empty-recents".into())
+                .w_full()
+                .flex_col()
+                .px(px(16.))
+                .py(px(32.))
+                .gap(px(4.))
+                .border_dashed()
+                .border_color(c.muted.opacity(0.45))
+                .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(c.primary).bg(c.tint))
+                .text_center()
+                .child(
+                    svg()
+                        .data(include_bytes!("../../assets/empty-recents.svg"))
+                        .w(px(80.))
+                        .h(px(64.))
+                        .mb(px(12.))
+                        .text_color(c.accent),
+                )
+                .child(
+                    div()
+                        .text_size(px(16.))
+                        .line_height(px(22.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
+                .child(
+                    div()
+                        .w_full()
+                        .text_color(c.muted)
+                        .child("Drop a file here or click to browse."),
+                ),
+        )
     }
 }

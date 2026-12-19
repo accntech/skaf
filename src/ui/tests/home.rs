@@ -39,6 +39,7 @@ fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
     }
     assert_eq!(std::fs::read(remove).unwrap(), pdf.as_slice());
     assert!(view.debug_bounds("clear").is_none());
+    assert!(view.debug_bounds("empty-recents").is_some());
 }
 
 #[gpui::test]
@@ -139,4 +140,41 @@ fn expiring_a_notice_does_not_clear_its_replacement(cx: &mut TestAppContext) {
     view.executor().advance_clock(Duration::from_secs(2));
     view.run_until_parked();
     view.update(|_, cx| assert!(editor.read(cx).toast.is_none()));
+}
+
+#[gpui::test]
+fn empty_recents_opens_the_picker_and_accepts_dropped_files(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(320.), px(530.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let bounds = view.debug_bounds("empty-recents").unwrap();
+    assert!(bounds.left() >= px(16.) && bounds.right() <= px(304.));
+    let position = bounds.center();
+    view.simulate_click(position, Modifiers::default());
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    view.run_until_parked();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("report.pdf");
+    let pdf = crate::document::session()
+        .create_blank(612., 792., 1)
+        .unwrap();
+    std::fs::write(&path, pdf.as_slice()).unwrap();
+    view.simulate_event(gpui::FileDropEvent::Entered {
+        position,
+        paths: gpui::ExternalPaths([path.clone()].into_iter().collect()),
+    });
+    view.simulate_event(gpui::FileDropEvent::Submit { position });
+    view.simulate_event(gpui::FileDropEvent::Ended);
+    view.run_until_parked();
+    assert_eq!(Preferences::load().recent, [path]);
+    assert!(!cx.did_prompt_for_paths());
 }
