@@ -7,7 +7,10 @@ use gpui_base::ElementExt as _;
 pub struct Control {
     id: ElementId,
     base: Stateful<Div>,
-    face: Stateful<Div>,
+    fill: Hsla,
+    border: Hsla,
+    hover: Rgba,
+    square: bool,
     pressed_fill: Option<Rgba>,
     scroll: Option<ScrollHandle>,
     children: Vec<AnyElement>,
@@ -46,12 +49,13 @@ pub fn control(id: impl Into<ElementId>, label: impl Into<SharedString>, c: Colo
         .border_1()
         .hover(move |s| s.text_color(c.fg))
         .active(move |s| s.text_color(c.fg));
-    let face = surface::face(transparent_black(), transparent_black())
-        .group_hover(surface::GROUP, |s| s.text_color(c.hover));
     Control {
         id,
         base,
-        face,
+        fill: transparent_black(),
+        border: transparent_black(),
+        hover: c.hover,
+        square: false,
         pressed_fill: Some(c.line),
         scroll: None,
         children: vec![],
@@ -59,6 +63,13 @@ pub fn control(id: impl Into<ElementId>, label: impl Into<SharedString>, c: Colo
 }
 
 impl Control {
+    /// Keep the interactive face inside the dividers of a flush row or tab.
+    pub fn square(mut self) -> Self {
+        self.base = self.base.rounded_none().border_0();
+        self.square = true;
+        self
+    }
+
     pub fn without_pressed_fill(mut self) -> Self {
         self.pressed_fill = None;
         self
@@ -70,10 +81,10 @@ impl Control {
     }
 
     pub fn surface(mut self, fill: Rgba, border: Option<Rgba>) -> Self {
-        self.face = self
-            .face
-            .text_color(fill)
-            .when_some(border, |s, color| s.text_bg(color));
+        self.fill = fill.into();
+        if let Some(border) = border {
+            self.border = border.into();
+        }
         self
     }
 }
@@ -82,8 +93,8 @@ impl RenderOnce for Control {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let focus = surface::focus_handle(self.id.clone(), w, cx).tab_stop(true);
         let focused = focus.is_focused(w) && w.last_input_was_keyboard();
-        let face = self
-            .face
+        let face = surface::control_face(self.fill, self.border, self.square)
+            .group_hover(surface::GROUP, |s| s.text_color(self.hover))
             .when_some(self.pressed_fill, |face, fill| {
                 face.group_active(surface::GROUP, |s| s.text_color(fill))
             })

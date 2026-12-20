@@ -139,17 +139,34 @@ pub const GROUP: &str = "skaf-control";
 /// An isolated background layer uses the group's current colors, like a
 /// tinted SVG. GPUI owns hover, press and drag state on the actual control.
 pub fn face(fill: Hsla, border: Hsla) -> Stateful<Div> {
+    control_face(fill, border, false)
+}
+
+pub(super) fn control_face(fill: Hsla, border: Hsla, square: bool) -> Stateful<Div> {
     div()
         .id("face")
         .absolute()
-        .inset(px(-1.))
+        .inset(px(if square { 0. } else { -1. }))
         .text_color(fill)
         .text_bg(border)
         .child(
             canvas(
                 |_, _, _| (),
-                |b, _, w, _| {
+                move |b, _, w, _| {
                     let colors = w.text_style();
+                    if square {
+                        w.paint_quad(gpui::quad(
+                            b,
+                            px(0.),
+                            colors.color,
+                            px(1.),
+                            colors
+                                .background_color
+                                .unwrap_or_else(gpui::transparent_black),
+                            gpui::BorderStyle::Solid,
+                        ));
+                        return;
+                    }
                     paint(w, b, CONTROL, false, px(0.), colors.color);
                     if let Some(border) = colors.background_color {
                         paint(w, b, CONTROL, false, px(1.), border);

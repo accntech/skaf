@@ -4,20 +4,31 @@ use super::*;
 pub const TITLEBAR_HEIGHT: f32 = 47.;
 pub const TOOLBAR_HEIGHT: f32 = 52.;
 
-/// Reserve room for macOS window controls outside full screen.
+/// Extra space occupied by the native window controls beyond the normal padding.
+pub fn titlebar_inset(compact: bool, window: &Window) -> Pixels {
+    if cfg!(target_os = "macos") && !window.is_fullscreen() {
+        px(84.) - titlebar_padding(compact)
+    } else {
+        px(0.)
+    }
+}
+
+fn titlebar_padding(compact: bool) -> Pixels {
+    px(if compact { 8. } else { 14. })
+}
+
 pub fn titlebar(compact: bool, window: &Window, c: Colors) -> Div {
+    let padding = titlebar_padding(compact);
     row()
         .h(px(TITLEBAR_HEIGHT))
         .w_full()
         .flex_none()
         .bg(c.soft)
-        .px(px(if compact { 8. } else { 14. }))
+        .pl(padding + titlebar_inset(compact, window))
+        .pr(padding)
         .gap(px(if compact { 4. } else { 8. }))
         .border_b_1()
         .border_color(c.line)
-        .when(cfg!(target_os = "macos") && !window.is_fullscreen(), |s| {
-            s.pl(px(84.))
-        })
 }
 
 pub fn toolbar(compact: bool, c: Colors) -> Div {

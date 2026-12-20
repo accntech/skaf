@@ -89,6 +89,7 @@ pub struct Button {
     id: ElementId,
     base: gpui_base::Button,
     variant: Variant,
+    square: bool,
     pressed_fill: bool,
     focus: Option<FocusHandle>,
     scroll: Option<ScrollHandle>,
@@ -153,6 +154,7 @@ impl Button {
             id,
             base,
             variant: Variant::Ghost,
+            square: false,
             pressed_fill: true,
             focus: None,
             scroll: None,
@@ -251,6 +253,13 @@ impl Button {
             cx.new(|_| Tip(text.into(), Some((scroll.clone(), index))))
                 .into()
         });
+        self
+    }
+
+    /// Fill a flush toolbar cell up to its dividers.
+    pub fn square(mut self) -> Self {
+        self.base = self.base.rounded_none().border_0();
+        self.square = true;
         self
     }
 
@@ -368,7 +377,7 @@ impl RenderOnce for Button {
             });
         let border = if focus_visible { c.ring.into() } else { border };
         // The row's 32 px target keeps a 24 px face inside its one-pixel border.
-        let face = surface::face(background, border)
+        let face = surface::control_face(background, border, self.square)
             .when(row_action, |s| s.inset(px(3.)))
             .when(!disabled, |s| s.cursor_pointer())
             .when(!disabled && self.pressed_fill, |s| {
