@@ -32,8 +32,18 @@ pub enum Pick {
     Attach,
 }
 
+/// Remaining work travels with the confirmation or save sheet. Cancelling
+/// either drops the plan without affecting a later close request.
+#[derive(Clone)]
+pub(crate) enum ClosePlan {
+    Quit,
+    Tabs(Vec<OpenDocument>),
+}
+
 #[derive(Clone)]
 pub enum Command {
+    CloseTabs(Vec<OpenDocument>),
+    SaveTabAs(OpenDocument),
     Word(word::Action),
     Home,
     Recent(PathBuf),
@@ -74,7 +84,7 @@ pub enum Command {
     Ask(Form),
     Dismiss,
     Accept,
-    Discard(bool),
+    Discard,
     Rotate(i64),
     Duplicate,
     Delete,
@@ -214,8 +224,21 @@ impl Editor {
             ),
             New(format) => self.show(Form::ComingSoon(format), window, cx),
             Switch(id) => self.switch(Some(id), cx),
-            Close(id) => self.request_close_tab(id, window, cx),
-            Quit => self.ask_close(true, window, cx),
+            Close(id) => self.close_tabs(vec![OpenDocument::Pdf(id)], window, cx),
+            CloseTabs(tabs) => self.close_tabs(tabs, window, cx),
+            SaveTabAs(tab) => {
+                match tab {
+                    OpenDocument::Pdf(id) if self.session.get(id).is_some() => {
+                        self.switch(Some(id), cx)
+                    }
+                    OpenDocument::Word(id) if self.words.tabs.contains_key(&id) => {
+                        self.switch_word(id, cx)
+                    }
+                    _ => return Ok(()),
+                }
+                self.dispatch(Save(true), window, cx);
+            }
+            Quit => self.ask_quit(window, cx),
             Pick(which) => self.pick(which, window, cx),
             OpenPaths(paths) => self.enqueue(paths, window, cx),
             Save(true) if self.doc().is_some_and(Document::allows_copying) => {
@@ -314,7 +337,7 @@ impl Editor {
                 if self
                     .dialog
                     .as_ref()
-                    .is_some_and(|d| matches!(d.form, Form::Close(true)))
+                    .is_some_and(|d| matches!(d.form, Form::Close(ClosePlan::Quit)))
                 {
                     self.quit_tabs = None;
                     self.words.restored.clear();
@@ -326,16 +349,19 @@ impl Editor {
                 self.open_next(window, cx);
             }
             Accept => self.accept(window, cx)?,
-            Discard(quit) => {
+            Discard => {
+                let Some(Form::Close(plan)) = self.dialog.as_ref().map(|d| &d.form) else {
+                    return Ok(());
+                };
+                let plan = plan.clone();
                 self.close_dialog(window, cx);
+                let quit = matches!(plan, ClosePlan::Quit);
                 if let Some(id) = self.words.active {
                     self.close_word(id, quit, cx);
                 } else {
                     self.close_after_confirmation(self.id()?, quit, cx);
                 }
-                if quit {
-                    self.ask_close(true, window, cx);
-                }
+                self.continue_close(plan, window, cx);
             }
             Rotate(degrees) => {
                 let selected = self.selection.clone();

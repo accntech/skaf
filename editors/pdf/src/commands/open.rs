@@ -170,6 +170,7 @@ impl Editor {
                             }
                             Ok(Opened::Pdf(prepared)) => {
                                 let id = this.session.commit_open(*prepared);
+                                this.restore_tab_pin(OpenDocument::Pdf(id));
                                 this.switch(Some(id), cx);
                                 this.prefs.remember(&path);
                                 this.open_next(window, cx);

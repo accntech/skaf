@@ -42,7 +42,7 @@ fn main() {
                 titlebar: Some(TitlebarOptions {
                     title: Some(APP_NAME.into()),
                     appears_transparent: cfg!(target_os = "macos"),
-                    traffic_light_position: Some(point(px(16.), px(16.))),
+                    traffic_light_position: Some(point(px(16.), px(10.))),
                 }),
                 ..Default::default()
             },

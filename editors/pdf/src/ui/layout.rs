@@ -25,6 +25,41 @@ impl Editor {
     }
 }
 
+fn inspector_content(
+    content: Div,
+    id: DocId,
+    panel: Panel,
+    chrome: f32,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    // A document switch mounts a fresh inspector. Animate only navigation
+    // within it, including the return to All tools after visiting a subpanel.
+    let initial =
+        window.use_keyed_state(("initial-inspector", id.0 as usize), cx, |_, _| Some(panel));
+    if let Some(first) = *initial.read(cx) {
+        if first == panel {
+            return content.into_any_element();
+        }
+        initial.update(cx, |first, _| *first = None);
+    }
+    content
+        .with_animation(
+            ("inspector-in", panel as usize),
+            motion::enter(165),
+            move |p, t| {
+                if chrome < 1. {
+                    return p;
+                }
+                let direction = if panel == Panel::Tools { -1. } else { 1. };
+                p.relative()
+                    .left(px(direction * 9. * (1. - t)))
+                    .opacity(0.3 + 0.7 * t)
+            },
+        )
+        .into_any_element()
+}
+
 /// Measurements shared by the canvas and its animated side panels for one frame.
 pub(super) struct WorkspaceLayout {
     pub(super) width: f32,
@@ -275,19 +310,13 @@ impl Editor {
                                 .when(panel != Panel::Search, |s| {
                                     s.overflow_hidden().opacity(chrome)
                                 })
-                                .child(self.inspector(w, body_height, panel, cx).with_animation(
-                                    ("inspector-in", panel as usize),
-                                    motion::enter(165),
-                                    move |p, t| {
-                                        if chrome < 1. {
-                                            return p;
-                                        }
-                                        let direction =
-                                            if panel == Panel::Tools { -1. } else { 1. };
-                                        p.relative()
-                                            .left(px(direction * 9. * (1. - t)))
-                                            .opacity(0.3 + 0.7 * t)
-                                    },
+                                .child(inspector_content(
+                                    self.inspector(w, body_height, panel, cx),
+                                    id,
+                                    panel,
+                                    chrome,
+                                    window,
+                                    cx,
                                 )),
                         )
                     })

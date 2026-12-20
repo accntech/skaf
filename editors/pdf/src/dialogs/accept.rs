@@ -57,12 +57,12 @@ impl Editor {
                 let id = self.session.open_new("Untitled.pdf", bytes)?;
                 self.switch(Some(id), cx);
             }
-            Form::Close(quit) => {
+            Form::Close(plan) => {
                 self.close_dialog(w, cx);
                 if self.word().is_some() {
-                    self.save_word(false, false, Some(quit), w, cx)?;
+                    self.save_word(false, false, Some(plan), w, cx)?;
                 } else {
-                    self.save_dialog(false, Some(quit), w, cx)?;
+                    self.save_dialog(false, Some(plan), w, cx)?;
                 }
                 return Ok(());
             }
@@ -134,6 +134,7 @@ impl Editor {
                     Arc::new(input::read(&path)?),
                     Some(&text),
                 )?;
+                self.restore_tab_pin(OpenDocument::Pdf(id));
                 self.switch(Some(id), cx);
                 self.prefs.remember(&path);
             }

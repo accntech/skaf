@@ -66,16 +66,17 @@ impl Editor {
     pub fn save_dialog(
         &mut self,
         as_new: bool,
-        close: Option<bool>,
+        close: Option<ClosePlan>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let doc = self.doc().context("Open a PDF first.")?;
         let id = doc.id;
+        let quitting = matches!(close, Some(ClosePlan::Quit));
         let prev = doc.path.as_deref().map(PathBuf::from);
         if !as_new && let Some(path) = prev.as_ref() {
             if let Err(error) = self.finish_save(id, path, close, window, cx) {
-                if close == Some(true) {
+                if quitting {
                     self.quit_tabs = None;
                 }
                 return Err(error);
@@ -95,7 +96,7 @@ impl Editor {
                     this.update(cx, |this, cx| {
                         let result = answer.and_then(|path| {
                             let Some(mut path) = path else {
-                                if close == Some(true) {
+                                if quitting {
                                     this.quit_tabs = None;
                                 }
                                 return Ok(());
@@ -114,7 +115,7 @@ impl Editor {
                             this.finish_save(id, &path, close, window, cx)
                         });
                         if let Err(e) = result {
-                            if close == Some(true) {
+                            if quitting {
                                 this.quit_tabs = None;
                             }
                             this.error(e, window, cx);
@@ -131,7 +132,7 @@ impl Editor {
         &mut self,
         id: DocId,
         path: &Path,
-        close: Option<bool>,
+        close: Option<ClosePlan>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -140,6 +141,8 @@ impl Editor {
             .get(id)
             .context("The document was closed")?
             .edit_generation();
+        let tab = OpenDocument::Pdf(id);
+        let old_path = tab.path(self).map(PathBuf::from);
         document::save(&mut self.session, id, path)?;
         self.recovery.remove(id);
         if self.active == Some(id) {
@@ -153,16 +156,14 @@ impl Editor {
         {
             eprintln!("Could not save the last output folder. {error}");
         }
-        self.prefs.remember(path);
+        self.remember_saved_tab(tab, old_path, path);
         self.record_reading_position(cx);
         self.last_output = Some(path.to_path_buf());
         self.message(format!("Saved {}", document::name(path)), cx);
         self.notice_action = Some(Command::RevealOutput);
-        if let Some(quit) = close {
-            self.close_after_confirmation(id, quit, cx);
-            if quit {
-                self.ask_close(true, window, cx);
-            }
+        if let Some(plan) = close {
+            self.close_after_confirmation(id, matches!(plan, ClosePlan::Quit), cx);
+            self.continue_close(plan, window, cx);
         }
         Ok(())
     }

@@ -246,12 +246,12 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
     v.update(|_, cx| {
         assert!(matches!(
             e.read(cx).dialog.as_ref().map(|d| &d.form),
-            Some(Form::Close(true))
+            Some(Form::Close(crate::ClosePlan::Quit))
         ))
     });
     dispatch(&mut v, Command::Dismiss);
     dispatch(&mut v, Command::Word(Action::Close(id)));
-    dispatch(&mut v, Command::Discard(false));
+    dispatch(&mut v, Command::Discard);
     v.update(|_, cx| {
         let editor = e.read(cx);
         assert!(editor.words.tabs.is_empty() && editor.doc().is_some());

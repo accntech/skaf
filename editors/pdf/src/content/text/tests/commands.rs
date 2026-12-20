@@ -230,7 +230,7 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
             [(Command::Close(target), active, 1, at)] if *target == id && *active == id && *at == depth+1));
         assert!(matches!(
             e.dialog.as_ref().map(|d| &d.form),
-            Some(Form::Close(false))
+            Some(Form::Close(crate::ClosePlan::Tabs(_)))
         ));
     });
 }

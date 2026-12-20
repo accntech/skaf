@@ -798,7 +798,10 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
             assert!(
-                bounds.left() >= right && bounds.right() <= px(width),
+                bounds.left() >= right
+                    && bounds.right() <= px(width)
+                    && bounds.top() >= px(0.)
+                    && bounds.bottom() < px(skaf_ui::chrome::TITLEBAR_HEIGHT),
                 "{id} at {width}: {bounds:?}"
             );
             if id == "titlebar-document" {

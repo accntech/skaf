@@ -2,6 +2,7 @@ mod focus;
 mod home;
 mod reader;
 mod scrolling;
+mod tab_menu;
 mod toolbar;
 mod word;
 mod word_rejection;

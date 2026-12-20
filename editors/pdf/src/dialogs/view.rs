@@ -449,9 +449,9 @@ impl Editor {
                         )
                         .outline(),
                     );
-                } else if let Form::Close(quit) = d.form {
+                } else if let Form::Close(_) = d.form {
                     footer = footer.child(
-                        button("discard", "Discard", Command::Discard(quit), cx)
+                        button("discard", "Discard", Command::Discard, cx)
                             .danger()
                             .px(px(10.))
                             .h(px(32.))

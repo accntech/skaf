@@ -27,7 +27,7 @@ pub enum Form {
     ComingSoon(FileFormat),
     Error(String),
     MissingRecent(PathBuf),
-    Close(bool),
+    Close(ClosePlan),
     New(new_pdf::NewPdf),
     Print,
     Bookmark,

@@ -1,12 +1,73 @@
 use super::*;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(super) enum OpenDocument {
     Pdf(DocId),
     Word(word::WordId),
 }
 
+impl OpenDocument {
+    pub(super) fn active(self, editor: &Editor) -> bool {
+        match self {
+            Self::Pdf(id) => editor.active == Some(id),
+            Self::Word(id) => editor.words.active == Some(id),
+        }
+    }
+
+    pub(super) fn switch_command(self) -> Command {
+        match self {
+            Self::Pdf(id) => Command::Switch(id),
+            Self::Word(id) => Command::Word(word::Action::Switch(id)),
+        }
+    }
+
+    pub(super) fn path(self, editor: &Editor) -> Option<&std::path::Path> {
+        match self {
+            Self::Pdf(id) => editor
+                .session
+                .get(id)?
+                .path
+                .as_deref()
+                .map(std::path::Path::new),
+            Self::Word(id) => editor.words.tabs.get(&id)?.storage.path(),
+        }
+    }
+}
+
+pub(crate) struct TabInfo {
+    pub id: OpenDocument,
+    pub name: String,
+    pub dirty: bool,
+    pub pinned: bool,
+    pub zoom: Option<f32>,
+}
+
 impl Editor {
+    pub(super) fn ordered_tabs(&self) -> Vec<TabInfo> {
+        let pdfs = self.session.docs().iter().map(|doc| TabInfo {
+            id: OpenDocument::Pdf(doc.id),
+            name: doc.display_name(),
+            dirty: doc.dirty,
+            pinned: self
+                .document_strip
+                .pinned
+                .contains(&OpenDocument::Pdf(doc.id)),
+            zoom: (self.active == Some(doc.id)).then_some(self.scale * 100.),
+        });
+        let words = self.words.tabs.iter().map(|(&id, tab)| TabInfo {
+            id: OpenDocument::Word(id),
+            name: tab.name.clone(),
+            dirty: tab.session.dirty,
+            pinned: self.document_strip.pinned.contains(&OpenDocument::Word(id)),
+            zoom: Some(tab.zoom_percent()).filter(|z| *z > 0.),
+        });
+        let mut tabs = pdfs.chain(words).collect::<Vec<_>>();
+        if !self.document_strip.pinned.is_empty() {
+            tabs.sort_by_key(|tab| !tab.pinned);
+        }
+        tabs
+    }
+
     pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
         if let Some(id) = self.active {
             self.home_return = Some(OpenDocument::Pdf(id));

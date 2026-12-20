@@ -25,7 +25,7 @@ impl Editor {
             self.home_back_command().map(|command| {
                 if compact {
                     btn("home-back", "arrow-left", "Back to document", command, cx)
-                        .size(px(TOUCH_TARGET))
+                        .w(px(TOUCH_TARGET))
                 } else {
                     labeled("home-back", "arrow-left", "Back", command, cx)
                 }
@@ -33,31 +33,9 @@ impl Editor {
         } else {
             Some(
                 btn("home", "house", "Home", Command::Home, cx)
-                    .when(compact, |b| b.size(px(TOUCH_TARGET))),
+                    .when(compact, |b| b.w(px(TOUCH_TARGET))),
             )
         };
-        let tabs = self.session.docs().iter().map(|doc| {
-            let id = doc.id;
-            let tab = DocumentTab {
-                name: doc.display_name().into(),
-                symbol: "file-text",
-                active: false,
-                dirty: doc.dirty,
-            };
-            let select = bind(
-                ("tab", id.0 as usize),
-                tab.name.clone(),
-                Command::Switch(id),
-                cx,
-            );
-            let close = button(
-                ("close", id.0 as usize),
-                "Close tab",
-                Command::Close(id),
-                cx,
-            );
-            tab.render(select, close, compact, c)
-        });
         let bar = chrome::titlebar(compact, window, c)
             .capture_any_mouse_down(cx.listener(Self::keep_text_caret));
         let side = || {
@@ -70,33 +48,47 @@ impl Editor {
             .children(navigation)
             .when(combine && !compact, |s| s.child(rule(c)))
             .when(combine, |bar| {
-                bar.child(skaf_ui::smooth_scroll(
+                let mut tabs = self.ordered_tabs();
+                let regular = tabs.split_off(tabs.partition_point(|tab| tab.pinned));
+                let render = |info| {
+                    let navigation::TabInfo {
+                        id,
+                        name,
+                        dirty,
+                        pinned,
+                        ..
+                    } = info;
+                    let (select, action) = id.controls(&name, pinned, cx);
+                    let mut colors = c;
+                    let symbol = if matches!(id, OpenDocument::Word(_)) {
+                        colors.file_icon = FileFormat::Docs.color(c);
+                        FileFormat::Docs.symbol()
+                    } else {
+                        "file-text"
+                    };
+                    let tab = DocumentTab {
+                        name: name.into(),
+                        symbol,
+                        active: false,
+                        dirty,
+                    };
+                    id.with_menu(tab.render(select, action, compact, colors), cx)
+                };
+                bar.when(!tabs.is_empty(), |bar| {
+                    bar.child(skaf_ui::smooth_scroll(
+                        row()
+                            .id("combine-pinned-tabs")
+                            .min_w_0()
+                            .max_w(relative(0.4))
+                            .overflow_x_scroll()
+                            .gap(px(4.))
+                            .children(tabs.into_iter().map(render)),
+                    ))
+                })
+                .child(skaf_ui::smooth_scroll(
                     chrome::tab_strip(compact)
                         .debug_selector(|| "titlebar-tabs".into())
-                        .children(tabs)
-                        .children(self.words.tabs.iter().map(|(&id, t)| {
-                            let tab = DocumentTab {
-                                name: t.name.clone().into(),
-                                symbol: FileFormat::Docs.symbol(),
-                                active: false,
-                                dirty: t.session.dirty,
-                            };
-                            let select = bind(
-                                ("word-tab", id.0),
-                                tab.name.clone(),
-                                Command::Word(word::Action::Switch(id)),
-                                cx,
-                            );
-                            let close = button(
-                                ("word-close", id.0),
-                                "Close document",
-                                Command::Word(word::Action::Close(id)),
-                                cx,
-                            );
-                            let mut colors = c;
-                            colors.file_icon = FileFormat::Docs.color(c);
-                            tab.render(select, close, compact, colors)
-                        }))
+                        .children(regular.into_iter().map(render))
                         .child(
                             button(
                                 "combine-workspace-tab",
@@ -104,7 +96,7 @@ impl Editor {
                                 Command::Pick(Pick::Combine),
                                 cx,
                             )
-                            .h(px(if compact { TOUCH_TARGET } else { 33. }))
+                            .h(px(chrome::TITLEBAR_TAB_HEIGHT))
                             .px(px(10.))
                             .gap(px(7.))
                             .selected(true)
@@ -140,7 +132,7 @@ impl Editor {
             .when(!compact, |s| {
                 s.child(
                     button("commands", "Commands", Command::Ask(Form::Commands), cx)
-                        .h(px(28.))
+                        .h(px(24.))
                         .gap(px(10.))
                         .px(px(8.))
                         .outline()
@@ -160,7 +152,7 @@ impl Editor {
                         Command::Ask(Form::Commands),
                         cx,
                     )
-                    .size(px(TOUCH_TARGET)),
+                    .w(px(TOUCH_TARGET)),
                 )
             })
             .when(!phone && document.is_some(), |s| {
@@ -196,7 +188,7 @@ impl Editor {
                         cx,
                     )
                     .tip(tip)
-                    .h(px(if compact { TOUCH_TARGET } else { 28. }))
+                    .h(px(if compact { 32. } else { 28. }))
                     .max_w(px(420.))
                     .min_w_0()
                     .flex_shrink(1.)

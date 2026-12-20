@@ -1,0 +1,298 @@
+use super::*;
+use crate::{ClosePlan, FileFormat, Form, OpenDocument};
+use gpui::Entity;
+
+fn workspace(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        view.update(cx, |e, cx| {
+            for _ in 0..2 {
+                e.dispatch(Command::New(FileFormat::Docs), w, cx);
+            }
+        });
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    (
+        editor.unwrap(),
+        VisualTestContext::from_window(window.into(), cx),
+    )
+}
+
+#[track_caller]
+fn choose(view: &mut VisualTestContext, selector: &'static str, keys: &str) {
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let at = view
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("missing {selector} for {keys}"))
+        .center();
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(
+        view.debug_bounds("menu-panel").is_some(),
+        "failed to open {selector} menu at {at:?} for {keys}"
+    );
+    view.simulate_keystrokes(keys);
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("menu-panel").is_none());
+}
+
+#[gpui::test]
+fn pin_and_close_to_right_follow_visible_order_on_background_tabs(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    choose(&mut view, "word-document-1", "down enter");
+    let pinned = view.debug_bounds("word-document-1").unwrap();
+    let pdf = view.debug_bounds("pdf-document-1").unwrap();
+    assert!(pinned.left() < pdf.left());
+    view.update(|_, cx| assert_eq!(editor.read(cx).words.active.unwrap().0, 2));
+    choose(&mut view, "pdf-document-1", "up up enter");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.session.docs().len(), 1);
+        assert_eq!(e.words.tabs.len(), 1);
+        assert_eq!(e.words.active.unwrap().0, 1);
+    });
+    // Close all leaves the pinned Docs tab open, even from the PDF menu.
+    choose(&mut view, "pdf-document-1", "up enter");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.document_strip.pinned.len(), 1);
+        assert_eq!(e.words.active.unwrap().0, 1);
+        assert!(e.session.docs().is_empty());
+    });
+    assert!(view.debug_bounds("word-document-close-1").is_none());
+    let pin = view.debug_bounds("word-document-unpin-1").unwrap();
+    view.simulate_click(pin.center(), Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-document-close-1").is_some());
+    choose(&mut view, "active-tab", "up enter");
+    view.update(|_, cx| assert!(editor.read(cx).ordered_tabs().is_empty()));
+}
+
+#[gpui::test]
+fn pinned_tabs_stay_visible_and_skip_bulk_close(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    choose(&mut view, "pdf-document-1", "down enter");
+    choose(&mut view, "word-document-1", "down enter");
+    // Close to the right must skip the second pin, even when it is dirty.
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            e.words.tabs.values_mut().next().unwrap().session.dirty = true;
+        })
+    });
+    choose(&mut view, "pdf-document-1", "up up enter");
+    // Open new tabs at the compact width so the side panels start closed.
+    view.simulate_resize(size(px(360.), px(740.)));
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(e.dialog.is_none());
+            assert_eq!(e.ordered_tabs().len(), 2);
+            for _ in 0..5 {
+                e.dispatch(Command::New(FileFormat::Docs), w, cx);
+            }
+        })
+    });
+    let draw = |v: &mut VisualTestContext| {
+        v.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        })
+    };
+    draw(&mut view);
+    let pins = view.debug_bounds("pinned-tabs").unwrap();
+    let first = view.debug_bounds("pdf-document-1").unwrap();
+    let regular = view.debug_bounds("document-strip").unwrap();
+    assert_eq!(pins.right(), regular.left());
+    assert!(pins.contains(&first.center()));
+    assert!(regular.contains(&view.debug_bounds("active-tab").unwrap().center()));
+    assert!(view.debug_bounds("document-overflow").is_some());
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let first_regular = e.ordered_tabs()[2].id;
+            e.dispatch(first_regular.switch_command(), w, cx);
+        })
+    });
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("pdf-document-1").unwrap(), first);
+    assert!(regular.contains(&view.debug_bounds("active-tab").unwrap().center()));
+    // Close others protects both pins and keeps the clicked document.
+    choose(&mut view, "active-tab", "up up up enter");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert_eq!(e.ordered_tabs().len(), 3);
+        assert_eq!(e.document_strip.pinned.len(), 2);
+        assert!(e.dialog.is_none());
+    });
+}
+
+#[gpui::test]
+fn saved_pin_follows_save_as_and_respects_history(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let dir = dir.path().canonicalize().unwrap();
+    choose(&mut view, "active-tab", "down enter");
+    let saved = dir.join("saved.docx");
+    let renamed = dir.join("renamed.docx");
+    for file in [&saved, &renamed] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Save(true), w, cx)));
+        cx.simulate_new_path_selection(|_| Some(file.clone()));
+        view.run_until_parked();
+        view.update(|_, cx| {
+            assert_eq!(
+                editor.read(cx).prefs.pinned_tabs,
+                std::slice::from_ref(file)
+            )
+        });
+    }
+    let mut prefs = Preferences::load();
+    assert_eq!(prefs.pinned_tabs, std::slice::from_ref(&renamed));
+    prefs.startup = crate::preferences::Startup::Restore;
+    prefs.open_tabs = vec![saved, renamed];
+    let restored = view.update(|w, cx| cx.new(|cx| Editor::new(vec![], prefs, w, cx)));
+    view.run_until_parked();
+    view.update(|w, cx| {
+        restored.update(cx, |e, cx| {
+            let tabs = e.ordered_tabs();
+            assert_eq!(tabs.len(), 2);
+            assert_eq!(tabs[0].name, "renamed.docx");
+            assert!(tabs[0].pinned && !tabs[1].pinned);
+            // An explicit close releases the pin even when restore is enabled.
+            e.dispatch(Command::CloseTabs(vec![tabs[0].id]), w, cx);
+            assert!(e.document_strip.pinned.is_empty());
+            assert!(Preferences::load().pinned_tabs.is_empty());
+            e.set_tab_pinned(tabs[1].id, true, cx);
+            assert_eq!(Preferences::load().pinned_tabs.len(), 1);
+            e.dispatch(Command::ClearRecent, w, cx);
+            assert!(e.prefs.pinned_tabs.is_empty());
+            e.prefs.remember_recent = false;
+            e.set_tab_pinned(tabs[1].id, true, cx);
+            assert!(e.prefs.pinned_tabs.is_empty());
+        })
+    });
+}
+
+#[gpui::test]
+fn close_all_resumes_after_save_and_stops_on_cancel(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let dispatch = |v: &mut VisualTestContext, cmd| {
+        v.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(cmd, w, cx)))
+    };
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            for tab in e.words.tabs.values_mut() {
+                tab.session.dirty = true;
+            }
+        })
+    });
+    choose(&mut view, "pdf-document-1", "up enter");
+    let check_prompt = |v: &mut VisualTestContext, id| {
+        v.update(|_, cx| {
+            let e = editor.read(cx);
+            assert_eq!(e.words.active.unwrap().0, id);
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::Close(ClosePlan::Tabs(_)))
+            ));
+        })
+    };
+    check_prompt(&mut view, 2);
+    dispatch(&mut view, Command::Accept);
+    cx.simulate_new_path_selection(|_| None);
+    view.run_until_parked();
+    view.update(|_, cx| assert_eq!(editor.read(cx).ordered_tabs().len(), 3));
+    choose(&mut view, "active-tab", "up enter");
+    dispatch(&mut view, Command::Accept);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.docx");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    assert!(path.is_file());
+    check_prompt(&mut view, 1);
+    dispatch(&mut view, Command::Dismiss);
+    view.update(|_, cx| assert_eq!(editor.read(cx).ordered_tabs().len(), 2));
+    let id = view.update(|_, cx| editor.read(cx).words.active.unwrap());
+    dispatch(&mut view, Command::CloseTabs(vec![OpenDocument::Word(id)]));
+    dispatch(&mut view, Command::Discard);
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(e.doc().is_some());
+        assert!(e.dialog.is_none());
+    });
+}
+
+#[gpui::test]
+fn file_actions_target_the_clicked_tab(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.simulate_input("Background text");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::Switch(e.session.docs()[0].id), w, cx)
+        })
+    });
+    choose(&mut view, "word-document-2", "down down enter");
+    assert!(cx.did_prompt_for_new_path());
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().canonicalize().unwrap().join("menu.docx");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    choose(&mut view, "active-tab", "down down down enter");
+    view.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            path.to_string_lossy()
+        );
+    });
+}
+
+#[gpui::test]
+fn mixed_tabs_prompt_in_order_and_return_home_without_quitting(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let bytes = e
+                .session
+                .create_from_text("Example", "Text from PDF")
+                .unwrap();
+            e.session.open_new("Example.pdf", bytes).unwrap();
+            e.words
+                .tabs
+                .get_mut(&e.words.active.unwrap())
+                .unwrap()
+                .session
+                .dirty = true;
+            cx.notify();
+        });
+    });
+    choose(&mut view, "pdf-document-1", "up enter");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(e.word().is_some());
+            e.dispatch(Command::Discard, w, cx);
+            assert!(e.doc().unwrap().dirty);
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::Close(ClosePlan::Tabs(_)))
+            ));
+            e.dispatch(Command::Accept, w, cx);
+        })
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("saved.pdf");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    assert!(path.is_file());
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(e.ordered_tabs().is_empty());
+        assert!(e.dialog.is_none());
+    });
+}

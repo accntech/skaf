@@ -25,6 +25,7 @@ pub(crate) enum Startup {
 pub struct Preferences {
     pub startup: Startup,
     pub open_tabs: Vec<PathBuf>,
+    pub pinned_tabs: Vec<PathBuf>,
     pub remember_recent: bool,
     pub recent_limit: usize,
     pub reading: crate::reading::Settings,
@@ -58,6 +59,7 @@ impl Default for Preferences {
         Self {
             startup: Startup::Home,
             open_tabs: vec![],
+            pinned_tabs: vec![],
             remember_recent: true,
             recent_limit: 12,
             reading: Default::default(),
@@ -84,6 +86,7 @@ impl Default for Preferences {
 impl Preferences {
     pub fn clear_history(&mut self) {
         self.recent.clear();
+        self.pinned_tabs.clear();
         self.open_tabs.clear();
         self.reading.clear_history();
     }
@@ -99,6 +102,7 @@ impl Preferences {
         }
         self.recent.truncate(self.recent_limit);
         self.open_tabs.retain(|p| self.recent.contains(p));
+        self.pinned_tabs.retain(|p| self.recent.contains(p));
         self.reading.prune_history(&self.recent);
     }
 

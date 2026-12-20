@@ -36,10 +36,7 @@ impl Editor {
             return Ok(None);
         }
         if self.dialog.is_some()
-            && !matches!(
-                cmd,
-                Dismiss | Accept | Discard(_) | Quit | StepStampPreview(_)
-            )
+            && !matches!(cmd, Dismiss | Accept | Discard | Quit | StepStampPreview(_))
         {
             return Ok(None);
         }
@@ -68,6 +65,8 @@ impl Editor {
                 | New(_)
                 | Recent(_)
                 | Close(_)
+                | CloseTabs(_)
+                | SaveTabAs(_)
                 | OpenPaths(_)
                 | Pick(crate::Pick::Open | crate::Pick::OpenFormat(_)) => {
                     self.close_combine(cx);
@@ -82,7 +81,7 @@ impl Editor {
                 | Quit
                 | Pick(crate::Pick::Combine)
                 | Ask(Form::NewFile | Form::Commands | Form::Settings(_)) => {}
-                Dismiss | Accept | Discard(_) if self.dialog.is_some() => {}
+                Dismiss | Accept | Discard if self.dialog.is_some() => {}
                 _ => return Ok(None),
             }
         }

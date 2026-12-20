@@ -1,6 +1,71 @@
 use super::*;
 
 #[gpui::test]
+fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let mut handle = None;
+    let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx)
+        });
+        handle = Some(editor.clone());
+        Root::new(editor, w, cx)
+    });
+    let editor = handle.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    draw(&mut view);
+    let word_close = view.debug_bounds("word-panel-close").unwrap();
+    let pdf = view.debug_bounds("pdf-document-1").unwrap();
+    view.simulate_click(pdf.center(), Modifiers::default());
+    draw(&mut view);
+    let first = view.debug_bounds("close-panel").unwrap();
+    let top = view.debug_bounds("document-strip").unwrap().top();
+    view.update(|w, cx| {
+        let editor = editor.read(cx);
+        let viewport = w.viewport_size();
+        let left = editor.canvas_scroll.bounds().right();
+        let inspector = gpui::Bounds::new(
+            point(left, top),
+            size(viewport.width - left, viewport.height - top),
+        );
+        let background = editor.colors().bg;
+        assert!(
+            w.rendered_scene().quads.iter().any(|quad| {
+                quad.bounds == inspector.scale(w.scale_factor())
+                    && quad.background.as_solid() == Some(background.into())
+            }),
+            "the PDF inspector should be fully opaque on its first frame"
+        );
+    });
+    view.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut view);
+    assert_eq!(first, view.debug_bounds("close-panel").unwrap());
+    assert_eq!(first, word_close);
+
+    // Navigating within the same PDF still slides in each direction.
+    for panel in [crate::Panel::Edit, crate::Panel::Tools] {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.dispatch(Command::TogglePanel(panel), w, cx));
+        });
+        draw(&mut view);
+        let x = view.debug_bounds("close-panel").unwrap().left();
+        if panel == crate::Panel::Edit {
+            assert!(x > first.left());
+        } else {
+            assert!(x < first.left());
+        }
+        view.executor().advance_clock(Duration::from_millis(200));
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("close-panel").unwrap(), first);
+    }
+}
+
+#[gpui::test]
 fn compact_drawers_slide_in_and_out(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);

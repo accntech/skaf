@@ -35,13 +35,14 @@ mod workspace;
 use workspace::{Tabs, View, Zoom};
 
 use anyhow::{Context as _, Result, anyhow, ensure};
-use commands::{Command, Pick};
+use commands::{ClosePlan, Command, Pick};
 use dialogs::{Dialog, Form, SettingsSection};
 use gpui::{prelude::*, *};
 use gpui_component::{
     Root,
     input::{Input, InputEvent, InputState},
 };
+use navigation::OpenDocument;
 use panels::Panel;
 use preferences::{Preferences, theme::ThemeMode};
 use preview::Preview;

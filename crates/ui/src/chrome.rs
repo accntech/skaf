@@ -1,7 +1,8 @@
 //! Window frames and document tabs. The host supplies the controls and their actions.
 use super::*;
 
-pub const TITLEBAR_HEIGHT: f32 = 47.;
+pub const TITLEBAR_HEIGHT: f32 = 35.;
+pub const TITLEBAR_TAB_HEIGHT: f32 = 30.;
 pub const TOOLBAR_HEIGHT: f32 = 52.;
 
 /// Extra space occupied by the native window controls beyond the normal padding.
@@ -75,10 +76,10 @@ pub struct DocumentTab {
 }
 
 impl DocumentTab {
-    pub fn render(self, select: Control, close: Button, compact: bool, c: Colors) -> Control {
+    pub fn render(self, select: Control, action: Button, compact: bool, c: Colors) -> Control {
         select
             .without_pressed_fill()
-            .h(px(if compact { TOUCH_TARGET } else { 33. }))
+            .h(px(TITLEBAR_TAB_HEIGHT))
             .min_w(px(if compact { 112. } else { 95. }))
             .max_w(px(225.))
             .flex_shrink(1.)
@@ -86,7 +87,6 @@ impl DocumentTab {
             .pl(px(10.))
             .pr(px(4.))
             .text_color(if self.active { c.fg } else { c.muted })
-            .font_weight(FontWeight::MEDIUM)
             .when(self.active, |s| {
                 s.debug_selector(|| "active-tab".into())
                     .surface(c.bg, Some(c.line))
@@ -96,15 +96,22 @@ impl DocumentTab {
             } else {
                 c.muted
             }))
-            .child(div().min_w_0().truncate().child(self.name))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(self.name),
+            )
             .when(self.dirty, |s| {
                 s.child(div().size(px(6.)).rounded_full().bg(c.accent))
             })
             .child(
-                close
-                    .size(px(if compact { 36. } else { 21. }))
+                action
+                    .size(px(21.))
+                    .when(compact, |b| b.w(px(36.)).h_full())
                     .justify_center()
-                    .child(icon("x", 13.).text_color(c.muted)),
+                    .text_color(c.muted),
             )
     }
 }

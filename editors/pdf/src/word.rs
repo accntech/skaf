@@ -37,7 +37,7 @@ pub(crate) enum DocsPanel {
     Numbers,
 }
 
-#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug)]
+#[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug, Hash)]
 pub(crate) struct WordId(pub usize);
 
 #[derive(Clone)]
@@ -230,6 +230,7 @@ impl Editor {
                 reveal,
             },
         );
+        self.restore_tab_pin(OpenDocument::Word(id));
         self.switch_word(id, cx);
         w.focus(&self.focus, cx);
     }
@@ -253,6 +254,7 @@ impl Editor {
     }
 
     pub(crate) fn close_word(&mut self, id: WordId, quit: bool, cx: &mut Context<Self>) {
+        self.remove_tab_pin(OpenDocument::Word(id), quit, cx);
         if let Some(mut tab) = self.words.tabs.remove(&id) {
             tab.rasters.retain(0..0, cx);
             if quit && let Some(path) = tab.storage.path() {
@@ -350,14 +352,7 @@ impl Editor {
         use Command::*;
         match cmd {
             Word(Action::Switch(id)) => self.switch_word(*id, cx),
-            Word(Action::Close(id)) => {
-                if self.words.tabs.get(id).is_some_and(|t| t.session.dirty) {
-                    self.switch_word(*id, cx);
-                    self.ask_close(false, w, cx);
-                } else {
-                    self.close_word(*id, false, cx);
-                }
-            }
+            Word(Action::Close(id)) => self.close_tabs(vec![OpenDocument::Word(*id)], w, cx),
             _ if self.word().is_none() => return Ok(false),
             Save(new) => self.save_word(*new, false, None, w, cx)?,
             #[cfg(test)]
@@ -480,7 +475,7 @@ impl Editor {
         &mut self,
         as_new: bool,
         export: bool,
-        close: Option<bool>,
+        close: Option<ClosePlan>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -554,7 +549,7 @@ impl Editor {
         id: WordId,
         path: PathBuf,
         export: bool,
-        close: Option<bool>,
+        close: Option<ClosePlan>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
@@ -581,19 +576,18 @@ impl Editor {
             tab.storage.export_pdf(&path, &tab.session.doc)?;
             self.message(format!("Exported {}", document::name(&path)), cx);
         } else {
+            let previous = tab.storage.path().map(PathBuf::from);
             tab.storage
                 .save(&path, &tab.session.doc, tab.session.dirty)?;
             tab.live = None;
             tab.name = document::name(&path);
             tab.session.dirty = false;
             tab.session.close_typing();
-            self.prefs.remember(&path);
+            self.remember_saved_tab(OpenDocument::Word(id), previous, &path);
             self.message(format!("Saved {}", document::name(&path)), cx);
-            if let Some(quit) = close {
-                self.close_word(id, quit, cx);
-                if quit {
-                    self.ask_close(true, w, cx);
-                }
+            if let Some(plan) = close {
+                self.close_word(id, matches!(plan, ClosePlan::Quit), cx);
+                self.continue_close(plan, w, cx);
             }
         }
         Ok(())

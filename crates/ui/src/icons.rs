@@ -155,6 +155,8 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/pencil.svg", "pen-linear.svg"),
     ("icons/percent.svg", "percent-linear.svg"),
     ("icons/phone.svg", "phone-linear.svg"),
+    ("icons/pin-off.svg", "pin-off-linear.svg"),
+    ("icons/pin.svg", "pin-linear.svg"),
     ("icons/plus.svg", "add-linear.svg"),
     ("icons/printer.svg", "printer-linear.svg"),
     ("icons/qr-code.svg", "qr-code-linear.svg"),

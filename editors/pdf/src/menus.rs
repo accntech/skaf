@@ -349,29 +349,18 @@ impl Editor {
     }
 
     fn step_tab(&mut self, backward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let docs = self
-            .session
-            .docs()
-            .iter()
-            .map(|d| (Some(d.id) == self.active, Command::Switch(d.id)))
-            .chain(self.words.tabs.keys().map(|&id| {
-                (
-                    Some(id) == self.words.active,
-                    Command::Word(word::Action::Switch(id)),
-                )
-            }))
-            .collect::<Vec<_>>();
+        let docs = self.ordered_tabs();
         if docs.is_empty() {
             return;
         }
-        let index = docs.iter().position(|doc| doc.0);
+        let index = docs.iter().position(|doc| doc.id.active(self));
         let target = match (index, backward) {
             (Some(0) | None, true) => docs.len() - 1,
             (Some(index), true) => index - 1,
             (Some(index), false) => (index + 1) % docs.len(),
             (None, false) => 0,
         };
-        self.dispatch(docs[target].1.clone(), window, cx);
+        self.dispatch(docs[target].id.switch_command(), window, cx);
     }
 }
 
