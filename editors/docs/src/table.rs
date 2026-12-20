@@ -1,4 +1,4 @@
-//! Direct table border formatting and the page-space border painter.
+//! Direct table formatting and the page-space border painter.
 
 use crate::{
     Session,
@@ -11,7 +11,7 @@ use crate::{
 use serde_json::Value;
 use wordcraft_engine::{CmdError, CmdResult, CommandSpec, cmd::table_style::set_edges};
 
-pub(super) fn commands() -> [CommandSpec; 2] {
+pub(super) fn commands() -> [CommandSpec; 3] {
     [
         CommandSpec::new(
             "table.applyBorders",
@@ -39,6 +39,24 @@ pub(super) fn commands() -> [CommandSpec; 2] {
         )
         .params(r#"{"page": n, "x": pt, "y": pt, "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#)
         .when(formatting_restricted),
+        CommandSpec::new(
+            "table.cellMargin",
+            "Set active cell margin",
+            "Table Layout › Alignment",
+            set_cell_margin,
+        )
+        .params(r#"{"left": pt} or {"right": pt}"#)
+        .when(|session| {
+            formatting_restricted(session).or_else(|| {
+                session
+                    .sel
+                    .focus
+                    .path
+                    .cell()
+                    .is_none()
+                    .then_some("Select a table cell.")
+            })
+        }),
     ]
 }
 
@@ -73,6 +91,38 @@ fn touch_table(session: &mut Session, story: StoryRef, path: &Path) -> CmdResult
     }
     session.touch();
     Ok(Value::Null)
+}
+
+fn set_cell_margin(session: &mut Session, params: &Value) -> CmdResult {
+    let (side, length) = match (params.get("left"), params.get("right")) {
+        (Some(value), None) => (1, value.as_f64()),
+        (None, Some(value)) => (3, value.as_f64()),
+        _ => (0, None),
+    };
+    let length = length
+        .filter(|value| value.is_finite())
+        .ok_or_else(|| CmdError::Params("A left or right margin is required.".into()))?
+        .clamp(0., 144.) as f32;
+    let focus = &session.sel.focus;
+    let story = focus.story;
+    let (path, row, cell) = focus
+        .path
+        .cell()
+        .ok_or_else(|| CmdError::Disabled("Select a table cell.".into()))?;
+    let props = &mut session
+        .doc
+        .table_mut(story, &path)?
+        .rows
+        .get_mut(row)
+        .and_then(|row| row.cells.get_mut(cell))
+        .ok_or_else(|| CmdError::Failed("The selected cell does not exist.".into()))?
+        .props;
+    if let Some(margins) = &mut props.margins {
+        margins[side] = length;
+    } else {
+        props.partial_margins.get_or_insert_default()[side] = Some(length);
+    }
+    touch_table(session, story, &path)
 }
 
 fn apply_borders(session: &mut Session, params: &Value) -> CmdResult {
@@ -302,6 +352,40 @@ mod tests {
         let focus = &session.sel.focus;
         let (path, _, _) = focus.path.cell().unwrap();
         session.doc.table(focus.story, &path).unwrap()
+    }
+
+    #[test]
+    fn active_cell_margin_preserves_other_sides_and_round_trips() -> anyhow::Result<()> {
+        let mut session = session();
+        session.run("table.cellMargins", &json!({"left":6.,"right":8.,"top":3.}))?;
+        session.run("table.cellMargin", &json!({"right":14.}))?;
+        let previous = table(&session).clone();
+        let selection = session.sel.clone();
+        session.run("table.cellMargin", &json!({"left":20.}))?;
+        assert_eq!(session.sel, selection);
+
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("cell-margin.docx");
+        crate::Storage::default().save(&file, &session.doc, true)?;
+        let (_, doc) = crate::Storage::open(&file, std::fs::read(&file)?)?;
+        let saved = doc.body.iter().find_map(|block| block.as_table()).unwrap();
+        assert_eq!(saved.props.cell_margins, previous.props.cell_margins);
+        assert_eq!(
+            crate::layout::cell_margins(&doc, saved, 0, 0),
+            [3., 20., 0., 14.]
+        );
+        assert_eq!(
+            crate::layout::cell_margins(&doc, saved, 0, 1),
+            [3., 6., 0., 8.]
+        );
+        assert_eq!(
+            saved.rows[0].cells[0].props.partial_margins,
+            Some([None, Some(20.), None, Some(14.)])
+        );
+
+        session.run("edit.undo", &json!({}))?;
+        assert_eq!(*table(&session), previous);
+        Ok(())
     }
 
     #[test]

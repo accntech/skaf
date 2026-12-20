@@ -331,6 +331,82 @@ fn word_table_ruler_tracks_the_drawn_columns_at_different_zooms(cx: &mut TestApp
 }
 
 #[gpui::test]
+fn word_table_ruler_separates_cell_margins_from_indents_and_column_borders(
+    cx: &mut TestAppContext,
+) {
+    let (editor, mut view) = open(cx);
+    click(&mut view, "word-table-cell-3-2");
+    let pos =
+        view.update(|_, cx| editor.update(cx, |e, _| e.word_mut().unwrap().test_cell_center(0, 1)));
+    let mods = Modifiers::default();
+    view.simulate_click(pos, mods);
+    draw(&mut view);
+    let current = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            let (path, row, col) = session.sel.focus.path.cell().unwrap();
+            assert_eq!((row, col), (0, 1));
+            let table = session.doc.table(StoryRef::Body, &path).unwrap();
+            let margins = skaf_docs::layout::cell_margins(&session.doc, table, row, col);
+            (table.grid.clone(), margins)
+        })
+    };
+    let before = current(&mut view);
+    let x = |view: &mut VisualTestContext, id| view.debug_bounds(id).unwrap().center().x;
+    let left = x(&mut view, "word-ruler-column-1");
+    let right = x(&mut view, "word-ruler-column-2");
+    assert!(left < x(&mut view, "word-indent-first"));
+    assert!(right > x(&mut view, "word-indent-right"));
+    for (id, triangle, side, delta) in [
+        ("word-cell-margin-left", "word-indent-first", 1, 16.),
+        ("word-cell-margin-right", "word-indent-right", 3, -16.),
+    ] {
+        let start = view.debug_bounds(id).unwrap().center();
+        let end = start + point(px(delta), px(0.));
+        for cancel in [true, false] {
+            view.simulate_mouse_down(start, MouseButton::Left, mods);
+            view.simulate_mouse_move(end, MouseButton::Left, mods);
+            draw(&mut view);
+            assert_eq!(current(&mut view), before);
+            let guide = view.debug_bounds("word-ruler-guide").unwrap();
+            assert!((guide.left() - x(&mut view, triangle)).abs() <= px(1.));
+            assert_eq!(x(&mut view, "word-ruler-column-1"), left);
+            assert_eq!(x(&mut view, "word-ruler-column-2"), right);
+            if cancel {
+                view.simulate_keystrokes("escape");
+            }
+            view.simulate_mouse_up(end, MouseButton::Left, mods);
+            draw(&mut view);
+            if !cancel {
+                let (grid, margins) = current(&mut view);
+                assert_eq!(grid, before.0);
+                assert!(margins[side] > before.1[side]);
+                undo(&editor, &mut view);
+            }
+            assert_eq!(current(&mut view), before);
+        }
+    }
+    for id in [
+        "word-indent-first",
+        "word-indent-left",
+        "word-indent-hanging",
+        "word-indent-right",
+    ] {
+        let start = view.debug_bounds(id).unwrap().center();
+        let delta = if id == "word-indent-right" { -12. } else { 12. };
+        let end = start + point(px(delta), px(0.));
+        view.simulate_mouse_down(start, MouseButton::Left, mods);
+        view.simulate_mouse_move(end, MouseButton::Left, mods);
+        view.simulate_mouse_up(end, MouseButton::Left, mods);
+        draw(&mut view);
+        assert_ne!(x(&mut view, id), start.x, "{id}");
+        assert_eq!(current(&mut view), before);
+        undo(&editor, &mut view);
+        assert_eq!(x(&mut view, id), start.x);
+    }
+}
+
+#[gpui::test]
 fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-3");
@@ -419,12 +495,14 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
                 .unwrap();
         })
     });
-    view.simulate_resize(size(px(1200.), px(1290.)));
+    view.simulate_resize(size(px(1200.), px(1720.)));
     draw(&mut view);
     click(&mut view, "word-table-properties");
     click(&mut view, "word-table-layout-tab");
     for (id, text) in [
         ("word-table-measure-0", "1.27"),
+        ("word-table-measure-8", "12 pt"),
+        ("word-table-measure-9", "9 pt"),
         ("word-table-measure-1", "2 in"),
     ] {
         let field = view.debug_bounds(id).unwrap();
@@ -443,6 +521,12 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
         let table = s.doc.table(StoryRef::Body, &path).unwrap();
         assert!((table.rows[r].props.height.unwrap() - 36.).abs() < 0.001);
         assert_eq!(table.grid[c], 144.);
+        let cell = skaf_docs::layout::cell_margins(&s.doc, table, r, c);
+        assert_eq!([cell[1], cell[3]], [12., 9.]);
+        assert_ne!(
+            skaf_docs::layout::cell_margins(&s.doc, table, r, c + 1),
+            cell
+        );
     });
     undo(&editor, &mut view);
     view.update(|_, cx| {

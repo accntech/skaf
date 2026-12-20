@@ -1,4 +1,5 @@
 //! Scales and handles for editing a Word page's margins, indents, tab stops and table columns.
+mod cells;
 mod tabs;
 
 use super::*;
@@ -40,6 +41,8 @@ enum Handle {
     Right,
     Top,
     Bottom,
+    CellLeft,
+    CellRight,
     FirstIndent,
     LeftIndent,
     RightIndent,
@@ -57,8 +60,14 @@ impl Handle {
         matches!(self, Self::Left | Self::Right | Self::Top | Self::Bottom)
     }
 
+    fn cell_margin(self) -> bool {
+        matches!(self, Self::CellLeft | Self::CellRight)
+    }
+
     fn selector(self) -> &'static str {
         match self {
+            Self::CellLeft => "word-cell-margin-left",
+            Self::CellRight => "word-cell-margin-right",
             Self::Left => "word-margin-left",
             Self::Right => "word-margin-right",
             Self::Top => "word-margin-top",
@@ -73,6 +82,8 @@ impl Handle {
 
     fn label(self) -> &'static str {
         match self {
+            Self::CellLeft => "Left cell margin",
+            Self::CellRight => "Right cell margin",
             Self::Left => "Left margin",
             Self::Right => "Right margin",
             Self::Top => "Top margin",
@@ -89,6 +100,7 @@ impl Handle {
         match self {
             Self::Right
             | Self::Bottom
+            | Self::CellRight
             | Self::RightIndent
             | Self::FirstIndentRtl
             | Self::Hanging { rtl: true, .. }
@@ -112,8 +124,12 @@ struct Spec {
 impl Spec {
     // Shaded edges and their grips must move together before the edit commits.
     fn position(self, tab: &WordTab, page: usize) -> Pixels {
+        px(tab.stack.scale * self.coordinate_on(tab, page))
+    }
+
+    fn coordinate_on(self, tab: &WordTab, page: usize) -> f32 {
         let drag = tab.ruler_drag.as_ref().filter(|d| d.page == page);
-        px(tab.stack.scale * drag.map_or(self.coordinate, |d| d.coordinate_for(self)))
+        drag.map_or(self.coordinate, |d| d.coordinate_for(self))
     }
 }
 
@@ -193,7 +209,10 @@ impl RulerDrag {
                     Handle::FirstIndent | Handle::FirstIndentRtl | Handle::Hanging { .. }
                 )
             }
-            Handle::Hanging { .. } => spec.param == "left" && !spec.handle.margin(),
+            Handle::Hanging { .. } => {
+                spec.param == "left"
+                    && matches!(spec.handle, Handle::LeftIndent | Handle::RightIndent)
+            }
             _ => false,
         };
         if linked {
@@ -282,9 +301,10 @@ fn paragraph<'a>(
     tab: &WordTab,
     layout: &'a DocLayout,
     index: usize,
+    margins: Option<[Spec; 2]>,
 ) -> Option<(&'a ResolvedPara, tabs::Track)> {
     let pos = &tab.session.sel.focus;
-    if pos.story != StoryRef::Body || pos.path.depth() != 0 {
+    if pos.story != StoryRef::Body || (pos.path.depth() != 0 && margins.is_none()) {
         return None;
     }
     let caret = layout.caret_on(pos, tab.session.page_hint)?;
@@ -292,6 +312,17 @@ fn paragraph<'a>(
         return None;
     }
     let p = layout.para_props_at(pos, index)?;
+    if let Some(sides) = margins {
+        let [left, right] = sides.map(|s| s.coordinate_on(tab, index));
+        return Some((
+            p,
+            tabs::Track {
+                left,
+                width: (right - left).max(4.),
+                rtl: p.bidi,
+            },
+        ));
+    }
     let page = &layout.pages[index];
     let mut track = tabs::Track {
         left: page.body.x,
@@ -403,8 +434,13 @@ fn indent_specs(p: &ResolvedPara, track: tabs::Track) -> [Spec; 4] {
 }
 
 enum Axis {
-    Horizontal { width: Pixels, markers: Vec<Pixels> },
-    Vertical { page: usize },
+    Horizontal {
+        width: Pixels,
+        markers: Vec<Range<Pixels>>,
+    },
+    Vertical {
+        page: usize,
+    },
 }
 
 // Each strip starts at the paper edge. Margins affect label visibility only,
@@ -437,13 +473,13 @@ fn ticks(
         let outside = matches!(axis, Axis::Horizontal { width, .. } if at < px(0.) || at > width);
         // Keep centered labels clear of the shaded bands and their grips.
         let major = !outside && i % (divisions * every) == 0;
-        let clearance = px(if i / divisions >= 10 { 13. } else { 10. });
+        let clearance = px(if i / divisions >= 10 { 8. } else { 5. });
         let show_label = major
             && i != 0
             && at - px(8.) >= text.start
             && at + px(8.) <= text.end
             && !matches!(&axis, Axis::Horizontal { markers, .. }
-                if markers.iter().any(|x| (*x - at).abs() < clearance));
+                if markers.iter().any(|band| at + clearance > band.start && at - clearance < band.end));
         let length = if show_label {
             3.
         } else if (2 * i) % divisions == 0 {
@@ -551,8 +587,9 @@ fn ruler_handle(
     cx: &Context<Editor>,
 ) -> Stateful<Div> {
     let current = index == tab.view.page;
-    let enabled = !tab.storage.read_only();
-    let margin = spec.handle.margin();
+    let cell_margin = spec.handle.cell_margin();
+    let enabled = !tab.storage.read_only() && (!cell_margin || tab.command_enabled(spec.command));
+    let margin = spec.handle.margin() || cell_margin;
     let horizontal = spec.handle.horizontal();
     let handle = spec.handle;
     let at = spec.position(tab, index);
@@ -597,7 +634,26 @@ fn ruler_handle(
         .flex()
         .items_center()
         .justify_center()
-        .when(horizontal, |d| {
+        .when(cell_margin, |d| {
+            // Extend the hit zone into the cell, away from the dotted divider.
+            let left = handle == Handle::CellLeft;
+            let gap = px((3. - spec.initial * tab.stack.scale).max(0.));
+            d.left(if left { at + gap } else { at - gap - px(8.) })
+                .w(px(8.))
+                .top(px(y))
+                .h(px(h))
+                .child(
+                    div()
+                        .absolute()
+                        .top_0()
+                        .h_full()
+                        .w(px(1.))
+                        .bg(color)
+                        .when(left, |d| d.left(-gap))
+                        .when(!left, |d| d.right(-gap)),
+                )
+        })
+        .when(horizontal && !cell_margin, |d| {
             let width = if stop { 16. } else { 12. };
             d.left(at - px(width / 2.)).w(px(width)).top(px(y)).h(px(h))
         })
@@ -648,7 +704,7 @@ fn ruler_handle(
                 }),
             )
         })
-        .when(margin, |s| {
+        .when(margin && !cell_margin, |s| {
             s.child(
                 div()
                     .bg(color)
@@ -705,8 +761,9 @@ fn column_marker(
 ) -> Stateful<Div> {
     let line = column.line;
     let active = column.active;
-    let ink = if active { c.accent } else { c.fg.opacity(0.75) };
-    let fill = c.bg.blend(ink.opacity(if active { 0.2 } else { 0.11 }));
+    let ink = if active { c.accent } else { c.fg.opacity(0.65) };
+    let fill = c.bg.blend(ink.opacity(if active { 0.24 } else { 0.15 }));
+    let band = column.band.start * zoom..column.band.end * zoom;
     let label = if line == 0 {
         "Table start".to_string()
     } else {
@@ -726,33 +783,39 @@ fn column_marker(
         .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
         .child(
             div()
-                .w(px(10.))
-                .h(px(18.))
-                .rounded(px(2.))
-                .border_1()
-                .border_color(if active { ink } else { c.muted })
+                .absolute()
+                .top_0()
+                .h_full()
+                .left(px(6. + band.start - column.x * zoom))
+                .w(px(band.end - band.start))
                 .bg(fill)
-                .hover(|s| {
-                    s.border_color(c.accent)
-                        .bg(c.bg.blend(c.accent.opacity(0.18)))
-                })
+                .border_l_1()
+                .border_r_1()
+                .border_color(c.fg.opacity(0.10)),
+        )
+        .child(
+            div()
+                .w(px(9.))
+                .h_full()
+                .bg(fill)
+                .hover(|s| s.bg(c.bg.blend(c.accent.opacity(0.22))))
                 .flex()
                 .items_center()
                 .justify_center()
-                .gap(px(2.))
-                .children((0..2).map(|_| {
+                .gap(px(1.))
+                .children((0..4).map(|_| {
                     div()
                         .flex()
                         .flex_col()
-                        .gap(px(2.))
-                        .children((0..5).map(|_| div().size(px(1.)).bg(ink)))
+                        .gap(px(1.))
+                        .children((0..4).map(|_| div().size(px(1.)).bg(ink)))
                 })),
         )
 }
 
 fn horizontal(
     width: Pixels,
-    columns: Vec<table::RulerColumn>,
+    mut columns: Vec<table::RulerColumn>,
     tab: &WordTab,
     layout: &DocLayout,
     c: ui::Colors,
@@ -764,7 +827,8 @@ fn horizontal(
     let sheet = tab.stack.sheet(index);
     let at = sheet.left() + tab.scroll.offset().x;
     let section = page.section;
-    let active = paragraph(tab, layout, index);
+    let margins = cells::margins(tab, index, &mut columns);
+    let active = paragraph(tab, layout, index, margins);
     let unit = tab.session.units().pt_per_unit();
     let step = snap_step(unit);
     let editor = cx.weak_entity();
@@ -791,13 +855,30 @@ fn horizontal(
         .children(ticks(
             Axis::Horizontal {
                 width: sheet.size.width,
-                markers: columns.iter().map(|col| px(col.x * zoom)).collect(),
+                markers: columns
+                    .iter()
+                    .map(|col| {
+                        px((col.band.start * zoom).min(col.x * zoom - 4.5))
+                            ..px((col.band.end * zoom).max(col.x * zoom + 4.5))
+                    })
+                    .collect(),
             },
             -at..width - at,
             left..right,
             zoom * unit,
             c,
         ));
+    // A table edge takes precedence where it coincides with a page margin.
+    strip = strip
+        .children(edges.map(|spec| ruler_handle(spec, index, section, tab, c, cx)))
+        .children(
+            columns
+                .into_iter()
+                .map(|col| column_marker(col, index, zoom, c, cx)),
+        );
+    if let Some(sides) = margins {
+        strip = strip.children(sides.map(|spec| ruler_handle(spec, index, section, tab, c, cx)));
+    }
     if let Some((p, mut track)) = active {
         // A full-width paragraph moves with the text area during a margin drag.
         // Section columns retain their individual tracks until the page reflows.
@@ -845,14 +926,6 @@ fn horizontal(
             strip = strip.child(ruler_handle(drag.spec, index, section, tab, c, cx));
         }
     }
-    // A table edge takes precedence where it coincides with a page margin.
-    strip = strip
-        .children(edges.map(|spec| ruler_handle(spec, index, section, tab, c, cx)))
-        .children(
-            columns
-                .into_iter()
-                .map(|col| column_marker(col, index, zoom, c, cx)),
-        );
     div()
         .id("word-ruler-horizontal")
         .debug_selector(|| "word-ruler-horizontal".into())

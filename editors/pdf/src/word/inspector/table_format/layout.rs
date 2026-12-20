@@ -11,7 +11,7 @@ struct Measure {
     bounds: (f32, f32),
 }
 
-const MEASURES: [Measure; 8] = [
+const MEASURES: [Measure; 10] = [
     Measure {
         label: "Row height",
         command: "table.rowHeight",
@@ -57,6 +57,18 @@ const MEASURES: [Measure; 8] = [
     Measure {
         label: "Right margin",
         command: "table.cellMargins",
+        key: "right",
+        bounds: (0., 144.),
+    },
+    Measure {
+        label: "Left margin",
+        command: "table.cellMargin",
+        key: "left",
+        bounds: (0., 144.),
+    },
+    Measure {
+        label: "Right margin",
+        command: "table.cellMargin",
         key: "right",
         bounds: (0., 144.),
     },
@@ -214,6 +226,7 @@ impl Editor {
                     .cell_margins
             })
             .unwrap_or([0., 5.4, 0., 5.4]);
+        let cell = skaf_docs::layout::cell_margins(&session.doc, table, r, c);
         let values = [
             table.rows.get(r).and_then(|row| row.props.height),
             table.grid.get(table.grid_col(r, c)).copied(),
@@ -223,6 +236,8 @@ impl Editor {
             Some(margins[1]),
             Some(margins[2]),
             Some(margins[3]),
+            Some(cell[1]),
+            Some(cell[3]),
         ];
         let target = (session.rev(), session.sel.clone());
         let fields = tab
@@ -699,7 +714,11 @@ impl Editor {
                 },
             )))
             .child(
-                section("Cell margins", c)
+                section("Active cell margins", c)
+                    .child(group().child(measure(8)).child(measure(9))),
+            )
+            .child(
+                section("Default cell margins", c)
                     .child(group().child(measure(4)).child(measure(5)))
                     .child(group().child(measure(6)).child(measure(7))),
             )

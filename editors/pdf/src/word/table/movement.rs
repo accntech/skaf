@@ -134,6 +134,7 @@ fn grip_target(
 pub(in crate::word) struct RulerColumn {
     pub line: usize,
     pub x: f32,
+    pub band: std::ops::Range<f32>,
     pub active: bool,
     y: f32,
 }
@@ -182,10 +183,7 @@ impl WordTab {
         columns: &mut Vec<RulerColumn>,
         cx: &Context<Editor>,
     ) -> Vec<Div> {
-        if !self.command_enabled("table.resizeDrag")
-            || self.ruler_drag.is_some()
-            || self.picture.drag.is_some()
-        {
+        if !self.command_enabled("table.resizeDrag") || self.picture.drag.is_some() {
             return Vec::new();
         }
         let mut grips = Vec::new();
@@ -214,6 +212,7 @@ impl WordTab {
                             columns.push(RulerColumn {
                                 line,
                                 x: t.cols[n],
+                                band: t.cols[n]..t.cols[n],
                                 y,
                                 active: matches!(active, Some(Grip::Ruler(i)) if i == line),
                             });
