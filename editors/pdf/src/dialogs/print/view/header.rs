@@ -133,9 +133,9 @@ impl Setup {
                 .flex_none()
                 .gap(px(2.))
                 .child(line)
-                .when(!inset, |col| col.child(file))
+                .when(!inset, |col| col.child(skaf_ui::smooth_scroll(file)))
         } else {
-            line.child(file.flex_1())
+            line.child(skaf_ui::smooth_scroll(file.flex_1()))
                 .when(compact && !self.submitting, |r| r.child(self.tabs(c, cx)))
         }
     }

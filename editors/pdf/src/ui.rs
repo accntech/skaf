@@ -2,6 +2,7 @@
 use super::*;
 pub(crate) mod appearance;
 mod button;
+pub(super) mod documents;
 mod home;
 mod layout;
 #[cfg(test)]
@@ -12,6 +13,7 @@ mod titlebar;
 mod toolbar;
 
 pub(crate) use button::{bind, btn, button, labeled, overlap_action};
+pub(crate) use home::recent_icon;
 pub(crate) use skaf_ui::{
     Button, Checkbox, Colors, Control, FIELD_GUTTER, NumberControl, NumberStyle, TOOL_ICON_SIZE,
     TOUCH_TARGET, action_button, active, brand_icon, col, control, dialog_backdrop, digits_only,
@@ -25,6 +27,18 @@ fn overflow_tool(tool: Tool) -> bool {
         tool,
         Tool::Underline | Tool::Box | Tool::QrCode | Tool::Sign
     )
+}
+
+pub(super) const PAGES_WIDTH: f32 = 184.;
+
+pub(super) fn inspector_width(width: f32) -> f32 {
+    if compact_workspace(width) {
+        (width - 32.).min(288.)
+    } else if width < 1000. {
+        224.
+    } else {
+        248.
+    }
 }
 
 pub(super) fn compact_workspace(width: f32) -> bool {
@@ -52,13 +66,19 @@ impl Editor {
             self.combine_key(ev, w, cx);
             return;
         }
+        let key = ev.keystroke.key.as_str();
+        if key != "tab" && self.page_toolbar.zoom_input.is_some() {
+            return;
+        }
         if self.dialog.is_none() && self.word().is_some() {
+            if key == "escape" && self.word_escape(w, cx) {
+                return;
+            }
             if self.focus.is_focused(w) {
                 self.word_key(ev, w, cx);
             }
             return;
         }
-        let key = ev.keystroke.key.as_str();
         if self.dialog.is_none() && self.studio_property_input_focused(w, cx) {
             return;
         }
@@ -256,7 +276,7 @@ impl Render for Editor {
             self.paper_cursor.clear();
         }
         let layout = self.workspace_layout(window, cx);
-        let (focus, width) = (layout.focus, layout.width);
+        let width = layout.width;
         let mut root = col()
             .id("editor")
             .size_full()
@@ -284,7 +304,9 @@ impl Render for Editor {
                     s.open_paths(paths.paths().to_vec(), w, cx);
                 }
             }))
-            .when(!focus, |s| s.child(self.titlebar(width, window, cx)));
+            .when(self.active.is_none() || self.combine_open(), |s| {
+                s.child(self.titlebar(width, window, cx))
+            });
         root = self.menu_actions(root, window, cx);
         window.set_window_edited(self.dirty());
         if self.word().is_some() && !self.combine_open() {
@@ -306,6 +328,6 @@ impl Render for Editor {
         let Some(d) = self.dialog.as_ref().or(self.closing.as_ref()) else {
             return root;
         };
-        root.child(self.dialog_view(d, progress, window.viewport_size(), cx))
+        root.child(self.dialog_view(d, progress, window, cx))
     }
 }

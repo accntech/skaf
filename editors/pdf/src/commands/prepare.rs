@@ -60,10 +60,6 @@ impl Editor {
             }
             return Ok(None);
         }
-        if matches!(cmd, Ask(Form::PageView)) {
-            self.show(Form::PageView, window, cx);
-            return Ok(None);
-        }
         if self.combine_open() {
             match &cmd {
                 Home
@@ -106,7 +102,9 @@ impl Editor {
             return None;
         }
         let policy = drafts::policy(match &cmd {
-            Fit | Width | Actual | Zoom(_) | SwitchTheme | SetTheme(_) | Fullscreen => Intent::View,
+            Fit | Width | Actual | Zoom(_) | ZoomTo(_) | SwitchTheme | SetTheme(_) | Fullscreen => {
+                Intent::View
+            }
             Undo | Redo => Intent::History,
             Copy | SelectAll => Intent::Clipboard,
             SetContentLock(_) => Intent::Lock,

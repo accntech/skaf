@@ -7,6 +7,7 @@ use ui::{btn, button, control, rule};
 mod focus;
 mod organizer;
 mod page_controls;
+mod page_view;
 mod paint;
 mod paper;
 pub(super) use focus::FocusMode;
@@ -20,6 +21,7 @@ pub(super) use page_drag::{
     DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
 };
 pub(crate) use reading::{PageList, PageStack};
+pub(crate) use thumbnail::Thumbnail;
 
 pub const THUMB: f32 = 174.;
 const GRID_ROW: f32 = 225.;
@@ -39,11 +41,19 @@ pub(super) struct PaintedPage {
     bounds: Bounds<Pixels>,
 }
 
+pub(super) struct CanvasLayout {
+    pub viewport: Size<Pixels>,
+    pub target: Size<Pixels>,
+    pub chrome: f32,
+}
+
 #[derive(Default)]
 pub(super) struct PageToolbar {
-    position: Option<Point<Pixels>>,
+    focus_position: Option<Point<Pixels>>,
+    pub(crate) position: Option<Point<Pixels>>,
     grab: Point<Pixels>,
     clearance: Option<Pixels>,
+    pub(super) zoom_input: Option<Entity<InputState>>,
 }
 
 struct PageToolbarDrag;
@@ -127,8 +137,7 @@ impl Editor {
     pub fn update_canvas(
         &mut self,
         id: DocId,
-        (width, target_width): (f32, f32),
-        height: f32,
+        layout: CanvasLayout,
         left: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -136,9 +145,38 @@ impl Editor {
         if !cx.has_active_drag() {
             self.dragging_page = None;
         }
+        let CanvasLayout {
+            viewport,
+            target,
+            chrome,
+        } = layout;
+        let clearance = PAGE_TOOLBAR_CLEARANCE * chrome;
+        let old_clearance = self.page_toolbar.clearance.replace(clearance);
         let stacked = self.continuous() && !self.grid;
+        let zoom = self.tabs.get(&id).map(|v| v.zoom).unwrap_or_default();
+        // Animate layout only. The preview worker always renders at the destination scale.
+        let Some(p) = self
+            .session
+            .get(id)
+            .and_then(|doc| doc.info.pages.get(self.page()))
+        else {
+            return;
+        };
+        let destination = page_scale(zoom, viewport, clearance, [p.width, p.height]);
+        let scale = motion::page_zoom(
+            "pdf-page-zoom",
+            destination,
+            self.animate_zoom && !self.grid,
+            window,
+            cx,
+        );
+        let frame_zoom = if scale == destination {
+            zoom
+        } else {
+            Zoom::Scale(scale)
+        };
         if stacked {
-            self.update_page_stack(size(px(width), px(height)), window, cx);
+            self.update_page_stack(viewport, frame_zoom, window, cx);
         }
         // Preview requests and rendered tiles must use this frame's scroll position.
         self.update_page_list_scroll(left, window, cx);
@@ -162,29 +200,25 @@ impl Editor {
         let Some(p) = doc.info.pages.get(page) else {
             return;
         };
-        // Reuse one target raster throughout a panel slide instead of
-        // scheduling a different PDF render for each animation frame.
-        let zoom = self.tabs.get(&id).map(|v| v.zoom).unwrap_or_default();
-        let clearance = self.page_toolbar_clearance();
-        let viewport_at = |width: f32| size(px(width), px(height));
-        let scale =
-            |width: f32| page_scale(zoom, viewport_at(width), clearance, [p.width, p.height]);
-        let old_clearance = self.page_toolbar.clearance.replace(clearance);
+        let target_clearance = if self.focus_mode.is_some() {
+            px(0.)
+        } else {
+            PAGE_TOOLBAR_CLEARANCE
+        };
+        let target_scale = |n: usize| {
+            let page = &doc.info.pages[n];
+            page_scale(zoom, target, target_clearance, [page.width, page.height])
+        };
         if !stacked
             && !self.grid
-            && let Some(old_clearance) = old_clearance.filter(|old| *old != clearance)
+            && let Some(old_clearance) = old_clearance
+                .filter(|old| *old != clearance || (self.animate_zoom && self.scale != scale))
         {
             let paper = size(px(p.width), px(p.height));
-            self.anchor_single_page(
-                paper,
-                viewport_at(width),
-                scale(width),
-                old_clearance,
-                clearance,
-            );
+            self.anchor_single_page(paper, viewport, scale, old_clearance, clearance);
         }
         let range = if self.grid || left && !self.bookmarks {
-            self.visible_thumbs(target_width, height, self.grid)
+            self.visible_thumbs(target.width.into(), viewport.height.into(), self.grid)
         } else {
             0..0
         };
@@ -193,24 +227,26 @@ impl Editor {
         } else {
             window.scale_factor().max(1.5)
         };
-        let (scale, view, neighbors) =
-            if let Some(stacked) = stacked.then(|| self.stacked_view(page, backing)).flatten() {
-                (stacked.scale, stacked.page, stacked.neighbors)
-            } else {
-                (
-                    scale(width),
-                    preview::PageView::new(
-                        page,
-                        [p.width, p.height],
-                        [target_width, height],
-                        self.canvas_scroll.offset(),
-                        scale(target_width),
-                        backing,
-                        clearance,
-                    ),
-                    Vec::new(),
-                )
-            };
+        let (scale, view, neighbors) = if let Some(stacked) = stacked
+            .then(|| self.stacked_view(page, backing, target_scale))
+            .flatten()
+        {
+            (stacked.scale, stacked.page, stacked.neighbors)
+        } else {
+            (
+                scale,
+                preview::PageView::new(
+                    page,
+                    [p.width, p.height],
+                    [target.width.into(), target.height.into()],
+                    self.canvas_scroll.offset(),
+                    target_scale(page),
+                    backing,
+                    target_clearance,
+                ),
+                Vec::new(),
+            )
+        };
         self.scale = scale;
         self.preview.update(
             doc,

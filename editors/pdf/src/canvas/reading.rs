@@ -1,16 +1,10 @@
 mod stack;
 use super::*;
-use gpui_base::{Easing, Spring, spring};
+use crate::motion::PageJump;
+use gpui_base::{Spring, spring};
 
 const PAGE_GAP: Pixels = px(18.);
-const PAGE_SCROLL_DURATION: Duration = Duration::from_millis(240);
-const READING_SCROLL: Spring = Spring::new(Duration::from_millis(155)).with_epsilon(0.15);
 const THUMB_SCROLL: Spring = Spring::new(Duration::from_millis(185)).with_epsilon(0.25);
-
-// Precise devices already supply momentum. Only ease discrete vertical steps.
-fn smooth_wheel(delta: ScrollDelta, cx: &App) -> bool {
-    matches!(delta, ScrollDelta::Lines(lines) if lines.x == 0.) && !cx.reduce_motion()
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PageList {
@@ -27,20 +21,6 @@ impl PageList {
             Self::Grid => ("grid", &editor.grid_scroll),
         }
     }
-}
-
-struct ListWheel {
-    list: PageList,
-    offset: Pixels,
-    target: Pixels,
-}
-
-enum PageJump {
-    Instant,
-    Animated {
-        from: Point<Pixels>,
-        started: Instant,
-    },
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -74,10 +54,9 @@ pub(crate) struct PageStack {
     width: Pixels,
     visible: Range<usize>,
     last_scroll: Pixels,
-    scroll_target: Option<Pixels>,
+    key_scroll: skaf_ui::ScrollMotion,
     jump: Option<PageJump>,
     following_thumbnail: Option<Pixels>,
-    list_wheel: Option<ListWheel>,
 }
 
 impl Editor {
@@ -116,53 +95,18 @@ impl Editor {
         list: PageList,
         content: Div,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
+    ) -> impl IntoElement + use<> {
         let (id, handle) = list.viewport(self);
-        col()
+        let viewport = col()
             .id(id)
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(handle)
-            // Handle discrete steps before they bubble to the native scroll container.
-            .child(content.w_full().flex_none().on_scroll(cx.listener(
-                move |this, event, w, cx| {
-                    this.list_wheel(list, event, w, cx);
-                },
-            )))
-    }
-
-    fn list_wheel(
-        &mut self,
-        list: PageList,
-        event: &ScrollEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let delta = event.delta.pixel_delta(window.line_height());
-        if delta == Point::default() {
-            return;
-        }
-        self.page_stack.following_thumbnail = None;
-        let pending = self.page_stack.list_wheel.take();
-        let (_, handle) = list.viewport(self);
-        let limit = handle.max_offset().y;
-        if smooth_wheel(event.delta, cx)
-            && limit > px(0.)
-            && !(list == PageList::Grid && cx.has_active_drag())
-        {
-            let offset = handle.offset().y;
-            let base = pending
-                .filter(|wheel| wheel.list == list && wheel.offset == offset)
-                .map_or(offset, |wheel| wheel.target);
-            self.page_stack.list_wheel = Some(ListWheel {
-                list,
-                offset,
-                target: (base + delta.y).clamp(-limit, px(0.)),
-            });
-            cx.stop_propagation();
-        }
-        cx.notify();
+            .child(content.w_full().flex_none());
+        skaf_ui::smooth_scroll_with(viewport, handle).on_input(cx.listener(|this, _, _, _| {
+            this.page_stack.following_thumbnail = None;
+        }))
     }
 
     pub(super) fn update_page_list_scroll(
@@ -189,25 +133,18 @@ impl Editor {
         if following && list != PageList::Pages {
             self.reveal_page(self.page());
         }
-        let pending = self.page_stack.list_wheel.take();
         let (id, handle) = list.viewport(self);
         let offset = handle.offset().y;
-        // A changed offset means a scrollbar or direct gesture has taken over.
-        let wheel = pending.filter(|wheel| visible && wheel.list == list && wheel.offset == offset);
-        let (target, motion) = if following && list == PageList::Pages {
-            (self.thumbnail_offset(self.page()), THUMB_SCROLL)
-        } else if let Some(wheel) = wheel {
-            (
-                wheel.target.clamp(-handle.max_offset().y, px(0.)),
-                READING_SCROLL,
-            )
+        let follow = following && list == PageList::Pages;
+        let target = if follow {
+            self.thumbnail_offset(self.page())
         } else {
-            (offset, READING_SCROLL)
+            offset
         };
         let y = spring(
             id,
             target,
-            motion.with_travel(visible && target != offset),
+            THUMB_SCROLL.with_travel(visible && follow),
             window,
             cx,
         );
@@ -215,21 +152,14 @@ impl Editor {
             handle.set_offset(point(px(0.), y));
         }
         if y != target {
-            if following && list == PageList::Pages {
-                self.page_stack.following_thumbnail = Some(y);
-            } else {
-                self.page_stack.list_wheel = Some(ListWheel {
-                    list,
-                    offset: y,
-                    target,
-                });
-            }
+            self.page_stack.following_thumbnail = Some(y);
         }
     }
 
     pub(super) fn update_page_stack(
         &mut self,
         viewport: Size<Pixels>,
+        zoom: Zoom,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -241,7 +171,7 @@ impl Editor {
             document: doc.id,
             generation: doc.edit_generation(),
             viewport,
-            zoom: view.zoom,
+            zoom,
             focus: self.focus_mode.is_some(),
             clearance: self.page_toolbar_clearance(),
         };
@@ -261,20 +191,16 @@ impl Editor {
         // Keep the selected thumbnail active even as other sheets pass through the viewport.
         let jump = stack.jump.is_some();
         offset = stack.jump_offset(page, window, cx).unwrap_or(offset);
-        if manual || reflow || jump || !follow {
-            stack.scroll_target = None;
-        }
-        // Keep the spring at the actual viewport position between keyboard or wheel steps.
-        let target = stack.scroll_target.unwrap_or(offset.y);
-        offset.y = spring(
-            "reading-scroll",
-            target,
-            READING_SCROLL.with_travel(stack.scroll_target.is_some()),
-            window,
-            cx,
-        );
-        if offset.y == target {
-            stack.scroll_target = None;
+        if manual || reflow || jump || !follow || cx.reduce_motion() {
+            stack.key_scroll.cancel();
+        } else if stack.key_scroll.is_active() {
+            let limit = stack.max_scroll(viewport);
+            offset.y = stack
+                .key_scroll
+                .sample(offset.y, limit, cx.background_executor().now());
+            if stack.key_scroll.is_active() {
+                window.request_animation_frame();
+            }
         }
         let top = (-offset.y).clamp(px(0.), stack.max_scroll(viewport));
         let current = if !jump && !reflow && top != stack.last_scroll && follow {
@@ -299,22 +225,29 @@ impl Editor {
         self.activate_scrolled_page(current, cx);
     }
 
-    pub(super) fn stacked_view(&self, page: usize, backing: f32) -> Option<StackedView> {
+    pub(super) fn stacked_view(
+        &self,
+        page: usize,
+        backing: f32,
+        target_scale: impl Fn(usize) -> f32,
+    ) -> Option<StackedView> {
         let stack = &self.page_stack;
         let sheet = stack.sheets.get(page)?;
         let viewport = stack.key?.viewport;
-        let view = preview::PageView::from_bounds(
+        let mut view = preview::PageView::from_bounds(
             page,
             sheet.bounds,
             Bounds::new(-self.canvas_scroll.offset(), viewport),
             sheet.scale,
             backing,
         );
+        // Keep the visible region in page points, but request the destination density.
+        view.density = target_scale(page) * backing;
         let neighbors = stack
             .visible
             .clone()
             .filter(|n| *n != page)
-            .map(|n| (n, stack.sheets[n].scale * backing))
+            .map(|n| (n, target_scale(n) * backing))
             .collect();
         Some(StackedView {
             scale: sheet.scale,
@@ -344,29 +277,17 @@ impl Editor {
         let offset = self.canvas_scroll.offset();
         self.page_stack.jump = None;
         if !cx.reduce_motion() && self.can_follow_scroll(cx) {
-            // Repeated key and wheel steps add to the pending destination between frames.
-            let base = self.page_stack.scroll_target.unwrap_or(offset.y);
-            self.page_stack.scroll_target =
-                Some((base + delta).clamp(-self.canvas_scroll.max_offset().y, px(0.)));
+            self.page_stack.key_scroll.key_step(
+                offset.y,
+                self.canvas_scroll.max_offset().y,
+                delta,
+                cx.background_executor().now(),
+            );
         } else {
-            self.page_stack.scroll_target = None;
+            self.page_stack.key_scroll.cancel();
             self.canvas_scroll.set_offset(offset + point(px(0.), delta));
         }
         cx.notify();
-    }
-
-    fn reading_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
-        let delta = event.delta.pixel_delta(window.line_height());
-        if delta == Point::default() {
-            return;
-        }
-        if smooth_wheel(event.delta, cx) {
-            self.scroll_reading_step(delta.y, cx);
-            cx.stop_propagation();
-        } else {
-            self.page_stack.scroll_target = None;
-            self.page_stack.jump = None;
-        }
     }
 
     pub(super) fn continuous_paper(
@@ -380,7 +301,6 @@ impl Editor {
         let stack = &self.page_stack;
         let stage = div().relative().flex_none().w(stack.width).h(stack.height);
         let stage = stage
-            .on_scroll(cx.listener(Self::reading_scroll))
             .children(stack.visible.clone().map(|n| {
                 let sheet = stack.sheets[n];
                 let paper = if n == active {
@@ -431,10 +351,15 @@ impl Editor {
             .min_h_0()
             .relative()
             .bg(c.canvas)
-            .child(self.scroll_viewport(cx).child(stage))
-            .when(self.focus_mode.is_none(), |s| {
-                s.child(self.canvas_scrollbar(c))
-                    .child(self.page_controls(viewport, 1., cx))
-            })
+            .child(
+                skaf_ui::smooth_scroll_with(
+                    self.scroll_viewport(cx).child(stage),
+                    &self.canvas_scroll,
+                )
+                .on_input(cx.listener(|this, _, _, _| {
+                    this.page_stack.key_scroll.cancel();
+                    this.page_stack.jump = None;
+                })),
+            )
     }
 }

@@ -307,7 +307,7 @@ impl Editor {
             .min_h_0()
             .relative()
             .bg(c.canvas)
-            .child(
+            .child(skaf_ui::smooth_scroll_with(
                 self.scroll_viewport(cx)
                     .when(stage_height <= viewport.size.height + px(0.5), |s| {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
@@ -339,7 +339,8 @@ impl Editor {
                                 )),
                         ),
                     ),
-            )
+                &self.canvas_scroll,
+            ))
             .when_some(backdrop, |canvas, (bounds, image)| {
                 // Keep the previous sheet in place until the new page raster arrives.
                 canvas.child(
@@ -365,10 +366,6 @@ impl Editor {
                         ),
                 )
             })
-            .when(self.focus_mode.is_none(), |s| {
-                s.child(self.canvas_scrollbar(c))
-                    .child(self.page_controls(viewport, 1., cx))
-            })
     }
 
     pub(super) fn scroll_viewport(&self, cx: &Context<Self>) -> Stateful<Div> {
@@ -379,12 +376,15 @@ impl Editor {
             .overflow_scroll()
             .track_scroll(&self.canvas_scroll)
             .on_pinch(cx.listener(|s, e: &PinchEvent, w, cx| {
-                s.dispatch(Command::Zoom((1. + e.delta).max(0.5)), w, cx)
+                // The gesture already supplies a continuous sequence of scales.
+                s.dispatch(Command::ZoomTo(s.scale * (1. + e.delta).max(0.5)), w, cx);
+                s.animate_zoom = false;
             }))
     }
 
     pub(super) fn canvas_scrollbar(&self, c: Colors) -> Scrollbar {
         Scrollbar::new(&self.canvas_scroll)
+            .viewport_from_layout()
             .mode(ScrollbarMode::Always)
             .styles(|s| {
                 s.track(|track| {

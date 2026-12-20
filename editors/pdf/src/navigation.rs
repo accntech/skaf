@@ -1,6 +1,44 @@
 use super::*;
 
+#[derive(Clone, Copy)]
+pub(super) enum OpenDocument {
+    Pdf(DocId),
+    Word(word::WordId),
+}
+
 impl Editor {
+    pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
+        if let Some(id) = self.active {
+            self.home_return = Some(OpenDocument::Pdf(id));
+        } else if let Some(id) = self.words.active {
+            self.home_return = Some(OpenDocument::Word(id));
+        }
+        self.switch(None, cx);
+    }
+
+    pub(super) fn home_back_command(&self) -> Option<Command> {
+        match self.home_return {
+            Some(OpenDocument::Pdf(id)) if self.session.get(id).is_some() => {
+                Some(Command::Switch(id))
+            }
+            Some(OpenDocument::Word(id)) if self.words.tabs.contains_key(&id) => {
+                Some(Command::Word(word::Action::Switch(id)))
+            }
+            _ => self
+                .session
+                .docs()
+                .last()
+                .map(|doc| Command::Switch(doc.id))
+                .or_else(|| {
+                    self.words
+                        .tabs
+                        .keys()
+                        .next_back()
+                        .map(|&id| Command::Word(word::Action::Switch(id)))
+                }),
+        }
+    }
+
     pub(super) fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
         if id.is_some() && id == self.active {
             return;
@@ -10,6 +48,8 @@ impl Editor {
         self.switch_preview(id, cx);
         self.leave_focus_mode();
         self.page_stack = Default::default();
+        self.animate_zoom = false;
+        self.page_toolbar.zoom_input = None;
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
         self.park_studio_review();

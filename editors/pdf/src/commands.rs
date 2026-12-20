@@ -59,6 +59,7 @@ pub enum Command {
     Grid,
     Alignment(alignment::Change),
     Zoom(f32),
+    ZoomTo(f32),
     Fit,
     Width,
     Actual,
@@ -188,14 +189,16 @@ impl Editor {
         }
         match cmd {
             Word(_) => (),
-            New(FileFormat::Docs) => self.add_word(
-                Default::default(),
-                skaf_docs::doc::Document::new(),
-                window,
-                cx,
-            ),
+            New(FileFormat::Docs) => {
+                let mut doc = skaf_docs::doc::Document::new();
+                let (width, height) = self.prefs.editing.paper.points();
+                doc.last_section.page_w = width as f32;
+                doc.last_section.page_h = height as f32;
+                doc.last_section.set_landscape(self.prefs.editing.landscape);
+                self.add_word(Default::default(), doc, window, cx);
+            }
             Alignment(_) => unreachable!("handled before PDF edits"),
-            Home => self.switch(None, cx),
+            Home => self.go_home(cx),
             Recent(path) => self.enqueue(vec![path], window, cx),
             RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {
@@ -254,17 +257,23 @@ impl Editor {
                 self.goto(page, cx);
                 self.tool = Tool::Select;
             }
-            Fit | Width | Zoom(_) | Actual => {
-                let id = self.id()?;
+            Fit | Width | Zoom(_) | ZoomTo(_) | Actual => {
                 let zoom = match cmd {
                     Fit => super::Zoom::Fit,
                     Width => super::Zoom::Width,
-                    Zoom(f) => super::Zoom::Scale((self.scale * f).clamp(0.12, 6.)),
+                    Zoom(f) => super::Zoom::Scale((self.zoom_target() * f).clamp(0.12, 6.)),
+                    ZoomTo(scale) => super::Zoom::Scale(scale.clamp(0.12, 6.)),
                     _ => super::Zoom::Scale(1.),
                 };
+                if let Some(tab) = self.word_mut() {
+                    tab.set_zoom(zoom);
+                    return Ok(());
+                }
+                let id = self.id()?;
+                self.animate_zoom = matches!(zoom, super::Zoom::Scale(_)) && !self.grid;
                 self.tabs.view_mut(id).zoom = zoom;
                 self.record_reading_position(cx);
-                if !self.continuous() {
+                if !self.continuous() && !self.animate_zoom {
                     self.canvas_scroll.set_offset(Point::default());
                 }
                 self.grid = false;

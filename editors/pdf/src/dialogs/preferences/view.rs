@@ -118,7 +118,7 @@ impl Setup {
                 .flex_none()
                 .into_any_element()
         } else {
-            col()
+            let sections = col()
                 .id("settings-sections")
                 .overflow_y_scroll()
                 .min_h_0()
@@ -161,8 +161,8 @@ impl Setup {
                 .child(spacer())
                 .when(self.section != About, |s| {
                     s.child(autosave().pl(px(8.)).pt(px(12.)).flex_none())
-                })
-                .into_any_element()
+                });
+            skaf_ui::smooth_scroll(sections).into_any_element()
         };
         let available = width.min(916.) - if compact { 24. } else { 216. };
         let panel = PanelView {
@@ -217,20 +217,23 @@ impl Setup {
                                 .relative()
                                 .min_h_0()
                                 .flex_1()
-                                .child(gpui_component::scroll::Scrollbar::bind_scroll_parent(
-                                    col()
-                                        .id(("settings-content", self.section as usize))
-                                        .track_scroll(&self.scroll)
-                                        .overflow_y_scroll()
-                                        .size_full()
-                                        .px(pad)
-                                        .pb(pad)
-                                        .child(content)
-                                        .when(compact && self.section != About, |s| {
-                                            s.child(autosave().mt(px(20.)).flex_none())
-                                        }),
-                                    Rc::new(self.scroll.clone()),
-                                    gpui_component::scroll::ScrollbarAxis::Vertical,
+                                .child(skaf_ui::smooth_scroll_with(
+                                    gpui_component::scroll::Scrollbar::bind_scroll_parent(
+                                        col()
+                                            .id(("settings-content", self.section as usize))
+                                            .track_scroll(&self.scroll)
+                                            .overflow_y_scroll()
+                                            .size_full()
+                                            .px(pad)
+                                            .pb(pad)
+                                            .child(content)
+                                            .when(compact && self.section != About, |s| {
+                                                s.child(autosave().mt(px(20.)).flex_none())
+                                            }),
+                                        Rc::new(self.scroll.clone()),
+                                        gpui_component::scroll::ScrollbarAxis::Vertical,
+                                    ),
+                                    &self.scroll,
                                 ))
                                 .child(
                                     div().absolute().inset_0().child(

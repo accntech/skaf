@@ -353,14 +353,14 @@ impl Setup {
             .debug_selector(|| "print-count".into())
             .text_size(px(12.))
             .line_height(px(17.))
-            .child(
+            .child(skaf_ui::smooth_scroll(
                 col()
                     .id("print-summary")
                     .max_h(px(51.))
                     .overflow_y_scroll()
                     .child(div().font_weight(FontWeight::MEDIUM).child(destination))
                     .child(div().text_color(c.muted).child(details)),
-            )
+            ))
     }
 
     pub(in crate::dialogs) fn view(
@@ -431,7 +431,7 @@ impl Setup {
                 row()
                     .flex_none()
                     .gap(px(6.))
-                    .child(
+                    .child(skaf_ui::smooth_scroll(
                         div()
                             .id("print-error")
                             .flex_1()
@@ -440,7 +440,7 @@ impl Setup {
                             .overflow_y_scroll()
                             .text_color(c.danger)
                             .child(LiveRegion::new("print-validation", error).assertive()),
-                    )
+                    ))
                     .when(preview_error, |r| {
                         r.child(
                             ui::action_button(

@@ -134,7 +134,7 @@ impl Editor {
         col()
             .w(px(440_f32.min(max_width)))
             .child(overlay_heading("Combine options", cx))
-            .child(
+            .child(skaf_ui::smooth_scroll(
                 col()
                     .id("combine-option-fields")
                     .min_h_0()
@@ -159,7 +159,7 @@ impl Editor {
                         cx,
                         Workspace::toggle_skip_unavailable,
                     )),
-            )
+            ))
             .child(
                 overlay_footer(c)
                     .child(combine_button("combine-options-done", "Done", "", cx, close).primary()),
@@ -180,7 +180,7 @@ impl Editor {
         col()
             .w(px(470_f32.min(max_width)))
             .child(overlay_heading("Add open files", cx))
-            .child(
+            .child(skaf_ui::smooth_scroll(
                 col()
                     .id("combine-open-documents")
                     .min_h_0()
@@ -217,7 +217,7 @@ impl Editor {
                                 .child(div().min_w_0().truncate().child(name))
                             }),
                     ),
-            )
+            ))
             .child(
                 overlay_footer(c)
                     .child(combine_button(

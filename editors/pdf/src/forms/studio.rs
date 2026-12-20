@@ -66,7 +66,7 @@ pub(crate) struct Studio {
     inputs: Option<inputs::PropertyInputs>,
     expanded: BTreeSet<usize>,
     more_fields: bool,
-    scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     review_name: Option<String>,
     review_notice: Option<String>,
     origin: Option<(DocId, usize)>,

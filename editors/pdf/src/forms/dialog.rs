@@ -281,7 +281,7 @@ impl Editor {
                 );
             }
             if options.state.kind != ChoiceKind::Combo || options.expanded {
-                body = body.child(list);
+                body = body.child(skaf_ui::smooth_scroll_with(list, &options.scroll));
             }
         }
         let previous = self.next_eligible_field(Some(index), true).is_some();

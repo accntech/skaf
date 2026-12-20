@@ -161,7 +161,7 @@ impl Setup {
             Appearance => self.appearance = appearance::Setup::new(&defaults, w, cx),
             Reading => {
                 p.reading.zoom = defaults.reading.zoom;
-                p.reading.continuous = false;
+                p.reading.continuous = defaults.reading.continuous;
                 p.reading.remember_page = false;
                 p.reading.remember_zoom = false;
                 p.reading.always_show_focus_toolbar = false;

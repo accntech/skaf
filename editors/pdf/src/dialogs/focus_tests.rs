@@ -78,6 +78,12 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
             cx.simulate_keystrokes("0 enter");
             assert_ring(&mut cx, "Invalid page number", colors.danger.into());
             cx.simulate_keystrokes("escape");
+            let zoom = cx.debug_bounds("zoom").unwrap().center();
+            cx.simulate_click(zoom, Default::default());
+            assert_ring(&mut cx, "Zoom percentage", ring);
+            cx.simulate_keystrokes("0 enter");
+            assert_ring(&mut cx, "Invalid zoom percentage", colors.danger.into());
+            cx.simulate_keystrokes("escape");
             cx.update(|w, cx| {
                 cx.set_reduce_motion(false);
                 editor.update(cx, |s, cx| s.dispatch(Command::Search, w, cx));
@@ -111,7 +117,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 Form::Protect,
                 Form::Unlock(format!("{}Protected.pdf", "Long file name ".repeat(12)).into()),
                 Form::Commands,
-                Form::Zoom,
+                Form::Documents,
                 Form::QrCode,
                 Form::Watermark,
                 Form::NumberPages,

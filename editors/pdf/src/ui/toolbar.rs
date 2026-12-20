@@ -54,14 +54,6 @@ impl Editor {
                 )
                 .selected(self.show_navigation(width)),
             )
-            .child(
-                if icon_actions {
-                    btn("open", "folder-open", "Open", Command::Pick(Pick::Open), cx)
-                } else {
-                    labeled("open", "folder-open", "Open", Command::Pick(Pick::Open), cx)
-                }
-                .outline(),
-            )
             .child(rule(c))
             .child(btn("undo", "undo-2", "Undo  ⌘Z", Command::Undo, cx).enabled(can_undo))
             .child(btn("redo", "redo-2", "Redo  ⇧⌘Z", Command::Redo, cx).enabled(can_redo))
@@ -153,12 +145,6 @@ impl Editor {
                 )
                 .selected(self.compact_navigation_open && !inline_organizer),
             )
-            .child(action(
-                "open",
-                "folder-open",
-                "Open file",
-                Command::Pick(Pick::Open),
-            ))
             .child(
                 action(
                     "more-tools",

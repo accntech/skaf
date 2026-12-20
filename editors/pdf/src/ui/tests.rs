@@ -12,3 +12,9 @@ use gpui::{
     VisualTestContext, point, px, size,
 };
 use std::time::Duration;
+
+fn single_page_preferences() -> Preferences {
+    let mut prefs = Preferences::default();
+    prefs.reading.continuous = false;
+    prefs
+}

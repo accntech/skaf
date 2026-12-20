@@ -37,6 +37,34 @@ impl Paper {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum PaperSize {
+    Inches(f64, f64),
+    Millimeters(f64, f64),
+}
+
+use PaperSize::{Inches, Millimeters};
+
+impl Paper {
+    pub(crate) fn size(self) -> PaperSize {
+        match self {
+            Paper::Letter => Inches(8.5, 11.),
+            Paper::LongBond => Inches(8.5, 13.),
+            Paper::Legal => Inches(8.5, 14.),
+            Paper::A5 => Millimeters(148., 210.),
+            Paper::A4 => Millimeters(210., 297.),
+            Paper::A3 => Millimeters(297., 420.),
+        }
+    }
+
+    pub(crate) fn points(self) -> (f64, f64) {
+        match self.size() {
+            Inches(w, h) => (w * 72., h * 72.),
+            Millimeters(w, h) => (w * 72. / 25.4, h * 72. / 25.4),
+        }
+    }
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Settings {

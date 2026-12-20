@@ -274,7 +274,7 @@ fn combine_empty(
     c: Colors,
     compact: bool,
     cx: &Context<Editor>,
-) -> Stateful<Div> {
+) -> impl IntoElement + use<> {
     let formats = row()
         .gap(px(if compact { 5. } else { 8. }))
         .children(
@@ -358,7 +358,7 @@ fn combine_empty(
                 ),
         )
         .child(actions);
-    col()
+    let area = col()
         .id("combine-empty-scroll")
         .size_full()
         .overflow_y_scroll()
@@ -366,5 +366,6 @@ fn combine_empty(
         .p(px(if compact { 8. } else { INSET }))
         .child(ui::spacer())
         .child(card)
-        .child(ui::spacer())
+        .child(ui::spacer());
+    skaf_ui::smooth_scroll(area)
 }

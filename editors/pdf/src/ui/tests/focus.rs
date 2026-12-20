@@ -8,7 +8,8 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        let view = cx
+            .new(|cx| Editor::with_test_document_and_preferences(single_page_preferences(), w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -27,7 +28,7 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
     let original = scroll.bounds();
 
     click(&mut view, "page-view");
-    view.simulate_keystrokes("down down down down down down enter");
+    view.simulate_keystrokes("down down down down down down down enter");
     draw(&mut view);
     assert!(view.update(|_, cx| editor.read(cx).continuous()));
     assert!(scroll.max_offset().y > original.size.height);
@@ -55,6 +56,7 @@ fn continuous_reading_and_focus_share_page_navigation(cx: &mut TestAppContext) {
 
     click(&mut view, "titlebar-focus");
     assert!(view.debug_bounds("titlebar-focus").is_none());
+    assert!(view.debug_bounds("document-strip").is_none());
     assert!(view.debug_bounds("exit-focus").is_some());
     assert!(view.debug_bounds("focus-fade-top").is_some());
     assert!(view.debug_bounds("focus-fade-bottom").is_some());
@@ -116,6 +118,88 @@ fn focus_motion_view(cx: &mut TestAppContext) -> (VisualTestContext, gpui::Entit
     view.dispatch_action(crate::ToggleFocusMode);
     view.update(|w, cx| w.draw(cx).clear(cx));
     (view, editor.unwrap())
+}
+
+#[gpui::test]
+fn focus_chrome_slides_both_ways_and_reverses_in_place(cx: &mut TestAppContext) {
+    let (mut view, editor) = focus_motion_view(cx);
+    let scroll = view.update(|_, cx| editor.read(cx).canvas_scroll.clone());
+    let advance = |view: &mut VisualTestContext, ms| {
+        view.executor().advance_clock(Duration::from_millis(ms));
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let normal = scroll.bounds();
+    let toolbar = view.debug_bounds("page-toolbar").unwrap();
+    let tools = view.debug_bounds("tools").unwrap();
+    let full = view.update(|w, _| w.viewport_size());
+    assert!(normal.left() > px(0.) && normal.right() < full.width);
+    assert!(normal.top() > px(0.));
+    let chrome_opacity = |view: &mut VisualTestContext| {
+        let strip_top = view.debug_bounds("document-strip").unwrap().top();
+        view.update(|w, _| {
+            let height = full.height - strip_top;
+            [
+                size(full.width, px(skaf_ui::chrome::TOOLBAR_HEIGHT)),
+                size(normal.left(), height),
+                size(full.width - normal.right(), height),
+            ]
+            .map(|surface| {
+                w.rendered_scene()
+                    .quads
+                    .iter()
+                    .find(|q| q.bounds.size == surface.scale(w.scale_factor()))
+                    .and_then(|q| q.background.as_solid())
+                    .unwrap_or_else(|| panic!("missing chrome surface {surface:?}"))
+                    .a
+            })
+        })
+    };
+
+    advance(&mut view, 40);
+    let fading = chrome_opacity(&mut view);
+    // A slow start leaves more ink visible than a linear fade at 40 ms.
+    assert!(fading.iter().all(|a| *a > 0.82 && *a < 1.), "{fading:?}");
+    let midway = scroll.bounds();
+    assert!(midway.left() > px(0.) && midway.left() < normal.left());
+    assert!(midway.right() < full.width && midway.right() > normal.right());
+    assert!(midway.top() > px(0.) && midway.top() < normal.top());
+    assert!(view.debug_bounds("tools").unwrap().top() < tools.top());
+    let moving = view.debug_bounds("page-toolbar").unwrap();
+    assert!(moving.bottom() > toolbar.bottom());
+    view.dispatch_action(crate::ToggleFocusMode);
+    advance(&mut view, 0);
+    assert_eq!(scroll.bounds(), midway);
+    assert_eq!(chrome_opacity(&mut view), fading);
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), moving);
+    advance(&mut view, 250);
+    assert_eq!(scroll.bounds(), normal);
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
+
+    view.dispatch_action(crate::ToggleFocusMode);
+    advance(&mut view, 0);
+    advance(&mut view, 250);
+    assert_eq!(scroll.bounds().size, full);
+    assert!(view.debug_bounds("tools").is_none());
+    let focused = view.debug_bounds("page-toolbar").unwrap();
+    view.simulate_keystrokes("escape");
+    advance(&mut view, 0);
+    advance(&mut view, 40);
+    let returning = scroll.bounds();
+    let appearing = chrome_opacity(&mut view);
+    for (out, back) in fading.into_iter().zip(appearing) {
+        assert!((out + back - 1.).abs() < 0.01, "{out} vs {back}");
+    }
+    assert!(returning.left() > px(0.) && returning.left() < normal.left());
+    assert!(returning.right() < full.width && returning.right() > normal.right());
+    assert!(returning.top() > px(0.) && returning.top() < normal.top());
+    assert!(view.debug_bounds("page-toolbar").unwrap().bottom() > focused.bottom());
+    assert!(view.debug_bounds("focus-fade-bottom").is_some());
+    advance(&mut view, 100);
+    assert!(view.debug_bounds("page-toolbar").unwrap().bottom() > toolbar.bottom());
+    advance(&mut view, 150);
+    assert!(view.debug_bounds("focus-fade-bottom").is_none());
+    assert_eq!(scroll.bounds(), normal);
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
 }
 
 #[gpui::test]
@@ -329,11 +413,17 @@ fn focus_toolbar_eases_in_and_reverses_while_hiding(cx: &mut TestAppContext) {
             .expect("visible toolbar")
             .top()
     }
-    advance(&mut view, 16);
+    // The editor controls slide down before the focus controls rise into place.
+    let normal = y(&mut view);
+    advance(&mut view, 60);
+    assert!(y(&mut view) > normal);
+    assert!(view.debug_bounds("page-view").is_some());
+    advance(&mut view, 60);
+    assert!(view.debug_bounds("exit-focus").is_some());
     let entering = y(&mut view);
-    advance(&mut view, 44);
+    advance(&mut view, 45);
     let midway = y(&mut view);
-    advance(&mut view, 300);
+    advance(&mut view, 195);
     let shown = y(&mut view);
     assert!(entering > midway && midway > shown);
     // Advance to the idle deadline, then sample partway through the exit.
@@ -404,7 +494,8 @@ fn focus_toolbar_floats_over_continuous_pages_and_restores_single_page(cx: &mut 
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1720.), px(1080.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        let view = cx
+            .new(|cx| Editor::with_test_document_and_preferences(single_page_preferences(), w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

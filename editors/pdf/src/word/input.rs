@@ -613,7 +613,7 @@ impl EntityInputHandler for Editor {
     ) -> Option<Bounds<Pixels>> {
         // The canvas receives its final origin after layout and scrolling.
         // Use this frame's origin when Cocoa places the candidate window.
-        Some(self.word()?.caret_on_paper + bounds.origin)
+        Some(self.word()?.caret_in_stack? + bounds.origin)
     }
 
     fn character_index_for_point(
@@ -623,7 +623,7 @@ impl EntityInputHandler for Editor {
         cx: &mut Context<Self>,
     ) -> Option<usize> {
         let tab = self.word()?;
-        if !(tab.caret_on_paper + tab.bounds.get().origin).contains(&point) {
+        if !(tab.caret_in_stack? + tab.bounds.get().origin).contains(&point) {
             return None;
         }
         Some(self.selected_text_range(false, w, cx)?.range.end)

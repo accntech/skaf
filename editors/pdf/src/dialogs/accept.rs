@@ -27,10 +27,8 @@ impl Editor {
         let page = self.page();
         if d.input.is_some()
             && !form.requires_number()
-            && !matches!(
-                form,
-                Form::Commands | Form::Info(_) | Form::Field(_) | Form::CommentAuthor
-            )
+            && !form.is_menu()
+            && !matches!(form, Form::Info(_) | Form::Field(_) | Form::CommentAuthor)
         {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
         }
@@ -66,11 +64,6 @@ impl Editor {
                 } else {
                     self.save_dialog(false, Some(quit), w, cx)?;
                 }
-                return Ok(());
-            }
-            Form::Zoom => {
-                let z = number()?;
-                self.run_command(Command::Zoom(z as f32 / 100. / self.scale), w, cx);
                 return Ok(());
             }
             Form::Bookmark => {
@@ -144,7 +137,13 @@ impl Editor {
                 self.switch(Some(id), cx);
                 self.prefs.remember(&path);
             }
-            Form::NewFile | Form::Commands | Form::More | Form::CompactTools | Form::PageView => {
+            Form::Documents => {
+                if let Some(entry) = d.documents.get(d.selected) {
+                    self.run_command(entry.command.clone(), w, cx);
+                }
+                return Ok(());
+            }
+            Form::NewFile | Form::Commands | Form::More | Form::CompactTools => {
                 let cmd = menu_items(&form, self.active.is_some(), &text)
                     .into_iter()
                     .nth(d.selected)

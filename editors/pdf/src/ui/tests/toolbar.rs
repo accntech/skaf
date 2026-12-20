@@ -1,5 +1,185 @@
 use super::*;
 
+#[gpui::test]
+fn pdf_and_docs_share_the_strip_above_the_canvas(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        draw(v);
+    };
+    for width in [360., 1200.] {
+        view.simulate_resize(size(px(width), px(760.)));
+        draw(&mut view);
+        let strip = view.debug_bounds("document-strip").unwrap();
+        let canvas = view.update(|_, cx| editor.read(cx).canvas_scroll.bounds());
+        assert_eq!(strip.left(), canvas.left());
+        assert_eq!(strip.right(), canvas.right());
+        assert_eq!(strip.bottom() + px(1.), canvas.top());
+        let tab = view.debug_bounds("active-tab").unwrap();
+        let close = view.debug_bounds("pdf-document-close-1").unwrap();
+        assert_eq!(tab.left(), strip.left());
+        assert!(close.center().x < tab.center().x);
+        assert!(strip.contains(&tab.center()));
+    }
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx)
+        })
+    });
+    draw(&mut view);
+    click(&mut view, "pdf-document-1");
+    assert!(view.update(|_, cx| editor.read(cx).doc().is_some()));
+    click(&mut view, "word-document-1");
+    assert!(view.update(|_, cx| editor.read(cx).word().is_some()));
+    click(&mut view, "pdf-document-1");
+    click(&mut view, "pdf-document-close-1");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(e.session.docs().is_empty());
+        assert!(e.word().is_some());
+    });
+}
+
+#[gpui::test]
+fn overflow_menu_reveals_pdf_and_word_tabs_and_hides_when_they_fit(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(360.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| {
+        v.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            w.simulate_next_frame(cx);
+            w.draw(cx).clear(cx);
+        });
+    };
+    draw(&mut view);
+    assert!(view.debug_bounds("document-overflow").is_none());
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            for _ in 0..3 {
+                e.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+            }
+        });
+    });
+    draw(&mut view);
+    let choose = |v: &mut VisualTestContext, keys| {
+        let button = v.debug_bounds("document-overflow").unwrap();
+        let strip = v.debug_bounds("document-strip").unwrap();
+        let active = v.debug_bounds("active-tab").unwrap();
+        assert_eq!(button.left(), strip.right() + px(1.));
+        assert_eq!(button.top(), strip.top());
+        assert_eq!(button.bottom(), strip.bottom());
+        assert!(active.left() >= strip.left() && active.right() <= strip.right());
+        v.simulate_click(button.center(), Modifiers::default());
+        draw(v);
+        assert!(v.debug_bounds("menu-panel").is_some());
+        v.simulate_keystrokes(keys);
+        draw(v);
+        assert!(v.debug_bounds("menu-panel").is_none());
+    };
+    let fades = |v: &mut VisualTestContext| {
+        let strip = v.debug_bounds("document-strip").unwrap();
+        v.update(|w, _| {
+            let bounds = strip.scale(w.scale_factor());
+            let edge = |left: bool| {
+                w.rendered_scene().quads.iter().any(|q| {
+                    q.background.as_solid().is_none()
+                        && q.bounds.top() == bounds.top()
+                        && q.bounds.bottom() == bounds.bottom()
+                        && if left {
+                            q.bounds.left() == bounds.left()
+                        } else {
+                            q.bounds.right() == bounds.right()
+                        }
+                })
+            };
+            (edge(true), edge(false))
+        })
+    };
+    assert_eq!(fades(&mut view), (true, false));
+    let button = view.debug_bounds("document-overflow").unwrap();
+    let last = view.debug_bounds("active-tab").unwrap();
+    view.update(|w, cx| {
+        let line = editor.read(cx).colors().line.into();
+        let divider_at = |x| {
+            let sample = point(x, last.center().y).scale(w.scale_factor());
+            w.rendered_scene().quads.iter().any(|q| {
+                q.background.as_solid() == Some(line)
+                    && q.bounds.contains(&sample)
+                    && q.content_mask.bounds.contains(&sample)
+            })
+        };
+        assert!(!divider_at(last.right() - px(0.5)));
+        assert!(divider_at(last.right() + px(0.5)));
+    });
+    view.simulate_mouse_move(button.center(), None, Modifiers::default());
+    draw(&mut view);
+    view.update(|w, cx| {
+        let hover = editor.read(cx).colors().hover;
+        assert!(w.rendered_scene().quads.iter().any(|q| {
+            q.bounds == button.scale(w.scale_factor())
+                && q.background.as_solid() == Some(hover.into())
+                && q.corner_radii == Default::default()
+        }));
+    });
+    choose(&mut view, "down enter");
+    assert!(view.update(|_, cx| editor.read(cx).doc().is_some()));
+    assert_eq!(fades(&mut view), (false, true));
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    choose(&mut view, "up enter");
+    assert_eq!(
+        view.update(|_, cx| editor.read(cx).words.active.unwrap().0),
+        3
+    );
+    let strip = view.debug_bounds("document-strip").unwrap();
+    let start = view.debug_bounds("pdf-document-1").unwrap().left();
+    assert_eq!(start, strip.left());
+    view.executor().advance_clock(Duration::from_millis(75));
+    draw(&mut view);
+    let midway = view.debug_bounds("pdf-document-1").unwrap().left();
+    assert!(midway < start);
+    assert_eq!(fades(&mut view), (true, true));
+    view.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut view);
+    assert!(view.debug_bounds("pdf-document-1").unwrap().left() < midway);
+    assert_eq!(fades(&mut view), (true, false));
+    assert_eq!(
+        view.debug_bounds("active-tab").unwrap().right(),
+        strip.right()
+    );
+
+    view.update(|_, cx| cx.set_reduce_motion(true));
+    view.simulate_resize(size(px(1400.), px(760.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("document-overflow").is_none());
+    assert_eq!(fades(&mut view), (false, false));
+    view.simulate_resize(size(px(360.), px(760.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("document-overflow").is_some());
+}
+
 #[cfg(target_os = "macos")]
 #[gpui::test]
 fn fullscreen_titlebar_reclaims_the_window_controls_space(cx: &mut TestAppContext) {
@@ -20,7 +200,7 @@ fn fullscreen_titlebar_reclaims_the_window_controls_space(cx: &mut TestAppContex
         view.dispatch_action(crate::ToggleFullscreen);
         let [home, tab] = positions(&mut view);
         assert_eq!(home, px(padding));
-        assert_eq!(tab - home, normal[1] - normal[0]);
+        assert_eq!(tab, normal[1]);
         view.dispatch_action(crate::ToggleFullscreen);
         assert_eq!(positions(&mut view), normal);
     }
@@ -359,14 +539,9 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
                 "{id} at {width}px"
             );
         }
-        let find = view.debug_bounds("search").unwrap();
-        if let Some(find_width) = find_width {
-            assert_eq!(find.size.width, px(find_width), "{width}px");
-        } else {
-            assert!(find.size.width > px(32.), "{width}px");
-        }
+        assert!(view.debug_bounds("open").is_none(), "{width}px");
         button_state(&mut view, "Find");
-        for id in ["open", "save"] {
+        for id in ["search", "save"] {
             let button = view.debug_bounds(id).unwrap();
             if let Some(expected) = find_width {
                 assert_eq!(button.size.width, px(expected), "{id} at {width}px");
@@ -430,4 +605,212 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
     click(&mut view, "more-tools");
     view.simulate_keystrokes("down enter");
     assert_reader(&mut view, Tool::Pan);
+}
+
+#[gpui::test]
+fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        crate::menus::install(cx, Default::default());
+        cx.set_reduce_motion(true);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir
+        .path()
+        .canonicalize()
+        .unwrap()
+        .join("Ledger")
+        .join("Quarterly report.pdf");
+    std::fs::create_dir(path.parent().unwrap()).unwrap();
+    let mut editor = None;
+    let window = cx.open_window(size(px(1120.), px(740.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        view.update(cx, |e, cx| {
+            std::fs::write(&path, e.doc().unwrap().bytes.as_slice()).unwrap();
+            e.prefs.recent = vec![path.clone()];
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+        });
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.simulate_accessibility_activation();
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        draw(v);
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        draw(v);
+    };
+    draw(&mut view);
+    button_state(&mut view, "Document 1.docx — Search documents");
+    click(&mut view, "titlebar-document");
+    let card = view.debug_bounds("dialog-card").unwrap();
+    assert_eq!(card.top(), px(skaf_ui::chrome::TITLEBAR_HEIGHT));
+    assert!(view.debug_bounds("document-result-1").is_some());
+    assert!(view.debug_bounds("document-result-2").is_none());
+    view.simulate_keystrokes("down t s t enter");
+    draw(&mut view);
+    button_state(&mut view, "Test document.pdf — Search documents");
+    click(&mut view, "titlebar-document");
+    view.simulate_keystrokes("down enter");
+    view.run_until_parked();
+    draw(&mut view);
+    button_state(&mut view, "Quarterly report.pdf — Search documents");
+    click(&mut view, "titlebar-document");
+    // The active file also exists in history. Only the two other tabs belong here.
+    assert!(view.debug_bounds("document-result-2").is_none());
+    click(&mut view, "document-result-1");
+    button_state(&mut view, "Document 1.docx — Search documents");
+    click(&mut view, "titlebar-document");
+    assert!(view.debug_bounds("document-result-2").is_none());
+    view.simulate_keystrokes("l e d g e r");
+    draw(&mut view);
+    assert!(view.debug_bounds("document-result-0").is_some());
+    assert!(view.debug_bounds("document-result-1").is_none());
+    view.simulate_keystrokes("z z z z z z enter");
+    draw(&mut view);
+    assert!(view.debug_bounds("documents-empty").is_some());
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| {
+        let e = editor.read(cx);
+        assert!(e.dialog.is_none() && e.focus.is_focused(w));
+        assert_eq!(e.session.docs().len(), 2);
+        assert!(e.word().is_some());
+    });
+    click(&mut view, "titlebar-document");
+    view.simulate_keystrokes("p d f");
+    draw(&mut view);
+    let field = view
+        .debug_bounds("document-search-field")
+        .unwrap()
+        .inset(px(skaf_ui::FIELD_GUTTER));
+    let close = view.debug_bounds("dismiss").unwrap();
+    assert_eq!(field.intersect(&close), close);
+    assert_eq!(field.center().y, close.center().y);
+    click(&mut view, "dismiss");
+    view.update(|w, cx| {
+        let e = editor.read(cx);
+        assert!(e.dialog.is_none() && e.focus.is_focused(w));
+        assert!(e.word().is_some());
+    });
+    view.simulate_resize(size(px(320.), px(530.)));
+    click(&mut view, "titlebar-document");
+    let open = view.debug_bounds("browse-documents").unwrap();
+    let new = view.debug_bounds("new-document").unwrap();
+    assert_eq!(open.center().y, new.center().y);
+    assert!(
+        new.right() <= open.left()
+            && open.right() <= view.debug_bounds("dialog-card").unwrap().right()
+    );
+    click(&mut view, "new-document");
+    view.update(|_, cx| {
+        assert!(matches!(
+            editor.read(cx).dialog.as_ref().map(|d| &d.form),
+            Some(crate::Form::NewFile)
+        ));
+    });
+    view.simulate_keystrokes("escape");
+    click(&mut view, "titlebar-document");
+    click(&mut view, "browse-documents");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    view.run_until_parked();
+}
+
+#[gpui::test]
+fn document_picker_shortcuts_work_from_the_search_field(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        crate::menus::install(cx, Default::default());
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(920.), px(620.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let show = |v: &mut VisualTestContext| {
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let title = v.debug_bounds("titlebar-document").unwrap();
+        v.simulate_click(title.center(), Modifiers::default());
+        v.simulate_keystrokes("p d f");
+    };
+    let (new_key, open_key, new_hint, open_hint) = if cfg!(target_os = "macos") {
+        ("cmd-n", "cmd-o", "kbd:cmd-n", "kbd:cmd-o")
+    } else {
+        ("ctrl-n", "ctrl-o", "kbd:ctrl-n", "kbd:ctrl-o")
+    };
+    show(&mut view);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    for (key, id) in [(new_hint, "new-document"), (open_hint, "browse-documents")] {
+        let hint = view.debug_bounds(key).unwrap();
+        let button = view.debug_bounds(id).unwrap();
+        assert_eq!(hint.intersect(&button), hint);
+    }
+    view.simulate_keystrokes(new_key);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("run-0").is_some());
+    assert!(view.debug_bounds("document-search-field").is_none());
+    view.simulate_keystrokes("escape");
+    show(&mut view);
+    view.simulate_keystrokes(open_key);
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| None);
+    view.run_until_parked();
+    assert!(view.debug_bounds("dialog-card").is_none());
+}
+
+#[gpui::test]
+fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestAppContext) {
+    cx.update(skaf_ui::init);
+    let window = cx.open_window(size(px(1200.), px(700.)), |w, cx| {
+        let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        view.update(cx, |e, cx| {
+            let pdf = e.session.create_blank(612., 792., 1).unwrap();
+            let id = e
+                .session
+                .open_new(format!("{}review.pdf", "Annual ".repeat(30)), pdf)
+                .unwrap();
+            e.switch(Some(id), cx);
+        });
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    for width in [320., 360., 520., 760., 1120., 1600.] {
+        view.simulate_resize(size(px(width), px(700.)));
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("new-tab").is_none());
+        let mut right = px(0.);
+        for id in [
+            "home",
+            "titlebar-document",
+            "commands",
+            "titlebar-focus",
+            "theme",
+            "titlebar-settings",
+        ] {
+            if width < 520. && !matches!(id, "home" | "titlebar-document" | "commands") {
+                continue;
+            }
+            let bounds = view
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                bounds.left() >= right && bounds.right() <= px(width),
+                "{id} at {width}: {bounds:?}"
+            );
+            if id == "titlebar-document" {
+                assert!(bounds.size.width >= px(80.), "{width}: {bounds:?}");
+                if width >= 1120. {
+                    assert!(
+                        (bounds.center().x - px(width / 2.)).abs() <= px(1.),
+                        "{width}: {bounds:?}"
+                    );
+                }
+            }
+            right = bounds.right();
+        }
+    }
 }

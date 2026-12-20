@@ -92,13 +92,22 @@ impl Editor {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(inner.track_scroll(&self.tools_scroll))
-                .child(Scrollbar::vertical(&self.tools_scroll).mode(ScrollbarMode::Always))
+                .child(skaf_ui::smooth_scroll_with(
+                    inner.track_scroll(&self.tools_scroll),
+                    &self.tools_scroll,
+                ))
+                .child(
+                    Scrollbar::vertical(&self.tools_scroll)
+                        .viewport_from_layout()
+                        .mode(ScrollbarMode::Always),
+                )
                 .into_any_element()
         } else if p == Panel::Search {
             self.animate_search_results(inner, has_matches)
+        } else if p == Panel::Studio {
+            skaf_ui::smooth_scroll_with(inner, &self.studio.scroll).into_any_element()
         } else {
-            inner.into_any_element()
+            skaf_ui::smooth_scroll(inner).into_any_element()
         };
         col()
             .bg(c.bg)

@@ -49,7 +49,7 @@ pub(crate) struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            continuous: false,
+            continuous: true,
             zoom: DefaultZoom::FitPage,
             remember_page: false,
             remember_zoom: false,
@@ -125,31 +125,42 @@ impl crate::preferences::Preferences {
         let Some(doc) = doc else {
             return self.reading.view(None, 0);
         };
-        let path =
-            doc.path.as_deref().map(Path::new).filter(|path| {
-                self.remember_recent && self.recent.iter().any(|recent| recent == path)
-            });
-        self.reading.view(path, doc.info.pages.len())
+        self.reading_view_for_path(doc.path.as_deref().map(Path::new), doc.info.pages.len())
+    }
+
+    pub(super) fn reading_view_for_path(&self, path: Option<&Path>, count: usize) -> View {
+        let path = path
+            .filter(|path| self.remember_recent && self.recent.iter().any(|recent| recent == path));
+        self.reading.view(path, count)
     }
 }
 
 impl Editor {
     pub(crate) fn record_reading_position(&mut self, cx: &mut Context<Self>) {
-        if !self.prefs.remember_recent {
+        if !self.prefs.remember_recent
+            || !(self.prefs.reading.remember_page || self.prefs.reading.remember_zoom)
+        {
             return;
         }
-        let Some(id) = self.active else { return };
-        let Some(path) = self
-            .session
-            .get(id)
-            .and_then(|doc| doc.path.as_deref())
-            .map(Path::new)
-        else {
-            return;
+        let (path, view) = if let Some(id) = self.words.active {
+            let Some(tab) = self.words.tabs.get(&id) else {
+                return;
+            };
+            (tab.storage.path(), &tab.view)
+        } else {
+            let Some(id) = self.active else { return };
+            let Some(view) = self.tabs.get(&id) else {
+                return;
+            };
+            (
+                self.session
+                    .get(id)
+                    .and_then(|doc| doc.path.as_deref())
+                    .map(Path::new),
+                view,
+            )
         };
-        let Some(view) = self.tabs.get(&id) else {
-            return;
-        };
+        let Some(path) = path else { return };
         if !self.prefs.recent.iter().any(|recent| recent == path)
             || !self.prefs.reading.record(path, view)
             || self.reading_history_save.is_some()
@@ -177,6 +188,14 @@ impl Editor {
 mod tests {
     use super::{DefaultZoom, Settings, View, Zoom};
     use std::path::Path;
+
+    #[test]
+    fn continuous_scrolling_is_the_default_unless_single_page_is_saved() {
+        let missing: Settings = serde_json::from_str("{}").unwrap();
+        let single: Settings = serde_json::from_str(r#"{"continuous":false}"#).unwrap();
+        assert!(missing.view(None, 3).continuous);
+        assert!(!single.view(None, 3).continuous);
+    }
 
     #[test]
     fn reading_defaults_and_remembered_values_are_independent() {

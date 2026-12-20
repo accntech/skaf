@@ -1,0 +1,286 @@
+//! Sheet geometry in the scroll container's coordinate system.
+use super::*;
+use crate::{canvas::PAGE_TOOLBAR_CLEARANCE, motion::PageJump};
+use skaf_docs::layout::{DocLayout, hit::Caret};
+use std::sync::Weak;
+
+const GAP: Pixels = px(18.);
+
+pub(super) enum Reveal {
+    Page(PageJump),
+    Caret,
+    Zoom {
+        page: usize,
+        viewport_point: Point<Pixels>,
+        page_point: Point<Pixels>,
+    },
+}
+
+#[derive(Default)]
+pub(super) struct PageStack {
+    layout: Weak<DocLayout>,
+    viewport: Size<Pixels>,
+    largest: Size<f32>,
+    single: Option<usize>,
+    pub size: Size<Pixels>,
+    sheets: Vec<Bounds<Pixels>>,
+    pub scale: f32,
+    rulers: bool,
+    last_top: Pixels,
+    pub thumbnail: Option<usize>,
+}
+
+impl PageStack {
+    fn inset(rulers: bool) -> Pixels {
+        if rulers { px(rulers::GUTTER + 8.) } else { GAP }
+    }
+
+    fn destination(&self, viewport: Size<Pixels>, zoom: Zoom, rulers: bool) -> f32 {
+        let fit = f32::from(viewport.width - Self::inset(rulers) * 2.) / self.largest.width;
+        match zoom {
+            Zoom::Fit => fit.min(
+                f32::from(viewport.height - PAGE_TOOLBAR_CLEARANCE - GAP * 2.)
+                    / self.largest.height,
+            ),
+            Zoom::Width => fit,
+            Zoom::Scale(ratio) => ratio * 4. / 3.,
+        }
+        .clamp(0.08, 8.)
+    }
+
+    fn reflow(
+        &mut self,
+        pages: &[skaf_docs::layout::Page],
+        viewport: Size<Pixels>,
+        scale: f32,
+        single: Option<usize>,
+        rulers: bool,
+    ) {
+        self.rulers = rulers;
+        self.scale = scale;
+        self.viewport = viewport;
+        self.single = single;
+        self.size.width = viewport
+            .width
+            .max(px(self.largest.width * scale) + Self::inset(rulers) * 2.);
+        let mut top = GAP;
+        self.sheets.clear();
+        for sheet in pages {
+            let paper = size(px(sheet.w * self.scale), px(sheet.h * self.scale));
+            let left = (self.size.width - paper.width) / 2.;
+            self.sheets.push(Bounds::new(point(left, top), paper));
+            top += paper.height + GAP;
+        }
+        top += PAGE_TOOLBAR_CLEARANCE;
+        self.size.height = top.max(viewport.height);
+        if top < viewport.height {
+            for sheet in &mut self.sheets {
+                sheet.origin.y += (viewport.height - top) / 2.;
+            }
+        }
+    }
+
+    pub fn sheet(&self, page: usize) -> Bounds<Pixels> {
+        self.sheets[page - self.single.unwrap_or(0)]
+    }
+
+    fn current(&self, top: Pixels) -> usize {
+        if let Some(page) = self.single {
+            return page;
+        }
+        if top <= px(0.) {
+            return 0;
+        }
+        if top >= self.size.height - self.viewport.height - px(0.5) {
+            return self.sheets.len() - 1;
+        }
+        self.page_at(top + self.viewport.height / 2.)
+    }
+
+    fn page_at(&self, y: Pixels) -> usize {
+        if let Some(page) = self.single {
+            return page;
+        }
+        self.sheets
+            .partition_point(|paper| paper.bottom() + GAP / 2. <= y)
+            .min(self.sheets.len() - 1)
+    }
+
+    pub fn visible(&self) -> Range<usize> {
+        if let Some(page) = self.single {
+            return page..page + 1;
+        }
+        // Keep the next sheet mounted before a wheel frame crosses the gap.
+        let overscan = (self.viewport.height / 5.).max(GAP);
+        let start = self
+            .sheets
+            .partition_point(|paper| paper.bottom() < self.last_top - overscan);
+        let end = self.sheets.partition_point(|paper| {
+            paper.top() <= self.last_top + self.viewport.height + overscan
+        });
+        start..end
+    }
+}
+
+impl WordTab {
+    pub(super) fn zoom_at(&mut self, position: Point<Pixels>, factor: f32) {
+        self.interrupt_jump();
+        // Direct manipulation follows the pointer immediately, even mid-animation.
+        let ratio = if self.animate_zoom {
+            self.stack.scale * 0.75
+        } else {
+            self.zoom_target()
+        };
+        self.animate_zoom = false;
+        self.view.zoom = Zoom::Scale((ratio * factor).clamp(0.12, 6.));
+        // Page gaps and centering margins don't scale with the paper.
+        let viewport_point = position - self.scroll.bounds().origin;
+        let content = viewport_point - self.scroll.offset();
+        let page = self.stack.page_at(content.y);
+        self.reveal = Some(Reveal::Zoom {
+            page,
+            viewport_point,
+            page_point: (content - self.stack.sheet(page).origin) / self.stack.scale,
+        });
+    }
+
+    pub(super) fn reveal_page(&mut self, cx: &App) {
+        let from = self.scroll.offset();
+        self.stack.last_top = -from.y;
+        self.reveal = Some(Reveal::Page(if self.view.continuous {
+            PageJump::animated(from, cx)
+        } else {
+            PageJump::Instant
+        }));
+    }
+
+    pub(super) fn interrupt_jump(&mut self) {
+        if matches!(self.reveal, Some(Reveal::Page(PageJump::Animated { .. }))) {
+            self.reveal = None;
+            if !self.stack.sheets.is_empty() {
+                self.view.page = self.stack.current(-self.scroll.offset().y);
+            }
+        }
+    }
+
+    /// Wheel scrolling changes the reading position, never the editing selection.
+    pub(super) fn position_pages(
+        &mut self,
+        id: WordId,
+        layout: &Arc<DocLayout>,
+        viewport: Size<Pixels>,
+        caret: Option<Caret>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let mut offset = self.scroll.offset();
+        let manual = self.stack.last_top != -offset.y;
+        if manual {
+            self.interrupt_jump();
+        }
+        let stack = &mut self.stack;
+        let scrolling = manual && self.reveal.is_none();
+        if scrolling && !stack.sheets.is_empty() {
+            self.view.page = stack.current(-offset.y);
+        }
+        self.view.page = self.view.page.min(layout.pages.len() - 1);
+        let single = (!self.view.continuous).then_some(self.view.page);
+        let pages = match single {
+            Some(i) => &layout.pages[i..=i],
+            None => &layout.pages[..],
+        };
+        let changed = stack.layout.as_ptr() != Arc::as_ptr(layout) || single != stack.single;
+        if changed {
+            // Use the largest dimensions across sections, independent of which sheet is visible.
+            stack.largest = pages.iter().fold(size(1_f32, 1_f32), |largest, sheet| {
+                size(largest.width.max(sheet.w), largest.height.max(sheet.h))
+            });
+            stack.layout = Arc::downgrade(layout);
+        }
+        let destination = stack.destination(viewport, self.view.zoom, self.rulers);
+        let scale = motion::page_zoom(
+            (id.0, "word-page-zoom"),
+            destination,
+            self.animate_zoom,
+            window,
+            cx,
+        );
+        self.animate_zoom = scale != destination;
+        if changed
+            || stack.viewport != viewport
+            || stack.scale != scale
+            || self.rulers != stack.rulers
+        {
+            let anchor = self
+                .view
+                .page
+                .checked_sub(stack.single.unwrap_or(0))
+                .and_then(|i| stack.sheets.get(i))
+                .map(|paper| (paper.top() + offset.y, stack.scale));
+            stack.reflow(pages, viewport, scale, single, self.rulers);
+            if let Some((screen_y, old_scale)) = anchor {
+                // Preserve the visible portion of the active page on resize and zoom.
+                let screen_y = if screen_y < px(0.) {
+                    screen_y * (stack.scale / old_scale)
+                } else {
+                    screen_y.min(viewport.height - GAP)
+                };
+                offset.y = screen_y - stack.sheet(self.view.page).top();
+            }
+        }
+        self.caret_in_stack = caret
+            .filter(|k| single.is_none_or(|page| k.page == page))
+            .map(|k| {
+                let scale = stack.scale;
+                Bounds::new(
+                    stack.sheet(k.page).origin + point(px(k.x * scale), px(k.top * scale)),
+                    size(
+                        px((k.width * scale).max(1.5)),
+                        px((k.height * scale).max(1.5)),
+                    ),
+                )
+            });
+        let zooming = matches!(self.reveal, Some(Reveal::Zoom { .. }));
+        match (self.reveal.take(), self.caret_in_stack) {
+            (
+                Some(Reveal::Zoom {
+                    page,
+                    viewport_point,
+                    page_point,
+                }),
+                _,
+            ) if page < layout.pages.len() && single.is_none_or(|i| i == page) => {
+                offset = viewport_point - stack.sheet(page).origin - page_point * stack.scale;
+            }
+            (Some(Reveal::Page(jump)), _) => {
+                let y = (GAP - stack.sheet(self.view.page).top())
+                    .clamp(viewport.height - stack.size.height, px(0.));
+                let target = point(px(0.), y);
+                offset = jump.offset(target, window, cx);
+                if offset != target {
+                    self.reveal = Some(Reveal::Page(jump));
+                }
+            }
+            (Some(Reveal::Caret), Some(bounds)) => {
+                let edge = px(24.);
+                offset.x = offset
+                    .x
+                    .min(viewport.width - bounds.right() - edge)
+                    .max(edge - bounds.left());
+                offset.y = offset
+                    .y
+                    .min(viewport.height - bounds.bottom() - edge - PAGE_TOOLBAR_CLEARANCE)
+                    .max(edge - bounds.top());
+            }
+            _ => {}
+        }
+        offset.x = offset.x.clamp(viewport.width - stack.size.width, px(0.));
+        offset.y = offset.y.clamp(viewport.height - stack.size.height, px(0.));
+        self.scroll.set_offset(offset);
+        stack.last_top = -offset.y;
+        if zooming {
+            self.view.page = stack.current(stack.last_top);
+        }
+        scrolling || zooming || self.reveal.is_some()
+    }
+}

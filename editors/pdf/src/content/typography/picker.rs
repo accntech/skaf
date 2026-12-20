@@ -265,6 +265,6 @@ impl Editor {
             .child(ui::field(&state.search, false, |input| {
                 input.aria_label("Search fonts")
             }))
-            .child(items)
+            .child(skaf_ui::smooth_scroll(items))
     }
 }

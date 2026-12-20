@@ -1,7 +1,7 @@
 use super::*;
 
 impl Editor {
-    pub(super) fn combine_items(&self, width: f32, cx: &Context<Self>) -> UniformList {
+    pub(super) fn combine_items(&self, width: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
         let ws = self.combine.as_ref().unwrap();
         let list = ws.mode == ViewMode::List;
         let columns = if list {
@@ -12,7 +12,7 @@ impl Editor {
                 .max(1.) as usize
         };
         let rows = ws.items.len().div_ceil(columns);
-        uniform_list(
+        let items = uniform_list(
             "combine-items",
             rows,
             cx.processor(
@@ -69,7 +69,8 @@ impl Editor {
         .flex_1()
         .min_h_0()
         .w_full()
-        .py(px(12.))
+        .py(px(12.));
+        skaf_ui::smooth_scroll_with(items, &ws.scroll.0.borrow().base_handle)
     }
 
     fn combine_item(

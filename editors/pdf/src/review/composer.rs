@@ -468,7 +468,7 @@ impl Editor {
                         ),
                 )
                 .when_some(draft.error.clone(), |s, error| {
-                    s.child(
+                    s.child(skaf_ui::smooth_scroll(
                         div()
                             .id("comment-error")
                             .max_h(px(38.))
@@ -476,7 +476,7 @@ impl Editor {
                             .px(px(6.))
                             .text_color(c.danger)
                             .child(error),
-                    )
+                    ))
                 }),
         )
     }

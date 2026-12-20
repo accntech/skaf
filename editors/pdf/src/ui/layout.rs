@@ -2,7 +2,7 @@ use super::*;
 use skaf_ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
 
 impl Editor {
-    fn compact_drawer(
+    pub(crate) fn compact_drawer(
         content: impl IntoElement,
         width: f32,
         right: bool,
@@ -28,7 +28,7 @@ impl Editor {
 /// Measurements shared by the canvas and its animated side panels for one frame.
 pub(super) struct WorkspaceLayout {
     pub(super) width: f32,
-    pub(super) focus: bool,
+    transition: motion::FocusTransition,
     inline_organizer: bool,
     show_left: bool,
     nav_width: f32,
@@ -40,8 +40,7 @@ pub(super) struct WorkspaceLayout {
     drawer_open: bool,
     navigation_progress: Option<f32>,
     inspector_progress: Option<f32>,
-    header_height: f32,
-    body_height: f32,
+    height: f32,
 }
 
 impl Editor {
@@ -54,44 +53,36 @@ impl Editor {
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let compact = compact_workspace(width);
         let focus = self.focus_mode.is_some() && self.active.is_some() && !self.combine_open();
+        let transition = motion::focus_transition(focus, window, cx);
+        let chrome = transition.chrome;
         let inline_organizer = self.grid && !compact_organizer(width);
-        let show_left = !focus && self.show_navigation(width);
-        let nav_width = if self.bookmarks { 226. } else { 184. };
-        let inspector_width = if compact {
-            (width - 32.).min(288.)
-        } else if width < 1000. {
-            224.
-        } else {
-            248.
-        };
+        // Preserve ordinary panel transitions underneath the workspace fade.
+        let show_left = self.show_navigation(width);
+        let nav_width = if self.bookmarks { 226. } else { PAGES_WIDTH };
+        let inspector_width = inspector_width(width);
         let left = if show_left && !compact { nav_width } else { 0. };
-        let right = if !focus
-            && !compact
-            && self.panel.is_some()
-            && (!self.grid || self.organizer.inspector_open)
-        {
-            inspector_width
-        } else {
-            0.
-        };
+        let right =
+            if !compact && self.panel.is_some() && (!self.grid || self.organizer.inspector_open) {
+                inspector_width
+            } else {
+                0.
+            };
         let left_space = motion::tween("page-rail", left, 195, window, cx);
         let right_space = motion::tween("inspector-rail", right, 195, window, cx);
-        let (left_space, right_space) = if compact || focus {
+        let (left_space, right_space) = if compact {
             (0., 0.)
         } else {
-            (left_space, right_space)
+            (left_space * chrome, right_space * chrome)
         };
         let organizer_width = if inline_organizer {
             outputs::extract::RAIL_WIDTH
         } else {
             0.
         };
-        let final_width = width - left - right - organizer_width;
+        let final_width = width - organizer_width - if focus { 0. } else { left + right };
         let canvas_width = width - left_space - right_space - organizer_width;
-        let navigation_open =
-            !focus && compact && !inline_organizer && self.compact_navigation_open;
-        let inspector_open =
-            !focus && compact && self.compact_inspector_open && self.panel.is_some();
+        let navigation_open = compact && !inline_organizer && self.compact_navigation_open;
+        let inspector_open = compact && self.compact_inspector_open && self.panel.is_some();
         if let Some(panel) = self.panel
             && (right > 0. || inspector_open)
         {
@@ -109,32 +100,25 @@ impl Editor {
         );
         let inspector_drawer = motion::overlay("compact-inspector", inspector_open, window, cx);
         let navigation_progress =
-            (!focus && compact && !inline_organizer && navigation_drawer.should_render())
-                .then_some(navigation_drawer.progress);
-        let inspector_progress = (!focus && compact && inspector_drawer.should_render())
-            .then_some(inspector_drawer.progress);
-        let header_height = if focus {
-            0.
-        } else {
-            TITLEBAR_HEIGHT + TOOLBAR_HEIGHT
-        };
-        let body_height = (height - header_height).max(1.);
+            (chrome > 0. && compact && !inline_organizer && navigation_drawer.should_render())
+                .then_some(navigation_drawer.progress * chrome);
+        let inspector_progress = (chrome > 0. && compact && inspector_drawer.should_render())
+            .then_some(inspector_drawer.progress * chrome);
         WorkspaceLayout {
             width,
-            focus,
+            transition,
             inline_organizer,
-            show_left,
+            show_left: !focus && show_left,
             nav_width,
             inspector_width,
             left_space,
             right_space,
             final_width,
             canvas_width,
-            drawer_open: navigation_open || inspector_open,
+            drawer_open: !focus && (navigation_open || inspector_open),
             navigation_progress,
             inspector_progress,
-            header_height,
-            body_height,
+            height,
         }
     }
 
@@ -147,7 +131,7 @@ impl Editor {
     ) -> Stateful<Div> {
         let WorkspaceLayout {
             width,
-            focus,
+            transition,
             inline_organizer,
             show_left,
             nav_width,
@@ -159,28 +143,49 @@ impl Editor {
             drawer_open,
             navigation_progress,
             inspector_progress,
-            header_height,
-            body_height,
+            height,
         } = layout;
         if self.combine_open() {
             window.set_window_title(&format!("Combine files — {APP_NAME}"));
             root = root.child(self.combine_view(width, window, cx));
         } else if let Some(id) = self.active {
             self.prepare_review_excerpts(cx);
-            // Give the compact Studio controls their own strip so they never cover a field.
-            let prompt = if !focus && compact_workspace(width) && !drawer_open && self.in_studio() {
+            let chrome = transition.chrome;
+            // Keep the Studio strip in the sliding header until it clears the window.
+            let closing_studio =
+                chrome > 0. && self.focus_mode.is_some() && self.panel == Some(Panel::Studio);
+            let prompt = if compact_workspace(width)
+                && !self.compact_navigation_open
+                && !self.compact_inspector_open
+                && (self.in_studio() || closing_studio)
+            {
                 self.studio_compact_prompt(cx)
             } else {
                 None
             };
             let studio_strip = prompt.is_some();
             let strip = if studio_strip { 48. } else { 0. };
-            let body_height = (body_height - strip).max(1.);
-            let header_height = header_height + strip;
+            let full_header = TITLEBAR_HEIGHT + TOOLBAR_HEIGHT + strip;
+            let header_height = full_header * chrome;
+            let body_height = (height - header_height).max(1.);
+            let tabs_height = documents::HEIGHT * chrome;
+            let canvas_height = (body_height - tabs_height).max(1.);
+            let final_height = if self.focus_mode.is_some() {
+                height
+            } else {
+                (height - full_header - documents::HEIGHT).max(1.)
+            };
+            let viewport = Bounds::new(
+                point(px(left_space), px(header_height + tabs_height)),
+                gpui::size(px(canvas_width), px(canvas_height)),
+            );
             self.update_canvas(
                 id,
-                (canvas_width, final_width),
-                body_height,
+                canvas::CanvasLayout {
+                    viewport: viewport.size,
+                    target: gpui::size(px(final_width), px(final_height)),
+                    chrome,
+                },
                 show_left || left_space > 0.,
                 window,
                 cx,
@@ -190,8 +195,19 @@ impl Editor {
                 .doc()
                 .map_or_else(String::new, |doc| doc.display_name());
             window.set_window_title(&format!("{title} — {APP_NAME}"));
-            if !focus {
-                root = root.child(self.toolbar(width, cx)).children(prompt);
+            if chrome > 0. {
+                // Clip the two fixed-height bars as one strip, sliding toward the top edge.
+                root = root.child(
+                    col()
+                        .flex_none()
+                        .h(px(header_height))
+                        .opacity(chrome)
+                        .justify_end()
+                        .overflow_hidden()
+                        .child(self.titlebar(width, window, cx))
+                        .child(self.toolbar(width, cx))
+                        .children(prompt),
+                );
             }
             root = root.child(
                 row()
@@ -214,23 +230,35 @@ impl Editor {
                                 .justify_end()
                                 .overflow_hidden()
                                 .w(px(left_space))
+                                .opacity(chrome)
                                 .child(self.navigation(nav_width, body_height, window, cx)),
                         )
                     })
-                    .child(if self.grid {
-                        self.organizer(final_width, body_height, window, cx)
-                            .with_animation("organize-in", motion::enter(180), |grid, t| {
-                                grid.relative().top(px(8. * (1. - t))).opacity(t)
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h_0()
+                            .when(chrome > 0., |column| {
+                                column.child(
+                                    self.document_strip(px(canvas_width), cx)
+                                        .h(px(tabs_height))
+                                        .opacity(chrome)
+                                        .overflow_hidden(),
+                                )
                             })
-                            .into_any_element()
-                    } else {
-                        let viewport = Bounds::new(
-                            point(px(left_space), px(header_height)),
-                            gpui::size(px(canvas_width), px(body_height)),
-                        );
-                        self.paper(page, viewport, studio_strip, cx)
-                            .into_any_element()
-                    })
+                            .child(if self.grid {
+                                self.organizer(final_width, canvas_height, window, cx)
+                                    .with_animation("organize-in", motion::enter(180), |grid, t| {
+                                        grid.relative().top(px(8. * (1. - t))).opacity(t)
+                                    })
+                                    .into_any_element()
+                            } else {
+                                let paper = self.paper(page, viewport, studio_strip, cx);
+                                self.page_overlays(paper, viewport, transition, window, cx)
+                                    .into_any_element()
+                            }),
+                    )
                     .when(right_space > 0., |s| {
                         let panel = self.last_panel;
                         let w = inspector_width;
@@ -244,11 +272,16 @@ impl Editor {
                                 .when(panel == Panel::Search, |s| {
                                     s.justify_end().opacity((right_space / w).min(1.))
                                 })
-                                .when(panel != Panel::Search, |s| s.overflow_hidden())
+                                .when(panel != Panel::Search, |s| {
+                                    s.overflow_hidden().opacity(chrome)
+                                })
                                 .child(self.inspector(w, body_height, panel, cx).with_animation(
                                     ("inspector-in", panel as usize),
                                     motion::enter(165),
                                     move |p, t| {
+                                        if chrome < 1. {
+                                            return p;
+                                        }
                                         let direction =
                                             if panel == Panel::Tools { -1. } else { 1. };
                                         p.relative()
@@ -294,20 +327,22 @@ impl Editor {
                         } else {
                             self.organizer_panel(cx).into_any_element()
                         };
-                        s.child(Self::compact_drawer(content, width, false, progress))
+                        s.child(
+                            Self::compact_drawer(content, width, false, progress).opacity(chrome),
+                        )
                     })
                     .when_some(inspector_progress, |s, progress| {
-                        s.child(Self::compact_drawer(
-                            self.inspector(inspector_width, body_height, self.last_panel, cx),
-                            inspector_width,
-                            true,
-                            progress,
-                        ))
+                        s.child(
+                            Self::compact_drawer(
+                                self.inspector(inspector_width, body_height, self.last_panel, cx),
+                                inspector_width,
+                                true,
+                                progress,
+                            )
+                            .opacity(chrome),
+                        )
                     }),
             );
-            if focus {
-                root = self.focus_overlay(root, window, cx);
-            }
         } else {
             window.set_window_title(APP_NAME);
             root = root.child(self.home(width, cx).with_animation(

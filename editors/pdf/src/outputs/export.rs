@@ -148,7 +148,7 @@ impl Editor {
         form: &OutputForm,
         compact: bool,
         cx: &Context<Self>,
-    ) -> Option<(Stateful<Div>, &'static str, bool)> {
+    ) -> Option<(impl IntoElement + use<>, &'static str, bool)> {
         let export = form.export.as_ref()?;
         let state = form.state.borrow();
         let mut fields = col()
@@ -164,7 +164,10 @@ impl Editor {
             .mx(px(-ui::FIELD_GUTTER));
         if state.busy {
             return Some((
-                fields.child(LiveRegion::new("export-status", "Saving files…")),
+                skaf_ui::smooth_scroll_with(
+                    fields.child(LiveRegion::new("export-status", "Saving files…")),
+                    &export.scroll,
+                ),
                 "Exporting…",
                 false,
             ));
@@ -173,7 +176,10 @@ impl Editor {
         if export.saves_pdf() {
             let Some(doc) = form.document.and_then(|(id, _)| self.session.get(id)) else {
                 return Some((
-                    fields.child("The source PDF was closed."),
+                    skaf_ui::smooth_scroll_with(
+                        fields.child("The source PDF was closed."),
+                        &export.scroll,
+                    ),
                     export.action(),
                     false,
                 ));
@@ -186,7 +192,7 @@ impl Editor {
             let summary =
                 dialogs::document_summary(doc.name.clone().into(), pages.into(), self.colors());
             return Some((
-                fields.child(summary),
+                skaf_ui::smooth_scroll_with(fields.child(summary), &export.scroll),
                 export.action(),
                 !state.choosing_folder,
             ));
@@ -200,7 +206,11 @@ impl Editor {
         } else {
             export.action()
         };
-        Some((fields.child(preview), action, enabled))
+        Some((
+            skaf_ui::smooth_scroll_with(fields.child(preview), &export.scroll),
+            action,
+            enabled,
+        ))
     }
 
     fn export_button(
@@ -420,36 +430,35 @@ impl Editor {
                         .child(edit),
                 );
                 if count > 1 {
-                    preview = preview.child(
-                        col()
-                            .id("export-preview")
-                            .max_h(px(96.))
-                            .overflow_y_scroll()
-                            .gap(px(4.))
-                            .children(plan.files.iter().take(100).enumerate().map(|(i, file)| {
-                                row()
-                                    .flex_none()
-                                    .gap(px(8.))
-                                    .when(compact, |s| s.flex_col().items_start().gap_0())
-                                    .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_ellipsis_middle()
-                                            .when(!compact, |s| s.flex_1())
-                                            .child(file.name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_color(c.muted)
-                                            .text_size(px(12.))
-                                            .child(detail(i)),
-                                    )
-                            }))
-                            .when(count > 100, |s| {
-                                s.child(format!("{} more files", count - 100))
-                            }),
-                    );
+                    let files = col()
+                        .id("export-preview")
+                        .max_h(px(96.))
+                        .overflow_y_scroll()
+                        .gap(px(4.))
+                        .children(plan.files.iter().take(100).enumerate().map(|(i, file)| {
+                            row()
+                                .flex_none()
+                                .gap(px(8.))
+                                .when(compact, |s| s.flex_col().items_start().gap_0())
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .text_ellipsis_middle()
+                                        .when(!compact, |s| s.flex_1())
+                                        .child(file.name.clone()),
+                                )
+                                .child(
+                                    div()
+                                        .text_color(c.muted)
+                                        .text_size(px(12.))
+                                        .child(detail(i)),
+                                )
+                        }))
+                        .when(count > 100, |s| {
+                            s.child(format!("{} more files", count - 100))
+                        });
+                    preview = preview.child(skaf_ui::smooth_scroll(files));
                 }
             }
             Err(error) => {

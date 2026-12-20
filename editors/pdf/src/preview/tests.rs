@@ -42,7 +42,10 @@ fn open_editor(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1000.), px(800.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        // Preview tests start on a single sheet before switching to stacked pages in focus mode.
+        let mut prefs = crate::Preferences::default();
+        prefs.reading.continuous = false;
+        let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });

@@ -15,13 +15,33 @@ impl Editor {
         let c = self.colors();
         let compact = compact_workspace(width);
         let phone = width < 520.;
-        let document = self.doc().filter(|_| !self.combine_open());
+        let combine = self.combine_open();
+        let document = self.doc().filter(|_| !combine);
+        let title = document
+            .map(Document::display_name)
+            .or_else(|| self.word().filter(|_| !combine).map(|tab| tab.name.clone()));
+        let home = !combine && title.is_none();
+        let navigation = if home {
+            self.home_back_command().map(|command| {
+                if compact {
+                    btn("home-back", "arrow-left", "Back to document", command, cx)
+                        .size(px(TOUCH_TARGET))
+                } else {
+                    labeled("home-back", "arrow-left", "Back", command, cx)
+                }
+            })
+        } else {
+            Some(
+                btn("home", "house", "Home", Command::Home, cx)
+                    .when(compact, |b| b.size(px(TOUCH_TARGET))),
+            )
+        };
         let tabs = self.session.docs().iter().map(|doc| {
             let id = doc.id;
             let tab = DocumentTab {
                 name: doc.display_name().into(),
                 symbol: "file-text",
-                active: self.active == Some(id) && !self.combine_open(),
+                active: false,
                 dirty: doc.dirty,
             };
             let select = bind(
@@ -38,39 +58,46 @@ impl Editor {
             );
             tab.render(select, close, compact, c)
         });
-        chrome::titlebar(compact, window, c)
-            .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
-            .child(
-                btn("home", "house", "Home", Command::Home, cx)
-                    .when(compact, |b| b.size(px(TOUCH_TARGET))),
-            )
-            .when(!compact, |s| s.child(rule(c)))
-            .child(
-                chrome::tab_strip(compact)
-                    .children(tabs)
-                    .children(self.words.tabs.iter().map(|(&id, t)| {
-                        let tab = DocumentTab {
-                            name: t.name.clone().into(),
-                            symbol: "file-text",
-                            active: self.words.active == Some(id) && !self.combine_open(),
-                            dirty: t.session.dirty,
-                        };
-                        let select = bind(
-                            ("word-tab", id.0),
-                            tab.name.clone(),
-                            Command::Word(word::Action::Switch(id)),
-                            cx,
-                        );
-                        let close = button(
-                            ("word-close", id.0),
-                            "Close document",
-                            Command::Word(word::Action::Close(id)),
-                            cx,
-                        );
-                        tab.render(select, close, compact, c)
-                    }))
-                    .when(self.combine_open(), |strip| {
-                        strip.child(
+        let bar = chrome::titlebar(compact, window, c)
+            .capture_any_mouse_down(cx.listener(Self::keep_text_caret));
+        let side = || {
+            row()
+                .h_full()
+                .flex_1()
+                .gap(px(if compact { 4. } else { 8. }))
+        };
+        let left = side()
+            .children(navigation)
+            .when(combine && !compact, |s| s.child(rule(c)))
+            .when(combine, |bar| {
+                bar.child(skaf_ui::smooth_scroll(
+                    chrome::tab_strip(compact)
+                        .debug_selector(|| "titlebar-tabs".into())
+                        .children(tabs)
+                        .children(self.words.tabs.iter().map(|(&id, t)| {
+                            let tab = DocumentTab {
+                                name: t.name.clone().into(),
+                                symbol: FileFormat::Docs.symbol(),
+                                active: false,
+                                dirty: t.session.dirty,
+                            };
+                            let select = bind(
+                                ("word-tab", id.0),
+                                tab.name.clone(),
+                                Command::Word(word::Action::Switch(id)),
+                                cx,
+                            );
+                            let close = button(
+                                ("word-close", id.0),
+                                "Close document",
+                                Command::Word(word::Action::Close(id)),
+                                cx,
+                            );
+                            let mut colors = c;
+                            colors.file_icon = FileFormat::Docs.color(c);
+                            tab.render(select, close, compact, colors)
+                        }))
+                        .child(
                             button(
                                 "combine-workspace-tab",
                                 "Combine files",
@@ -83,23 +110,17 @@ impl Editor {
                             .selected(true)
                             .child(icon("combine", 15.))
                             .child("Combine files"),
-                        )
-                    }),
-            )
-            .when(!phone, |s| {
-                s.child(btn(
-                    "new-tab",
-                    "plus",
-                    if cfg!(target_os = "macos") {
-                        "New  ⌘N"
-                    } else {
-                        "New  Ctrl+N"
-                    },
-                    Command::Ask(Form::NewFile),
-                    cx,
+                        ),
                 ))
             })
-            .child(chrome::drag_region(compact))
+            .child(chrome::drag_region(compact && combine).min_w(px(8.)));
+        let right = side()
+            .when(title.is_none(), |s| s.flex_none())
+            .when(title.is_some(), |s| {
+                // Balance the native controls so the title lines up with the picker.
+                s.flex_basis(chrome::titlebar_inset(compact, window))
+                    .child(chrome::drag_region(false).min_w(px(8.)))
+            })
             .when_some(
                 document.filter(|doc| !compact && doc.security_pending()),
                 |s, doc| {
@@ -163,6 +184,36 @@ impl Editor {
                     Command::Ask(Form::Settings(SettingsSection::General)),
                     cx,
                 ))
+            });
+        bar.child(left)
+            .when_some(title, |bar, name| {
+                let tip = format!("{name} — Search documents");
+                bar.child(
+                    button(
+                        "titlebar-document",
+                        tip.clone(),
+                        Command::Ask(Form::Documents),
+                        cx,
+                    )
+                    .tip(tip)
+                    .h(px(if compact { TOUCH_TARGET } else { 28. }))
+                    .max_w(px(420.))
+                    .min_w_0()
+                    .flex_shrink(1.)
+                    .px(px(8.))
+                    .gap(px(7.))
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(icon("search", 14.).text_color(c.muted))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_ellipsis_middle()
+                            .child(name),
+                    ),
+                )
             })
+            .child(right)
     }
 }

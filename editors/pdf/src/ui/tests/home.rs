@@ -1,6 +1,73 @@
 use super::*;
 
 #[gpui::test]
+fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1120.), px(740.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        draw(v);
+    };
+    let (pdf, word) = view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let pdf = e.active.unwrap();
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+            (pdf, e.words.active.unwrap())
+        })
+    });
+    for (width, active) in [(1120., (None, Some(word))), (360., (Some(pdf), None))] {
+        if active.0.is_some() {
+            click(&mut view, "pdf-document-1");
+        }
+        view.simulate_resize(size(px(width), px(740.)));
+        draw(&mut view);
+        click(&mut view, "home");
+        assert!(view.debug_bounds("new").is_some());
+        for id in [
+            "home",
+            "titlebar-document",
+            "titlebar-tabs",
+            "document-strip",
+        ] {
+            assert!(view.debug_bounds(id).is_none(), "unexpected {id} on Home");
+        }
+        click(&mut view, "home-back");
+        view.update(|_, cx| {
+            let e = editor.read(cx);
+            assert_eq!((e.active, e.words.active), active);
+        });
+        assert!(view.debug_bounds("home-back").is_none());
+    }
+    click(&mut view, "home");
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Close(pdf), w, cx)));
+    draw(&mut view);
+    click(&mut view, "home-back");
+    assert!(view.update(|_, cx| editor.read(cx).word().is_some()));
+    click(&mut view, "home");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::Word(crate::word::Action::Close(word)), w, cx)
+        })
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("new").is_some());
+    assert!(view.debug_bounds("home-back").is_none());
+    assert!(view.debug_bounds("titlebar-document").is_none());
+}
+
+#[gpui::test]
 fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -329,6 +396,7 @@ fn capture_home() -> anyhow::Result<()> {
     for (name, width, height, dark) in [
         ("home", 1120., 740., false),
         ("home-dark", 840., 600., true),
+        ("home-with-document", 1120., 740., true),
         ("home-narrow", 320., 530., false),
         ("home-medium", 700., 530., false),
         ("new-file", 920., 680., false),
@@ -351,6 +419,10 @@ fn capture_home() -> anyhow::Result<()> {
             };
             let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
             view.update(cx, |editor, cx| match name {
+                "home-with-document" => {
+                    editor.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+                    editor.dispatch(Command::Home, w, cx);
+                }
                 "new-file" => editor.dispatch(Command::Ask(crate::Form::NewFile), w, cx),
                 "coming-soon" => editor.dispatch(Command::New(crate::FileFormat::Sheets), w, cx),
                 _ => {}

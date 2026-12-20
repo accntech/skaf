@@ -318,7 +318,7 @@ impl Editor {
             .border_r_1()
             .border_color(c.line)
             .bg(c.bg)
-            .child(
+            .child(skaf_ui::smooth_scroll(
                 col()
                     .id("split-panel")
                     .min_h_0()
@@ -360,7 +360,7 @@ impl Editor {
                     })
                     .child(div().text_size(px(12.)).text_color(c.muted).child(status))
                     .child(actions),
-            )
+            ))
     }
 
     pub(crate) fn split_marks(&self, cx: &App) -> (bool, BTreeSet<usize>) {

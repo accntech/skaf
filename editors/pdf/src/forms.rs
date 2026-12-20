@@ -273,6 +273,12 @@ impl Editor {
                 // consume or propagate it. Keep modified shortcuts untouched.
                 let key = &ev.keystroke;
                 let m = key.modifiers;
+                // An open popup owns Enter and Escape ahead of drafts on the page.
+                if (editor.comment.is_some() || editor.inline_field.is_some())
+                    && gpui_base::GlobalState::is_in_deferred_context(cx)
+                {
+                    return;
+                }
                 if editor.comment.is_some() {
                     if editor.comment_key(key, w, cx) {
                         w.prevent_default();

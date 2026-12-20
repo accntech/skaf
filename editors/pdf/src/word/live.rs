@@ -142,6 +142,7 @@ impl Editor {
         });
         if let Some(tab) = self.word_mut() {
             tab.name = document::name(&folder.with_extension("docx"));
+            tab.panel = DocsPanel::Live;
             tab.live = Some(Live {
                 folder,
                 _worker: worker,
@@ -187,12 +188,14 @@ impl Editor {
                     tab.session
                         .set_selection(skaf_docs::Selection { anchor, focus });
                 }
-                tab.page = tab
+                tab.view.page = tab
+                    .view
                     .page
                     .min(tab.session.layout().pages.len().saturating_sub(1));
                 tab.input_epoch = tab.input_epoch.wrapping_add(1);
                 tab.proof = None;
-                tab.image = None;
+                tab.word_count = None;
+                tab.rasters.retain(0..0, cx);
                 tab.thumbnails.clear();
                 if self.words.active == Some(id) {
                     w.notify_text_input_changed(&self.focus);

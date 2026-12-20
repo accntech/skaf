@@ -2,24 +2,7 @@
 use super::*;
 use crate::editing::{Paper, Settings};
 
-#[derive(Clone, Copy, PartialEq)]
-enum PaperSize {
-    Inches(f64, f64),
-    Millimeters(f64, f64),
-}
-
-use PaperSize::{Inches, Millimeters};
-
-fn size_of(paper: Paper) -> PaperSize {
-    match paper {
-        Paper::Letter => Inches(8.5, 11.),
-        Paper::LongBond => Inches(8.5, 13.),
-        Paper::Legal => Inches(8.5, 14.),
-        Paper::A5 => Millimeters(148., 210.),
-        Paper::A4 => Millimeters(210., 297.),
-        Paper::A3 => Millimeters(297., 420.),
-    }
-}
+use crate::editing::PaperSize::{Inches, Millimeters};
 
 #[derive(Clone, Copy, Default)]
 pub struct NewPdf {
@@ -36,7 +19,7 @@ impl NewPdf {
     }
 
     fn dimensions(self) -> (f64, f64) {
-        let (width, height) = match size_of(self.paper) {
+        let (width, height) = match self.paper.size() {
             Inches(w, h) | Millimeters(w, h) => (w, h),
         };
         if self.landscape {
@@ -47,12 +30,8 @@ impl NewPdf {
     }
 
     pub(super) fn points(self) -> (f64, f64) {
-        let (w, h) = self.dimensions();
-        let scale = match size_of(self.paper) {
-            Inches(..) => 72.,
-            Millimeters(..) => 72. / 25.4,
-        };
-        (w * scale, h * scale)
+        let (w, h) = self.paper.points();
+        if self.landscape { (h, w) } else { (w, h) }
     }
 
     fn choice(
@@ -85,7 +64,7 @@ impl NewPdf {
         let selected = self.paper == paper;
         let option = Self { paper, ..self };
         let (w, h) = option.dimensions();
-        let unit = match size_of(paper) {
+        let unit = match paper.size() {
             Inches(..) => "in",
             Millimeters(..) => "mm",
         };

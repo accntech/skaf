@@ -71,16 +71,6 @@ pub(super) fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels:
             ("message-square", "Comments", TogglePanel(Panel::Comments)),
             ("panel-right", "All tools", TogglePanel(Panel::Tools)),
         ],
-        Form::PageView => vec![
-            ("scan", "Fit page", Fit),
-            ("move-horizontal", "Fit width", Width),
-            ("minus", "Zoom out", Zoom(1. / 1.2)),
-            ("plus", "Zoom in", Zoom(1.2)),
-            ("zoom-in", "Actual size", Actual),
-            ("percent", "Set zoom…", Ask(Form::Zoom)),
-            ("list-ordered", "Continuous scrolling", ToggleContinuous),
-            ("focus", "Focus mode", ToggleFocusMode),
-        ],
         Form::More => vec![
             tool_item(Tool::Underline, "Underline    U"),
             tool_item(Tool::Box, review::RECTANGLE_TOOLTIP),

@@ -1,31 +1,283 @@
 use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use serde_json::{Value, json};
-use skaf_docs::doc::props::Underline;
-
-mod review;
 use skaf_ui::{Button, action_button, field, input_height};
 
+mod formatting;
+mod review;
+
+use DocsPanel::*;
+
+type ToolGroup = (
+    &'static str,
+    u32,
+    &'static [(DocsPanel, &'static str, &'static str)],
+);
+
+const TOOL_GROUPS: &[ToolGroup] = &[
+    (
+        "Write",
+        0x2a66dd,
+        &[
+            (Format, "word-panel-format", "type"),
+            (Lists, "word-panel-lists", "list"),
+        ],
+    ),
+    (
+        "Insert",
+        0x8654de,
+        &[
+            (Table, "word-panel-table", "grid-3x3"),
+            (Link, "word-panel-link", "link-2"),
+            (Notes, "word-panel-notes", "bookmark"),
+            (Insert, "word-panel-insert", "type"),
+        ],
+    ),
+    (
+        "Layout",
+        0x078666,
+        &[
+            (Layout, "word-panel-layout", "scale"),
+            (Header, "word-panel-header", "panel-bottom"),
+            (Numbers, "word-panel-numbers", "list-ordered"),
+        ],
+    ),
+    (
+        "Review",
+        0xa65c22,
+        &[
+            (Review, "word-panel-review", "message-square"),
+            (Proof, "word-panel-proof", "list-checks"),
+        ],
+    ),
+    (
+        "Document",
+        0x546474,
+        &[
+            (Mail, "word-panel-mail", "user"),
+            (Live, "word-panel-live", "user-round"),
+            (Properties, "word-panel-properties", "info"),
+        ],
+    ),
+];
+
+fn panel_title(panel: DocsPanel) -> &'static str {
+    match panel {
+        Tools => "All tools",
+        Format => "Text & paragraph",
+        Lists => "Lists & indentation",
+        Insert => "Equations & check boxes",
+        Layout => "Page setup",
+        Review => "Comments & changes",
+        Proof => "Spelling & grammar",
+        Mail => "Mail merge",
+        Live => "Live editing",
+        DocsPanel::Find => "Find in document",
+        Properties => "Properties",
+        Table => "Table",
+        Link => "Link",
+        Notes => "Footnotes & endnotes",
+        Header => "Header & footer",
+        Numbers => "Page numbers",
+    }
+}
+
 impl Editor {
-    pub(crate) fn word_inspector(&self, _window: &mut Window, cx: &Context<Self>) -> Div {
-        let Some(tab) = self.word() else {
-            return div();
+    pub(crate) fn word_inspector(
+        &self,
+        width: f32,
+        layout: &skaf_docs::layout::DocLayout,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let Some(tab) = self.word() else { return div() };
+        let c = self.colors();
+        let panel = tab.panel;
+        let scroll = &tab.inspector_scroll;
+        let compact = f32::from(window.viewport_size().width) < toolbar::FULL_WIDTH;
+        let contents = match panel {
+            Tools => self.word_tools(c, cx),
+            Format => self.word_format_controls(tab, layout, compact, c, cx),
+            Lists | Insert | Table | Link | Notes | Header | Numbers => {
+                self.word_insert_controls(tab, panel, c, cx)
+            }
+            Layout => self.word_layout_controls(tab, layout, c, cx),
+            Review => self.word_review_panel(tab, cx),
+            Proof => self.word_proof_panel(tab, cx),
+            Mail => self.word_mail_panel(tab, cx),
+            Live => self.live_panel(tab, cx),
+            Properties => self.word_properties(tab, layout, c),
+            DocsPanel::Find => div(),
         };
+        col()
+            .w(px(width))
+            .flex_none()
+            .min_h_0()
+            .border_l_1()
+            .border_color(c.line)
+            .bg(c.bg)
+            .text_color(c.fg)
+            .child(
+                row()
+                    .h(px(53.))
+                    .flex_none()
+                    .pl(px(if panel == Tools { 19. } else { 7. }))
+                    .pr(px(10.))
+                    .gap(px(4.))
+                    .when(panel != Tools, |row| {
+                        row.child(ui::btn(
+                            "word-panel-back",
+                            "chevron-left",
+                            "All tools",
+                            Command::Word(Action::Panel(Tools)),
+                            cx,
+                        ))
+                    })
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(15.))
+                            .min_w_0()
+                            .truncate()
+                            .child(panel_title(panel)),
+                    )
+                    .child(ui::spacer())
+                    .child(
+                        ui::btn(
+                            "word-panel-close",
+                            "x",
+                            "Close panel",
+                            Command::Word(Action::ClosePanel),
+                            cx,
+                        )
+                        .text_color(c.muted),
+                    ),
+            )
+            .when(panel == DocsPanel::Find, |root| {
+                root.child(self.word_find_panel(tab, cx))
+            })
+            .child(
+                col()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(skaf_ui::smooth_scroll_with(
+                        col()
+                            .id(("word-inspector-scroll", panel as usize))
+                            .debug_selector(|| "word-inspector-scroll".into())
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(scroll)
+                            .px(px(9.))
+                            .pb(px(16.))
+                            .child(contents),
+                        scroll,
+                    ))
+                    .child(
+                        Scrollbar::vertical(scroll)
+                            .viewport_from_layout()
+                            .mode(ScrollbarMode::Always),
+                    ),
+            )
+    }
+
+    fn word_tools(&self, c: ui::Colors, cx: &Context<Self>) -> Div {
+        col().children(
+            TOOL_GROUPS
+                .iter()
+                .enumerate()
+                .map(|(index, &(label, tint, entries))| {
+                    let color = if self.prefs.dark {
+                        rgb(tint).blend(rgba(0xffffff55))
+                    } else {
+                        rgb(tint)
+                    };
+                    col()
+                        .flex_none()
+                        .when(index > 0, |s| {
+                            s.mt(px(9.)).pt(px(11.)).border_t_1().border_color(c.line)
+                        })
+                        .child(
+                            div()
+                                .px(px(10.))
+                                .pb(px(3.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(c.muted)
+                                .child(label.to_owned()),
+                        )
+                        .children(entries.iter().flat_map(|&(panel, id, symbol)| {
+                            let entry = ui::bind(
+                                id,
+                                panel_title(panel),
+                                Command::Word(Action::Panel(panel)),
+                                cx,
+                            )
+                            .debug_selector(move || id.into())
+                            .w_full()
+                            .gap(px(11.))
+                            .px(px(10.))
+                            .h(px(36.))
+                            .child(ui::icon(symbol, 17.).text_color(color))
+                            .child(panel_title(panel))
+                            .child(ui::spacer())
+                            .child(ui::icon("chevron-right", 14.).text_color(c.muted));
+                            let picture = (panel == Table)
+                                .then(|| self.word_picture_action(color, cx).into_any_element());
+                            let page_break = (panel == Notes)
+                                .then(|| self.word_page_break_action(color, cx).into_any_element());
+                            std::iter::once(entry.into_any_element())
+                                .chain(picture)
+                                .chain(page_break)
+                        }))
+                }),
+        )
+    }
+
+    fn word_picture_action(&self, color: Rgba, cx: &Context<Self>) -> Button {
+        action_button(
+            "word-insert-picture",
+            "Insert picture",
+            cx.listener(|this, _, w, cx| this.pick_word_picture(w, cx)),
+        )
+        .enabled(self.word_command_enabled("insert.picture"))
+        .w_full()
+        .h(px(36.))
+        .gap(px(11.))
+        .px(px(10.))
+        .justify_start()
+        .child(ui::icon("image-plus", 17.).text_color(color))
+        .child("Picture…")
+    }
+
+    fn word_page_break_action(&self, color: Rgba, cx: &Context<Self>) -> Button {
+        ui::button(
+            "word-insert-page-break",
+            "Page break",
+            Command::Word(Action::Run("insert.pageBreak")),
+            cx,
+        )
+        .enabled(self.word_command_enabled("insert.pageBreak"))
+        .w_full()
+        .h(px(36.))
+        .gap(px(11.))
+        .px(px(10.))
+        .justify_start()
+        .child(ui::icon("files", 17.).text_color(color))
+        .child("Page break")
+    }
+
+    fn word_find_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let session = &tab.session;
-        let props = session.caret_props();
-        let button = |label, id, params| self.word_tool(label, id, params, cx);
-        let simple = |label, id| button(label, id, json!({}));
-        let size = props
-            .size
-            .map_or_else(|| "Font size".into(), |pt| format!("{pt} pt"));
         let search = &session.find;
         let find_text: &str = &tab.inspector_find.read(cx).value();
         let match_count = (search.results_revision
             == Some((session.rev(), session.sel.focus.story))
             && search.query == find_text)
             .then_some(search.results.len());
-        let find_button = |label: &'static str, id, symbol: &'static str| {
+        let find_button = |label: &'static str, id, symbol: &'static str, enabled| {
             action_button(
                 (ElementId::from("word-find"), label),
                 label,
@@ -38,188 +290,55 @@ impl Editor {
                 }),
             )
             .tool_icon(symbol, label)
+            .enabled(enabled)
         };
 
-        let formatting = section("Formatting", c)
-            .child(
-                tool_row()
-                    .child(simple("Bold", "format.bold").selected(props.bold == Some(true)))
-                    .child(simple("Italic", "format.italic").selected(props.italic == Some(true)))
-                    .child(
-                        simple("Underline", "format.underline").selected(
-                            props
-                                .underline
-                                .is_some_and(|value| value != Underline::None),
-                        ),
-                    ),
-            )
+        col()
+            .flex_none()
+            .px(px(9.))
+            .pb(px(8.))
+            .border_b_1()
+            .border_color(c.line)
+            .child(field(&tab.inspector_find, false, |input| {
+                input_height(input.aria_label("Find in document"), px(32.))
+            }))
             .child(
                 tool_row()
                     .items_center()
-                    .child(simple("Smaller", "format.shrinkFont"))
-                    .child(div().px(px(5.)).text_size(px(12.)).child(size))
-                    .child(simple("Larger", "format.growFont")),
-            )
-            .child(
-                tool_row()
-                    .child(button("10 pt", "format.size", json!({"size": 10})))
-                    .child(button("12 pt", "format.size", json!({"size": 12})))
-                    .child(button("14 pt", "format.size", json!({"size": 14})))
-                    .child(button("18 pt", "format.size", json!({"size": 18}))),
-            )
-            .child(
-                tool_row()
-                    .child(button("Arial", "format.font", json!({"name": "Arial"})))
-                    .child(button(
-                        "Times New Roman",
-                        "format.font",
-                        json!({"name": "Times New Roman"}),
-                    )),
-            )
-            .child(
-                tool_row()
-                    .child(button("Normal", "para.style", json!({"style": "Normal"})))
-                    .child(button(
-                        "Heading 1",
-                        "para.style",
-                        json!({"style": "Heading 1"}),
+                    .child(find_button(
+                        "Find",
+                        "edit.find",
+                        "search",
+                        !find_text.is_empty(),
                     ))
-                    .child(simple("Clear", "format.clear")),
-            );
-        let paragraph = section("Paragraph", c)
-            .child(
-                tool_row()
-                    .child(simple("Left", "para.alignLeft"))
-                    .child(simple("Center", "para.alignCenter"))
-                    .child(simple("Right", "para.alignRight"))
-                    .child(simple("Justify", "para.justify")),
-            )
-            .child(
-                tool_row()
-                    .child(simple("Bullets", "para.bullets"))
-                    .child(simple("Numbering", "para.numbering")),
-            );
-        let insert = section("Insert", c)
-            .child(
-                tool_row()
-                    .child(button(
-                        "2 × 2 table",
-                        "insert.table",
-                        json!({"rows": 2, "cols": 2}),
+                    .child(find_button(
+                        "Previous match",
+                        "edit.findPrevious",
+                        "chevron-left",
+                        match_count.is_some_and(|count| count > 0),
                     ))
-                    .child(
-                        action_button(
-                            "word-insert-picture",
-                            "Insert picture",
-                            cx.listener(|this, _, w, cx| this.pick_word_picture(w, cx)),
-                        )
-                        .h(px(32.))
-                        .px(px(7.))
-                        .child("Picture…"),
-                    )
-                    .child(simple("Page break", "insert.pageBreak")),
-            )
-            .when(
-                session
-                    .registry
-                    .get("picture.size")
-                    .is_some_and(|spec| (spec.enabled)(session).is_none()),
-                |s| {
-                    s.child(
-                        tool_row()
-                            .child(button(
-                                "1 in square",
-                                "picture.size",
-                                json!({"width":72, "height":72, "lockAspect":false}),
-                            ))
-                            .child(button(
-                                "2 in wide",
-                                "picture.size",
-                                json!({"width":144, "lockAspect":true}),
-                            )),
-                    )
-                },
-            )
-            .child(
-                tool_row()
-                    .child(button(
-                        "Page number",
-                        "insert.pageNumber",
-                        json!({"position": "bottom", "align": "center"}),
+                    .child(find_button(
+                        "Next match",
+                        "edit.findNext",
+                        "chevron-right",
+                        match_count.is_some_and(|count| count > 0),
                     ))
-                    .child(simple("Edit header", "insert.editHeader"))
-                    .child(simple("Edit footer", "insert.editFooter"))
-                    .child(simple("Close header and footer", "insert.closeHeader")),
-            );
-        let insert = insert
-            .child(
-                tool_row()
-                    .child(simple("Check box", "developer.checkBox"))
-                    .child(simple("Toggle check box", "developer.toggleCheckBox")),
-            )
-            .child(field(&tab.inspector_insert, false, |input| {
-                input_height(
-                    input.aria_label("Text for note, equation or web link"),
-                    px(32.),
-                )
-            }))
-            .child(
-                tool_row().children(
-                    [
-                        ("Footnote", "references.footnote"),
-                        ("Endnote", "references.endnote"),
-                        ("Equation", "insert.equation"),
-                        ("Web link", "insert.link"),
-                    ]
-                    .into_iter()
-                    .map(|(label, id)| {
-                        action_button(
-                            (ElementId::from("word-insert"), label),
-                            label,
-                            cx.listener(move |this, _, w, cx| this.insert_word_value(id, w, cx)),
-                        )
-                        .enabled(!tab.storage.read_only())
-                        .h(px(32.))
-                        .px(px(7.))
-                        .child(label)
+                    .when_some(match_count, |row, count| {
+                        let status = if count == 0 {
+                            "No matches".into()
+                        } else {
+                            format!("{} of {count}", search.current + 1)
+                        };
+                        row.child(div().text_size(px(12.)).text_color(c.muted).child(status))
                     }),
-                ),
-            );
-        let layout = section("Page setup", c)
-            .child(
-                tool_row()
-                    .child(button(
-                        "Portrait",
-                        "layout.orientation",
-                        json!({"value": "portrait"}),
-                    ))
-                    .child(button(
-                        "Landscape",
-                        "layout.orientation",
-                        json!({"value": "landscape"}),
-                    )),
             )
-            .child(
-                tool_row()
-                    .child(button("Letter", "layout.size", json!({"name": "Letter"})))
-                    .child(button("Legal", "layout.size", json!({"name": "Legal"})))
-                    .child(button("A4", "layout.size", json!({"name": "A4"}))),
-            )
-            .child(
-                tool_row()
-                    .child(button(
-                        "1 in margins",
-                        "layout.margins",
-                        json!({"preset": "normal"}),
-                    ))
-                    .child(button(
-                        "½ in margins",
-                        "layout.margins",
-                        json!({"preset": "narrow"}),
-                    )),
-            );
-        let review = self.word_review_panel(tab, cx);
-        let proof = section("Proofing", c)
+    }
+
+    fn word_proof_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let session = &tab.session;
+        let simple = |label, id| self.word_tool(label, id, json!({}), cx);
+        section("Proofing", c)
             .child(tool_row().child(simple("Check spelling and grammar", "review.spelling")))
             .when_some(
                 tab.proof
@@ -278,8 +397,13 @@ impl Editor {
                             ),
                         )
                 },
-            );
-        let mail = section("Mail merge", c)
+            )
+    }
+
+    fn word_mail_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        let session = &tab.session;
+        section("Mail merge", c)
             .child(
                 tool_row().child(
                     action_button(
@@ -333,80 +457,144 @@ impl Editor {
                             .child("Create letters"),
                         ),
                     )
-            });
-        let scroll = &tab.inspector_scroll;
-        col()
-            .w(px(242.))
-            .flex_none()
-            .min_h_0()
-            .border_l_1()
-            .border_color(c.line)
-            .bg(c.bg)
-            .text_color(c.fg)
-            .child(
-                col()
-                    .flex_none()
-                    .px(px(12.))
-                    .pt(px(12.))
-                    .pb(px(6.))
-                    .border_b_1()
-                    .border_color(c.line)
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .text_size(px(15.))
-                            .child("Document tools"),
+            })
+    }
+
+    fn word_insert_controls(
+        &self,
+        tab: &WordTab,
+        panel: DocsPanel,
+        c: ui::Colors,
+        cx: &Context<Self>,
+    ) -> Div {
+        let simple = |label, id| self.word_tool(label, id, json!({}), cx);
+        let tool = |label, id, params| self.word_tool(label, id, params, cx);
+        let editor_field = |label| {
+            col()
+                .child(
+                    div()
+                        .px(px(6.))
+                        .text_color(c.muted)
+                        .text_size(px(12.))
+                        .child(label),
+                )
+                .child(field(&tab.inspector_insert, false, |input| {
+                    input_height(input.aria_label(label), px(32.))
+                }))
+        };
+        let insert = |label: &'static str, id: &'static str| {
+            action_button(
+                (ElementId::from("word-insert"), label),
+                label,
+                cx.listener(move |this, _, w, cx| this.insert_word_value(id, w, cx)),
+            )
+            .enabled(self.word_command_enabled(id))
+            .outline()
+            .h(px(32.))
+            .px(px(7.))
+            .child(label)
+        };
+        match panel {
+            Lists => section("List style", c)
+                .child(
+                    tool_row()
+                        .child(simple("Bullets", "para.bullets"))
+                        .child(simple("Numbering", "para.numbering")),
+                )
+                .child(
+                    tool_row()
+                        .child(simple("Decrease indent", "para.outdent"))
+                        .child(simple("Increase indent", "para.indent")),
+                )
+                .child(
+                    tool_row()
+                        .child(simple("Hanging indent", "para.hangingIndent"))
+                        .child(simple("Reduce hanging indent", "para.removeHanging")),
+                ),
+            Table => section("Insert a table", c).child(
+                tool_row().children(
+                    [
+                        ("2 × 2 table", 2, 2),
+                        ("3 × 3 table", 3, 3),
+                        ("4 × 4 table", 4, 4),
+                    ]
+                    .into_iter()
+                    .map(|(label, rows, cols)| {
+                        tool(label, "insert.table", json!({"rows":rows,"cols":cols}))
+                    }),
+                ),
+            ),
+            Link => section("Insert a link", c)
+                .child(editor_field("Web address"))
+                .child(tool_row().child(insert("Web link", "insert.link"))),
+            Notes => section("Insert a reference", c)
+                .child(editor_field("Note text"))
+                .child(
+                    tool_row()
+                        .child(insert("Footnote", "references.footnote"))
+                        .child(insert("Endnote", "references.endnote")),
+                ),
+            Header => section("Header and footer", c).child(
+                tool_row()
+                    .child(simple("Edit header", "insert.editHeader"))
+                    .child(simple("Edit footer", "insert.editFooter"))
+                    .when(tab.session.in_header_footer(), |row| {
+                        row.child(simple("Close header and footer", "insert.closeHeader"))
+                    }),
+            ),
+            Numbers => section("Insert a page number", c).child(
+                tool_row()
+                    .child(tool(
+                        "Top of page",
+                        "insert.pageNumber",
+                        json!({"position":"top","align":"center"}),
+                    ))
+                    .child(tool(
+                        "Bottom of page",
+                        "insert.pageNumber",
+                        json!({"position":"bottom","align":"center"}),
+                    )),
+            ),
+            _ => col()
+                .when(self.word_command_enabled("picture.size"), |s| {
+                    s.child(
+                        section("Picture size", c).child(
+                            tool_row()
+                                .child(tool(
+                                    "1 in square",
+                                    "picture.size",
+                                    json!({"width":72,"height":72,"lockAspect":false}),
+                                ))
+                                .child(tool(
+                                    "2 in wide",
+                                    "picture.size",
+                                    json!({"width":144,"lockAspect":true}),
+                                )),
+                        ),
                     )
-                    .child(field(&tab.inspector_find, false, |input| {
-                        input_height(input.aria_label("Find in document"), px(32.))
-                    }))
-                    .child(
+                })
+                .child(
+                    section("Check box", c).child(
                         tool_row()
-                            .items_center()
-                            .child(find_button("Find", "edit.find", "search"))
-                            .child(find_button(
-                                "Previous match",
-                                "edit.findPrevious",
-                                "chevron-left",
-                            ))
-                            .child(find_button("Next match", "edit.findNext", "chevron-right"))
-                            .when_some(match_count, |row, count| {
-                                let status = if count == 0 {
-                                    "No matches".into()
-                                } else {
-                                    format!("{} of {count}", search.current + 1)
-                                };
-                                row.child(
-                                    div().text_size(px(12.)).text_color(c.muted).child(status),
-                                )
-                            }),
+                            .child(simple("Check box", "developer.checkBox"))
+                            .child(simple("Toggle check box", "developer.toggleCheckBox")),
                     ),
-            )
-            .child(
-                col()
-                    .relative()
-                    .flex_1()
-                    .min_h_0()
-                    .child(
-                        col()
-                            .id("word-inspector-scroll")
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scroll()
-                            .track_scroll(scroll)
-                            .px(px(12.))
-                            .pb(px(12.))
-                            .child(formatting)
-                            .child(paragraph)
-                            .child(insert)
-                            .child(layout)
-                            .child(review)
-                            .child(proof)
-                            .child(mail)
-                            .child(self.live_panel(tab, cx)),
-                    )
-                    .child(Scrollbar::vertical(scroll).mode(ScrollbarMode::Always)),
-            )
+                )
+                .child(
+                    section("Equation", c)
+                        .child(editor_field("Linear equation"))
+                        .child(tool_row().child(insert("Equation", "insert.equation"))),
+                ),
+        }
+    }
+
+    fn word_command_enabled(&self, id: &str) -> bool {
+        self.word().is_some_and(|tab| {
+            tab.session.registry.get(id).is_some_and(|spec| {
+                (!spec.mutates || !tab.storage.read_only())
+                    && (spec.enabled)(&tab.session).is_none()
+            })
+        })
     }
 
     fn live_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
@@ -449,12 +637,7 @@ impl Editor {
         params: Value,
         cx: &Context<Self>,
     ) -> Button {
-        let enabled = self.word().is_some_and(|tab| {
-            tab.session.registry.get(id).is_some_and(|spec| {
-                (!spec.mutates || !tab.storage.read_only())
-                    && (spec.enabled)(&tab.session).is_none()
-            })
-        });
+        let enabled = self.word_command_enabled(id);
         action_button(
             (ElementId::from("word-tool"), label),
             label,

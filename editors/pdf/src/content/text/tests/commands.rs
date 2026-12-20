@@ -181,12 +181,14 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
     view.simulate_keystrokes("e");
     view.update(|_, cx| {
         let Some(Draft::Text(draft)) = editor.read(cx).content.draft.as_ref() else {
-            panic!("missing draft before New Tab")
+            panic!("missing draft before opening document search")
         };
         assert_eq!(draft.input.read(cx).value().as_str(), "e");
     });
-    click(&mut view, "new-tab");
+    click(&mut view, "titlebar-document");
     has_text(&mut view, 1, "e");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    click(&mut view, "new-document");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             assert!(matches!(

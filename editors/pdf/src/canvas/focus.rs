@@ -10,13 +10,13 @@ fn smoothstep(t: f32) -> f32 {
 /// Reading preferences and toolbar placement are local to this focus session.
 pub(crate) struct FocusMode {
     pub(crate) continuous: bool,
-    pub(super) position: Option<Point<Pixels>>,
     pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
     pub(super) controls: FocusHandle,
     hide_timer: Option<Task<()>>,
     hide_at: Instant,
     pointer: Option<Point<Pixels>>,
     hovered: bool,
+    pub(super) menu_open: bool,
 }
 
 impl Editor {
@@ -42,15 +42,16 @@ impl Editor {
         self.gesture = None;
         self.painted_page.set(None);
         self.wheel = Default::default();
+        self.page_toolbar.focus_position = None;
         self.focus_mode = Some(FocusMode {
             continuous: true,
-            position: None,
             bounds: Default::default(),
             controls: cx.focus_handle(),
             hide_timer: None,
             hide_at: cx.background_executor().now(),
             pointer: None,
             hovered: false,
+            menu_open: false,
         });
         self.reveal_focus_toolbar(cx);
         Ok(())
@@ -135,17 +136,57 @@ impl Editor {
         }
     }
 
-    pub(crate) fn focus_overlay(
+    pub(crate) fn page_overlays(
         &self,
-        root: Stateful<Div>,
+        mut paper: Div,
+        viewport: Bounds<Pixels>,
+        transition: motion::FocusTransition,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let Some(mode) = &self.focus_mode else {
-            return root;
-        };
-        let viewport = window.viewport_size();
-        let max_scroll = if mode.continuous {
+    ) -> Div {
+        if self.count() == 0 && self.focus_mode.is_none() {
+            return paper;
+        }
+        let show = self.focus_mode.as_ref().is_some_and(|mode| {
+            self.prefs.reading.always_show_focus_toolbar
+                || mode.hide_timer.is_some()
+                || mode.hovered
+                || cx.has_active_drag()
+                || self.page_input.focus_handle(cx).is_focused(window)
+                || self.page_toolbar.zoom_input.is_some()
+                || mode.menu_open
+                || (window.last_input_was_keyboard() && mode.controls.contains_focused(window, cx))
+        });
+        let toolbar = motion::focus_toolbar(show, window, cx);
+        if self.focus_mode.is_some() {
+            paper = paper.on_mouse_move(cx.listener(Self::track_focus_pointer));
+        } else {
+            paper = paper.child(self.canvas_scrollbar(self.colors()));
+        }
+        if transition.chrome < 1. {
+            paper = self.focus_masks(paper, 1. - transition.chrome, viewport.size, window, cx);
+        }
+        let focus = transition.focus_controls;
+        let opacity = transition.controls_opacity;
+        paper.when(!focus || toolbar.should_render(), |s| {
+            let opacity = if focus {
+                opacity.min(toolbar.progress)
+            } else {
+                opacity
+            };
+            s.child(self.page_controls(viewport, focus, opacity, cx))
+        })
+    }
+
+    fn focus_masks(
+        &self,
+        paper: Div,
+        opacity: f32,
+        viewport: Size<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let max_scroll = if self.continuous() {
             self.page_stack.max_scroll(viewport)
         } else {
             self.canvas_scroll.max_offset().y
@@ -154,31 +195,17 @@ impl Editor {
         let fade_height = (viewport.height * 0.065).clamp(px(1.), px(60.));
         let mut strength = |id: &'static str, distance: Pixels| {
             let t = (distance / fade_height).clamp(0., 1.);
-            spring(id, smoothstep(t), EDGE_FADE, window, cx)
+            spring(id, smoothstep(t), EDGE_FADE, window, cx) * opacity
         };
         let upper = strength("focus-top-fade", top);
         let lower = strength("focus-bottom-fade", max_scroll - top);
         let canvas = self.colors().canvas;
-        let show = self.prefs.reading.always_show_focus_toolbar
-            || mode.hide_timer.is_some()
-            || mode.hovered
-            || cx.has_active_drag()
-            || self.page_input.focus_handle(cx).is_focused(window)
-            || (window.last_input_was_keyboard() && mode.controls.contains_focused(window, cx));
-        let toolbar = motion::focus_toolbar(show, window, cx);
-        root.on_mouse_move(cx.listener(Self::track_focus_pointer))
+        paper
             .when(upper > 0., |s| {
                 s.child(edge_mask(true, fade_height, upper, canvas))
             })
             .when(lower > 0., |s| {
                 s.child(edge_mask(false, fade_height, lower, canvas))
-            })
-            .when(toolbar.should_render(), |s| {
-                s.child(self.page_controls(
-                    Bounds::new(Point::default(), viewport),
-                    toolbar.progress,
-                    cx,
-                ))
             })
     }
 }

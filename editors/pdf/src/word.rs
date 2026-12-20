@@ -3,10 +3,39 @@ use super::*;
 use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
+mod fonts;
 mod input;
 mod inspector;
 mod live;
+mod navigation;
 mod page;
+mod raster;
+mod rulers;
+mod stack;
+mod toolbar;
+
+use skaf_docs::doc::Pos;
+use ui::PAGES_WIDTH;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DocsPanel {
+    Tools,
+    Format,
+    Lists,
+    Insert,
+    Layout,
+    Review,
+    Proof,
+    Mail,
+    Live,
+    Find,
+    Properties,
+    Table,
+    Link,
+    Notes,
+    Header,
+    Numbers,
+}
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug)]
 pub(crate) struct WordId(pub usize);
@@ -16,7 +45,13 @@ pub(crate) enum Action {
     Switch(WordId),
     Close(WordId),
     Inspector,
+    Panel(DocsPanel),
+    ClosePanel,
+    Rulers,
+    Outline(bool),
+    Heading(Pos),
     Pages,
+    #[cfg(test)]
     Export,
     Page(usize),
     Clipboard(&'static str),
@@ -34,12 +69,21 @@ pub(crate) struct Words {
 pub(crate) struct WordTab {
     pub session: WordSession,
     pub storage: Storage,
+    save_notice_dismissed: bool,
     live: Option<live::Live>,
     pub name: String,
-    page: usize,
-    zoom: Option<f32>,
-    fit_width: bool,
-    scale: f32,
+    pub(super) view: View,
+    stack: stack::PageStack,
+    animate_zoom: bool,
+    word_count: Option<(u64, usize)>,
+    panel: DocsPanel,
+    rulers: bool,
+    ruler_drag: Option<rulers::RulerDrag>,
+    tab_kind: skaf_docs::doc::props::TabAlign,
+    outline: bool,
+    headings: Option<(u64, Vec<navigation::Heading>)>,
+    font_picker: Option<fonts::Picker>,
+    page_input: Entity<InputState>,
     inspector: bool,
     pages: bool,
     inspector_find: Entity<InputState>,
@@ -49,22 +93,51 @@ pub(crate) struct WordTab {
     inspector_insert: Entity<InputState>,
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
     inspector_scroll: ScrollHandle,
-    scroll: ScrollHandle,
+    pub(crate) scroll: ScrollHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
-    caret_on_paper: Bounds<Pixels>,
+    caret_in_stack: Option<Bounds<Pixels>>,
     input_epoch: u64,
     preedit: String,
     composition: Option<input::WordComposition>,
-    image: Option<page::CachedPage>,
+    rasters: raster::Rasters,
+    nav_scroll: ScrollHandle,
     thumbnails: BTreeMap<usize, page::CachedPage>,
-    reveal: bool,
+    reveal: Option<stack::Reveal>,
+}
+
+impl WordTab {
+    pub(super) fn zoom_percent(&self) -> f32 {
+        self.stack.scale * 75.
+    }
+
+    pub(super) fn zoom_target(&self) -> f32 {
+        match self.view.zoom {
+            Zoom::Scale(ratio) => ratio,
+            Zoom::Fit | Zoom::Width => self.stack.scale * 0.75,
+        }
+    }
+
+    pub(super) fn set_zoom(&mut self, zoom: Zoom) {
+        self.animate_zoom = matches!(zoom, Zoom::Scale(_));
+        self.view.zoom = zoom;
+    }
+}
+
+fn select_page(session: &mut WordSession, page: usize) {
+    if let Some(pos) = session
+        .layout()
+        .hit(page, 0., 0., skaf_docs::doc::StoryRef::Body)
+    {
+        session.set_selection(skaf_docs::Selection::caret(pos));
+        session.page_hint = page;
+    }
 }
 
 impl Editor {
     pub(crate) fn word(&self) -> Option<&WordTab> {
         self.words.tabs.get(&self.words.active?)
     }
-    fn word_mut(&mut self) -> Option<&mut WordTab> {
+    pub(super) fn word_mut(&mut self) -> Option<&mut WordTab> {
         self.words.tabs.get_mut(&self.words.active?)
     }
 
@@ -79,7 +152,14 @@ impl Editor {
         let id = WordId(self.words.next);
         let mut session = WordSession::new(doc);
         session.author = self.prefs.annotation_author().to_owned();
-        let wide = f32::from(w.viewport_size().width) >= 900.;
+        let view = self
+            .prefs
+            .reading_view_for_path(storage.path(), session.layout().pages.len());
+        if view.page > 0 {
+            select_page(&mut session, view.page);
+        }
+        let reveal = (view.page > 0).then_some(stack::Reveal::Page(motion::PageJump::Instant));
+        let wide = !ui::compact_workspace(f32::from(w.viewport_size().width));
         let name = storage
             .path()
             .map(document::name)
@@ -97,6 +177,17 @@ impl Editor {
             }
         })
         .detach();
+        let page_input = cx.new(|cx| InputState::new(w, cx));
+        cx.subscribe_in(&page_input, w, move |this, field, event, w, cx| {
+            if this.words.active == Some(id) && matches!(event, InputEvent::PressEnter { .. }) {
+                if let Ok(n) = field.read(cx).value().trim().parse::<usize>() {
+                    this.dispatch(Command::Word(Action::Page(n.saturating_sub(1))), w, cx);
+                }
+                w.focus(&this.focus, cx);
+                cx.notify();
+            }
+        })
+        .detach();
         self.words.tabs.insert(
             id,
             WordTab {
@@ -104,12 +195,21 @@ impl Editor {
                 live: None,
                 session,
                 storage,
-                page: 0,
-                zoom: None,
-                fit_width: true,
-                scale: 1.,
-                inspector: wide,
-                pages: wide,
+                save_notice_dismissed: false,
+                view,
+                stack: Default::default(),
+                animate_zoom: false,
+                word_count: None,
+                panel: DocsPanel::Tools,
+                rulers: true,
+                ruler_drag: None,
+                tab_kind: Default::default(),
+                outline: false,
+                headings: None,
+                font_picker: None,
+                page_input,
+                inspector: wide && self.prefs.reading.show_tools,
+                pages: wide && self.prefs.reading.show_sidebar,
                 inspector_find,
                 inspector_comment: cx.new(|cx| InputState::new(w, cx).placeholder("Comment text")),
                 visible_comments: 30,
@@ -120,13 +220,14 @@ impl Editor {
                 inspector_scroll: Default::default(),
                 scroll: Default::default(),
                 bounds: Default::default(),
-                caret_on_paper: Default::default(),
+                caret_in_stack: Default::default(),
                 input_epoch: 0,
                 preedit: String::new(),
                 composition: None,
-                image: None,
+                rasters: Default::default(),
+                nav_scroll: Default::default(),
                 thumbnails: Default::default(),
-                reveal: false,
+                reveal,
             },
         );
         self.switch_word(id, cx);
@@ -135,6 +236,8 @@ impl Editor {
 
     pub(crate) fn end_word_input(&mut self) {
         if let Some(t) = self.word_mut() {
+            t.font_picker = None;
+            t.ruler_drag = None;
             t.input_epoch = t.input_epoch.wrapping_add(1);
             t.composition = None;
             t.preedit.clear();
@@ -150,13 +253,14 @@ impl Editor {
     }
 
     pub(crate) fn close_word(&mut self, id: WordId, quit: bool, cx: &mut Context<Self>) {
-        if let Some(tab) = self.words.tabs.remove(&id)
-            && quit
-            && let Some(path) = tab.storage.path()
-        {
-            self.words.restored.push(path.into());
+        if let Some(mut tab) = self.words.tabs.remove(&id) {
+            tab.rasters.retain(0..0, cx);
+            if quit && let Some(path) = tab.storage.path() {
+                self.words.restored.push(path.into());
+            }
         }
         if self.words.active == Some(id) {
+            self.page_toolbar.zoom_input = None;
             self.words.active = self.words.tabs.keys().next_back().copied();
             if self.words.active.is_none() {
                 self.switch(self.session.docs().last().map(|d| d.id), cx);
@@ -197,18 +301,44 @@ impl Editor {
         t.proof =
             (id == "review.spelling").then(|| (t.session.rev(), t.session.sel.clone(), result));
         let layout = t.session.layout();
-        if let Some(caret) = layout.caret_on(&t.session.sel.focus, t.page) {
-            t.page = caret.page;
-            t.reveal = true;
+        if let Some(caret) = layout.caret_on(&t.session.sel.focus, t.session.page_hint) {
+            t.view.page = caret.page;
+            t.session.page_hint = caret.page;
+            t.reveal = Some(stack::Reveal::Caret);
         }
-        t.page = t.page.min(layout.pages.len().saturating_sub(1));
+        t.view.page = t.view.page.min(layout.pages.len().saturating_sub(1));
+        let find = (id.starts_with("edit.find") && t.inspector && t.panel == DocsPanel::Find)
+            .then(|| t.inspector_find.focus_handle(cx));
         if t.session.rev() != rev {
             w.notify_text_input_changed(&self.focus);
         } else {
             w.notify_text_selection_changed(&self.focus);
         }
-        w.focus(&self.focus, cx);
+        w.focus(find.as_ref().unwrap_or(&self.focus), cx);
         cx.notify();
+    }
+
+    pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.cancel_word_ruler(cx) {
+            return true;
+        }
+        let Some(t) = self.word() else {
+            return false;
+        };
+        if t.composition.is_some() {
+            return false;
+        }
+        let narrow = ui::compact_workspace(f32::from(w.viewport_size().width));
+        if t.inspector && (narrow || t.panel == DocsPanel::Find) {
+            self.dispatch(Command::Word(Action::ClosePanel), w, cx);
+        } else if narrow && t.pages {
+            self.dispatch(Command::Word(Action::Pages), w, cx);
+        } else if !self.focus.is_focused(w) {
+            w.focus(&self.focus, cx);
+        } else {
+            return false;
+        }
+        true
     }
 
     pub(crate) fn word_command(
@@ -230,6 +360,7 @@ impl Editor {
             }
             _ if self.word().is_none() => return Ok(false),
             Save(new) => self.save_word(*new, false, None, w, cx)?,
+            #[cfg(test)]
             Word(Action::Export) => self.save_word(true, true, None, w, cx)?,
             Undo | Redo | SelectAll | Word(Action::Run(_)) => {
                 let id = match cmd {
@@ -243,28 +374,74 @@ impl Editor {
             Word(Action::Clipboard(action)) => self.word_clipboard(action, w, cx),
             Copy => self.word_clipboard("copy", w, cx),
             Search
-            | Word(Action::Inspector | Action::Pages | Action::Page(_))
-            | Fit
-            | Width
-            | Actual
-            | Zoom(_)
+            | Word(
+                Action::Inspector
+                | Action::Panel(_)
+                | Action::ClosePanel
+                | Action::Rulers
+                | Action::Outline(_)
+                | Action::Heading(_)
+                | Action::Pages
+                | Action::Page(_),
+            )
+            | ToggleContinuous
             | Next(_) => {
-                let narrow = f32::from(w.viewport_size().width) < 900.;
+                let narrow = ui::compact_workspace(f32::from(w.viewport_size().width));
+                let focus = self.focus.clone();
                 let Some(t) = self.word_mut() else {
                     return Ok(true);
                 };
                 match cmd {
-                    Search => {
-                        t.inspector = true;
-                        if narrow {
+                    Search | Word(Action::Panel(_) | Action::Inspector | Action::ClosePanel) => {
+                        let panel = match cmd {
+                            Search => DocsPanel::Find,
+                            Word(Action::Panel(panel)) => *panel,
+                            Word(Action::ClosePanel) => t.panel,
+                            _ => DocsPanel::Tools,
+                        };
+                        t.inspector = match cmd {
+                            Word(Action::Inspector) => !t.inspector || t.panel != panel,
+                            Word(Action::ClosePanel) => false,
+                            _ => true,
+                        };
+                        if t.panel != panel {
+                            t.inspector_scroll = Default::default();
+                            t.inspector_insert
+                                .update(cx, |field, cx| field.set_value("", w, cx));
+                            t.panel = panel;
+                        }
+                        if narrow && t.inspector {
                             t.pages = false;
                         }
-                        w.focus(&t.inspector_find.focus_handle(cx), cx);
+                        if t.inspector && panel == DocsPanel::Find {
+                            w.focus(&t.inspector_find.focus_handle(cx), cx);
+                        } else {
+                            w.focus(&focus, cx);
+                        }
                     }
-                    Word(Action::Inspector) => {
-                        t.inspector = !t.inspector;
-                        if narrow {
-                            t.pages = false;
+                    Word(Action::Rulers) => {
+                        t.ruler_drag = None;
+                        t.rulers = !t.rulers;
+                    }
+                    Word(Action::Outline(outline)) => {
+                        if t.outline != *outline {
+                            t.outline = *outline;
+                            t.nav_scroll = Default::default();
+                            t.stack.thumbnail = None;
+                        }
+                    }
+                    Word(Action::Heading(pos)) => {
+                        if let Some(caret) = t.session.layout().caret_on(pos, 0) {
+                            t.session
+                                .set_selection(skaf_docs::Selection::caret(pos.clone()));
+                            t.session.page_hint = caret.page;
+                            t.view.page = caret.page;
+                            t.reveal = Some(stack::Reveal::Caret);
+                            if narrow {
+                                t.pages = false;
+                            }
+                            w.focus(&focus, cx);
+                            w.notify_text_selection_changed(&focus);
                         }
                     }
                     Word(Action::Pages) => {
@@ -276,29 +453,22 @@ impl Editor {
                     Word(Action::Page(_)) | Next(_) => {
                         let page = match cmd {
                             Word(Action::Page(p)) => *p,
-                            Next(d) => t.page.saturating_add_signed(*d as isize),
-                            _ => t.page,
+                            Next(d) => t.view.page.saturating_add_signed(*d as isize),
+                            _ => t.view.page,
                         };
                         t.input_epoch = t.input_epoch.wrapping_add(1);
                         t.composition = None;
                         t.preedit.clear();
-                        let l = t.session.layout();
-                        t.page = page.min(l.pages.len().saturating_sub(1));
-                        if let Some(pos) = l.hit(t.page, 0., 0., skaf_docs::doc::StoryRef::Body) {
-                            t.session.set_selection(skaf_docs::Selection::caret(pos));
-                            t.session.page_hint = t.page;
-                        }
-                        t.scroll.set_offset(Point::default());
+                        t.view.page = page.min(t.session.layout().pages.len().saturating_sub(1));
+                        select_page(&mut t.session, t.view.page);
+                        t.reveal_page(cx);
+                        w.focus(&focus, cx);
                         if narrow {
                             t.pages = false;
                         }
                     }
-                    Actual => t.zoom = Some(4. / 3.),
-                    Zoom(factor) => t.zoom = Some((t.scale * factor).clamp(0.2, 4.)),
-                    _ => {
-                        t.zoom = None;
-                        t.fit_width = matches!(cmd, Width);
-                    }
+                    ToggleContinuous => t.view.continuous = !t.view.continuous,
+                    _ => unreachable!("matched Word view command"),
                 }
             }
             _ => return Ok(false),

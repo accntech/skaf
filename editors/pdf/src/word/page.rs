@@ -1,15 +1,87 @@
 use super::*;
+use crate::canvas::THUMB as ROW;
 use skaf_docs::{Selection, render};
-use ui::{btn, button, labeled, rule, spacer};
 
 pub(super) struct CachedPage {
     key: (u64, usize, u32, bool, bool),
-    image: Arc<RenderImage>,
+    pub(super) image: Arc<RenderImage>,
+}
+
+fn save_notice(
+    tab: &WordTab,
+    id: WordId,
+    width: f32,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> (f32, Option<Div>) {
+    let read_only = tab.storage.read_only();
+    let (symbol, title, detail) = if read_only {
+        ("lock", "Read-only", "Only an unchanged copy can be saved.")
+    } else if !tab.save_notice_dismissed
+        && tab.storage.path().is_some()
+        && !tab.storage.can_overwrite()
+    {
+        (
+            "info",
+            "Save creates a copy.",
+            "Some Word features may change.",
+        )
+    } else {
+        return (0., None);
+    };
+
+    // Reserve the same space for the notice in the page layout and the ruler hit targets.
+    let stacked = width < 440.;
+    let height = if stacked { 48. } else { 40. };
+    let accent = FileFormat::Docs.color(c);
+    let text = if stacked { col() } else { row().gap(px(6.)) };
+    let notice = row()
+        .debug_selector(|| "word-save-notice".into())
+        .flex_none()
+        .h(px(height))
+        .pl(px(12.))
+        .pr(px(4.))
+        .gap(px(8.))
+        .bg(c.bg.blend(accent.alpha(if c.dark { 0.12 } else { 0.07 })))
+        .border_b_1()
+        .border_color(c.bg.blend(accent.alpha(0.22)))
+        .child(icon(symbol, 16.).text_color(accent))
+        .child(
+            text.flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .text_color(c.fg)
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().child(detail)),
+        )
+        .when(!read_only, |bar| {
+            let label = "Dismiss save notification";
+            bar.child(
+                ui::action_button(
+                    "word-dismiss-save-notice",
+                    label,
+                    cx.listener(move |editor, _, w, cx| {
+                        cx.stop_propagation();
+                        if editor.words.active == Some(id)
+                            && let Some(tab) = editor.word_mut()
+                        {
+                            tab.save_notice_dismissed = true;
+                            w.focus(&editor.focus, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
+                .tool_icon("x", label),
+            )
+        });
+    (height, Some(notice))
 }
 
 impl Editor {
     fn word_pointer(
         &mut self,
+        page: usize,
         point: Point<Pixels>,
         extend: bool,
         clicks: usize,
@@ -17,12 +89,15 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        let p = point - tab.bounds.get().origin;
+        if tab.ruler_drag.is_some() {
+            return;
+        }
+        let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
         let layout = tab.session.layout();
         if let Some(pos) = layout.hit(
-            tab.page,
-            f32::from(p.x) / tab.scale,
-            f32::from(p.y) / tab.scale,
+            page,
+            f32::from(p.x) / tab.stack.scale,
+            f32::from(p.y) / tab.stack.scale,
             tab.session.story(),
         ) {
             let mut selection = Selection::caret(pos);
@@ -30,7 +105,9 @@ impl Editor {
                 selection.anchor = tab.session.sel.anchor.clone();
             }
             tab.session.set_selection(selection);
-            tab.session.page_hint = tab.page;
+            tab.reveal = None;
+            tab.view.page = page;
+            tab.session.page_hint = page;
             tab.session.close_typing();
             tab.input_epoch = tab.input_epoch.wrapping_add(1);
             tab.composition = None;
@@ -57,8 +134,9 @@ impl Editor {
         let c = self.colors();
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);
-        let compact = width < 900.;
-        let phone = width < 520.;
+        let compact = ui::compact_workspace(width);
+        let tools_width = ui::inspector_width(width);
+        let nav_width = if compact { 226. } else { PAGES_WIDTH };
         let focus = self.focus.clone();
         let accepting = self.dialog.is_none() && focus.is_focused(w);
         let entity = cx.entity();
@@ -68,73 +146,75 @@ impl Editor {
         let Some(tab) = self.word_mut() else {
             return div();
         };
+        w.set_window_title(&format!("{} — {APP_NAME}", tab.name));
         let epoch = tab.input_epoch;
         let tools = tab.inspector;
         let pages = tab.pages && !(compact && tools);
-        let page = tab.page;
         let layout = tab.session.layout();
         let count = layout.pages.len();
-        let Some(sheet) = layout.pages.get(page) else {
+        if count == 0 {
             return div().child("No page to display.");
-        };
-        let canvas_width = width
-            - if compact {
-                0.
-            } else {
-                (if tools { 242. } else { 0. }) + (if pages { 126. } else { 0. })
-            };
-        let canvas_height = (f32::from(viewport.height) - 146.).max(100.);
-        let fit_width = (canvas_width - 36.) / sheet.w;
-        let fit_height = (canvas_height - 36.) / sheet.h;
-        let scale = tab
-            .zoom
-            .unwrap_or_else(|| {
-                if tab.fit_width {
-                    fit_width.min(1.5)
-                } else {
-                    fit_width.min(fit_height)
-                }
-            })
-            .clamp(0.08, 4.);
-        tab.scale = scale;
-        let (pw, ph) = (sheet.w * scale, sheet.h * scale);
-        let density = (scale * w.scale_factor()).min(3600. / sheet.w.max(sheet.h));
-        let key = (
-            tab.session.rev(),
-            page,
-            density.to_bits(),
-            tab.session.in_header_footer(),
-            tab.session.view.show_markup,
-        );
-        if tab.image.as_ref().is_none_or(|i| i.key != key) {
-            let mut options = render::RenderOptions::default();
-            options.display.markup = tab.session.view.show_markup;
-            options.display.dim_header = !key.3;
-            options.display.dim_body = key.3;
-            options.baseline_snap = true;
-            let bitmap = render::render_page(&tab.session.doc, sheet, density, &options);
-            tab.image = ui::raster(bitmap.width, bitmap.height, bitmap.pixels)
-                .ok()
-                .map(|image| CachedPage { key, image });
         }
+        let left_target = if pages { nav_width } else { 0. };
+        let right_target = if tools { tools_width } else { 0. };
+        let left = motion::tween("word-pages-rail", left_target, 195, w, cx);
+        let right = motion::tween("word-tools-rail", right_target, 195, w, cx);
+        let canvas_width = if compact { width } else { width - left - right };
+        let resizing = !compact && (left != left_target || right != right_target);
+        let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
+        let chrome = skaf_ui::chrome::TITLEBAR_HEIGHT + skaf_ui::chrome::TOOLBAR_HEIGHT;
+        let body_top = chrome + ui::documents::HEIGHT + notice_height;
+        let body_height = viewport.height - px(body_top);
+        let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
+        let canvas_height = (body_height - px(ruler_height)).max(px(1.));
+        let cursor = tab.composition.as_ref().map(|state| state.origin());
+        let caret = layout.caret_on(
+            cursor.as_ref().unwrap_or(&tab.session.sel.focus),
+            tab.session.page_hint,
+        );
+        let canvas_size = size(px(canvas_width), canvas_height);
+        let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
+        let resizing = resizing || tab.animate_zoom;
+        tab.prepare_pages(
+            id,
+            &layout,
+            w.scale_factor(),
+            resizing,
+            scrolling && !resizing,
+            cx,
+        );
+        let page = tab.view.page;
+        let scale = tab.stack.scale;
+        let visible = tab.stack.visible();
+        let sel = &tab.session.sel;
+        let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
+        if !sel.is_collapsed() {
+            for (i, r) in layout.selection_rects(
+                &tab.session.doc,
+                &sel.anchor,
+                &sel.focus,
+                tab.session.page_hint,
+            ) {
+                if visible.contains(&i) {
+                    highlights.entry(i).or_default().push(
+                        div()
+                            .absolute()
+                            .left(px(r.x * scale))
+                            .top(px(r.y * scale))
+                            .w(px(r.w * scale))
+                            .h(px(r.h * scale))
+                            .bg(rgba(0x4094ff55)),
+                    );
+                }
+            }
+        }
+        // Keep a single native text client even when the caret's sheet is scrolled out of view.
         let hook = tab.bounds.clone();
-        let mut paper = div()
-            .id("word-paper")
-            .debug_selector(|| "word-paper".into())
-            .flex_none()
+        let mut stack = div()
             .relative()
-            .w(px(pw))
-            .h(px(ph))
-            .bg(white())
-            .shadow_md()
-            .overflow_hidden()
-            .cursor_text()
-            .when_some(tab.image.as_ref(), |s, cache| {
-                s.child(img(cache.image.clone()).absolute().size_full())
-            })
-            .when(tab.image.is_none(), |s| {
-                s.child("This page could not be rendered.")
-            })
+            .flex_none()
+            .w(tab.stack.size.width)
+            .h(tab.stack.size.height)
             .child(
                 gpui::canvas(
                     move |bounds, _, _| hook.set(bounds),
@@ -150,391 +230,287 @@ impl Editor {
                 )
                 .absolute()
                 .size_full(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|s, event: &MouseDownEvent, w, cx| {
-                    w.prevent_default();
-                    s.word_pointer(
-                        event.position,
-                        event.modifiers.shift,
-                        event.click_count,
-                        w,
-                        cx,
-                    );
-                }),
-            )
-            .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, w, cx| {
-                if event.pressed_button == Some(MouseButton::Left) {
-                    s.word_pointer(event.position, true, 1, w, cx);
+            );
+        let rev = tab.session.rev();
+        let markup = tab.session.view.show_markup;
+        // Stable row heights let the sidebar scroll independently of the active page.
+        let marks = tab.session.view.marks;
+        let mut rows = 0..0;
+        if (pages || left > 0.) && !tab.outline {
+            let height = (f32::from(viewport.height) - chrome - navigation::RAIL_CHROME).max(1.);
+            let mut top = -f32::from(tab.nav_scroll.offset().y);
+            if tab.stack.thumbnail != Some(page) {
+                tab.stack.thumbnail = Some(page);
+                let y = page as f32 * ROW;
+                top = top.min(y).max(y + ROW + 12. - height).max(0.);
+                tab.nav_scroll.set_offset(point(px(0.), px(-top)));
+            }
+            top = top.min((count as f32 * ROW + 12. - height).max(0.));
+            let start = ((top / ROW) as usize).saturating_sub(1);
+            let end = (((top + height) / ROW) as usize + 2).min(count);
+            rows = start..end;
+        } else {
+            tab.stack.thumbnail = None;
+        }
+        // A fast flick may land outside the prefetched sheets. Show a small
+        // preview immediately while the full-resolution page finishes.
+        tab.thumbnails
+            .retain(|i, _| rows.contains(i) || visible.contains(i));
+        let missing = visible
+            .clone()
+            .filter(|&i| !rows.contains(&i) && tab.rasters.image(i).is_none());
+        for i in rows.clone().chain(missing) {
+            let target = &layout.pages[i];
+            let density = 160. / target.w.max(target.h);
+            let key = (rev, i, density.to_bits(), marks, markup);
+            if tab.thumbnails.get(&i).is_none_or(|image| image.key != key) {
+                let mut options = render::RenderOptions::default();
+                options.display.markup = markup;
+                options.display.marks = marks;
+                let bitmap = render::render_page(&tab.session.doc, target, density, &options);
+                if let Ok(image) = ui::raster(bitmap.width, bitmap.height, bitmap.pixels) {
+                    tab.thumbnails.insert(i, CachedPage { key, image });
                 }
-            }));
-        let sel = &tab.session.sel;
-        if !sel.is_collapsed() {
-            paper = paper.children(
-                layout
-                    .selection_rects(&tab.session.doc, &sel.anchor, &sel.focus, page)
-                    .into_iter()
-                    .filter(|(n, _)| *n == page)
-                    .map(|(_, r)| {
+            }
+        }
+        for i in visible {
+            let bounds = tab.stack.sheet(i);
+            let image = tab.rasters.image(i).or_else(|| {
+                tab.thumbnails
+                    .get(&i)
+                    .filter(|preview| {
+                        preview.key.0 == rev && preview.key.3 == marks && preview.key.4 == markup
+                    })
+                    .map(|preview| &preview.image)
+            });
+            let mut paper = div()
+                .id(("word-paper", i))
+                .debug_selector(|| {
+                    if i == page {
+                        "word-paper".into()
+                    } else {
+                        format!("word-paper-{i}")
+                    }
+                })
+                .absolute()
+                .left(bounds.left())
+                .top(bounds.top())
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .bg(white())
+                .shadow_md()
+                .overflow_hidden()
+                .cursor_text()
+                .when_some(image, |s, image| {
+                    s.child(img(image.clone()).absolute().size_full())
+                })
+                .children(highlights.remove(&i).unwrap_or_default())
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |s, event: &MouseDownEvent, w, cx| {
+                        w.prevent_default();
+                        s.word_pointer(
+                            i,
+                            event.position,
+                            event.modifiers.shift,
+                            event.click_count,
+                            w,
+                            cx,
+                        );
+                    }),
+                )
+                .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        s.word_pointer(i, event.position, true, 1, w, cx);
+                    }
+                }));
+            if caret.is_some_and(|k| k.page == i)
+                && let Some(caret_bounds) = tab.caret_in_stack
+            {
+                let pos = caret_bounds.origin - bounds.origin;
+                if accepting && sel.is_collapsed() {
+                    paper = paper.child(
                         div()
                             .absolute()
-                            .left(px(r.x * scale))
-                            .top(px(r.y * scale))
-                            .w(px(r.w * scale))
-                            .h(px(r.h * scale))
-                            .bg(rgba(0x4094ff55))
-                    }),
-            );
-        }
-        let cursor = tab.composition.as_ref().map(|state| state.origin());
-        let cursor = cursor.as_ref().unwrap_or(&sel.focus);
-        if let Some(caret) = layout.caret_on(cursor, page).filter(|k| k.page == page) {
-            let x = px(caret.x * scale);
-            let y = px(caret.top * scale);
-            let height = px((caret.height * scale).max(1.5));
-            let bar = px((caret.width * scale).max(1.5));
-            tab.caret_on_paper = Bounds::new(point(x, y), size(bar, height));
-            if tab.reveal {
-                tab.reveal = false;
-                let mut offset = tab.scroll.offset();
-                let edge = px(24.);
-                for (position, limit, delta) in [
-                    (x, px(canvas_width), &mut offset.x),
-                    (y + height, px(canvas_height), &mut offset.y),
-                ] {
-                    if position + *delta > limit - edge * 2. {
-                        *delta = limit - edge * 2. - position;
-                    }
-                    if position + *delta < edge {
-                        *delta = (edge - position).min(px(0.));
-                    }
+                            .left(pos.x)
+                            .top(pos.y)
+                            .w(caret_bounds.size.width)
+                            .h(caret_bounds.size.height)
+                            .bg(rgb(0x1564d2)),
+                    );
                 }
-                tab.scroll.set_offset(offset);
+                if !tab.preedit.is_empty() {
+                    paper = paper.child(
+                        div()
+                            .absolute()
+                            .left(pos.x)
+                            .top(pos.y)
+                            .bg(white())
+                            .text_color(black())
+                            .underline()
+                            .child(tab.preedit.clone()),
+                    );
+                }
             }
-            if accepting && sel.is_collapsed() {
-                paper = paper.child(
-                    div()
-                        .absolute()
-                        .left(x)
-                        .top(y)
-                        .w(bar)
-                        .h(height)
-                        .bg(rgb(0x1564d2)),
-                );
-            }
-            if !tab.preedit.is_empty() {
-                paper = paper.child(
-                    div()
-                        .absolute()
-                        .left(x)
-                        .top(y)
-                        .bg(white())
-                        .text_color(black())
-                        .underline()
-                        .child(tab.preedit.clone()),
-                );
-            }
+            stack = stack.child(paper);
         }
-        let body = col()
-            .id("word-canvas")
+        let viewport = div()
+            .id(("word-canvas", id.0))
+            .debug_selector(|| "word-canvas".into())
             .flex_1()
-            .min_w_0()
             .min_h_0()
             .overflow_scroll()
             .track_scroll(&tab.scroll)
-            .bg(c.canvas)
-            .child(
-                col()
-                    .flex_none()
-                    .w(px((pw + 36.).max(canvas_width)))
-                    .h(px((ph + 36.).max(canvas_height)))
-                    .items_center()
-                    .justify_center()
-                    .child(paper),
-            );
-        let mut toolbar = skaf_ui::chrome::toolbar(compact, c)
-            .child(
-                btn(
-                    "word-pages",
-                    "panel-left",
-                    "Pages",
-                    Command::Word(Action::Pages),
-                    cx,
-                )
-                .selected(pages),
-            )
-            .when(!compact, |s| {
-                s.child(
-                    labeled(
-                        "word-open",
-                        "folder-open",
-                        "Open",
-                        Command::Pick(Pick::Open),
-                        cx,
-                    )
-                    .outline(),
-                )
-                .child(rule(c))
-            })
-            .child(
-                btn("word-undo", "undo-2", "Undo", Command::Undo, cx)
-                    .enabled(tab.session.can_undo()),
-            )
-            .child(
-                btn("word-redo", "redo-2", "Redo", Command::Redo, cx)
-                    .enabled(tab.session.can_redo()),
-            )
-            .child(spacer());
-        if !phone {
-            let props = tab.session.caret_props();
-            for (label, title, action, selected) in [
-                ("B", "Bold", "format.bold", props.bold.unwrap_or(false)),
-                (
-                    "I",
-                    "Italic",
-                    "format.italic",
-                    props.italic.unwrap_or(false),
-                ),
-                (
-                    "U",
-                    "Underline",
-                    "format.underline",
-                    props
-                        .underline
-                        .is_some_and(|u| u != skaf_docs::doc::props::Underline::None),
-                ),
-            ] {
-                toolbar = toolbar.child(
-                    button(action, title, Command::Word(Action::Run(action)), cx)
-                        .enabled(!tab.storage.read_only())
-                        .selected(selected)
-                        .w(px(32.))
-                        .h(px(32.))
-                        .child(
-                            div()
-                                .when(label == "B", |s| s.font_weight(FontWeight::BOLD))
-                                .when(label == "I", |s| s.italic())
-                                .when(label == "U", |s| s.underline())
-                                .child(label),
-                        ),
-                );
-            }
-            toolbar = toolbar.child(spacer()).child(btn(
-                "word-search",
-                "search",
-                "Find",
-                Command::Search,
-                cx,
-            ));
-        }
-        toolbar = toolbar
-            .child(
-                btn(
-                    "word-inspector",
-                    "panel-right",
-                    "Document tools",
-                    Command::Word(Action::Inspector),
-                    cx,
-                )
-                .selected(tools),
-            )
-            .child(if compact {
-                btn(
-                    "word-export",
-                    "download",
-                    "Export PDF",
-                    Command::Word(Action::Export),
-                    cx,
-                )
-            } else {
-                labeled(
-                    "word-export",
-                    "download",
-                    "Export PDF",
-                    Command::Word(Action::Export),
-                    cx,
-                )
-                .outline()
-            })
-            .child(labeled("word-save", "save", "Save", Command::Save(false), cx).primary());
-        // Bound thumbnail rendering and memory independently of the document length.
-        tab.thumbnails
-            .retain(|index, _| index.abs_diff(page) <= 2 && *index < count);
-        if pages {
-            for (i, target) in layout
-                .pages
-                .iter()
-                .enumerate()
-                .take(page + 3)
-                .skip(page.saturating_sub(2))
-            {
-                let density = 160. / target.w.max(target.h);
-                let key = (key.0, i, density.to_bits(), false, key.4);
-                if tab.thumbnails.get(&i).is_none_or(|image| image.key != key) {
-                    let mut options = render::RenderOptions::default();
-                    options.display.markup = key.4;
-                    let bitmap = render::render_page(&tab.session.doc, target, density, &options);
-                    if let Ok(image) = ui::raster(bitmap.width, bitmap.height, bitmap.pixels) {
-                        tab.thumbnails.insert(i, CachedPage { key, image });
-                    }
+            .on_pinch(cx.listener(move |editor, event: &PinchEvent, _, cx| {
+                if event.delta != 0.
+                    && editor.words.active == Some(id)
+                    && let Some(tab) = editor.word_mut()
+                {
+                    tab.zoom_at(event.position, (1. + event.delta).max(0.5));
+                    cx.stop_propagation();
+                    cx.notify();
                 }
-            }
-        }
-        let nav = col()
-            .w(px(126.))
-            .h_full()
-            .flex_none()
-            .bg(c.bg)
-            .border_r_1()
-            .border_color(c.line)
+            }))
+            .child(stack);
+        let body = col()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .bg(c.canvas)
+            .overflow_hidden()
+            .child(div().flex_none().h(px(ruler_height)))
             .child(
-                div()
-                    .px(px(14.))
-                    .py(px(12.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Pages"),
+                skaf_ui::smooth_scroll_with(viewport, &tab.scroll).on_input(cx.listener(
+                    move |editor, event: &ScrollEvent, w, cx| {
+                        if editor.words.active != Some(id) {
+                            return;
+                        }
+                        let Some(tab) = editor.word_mut() else { return };
+                        tab.interrupt_jump();
+                        if event.source != ScrollSource::Pointer || !event.modifiers.secondary(cx) {
+                            return;
+                        }
+                        // One toolbar step per notch, continuous scaling for precise wheels.
+                        let steps = match event.delta {
+                            ScrollDelta::Lines(delta) => delta.y.clamp(-1., 1.),
+                            ScrollDelta::Pixels(delta) => f32::from(delta.y) / 100.,
+                        };
+                        if steps != 0. {
+                            w.prevent_default();
+                            tab.zoom_at(event.position, 1.2_f32.powf(steps));
+                            cx.notify();
+                        }
+                    },
+                )),
             )
-            .child(
-                col()
-                    .id("word-navigator")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .p(px(8.))
-                    .gap(px(4.))
-                    .children((0..count).map(|i| {
-                        let preview = tab.thumbnails.get(&i);
-                        let target = &layout.pages[i];
-                        let ratio = 96. / target.w.max(target.h);
-                        button(
-                            ("word-page", i),
-                            format!("Page {}", i + 1),
-                            Command::Word(Action::Page(i)),
-                            cx,
-                        )
-                        .selected(i == page)
-                        .h(px(if preview.is_some() { 138. } else { 36. }))
-                        .flex_none()
-                        .gap(px(6.))
-                        .when_some(preview, |s, cache| {
-                            s.flex_col().child(
-                                img(cache.image.clone())
-                                    .w(px(target.w * ratio))
-                                    .h(px(target.h * ratio))
-                                    .bg(white())
-                                    .shadow_sm(),
-                            )
-                        })
-                        .child(format!("Page {}", i + 1))
-                    })),
-            );
-        let mut nav = pages.then_some(nav);
-        let footer = row()
-            .h(px(46.))
-            .flex_none()
-            .px(px(if phone { 4. } else { 14. }))
-            .bg(c.bg)
-            .border_t_1()
-            .border_color(c.line)
-            .when(tab.live.is_some(), |s| {
-                s.child(div().text_size(px(12.)).child(if tab.session.dirty {
-                    "Syncing"
-                } else {
-                    "Live"
-                }))
-            })
-            .when(!phone && tab.live.is_none(), |s| {
-                s.child(
-                    div()
-                        .text_color(c.muted)
-                        .child(format!("{} words", tab.session.word_count())),
-                )
-            })
-            .child(spacer())
-            .child(
-                btn(
-                    "word-previous",
-                    "chevron-left",
-                    "Previous page",
-                    Command::Next(-1),
-                    cx,
-                )
-                .enabled(page > 0),
-            )
-            .child(format!("{} / {}", page + 1, count))
-            .child(
-                btn(
-                    "word-next",
-                    "chevron-right",
-                    "Next page",
-                    Command::Next(1),
-                    cx,
-                )
-                .enabled(page + 1 < count),
-            )
-            .child(spacer())
-            .child(btn(
-                "word-out",
-                "minus",
-                "Zoom out",
-                Command::Zoom(1. / 1.2),
-                cx,
-            ))
-            .child(
-                button("word-actual", "Actual size", Command::Actual, cx)
-                    .w(px(54.))
-                    .child(format!("{:.0}%", scale * 75.)),
-            )
-            .child(btn("word-in", "plus", "Zoom in", Command::Zoom(1.2), cx))
-            .child(btn("word-fit", "maximize", "Fit page", Command::Fit, cx))
-            .when(!phone, |s| {
-                s.child(btn(
-                    "word-width",
-                    "move-horizontal",
-                    "Fit width",
-                    Command::Width,
-                    cx,
-                ))
-            });
-        let notice = if tab.storage.read_only() {
-            Some("Read-only · Only an unchanged copy can be saved.")
-        } else if tab.storage.path().is_some() && !tab.storage.can_overwrite() {
-            Some("Save creates a copy. Some Word features may change.")
-        } else {
-            None
-        };
+            // The scroll handle's bounds exclude the fixed ruler above the canvas.
+            .child(gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Always));
+        let bounds = Bounds::new(
+            point(
+                px(if compact { 0. } else { left }),
+                px(body_top + ruler_height),
+            ),
+            canvas_size,
+        );
+        let body = body.when(tab.rulers, |s| {
+            rulers::frame(s, tab, &layout, canvas_size, c, cx)
+        });
+        let body = rulers::track(body, cx);
+        let mut nav = (pages || left > 0.)
+            .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
+        let toolbar = toolbar::writing_bar(id, tab, width, pages, c, cx);
+        let body = body.child(navigation::page_bar(
+            self,
+            &self.words.tabs[&id],
+            count,
+            bounds,
+            c,
+            w,
+            cx,
+        ));
+        let body = col()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .child(self.document_strip(px(canvas_width), cx))
+            .children(notice)
+            .child(body);
+        self.record_reading_position(cx);
         col()
             .flex_1()
             .min_h_0()
             .child(toolbar)
-            .when_some(notice, |s, msg| {
-                s.child(
-                    div()
-                        .bg(c.tint)
-                        .px(px(14.))
-                        .py(px(4.))
-                        .text_size(px(12.))
-                        .child(msg),
-                )
-            })
+            // Both side panels start at the tab strip, even when a save notice is visible.
             .child(
                 row()
                     .relative()
                     .flex_1()
                     .min_h_0()
                     .items_stretch()
-                    .when(!compact, |s| s.children(nav.take()))
-                    .child(body)
-                    .when_some(nav, |s, panel| {
-                        s.child(panel.absolute().left_0().top_0().bottom_0().shadow_md())
+                    .when(!compact, |s| {
+                        s.when_some(nav.take(), |s, panel| {
+                            s.child(
+                                row()
+                                    .items_stretch()
+                                    .flex_none()
+                                    .justify_end()
+                                    .overflow_hidden()
+                                    .w(px(left))
+                                    .child(panel),
+                            )
+                        })
                     })
-                    .when(tools, |s| {
-                        s.child(self.word_inspector(w, cx).when(compact, |i| {
-                            i.absolute().right_0().top_0().bottom_0().shadow_md()
-                        }))
+                    .child(body)
+                    .when(compact && (pages || tools), |s| {
+                        s.child(
+                            div()
+                                .absolute()
+                                .inset_0()
+                                .bg(black().opacity(0.24))
+                                .occlude()
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, w, cx| {
+                                        let action = if tools {
+                                            Action::ClosePanel
+                                        } else {
+                                            Action::Pages
+                                        };
+                                        this.dispatch(Command::Word(action), w, cx);
+                                        cx.stop_propagation();
+                                    }),
+                                ),
+                        )
+                    })
+                    .when_some(nav, |s, panel| {
+                        s.child(Self::compact_drawer(
+                            panel,
+                            nav_width,
+                            false,
+                            left / nav_width,
+                        ))
+                    })
+                    .when(tools || right > 0., |s| {
+                        let panel = self.word_inspector(tools_width, &layout, w, cx);
+                        if compact {
+                            s.child(Self::compact_drawer(
+                                panel,
+                                tools_width,
+                                true,
+                                right / tools_width,
+                            ))
+                        } else {
+                            s.child(
+                                row()
+                                    .items_stretch()
+                                    .flex_none()
+                                    .overflow_hidden()
+                                    .w(px(right))
+                                    .child(panel),
+                            )
+                        }
                     }),
             )
-            .child(footer)
     }
 }

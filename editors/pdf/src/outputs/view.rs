@@ -1,7 +1,11 @@
 use super::*;
 
 impl Editor {
-    pub(crate) fn output_fields(&self, form: &OutputForm, cx: &Context<Self>) -> Stateful<Div> {
+    pub(crate) fn output_fields(
+        &self,
+        form: &OutputForm,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let colors = self.colors();
         let state = form.state.borrow();
         let mut fields = col()
@@ -73,38 +77,37 @@ impl Editor {
                 } else {
                     format!("{count} output files")
                 };
-                fields = fields.child(
-                    col()
-                        .id("output-file-preview")
-                        .gap(px(3.))
-                        .max_h(px(138.))
-                        .overflow_y_scroll()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(summarize),
-                        )
-                        .children(plan.files.into_iter().take(100).map(|file| {
-                            row()
-                                .flex_none()
-                                .gap(px(12.))
-                                .child(div().flex_1().min_w_0().truncate().child(file.name))
-                                .child(
-                                    div()
-                                        .flex_none()
-                                        .text_color(colors.muted)
-                                        .child(file.detail),
-                                )
-                        }))
-                        .when(count > 100, |s| {
-                            s.child(
+                let files = col()
+                    .id("output-file-preview")
+                    .gap(px(3.))
+                    .max_h(px(138.))
+                    .overflow_y_scroll()
+                    .child(
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(summarize),
+                    )
+                    .children(plan.files.into_iter().take(100).map(|file| {
+                        row()
+                            .flex_none()
+                            .gap(px(12.))
+                            .child(div().flex_1().min_w_0().truncate().child(file.name))
+                            .child(
                                 div()
+                                    .flex_none()
                                     .text_color(colors.muted)
-                                    .child(format!("{} more files", count - 100)),
+                                    .child(file.detail),
                             )
-                        }),
-                );
+                    }))
+                    .when(count > 100, |s| {
+                        s.child(
+                            div()
+                                .text_color(colors.muted)
+                                .child(format!("{} more files", count - 100)),
+                        )
+                    });
+                fields = fields.child(skaf_ui::smooth_scroll(files));
             }
             Err(error) => {
                 if self.dialog.as_ref().is_none_or(|d| d.error.is_none()) {
@@ -127,7 +130,7 @@ impl Editor {
                 },
             ));
         }
-        fields
+        skaf_ui::smooth_scroll(fields)
     }
 
     pub(super) fn output_destination(

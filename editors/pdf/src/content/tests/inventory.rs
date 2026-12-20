@@ -15,7 +15,6 @@ fn continuous_scroll_keeps_edit_tools_in_place(cx: &mut TestAppContext) {
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
-    view.dispatch_action(crate::ToggleContinuous);
     for tool in [Tool::EditText, Tool::EditImage, Tool::Move] {
         view.update(|w, cx| {
             editor.update(cx, |e, cx| e.dispatch(Command::Mode(tool), w, cx));

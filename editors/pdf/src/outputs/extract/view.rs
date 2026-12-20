@@ -1,7 +1,7 @@
 use super::*;
 
 impl Editor {
-    pub(crate) fn organizer_panel(&self, cx: &Context<Self>) -> Stateful<Div> {
+    pub(crate) fn organizer_panel(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let c = self.colors();
         let busy = self.organizer.busy;
         let presets = self.page_range_presets(cx);
@@ -19,7 +19,7 @@ impl Editor {
             ("g-prev", "arrow-left", "Move earlier", Command::Move(-1)),
             ("g-next", "arrow-right", "Move later", Command::Move(1)),
         ];
-        col()
+        let controls = col()
             .id("organizer-controls")
             .w(px(RAIL_WIDTH))
             .flex_none()
@@ -142,7 +142,8 @@ impl Editor {
                                     )
                             }),
                     ),
-            )
+            );
+        skaf_ui::smooth_scroll(controls)
     }
 
     fn page_range_presets(&self, cx: &Context<Self>) -> impl IntoElement + use<> {

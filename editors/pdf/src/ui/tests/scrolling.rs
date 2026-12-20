@@ -63,7 +63,6 @@ fn continuous_sidebar_scroll_keeps_the_selected_page(cx: &mut TestAppContext) {
         draw(view);
     };
     let scroll = view.update(|w, cx| {
-        editor.update(cx, |e, cx| e.dispatch(Command::ToggleContinuous, w, cx));
         w.draw(cx).clear(cx);
         editor.read(cx).canvas_scroll.clone()
     });
@@ -133,7 +132,6 @@ fn continuous_page_buttons_scroll_the_document_and_sidebar(cx: &mut TestAppConte
         draw(view);
     };
     let (canvas, sidebar) = view.update(|w, cx| {
-        editor.update(cx, |e, cx| e.dispatch(Command::ToggleContinuous, w, cx));
         w.draw(cx).clear(cx);
         let editor = editor.read(cx);
         (editor.canvas_scroll.clone(), editor.nav_scroll.clone())
@@ -183,7 +181,6 @@ fn sidebar_follows_document_scrolling_until_scrolled_manually(cx: &mut TestAppCo
             let pdf = editor.session.create_blank(300., 400., 12).unwrap();
             let id = editor.session.open_new("Scrolling.pdf", pdf).unwrap();
             editor.switch(Some(id), cx);
-            editor.dispatch(Command::ToggleContinuous, w, cx);
             editor
         });
         editor = Some(view.clone());
@@ -236,8 +233,8 @@ fn sidebar_follows_document_scrolling_until_scrolled_manually(cx: &mut TestAppCo
     advance(&mut view, 45);
     let before = sidebar.offset().y;
     wheel(&mut view, sidebar.bounds().center(), px(35.));
-    let manual = sidebar.offset().y;
-    assert_eq!(manual, before + px(35.));
+    let manual = before + px(35.);
+    assert_eq!(sidebar.offset().y, manual);
     advance(&mut view, 450);
     assert_eq!(sidebar.offset().y, manual);
     assert_eq!(view.update(|_, cx| editor.read(cx).page()), 0);
@@ -259,7 +256,7 @@ fn sidebar_and_organizer_wheels_ease_independently_and_yield_to_direct_input(
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(560.)), |w, cx| {
         let view = cx.new(|cx| {
-            let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
+            let mut editor = Editor::new(vec![], single_page_preferences(), w, cx);
             let pdf = editor.session.create_blank(300., 400., 30).unwrap();
             let id = editor.session.open_new("Page lists.pdf", pdf).unwrap();
             editor.switch(Some(id), cx);
@@ -349,7 +346,8 @@ fn sidebar_and_organizer_wheels_ease_independently_and_yield_to_direct_input(
         advance(&mut view, 35);
         let manual = scroll.offset().y + px(15.);
         let direct = gpui::ScrollDelta::Pixels(point(px(0.), px(15.)));
-        assert_eq!(wheel(&mut view, direct), manual);
+        let interrupted = wheel(&mut view, direct);
+        assert_eq!(interrupted, manual);
         advance(&mut view, 400);
         assert_eq!(scroll.offset().y, manual);
         view.update(|_, cx| cx.set_reduce_motion(true));
@@ -404,7 +402,6 @@ fn continuous_wheel_and_bookmarks_animate_and_yield_to_direct_scrolling(cx: &mut
                     cx,
                 )
                 .unwrap();
-            editor.dispatch(Command::ToggleContinuous, w, cx);
             editor
         });
         editor = Some(view.clone());
@@ -446,8 +443,8 @@ fn continuous_wheel_and_bookmarks_animate_and_yield_to_direct_scrolling(cx: &mut
 
     let step = gpui::ScrollDelta::Lines(point(0., -3.));
     assert_eq!(wheel(&mut view, step), px(0.));
-    let midway = advance(&mut view, 35);
-    assert!(midway < px(0.) && midway > line * -3.);
+    let midway = advance(&mut view, 100);
+    assert!((midway - line * -1.5).abs() < px(0.01));
     wheel(&mut view, step);
     let start = advance(&mut view, 400);
     assert_eq!(start, line * -6.);
@@ -461,7 +458,8 @@ fn continuous_wheel_and_bookmarks_animate_and_yield_to_direct_scrolling(cx: &mut
     wheel(&mut view, step);
     let midway = advance(&mut view, 35);
     let direct = gpui::ScrollDelta::Pixels(point(px(0.), px(15.)));
-    assert_eq!(wheel(&mut view, direct), midway + px(15.));
+    let interrupted = wheel(&mut view, direct);
+    assert_eq!(interrupted, midway + px(15.));
     assert_eq!(advance(&mut view, 400), midway + px(15.));
 }
 
@@ -480,7 +478,6 @@ fn continuous_keyboard_navigation_eases_turns_and_accumulates_steps(cx: &mut Tes
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
     let scroll = view.update(|w, cx| {
-        editor.update(cx, |e, cx| e.dispatch(Command::ToggleContinuous, w, cx));
         w.draw(cx).clear(cx);
         editor.read(cx).canvas_scroll.clone()
     });
@@ -529,4 +526,156 @@ fn continuous_keyboard_navigation_eases_turns_and_accumulates_steps(cx: &mut Tes
     scroll.set_offset(point(px(0.), px(-20.)));
     assert_eq!(advance(&mut view, 400), px(-20.));
     assert_eq!(view.update(|_, cx| editor.read(cx).page()), 0);
+}
+
+#[gpui::test]
+fn nested_scrolls_route_wheel_steps_to_the_list_under_the_pointer(cx: &mut TestAppContext) {
+    use gpui::{
+        App, Context, InteractiveElement as _, IntoElement, ParentElement as _, Render,
+        ScrollDelta, ScrollEvent, ScrollHandle, ScrollSource, StatefulInteractiveElement as _,
+        Styled as _, TouchPhase, Window, div,
+    };
+
+    #[derive(Default, Clone)]
+    struct Lists {
+        outer: ScrollHandle,
+        inner: ScrollHandle,
+        tabs: ScrollHandle,
+    }
+
+    impl Render for Lists {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let inner = div()
+                .id("inner")
+                .h(px(140.))
+                .overflow_y_scroll()
+                .track_scroll(&self.inner)
+                .child(div().h(px(900.)));
+            let tabs = div()
+                .id("tabs")
+                .h(px(60.))
+                .overflow_x_scroll()
+                .track_scroll(&self.tabs)
+                .child(div().w(px(1200.)).h_full());
+            let outer = div()
+                .id("outer")
+                .size_full()
+                .overflow_y_scroll()
+                .track_scroll(&self.outer)
+                .child(skaf_ui::smooth_scroll_with(inner, &self.inner))
+                .child(skaf_ui::smooth_scroll_with(tabs, &self.tabs))
+                .child(div().h(px(1000.)));
+            skaf_ui::smooth_scroll_with(outer, &self.outer)
+        }
+    }
+
+    cx.update(|cx: &mut App| cx.set_reduce_motion(false));
+    let lists = Lists::default();
+    let window = cx.open_window(size(px(440.), px(420.)), |_, _| lists.clone());
+    let Lists { inner, tabs, outer } = lists;
+    let mut v = VisualTestContext::from_window(window.into(), cx);
+    v.update(|w, cx| w.draw(cx).clear(cx));
+    for handle in [&inner, &tabs] {
+        v.simulate_event(ScrollEvent {
+            position: handle.bounds().center(),
+            delta: ScrollDelta::Lines(point(0., -3.)),
+            modifiers: Modifiers::default(),
+            touch_phase: TouchPhase::Moved,
+            source: ScrollSource::Pointer,
+        });
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(handle.offset(), Point::default());
+        v.background_executor
+            .advance_clock(Duration::from_millis(400));
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(outer.offset(), Point::default());
+    }
+    assert!(inner.offset().y < px(0.));
+    assert!(tabs.offset().x < px(0.));
+}
+
+#[gpui::test]
+fn pdf_edges_only_stretch_during_a_direct_pull(cx: &mut TestAppContext) {
+    use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    for continuous in [true, false] {
+        let mut editor = None;
+        let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
+            let mut prefs = Preferences::default();
+            prefs.reading.continuous = continuous;
+            let e = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
+            if !continuous {
+                // At actual size, a single sheet is taller than the viewport.
+                e.update(cx, |e, cx| e.dispatch(Command::Actual, w, cx));
+            }
+            editor = Some(e.clone());
+            Root::new(e, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        let draw = |v: &mut VisualTestContext, ms| {
+            v.background_executor
+                .advance_clock(Duration::from_millis(ms));
+            v.update(|w, cx| w.draw(cx).clear(cx));
+        };
+        draw(&mut v, 0);
+        let handle = v.update(|_, cx| editor.read(cx).canvas_scroll.clone());
+        let bounds = handle.bounds();
+        let end = -handle.max_offset().y;
+        assert!(end < px(-80.));
+        let send = |v: &mut VisualTestContext, delta, touch_phase| {
+            v.simulate_event(ScrollEvent {
+                position: bounds.center(),
+                delta,
+                touch_phase,
+                modifiers: Modifiers::default(),
+                source: ScrollSource::Pointer,
+            });
+            draw(v, 0);
+        };
+        let pixels = |y| ScrollDelta::Pixels(point(px(0.), y));
+        send(&mut v, pixels(end - px(160.)), TouchPhase::Started);
+        send(&mut v, pixels(px(-80.)), TouchPhase::Moved);
+        let mut top = handle.bounds().top();
+        assert!(top < bounds.top() - px(20.) && top >= bounds.top() - px(32.));
+        send(&mut v, pixels(px(0.)), TouchPhase::Ended);
+        for ms in [16, 16, 32, 64, 128, 200, 400] {
+            draw(&mut v, ms);
+            assert_eq!(handle.offset().y, end);
+            let next = handle.bounds().top();
+            assert!(next >= top && next <= bounds.top());
+            top = next;
+        }
+        assert_eq!(top, bounds.top());
+        // Lift before reaching the end, then let the momentum hit it.
+        send(&mut v, pixels(px(80.)), TouchPhase::Started);
+        send(&mut v, pixels(px(0.)), TouchPhase::Ended);
+        assert_eq!(handle.offset().y, end + px(80.));
+        for dy in [-50., -40., -10.] {
+            let expected = (handle.offset().y + px(dy)).max(end);
+            send(&mut v, pixels(px(dy)), TouchPhase::Moved);
+            assert_eq!(handle.offset().y, expected);
+            draw(&mut v, 35);
+            assert_eq!(handle.bounds().top(), bounds.top());
+            assert_eq!(handle.offset().y, expected);
+        }
+        draw(&mut v, 400);
+        assert_eq!(handle.offset().y, end);
+        send(
+            &mut v,
+            ScrollDelta::Lines(point(0., -3.)),
+            TouchPhase::Moved,
+        );
+        draw(&mut v, 35);
+        assert_eq!(handle.bounds().top(), bounds.top());
+        assert_eq!(handle.offset().y, end);
+        assert_eq!(
+            v.update(|_, cx| editor.read(cx).page()),
+            if continuous { 5 } else { 0 }
+        );
+    }
 }

@@ -6,11 +6,13 @@ impl Editor {
         &self,
         d: &Dialog,
         progress: f32,
-        viewport: Size<Pixels>,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let viewport = window.viewport_size();
         let c = self.colors();
         let palette = d.form.is_menu();
+        let documents = matches!(d.form, Form::Documents);
         let unlocking = matches!(d.form, Form::Unlock(_));
         let printing = d.print.is_some();
         let width = f32::from(viewport.width);
@@ -26,7 +28,13 @@ impl Editor {
             _ => None,
         };
         let short = (printing || suggestion.is_some()) && viewport.height < px(460.);
-        let padding = px(if compact { 16. } else { 24. });
+        let padding = px(if documents {
+            10.
+        } else if compact {
+            16.
+        } else {
+            24.
+        });
         let has_close_button = palette
             || d.settings.is_some()
             || matches!(
@@ -113,7 +121,7 @@ impl Editor {
                 })
         };
         let mut validation = d.error.clone().map(|e| {
-            div()
+            let message = div()
                 .id("dialog-validation")
                 .max_h(px(95.))
                 .overflow_y_scroll()
@@ -136,34 +144,38 @@ impl Editor {
                     },
                 )
                 .text_color(c.danger)
-                .child(LiveRegion::new("dialog-error", e).assertive())
-                .with_animation("validation", motion::enter(140), |v, t| {
-                    v.opacity(t).relative().top(px((1. - t) * 3.))
-                })
+                .child(LiveRegion::new("dialog-error", e).assertive());
+            div().child(skaf_ui::smooth_scroll(message)).with_animation(
+                "validation",
+                motion::enter(140),
+                |v, t| v.opacity(t).relative().top(px((1. - t) * 3.)),
+            )
         });
         let mut action = d.action;
         let mut enabled = true;
+        let body_scrolls = (compact && !palette && !printing)
+            || suggestion.is_some()
+            || matches!(d.form, Form::QrCode);
         let mut body = col()
             .id("dialog-body")
-            .when(
-                (compact && !palette && !printing)
-                    || suggestion.is_some()
-                    || matches!(d.form, Form::QrCode),
-                |s| s.overflow_y_scroll(),
-            )
+            .when(body_scrolls, |s| s.overflow_y_scroll())
             .min_h_0()
             .px(padding)
             .pt(padding)
-            .pb(if palette { px(16.) } else { padding })
+            .pb(if palette && !documents {
+                px(16.)
+            } else {
+                padding
+            })
             .when(printing && compact, |s| s.pb(px(8.)))
             .when(short, |s| s.py(px(8.)))
-            .child(header)
+            .when(!documents, |s| s.child(header))
             .when_some(d.print.as_deref(), |s, setup| {
                 (action, enabled) = setup.action(cx);
                 s.flex_1().child(setup.view(c, compact, preview_layout, cx))
             })
             .when(!unlocking && !d.detail.is_empty(), |s| {
-                s.child(
+                s.child(skaf_ui::smooth_scroll(
                     div()
                         .id("dialog-detail")
                         .max_h(px(105.))
@@ -173,12 +185,31 @@ impl Editor {
                         .text_size(px(14.))
                         .line_height(px(21.))
                         .child(d.detail.clone()),
-                )
+                ))
             })
             .when_some(d.document.clone(), |s, (name, details)| {
                 s.child(document_summary(name, details, c).mt(px(20.)))
             })
             .when_some(d.input.as_ref(), |s, i| {
+                if documents {
+                    let close = button("dismiss", "Close document search", Command::Dismiss, cx)
+                        .tip("Close document search")
+                        .size(px(28.))
+                        .mr(px(-6.))
+                        .text_color(c.muted)
+                        .child(icon("x", 15.));
+                    return s.child(
+                        ui::field(i, d.error.is_some(), |input| {
+                            input
+                                .aria_label("Search documents")
+                                .prefix(icon("search", 15.).text_color(c.muted))
+                                .suffix(close)
+                        })
+                        .debug_selector(|| "document-search-field".into())
+                        .mx(px(-ui::FIELD_GUTTER))
+                        .mt(px(-ui::FIELD_GUTTER)),
+                    );
+                }
                 let field = ui::field(i, d.error.is_some(), |input| {
                     input
                         .when(matches!(d.form, Form::Protect) || unlocking, |input| {
@@ -266,34 +297,45 @@ impl Editor {
                 .children(validation.map(|v| div().mx(px(20.)).mb(px(10.)).flex_none().child(v)));
         }
 
-        if palette {
+        if documents {
+            body = body
+                .on_action(cx.listener(|editor, _: &NewFile, w, cx| {
+                    editor.run_command(Command::Ask(Form::NewFile), w, cx);
+                }))
+                .on_action(cx.listener(|editor, _: &OpenFile, w, cx| {
+                    editor.run_command(Command::Pick(Pick::Open), w, cx);
+                }))
+                .child(self.document_results(d, compact, window, cx));
+        } else if palette {
             let query = d
                 .input
                 .as_ref()
                 .map(|i| i.read(cx).value())
                 .unwrap_or_default();
             let items = menu_items(&d.form, self.active.is_some(), &query);
-            body =
-                body.child(
-                    col()
-                        .id("commands-list")
-                        .when(d.form.is_picker(), |s| s.track_focus(&d.submit))
-                        .track_scroll(&d.scroll)
-                        .min_h_0()
-                        .max_h(px(356.))
-                        .mt(px(12.))
-                        .overflow_y_scroll()
-                        .when(items.is_empty(), |s| {
-                            s.child(
-                                div()
-                                    .px(px(10.))
-                                    .py(px(14.))
-                                    .text_color(c.muted)
-                                    .child("No matching tools"),
-                            )
-                        })
-                        .children(items.into_iter().enumerate().map(
-                            |(i, (symbol, title, cmd))| {
+            let commands =
+                col()
+                    .id("commands-list")
+                    .when(d.form.is_picker(), |s| s.track_focus(&d.submit))
+                    .track_scroll(&d.scroll)
+                    .min_h_0()
+                    .max_h(px(356.))
+                    .mt(px(12.))
+                    .overflow_y_scroll()
+                    .when(items.is_empty(), |s| {
+                        s.child(
+                            div()
+                                .px(px(10.))
+                                .py(px(14.))
+                                .text_color(c.muted)
+                                .child("No matching tools"),
+                        )
+                    })
+                    .children(
+                        items
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, (symbol, title, cmd))| {
                                 let new_format = match cmd {
                                     Command::New(format) => Some(format),
                                     _ => None,
@@ -333,9 +375,9 @@ impl Editor {
                                     .on_click(cx.listener(move |s, _, w, cx| {
                                         s.run_command(cmd.clone(), w, cx)
                                     }))
-                            },
-                        )),
-                );
+                            }),
+                    );
+            body = body.child(skaf_ui::smooth_scroll_with(commands, &d.scroll));
         }
 
         let card = col()
@@ -370,7 +412,11 @@ impl Editor {
             .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
             .squircle_frame(ui::surface::DIALOG, c.bg, c.line)
             .shadow_lg()
-            .child(body)
+            .child(if body_scrolls && d.settings.is_none() {
+                skaf_ui::smooth_scroll(body).into_any_element()
+            } else {
+                body.into_any_element()
+            })
             .when(!palette && !nested && d.settings.is_none(), |s| {
                 let footer_button = |id, label, cmd| {
                     labeled(id, "", label, cmd, cx)
@@ -447,6 +493,9 @@ impl Editor {
             .occlude()
             .justify_center()
             .opacity(progress)
+            .when(documents, |s| {
+                s.items_start().pt(px(skaf_ui::chrome::TITLEBAR_HEIGHT))
+            })
             .child(shade)
             .child(card)
             .when(self.dialog.is_some(), |s| {

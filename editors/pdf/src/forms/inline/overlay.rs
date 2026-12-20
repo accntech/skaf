@@ -150,10 +150,11 @@ impl Editor {
                 overlays.push(
                     field_view
                         .track_focus(&active.focus)
-                        .child(
+                        .child(skaf_ui::smooth_scroll_with(
                             self.inline_choice_rows(options, font, row_height, cx)
                                 .h_full(),
-                        )
+                            &options.scroll,
+                        ))
                         .into_any_element(),
                 );
             } else {
@@ -256,10 +257,11 @@ impl Editor {
                     .shadow_md()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, eat_press)
-                    .child(
+                    .child(skaf_ui::smooth_scroll_with(
                         self.inline_choice_rows(options, px(12.), px(MENU_ROW), cx)
                             .h_full(),
-                    )
+                        &options.scroll,
+                    ))
                     .into_any_element(),
             );
         }

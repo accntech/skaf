@@ -238,7 +238,7 @@ impl Picker {
             .p(px(4.))
             .squircle_frame(px(10.), c.bg, c.line)
             .shadow_lg()
-            .child(list)
+            .child(skaf_ui::smooth_scroll_with(list, &self.scroll))
             .child(super::view::scrollbar(&self.scroll))
     }
 }

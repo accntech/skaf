@@ -99,7 +99,7 @@ impl Render for NoteTip {
                 .text_color(theme.popover_foreground)
                 .text_size(px(13.))
                 .line_height(px(19.))
-                .child(
+                .child(skaf_ui::smooth_scroll(
                     div()
                         .id("note-body")
                         .debug_selector(|| "note-hover-message".to_owned())
@@ -107,7 +107,7 @@ impl Render for NoteTip {
                         .max_h(px(190.))
                         .overflow_y_scroll()
                         .child(self.0.clone()),
-                ),
+                )),
         )
     }
 }

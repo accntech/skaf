@@ -1,5 +1,4 @@
 use super::*;
-use gpui_component::scroll::ScrollableElement as _;
 
 impl Setup {
     pub(super) fn expanded_preview(&self, c: Colors) -> Div {
@@ -12,18 +11,21 @@ impl Setup {
         if let Some(image) = &self.image {
             if self.enlarged {
                 let dimensions = image.size(0);
-                return pane.child(
-                    div()
-                        .id("print-pan")
-                        .size_full()
-                        .overflow_scrollbar()
-                        .child(
-                            img(image.clone())
-                                .w(px(dimensions.width.0 as f32))
-                                .h(px(dimensions.height.0 as f32))
-                                .flex_none(),
-                        ),
-                );
+                let viewport = div()
+                    .id("print-pan")
+                    .size_full()
+                    .overflow_scroll()
+                    .track_scroll(&self.preview_scroll)
+                    .child(
+                        img(image.clone())
+                            .w(px(dimensions.width.0 as f32))
+                            .h(px(dimensions.height.0 as f32))
+                            .flex_none(),
+                    );
+                return pane
+                    .relative()
+                    .child(skaf_ui::smooth_scroll_with(viewport, &self.preview_scroll))
+                    .child(gpui_base::Scrollbar::new(&self.preview_scroll).viewport_from_layout());
             }
             pane = pane.child(
                 img(image.clone())

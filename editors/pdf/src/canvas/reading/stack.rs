@@ -2,7 +2,7 @@ use super::*;
 
 impl PageStack {
     pub(crate) fn jump(&mut self) {
-        self.scroll_target = None;
+        self.key_scroll.cancel();
         self.following_thumbnail = None;
         self.jump = Some(PageJump::Instant);
     }
@@ -12,13 +12,10 @@ impl PageStack {
     }
 
     pub(crate) fn animate_jump(&mut self, from: Point<Pixels>, sidebar: Pixels, cx: &App) {
-        self.scroll_target = None;
+        self.key_scroll.cancel();
         self.following_thumbnail = Some(sidebar);
         self.last_scroll = -from.y;
-        self.jump = Some(PageJump::Animated {
-            from,
-            started: cx.background_executor().now(),
-        });
+        self.jump = Some(PageJump::animated(from, cx));
     }
 
     pub(super) fn jump_offset(
@@ -30,20 +27,11 @@ impl PageStack {
         let jump = self.jump.take()?;
         let top = self.sheets.get(page)?.scroll_top;
         let target = point(px(0.), -top.min(self.max_scroll(self.key?.viewport)));
-        if let PageJump::Animated { from, started } = jump {
-            let elapsed = cx
-                .background_executor()
-                .now()
-                .saturating_duration_since(started);
-            if !cx.reduce_motion() && elapsed < PAGE_SCROLL_DURATION && from != target {
-                let t = Easing::EaseInOut
-                    .sample(elapsed.as_secs_f32() / PAGE_SCROLL_DURATION.as_secs_f32());
-                self.jump = Some(jump);
-                window.request_animation_frame();
-                return Some(from + (target - from) * t);
-            }
+        let offset = jump.offset(target, window, cx);
+        if offset != target {
+            self.jump = Some(jump);
         }
-        Some(target)
+        Some(offset)
     }
 
     fn layout(&mut self, key: StackKey, doc: &Document) {

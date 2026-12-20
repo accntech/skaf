@@ -72,7 +72,7 @@ impl PanelView<'_> {
         col()
             .flex_none()
             .child(self.group(
-                "Opening PDFs",
+                "Opening PDFs and Docs",
                 [
                     self.choices(
                         "Page layout",
@@ -102,7 +102,7 @@ impl PanelView<'_> {
                             |p, v| p.reading.remember_page = v,
                         ),
                         self.toggle(
-                            "Remember zoom per PDF",
+                            "Remember zoom per document",
                             self.setup.draft.reading.remember_zoom,
                             |p, v| p.reading.remember_zoom = v,
                         ),

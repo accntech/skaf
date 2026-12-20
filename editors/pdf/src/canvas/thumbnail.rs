@@ -1,34 +1,93 @@
 //! Shared paper, interaction feedback and page number for navigation and the grid.
-use super::{DRAG_SOURCE_OPACITY, THUMB_LABEL_GAP, THUMB_LABEL_HEIGHT, page_drag};
-use crate::{Colors, col, row, ui};
+use super::{
+    DRAG_SOURCE_OPACITY, GRID_COL, GRID_ROW, THUMB, THUMB_LABEL_GAP, THUMB_LABEL_HEIGHT, page_drag,
+};
+use crate::{Colors, col, motion, row, ui};
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 
-pub(super) struct Thumbnail {
-    pub(super) page: usize,
-    pub(super) grid: bool,
-    pub(super) aspect: f32,
-    pub(super) selected: bool,
-    pub(super) focused: bool,
-    pub(super) hover_opacity: f32,
-    pub(super) settle: Option<(Point<Pixels>, f32)>,
-    pub(super) moving: bool,
+pub(crate) struct Thumbnail {
+    pub(crate) page: usize,
+    pub(crate) grid: bool,
+    pub(crate) aspect: f32,
+    pub(crate) selected: bool,
+    pub(crate) settle: Option<(Point<Pixels>, f32)>,
+    pub(crate) moving: bool,
+}
+
+pub(crate) struct ThumbnailButton {
+    pub element: Stateful<Div>,
+    pub paper_size: Size<Pixels>,
+    pub focus: FocusHandle,
 }
 
 impl Thumbnail {
+    pub(crate) fn button(
+        self,
+        id: &'static str,
+        c: Colors,
+        preview: Option<Arc<RenderImage>>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> ThumbnailButton {
+        let n = self.page;
+        let grid = self.grid;
+        let on = self.selected;
+        let (focus, hover, opacity) = window.with_element_namespace((id, n), |w| {
+            let focus = ui::surface::focus_handle("focus".into(), w, cx).tab_stop(true);
+            let hover = w.use_state(cx, |_, _| false);
+            let target = if *hover.read(cx) && !cx.has_active_drag() {
+                1.
+            } else {
+                0.
+            };
+            let opacity = motion::tween("hover", target, 150, w, cx);
+            (focus, hover, opacity)
+        });
+        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
+        let (body, paper_size) = self.render(c, preview, focused, opacity);
+        let element = col()
+            .id((id, n))
+            .debug_selector(move || format!("{id}-{n}"))
+            .role(Role::Button)
+            .aria_label(format!("Page {}", n + 1))
+            .track_focus(&focus)
+            .cursor_pointer()
+            .flex_none()
+            .items_center()
+            .justify_center()
+            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+            .on_hover(move |over, _, cx| {
+                hover.update(cx, |hover, cx| {
+                    *hover = *over;
+                    cx.notify();
+                });
+            })
+            .aria_selected(on)
+            .h(px(if grid { GRID_ROW } else { THUMB }))
+            .when(grid, |s| s.w(px(GRID_COL)))
+            .when(!grid, |s| s.w_full())
+            .child(body);
+        ThumbnailButton {
+            element,
+            paper_size,
+            focus,
+        }
+    }
+
     /// Return the painted size for drag pickup so the two views cannot disagree.
-    pub(super) fn render(
+    fn render(
         self,
         c: Colors,
         preview: Option<Arc<RenderImage>>,
+        focused: bool,
+        opacity: f32,
     ) -> (Div, Size<Pixels>) {
         let Self {
             page: n,
             grid,
             aspect,
             selected: on,
-            focused,
-            hover_opacity: opacity,
             settle,
             moving,
         } = self;
@@ -100,12 +159,10 @@ mod tests {
                 page: 0,
                 aspect,
                 selected: true,
-                focused: false,
-                hover_opacity: 0.,
                 settle: None,
                 moving: false,
             }
-            .render(Colors::new(false), None);
+            .render(Colors::new(false), None, false, 0.);
             assert_eq!(paper, size(px(width), px(height)));
         }
     }

@@ -54,6 +54,21 @@ fn compact_drawers_slide_in_and_out(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("left-drawer").is_none());
     assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), width);
 
+    view.dispatch_action(crate::ToggleFocusMode);
+    draw(&mut view);
+    advance(&mut view, 45);
+    let right = view.debug_bounds("right-drawer").unwrap();
+    assert!(right.left() < width && right.right() > width);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("right-drawer").is_none());
+    view.dispatch_action(crate::ToggleFocusMode);
+    draw(&mut view);
+    advance(&mut view, 45);
+    let right = view.debug_bounds("right-drawer").unwrap();
+    assert!(right.left() < width && right.right() > width);
+    advance(&mut view, 200);
+    assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), width);
+
     view.simulate_click(point(px(10.), px(200.)), Modifiers::default());
     draw(&mut view);
     advance(&mut view, 45);
@@ -103,7 +118,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         view.simulate_resize(size(px(width), px(height)));
         draw(&mut view);
         let mut previous_right = px(0.);
-        for id in ["left", "open", "more-tools", "search", "tools", "save"] {
+        for id in ["left", "more-tools", "search", "tools", "save"] {
             let bounds = view
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
@@ -155,7 +170,9 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         assert!(editor.dialog.is_none());
     });
     click(&mut view, "zoom");
-    view.simulate_keystrokes("down enter");
+    assert!(view.debug_bounds("menu-panel").is_some());
+    assert!(view.debug_bounds("dialog-backdrop").is_none());
+    view.simulate_keystrokes("down down enter");
     draw(&mut view);
     view.update(|_, cx| {
         let editor = editor.read(cx);
@@ -300,7 +317,8 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        let view = cx
+            .new(|cx| Editor::with_test_document_and_preferences(single_page_preferences(), w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -333,15 +351,27 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     assert!(scroll.offset().y < px(0.));
     assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
 
+    // Keep the same point on the page at the top of the viewport when zooming.
+    scroll.set_offset(point(px(0.), px(-120.)));
+    let reading_point = |view: &mut VisualTestContext| {
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            f32::from(viewport.top() - e.page_bounds.get().top()) / e.scale
+        })
+    };
+    let before = reading_point(&mut view);
     command(&mut view, Command::Zoom(2.));
+    assert!((reading_point(&mut view) - before).abs() < 1.);
     assert!(scroll.max_offset().x > px(0.));
     assert!(scroll.max_offset().y > px(0.));
+    let zoomed_y = scroll.offset().y;
     view.simulate_click(
         point(viewport.right() - px(28.), viewport.bottom() - px(6.)),
         modifiers,
     );
     assert!(scroll.offset().x < px(0.));
-    assert_eq!(scroll.offset().y, px(0.));
+    assert_eq!(scroll.offset().y, zoomed_y);
 
     let grip = view.debug_bounds("page-toolbar-grip").unwrap().center();
     let target = point(viewport.right() + px(20.), viewport.top() - px(20.));
@@ -527,4 +557,156 @@ fn organizer_actions_fit_in_the_left_panel(cx: &mut TestAppContext) {
         assert!(page.left() >= px(crate::outputs::extract::RAIL_WIDTH));
         assert!(page.right() <= px(width - inspector));
     }
+}
+
+#[gpui::test]
+fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let button = view
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        view.simulate_click(button.center(), Modifiers::default());
+        draw(view);
+    };
+    draw(&mut view);
+    click(&mut view, "zoom");
+    let popup = view.debug_bounds("zoom-input").unwrap();
+    assert!(popup.bottom() <= view.debug_bounds("zoom").unwrap().top());
+    assert!(view.debug_bounds("dialog-backdrop").is_none());
+    let initial = view.update(|_, cx| editor.read(cx).scale);
+    view.simulate_keystrokes("6 0 1 enter");
+    draw(&mut view);
+    assert_eq!(view.update(|_, cx| editor.read(cx).scale), initial);
+    assert!(view.debug_bounds("zoom-input").is_some());
+    view.simulate_keystrokes("1 2 5 enter");
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-input").is_none());
+    assert_eq!(view.update(|_, cx| editor.read(cx).scale), 1.25);
+
+    for (width, trigger) in [(1050., "page-view"), (320., "zoom")] {
+        view.simulate_resize(size(px(width), px(700.)));
+        draw(&mut view);
+        click(&mut view, trigger);
+        assert!(view.debug_bounds("menu-panel").is_some());
+        view.simulate_keystrokes("down down down down down down enter");
+        draw(&mut view);
+        assert!(view.debug_bounds("menu-panel").is_none());
+        let popup = view.debug_bounds("zoom-input").unwrap();
+        assert!(popup.left() >= px(0.) && popup.right() <= px(width));
+        view.simulate_keystrokes("1 5 0");
+        click(&mut view, "apply-zoom");
+        assert_eq!(view.update(|_, cx| editor.read(cx).scale), 1.5);
+        assert!(view.debug_bounds("zoom-input").is_none());
+    }
+    for (keys, expected) in [
+        ("down down down down down enter", crate::Zoom::Scale(1.)),
+        ("down down down down enter", crate::Zoom::Scale(1.2)),
+        ("down down down enter", crate::Zoom::Scale(1.)),
+        ("down enter", crate::Zoom::Fit),
+    ] {
+        click(&mut view, "zoom");
+        view.simulate_keystrokes(keys);
+        draw(&mut view);
+        view.update(|_, cx| {
+            let editor = editor.read(cx);
+            assert_eq!(
+                editor.tabs.get(&editor.active.unwrap()).unwrap().zoom,
+                expected
+            );
+        });
+    }
+    click(&mut view, "zoom");
+    view.simulate_keystrokes("up enter");
+    draw(&mut view);
+    assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
+    click(&mut view, "zoom");
+    view.simulate_mouse_move(point(px(100.), px(200.)), None, Modifiers::default());
+    view.executor().advance_clock(Duration::from_secs(3));
+    draw(&mut view);
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_keystrokes("down down down down down down enter");
+    draw(&mut view);
+    view.executor().advance_clock(Duration::from_secs(3));
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-input").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-input").is_none());
+    assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
+    view.dispatch_action(crate::ToggleFocusMode);
+    view.simulate_resize(size(px(1050.), px(700.)));
+    draw(&mut view);
+    let before = view.update(|_, cx| editor.read(cx).scale);
+    click(&mut view, "zoom");
+    view.simulate_keystrokes("2 0 0 escape");
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-input").is_none());
+    assert_eq!(view.update(|_, cx| editor.read(cx).scale), before);
+    click(&mut view, "zoom");
+    view.simulate_click(point(px(8.), px(80.)), Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-input").is_none());
+}
+
+#[gpui::test]
+fn zoom_buttons_animate_and_accumulate_steps_in_both_page_layouts(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
+        let view = cx
+            .new(|cx| Editor::with_test_document_and_preferences(single_page_preferences(), w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let advance = |view: &mut VisualTestContext, ms| {
+        view.executor().advance_clock(Duration::from_millis(ms));
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            assert!((f32::from(e.page_bounds.get().size.width) - 612. * e.scale).abs() < 1.);
+            e.scale
+        })
+    };
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let button = view.debug_bounds(id).unwrap();
+        view.simulate_click(button.center(), Modifiers::default());
+        advance(view, 0)
+    };
+    for continuous in [false, true] {
+        if continuous {
+            view.dispatch_action(crate::ToggleContinuous);
+        }
+        let start = advance(&mut view, 0);
+        assert_eq!(click(&mut view, "in"), start);
+        let middle = advance(&mut view, 50);
+        assert!(middle > start && middle < start * 1.2);
+        assert_eq!(click(&mut view, "in"), middle);
+        let end = advance(&mut view, 500);
+        assert!((end - start * 1.2 * 1.2).abs() < 0.0001);
+        assert_eq!(click(&mut view, "out"), end);
+        let middle = advance(&mut view, 50);
+        assert!(middle < end && middle > start * 1.2);
+        assert!((advance(&mut view, 500) - start * 1.2).abs() < 0.0001);
+    }
+    view.update(|_, cx| cx.set_reduce_motion(true));
+    let start = advance(&mut view, 0);
+    assert!((click(&mut view, "out") - start / 1.2).abs() < 0.0001);
 }

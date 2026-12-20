@@ -17,25 +17,21 @@ impl Editor {
             .map_or(0.77, |p| p.width / p.height.max(1.));
         let preview = self.preview.image(n, false);
         let id = if grid { "grid-page" } else { "nav-page" };
-        let cell_height = px(if grid { GRID_ROW } else { THUMB });
         let drag_page = doc.map(|doc| DragPage::new(doc, n));
         let moving = cx.has_active_drag()
             && self.dragging_page.is_some_and(|drag| {
                 drag.source == n || (on && self.selection.contains(&drag.source))
             });
-        let (focus, hover, opacity) = window.with_element_namespace((id, n), |w| {
-            let focus = ui::surface::focus_handle("focus".into(), w, cx).tab_stop(true);
-            let hover = w.use_state(cx, |_, _| false);
-            let target = if *hover.read(cx) && !cx.has_active_drag() {
-                1.
-            } else {
-                0.
-            };
-            let opacity = motion::tween("hover", target, 150, w, cx);
-            (focus, hover, opacity)
-        });
-        let focused = focus.is_focused(window) && window.last_input_was_keyboard();
-        if focused {
+        let button = thumbnail::Thumbnail {
+            page: n,
+            grid,
+            aspect,
+            selected: on,
+            settle,
+            moving,
+        }
+        .button(id, c, preview.clone(), window, cx);
+        if button.focus.is_focused(window) && window.last_input_was_keyboard() {
             // Only reveal on keyboard entry, so scrolling away remains possible.
             window.use_keyed_state((id, n), cx, |_, _| {
                 if grid {
@@ -45,39 +41,9 @@ impl Editor {
                 }
             });
         }
-        let (body, paper_size) = thumbnail::Thumbnail {
-            page: n,
-            grid,
-            aspect,
-            selected: on,
-            focused,
-            hover_opacity: opacity,
-            settle,
-            moving,
-        }
-        .render(c, preview.clone());
-        col()
-            .id((id, n))
-            .debug_selector(move || format!("{id}-{n}"))
-            .role(Role::Button)
-            .aria_label(format!("Page {}", n + 1))
-            .track_focus(&focus)
-            .cursor_pointer()
-            .flex_none()
-            .items_center()
-            .justify_center()
-            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-            .on_hover(move |over, _, cx| {
-                hover.update(cx, |hover, cx| {
-                    *hover = *over;
-                    cx.notify();
-                });
-            })
-            .aria_selected(on)
-            .h(cell_height)
-            .when(grid, |s| s.w(px(GRID_COL)))
-            .when(!grid, |s| s.w_full())
-            .child(body)
+        let paper_size = button.paper_size;
+        button
+            .element
             .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 if this.organizer.busy() {
                     return;
@@ -120,6 +86,7 @@ impl Editor {
                     } else {
                         self.nav_scroll.bounds().size.width
                     };
+                    let cell_height = px(if grid { GRID_ROW } else { THUMB });
                     let paper_center = point(
                         cell_width / 2.,
                         (cell_height - THUMB_LABEL_GAP - THUMB_LABEL_HEIGHT) / 2.,
@@ -279,6 +246,7 @@ impl Editor {
         col()
             .flex_1()
             .min_w_0()
+            .min_h_0()
             .bg(c.canvas)
             .child(self.page_list(PageList::Grid, content, cx))
     }

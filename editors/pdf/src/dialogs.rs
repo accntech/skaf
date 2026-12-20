@@ -1,5 +1,6 @@
 use super::*;
 mod accept;
+mod documents;
 mod menu;
 mod view;
 use gpui_component::label::Label;
@@ -34,7 +35,6 @@ pub enum Form {
     DuplicateFields(Vec<usize>, usize),
     More,
     CompactTools,
-    PageView,
     Compressed(Arc<Vec<u8>>, usize),
     EditNote(usize, usize, String),
     Reply(usize, usize),
@@ -45,7 +45,7 @@ pub enum Form {
     Protect,
     Unlock(PathBuf),
     Commands,
-    Zoom,
+    Documents,
     QrCode,
     Watermark,
     NumberPages,
@@ -53,18 +53,15 @@ pub enum Form {
 
 impl Form {
     fn is_picker(&self) -> bool {
-        matches!(
-            self,
-            Self::NewFile | Self::More | Self::CompactTools | Self::PageView
-        )
+        matches!(self, Self::NewFile | Self::More | Self::CompactTools)
     }
 
     fn is_menu(&self) -> bool {
-        matches!(self, Self::Commands) || self.is_picker()
+        matches!(self, Self::Commands | Self::Documents) || self.is_picker()
     }
 
     fn requires_number(&self) -> bool {
-        matches!(self, Self::New(_) | Self::NumberPages | Self::Zoom)
+        matches!(self, Self::New(_) | Self::NumberPages)
     }
 
     pub(super) fn parse_number(&self, text: &str) -> Result<usize> {
@@ -74,7 +71,6 @@ impl Form {
                 1..=1_000_000,
                 "Choose a starting number from 1 to 1,000,000.",
             ),
-            Self::Zoom => (12..=600, "Choose a zoom between 12 and 600."),
             _ => anyhow::bail!("This dialog does not take a number."),
         };
         let value = text
@@ -102,6 +98,7 @@ pub struct Dialog {
     scope: FocusHandle,
     document: Option<(SharedString, SharedString)>,
     submit: FocusHandle,
+    documents: Vec<documents::Entry>,
     selected: usize,
     scroll: ScrollHandle,
 }
@@ -174,7 +171,11 @@ impl Editor {
                 .as_ref()
                 .map(|i| i.read(cx).value())
                 .unwrap_or_default();
-            let len = menu_items(&d.form, self.active.is_some(), &query).len();
+            let len = if matches!(d.form, Form::Documents) {
+                d.documents.len()
+            } else {
+                menu_items(&d.form, self.active.is_some(), &query).len()
+            };
             if len > 0 {
                 d.selected = (d.selected + if key == "up" { len - 1 } else { 1 }) % len;
                 d.scroll.scroll_to_item(d.selected);
@@ -266,7 +267,6 @@ impl Editor {
             ),
             Form::More => ("More tools", String::new(), "Run", None),
             Form::CompactTools => ("Tools", String::new(), "Run", None),
-            Form::PageView => ("Page view", String::new(), "Run", None),
             Form::Compressed(data, old) => (
                 "Save compressed copy?",
                 format!(
@@ -297,13 +297,13 @@ impl Editor {
                 "Open PDF",
                 Some(String::new()),
             ),
-            Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
-            Form::Zoom => (
-                "Zoom",
-                "Zoom percentage from 12 to 600".into(),
-                "Apply",
-                Some(format!("{:.0}", self.scale * 100.)),
+            Form::Documents => (
+                "Search documents",
+                String::new(),
+                "Open",
+                Some(String::new()),
             ),
+            Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
         };
         let input = initial.map(|val| {
             let masked = matches!(form, Form::Protect | Form::Unlock(_))
@@ -312,6 +312,8 @@ impl Editor {
                 let state = InputState::new(w, cx)
                     .placeholder(if matches!(form, Form::Commands) {
                         "Search tools and commands"
+                    } else if matches!(form, Form::Documents) {
+                        "Search open and recent documents"
                     } else if matches!(form, Form::QrCode) {
                         "https://example.com"
                     } else {
@@ -328,6 +330,11 @@ impl Editor {
             cx.subscribe_in(&input, w, |this, input, event, w, cx| match event {
                 InputEvent::PressEnter { .. } => this.dispatch(Command::Accept, w, cx),
                 InputEvent::Change => {
+                    let documents = this
+                        .dialog
+                        .as_ref()
+                        .filter(|d| matches!(d.form, Form::Documents))
+                        .map(|_| this.document_entries(&input.read(cx).value()));
                     if let Some(d) = this.dialog.as_mut() {
                         // Let people finish typing before the first submission.
                         if d.error.is_some() && d.form.requires_number() {
@@ -344,6 +351,9 @@ impl Editor {
                         }
                         if let Some(options) = &mut d.field_options {
                             options.custom_changed();
+                        }
+                        if let Some(entries) = documents {
+                            d.documents = entries;
                         }
                         d.selected = 0;
                         d.scroll.set_offset(Point::default());
@@ -400,6 +410,11 @@ impl Editor {
                 None
             },
             submit,
+            documents: if matches!(form, Form::Documents) {
+                self.document_entries("")
+            } else {
+                Vec::new()
+            },
             selected: 0,
             scroll: ScrollHandle::new(),
             form,

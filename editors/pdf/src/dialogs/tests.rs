@@ -307,9 +307,9 @@ fn backdrop_click_dismisses_only_dialogs_with_a_close_button(cx: &mut TestAppCon
     let outside = point(px(6.), px(120.));
     for form in [
         Form::Commands,
+        Form::Documents,
         Form::More,
         Form::CompactTools,
-        Form::PageView,
         Form::Error("Failed".into()),
         Form::MissingRecent("missing.pdf".into()),
         Form::Settings(super::SettingsSection::General),

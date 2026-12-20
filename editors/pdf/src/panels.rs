@@ -150,14 +150,14 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("save-all", "Save as…", Save(true)),
             ("search", "Find text", Search),
             (
-                "list-ordered",
+                "continuous-scroll",
                 "Toggle continuous scrolling",
                 Command::ToggleContinuous,
             ),
             ("focus", "Toggle focus mode", Command::ToggleFocusMode),
-            ("scan", "Fit page", Fit),
+            ("fit-page", "Fit page", Fit),
             ("move-horizontal", "Fit width", Width),
-            ("zoom-in", "Actual size", Actual),
+            ("actual-size", "Actual size", Actual),
             (
                 "grid-3x3",
                 "Show or hide grid",
@@ -416,22 +416,22 @@ impl Editor {
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .child(
-                    inner
-                        .debug_selector(|| "find-results".into())
-                        .with_animation(
-                            ("find-results-in", search_version),
-                            motion::enter(180),
-                            |list, progress| {
-                                list.relative()
-                                    .top(px(10. * (1. - progress)))
-                                    .opacity(0.65 + 0.35 * progress)
-                            },
-                        ),
+                .child(skaf_ui::smooth_scroll_with(
+                    inner.debug_selector(|| "find-results".into()),
+                    &self.search_scroll,
+                ))
+                .with_animation(
+                    ("find-results-in", search_version),
+                    motion::enter(180),
+                    |list, progress| {
+                        list.relative()
+                            .top(px(10. * (1. - progress)))
+                            .opacity(0.65 + 0.35 * progress)
+                    },
                 )
                 .into_any_element()
         } else {
-            inner.into_any_element()
+            skaf_ui::smooth_scroll_with(inner, &self.search_scroll).into_any_element()
         }
     }
 
