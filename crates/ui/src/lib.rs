@@ -18,6 +18,7 @@ pub mod inspector;
 pub mod motion;
 mod number;
 mod raster;
+mod scroll;
 pub mod surface;
 pub mod theme;
 
@@ -37,6 +38,7 @@ pub use gpui_component::{
 pub use icons::{RECTANGLE_TOOL, SolarIcons};
 pub use number::{NumberControl, NumberStyle};
 pub use raster::raster;
+pub use scroll::{ScrollArea, ScrollMotion, smooth_scroll, smooth_scroll_with};
 pub use theme::{Colors, palette};
 
 pub const TOOL_ICON_SIZE: f32 = 17.;

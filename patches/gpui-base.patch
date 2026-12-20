@@ -85,3 +85,54 @@ index fccb190..ba4d50c 100644
          self.app_menus = menus;
      }
  
+diff --git a/src/scroll_bounce.rs b/src/scroll_bounce.rs
+--- a/src/scroll_bounce.rs
++++ b/src/scroll_bounce.rs
+@@ -29,6 +29,7 @@
+     tracking: f32,
+     response: Duration,
+     max_stretch: Option<f32>,
++    carry_momentum: bool,
+ }
+ 
+ impl Default for ScrollBounceMotion {
+@@ -46,6 +47,7 @@
+                 tracking: 0.55,
+                 response: Duration::from_millis(524),
+                 max_stretch: None,
++                carry_momentum: true,
+             }
+         } else {
+             Self {
+@@ -53,12 +55,20 @@
+                 // 2π / 12.5
+                 response: Duration::from_micros(502_655),
+                 max_stretch: Some(36.),
++                carry_momentum: true,
+             }
+         }
+     }
+ }
+ 
+ impl ScrollBounceMotion {
++    /// Only stretch while the user is pulling. A fling stops at the edge,
++    /// and a held stretch returns from rest when the gesture ends.
++    pub fn without_momentum(mut self) -> Self {
++        self.carry_momentum = false;
++        self
++    }
++
+     /// Fraction of finger travel the stretched edge follows at first.
+     ///
+     /// The edge follows less and less as it approaches the viewport height,
+@@ -1184,6 +1194,10 @@
+             self.velocity = 0.;
+             return;
+         };
++        if !self.motion.carry_momentum {
++            self.velocity = 0.;
++            return;
++        }
+         let mut outward = if self.position * velocity >= 0. {
+             velocity
+         } else {

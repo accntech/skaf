@@ -40,7 +40,7 @@ Changes made inside a generated package can be overwritten.
 | Local patches | When to remove them |
 |---|---|
 | Craft localization, metadata, MIME and PDF | Move all Craft pins together when these six packages stop pulling in Chrono. The patches use `time` and the browser's Date API. |
-| GPUI Base | The Linux reduced-motion integration supports ashpd 0.14 or later. The menu API must also match GPUI. |
+| GPUI Base | The Linux reduced-motion integration supports ashpd 0.14 or later. The menu API must also match GPUI. Keep the scroll motion option until upstream can disable momentum at the edge while preserving direct pull resistance. |
 | GPUI Component | The palette macros drop `paste`. Check the pinned GPUI menu and typed font-feature APIs, including tabular numerals. Keep the MenuSurfaces hook until upstream supports custom backgrounds for open menus and highlighted rows. |
 | AccessKit Unix | The native adapter supports zbus 6 and compatible AT-SPI releases. The current patch uses the published NexAccess adapter, common types, protocol and proxies. Verify the event and cache signatures, socket registration, executor and proxy behavior together. |
 | NexAccess AT-SPI Proxies | The Application proxy uses the accessible root and Cache uses the cache path. Keep the regression tests until a release passes them without the two routing fixes. |

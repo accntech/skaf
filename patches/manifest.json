@@ -11,8 +11,8 @@
         "README.md",
         "src"
       ],
-      "tree": "d37f237b227c9470f0848edbc37885ff263dc4d311f16e0727cb3f0f65118d8a",
-      "patch_sha256": "7d6168c2caf9d970f9ea026d930835af76b968ce1f6b7192225d161a773882f8"
+      "tree": "8ebbc98241018e8c948546c9a511ba0fc88d2ee4a075d79409fc4cb769682b27",
+      "patch_sha256": "97238f5863e340a9a6b036f85c461b7f45b8a7bb9d3cdab26928170e1907d69d"
     },
     {
       "name": "gpui-component",
