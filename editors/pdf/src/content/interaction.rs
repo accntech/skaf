@@ -103,12 +103,9 @@ impl Editor {
             if draft.preview.checking {
                 return true;
             }
-            let tolerance = 9. / f64::from(self.scale).max(0.1);
             if draft.clean()
                 && (self.tool == Tool::QrCode || self.inventory().is_some())
-                && draft.rect.is_some_and(|rect| {
-                    !contains(rect, at, 0.) && picture_corner(rect, at, tolerance).is_none()
-                })
+                && draft.pick(at, self.scale, size).is_none()
             {
                 self.content.draft = None;
             }
@@ -125,22 +122,22 @@ impl Editor {
             self.select_picture(index, original, vector, w, cx);
         }
         if let Some(Draft::Image(draft)) = self.content.draft.as_mut() {
-            let drag = match draft.rect {
+            let drag = match draft.area {
                 None => {
                     let ImageSource::New { shape, .. } = &draft.source else {
                         return true;
                     };
-                    let initial = image_box(snap.point(at), *shape, size);
+                    let initial = BoxFrame::from_rect(image_box(snap.point(at), *shape, size));
                     draft.preview = DraftPreview::default();
                     draft.validated = None;
-                    draft.rect = Some(initial);
+                    draft.area = Some(initial);
                     Some(Drag {
                         kind: DragKind::Place,
                         from: at,
                         initial,
                     })
                 }
-                Some(initial) => Drag::pick(initial, at, self.scale),
+                Some(_) => draft.pick(at, self.scale, size),
             };
             draft.drag = drag;
         }
@@ -180,9 +177,9 @@ impl Editor {
             && let Some(size) = size
         {
             let snap = self.prefs.alignment.snap(size, self.scale);
-            let rect = drag.update(at, size, snap, freeform, draft.qr_code);
-            if draft.rect != Some(rect) {
-                draft.rect = Some(rect);
+            let area = drag.update(at, size, snap, freeform, draft.qr_code);
+            if draft.area != Some(area) {
+                draft.area = Some(area);
                 draft.validated = None;
                 cx.notify();
             }
@@ -195,7 +192,10 @@ impl Editor {
                 let drag = draft
                     .drag
                     .filter(|drag| matches!(drag.kind, DragKind::Move))?;
-                draft.rect.filter(|&rect| rect != drag.initial)
+                draft
+                    .area
+                    .filter(|&area| area != drag.initial)
+                    .map(BoxFrame::bounds)
             }
             Draft::Text(draft) => draft.moving_bounds(),
         }
@@ -232,13 +232,17 @@ impl Editor {
             && let Some(drag) = draft.drag.take()
         {
             if draft
-                .rect
-                .is_some_and(|r| dimensions(r).into_iter().any(|length| length < 2.))
+                .area
+                .is_some_and(|r| r.size.into_iter().any(|length| length < 2.))
             {
-                draft.rect = Some(drag.initial);
+                draft.area = Some(drag.initial);
             }
             // A click can land on a corner grip, especially at low zoom.
-            if draft.qr_code && draft.clean() && contains(drag.initial, drag.from, 0.) {
+            if draft.qr_code
+                && !matches!(drag.kind, DragKind::Rotate)
+                && draft.clean()
+                && contains(drag.initial.rect(), drag.initial.local(drag.from), 0.)
+            {
                 self.start_qr(drag.from.map(|x| x as f32), w, cx);
             } else {
                 self.refresh_draft(w, cx);

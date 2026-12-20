@@ -396,6 +396,12 @@ pub(super) fn draw(doc: &mut Document, content: &Content, view: [f64; 6], taken:
             if !matches!(source.as_ref(), Object::Stream(stream) if stream.dict.name(b"Subtype") == Some(b"Image")) {
                 return Err(EditError::Invalid("not an image".into()));
             }
+            // Turn the clipping path together with the image, so its corners remain visible.
+            if image.angle != 0.0 {
+                let turn = crate::turn_by_degrees(image.rect, image.angle).ok_or_else(|| EditError::Invalid("invalid image angle".into()))?;
+                let [a, b, c, d, e, f] = turn.map(matrix_number);
+                let _ = writeln!(out, "{a} {b} {c} {d} {e} {f} cm");
+            }
             let [left, bottom, right, top] = norm(image.rect);
             let [x0, y0, width, height] = [left, bottom, right - left, top - bottom].map(n);
             let [a, b, c, d, e, f] = image.matrix().0.map(n);
@@ -492,6 +498,9 @@ pub(super) fn params(c: &Content, rect: Option<[f64; 4]>) -> Dict {
                 d.set(b"QRText".to_vec(), PdfString::text(text));
             }
             d.set(b"Rect".to_vec(), arr(&norm(i.rect)));
+            if i.angle != 0.0 {
+                d.set(b"Angle".to_vec(), Object::Real(i.angle));
+            }
             if i.rotation % 4 != 0 {
                 d.set(b"Rotate".to_vec(), Object::Int(i64::from(i.rotation % 4) * 90));
             }

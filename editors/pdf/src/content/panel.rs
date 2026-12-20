@@ -28,32 +28,33 @@ impl Editor {
                     .image
                     .as_ref()
                     .filter(|_| draft.drag.is_none() && !draft.preview.checking);
-                let vector = match (preview, draft.rect, draft.committed()) {
+                let vector = match (preview, draft.area, draft.committed()) {
                     (
                         None,
-                        Some(rect),
+                        Some(area),
                         Some(PicturePlacement {
-                            rect: original,
+                            area: original,
                             target: PictureTarget::Vector(_),
                             ..
                         }),
-                    ) if rect != original => self
+                    ) if area != original => self
                         .preview
                         .image(page, true)
-                        .map(|image| (original, image)),
+                        .map(|image| (original.bounds(), image)),
                     _ => None,
                 };
                 overlay::Picture {
-                    rect: draft.rect,
+                    area: draft.area,
+                    rotatable: draft.rotatable(),
                     drag: draft.drag,
                     preview: preview.cloned(),
                     thumbnail: draft
                         .thumbnail
                         .as_ref()
-                        .filter(|_| preview.is_none() || draft.rect.is_none())
+                        .filter(|_| preview.is_none() || draft.area.is_none())
                         .cloned(),
                     vector,
-                    overlaps: draft.rect.is_some() && self.picture_overlaps(draft) > 0,
+                    overlaps: draft.area.is_some() && self.picture_overlaps(draft) > 0,
                     show_cursor: matches!(draft.source, ImageSource::New { .. })
                         && self.dialog.is_none()
                         && self.comment.is_none(),
@@ -154,10 +155,10 @@ impl Editor {
                     side = side.child(title(if matches!(draft.source, ImageSource::New { .. }) {
                         "Add image"
                     } else {
-                        "Move or resize artwork"
+                        "Edit artwork"
                     }));
                 }
-                if draft.rect.is_none() {
+                if draft.area.is_none() {
                     side = side
                         .child(line("Click to place or drag to set the size.".into()))
                         .child(action(
@@ -165,8 +166,8 @@ impl Editor {
                             "Center on page",
                             Self::center_image,
                         ));
-                } else if let Some(rect) = draft.rect {
-                    let [width, height] = dimensions(rect);
+                } else if let Some(area) = draft.area {
+                    let [width, height] = area.size;
                     side = side
                         .child(line(format!("{width:.1} × {height:.1} pt")))
                         .child(line(if draft.qr_code {
@@ -174,6 +175,7 @@ impl Editor {
                         } else {
                             "Drag or use arrow keys to move. Drag a corner to resize. Hold Shift to change proportions.".into()
                         }))
+                        .when(draft.rotatable(), |p| p.child(line("Drag the round handle to rotate. Hold Shift to snap to 15°.".into())))
                         .when(draft.committed().is_some(), |p| {
                             p.child(line("Press Delete to remove the selected object.".into()))
                         });

@@ -12,7 +12,7 @@ impl Editor {
                     Some(PictureTarget::Added(index)) => added_image(doc, page, index),
                     _ => None,
                 };
-                draft.source.edit(page, info, draft.rect?, added)
+                draft.source.edit(page, info, draft.area?, added)
             }
         }
     }
@@ -109,7 +109,12 @@ impl Editor {
                                 edit,
                                 key,
                                 placement: placement.and_then(|(target, rect)| {
-                                    PicturePlacement::from_target(target, user_to_view(&info, rect), draft.qr_code)
+                                    let area = if matches!(target, ContentTarget::Image(_)) {
+                                        draft.area?
+                                    } else {
+                                        BoxFrame::from_rect(user_to_view(&info, rect))
+                                    };
+                                    PicturePlacement::from_target(target, area, draft.qr_code)
                                 }),
                             });
                             editor.apply_picture_adjustment(false, cx);
@@ -170,7 +175,7 @@ impl Editor {
             return false;
         }
         if self.content.loading
-            || matches!(self.content.draft.as_ref(), Some(Draft::Image(d)) if d.rect.is_none())
+            || matches!(self.content.draft.as_ref(), Some(Draft::Image(d)) if d.area.is_none())
         {
             self.content.clear();
         } else {

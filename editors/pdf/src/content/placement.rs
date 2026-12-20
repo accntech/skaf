@@ -20,13 +20,13 @@ impl Editor {
         &mut self,
         source: ImageSource,
         thumbnail: Arc<RenderImage>,
-        rect: Option<Rect>,
+        area: Option<BoxFrame>,
     ) {
         self.content.draft = Some(Draft::Image(Box::new(ImageDraft {
             thumbnail: Some(thumbnail),
             qr_code: matches!(source, ImageSource::QrCode { .. }),
             source,
-            rect,
+            area,
             drag: None,
             preview: Default::default(),
             validated: None,
@@ -35,7 +35,7 @@ impl Editor {
 
     pub(crate) fn stage_qr_code(
         &mut self,
-        rect: Rect,
+        area: BoxFrame,
         index: Option<usize>,
         text: String,
         qr: &qr_code::Preview,
@@ -51,7 +51,7 @@ impl Editor {
             let old =
                 added_image(doc, self.page(), index).context("The QR code is unavailable.")?;
             if old.qr_text.as_ref() == Some(&text)
-                && view_to_added(&doc.info.pages[self.page()], old.rect) == rect
+                && picture::added_frame(&doc.info.pages[self.page()], old) == area
             {
                 return Ok(());
             }
@@ -63,7 +63,7 @@ impl Editor {
                 bytes: qr.png()?,
             },
             qr.image.clone(),
-            Some(rect),
+            Some(area),
         );
         self.refresh_draft(window, cx);
         Ok(())
@@ -135,7 +135,7 @@ impl Editor {
     pub(super) fn picture_overlaps(&self, draft: &ImageDraft) -> usize {
         if draft
             .committed()
-            .is_some_and(|placement| draft.rect == Some(placement.rect))
+            .is_some_and(|placement| draft.area == Some(placement.area))
         {
             return 0;
         }
@@ -143,8 +143,9 @@ impl Editor {
             .validated
             .as_ref()
             .and_then(|validated| validated.placement)
-            .map(|placement| placement.rect)
-            .or(draft.rect)
+            .map(|placement| placement.area)
+            .or(draft.area)
+            .map(BoxFrame::bounds)
             .map_or(0, |rect| self.overlapping_fields(rect))
     }
 

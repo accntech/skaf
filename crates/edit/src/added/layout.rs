@@ -410,7 +410,9 @@ pub fn paste_place<'a>(items: impl IntoIterator<Item = &'a Content>, content: &C
 
 fn same_content(a: &Content, b: &Content) -> bool {
     match (a, b) {
-        (Content::Image(a), Content::Image(b)) => a.rotation == b.rotation && a.flip_h == b.flip_h && a.flip_v == b.flip_v && a.crop == b.crop,
+        (Content::Image(a), Content::Image(b)) => {
+            a.angle == b.angle && a.rotation == b.rotation && a.flip_h == b.flip_h && a.flip_v == b.flip_v && a.crop == b.crop
+        }
         (Content::Text(a), Content::Text(b)) => {
             a.text == b.text
                 && a.family == b.family

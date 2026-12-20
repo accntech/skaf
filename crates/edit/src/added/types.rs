@@ -226,6 +226,8 @@ pub struct AddedImage {
     pub qr_text: Option<String>,
     /// Quarter turns counter-clockwise (0–3).
     pub rotation: u8,
+    /// Clockwise angle in display space about the centre of the placed box, after cropping.
+    pub angle: f64,
     pub flip_h: bool,
     pub flip_v: bool,
     /// The fraction trimmed from each side of the image: left, bottom, right, top (see
@@ -235,7 +237,7 @@ pub struct AddedImage {
 
 impl AddedImage {
     pub fn new(rect: [f64; 4], image: ObjRef) -> Self {
-        AddedImage { rect, image, qr_text: None, rotation: 0, flip_h: false, flip_v: false, crop: [0.0; 4] }
+        AddedImage { rect, image, qr_text: None, rotation: 0, angle: 0.0, flip_h: false, flip_v: false, crop: [0.0; 4] }
     }
 
     /// The least of the image's width and of its height that a crop keeps.

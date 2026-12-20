@@ -12,7 +12,10 @@ fn selected_picture(editor: &Editor) -> (ContentTarget, [f64; 4]) {
         super::super::PictureTarget::Added(_) => panic!("expected a page inventory target"),
     };
     let info = &editor.doc().unwrap().info.pages[0];
-    (target, super::super::view_to_user(info, placement.rect))
+    (
+        target,
+        super::super::view_to_user(info, placement.area.bounds()),
+    )
 }
 
 #[gpui::test]
@@ -356,5 +359,61 @@ fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut Test
         assert_eq!(images.len(), 2);
         assert_eq!(images[0].rect, selected);
         assert_eq!(images[1].rect, neighbor);
+    });
+}
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn image_rotation_follows_the_handle_and_keeps_the_selection(cx: &mut TestAppContext) {
+    let (editor, mut view) = picture_view(cx, false);
+    let center = screen_at(&mut view, &editor, [110., 380.]);
+    view.simulate_click(center, Default::default());
+    view.run_until_parked();
+    let knob = view.debug_bounds("frame-rotate").unwrap().center();
+    let end = center + point(px(56.), px(-54.));
+    let shift = gpui::Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    view.simulate_mouse_down(knob, MouseButton::Left, shift);
+    view.simulate_mouse_move(end, MouseButton::Left, shift);
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(e.picture_drag_layers(0).is_some());
+        check_rect(
+            e.doc().unwrap().page_images(0)[0].rect,
+            [60., 340., 160., 420.],
+        );
+    });
+    view.simulate_mouse_up(end, MouseButton::Left, shift);
+    view.run_until_parked();
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let extent = 90. / 2_f64.sqrt();
+            let rotated = [110. - extent, 380. - extent, 110. + extent, 380. + extent];
+            check_rect(selected_picture(e).1, rotated);
+            let image = &e.doc().unwrap().page_images(0)[0];
+            check_rect(image.rect, rotated);
+            assert!((image.matrix[1] + 100. / 2_f64.sqrt()).abs() < 0.01);
+            e.dispatch(Command::Undo, w, cx);
+            check_rect(selected_picture(e).1, [60., 340., 160., 420.]);
+            e.dispatch(Command::Redo, w, cx);
+            check_rect(selected_picture(e).1, rotated);
+        })
+    });
+    view.run_until_parked();
+    let outside = screen_at(&mut view, &editor, [205., 460.]);
+    view.simulate_click(outside, Default::default());
+    view.simulate_click(center, Default::default());
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let Some(Draft::Image(draft)) = &editor.read(cx).content.draft else {
+            panic!("missing picture")
+        };
+        let area = draft.area.unwrap();
+        assert!((area.angle - 45.).abs() < 0.01);
+        assert!((area.size[0] - 100.).abs() < 0.01);
+        assert!((area.size[1] - 80.).abs() < 0.01);
     });
 }

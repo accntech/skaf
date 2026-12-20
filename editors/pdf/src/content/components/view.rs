@@ -52,11 +52,8 @@ impl Editor {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .rounded_md()
-                    .bg(blue)
-                    .text_color(white())
                     .cursor(cursor)
-                    .child(icon("move", 14.))
+                    .child(skaf_ui::move_handle(drag.is_some_and(|drag| drag.started)))
                     .into_any_element(),
             );
         }

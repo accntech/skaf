@@ -45,13 +45,13 @@ impl Editor {
             && let Some(doc) = self.doc()
             && let Some(image) = added_image(doc, self.page(), index)
         {
-            let rect = view_to_added(&doc.info.pages[self.page()], image.rect);
+            let rect = picture::added_frame(&doc.info.pages[self.page()], image).bounds();
             self.prepare_picture_drag(vec![PictureTarget::Added(index)], rect, cx);
         } else if let Some(Draft::Image(draft)) = self.content.draft.as_ref()
             && let Some(placement) = draft.committed()
             && !matches!(placement.target, PictureTarget::Vector(_))
         {
-            self.prepare_picture_drag(vec![placement.target], placement.rect, cx);
+            self.prepare_picture_drag(vec![placement.target], placement.area.bounds(), cx);
         }
     }
 
@@ -158,7 +158,7 @@ impl Editor {
         self.content.picture_drag = Some(PictureDrag {
             key,
             targets: vec![placement.target],
-            from: placement.rect,
+            from: placement.area.bounds(),
             token: Arc::new(()),
             layers: Some(Layers {
                 paper,
@@ -185,7 +185,7 @@ impl Editor {
         {
             drag.key = new;
             drag.targets[0] = after.target;
-            drag.from = after.rect;
+            drag.from = after.area.bounds();
         }
     }
 
@@ -228,7 +228,21 @@ impl Editor {
             {
                 return None;
             }
-            draft.rect.filter(|rect| *rect != original.rect)?
+            let to = draft.area.filter(|area| *area != original.area)?;
+            if !layers.full_page {
+                return Some((
+                    layers.paper.clone(),
+                    picture_tile(layers.pictures.clone(), to, self.scale),
+                ));
+            }
+            if to.angle != original.area.angle || (to.angle != 0. && to.size != original.area.size)
+            {
+                let info = self.doc()?.info.pages.get(page)?;
+                let sheet = [0., 0., info.width.into(), info.height.into()];
+                let tile = transformed_tile(&layers.pictures, sheet, original.area, to, self.scale);
+                return Some((layers.paper.clone(), tile));
+            }
+            to.bounds()
         };
         let image = img(layers.pictures.clone()).object_fit(ObjectFit::Fill);
         let foreground = if layers.full_page {
@@ -252,4 +266,62 @@ impl Editor {
         };
         Some((layers.paper.clone(), foreground))
     }
+}
+
+// GPUI image sprites are axis-aligned. Only resample the moving tile, never
+// the PDF image or the background. The final preview comes from the PDF renderer.
+pub(crate) fn picture_tile(image: Arc<RenderImage>, area: BoxFrame, scale: f32) -> AnyElement {
+    if area.angle == 0. {
+        return frame(area.bounds(), scale)
+            .child(img(image).size_full().object_fit(ObjectFit::Fill))
+            .into_any_element();
+    }
+    let source = BoxFrame { angle: 0., ..area };
+    transformed_tile(&image, source.bounds(), source, area, scale)
+}
+
+fn transformed_tile(
+    image: &RenderImage,
+    sheet: Rect,
+    from: BoxFrame,
+    to: BoxFrame,
+    scale: f32,
+) -> AnyElement {
+    let bounds = to.bounds();
+    let [width, height] = dimensions(bounds);
+    let density = (f64::from(scale) * 2.).min(768. / width.max(height));
+    let [w, h] = [width, height].map(|v| (v * density).ceil().max(1.) as u32);
+    let size = image.size(0);
+    let [sw, sh] = [size.width.0, size.height.0];
+    let pixels = image.as_bytes(0).unwrap_or_default();
+    let [pw, ph] = dimensions(sheet);
+    // Compute the inverse sampling transform once, then step across each scanline.
+    let sample = |x: f64, y: f64| {
+        let [u, v] = to.local([
+            bounds[0] + (x + 0.5) * width / f64::from(w),
+            bounds[1] + (y + 0.5) * height / f64::from(h),
+        ]);
+        let [a, b] = from.world([u * from.size[0] / to.size[0], v * from.size[1] / to.size[1]]);
+        [
+            (a - sheet[0]) * f64::from(sw) / pw,
+            (b - sheet[1]) * f64::from(sh) / ph,
+        ]
+    };
+    let [x0, y0] = sample(0., 0.);
+    let [x1, y1] = sample(1., 0.);
+    let [x2, y2] = sample(0., 1.);
+    let output = image::RgbaImage::from_fn(w, h, |x, y| {
+        let (x, y) = (f64::from(x), f64::from(y));
+        let u = (x0 + x * (x1 - x0) + y * (x2 - x0)).floor() as i32;
+        let v = (y0 + x * (y1 - y0) + y * (y2 - y0)).floor() as i32;
+        if !(0..sw).contains(&u) || !(0..sh).contains(&v) {
+            return image::Rgba([0; 4]);
+        }
+        let index = 4 * (v as usize * sw as usize + u as usize);
+        image::Rgba(pixels[index..index + 4].try_into().unwrap())
+    });
+    let tile = Arc::new(RenderImage::new([image::Frame::new(output)]));
+    frame(bounds, scale)
+        .child(img(tile).size_full().object_fit(ObjectFit::Fill))
+        .into_any_element()
 }

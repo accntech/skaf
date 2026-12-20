@@ -1,4 +1,14 @@
 use super::*;
+use content::handles::BoxFrame;
+
+impl QrDraft {
+    pub(super) fn area(&self, anchor: [f64; 4]) -> BoxFrame {
+        BoxFrame {
+            angle: self.angle,
+            ..BoxFrame::from_rect(anchor)
+        }
+    }
+}
 
 impl Editor {
     pub(crate) fn start_qr(&mut self, at: [f32; 2], w: &mut Window, cx: &mut Context<Self>) {
@@ -7,14 +17,21 @@ impl Editor {
             self.message("This document is read-only.", cx);
             return;
         }
-        if let Some((index, anchor, text)) = self.qr_at(at.map(f64::from)) {
-            self.begin_qr_edit(index, anchor, cx);
+        if let Some((index, area, text)) = self.qr_at(at.map(f64::from)) {
+            self.begin_qr_edit(index, area.bounds(), cx);
             let mut qr = QrDraft {
                 index: Some(index),
+                angle: area.angle,
                 ..Default::default()
             };
             let error = qr_code::update(&mut qr.preview, &text, cx);
-            self.compose_comment(Pending::QrCode(Box::new(qr)), anchor, text, w, cx);
+            self.compose_comment(
+                Pending::QrCode(Box::new(qr)),
+                area.unrotated_bounds(),
+                text,
+                w,
+                cx,
+            );
             if let Some(draft) = &mut self.comment {
                 draft.error = error;
             }
@@ -54,24 +71,25 @@ impl Editor {
             return Vec::new();
         };
         let mut overlay = Vec::new();
-        let tile = content::frame(*anchor, self.scale)
-            .bg(white())
-            .overflow_hidden();
+        let area = qr.area(*anchor);
         let tile = match &qr.preview {
-            Some(preview) => tile.child(img(preview.image.clone()).size_full()),
-            None => tile
+            Some(preview) => content::picture_tile(preview.image.clone(), area, self.scale),
+            None => content::frame(*anchor, self.scale)
+                .bg(white())
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(icon("qr-code", 28.).text_color(rgb(0x737373))),
+                .child(icon("qr-code", 28.).text_color(rgb(0x737373)))
+                .into_any_element(),
         };
-        overlay.push(tile.into_any_element());
+        overlay.push(tile);
         overlay.extend(content::picture_controls(
-            *anchor,
+            area,
             self.scale,
             [page.width.into(), page.height.into()],
             rgb(0x1d73bc),
             qr.drag,
+            true,
         ));
         overlay
     }
@@ -85,6 +103,10 @@ impl Editor {
             return false;
         }
         let at = self.position(position).map(f64::from);
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return false;
+        };
+        let size = [info.width.into(), info.height.into()];
         let Some(CommentDraft {
             pending: Pending::QrCode(qr),
             anchor,
@@ -93,7 +115,7 @@ impl Editor {
         else {
             return false;
         };
-        qr.drag = content::Drag::pick(*anchor, at, self.scale);
+        qr.drag = content::Drag::pick(qr.area(*anchor), at, self.scale, size, true);
         if qr.drag.is_some() {
             cx.notify();
             return true;
@@ -127,13 +149,15 @@ impl Editor {
             return false;
         };
         let Some(drag) = qr.drag else { return false };
-        *anchor = drag.update(
+        let area = drag.update(
             at,
             size,
             self.prefs.alignment.snap(size, self.scale),
             shift,
             true,
         );
+        *anchor = area.unrotated_bounds();
+        qr.angle = area.angle;
         if release {
             qr.drag = None;
             w.focus(&input.focus_handle(cx), cx);
@@ -167,6 +191,6 @@ impl Editor {
         let Pending::QrCode(qr) = &draft.pending else {
             return None;
         };
-        qr.drag?.moving().then_some(draft.anchor)
+        qr.drag?.moving().then_some(qr.area(draft.anchor).bounds())
     }
 }

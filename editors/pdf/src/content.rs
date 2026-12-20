@@ -15,6 +15,7 @@ mod overlay;
 mod panel;
 mod placement;
 mod targets;
+use handles::{BoxFrame, Control};
 use overlay::page_preview;
 mod inventory;
 use inventory::{Inventory, page_codes};
@@ -23,7 +24,7 @@ mod picture_drag;
 mod plan;
 mod ranges;
 use picture::{ImageSource, PicturePlacement, PictureTarget};
-use plan::view_to_added;
+pub(super) use picture_drag::picture_tile;
 mod text;
 mod typography;
 use skaf_pdf_engine::ContentTarget;
@@ -109,7 +110,7 @@ impl PicturePlacement {
             qr_code: self.qr_code,
             source: ImageSource::Existing(self),
             thumbnail: None,
-            rect: Some(self.rect),
+            area: Some(self.area),
             drag: None,
             preview: DraftPreview::default(),
             validated: None,
@@ -151,7 +152,7 @@ struct ImageDraft {
     thumbnail: Option<Arc<RenderImage>>,
     qr_code: bool,
     source: ImageSource,
-    rect: Option<Rect>,
+    area: Option<BoxFrame>,
     drag: Option<Drag>,
     preview: DraftPreview,
     validated: Option<PictureValidation>,
@@ -165,12 +166,27 @@ impl ImageDraft {
         }
     }
 
+    fn rotatable(&self) -> bool {
+        !matches!(
+            self.source,
+            ImageSource::New { .. }
+                | ImageSource::Existing(PicturePlacement {
+                    target: PictureTarget::Vector(_),
+                    ..
+                })
+        )
+    }
+
+    fn pick(&self, at: [f64; 2], zoom: f32, page: [f64; 2]) -> Option<Drag> {
+        Drag::pick(self.area?, at, zoom, page, self.rotatable())
+    }
+
     fn clean(&self) -> bool {
         self.drag.is_none()
             && !self.preview.checking
             && self
                 .committed()
-                .is_some_and(|placement| self.rect == Some(placement.rect))
+                .is_some_and(|placement| self.area == Some(placement.area))
     }
 }
 
@@ -187,21 +203,37 @@ enum DragKind {
     Place,
     Move,
     Resize(usize),
+    Rotate,
 }
 
 #[derive(Clone, Copy)]
 pub(super) struct Drag {
     kind: DragKind,
     from: [f64; 2],
-    initial: Rect,
+    initial: BoxFrame,
 }
 
+const CORNERS: [[i8; 2]; 4] = [[-1, -1], [1, -1], [-1, 1], [1, 1]];
+
 impl Drag {
-    pub(super) fn pick(initial: Rect, from: [f64; 2], zoom: f32) -> Option<Self> {
-        let kind = match picture_corner(initial, from, 9. / f64::from(zoom.max(0.1))) {
-            Some(corner) => DragKind::Resize(corner),
-            None if contains(initial, from, 0.) => DragKind::Move,
-            None => return None,
+    pub(super) fn pick(
+        initial: BoxFrame,
+        from: [f64; 2],
+        zoom: f32,
+        page: [f64; 2],
+        rotatable: bool,
+    ) -> Option<Self> {
+        let pt = 1. / f64::from(zoom.max(0.1));
+        let local = initial.local(from);
+        let knob = initial.rotation_handle(pt, page).1;
+        let kind = if rotatable && (from[0] - knob[0]).hypot(from[1] - knob[1]) <= 8. * pt {
+            DragKind::Rotate
+        } else if let Some(corner) = picture_corner(initial.rect(), local, 9. * pt) {
+            DragKind::Resize(corner)
+        } else if contains(initial.rect(), local, 0.) {
+            DragKind::Move
+        } else {
+            return None;
         };
         Some(Self {
             kind,
@@ -217,18 +249,21 @@ impl Drag {
         snap: alignment::Snap,
         shift: bool,
         qr: bool,
-    ) -> Rect {
+    ) -> BoxFrame {
         let delta = [at[0] - self.from[0], at[1] - self.from[1]];
         if delta[0].hypot(delta[1]) <= 1. {
             return self.initial;
         }
         match self.kind {
-            DragKind::Move => move_within(
-                self.initial,
-                snap.movement(self.initial, delta, shift),
-                size,
-            ),
-            DragKind::Place => resized(
+            DragKind::Rotate => self
+                .initial
+                .drag(Control::Rotate, self.from, at, shift, size),
+            DragKind::Move => {
+                let movement = snap.movement(self.initial.bounds(), delta, shift);
+                self.initial
+                    .drag(Control::Move, [0.; 2], movement, false, size)
+            }
+            DragKind::Place => BoxFrame::from_rect(resized(
                 Self {
                     from: snap.point(self.from),
                     ..self
@@ -236,18 +271,28 @@ impl Drag {
                 snap.point(at),
                 size,
                 shift,
-            ),
+            )),
             DragKind::Resize(corner) => {
-                // Measure from the pointer-down position, even when the grab was off-center.
-                let points = corners(self.initial);
-                let handle = points[corner];
-                let opposite = points[3 - corner];
+                let dir = CORNERS[corner];
+                let handle = self.initial.grip(dir);
+                let opposite = self.initial.grip(dir.map(|v| -v));
                 let freeform = shift && !qr;
                 let direction =
                     (!freeform).then(|| [handle[0] - opposite[0], handle[1] - opposite[1]]);
                 let snapped = snap.resize_delta(handle, delta, direction);
                 let target = [handle[0] + snapped[0], handle[1] + snapped[1]];
-                resized(self, target, size, freeform)
+                if self.initial.angle == 0. {
+                    BoxFrame::from_rect(resized(self, target, size, freeform))
+                } else {
+                    self.initial.drag_with_minimum(
+                        Control::Resize(dir),
+                        handle,
+                        target,
+                        freeform,
+                        size,
+                        [4.; 2],
+                    )
+                }
             }
         }
     }
@@ -258,17 +303,17 @@ impl Drag {
 }
 
 pub(super) fn picture_controls(
-    rect: Rect,
+    area: BoxFrame,
     zoom: f32,
     page: [f64; 2],
     accent: Rgba,
     drag: Option<Drag>,
+    rotatable: bool,
 ) -> Vec<AnyElement> {
     let active = drag.map(|drag| drag.kind);
     let mut controls = vec![
-        frame(rect, zoom)
-            .border_1()
-            .border_color(accent)
+        frame(area.bounds(), zoom)
+            .when(area.angle == 0., |el| el.border_1().border_color(accent))
             .cursor(if matches!(active, Some(DragKind::Move)) {
                 CursorStyle::ClosedHand
             } else {
@@ -276,12 +321,12 @@ pub(super) fn picture_controls(
             })
             .into_any_element(),
     ];
-    for (i, [x, y]) in corners(rect).into_iter().enumerate() {
-        let cursor = if i == 0 || i == 3 {
-            CursorStyle::ResizeUpLeftDownRight
-        } else {
-            CursorStyle::ResizeUpRightDownLeft
-        };
+    if rotatable {
+        area.draw_rotation(zoom, page, accent, false, area.angle != 0., &mut controls);
+    }
+    for (i, dir) in CORNERS.into_iter().enumerate() {
+        let [x, y] = area.grip(dir);
+        let cursor = Control::Resize(dir).cursor(area.angle);
         // Keep the whole grip visible even when the image is flush with a page edge.
         let center = |v: f64, limit: f64| {
             let extent = limit as f32 * zoom;
@@ -336,14 +381,10 @@ fn picture_corner(rect: Rect, at: [f64; 2], tolerance: f64) -> Option<usize> {
 
 fn resized(drag: Drag, at: [f64; 2], page_size: [f64; 2], freeform: bool) -> Rect {
     match drag.kind {
-        DragKind::Move => move_within(
-            drag.initial,
-            [at[0] - drag.from[0], at[1] - drag.from[1]],
-            page_size,
-        ),
+        DragKind::Move | DragKind::Rotate => unreachable!("only sizing gestures resize a picture"),
         DragKind::Place if freeform => normalized(drag.from, at),
         DragKind::Place => {
-            let [width, height] = dimensions(drag.initial);
+            let [width, height] = drag.initial.size;
             let delta = [at[0] - drag.from[0], at[1] - drag.from[1]];
             let available = |axis: usize| {
                 if delta[axis] < 0. {
@@ -365,14 +406,14 @@ fn resized(drag: Drag, at: [f64; 2], page_size: [f64; 2], freeform: bool) -> Rec
             )
         }
         DragKind::Resize(corner) => {
-            let [x1, y1, x2, y2] = drag.initial;
+            let [x1, y1, x2, y2] = drag.initial.bounds();
             let (opposite, dir) = match corner {
                 0 => ([x2, y2], [-1., -1.]),
                 1 => ([x1, y2], [1., -1.]),
                 2 => ([x2, y1], [-1., 1.]),
                 _ => ([x1, y1], [1., 1.]),
             };
-            let [w, h] = dimensions(drag.initial);
+            let [w, h] = drag.initial.size;
             let max_width = if dir[0] < 0. {
                 opposite[0]
             } else {

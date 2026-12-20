@@ -43,9 +43,9 @@ impl Content {
                 Some((
                     Selection {
                         target,
-                        area: BoxFrame::from_rect(original.rect),
+                        area: original.area,
                     },
-                    d.rect == Some(original.rect) && d.drag.is_none(),
+                    d.clean(),
                 ))
             }
         }
@@ -91,9 +91,17 @@ impl Editor {
     ) {
         self.clear_notice();
         let target = picture(index, vector);
-        if !self.select_if_locked(target, BoxFrame::from_rect(original), w, cx) {
+        let area = if !vector
+            && let Some(image) = self.inventory().and_then(|i| i.images.get(index))
+            && let Some(doc) = self.doc()
+        {
+            picture::image_frame(image, &doc.info.pages[self.page()], original)
+        } else {
+            BoxFrame::from_rect(original)
+        };
+        if !self.select_if_locked(target, area, w, cx) {
             self.content.draft =
-                PicturePlacement::from_target(target, original, false).map(PicturePlacement::draft);
+                PicturePlacement::from_target(target, area, false).map(PicturePlacement::draft);
         }
     }
 

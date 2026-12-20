@@ -103,6 +103,11 @@ impl BoxFrame {
     pub fn rect(self) -> Rect {
         [0., 0., self.size[0], self.size[1]]
     }
+    pub fn unrotated_bounds(self) -> Rect {
+        let [x, y] = self.center;
+        let [w, h] = self.size.map(|v| v / 2.);
+        [x - w, y - h, x + w, y + h]
+    }
     pub fn bounds(self) -> Rect {
         bounds_of(corners(self.rect()).map(|p| self.world(p)))
     }
@@ -132,21 +137,24 @@ impl BoxFrame {
     pub(crate) fn rotation_handle(self, px: f64, page: Point2) -> (Point2, Point2) {
         let fits = |p: Point2| (0..2).all(|i| p[i] >= 6. * px && p[i] <= page[i] - 6. * px);
         // Use the opposite edge when the usual top handle is outside the paper.
-        let mut pair = ([0.; 2], [0.; 2]);
+        let outside = Self {
+            size: self.size.map(|v| v + 39. * px),
+            ..self
+        };
         for dir in [[0, -1], [0, 1], [1, 0], [-1, 0]] {
-            pair = (
-                self.grip(dir),
-                Self {
-                    size: self.size.map(|v| v + 39. * px),
-                    ..self
-                }
-                .grip(dir),
-            );
-            if fits(pair.1) {
-                break;
+            let knob = outside.grip(dir);
+            if fits(knob) {
+                return (self.grip(dir), knob);
             }
         }
-        pair
+        // A full-page scan has no room outside the frame. Put the knob inside.
+        let stem = self.grip([0, -1]);
+        let inside = self.world([self.size[0] / 2., 19.5 * px]);
+        let knob = std::array::from_fn(|i| {
+            let margin = (6. * px).min(page[i] / 2.);
+            inside[i].clamp(margin, page[i] - margin)
+        });
+        (stem, knob)
     }
     pub fn pick(self, at: Point2, px: f64, page: Point2) -> Option<Control> {
         let border = self.outline(px);
@@ -269,8 +277,31 @@ impl BoxFrame {
     ) {
         let pt = 1. / f64::from(zoom);
         let outline = self.outline(pt);
-        let (stem, knob) = outline.rotation_handle(pt, page);
-        let path = [-1, 1].map(|y| [-1, 1].map(|x| outline.grip([x, y])));
+        outline.draw_rotation(zoom, page, accent, read_only, true, result);
+        for dir in GRIPS {
+            let [x, y] = outline.grip(dir).map(|v| px((v * f64::from(zoom)) as f32));
+            let action = Control::Resize(dir);
+            result.push(
+                resize_handle(point(x, y), accent, active == Some(action))
+                    .debug_selector(move || format!("frame-grip-{}-{}", dir[0], dir[1]))
+                    .when(!read_only, |grip| grip.cursor(action.cursor(self.angle)))
+                    .into_any_element(),
+            );
+        }
+    }
+
+    pub(super) fn draw_rotation(
+        self,
+        zoom: f32,
+        page: Point2,
+        accent: Rgba,
+        read_only: bool,
+        draw_border: bool,
+        result: &mut Vec<AnyElement>,
+    ) {
+        let pt = 1. / f64::from(zoom);
+        let (stem, knob) = self.rotation_handle(pt, page);
+        let path = [-1, 1].map(|y| [-1, 1].map(|x| self.grip([x, y])));
         result.push(
             gpui::canvas(
                 |_, _, _| (),
@@ -278,11 +309,13 @@ impl BoxFrame {
                     let position =
                         |[x, y]: Point2| b.origin + point(px(x as f32 * zoom), px(y as f32 * zoom));
                     let mut line = PathBuilder::stroke(px(1.));
-                    line.move_to(position(path[0][0]));
-                    for p in [path[0][1], path[1][1], path[1][0]] {
-                        line.line_to(position(p));
+                    if draw_border {
+                        line.move_to(position(path[0][0]));
+                        for p in [path[0][1], path[1][1], path[1][0]] {
+                            line.line_to(position(p));
+                        }
+                        line.close();
                     }
-                    line.close();
                     line.move_to(position(stem));
                     line.line_to(position(knob));
                     if let Ok(path) = line.build() {
@@ -295,16 +328,6 @@ impl BoxFrame {
             .size_full()
             .into_any_element(),
         );
-        for dir in GRIPS {
-            let [x, y] = outline.grip(dir).map(|v| px((v * f64::from(zoom)) as f32));
-            let action = Control::Resize(dir);
-            result.push(
-                resize_handle(point(x, y), accent, active == Some(action))
-                    .debug_selector(move || format!("frame-grip-{}-{}", dir[0], dir[1]))
-                    .when(!read_only, |grip| grip.cursor(action.cursor(self.angle)))
-                    .into_any_element(),
-            );
-        }
         let [x, y] = knob;
         let r = 6. * pt;
         result.push(
@@ -316,7 +339,7 @@ impl BoxFrame {
                 .items_center()
                 .justify_center()
                 .text_color(white())
-                .child(icon(if read_only { "lock" } else { "rotate-cw" }, 9.))
+                .child(icon(if read_only { "lock" } else { "rotate-handle" }, 9.))
                 .when(!read_only, |knob| knob.cursor(CursorStyle::OpenHand))
                 .into_any_element(),
         );

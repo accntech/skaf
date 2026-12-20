@@ -744,6 +744,7 @@ pub enum Edit {
         page: usize,
         index: Option<usize>,
         rect: [f64; 4],
+        angle: f64,
         text: String,
         png: Arc<Vec<u8>>,
     },

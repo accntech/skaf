@@ -888,7 +888,7 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
             skaf_edit::add_content(doc, *page, &AddedContent::Text(text.clone()))?;
         }
         Edit::AddImage { page, rect, name, bytes } => content::add_image(doc, *page, *rect, name, bytes)?,
-        Edit::SetQrCode { page, index, rect, text, png } => content::set_qr_code(doc, *page, *index, *rect, text, png)?,
+        Edit::SetQrCode { page, index, rect, angle, text, png } => content::set_qr_code(doc, *page, *index, *rect, *angle, text, png)?,
         Edit::UpdateContent { page, index, content } => skaf_edit::update_content(doc, *page, *index, content)?,
         Edit::DeleteContent { page, index } => skaf_edit::delete_content(doc, *page, *index)?,
         Edit::ReplaceImage { page, index, name, bytes } => content::replace_image(doc, *page, *index, name, bytes)?,

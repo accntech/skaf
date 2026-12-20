@@ -1,5 +1,5 @@
 //! Read-only page queries. Preserve original engine indices across every filter.
-use super::{InventoryKey, contains, intersects, plan::view_to_added};
+use super::{BoxFrame, InventoryKey, contains, intersects, picture::added_frame};
 use crate::geometry::{Rect, dimensions, user_to_view};
 use skaf_pdf_engine::{
     AddedContent, ContentTarget, Document, PageImage, TextBlock, VectorArtwork, render::PageInfo,
@@ -119,16 +119,19 @@ pub(super) fn page_codes(
         })
 }
 
-pub(super) fn qr_at(doc: &Document, page: usize, at: [f64; 2]) -> Option<(usize, Rect, String)> {
+pub(super) fn qr_at(
+    doc: &Document,
+    page: usize,
+    at: [f64; 2],
+) -> Option<(usize, BoxFrame, String)> {
     let info = doc.info.pages.get(page)?;
     let (index, image) = page_codes(doc, page)
-        .filter(|(_, image)| contains(view_to_added(info, image.rect), at, 0.))
+        .filter(|(_, image)| {
+            let area = added_frame(info, image);
+            contains(area.rect(), area.local(at), 0.)
+        })
         .last()?;
-    Some((
-        index,
-        view_to_added(info, image.rect),
-        image.qr_text.clone()?,
-    ))
+    Some((index, added_frame(info, image), image.qr_text.clone()?))
 }
 
 #[cfg(test)]
@@ -166,6 +169,7 @@ mod tests {
                     page: 0,
                     index: None,
                     rect: [40., 40., 140., 140.],
+                    angle: 0.,
                     text: "code".into(),
                     png: bytes,
                 },

@@ -53,7 +53,7 @@ impl Editor {
 
     pub(crate) fn qr_panel(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let hint = "Click the page to add a QR code, or click a code to edit its text or URL. Drag to move it or drag a corner to resize. Press Enter to save or Escape to cancel.";
+        let hint = "Click the page to add a QR code, or click a code to edit its text or URL. Drag a corner to resize or the round handle to rotate. Hold Shift to snap to 15°. Press Enter to save or Escape to cancel.";
         inspector::panel()
             .flex_none()
             .text_size(px(13.))

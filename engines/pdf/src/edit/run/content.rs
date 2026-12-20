@@ -88,6 +88,7 @@ pub(super) fn set_qr_code(
     page: usize,
     index: Option<usize>,
     rect: [f64; 4],
+    angle: f64,
     text: &str,
     png: &Arc<Vec<u8>>,
 ) -> Result<(), EditError> {
@@ -99,6 +100,7 @@ pub(super) fn set_qr_code(
     }
     let (image, _) = embed_image(doc, "QR code.png", png)?;
     let mut code = skaf_edit::AddedImage::new(rect, image);
+    code.angle = angle;
     code.qr_text = Some(text.to_owned());
     let content = AddedContent::Image(code);
     match index {

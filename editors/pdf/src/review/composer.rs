@@ -7,6 +7,7 @@ use skaf_pdf_engine::{NOTE_SIZE, render::quad_contains};
 #[derive(Default)]
 struct QrDraft {
     index: Option<usize>,
+    angle: f64,
     preview: Option<qr_code::Preview>,
     drag: Option<content::Drag>,
 }
@@ -296,7 +297,7 @@ impl Editor {
                         .clone()
                         .unwrap_or_else(|| "Enter text or a URL.".into())
                 })?;
-                return self.stage_qr_code(draft.anchor, qr.index, text, preview, w, cx);
+                return self.stage_qr_code(qr.area(draft.anchor), qr.index, text, preview, w, cx);
             }
             Pending::Note(at) => {
                 self.annotate(
@@ -361,7 +362,26 @@ impl Editor {
         } else {
             visible
         };
-        let [left, top, _, bottom] = draft.anchor.map(|v| px(v as f32 * self.scale));
+        let anchor = if let Pending::QrCode(qr) = &draft.pending {
+            let area = qr.area(draft.anchor);
+            let mut bounds = area.bounds();
+            let pt = 1. / f64::from(self.scale);
+            let knob = area
+                .rotation_handle(
+                    pt,
+                    [
+                        f64::from(paper.size.width) * pt,
+                        f64::from(paper.size.height) * pt,
+                    ],
+                )
+                .1;
+            bounds[1] = bounds[1].min(knob[1] - 6. * pt);
+            bounds[3] = bounds[3].max(knob[1] + 6. * pt);
+            bounds
+        } else {
+            draft.anchor
+        };
+        let [left, top, _, bottom] = anchor.map(|v| px(v as f32 * self.scale));
         let x = (origin.x + left).clamp(region.left(), region.right() - width);
         let above = origin.y + top - px(8.);
         let below = origin.y + bottom + px(8.);

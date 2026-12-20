@@ -36,7 +36,7 @@ impl Editor {
                     step.before = added_image(doc, page, *index).map(|image| PicturePlacement {
                         qr_code: true,
                         target: PictureTarget::Added(*index),
-                        rect: view_to_added(&doc.info.pages[page], image.rect),
+                        area: picture::added_frame(&doc.info.pages[page], image),
                     });
                     Some(*index)
                 }
@@ -73,7 +73,7 @@ impl Editor {
             step.after = Some(PicturePlacement {
                 qr_code,
                 target: PictureTarget::Added(index),
-                rect: view_to_added(&doc.info.pages[page], image.rect),
+                area: picture::added_frame(&doc.info.pages[page], image),
             });
         }
         if let Some(next_key) = self.inventory_key() {
@@ -178,15 +178,15 @@ impl Editor {
         let Some(Draft::Image(draft)) = self.content.draft.as_mut() else {
             return false;
         };
-        let Some(rect) = draft.rect.filter(|_| draft.drag.is_none()) else {
+        let Some(area) = draft.area.filter(|_| draft.drag.is_none()) else {
             return false;
         };
         if draft.preview.checking {
             self.content.picture_nudges.push_back(movement);
         } else {
-            let moved = move_within(rect, movement, size);
-            if moved != rect {
-                draft.rect = Some(moved);
+            let moved = area.drag(Control::Move, [0.; 2], movement, false, size);
+            if moved != area {
+                draft.area = Some(moved);
                 self.refresh_draft(w, cx);
             }
         }
@@ -221,11 +221,11 @@ impl Editor {
             return;
         };
         let [width, height] = dimensions(image_box([0., 0.], *shape, size));
-        draft.rect = Some(move_within(
+        draft.area = Some(BoxFrame::from_rect(move_within(
             [0., 0., width, height],
             [(size[0] - width) / 2., (size[1] - height) / 2.],
             size,
-        ));
+        )));
         self.refresh_draft(w, cx);
     }
 }

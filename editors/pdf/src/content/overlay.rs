@@ -23,7 +23,8 @@ pub(super) fn locked(area: BoxFrame, info: &PageInfo, scale: f32) -> Vec<AnyElem
 }
 
 pub(super) struct Picture {
-    pub(super) rect: Option<Rect>,
+    pub(super) area: Option<BoxFrame>,
+    pub(super) rotatable: bool,
     pub(super) drag: Option<Drag>,
     pub(super) preview: Option<Arc<RenderImage>>,
     pub(super) thumbnail: Option<Arc<RenderImage>>,
@@ -38,14 +39,10 @@ impl Picture {
         if let Some(image) = self.preview {
             overlay.push(page_preview(image));
         }
-        if let Some(rect) = self.rect {
+        if let Some(area) = self.area {
+            let rect = area.bounds();
             if let Some(thumbnail) = self.thumbnail {
-                overlay.push(
-                    frame(rect, scale)
-                        .overflow_hidden()
-                        .child(img(thumbnail).size_full().object_fit(ObjectFit::Fill))
-                        .into_any_element(),
-                );
+                overlay.push(super::picture_tile(thumbnail, area, scale));
             }
             // Vector artwork still uses a clipped page preview.
             if let Some((original, page_image)) = self.vector {
@@ -76,11 +73,12 @@ impl Picture {
                 rgb(0x1d73bc)
             };
             overlay.extend(picture_controls(
-                rect,
+                area,
                 scale,
                 [info.width.into(), info.height.into()],
                 border,
                 self.drag,
+                self.rotatable,
             ));
         } else if self.show_cursor
             && let Some(thumbnail) = self.thumbnail

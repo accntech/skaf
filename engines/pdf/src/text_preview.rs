@@ -27,7 +27,7 @@ impl PictureBefore {
     fn capture(cos: &craft_pdf::cos::Document, page: usize, edit: &Edit) -> Option<Self> {
         match edit {
             Edit::AddImage { .. } => Some(Self::Add(skaf_edit::page_images(cos, page).ok()?.len())),
-            Edit::EditPageImage { index, change: ImageEdit::Move(_), .. } => {
+            Edit::EditPageImage { index, change: ImageEdit::Move(_) | ImageEdit::Transform(_) | ImageEdit::RotateBy(_), .. } => {
                 let images = skaf_edit::page_images(cos, page).ok()?;
                 let PageImage { stream, name, object, is_form, .. } = images.get(*index)?;
                 Some(Self::Image { index: *index, count: images.len(), stream: *stream, name: name.clone(), object: *object, is_form: *is_form })

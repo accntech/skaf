@@ -243,3 +243,67 @@ fn qr_placement_survives_pdf_reopen_and_image_export(cx: &mut TestAppContext) {
         });
     }
 }
+
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn qr_rotation_survives_inline_edit_undo_and_reopen(cx: &mut TestAppContext) {
+    let (editor, mut view) = picture_view(cx, false);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Mode(Tool::QrCode), w, cx)));
+    let origin = screen_at(&mut view, &editor, [220., 420.]);
+    view.simulate_click(origin, Default::default());
+    view.simulate_input("original");
+    view.run_until_parked();
+    let center = screen_at(&mut view, &editor, [274., 366.]);
+    let turn = |view: &mut VisualTestContext, delta: Point<Pixels>| {
+        let knob = view.debug_bounds("frame-rotate").unwrap().center();
+        let shift = gpui::Modifiers {
+            shift: true,
+            ..Default::default()
+        };
+        view.simulate_mouse_down(knob, MouseButton::Left, shift);
+        view.simulate_mouse_move(center + delta, MouseButton::Left, shift);
+        view.simulate_mouse_up(center + delta, MouseButton::Left, shift);
+        view.run_until_parked();
+    };
+    turn(&mut view, point(px(52.), px(-50.)));
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    let check = |e: &Editor, angle: f64, expected: &str| {
+        let (index, area, text) = e.qr_at([274., 214.]).unwrap();
+        assert_eq!(text, expected);
+        assert_eq!(index, 1);
+        assert!((area.angle - angle).abs() < 0.01, "{area:?}");
+        check_rect(area.unrotated_bounds(), [220., 160., 328., 268.]);
+        let doc = e.doc().unwrap();
+        let image = &doc.page_images(0)[1];
+        check_rect(
+            super::super::user_to_view(&doc.info.pages[0], image.rect),
+            area.bounds(),
+        );
+        assert!((image.matrix[1] + 108. * angle.to_radians().sin()).abs() < 0.01);
+    };
+    view.update(|_, cx| check(editor.read(cx), 45., "original"));
+    turn(&mut view, point(px(75.), px(0.)));
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            check(e, 90., "original");
+            e.dispatch(Command::Undo, w, cx);
+            check(e, 45., "original");
+            e.dispatch(Command::Redo, w, cx);
+            check(e, 90., "original");
+            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
+            let id = e.session.open("rotated.pdf", None, bytes, None).unwrap();
+            e.switch(Some(id), cx);
+            e.dispatch(Command::Mode(Tool::QrCode), w, cx);
+            check(e, 90., "original");
+        })
+    });
+    view.run_until_parked();
+    let hit = screen_at(&mut view, &editor, [274., 366.]);
+    view.simulate_click(hit, Default::default());
+    view.run_until_parked();
+    view.simulate_input("edited");
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    view.update(|_, cx| check(editor.read(cx), 90., "edited"));
+}

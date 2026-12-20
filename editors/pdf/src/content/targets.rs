@@ -18,7 +18,7 @@ impl Editor {
             .filter(|inventory| inventory.key == key)
     }
 
-    pub(crate) fn qr_at(&self, at: [f64; 2]) -> Option<(usize, Rect, String)> {
+    pub(crate) fn qr_at(&self, at: [f64; 2]) -> Option<(usize, BoxFrame, String)> {
         inventory::qr_at(self.doc()?, self.page(), at)
     }
 

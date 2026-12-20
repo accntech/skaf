@@ -94,11 +94,13 @@ impl Editor {
         }
         let scale = f64::from(self.scale.max(0.1));
         match self.content.draft.as_ref() {
-            Some(Draft::Image(image)) => image.rect.is_some_and(|rect| {
-                corners(rect)
-                    .iter()
-                    .any(|p| (at[0] - p[0]).hypot(at[1] - p[1]) < 9. / scale)
-            }),
+            Some(Draft::Image(image)) => self
+                .doc()
+                .and_then(|d| d.info.pages.get(self.page()))
+                .and_then(|page| {
+                    image.pick(at, self.scale, [page.width.into(), page.height.into()])
+                })
+                .is_some_and(|drag| !drag.moving()),
             Some(Draft::Text(text)) => self
                 .doc()
                 .and_then(|d| d.info.pages.get(self.page()))
@@ -126,7 +128,7 @@ impl Editor {
                     PictureTarget::Vector(index) => ComponentTarget::Vector(index),
                     PictureTarget::Added(_) => return None,
                 };
-                Some((target, original.rect))
+                Some((target, original.area.bounds()))
             }
             None if self.tool == Tool::Select => {
                 let doc = self.doc()?;
