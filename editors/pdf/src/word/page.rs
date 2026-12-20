@@ -90,7 +90,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        if tab.ruler_drag.is_some() || tab.picture.drag.is_some() {
+        if tab.ruler_drag.is_some() || tab.picture.drag.is_some() || tab.transforming_table() {
             return;
         }
         let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
@@ -112,7 +112,19 @@ impl Editor {
             Some(selection)
         }) {
             tab.session.also_selected.clear();
-            tab.session.set_selection(selection);
+            if text
+                && (selection.focus.path.cell().is_some()
+                    || tab.session.sel.anchor.path.cell().is_some())
+            {
+                // The engine widens drags across cells to a rectangular cell selection
+                // and clears even a single empty selected cell on the next click.
+                let params = serde_json::json!({"pos":selection.focus, "extend":extend});
+                if tab.session.run("caret.set", &params).is_err() {
+                    return;
+                }
+            } else {
+                tab.session.set_selection(selection);
+            }
             if text && clicks > 0 {
                 tab.restore_picture_panel();
                 // A click in the margin can resolve to the nearest cell's text.
@@ -172,16 +184,18 @@ impl Editor {
         if tab.panel == DocsPanel::TableFormat && tab.session.sel.focus.path.cell().is_none() {
             tab.restore_table_panel();
         }
-        let tools_width = if tab.panel == DocsPanel::Picture && !compact {
-            (width * 0.25).clamp(276., 312.)
-        } else {
-            ui::inspector_width(width)
-        };
+        let tools_width =
+            if matches!(tab.panel, DocsPanel::Picture | DocsPanel::TableFormat) && !compact {
+                (width * 0.25).clamp(276., 312.)
+            } else {
+                ui::inspector_width(width)
+            };
         let epoch = tab.input_epoch;
         let tools = tab.inspector;
         let pages = tab.pages && !(compact && tools);
         let preview = tab
             .picture_preview()
+            .or_else(|| tab.table_preview())
             .or_else(|| tab.adjustment_preview())
             .or_else(|| tab.paragraph_preview(cx));
         let layout = match &preview {
@@ -200,7 +214,13 @@ impl Editor {
         let resizing = !compact && (left != left_target || right != right_target);
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
         let chrome = skaf_ui::chrome::TITLEBAR_HEIGHT + skaf_ui::chrome::TOOLBAR_HEIGHT;
-        let body_top = chrome + ui::documents::HEIGHT + notice_height;
+        let table_bar = tab.table_bar(canvas_width, c, cx);
+        let table_height = if table_bar.is_some() {
+            table::BAR_HEIGHT
+        } else {
+            0.
+        };
+        let body_top = chrome + ui::documents::HEIGHT + notice_height + table_height;
         let body_height = viewport.height - px(body_top);
         let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
         let canvas_height = (body_height - px(ruler_height)).max(px(1.));
@@ -238,10 +258,20 @@ impl Editor {
         };
         let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
         let picture = tab.picture_hit(&layout, sel);
-        if !sel.is_collapsed() && picture.is_none() {
-            for (i, r) in
-                layout.selection_rects(doc, &sel.anchor, &sel.focus, tab.session.page_hint)
-            {
+        let cells = tab.session.cell_range();
+        if (!sel.is_collapsed() || cells.is_some()) && picture.is_none() {
+            let rects = if let Some(range) = cells {
+                skaf_docs::table_mouse::cell_rects(&layout, doc, range)
+            } else {
+                skaf_docs::table_mouse::selection_rects(
+                    &layout,
+                    doc,
+                    &sel.anchor,
+                    &sel.focus,
+                    tab.session.page_hint,
+                )
+            };
+            for (i, r) in rects {
                 if visible.contains(&i) {
                     highlights.entry(i).or_default().push(
                         div()
@@ -319,6 +349,7 @@ impl Editor {
                 }
             }
         }
+        let mut columns = Vec::new();
         for i in visible {
             let bounds = tab.stack.sheet(i);
             let image = tab.rasters.image(i).or_else(|| {
@@ -349,13 +380,21 @@ impl Editor {
                 .when_some(image, |s, image| {
                     s.child(img(image.clone()).absolute().size_full())
                 })
+                .children(tab.gridlines(&layout.pages[i]))
                 .children(highlights.remove(&i).unwrap_or_default());
+            if tab.table.has_pen() {
+                stack = stack.child(paper.child(tab.table_pen_overlay(i, &layout, cx)));
+                continue;
+            }
             if tab.table.drawing() {
                 stack = stack.child(paper.child(tab.table_overlay(i, &layout, cx)));
                 continue;
             }
             if preview.is_none() {
                 paper = paper.children(links::targets(&layout.pages[i], i, scale, id, rev, cx));
+            }
+            if picture.is_none() && (preview.is_none() || tab.transforming_table()) {
+                paper = paper.children(tab.table_grips(i, doc, &layout, &mut columns, cx));
             }
             if let Some(hit) = picture.as_ref().filter(|hit| hit.page == i) {
                 paper = paper.children(tab.picture_overlay(hit, &layout));
@@ -385,7 +424,7 @@ impl Editor {
                 && let Some(caret_bounds) = tab.caret_in_stack
             {
                 let pos = caret_bounds.origin - bounds.origin;
-                if accepting && sel.is_collapsed() {
+                if accepting && sel.is_collapsed() && cells.is_none() && !tab.transforming_table() {
                     paper = paper.child(
                         div()
                             .absolute()
@@ -472,9 +511,9 @@ impl Editor {
             canvas_size,
         );
         let body = body.when(tab.rulers, |s| {
-            rulers::frame(s, tab, &layout, canvas_size, c, cx)
+            rulers::frame(s, tab, &layout, canvas_size, columns, c, cx)
         });
-        let body = picture::track(rulers::track(body, cx), cx);
+        let body = table::track(picture::track(rulers::track(body, cx), cx), cx);
         let mut nav = (pages || left > 0.)
             .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
         let toolbar = toolbar::writing_bar(id, tab, width, pages, c, w, cx);
@@ -487,6 +526,7 @@ impl Editor {
             .min_h_0()
             .child(self.document_strip(px(canvas_width), cx))
             .children(notice)
+            .children(table_bar)
             .child(body);
         self.record_reading_position(cx);
         col()

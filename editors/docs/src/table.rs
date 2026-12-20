@@ -1,0 +1,400 @@
+//! Direct table border formatting and the page-space border painter.
+
+use crate::{
+    Session,
+    doc::{
+        Path, StoryRef,
+        props::{Border, BorderStyle, Borders, Rgb},
+    },
+    layout::{DocLayout, Page, Placed},
+};
+use serde_json::Value;
+use wordcraft_engine::{CmdError, CmdResult, CommandSpec, cmd::table_style::set_edges};
+
+pub(super) fn commands() -> [CommandSpec; 2] {
+    [
+        CommandSpec::new(
+            "table.applyBorders",
+            "Apply table borders",
+            "Table Design › Borders",
+            apply_borders,
+        )
+        .params(r#"{"kind": "all|outside|inside|none|top|bottom|left|right", "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#)
+        .when(|session| {
+            formatting_restricted(session).or_else(|| {
+                session
+                    .sel
+                    .focus
+                    .path
+                    .cell()
+                    .is_none()
+                    .then_some("Select a table.")
+            })
+        }),
+        CommandSpec::new(
+            "table.paintBorder",
+            "Paint table border",
+            "Table Design › Borders",
+            paint_border,
+        )
+        .params(r#"{"page": n, "x": pt, "y": pt, "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#)
+        .when(formatting_restricted),
+    ]
+}
+
+fn formatting_restricted(session: &Session) -> Option<&'static str> {
+    session
+        .doc
+        .settings
+        .protect_formatting
+        .then_some("Formatting is limited to the document's styles.")
+}
+
+fn border(params: &Value) -> Border {
+    let style = params["style"]
+        .as_str()
+        .map_or(BorderStyle::Single, BorderStyle::from_ooxml);
+    if style == BorderStyle::None {
+        return Border::default();
+    }
+    Border {
+        style,
+        width: params["width"].as_f64().unwrap_or(0.5).clamp(0.25, 6.) as f32,
+        color: params["color"].as_str().and_then(Rgb::parse),
+        space: 0.,
+    }
+}
+
+fn touch_table(session: &mut Session, story: StoryRef, path: &Path) -> CmdResult {
+    for para in session.doc.para_paths(story) {
+        if para.0.len() > path.0.len() && para.0.starts_with(&path.0) {
+            session.doc.para_mut(story, &para)?.touch();
+        }
+    }
+    session.touch();
+    Ok(Value::Null)
+}
+
+fn apply_borders(session: &mut Session, params: &Value) -> CmdResult {
+    let kind = params["kind"].as_str().unwrap_or("all");
+    if !matches!(
+        kind,
+        "all" | "outside" | "inside" | "none" | "top" | "bottom" | "left" | "right"
+    ) {
+        return Err(CmdError::Params(format!(
+            "Unknown border placement {kind:?}."
+        )));
+    }
+    if session.cell_range().is_some() {
+        // Paragraph Borders also handles explicit cell blocks, including merged cells.
+        // Use its handler inside this command's existing undo checkpoint.
+        let run = session.registry.get("para.borders").unwrap().run;
+        return run(session, params);
+    }
+    let (path, _, _) = session
+        .sel
+        .focus
+        .path
+        .cell()
+        .ok_or_else(|| CmdError::Disabled("Select a table.".into()))?;
+    let story = session.sel.focus.story;
+    let table = session.doc.table_mut(story, &path)?;
+    let mut borders = table.props.borders.unwrap_or_default();
+    if matches!(kind, "inside" | "outside") {
+        borders = Borders::all(Border::default());
+    }
+    set_edges(&mut borders, kind, border(params))?;
+    table.props.borders = Some(borders);
+
+    let last_row = table.rows.len().saturating_sub(1);
+    for (r, row) in table.rows.iter_mut().enumerate() {
+        let last_cell = row.cells.len().saturating_sub(1);
+        for (c, cell) in row.cells.iter_mut().enumerate() {
+            let Some(borders) = &mut cell.props.borders else {
+                continue;
+            };
+            match kind {
+                "top" if r == 0 => borders.top = None,
+                "bottom" if r == last_row => borders.bottom = None,
+                "left" if c == 0 => borders.left = None,
+                "right" if c == last_cell => borders.right = None,
+                "all" | "none" | "inside" | "outside" => cell.props.borders = None,
+                _ => {}
+            }
+        }
+    }
+    touch_table(session, story, &path)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Side {
+    Top,
+    Left,
+    Bottom,
+    Right,
+}
+
+impl Side {
+    fn horizontal(self) -> bool {
+        matches!(self, Self::Top | Self::Bottom)
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            Self::Top => Self::Bottom,
+            Self::Left => Self::Right,
+            Self::Bottom => Self::Top,
+            Self::Right => Self::Left,
+        }
+    }
+
+    fn set(self, borders: &mut Borders, line: Border) {
+        *match self {
+            Self::Top => &mut borders.top,
+            Self::Left => &mut borders.left,
+            Self::Bottom => &mut borders.bottom,
+            Self::Right => &mut borders.right,
+        } = Some(line);
+    }
+}
+
+struct CellEdge<'a> {
+    story: StoryRef,
+    table: &'a Path,
+    row: usize,
+    cell: usize,
+    side: Side,
+    axis: f32,
+    span: (f32, f32),
+}
+
+fn page_edges(page: &Page) -> impl Iterator<Item = CellEdge<'_>> {
+    page.items
+        .iter()
+        .chain(&page.header)
+        .chain(&page.footer)
+        .filter_map(|item| match item {
+            Placed::Cell {
+                rect,
+                story,
+                table,
+                row,
+                cell,
+                covered: false,
+                ..
+            } => Some(
+                [
+                    (Side::Top, rect.y, (rect.x, rect.right())),
+                    (Side::Left, rect.x, (rect.y, rect.bottom())),
+                    (Side::Bottom, rect.bottom(), (rect.x, rect.right())),
+                    (Side::Right, rect.right(), (rect.y, rect.bottom())),
+                ]
+                .map(|(side, axis, span)| CellEdge {
+                    story: *story,
+                    table,
+                    row: *row,
+                    cell: *cell,
+                    side,
+                    axis,
+                    span,
+                }),
+            ),
+            _ => None,
+        })
+        .flatten()
+}
+
+fn nearest_edge(page: &Page, x: f32, y: f32) -> Option<CellEdge<'_>> {
+    page_edges(page)
+        .filter_map(|edge| {
+            let (along, across) = if edge.side.horizontal() {
+                (x, y)
+            } else {
+                (y, x)
+            };
+            let distance = (edge.axis - across).abs();
+            (distance <= 4. && along >= edge.span.0 && along <= edge.span.1)
+                .then_some((edge, distance))
+        })
+        .min_by(|(a, da), (b, db)| {
+            da.total_cmp(db)
+                .then_with(|| b.table.0.len().cmp(&a.table.0.len()))
+        })
+        .map(|(edge, _)| edge)
+}
+
+/// The painter's target, in page points, for the hover preview.
+pub fn border_segment(layout: &DocLayout, page: usize, x: f32, y: f32) -> Option<[(f32, f32); 2]> {
+    let edge = nearest_edge(layout.pages.get(page)?, x, y)?;
+    Some([edge.span.0, edge.span.1].map(|p| {
+        if edge.side.horizontal() {
+            (p, edge.axis)
+        } else {
+            (edge.axis, p)
+        }
+    }))
+}
+
+fn paint_border(session: &mut Session, params: &Value) -> CmdResult {
+    let (Some(page), Some(x), Some(y)) = (
+        params["page"]
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok()),
+        params["x"].as_f64(),
+        params["y"].as_f64(),
+    ) else {
+        return Err(CmdError::Params("A page and position are required.".into()));
+    };
+    let layout = session.layout();
+    let Some(page) = layout.pages.get(page) else {
+        return Ok(Value::Null);
+    };
+    let Some(edge) = nearest_edge(page, x as f32, y as f32) else {
+        return Ok(Value::Null);
+    };
+    // Facing edges can have distinct borders. Update both so a neighbor's old
+    // border does not win when the layout resolves the shared line.
+    let facing = page_edges(page).filter(|other| {
+        other.story == edge.story
+            && other.table == edge.table
+            && other.side == edge.side.opposite()
+            && (other.axis - edge.axis).abs() < 0.25
+            && other.span.0 < edge.span.1
+            && other.span.1 > edge.span.0
+    });
+    let table = session.doc.table_mut(edge.story, edge.table)?;
+    let line = border(params);
+    let rtl = table.props.bidi_visual;
+    for (r, c, side) in facing
+        .map(|e| (e.row, e.cell, e.side))
+        .chain(std::iter::once((edge.row, edge.cell, edge.side)))
+    {
+        if let Some(cell) = table.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
+            let side = if rtl && !side.horizontal() {
+                side.opposite()
+            } else {
+                side
+            };
+            side.set(cell.props.borders.get_or_insert_default(), line);
+        }
+    }
+    touch_table(session, edge.story, edge.table)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        doc::{Document, Table},
+        editor_session,
+    };
+    use serde_json::json;
+
+    fn session() -> Session {
+        let mut session = editor_session(Document::new());
+        session
+            .run("insert.table", &json!({"cols":2,"rows":2}))
+            .unwrap();
+        session
+    }
+
+    fn table(session: &Session) -> &Table {
+        let focus = &session.sel.focus;
+        let (path, _, _) = focus.path.cell().unwrap();
+        session.doc.table(focus.story, &path).unwrap()
+    }
+
+    #[test]
+    fn styled_borders_target_table_or_selected_cell_block() {
+        let mut session = session();
+        let outside = json!({"kind":"outside","style":"dotted","width":2.,"color":"821048"});
+        session.run("table.applyBorders", &outside).unwrap();
+        let borders = table(&session).props.borders.unwrap();
+        assert_eq!(borders.left, Some(border(&outside)));
+        assert_eq!(borders.inside_v, Some(Border::default()));
+
+        session.run("table.selectRow", &json!({})).unwrap();
+        let all = json!({"kind":"all","style":"double"});
+        session.run("table.applyBorders", &all).unwrap();
+        assert_eq!(table(&session).props.borders, Some(borders));
+        assert_eq!(
+            table(&session).rows[0].cells[0].props.borders.unwrap().top,
+            Some(border(&all))
+        );
+        assert_eq!(
+            table(&session).rows[1].cells[0].props.borders.unwrap().left,
+            None
+        );
+        session.run("edit.undo", &json!({})).unwrap();
+        assert!(table(&session).rows[0].cells[0].props.borders.is_none());
+    }
+
+    #[test]
+    fn moved_table_retains_dimensions_and_border_style_in_docx() -> anyhow::Result<()> {
+        let mut session = session();
+        session.run("table.columnWidth", &json!({"width":100.}))?;
+        session.run("table.rowHeight", &json!({"height":36.}))?;
+        let pen = json!({"kind":"all","style":"dashed","width":1.5,"color":"336699"});
+        session.run("table.applyBorders", &pen)?;
+        let (path, ..) = session.sel.focus.path.cell().unwrap();
+        let (handle, _) = crate::table_mouse::caret_handles(
+            &session.layout(),
+            &session.doc,
+            StoryRef::Body,
+            &path,
+            0,
+        );
+        let handle = handle.unwrap();
+        let (x, y) = (handle.x + handle.w / 2., handle.y + handle.h / 2.);
+        session.run(
+            "table.moveDrag",
+            &json!({"page":0,"x":x,"y":y,"toX":x+12.,"toY":y+25.}),
+        )?;
+        let dir = tempfile::tempdir()?;
+        let file = dir.path().join("table.docx");
+        crate::Storage::default().save(&file, &session.doc, true)?;
+        let (_, doc) = crate::Storage::open(&file, std::fs::read(&file)?)?;
+        let table = doc.body.iter().find_map(|block| block.as_table()).unwrap();
+        assert!(table.props.float.is_some());
+        assert_eq!(table.grid[0], 100.);
+        assert_eq!(table.rows[0].props.height, Some(36.));
+        assert_eq!(table.props.borders.unwrap().top, Some(border(&pen)));
+        Ok(())
+    }
+
+    #[test]
+    fn painting_a_shared_border_updates_both_cells_and_undoes_once() {
+        let mut session = session();
+        let layout = session.layout();
+        let page = &layout.pages[0];
+        let rect = page
+            .items
+            .iter()
+            .find_map(|item| match item {
+                Placed::Cell {
+                    rect,
+                    row: 0,
+                    cell: 0,
+                    ..
+                } => Some(rect),
+                _ => None,
+            })
+            .unwrap();
+        let (x, y) = (rect.right(), rect.y + rect.h / 2.);
+        assert_eq!(
+            border_segment(&layout, 0, x, y),
+            Some([(x, rect.y), (x, rect.bottom())])
+        );
+
+        let pen = json!({"page":0,"x":x,"y":y,"style":"dashed","width":1.5,"color":"336699"});
+        let selection = session.sel.clone();
+        let old = table(&session).rows[0].cells[1].props.borders;
+        session.run("table.paintBorder", &pen).unwrap();
+        assert_eq!(session.sel, selection);
+        let cells = &table(&session).rows[0].cells;
+        assert_eq!(cells[0].props.borders.unwrap().right, Some(border(&pen)));
+        assert_eq!(cells[1].props.borders.unwrap().left, Some(border(&pen)));
+        session.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(table(&session).rows[0].cells[1].props.borders, old);
+    }
+}

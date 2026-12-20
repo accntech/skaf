@@ -1,4 +1,4 @@
-//! Scales and handles for editing a Word page's margins, indents and tab stops.
+//! Scales and handles for editing a Word page's margins, indents, tab stops and table columns.
 mod tabs;
 
 use super::*;
@@ -403,7 +403,7 @@ fn indent_specs(p: &ResolvedPara, track: tabs::Track) -> [Spec; 4] {
 }
 
 enum Axis {
-    Horizontal { width: Pixels },
+    Horizontal { width: Pixels, markers: Vec<Pixels> },
     Vertical { page: usize },
 }
 
@@ -434,11 +434,17 @@ fn ticks(
     let last = ((f32::from(visible.end) + 0.01) / step).floor() as i32;
     (first..=last).map(move |i| {
         let at = px(i as f32 * step);
-        let outside = matches!(axis, Axis::Horizontal { width } if at < px(0.) || at > width);
+        let outside = matches!(axis, Axis::Horizontal { width, .. } if at < px(0.) || at > width);
         // Keep centered labels clear of the shaded bands and their grips.
-        let in_margin = at - px(8.) < text.start || at + px(8.) > text.end;
         let major = !outside && i % (divisions * every) == 0;
-        let length = if major && !in_margin {
+        let clearance = px(if i / divisions >= 10 { 13. } else { 10. });
+        let show_label = major
+            && i != 0
+            && at - px(8.) >= text.start
+            && at + px(8.) <= text.end
+            && !matches!(&axis, Axis::Horizontal { markers, .. }
+                if markers.iter().any(|x| (*x - at).abs() < clearance));
+        let length = if show_label {
             3.
         } else if (2 * i) % divisions == 0 {
             10.
@@ -461,7 +467,7 @@ fn ticks(
                 Axis::Vertical { page, .. } => format!("word-ruler-y-{page}-{label}"),
                 Axis::Horizontal { .. } => format!("word-ruler-x-{label}"),
             });
-            if in_margin || i == 0 {
+            if !show_label {
                 return d;
             }
             d.child(
@@ -690,8 +696,63 @@ fn guide_color(c: ui::Colors) -> Rgba {
     }
 }
 
+fn column_marker(
+    column: table::RulerColumn,
+    index: usize,
+    zoom: f32,
+    c: ui::Colors,
+    cx: &Context<Editor>,
+) -> Stateful<Div> {
+    let line = column.line;
+    let active = column.active;
+    let ink = if active { c.accent } else { c.fg.opacity(0.75) };
+    let fill = c.bg.blend(ink.opacity(if active { 0.2 } else { 0.11 }));
+    let label = if line == 0 {
+        "Table start".to_string()
+    } else {
+        format!("Resize column {line} · Double-click to fit")
+    };
+    column
+        .target(index, cx)
+        .id(("word-ruler-column", line))
+        .debug_selector(move || format!("word-ruler-column-{line}"))
+        .left(px(column.x * zoom - 6.))
+        .top_0()
+        .w(px(12.))
+        .h(px(BASELINE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
+        .child(
+            div()
+                .w(px(10.))
+                .h(px(18.))
+                .rounded(px(2.))
+                .border_1()
+                .border_color(if active { ink } else { c.muted })
+                .bg(fill)
+                .hover(|s| {
+                    s.border_color(c.accent)
+                        .bg(c.bg.blend(c.accent.opacity(0.18)))
+                })
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(2.))
+                .children((0..2).map(|_| {
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .children((0..5).map(|_| div().size(px(1.)).bg(ink)))
+                })),
+        )
+}
+
 fn horizontal(
     width: Pixels,
+    columns: Vec<table::RulerColumn>,
     tab: &WordTab,
     layout: &DocLayout,
     c: ui::Colors,
@@ -730,6 +791,7 @@ fn horizontal(
         .children(ticks(
             Axis::Horizontal {
                 width: sheet.size.width,
+                markers: columns.iter().map(|col| px(col.x * zoom)).collect(),
             },
             -at..width - at,
             left..right,
@@ -783,7 +845,14 @@ fn horizontal(
             strip = strip.child(ruler_handle(drag.spec, index, section, tab, c, cx));
         }
     }
-    strip = strip.children(edges.map(|spec| ruler_handle(spec, index, section, tab, c, cx)));
+    // A table edge takes precedence where it coincides with a page margin.
+    strip = strip
+        .children(edges.map(|spec| ruler_handle(spec, index, section, tab, c, cx)))
+        .children(
+            columns
+                .into_iter()
+                .map(|col| column_marker(col, index, zoom, c, cx)),
+        );
     div()
         .id("word-ruler-horizontal")
         .debug_selector(|| "word-ruler-horizontal".into())
@@ -794,6 +863,7 @@ fn horizontal(
         .h(px(TOP))
         .group(RULER_GROUP)
         .occlude()
+        .on_mouse_move(cx.listener(Editor::move_table_transform))
         .on_mouse_move(cx.listener(Editor::move_word_ruler))
         .bg(surface(c))
         .child(
@@ -847,6 +917,7 @@ pub(super) fn frame(
     tab: &WordTab,
     layout: &DocLayout,
     viewport: Size<Pixels>,
+    columns: Vec<table::RulerColumn>,
     c: ui::Colors,
     cx: &Context<Editor>,
 ) -> Div {
@@ -919,8 +990,24 @@ pub(super) fn frame(
                 ))
                 .children(edges.map(|spec| ruler_handle(spec, index, page.section, tab, c, cx)))
         }));
+    let column_guide = columns
+        .iter()
+        .find(|col| col.active)
+        .map(|col| tab.stack.sheet(tab.view.page).left() + offset.x + px(col.x * zoom));
     body.child(rail)
-        .child(horizontal(viewport.width, tab, layout, c, cx))
+        .child(horizontal(viewport.width, columns, tab, layout, c, cx))
+        .when_some(column_guide, |body, x| {
+            body.child(
+                div()
+                    .absolute()
+                    .debug_selector(|| "word-ruler-guide".into())
+                    .left(x)
+                    .top(px(TOP))
+                    .bottom_0()
+                    .w(px(1.))
+                    .bg(guide_color(c)),
+            )
+        })
         // The selector covers the corner of the horizontal strip. Draw the
         // vertical rule last so it reaches the baseline through that corner.
         .child(

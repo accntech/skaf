@@ -1175,6 +1175,8 @@ fn capture_word() -> anyhow::Result<()> {
         ("docs-link", 390., 740., false),
         ("docs-link-dark", 1100., 760., true),
         ("table-format", 1200., 900., false),
+        ("table-format-layout", 1200., 1000., false),
+        ("table-format-layout-dark", 926., 880., true),
         ("table-format-dark", 1100., 860., true),
         ("table-format-compact", 390., 780., false),
         ("table-format-narrow", 926., 820., false),
@@ -1226,6 +1228,9 @@ fn capture_word() -> anyhow::Result<()> {
                     table::populate(&mut s, dark);
                 }
                 editor.add_word(Default::default(),s.doc,w,cx);
+                if name.starts_with("table-format-layout") {
+                    editor.word_mut().unwrap().preview_table_layout();
+                }
                 if name.starts_with("table-format") && width > 760. {
                     editor.word_mut().unwrap().set_zoom(crate::Zoom::Width);
                 }

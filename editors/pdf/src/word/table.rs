@@ -4,6 +4,11 @@ use serde_json::json;
 use skaf_docs::{MAX_TABLE_ROWS, doc::table::MAX_COLS, table_draw};
 use ui::{action_button, field, input_height, numeric_input};
 
+mod controls;
+mod movement;
+pub(super) use controls::BAR_HEIGHT;
+pub(super) use movement::{RulerColumn, track};
+
 const COLS: usize = 10;
 const ROWS: usize = 8;
 
@@ -19,12 +24,15 @@ enum Mode {
     Grid,
     Custom([Entity<InputState>; 2]),
     Draw(Option<Drag>),
+    Pen(controls::Pen, Option<(usize, Point<f32>)>),
 }
 
 pub(super) struct Picker {
     pub(super) focus: FocusHandle,
     size: Dimensions,
     mode: Mode,
+    pub(super) layout: bool,
+    transform: Option<movement::Transform>,
 }
 
 impl Picker {
@@ -33,15 +41,21 @@ impl Picker {
             focus: cx.focus_handle().tab_stop(true),
             size: FIRST,
             mode: Mode::Grid,
+            layout: false,
+            transform: None,
         }
     }
 
     pub(super) fn reset(&mut self) {
+        self.transform = None;
         self.mode = Mode::Grid;
         self.size = FIRST;
     }
 
     pub(super) fn cancel(&mut self) -> bool {
+        if self.transform.take().is_some() {
+            return true;
+        }
         if matches!(self.mode, Mode::Grid) {
             return false;
         }

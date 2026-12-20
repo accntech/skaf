@@ -18,7 +18,9 @@ mod picture;
 mod replies;
 mod storage;
 mod strict;
+mod table;
 pub use storage::Storage;
+pub use table::border_segment as table_border_segment;
 use wordcraft_engine::{CommandSpec, Registry};
 pub use wordcraft_engine::{
     Selection, Session,
@@ -26,7 +28,7 @@ pub use wordcraft_engine::{
         insert::{MAX_TABLE_ROWS, selection_is_one_line},
         objects::object_selection,
         para::selection_para,
-        table_draw,
+        table_draw, table_mouse, table_resize,
     },
     doc, layout, render,
 };
@@ -58,6 +60,7 @@ pub fn editor_session(document: doc::Document) -> Session {
         "Home › Paragraph",
         lists::define_style,
     ));
+    commands.extend(table::commands());
     commands.push(picture::order_command());
     commands.push(picture::correction_command());
     session.registry = Registry::new(commands).into();

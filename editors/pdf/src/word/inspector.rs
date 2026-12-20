@@ -7,6 +7,7 @@ mod formatting;
 mod picture;
 mod table_format;
 pub(super) use picture::{PictureInputs, PictureView};
+pub(super) use table_format::{BorderPen, layout::Fields as TableFields};
 mod link;
 pub(super) use link::LinkInputs;
 mod numbers;
@@ -75,7 +76,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         DocsPanel::Find => "Find in document",
         Properties => "Properties",
         Table => "Table",
-        TableFormat => "Table Format",
+        TableFormat => "Table properties",
         Link => "Link",
         Notes => "Footnotes & endnotes",
         Header => "Header & footer",
@@ -91,6 +92,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
+        self.sync_table_layout_fields(window, cx);
         if let Some(tab) = self.word_mut()
             && tab.panel == Link
             && let Some(inputs) = &mut tab.link_inputs
@@ -107,6 +109,7 @@ impl Editor {
             Picture => self.word_picture_controls(tab, c, cx),
             Format => self.word_format_controls(tab, layout, compact, c, window, cx),
             Table => tab.table.panel(tab, width, c, window, cx),
+            TableFormat if tab.table.layout => self.table_layout_controls(tab, c, window, cx),
             TableFormat => self.word_table_format(tab, c, cx),
             Link => tab.link_inputs.as_ref().map_or_else(div, |inputs| {
                 inputs.panel(tab.command_enabled("insert.link"), c, cx)
@@ -164,6 +167,9 @@ impl Editor {
                         .text_color(c.muted),
                     ),
             )
+            .when(panel == TableFormat, |root| {
+                root.child(tab.table.tabs(c, cx))
+            })
             .when(panel == Picture, |root| {
                 root.child(self.picture_tabs(tab, c, cx))
             })

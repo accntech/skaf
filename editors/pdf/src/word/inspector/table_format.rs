@@ -1,12 +1,65 @@
 //! Contextual table tools. Opening the inspector must leave the cell caret intact.
 use super::*;
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use skaf_docs::doc::{
     StyleKind,
-    props::{Rgb, VAlign},
+    props::{BorderStyle, Rgb},
 };
 use ui::surface::SurfaceExt as _;
 
+pub(in crate::word) mod layout;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::word) struct BorderPen {
+    line: BorderStyle,
+    width: f32,
+    color: Rgb,
+}
+
+impl Default for BorderPen {
+    fn default() -> Self {
+        Self {
+            line: BorderStyle::Single,
+            width: 0.5,
+            color: Rgb(0, 0, 0),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum PenOption {
+    Preset(BorderPen),
+    Line(BorderStyle),
+    Weight(f32),
+    Color(Rgb),
+}
+
+impl PenOption {
+    fn apply(self, pen: &mut BorderPen) {
+        match self {
+            Self::Preset(preset) => *pen = preset,
+            Self::Line(line) => pen.line = line,
+            Self::Weight(width) => pen.width = width,
+            Self::Color(color) => pen.color = color,
+        }
+    }
+
+    fn selected(self, pen: BorderPen) -> bool {
+        let mut candidate = pen;
+        self.apply(&mut candidate);
+        candidate == pen
+    }
+}
+
 impl WordTab {
+    pub(in crate::word) fn border_params(&self) -> Value {
+        json!({
+            "style": self.border_pen.line.ooxml(),
+            "width": self.border_pen.width,
+            "color": self.border_pen.color.hex(),
+        })
+    }
+
     pub(in crate::word) fn show_table_panel(&mut self, compact: bool) {
         if self.panel != TableFormat {
             self.previous_table_panel = Some((
@@ -38,17 +91,20 @@ fn swatch(Rgb(r, g, b): Rgb) -> Rgba {
 fn style_sample(header: Option<Rgb>, band: Option<Rgb>) -> Div {
     let edge = band.map_or(rgb(0x989898), swatch);
     col()
-        .w(px(30.))
-        .h(px(23.))
+        .w(px(35.))
+        .h(px(25.))
         .bg(edge)
         .p(px(1.))
         .gap(px(1.))
         .children([header, band, None, band].map(|fill| {
             row().flex_1().gap(px(1.)).children((0..3).map(|_| {
-                div()
+                row()
                     .flex_1()
                     .h_full()
+                    .items_center()
+                    .justify_center()
                     .bg(fill.map_or(rgb(0xffffff), swatch))
+                    .child(div().w(px(5.)).h(px(1.)).bg(rgb(0x262626)))
             }))
         }))
 }
@@ -106,7 +162,8 @@ impl Editor {
                 button(id, label.clone().into(), "table.style", json!({"style":id}))
                     .tip(label)
                     .selected(current == id)
-                    .size(px(38.))
+                    .w(px(43.))
+                    .h(px(34.))
                     .child(style_sample(sample.header_fill, sample.band_fill)),
             )
         })
@@ -121,7 +178,7 @@ impl Editor {
                 }),
             )
             .enabled(tab.command_enabled("table.look"))
-            .h(px(28.))
+            .h(px(25.))
             .text_size(px(12.))
         };
         let borders = props
@@ -149,8 +206,8 @@ impl Editor {
                     button(
                         kind,
                         format!("{label} table borders").into(),
-                        "table.borders",
-                        json!({"kind":kind}),
+                        "table.applyBorders",
+                        border_placement(tab, kind),
                     )
                     .selected(selected)
                     .flex_1()
@@ -192,72 +249,6 @@ impl Editor {
                             }),
                     )
             }));
-        let valign = cell
-            .props
-            .valign
-            .or_else(|| {
-                let style = style.as_ref()?;
-                let parts = skaf_docs::doc::styles::PartSet::of_cell(
-                    &props.look,
-                    (
-                        style.parts.band_size.unwrap_or(0),
-                        style.parts.col_band_size.unwrap_or(0),
-                    ),
-                    (r, table.rows.len()),
-                    (table.grid_col(r, col_index), cell.span(), table.cols()),
-                );
-                parts
-                    .iter()
-                    .filter_map(|part| style.part(part).v_align)
-                    .last()
-            })
-            .unwrap_or_default();
-        let alignment = row().gap(px(3.)).children(
-            [
-                ("Top", VAlign::Top),
-                ("Middle", VAlign::Center),
-                ("Bottom", VAlign::Bottom),
-            ]
-            .map(|(label, value)| {
-                button(
-                    label,
-                    label.into(),
-                    "table.properties",
-                    json!({"valign":value}),
-                )
-                .outline()
-                .selected(valign == value)
-                .h(px(32.))
-                .flex_1()
-                .child(label)
-            }),
-        );
-        let autofit = row().gap(px(3.)).children(
-            [
-                ("Contents", "contents", "Fit columns to contents"),
-                ("Page", "window", "Fit table to page width"),
-                ("Fixed", "fixed", "Keep current column widths"),
-            ]
-            .map(|(label, mode, tip)| {
-                button(mode, tip.into(), "table.autofit", json!({"mode":mode}))
-                    .tip(tip)
-                    .outline()
-                    .h(px(32.))
-                    .flex_grow(1.)
-                    .px(px(6.))
-                    .child(label)
-            }),
-        );
-        let insert = |label: &'static str, symbol, command| {
-            button(command, label.into(), command, json!({}))
-                .outline()
-                .h(px(32.))
-                .flex_1()
-                .text_size(px(12.))
-                .gap(px(3.))
-                .child(icon(symbol, 14.))
-                .child(label)
-        };
         col()
             .debug_selector(|| "word-table-format".into())
             .flex_none()
@@ -281,39 +272,254 @@ impl Editor {
                         ))
                         .child(
                             row()
-                                .flex_wrap()
-                                .justify_between()
-                                .child(look("headerRow", "Header row", props.look.header_row))
-                                .child(look("bandedRows", "Banded rows", props.look.banded_rows)),
+                                .gap(px(6.))
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .child(look(
+                                            "headerRow",
+                                            "Header row",
+                                            props.look.header_row,
+                                        ))
+                                        .child(look("totalRow", "Total row", props.look.total_row))
+                                        .child(look(
+                                            "bandedRows",
+                                            "Banded rows",
+                                            props.look.banded_rows,
+                                        )),
+                                )
+                                .child(
+                                    col()
+                                        .flex_1()
+                                        .child(look(
+                                            "firstColumn",
+                                            "First column",
+                                            props.look.first_column,
+                                        ))
+                                        .child(look(
+                                            "lastColumn",
+                                            "Last column",
+                                            props.look.last_column,
+                                        ))
+                                        .child(look(
+                                            "bandedColumns",
+                                            "Banded columns",
+                                            props.look.banded_columns,
+                                        )),
+                                ),
                         ),
                 )
             })
-            .child(section("Table borders", c).child(borders))
             .child(section("Cell shading", c).child(shading))
-            .child(section("Vertical alignment", c).child(alignment))
-            .child(section("AutoFit", c).child(autofit))
             .child(
-                section("Insert", c)
+                section("Table borders", c)
+                    .child(self.border_pen_controls(tab, c, cx))
+                    .child(borders)
                     .child(
-                        row()
-                            .gap(px(4.))
-                            .child(insert("Row above", "arrow-up", "table.insertRowAbove"))
-                            .child(insert("Row below", "arrow-down", "table.insertRowBelow")),
-                    )
-                    .child(
-                        row()
-                            .gap(px(4.))
-                            .child(insert(
-                                "Column left",
-                                "arrow-left",
-                                "table.insertColumnLeft",
-                            ))
-                            .child(insert(
-                                "Column right",
-                                "arrow-right",
-                                "table.insertColumnRight",
-                            )),
+                        self.word_choice(
+                            "word-table-border-placement",
+                            "Border placement",
+                            "Apply to an edge".into(),
+                            "table.applyBorders",
+                            [
+                                ("Top border", "top"),
+                                ("Bottom border", "bottom"),
+                                ("Left border", "left"),
+                                ("Right border", "right"),
+                            ]
+                            .into_iter()
+                            .map(|(label, kind)| (label.into(), border_placement(tab, kind), false))
+                            .collect(),
+                            cx,
+                        ),
                     ),
             )
     }
+
+    fn border_pen_controls(&self, tab: &WordTab, c: Colors, cx: &Context<Self>) -> Div {
+        let pen = tab.border_pen;
+        let line_styles = [
+            ("Solid", BorderStyle::Single),
+            ("Dashed", BorderStyle::Dashed),
+            ("Dotted", BorderStyle::Dotted),
+            ("Dash dot", BorderStyle::DotDash),
+            ("Double", BorderStyle::Double),
+            ("Triple", BorderStyle::Triple),
+            ("Wave", BorderStyle::Wave),
+        ];
+        let line_name = line_styles
+            .iter()
+            .find(|(_, line)| *line == pen.line)
+            .map_or("Solid", |(name, _)| *name);
+        let colors = [
+            ("Black", Rgb(0, 0, 0)),
+            ("Gray", Rgb(107, 114, 128)),
+            ("White", Rgb(255, 255, 255)),
+            ("Blue", Rgb(37, 99, 206)),
+            ("Green", Rgb(35, 125, 76)),
+            ("Orange", Rgb(195, 85, 21)),
+            ("Red", Rgb(185, 46, 46)),
+            ("Purple", Rgb(106, 67, 173)),
+        ];
+        let presets = [
+            ("Fine solid", BorderStyle::Single, 0.5),
+            ("Bold solid", BorderStyle::Single, 2.),
+            ("Dashed", BorderStyle::Dashed, 0.75),
+            ("Dotted", BorderStyle::Dotted, 0.75),
+            ("Double rule", BorderStyle::Double, 1.5),
+        ];
+        col()
+            .gap(px(4.))
+            .child(
+                row()
+                    .gap(px(4.))
+                    .child(
+                        self.border_pen_menu(
+                            ("word-table-border-styles", "Border styles"),
+                            tab,
+                            div().child("Border styles"),
+                            presets
+                                .into_iter()
+                                .map(|(name, line, width)| {
+                                    (
+                                        name.into(),
+                                        PenOption::Preset(BorderPen { line, width, ..pen }),
+                                    )
+                                })
+                                .collect(),
+                            cx,
+                        ),
+                    )
+                    .child(
+                        self.border_pen_menu(
+                            ("word-table-pen-color", "Pen color"),
+                            tab,
+                            row()
+                                .gap(px(5.))
+                                .items_center()
+                                .child(div().size(px(13.)).squircle_frame(
+                                    px(3.),
+                                    swatch(pen.color),
+                                    c.line,
+                                ))
+                                .child("Pen color"),
+                            colors
+                                .into_iter()
+                                .map(|(name, color)| (name.into(), PenOption::Color(color)))
+                                .collect(),
+                            cx,
+                        ),
+                    ),
+            )
+            .child(
+                row()
+                    .gap(px(4.))
+                    .child(
+                        self.border_pen_menu(
+                            ("word-table-border-line", "Border line"),
+                            tab,
+                            row()
+                                .gap(px(5.))
+                                .items_center()
+                                .child(line_sample(pen.line, c.fg))
+                                .child(line_name),
+                            line_styles
+                                .into_iter()
+                                .map(|(name, line)| (name.into(), PenOption::Line(line)))
+                                .collect(),
+                            cx,
+                        ),
+                    )
+                    .child(
+                        self.border_pen_menu(
+                            ("word-table-border-weight", "Border weight"),
+                            tab,
+                            div().child(format!("{} pt", pen.width)),
+                            [0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.]
+                                .map(|width| (format!("{width} pt"), PenOption::Weight(width)))
+                                .to_vec(),
+                            cx,
+                        ),
+                    ),
+            )
+    }
+
+    fn border_pen_menu(
+        &self,
+        (id, label): (&'static str, &'static str),
+        tab: &WordTab,
+        face: Div,
+        options: Vec<(String, PenOption)>,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let entity = cx.weak_entity();
+        let id_at_open = self.words.active;
+        let pen = tab.border_pen;
+        div().flex_1().min_w_0().child(
+            Button::new(id, label)
+                .debug_selector(move || id.into())
+                .outline()
+                .tip(label)
+                .enabled(tab.command_enabled("table.applyBorders"))
+                .w_full()
+                .h(px(29.))
+                .px(px(6.))
+                .gap(px(3.))
+                .justify_between()
+                .text_size(px(12.))
+                .child(face)
+                .child(icon("chevron-down", 11.))
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu.accessibility_label(label);
+                    for (name, option) in &options {
+                        let entity = entity.clone();
+                        let option = *option;
+                        menu = menu.item(
+                            PopupMenuItem::new(name.clone())
+                                .checked(option.selected(pen))
+                                .on_click(move |_, _, cx| {
+                                    _ = entity.update(cx, |editor, cx| {
+                                        if editor.words.active == id_at_open
+                                            && let Some(tab) = editor.word_mut()
+                                            && tab.command_enabled("table.applyBorders")
+                                        {
+                                            option.apply(&mut tab.border_pen);
+                                            cx.notify();
+                                        }
+                                    });
+                                }),
+                        );
+                    }
+                    menu
+                }),
+        )
+    }
+}
+
+fn border_placement(tab: &WordTab, kind: &str) -> Value {
+    let mut params = tab.border_params();
+    params["kind"] = json!(kind);
+    params
+}
+
+fn line_sample(style: BorderStyle, ink: Rgba) -> Div {
+    let rule = || div().h(px(1.)).w_full().bg(ink);
+    let broken = |lengths: &[f32]| {
+        row()
+            .gap(px(2.))
+            .children(lengths.iter().map(|n| div().w(px(*n)).h(px(1.)).bg(ink)))
+    };
+    col()
+        .w(px(22.))
+        .gap(px(1.))
+        .items_center()
+        .children(match style {
+            BorderStyle::Double => vec![rule(), rule()],
+            BorderStyle::Triple => vec![rule(), rule(), rule()],
+            BorderStyle::Dotted => vec![broken(&[2., 2., 2., 2., 2.])],
+            BorderStyle::Dashed => vec![broken(&[6., 6., 6.])],
+            BorderStyle::DotDash => vec![broken(&[2., 6., 2., 6.])],
+            BorderStyle::Wave => vec![div().line_height(px(8.)).child("∿∿")],
+            _ => vec![rule()],
+        })
 }
