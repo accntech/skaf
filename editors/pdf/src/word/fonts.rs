@@ -1,10 +1,7 @@
 //! Search the installed families without changing the Word selection until confirmation.
 use super::*;
-use gpui_component::{
-    ActiveTheme as _, IconName, IndexPath, Sizable as _,
-    list::{List, ListDelegate, ListEvent, ListItem, ListState},
-    popover::Popover,
-};
+use gpui_base::actions::{Confirm, SelectDown, SelectUp};
+use gpui_component::{ActiveTheme as _, menu::MenuSurfaces, popover::Popover, scroll::Scrollbar};
 use nucleo_matcher::{
     Matcher, Utf32String,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
@@ -12,8 +9,19 @@ use nucleo_matcher::{
 use unicode_segmentation::UnicodeSegmentation as _;
 
 const INSET: Pixels = px(4.);
+const ROW_HEIGHT: Pixels = px(36.);
+const SEARCH_HEIGHT: Pixels = px(32.);
+const SAMPLE: &str = "Aa";
+const SAMPLE_WIDTH: Pixels = px(36.);
 
-pub(super) type Picker = Entity<ListState<FontList>>;
+pub(super) type Picker = Entity<FontPicker>;
+
+pub(super) struct FontPicker {
+    list: FontList,
+    query: Entity<InputState>,
+    scroll: UniformListScrollHandle,
+    active: usize,
+}
 
 struct Family {
     name: SharedString,
@@ -26,7 +34,7 @@ struct Match {
     positions: Vec<u32>,
 }
 
-pub(super) struct FontList {
+struct FontList {
     families: Vec<Family>,
     current: String,
     matches: Vec<Match>,
@@ -85,8 +93,12 @@ impl FontList {
         }
     }
 
-    fn name(&self, ix: IndexPath) -> Option<SharedString> {
-        Some(self.families[self.matches.get(ix.row)?.index].name.clone())
+    fn current_index(&self) -> Option<usize> {
+        self.matches.iter().position(|m| {
+            self.families[m.index]
+                .name
+                .eq_ignore_ascii_case(&self.current)
+        })
     }
 }
 
@@ -105,104 +117,217 @@ fn highlight_ranges<'a>(
         })
 }
 
-fn preview_label(name: SharedString, width: Pixels) -> Div {
-    // Some icon fonts give every letter in their own name zero advance.
-    div()
-        .truncate()
-        .when(width > px(0.), |label| label.font_family(name))
+impl Focusable for FontPicker {
+    fn focus_handle(&self, cx: &App) -> FocusHandle {
+        self.query.focus_handle(cx)
+    }
 }
 
-impl ListDelegate for FontList {
-    type Item = ListItem;
+impl EventEmitter<SharedString> for FontPicker {}
 
-    fn perform_search(
-        &mut self,
-        query: &str,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) -> Task<()> {
-        self.search(query);
-        Task::ready(())
+impl FontPicker {
+    fn new(list: FontList, w: &mut Window, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| InputState::new(w, cx).placeholder("Search fonts"));
+        cx.subscribe(&query, |picker, input, event, cx| {
+            if matches!(event, InputEvent::Change) {
+                let value = input.read(cx).value();
+                picker.list.search(&value);
+                picker.reset_cursor(value.trim().is_empty());
+                cx.notify();
+            }
+        })
+        .detach();
+        let mut picker = Self {
+            list,
+            query,
+            scroll: UniformListScrollHandle::new(),
+            active: 0,
+        };
+        picker.reset_cursor(true);
+        picker
     }
 
-    fn items_count(&self, _: usize, _: &App) -> usize {
-        self.matches.len()
+    fn reset_cursor(&mut self, show_current: bool) {
+        let (index, strategy) = if show_current {
+            (
+                self.list.current_index().unwrap_or_default(),
+                ScrollStrategy::Center,
+            )
+        } else {
+            (0, ScrollStrategy::Top)
+        };
+        self.active = index;
+        self.scroll.scroll_to_item_strict(index, strategy);
     }
 
-    fn item_accessibility_label(&self, ix: IndexPath, _: &App) -> Option<SharedString> {
-        self.name(ix)
+    fn step(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let count = self.list.matches.len();
+        if count == 0 {
+            return;
+        }
+        self.active = (self.active + if forward { 1 } else { count - 1 }) % count;
+        self.scroll
+            .scroll_to_item(self.active, ScrollStrategy::Nearest);
+        cx.notify();
     }
 
-    fn render_item(
-        &mut self,
-        ix: IndexPath,
-        w: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> Option<ListItem> {
-        let name = self.name(ix)?;
-        let font_size = px(14.);
+    fn option(&self, ix: usize, w: &mut Window, cx: &Context<Self>) -> Stateful<Div> {
+        let c = ui::palette(cx);
+        let matched = &self.list.matches[ix];
+        let name = self.list.families[matched.index].name.clone();
+        let current = name.eq_ignore_ascii_case(&self.list.current);
         let style = HighlightStyle {
             color: Some(cx.theme().list_highlight_foreground),
             font_weight: Some(FontWeight::BOLD),
             ..Default::default()
         };
-        let ranges = highlight_ranges(&name, &self.matches[ix.row].positions);
-        let text =
-            StyledText::new(name.clone()).with_highlights(ranges.map(|range| (range, style)));
-        // These legacy fonts map Latin letters to pictures. Keep a readable label
-        // beside the preview so the highlighted matches still identify the font.
-        let label = if matches!(
-            name.as_str(),
-            "Webdings" | "Wingdings" | "Wingdings 2" | "Wingdings 3"
-        ) {
-            row().gap(px(10.)).child(text).child(
+        let ranges = highlight_ranges(&name, &matched.positions);
+        let label = StyledText::new(name.clone()).with_highlights(ranges.map(|r| (r, style)));
+        // Keep the family name readable even for symbol and zero-advance fonts.
+        let mut run = w.text_style().to_run(SAMPLE.len());
+        run.font.family = name.clone();
+        let size = px(20.);
+        let preview = w.text_system().layout_line(SAMPLE, size, &[run], None);
+        let sample = row()
+            .flex_none()
+            .w(SAMPLE_WIDTH)
+            .justify_center()
+            .overflow_hidden()
+            .text_size(size * (SAMPLE_WIDTH / preview.width.max(SAMPLE_WIDTH)))
+            .line_height(px(26.))
+            .when_else(
+                preview.width > px(0.),
+                |s| s.font_family(name.clone()).child(SAMPLE),
+                |s| s.text_color(c.muted).child("–"),
+            );
+        let fill = if current {
+            c.tint.into()
+        } else {
+            transparent_black()
+        };
+        let outline = if ix == self.active && !current {
+            c.ring.into()
+        } else {
+            transparent_black()
+        };
+        row()
+            .id(("word-font-option", ix))
+            .debug_selector(move || format!("word-font-option-{ix}"))
+            .role(Role::ListBoxOption)
+            .aria_label(name.clone())
+            .aria_selected(ix == self.active)
+            .when(current, |s| s.aria_description("Current font"))
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| cx.emit(name.clone())))
+            .aria_position_in_set(ix + 1)
+            .aria_size_of_set(self.list.matches.len())
+            .relative()
+            .w_full()
+            .h(ROW_HEIGHT)
+            .px(px(8.))
+            .gap(px(8.))
+            .justify_start()
+            .text_size(px(13.))
+            .text_color(c.fg)
+            .child(
+                ui::surface::face(fill, outline)
+                    .inset_0()
+                    .when(ix == self.active, |s| {
+                        s.debug_selector(|| "word-font-active".into())
+                    })
+                    .when(!current, |s| s.hover(move |s| s.text_color(c.hover)))
+                    .active(move |s| s.text_color(c.tint)),
+            )
+            .child(sample)
+            .child(
                 div()
                     .min_w_0()
+                    .flex_1()
                     .truncate()
-                    .font_family(name.clone())
-                    .child(name.clone()),
+                    .when(current, |s| s.font_weight(FontWeight::SEMIBOLD))
+                    .child(label),
             )
-        } else {
-            let mut run = w.text_style().to_run(name.len());
-            run.font.family = name.clone();
-            let preview = w
-                .text_system()
-                .layout_line(name.clone(), font_size, &[run], None);
-            preview_label(name.clone(), preview.width).child(text)
-        };
-        Some(
-            ListItem::new(("word-font-option", ix.row))
-                .debug_selector(move || format!("word-font-option-{}", ix.row))
-                .h(px(24.))
-                .text_size(font_size)
-                .px(px(8.))
-                .py_0()
-                .rounded(px(5.))
-                .check_icon(IconName::Check)
-                .confirmed(name.eq_ignore_ascii_case(&self.current))
-                .child(label),
-        )
+            .when(current, |s| {
+                s.child(
+                    div()
+                        .debug_selector(|| "word-font-check".into())
+                        .child(icon("check", 16.)),
+                )
+            })
     }
+}
 
-    fn render_empty(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<ListState<Self>>,
-    ) -> impl IntoElement {
-        div()
-            .debug_selector(|| "word-font-empty".into())
-            .p_3()
-            .text_sm()
-            .text_color(cx.theme().muted_foreground)
-            .child("No matching fonts")
-    }
-
-    fn set_selected_index(
-        &mut self,
-        _: Option<IndexPath>,
-        _: &mut Window,
-        _: &mut Context<ListState<Self>>,
-    ) {
+impl Render for FontPicker {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let c = ui::palette(cx);
+        let count = self.list.matches.len();
+        let field = ui::field(&self.query, false, |input| {
+            ui::input_height(input, SEARCH_HEIGHT)
+                .aria_label("Search fonts")
+                .prefix(icon("search", 16.).text_color(c.muted))
+                .cleanable(true)
+        });
+        let available = toolbar::more_height(w)
+            - toolbar::BACK_HEIGHT
+            - INSET * 2.
+            - SEARCH_HEIGHT
+            - px(2. * ui::FIELD_GUTTER);
+        // Center the current family with a whole number of rows on either side.
+        let capacity = available.min(w.viewport_size().height * 0.55) / ROW_HEIGHT;
+        let rows = 1. + 2. * ((capacity - 1.) / 2.).floor().clamp(0., 5.);
+        col()
+            .id("word-font-list")
+            .debug_selector(|| "word-font-list".into())
+            .key_context("List")
+            .w(toolbar::MORE_WIDTH - INSET * 2.)
+            .on_action(cx.listener(|s, _: &SelectUp, _, cx| s.step(false, cx)))
+            .on_action(cx.listener(|s, _: &SelectDown, _, cx| s.step(true, cx)))
+            .on_action(cx.listener(|s, _: &Confirm, _, cx| {
+                if let Some(m) = s.list.matches.get(s.active) {
+                    cx.emit(s.list.families[m.index].name.clone());
+                }
+            }))
+            .child(field.debug_selector(|| "word-font-search".into()))
+            .when_else(
+                count == 0,
+                |s| {
+                    s.child(
+                        col()
+                            .debug_selector(|| "word-font-empty".into())
+                            .h(ROW_HEIGHT * rows.min(2.))
+                            .justify_center()
+                            .items_center()
+                            .text_size(px(13.))
+                            .text_color(c.muted)
+                            .child("No matching fonts"),
+                    )
+                },
+                |s| {
+                    let items = uniform_list(
+                        "word-font-results",
+                        count,
+                        cx.processor(|picker, range: Range<usize>, w, cx| {
+                            range.map(|ix| picker.option(ix, w, cx)).collect()
+                        }),
+                    )
+                    .track_scroll(&self.scroll)
+                    .size_full();
+                    let scroll = &self.scroll.0.borrow().base_handle;
+                    let scrollbar =
+                        (cx.global::<MenuSurfaces>().scrollbar)(Scrollbar::vertical(scroll), cx);
+                    s.child(
+                        col()
+                            .relative()
+                            .overflow_hidden()
+                            .id("word-font-options")
+                            .role(Role::ListBox)
+                            .aria_label("Font family")
+                            .h(ROW_HEIGHT * rows.min(count as f32))
+                            .child(skaf_ui::smooth_scroll_with(items, scroll))
+                            .child(scrollbar),
+                    )
+                },
+            )
     }
 }
 
@@ -220,27 +345,11 @@ impl Editor {
         let mut names = cx.text_system().all_font_names();
         names.extend(["Inter", "Arial", "Georgia", "Times New Roman"].map(str::to_owned));
         let fonts = FontList::new(names, current);
-        let selected = fonts
-            .families
-            .iter()
-            .position(|f| f.name.eq_ignore_ascii_case(&fonts.current));
-        let picker = cx.new(|cx| ListState::new(fonts, w, cx).searchable(true));
-        picker.update(cx, |list, cx| {
-            if let Some(row) = selected {
-                let index = IndexPath::default().row(row);
-                list.set_selected_index(Some(index), w, cx);
-                list.scroll_to_item(index, ScrollStrategy::Center, w, cx);
-            }
-            list.focus(w, cx);
-        });
-        cx.subscribe_in(&picker, w, |editor, list, event, w, cx| {
-            let ListEvent::Confirm(ix) = event else {
-                return;
-            };
+        let picker = cx.new(|cx| FontPicker::new(fonts, w, cx));
+        picker.focus_handle(cx).focus(w, cx);
+        cx.subscribe_in(&picker, w, |editor, list, name: &SharedString, w, cx| {
             let Some(tab) = editor.word_mut() else { return };
-            if tab.font_picker.as_ref() == Some(list)
-                && let Some(name) = list.read(cx).delegate().name(*ix)
-            {
+            if tab.font_picker.as_ref() == Some(list) {
                 tab.font_picker = None;
                 editor.run_word(
                     "format.font",
@@ -256,31 +365,25 @@ impl Editor {
     }
 }
 
-fn font_list(picker: &Picker, max_height: Pixels) -> Div {
-    div()
-        .debug_selector(|| "word-font-list".into())
-        .w(toolbar::MORE_WIDTH - INSET * 2.)
-        .child(
-            List::new(picker)
-                .small()
-                .search_placeholder("Search fonts")
-                .max_h(px(390.).min(max_height))
-                .pt(INSET),
-        )
+fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div {
+    let header = row()
+        .h(toolbar::BACK_HEIGHT)
+        .gap(px(4.))
+        .when(back.is_none(), |s| s.pl(px(10.)))
+        .children(back)
+        .text_size(px(15.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(ui::palette(cx).fg)
+        .child("Font family");
+    toolbar::picker_panel(col().child(header).child(picker.clone()), INSET, None, cx)
 }
 
 pub(super) fn in_menu(
     popup: Popover,
     picker: &Picker,
     back: ui::Button,
-    w: &Window,
     cx: &Context<Editor>,
 ) -> Popover {
-    // Keep the search field and back button above the scrolling list.
-    let available = toolbar::more_height(w) - toolbar::BACK_HEIGHT - INSET * 2. - px(32.);
-    let height = (w.viewport_size().height * 0.55)
-        .min(available)
-        .max(px(24.));
     popup
         .open(true)
         .appearance(false)
@@ -293,12 +396,7 @@ pub(super) fn in_menu(
                 cx.notify();
             }
         }))
-        .child(toolbar::picker_panel(
-            font_list(picker, height),
-            INSET,
-            Some(back),
-            cx,
-        ))
+        .child(panel(picker, Some(back), cx))
 }
 
 pub(super) fn popover(
@@ -311,7 +409,7 @@ pub(super) fn popover(
     Popover::new("word-font-picker")
         .trigger(trigger)
         .open(picker.is_some())
-        .p(INSET)
+        .appearance(false)
         .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
             if *open {
                 editor.show_word_fonts(current.clone(), w, cx);
@@ -323,25 +421,24 @@ pub(super) fn popover(
             }
         }))
         .when_some(picker, |popup, picker| {
-            let picker = picker.clone();
             popup
                 .track_focus(&picker.focus_handle(cx))
-                .content(move |_, w, _| font_list(&picker, w.viewport_size().height * 0.55))
+                .child(panel(picker, None, cx))
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{FontList, highlight_ranges};
-    use gpui::{Styled, px};
 
     #[test]
-    fn word_font_preview_inherits_ui_font_only_for_zero_width() {
-        let mut blank = super::preview_label("Icon Font".into(), px(0.));
-        assert!(blank.text_style().font_family.is_none());
-
-        let mut visible = super::preview_label("Skia".into(), px(24.));
-        assert_eq!(visible.text_style().font_family.as_deref(), Some("Skia"));
+    fn word_font_current_index_follows_filtered_rows() {
+        let mut list = FontList::new(vec!["Arial".into(), "Georgia".into()], "GEORGIA".into());
+        assert_eq!(list.current_index(), Some(1));
+        list.search("grg");
+        assert_eq!(list.current_index(), Some(0));
+        list.search("arial");
+        assert_eq!(list.current_index(), None);
     }
 
     #[test]

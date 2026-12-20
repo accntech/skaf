@@ -833,7 +833,7 @@ impl CompactMore {
         });
     }
 
-    fn back(self) -> ui::Button {
+    fn back_button(self) -> ui::Button {
         ui::action_button(
             "word-more-back",
             "Back to More formatting",
@@ -841,14 +841,19 @@ impl CompactMore {
                 self.open(w, cx);
             },
         )
-        .w_full()
-        .h(BACK_HEIGHT)
-        .flex_none()
-        .justify_start()
-        .px(px(6.))
-        .gap(px(6.))
+        .size(BACK_HEIGHT)
         .child(icon("arrow-left", 16.))
-        .child("More formatting")
+    }
+
+    fn back(self) -> ui::Button {
+        self.back_button()
+            .w_full()
+            .h(BACK_HEIGHT)
+            .flex_none()
+            .justify_start()
+            .px(px(6.))
+            .gap(px(6.))
+            .child("More formatting")
     }
 
     fn menu(self, popup: Popover, cx: &App) -> Popover {
@@ -1162,7 +1167,12 @@ pub(super) fn writing_bar(
         } else if let Some(kind) = overflow_color {
             palette.in_menu(kind, popup, compact.back(), w)
         } else if !medium && let Some(picker) = &tab.font_picker {
-            fonts::in_menu(popup, picker, compact.back(), w, cx)
+            fonts::in_menu(
+                popup,
+                picker,
+                compact.back_button().tip("Back to More formatting"),
+                cx,
+            )
         } else {
             compact.menu(popup, cx)
         }

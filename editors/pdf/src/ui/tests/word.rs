@@ -3296,6 +3296,25 @@ fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext
         })
     });
     click(&mut view, "word-font");
+    let search = view.debug_bounds("word-font-search").unwrap();
+    let current = view.debug_bounds("word-font-active").unwrap();
+    assert!(current.top() >= search.bottom());
+    assert!(current.contains(&view.debug_bounds("word-font-check").unwrap().center()));
+    view.simulate_input("a");
+    draw(&mut view);
+    let first = view.debug_bounds("word-font-option-0").unwrap();
+    assert_eq!(first.top(), search.bottom());
+    assert_eq!(view.debug_bounds("word-font-active"), Some(first));
+    view.simulate_keystrokes("down");
+    draw(&mut view);
+    assert_eq!(
+        view.debug_bounds("word-font-active").unwrap(),
+        view.debug_bounds("word-font-option-1").unwrap()
+    );
+    assert_eq!(view.debug_bounds("word-font-search"), Some(search));
+    view.simulate_keystrokes("backspace");
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("word-font-active"), Some(current));
     view.simulate_input("zzzzzzzz");
     draw(&mut view);
     assert!(view.debug_bounds("word-font-empty").is_some());
