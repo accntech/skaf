@@ -2,6 +2,8 @@
 use super::*;
 use gpui_component::Sizable as _;
 
+pub(super) const STYLE_TITLE: &str = "New list style";
+
 pub(super) struct Definition {
     name: Option<Entity<InputState>>,
     levels: Vec<Draft>,
@@ -49,7 +51,11 @@ impl Definition {
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) -> Self {
-        let name = named.then(|| input("", id, w, cx));
+        let name = named.then(|| {
+            let name = input("", id, w, cx);
+            name.update(cx, |state, cx| state.set_placeholder("Style name", w, cx));
+            name
+        });
         let levels: Vec<_> = match kind {
             Gallery::Bullets => vec![Draft {
                 format: NumFormat::Bullet,
@@ -148,6 +154,149 @@ impl Definition {
         Ok((command, json!({"name":name,"levels":levels})))
     }
 
+    fn preview(&self, kind: Gallery, cx: &App) -> [String; 3] {
+        let levels = self
+            .levels
+            .iter()
+            .map(|draft| {
+                let value = draft.text.read(cx).value();
+                let text: String = value.chars().take(64).collect();
+                Level {
+                    format: draft.format,
+                    text: if kind == Gallery::Numbers {
+                        text.replace('#', "%1")
+                    } else {
+                        text
+                    },
+                    start: draft
+                        .start
+                        .as_ref()
+                        .and_then(|field| field.read(cx).value().parse().ok())
+                        .filter(|&n| n <= 32767)
+                        .unwrap_or(1),
+                    ..Default::default()
+                }
+            })
+            .collect();
+        let mut numbering = skaf_docs::doc::numbering::Numbering::default();
+        let mut counters = Counters::default();
+        let num = numbering
+            .try_add_levels(None, levels)
+            .expect("empty preview numbering");
+        let index = NumberingIndex::new(&numbering);
+        let first = self.active.saturating_sub(2);
+        std::array::from_fn(|i| {
+            let level = if kind == Gallery::Multi {
+                (first + i) as u8
+            } else {
+                0
+            };
+            counters
+                .next_label_indexed(&index, num, level)
+                .map(|(label, _)| label)
+                .unwrap_or_default()
+        })
+    }
+
+    fn choices(&self, id: WordId, kind: Gallery, c: Colors, cx: &Context<Editor>) -> Div {
+        let target = MenuTarget {
+            tab: id,
+            editor: cx.weak_entity(),
+        };
+        let chooser = |key, label, value| {
+            dropdown_button(key, label, value, 126., true)
+                .w_full()
+                .h(px(28.))
+        };
+        let mut controls = col().flex_1().gap(px(6.));
+        if kind == Gallery::Multi {
+            let active = self.active;
+            let target = target.clone();
+            controls = controls.child(
+                chooser(
+                    "word-list-level",
+                    "List level",
+                    format!("Level {}", active + 1),
+                )
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu
+                        .accessibility_label("List level")
+                        .max_h(px(280.))
+                        .scrollable(true);
+                    for index in 0..9 {
+                        let select = target.apply(move |e, w, cx| {
+                            if let Some(draft) = e
+                                .word_mut()
+                                .and_then(|t| t.lists.picker.as_mut()?.definition.as_mut())
+                            {
+                                draft.active = index;
+                                focus(&draft.levels[index].text, w, cx);
+                                cx.notify();
+                            }
+                        });
+                        menu = menu.item(
+                            PopupMenuItem::new(format!("Level {}", index + 1))
+                                .checked(index == active)
+                                .on_click(move |_, w, cx| select(w, cx)),
+                        );
+                    }
+                    menu
+                }),
+            );
+        }
+        use NumFormat::*;
+        let formats = [
+            Decimal,
+            DecimalZero,
+            UpperLetter,
+            LowerLetter,
+            UpperRoman,
+            LowerRoman,
+        ];
+        let sample = |format: NumFormat| [1, 2, 3].map(|n| format.format(n)).join(", ");
+        let selected = self.levels[self.active].format;
+        controls = controls.child(
+            chooser("word-list-format", "Number style", sample(selected)).dropdown_menu(
+                move |menu, _, _| {
+                    let mut menu = menu.accessibility_label("Number style");
+                    for format in formats {
+                        let select = target.apply(move |e, _, cx| {
+                            if let Some(draft) = e
+                                .word_mut()
+                                .and_then(|t| t.lists.picker.as_mut()?.definition.as_mut())
+                            {
+                                draft.levels[draft.active].format = format;
+                                cx.notify();
+                            }
+                        });
+                        menu = menu.item(
+                            PopupMenuItem::new(sample(format))
+                                .checked(format == selected)
+                                .on_click(move |_, w, cx| select(w, cx)),
+                        );
+                    }
+                    menu
+                },
+            ),
+        );
+        row()
+            .px(px(6.))
+            .gap(px(12.))
+            .child(
+                div()
+                    .relative()
+                    .w(px(94.))
+                    .h(px(62.))
+                    .flex_none()
+                    .squircle_frame(surface::CONTROL, c.soft, c.line)
+                    .child(
+                        paper_sample(&self.preview(kind, cx), kind == Gallery::Multi, false, c)
+                            .px(px(10.)),
+                    ),
+            )
+            .child(controls)
+    }
+
     pub(super) fn view(
         &self,
         id: WordId,
@@ -157,7 +306,7 @@ impl Definition {
         cx: &Context<Editor>,
     ) -> Div {
         let title = if self.name.is_some() {
-            "Define New List Style"
+            STYLE_TITLE
         } else {
             kind.define_title()
         };
@@ -174,108 +323,39 @@ impl Definition {
                 }
             }),
         )
-        .h(px(32.))
+        .h(px(28.))
         .w_full()
         .justify_start()
         .gap(px(6.))
         .child(icon("chevron-left", 15.))
+        .text_size(px(14.))
+        .font_weight(FontWeight::SEMIBOLD)
         .child(title);
+        let caption = |label: &'static str| {
+            div()
+                .pl(px(6.))
+                .text_color(c.muted)
+                .text_size(px(12.))
+                .line_height(px(16.))
+                .child(label)
+        };
         let labeled = |label: &'static str, state: &Entity<InputState>| {
             col()
                 .min_w_0()
-                .child(div().pl(px(6.)).child(label))
+                .child(caption(label))
                 .child(field(state, false, |i| i.small().aria_label(label)))
         };
-        let mut body = col().flex_none().pr(px(6.)).gap(px(6.)).child(back);
+        let mut body = col().flex_none().gap(px(6.)).child(back);
         if let Some(name) = &self.name {
-            body = body.child(labeled("Style name", name));
-        }
-        if kind == Gallery::Multi {
-            body = body
-                .child(div().pl(px(6.)).child("Level"))
-                .child(row().children((0..9).map(|index| {
-                    let label = (index + 1).to_string();
-                    action_button(
-                        ("word-list-level", index),
-                        format!("Level {label}"),
-                        cx.listener(move |editor, _, w, cx| {
-                            if editor.words.active == Some(id)
-                                && let Some(draft) = editor
-                                    .word_mut()
-                                    .and_then(|t| t.lists.picker.as_mut()?.definition.as_mut())
-                            {
-                                draft.active = index;
-                                focus(&draft.levels[index].text, w, cx);
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .selected(self.active == index)
-                    .h(px(30.))
-                    .flex_1()
-                    .child(label)
-                })));
+            body = body.child(field(name, false, |i| i.small().aria_label("Style name")));
         }
         let draft = &self.levels[self.active];
         if let Some(start) = &draft.start {
-            use NumFormat::*;
-            let formats = [
-                Decimal,
-                DecimalZero,
-                UpperLetter,
-                LowerLetter,
-                UpperRoman,
-                LowerRoman,
-            ];
-            body = body
-                .child(div().pl(px(6.)).child("Number style"))
-                .child(
-                    row()
-                        .gap(px(2.))
-                        .children(formats.into_iter().enumerate().map(|(index, format)| {
-                            let sample = format.format(1);
-                            action_button(
-                                ("word-list-format", index),
-                                format.ooxml(),
-                                cx.listener(move |editor, _, _, cx| {
-                                    if editor.words.active == Some(id)
-                                        && let Some(draft) = editor.word_mut().and_then(|t| {
-                                            t.lists.picker.as_mut()?.definition.as_mut()
-                                        })
-                                    {
-                                        draft.levels[draft.active].format = format;
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .outline()
-                            .selected(draft.format == format)
-                            .flex_1()
-                            .h(px(30.))
-                            .child(sample)
-                        })),
-                )
-                .child(
-                    row()
-                        .child(labeled("Number format", &draft.text).flex_1())
-                        .child(labeled("Start at", start).w(px(86.))),
-                )
-                .child(
-                    div()
-                        .px(px(6.))
-                        .text_color(c.muted)
-                        .text_size(px(12.))
-                        .child(if kind == Gallery::Multi && self.active == 0 {
-                            "Use %1 for the first level number.".into()
-                        } else if kind == Gallery::Multi {
-                            format!(
-                                "Use %{} for this level and %1 for level 1.",
-                                self.active + 1
-                            )
-                        } else {
-                            "Use # for the number, as in (#).".into()
-                        }),
-                );
+            body = body.child(self.choices(id, kind, c, cx)).child(
+                row()
+                    .child(labeled("Number format", &draft.text).flex_1())
+                    .child(labeled("Start at", start).w(px(76.))),
+            );
         } else {
             body = body.child(labeled("Bullet character", &draft.text)).child(
                 row().children(['★', '✓', '◆', '➢', '–', '→'].into_iter().enumerate().map(
@@ -299,31 +379,51 @@ impl Definition {
             );
         }
         let command = self.command(kind, doc, cx);
-        if let Err(error) = &command {
-            body = body.child(
-                div()
-                    .px(px(6.))
-                    .text_size(px(12.))
-                    .text_color(c.danger)
-                    .child(error.clone()),
-            );
-        }
+        let empty_name = self
+            .name
+            .as_ref()
+            .is_some_and(|name| name.read(cx).value().is_empty());
+        let hint = match kind {
+            Gallery::Multi if self.active > 0 => {
+                format!("%{} for this level, %1 for level 1.", self.active + 1)
+            }
+            Gallery::Multi => "Use %1 for level 1.".into(),
+            Gallery::Numbers => "Use # for the number.".into(),
+            Gallery::Bullets => "One character".into(),
+        };
+        let message = div()
+            .pl(px(6.))
+            .flex_1()
+            .min_w_0()
+            .text_size(px(12.))
+            .line_height(px(16.));
+        let message = match &command {
+            Err(error) if !empty_name => message.text_color(c.danger).child(error.clone()),
+            _ => message.text_color(c.muted).child(hint),
+        };
         let valid = command.is_ok();
-        body.child(
-            action_button(
-                "word-list-apply",
-                "Apply list format",
-                cx.listener(move |editor, _, w, cx| {
-                    if let Ok((command, params)) = &command {
-                        editor.apply_list(id, command, params.clone(), w, cx);
-                    }
-                }),
-            )
-            .enabled(valid)
-            .primary()
-            .h(px(32.))
-            .w_full()
-            .child("Apply"),
+        body.child(div().mx(px(6.)).h(px(1.)).bg(c.line)).child(
+            row()
+                .gap(px(6.))
+                .pr(px(6.))
+                .pb(px(2.))
+                .child(message)
+                .child(
+                    action_button(
+                        "word-list-apply",
+                        "Apply list format",
+                        cx.listener(move |editor, _, w, cx| {
+                            if let Ok((command, params)) = &command {
+                                editor.apply_list(id, command, params.clone(), w, cx);
+                            }
+                        }),
+                    )
+                    .enabled(valid)
+                    .primary()
+                    .h(px(30.))
+                    .w(px(68.))
+                    .child("Apply"),
+                ),
         )
     }
 }

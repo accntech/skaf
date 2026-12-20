@@ -379,7 +379,7 @@ impl Editor {
             && let Some(level) = t.session.doc.numbering.level(n.num, n.level)
             && level.format == skaf_docs::doc::section::NumFormat::Bullet
         {
-            t.lists.remember(&level.text);
+            t.lists.remember(level, n.level);
         }
         if id == "insert.picture" {
             t.select_inserted_picture();

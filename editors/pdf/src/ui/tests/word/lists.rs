@@ -53,8 +53,23 @@ fn word_lists_galleries_apply_clear_and_nest(cx: &mut TestAppContext) {
     );
     click(&mut view, "word-bullet-picker");
     assert!(view.debug_bounds("word-recent-bullet-0").is_some());
+    let preset = view.debug_bounds("word-list-disc").unwrap();
+    let saved = view.debug_bounds("word-document-list-1").unwrap();
+    assert_eq!(saved.size, preset.size);
+    assert!(saved.top() >= preset.bottom());
+    assert!(
+        view.debug_bounds("word-list-gallery")
+            .unwrap()
+            .contains(&saved.center())
+    );
     click(&mut view, "word-list-none");
     assert_eq!(marker(&editor, &mut view), None);
+    click(&mut view, "word-bullet-picker");
+    click(&mut view, "word-document-list-1");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Bullet, "○".into()))
+    );
     click(&mut view, "word-number-picker");
     click(&mut view, "word-list-parentheses");
     assert_eq!(
@@ -125,4 +140,66 @@ fn word_lists_named_style_and_heading_presets(cx: &mut TestAppContext) {
         marker(&editor, &mut view),
         Some((NumFormat::UpperRoman, "Article %1.".into()))
     );
+}
+
+#[gpui::test]
+fn word_lists_keep_the_library_and_actions_compact(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(650.)));
+    click(&mut view, "word-number-picker");
+    let numbers = view.debug_bounds("word-list-gallery").unwrap();
+    assert!(numbers.size.width <= px(250.) && numbers.size.height <= px(250.));
+    click(&mut view, "word-list-decimal");
+    click(&mut view, "word-multilevel-picker");
+    let multi = view.debug_bounds("word-list-gallery").unwrap();
+    assert!(multi.size.width <= px(250.) && multi.size.height <= px(316.));
+    assert!(multi.contains(&view.debug_bounds("word-list-style").unwrap().center()));
+    let article = view.debug_bounds("word-list-article").unwrap();
+    assert!(article.size.width >= px(110.));
+    assert!(article.size.height <= px(56.));
+    click(&mut view, "word-list-document");
+    assert!(view.debug_bounds("word-list-legal").is_none());
+    assert!(view.debug_bounds("word-list-define").is_some());
+    click(&mut view, "word-list-library");
+    assert!(view.debug_bounds("word-list-legal").is_some());
+    click(&mut view, "word-list-define");
+    assert!(view.debug_bounds("word-list-gallery").unwrap().size.height <= px(215.));
+    click(&mut view, "word-list-back");
+    click(&mut view, "word-list-style");
+    assert!(view.debug_bounds("word-list-gallery").unwrap().size.height <= px(258.));
+    click(&mut view, "word-list-apply");
+    assert!(view.debug_bounds("word-list-back").is_some());
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.".into()))
+    );
+}
+
+#[gpui::test]
+fn word_lists_change_level_and_style_before_applying(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(650.)));
+    click(&mut view, "word-multilevel-picker");
+    click(&mut view, "word-list-define");
+    click(&mut view, "word-list-level");
+    view.simulate_keystrokes("down down enter");
+    click(&mut view, "word-list-format");
+    view.simulate_keystrokes("down down down enter");
+    view.run_until_parked();
+    assert_eq!(marker(&editor, &mut view), None);
+    click(&mut view, "word-list-apply");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let num = doc.numbering.nums.last().unwrap().id;
+        assert_eq!(
+            doc.numbering.level(num, 0).unwrap().format,
+            NumFormat::Decimal
+        );
+        assert_eq!(
+            doc.numbering.level(num, 1).unwrap().format,
+            NumFormat::UpperLetter
+        );
+    });
 }

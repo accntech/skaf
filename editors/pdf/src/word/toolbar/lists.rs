@@ -2,16 +2,19 @@
 use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use skaf_docs::doc::{
-    numbering::{Counters, ListKind, NumberingIndex, levels_for},
+    numbering::{Counters, Level, ListKind, NumberingIndex, levels_for},
     props::NumRef,
     section::NumFormat,
 };
-use skaf_ui::{Button, action_button, field};
+use skaf_ui::{
+    Button, action_button, field,
+    surface::{self, SurfaceExt as _},
+};
 
 mod define;
 mod library;
 use define::Definition;
-use library::{Section, Tile};
+use library::{Library, Tile};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Gallery {
@@ -49,9 +52,9 @@ impl Gallery {
 
     fn define_title(self) -> &'static str {
         match self {
-            Self::Bullets => "Define New Bullet",
-            Self::Numbers => "Define New Number Format",
-            Self::Multi => "Define New Multilevel List",
+            Self::Bullets => "New bullet",
+            Self::Numbers => "New number format",
+            Self::Multi => "New multilevel list",
         }
     }
 }
@@ -66,7 +69,8 @@ pub(super) struct Picker {
     kind: Gallery,
     focus: FocusHandle,
     scroll: ScrollHandle,
-    sections: Vec<Section>,
+    library: Library,
+    show_document: bool,
     definition: Option<Definition>,
 }
 
@@ -75,12 +79,10 @@ impl ListState {
         self.picker = None;
     }
 
-    pub(in crate::word) fn remember(&mut self, marker: &str) {
-        if let Some(ch) = marker
-            .chars()
-            .next()
-            .filter(|_| marker.chars().count() == 1)
-        {
+    pub(in crate::word) fn remember(&mut self, level: &Level, index: u8) {
+        let marker = library::bullet_preview(level, index);
+        let mut chars = marker.chars();
+        if let (Some(ch), None) = (chars.next(), chars.next()) {
             self.recent.retain(|&item| item != ch);
             self.recent.insert(0, ch);
             self.recent.truncate(5);
@@ -184,8 +186,8 @@ pub(super) fn buttons(
             .on_mouse_down(MouseButton::Right, cx.listener(open));
         let popup = Popover::new((key, id.0)).trigger(corner).p(px(6.));
         let popup = with_gallery(id, tab, kind, popup, cx, |picker| {
-            let height = (more_height(w) - px(12.)).clamp(px(24.), px(570.));
-            picker.view(id, &tab.session.doc, c, px(278.), height, cx)
+            let height = (more_height(w) - px(12.)).max(px(24.));
+            picker.view(id, &tab.session.doc, c, px(244.), height, cx)
         });
         tool.child(div().absolute().right_0().bottom_0().occlude().child(popup))
     })
@@ -253,7 +255,8 @@ impl Editor {
                 kind,
                 focus: cx.focus_handle(),
                 scroll: ScrollHandle::default(),
-                sections: library::sections(tab, kind),
+                library: library::build(tab, kind),
+                show_document: false,
                 definition: None,
             });
             cx.notify();
@@ -288,21 +291,54 @@ impl Picker {
         height: Pixels,
         cx: &Context<Editor>,
     ) -> Div {
-        let body = if let Some(definition) = &self.definition {
-            definition.view(id, self.kind, doc, c, cx)
-        } else {
-            self.gallery(id, c, width, cx)
-        };
-        col()
-            .relative()
+        let height = height.min(px(316.));
+        let panel = col()
+            .id("word-list-gallery")
+            .debug_selector(|| "word-list-gallery".into())
+            .track_focus(&self.focus)
             .w(width)
             .text_color(c.fg)
-            .text_size(px(13.))
+            .text_size(px(13.));
+        if let Some(definition) = &self.definition {
+            return div().child(
+                panel.child(self.scroll_area(definition.view(id, self.kind, doc, c, cx), height)),
+            );
+        }
+
+        let header = (self.kind != Gallery::Bullets).then(|| self.header(id, c, cx));
+        let footer = self.actions(id, c, cx);
+        let items = self.items(id, c, width, cx);
+        let action_count = if self.kind == Gallery::Multi { 2. } else { 1. };
+        let chrome = px(8. + action_count * 30.) + if header.is_some() { px(32.) } else { px(0.) };
+        // Keep the commands reachable even when the window is too short for one row.
+        if height < chrome + px(56.) {
+            return div().child(
+                panel.child(
+                    self.scroll_area(
+                        col()
+                            .flex_none()
+                            .children(header)
+                            .child(items)
+                            .child(footer),
+                        height,
+                    ),
+                ),
+            );
+        }
+        div().child(
+            panel
+                .children(header)
+                .child(self.scroll_area(items, height - chrome))
+                .child(footer),
+        )
+    }
+
+    fn scroll_area(&self, body: Div, height: Pixels) -> Div {
+        col()
+            .relative()
             .child(
                 col()
-                    .id("word-list-gallery")
-                    .debug_selector(|| "word-list-gallery".into())
-                    .track_focus(&self.focus)
+                    .id("word-list-scroll")
                     .max_h(height)
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
@@ -315,52 +351,154 @@ impl Picker {
             )
     }
 
-    fn gallery(&self, id: WordId, c: Colors, width: Pixels, cx: &Context<Editor>) -> Div {
-        let bullets = self.kind == Gallery::Bullets;
-        let columns = if bullets { 5 } else { 3 };
-        let size = (width - px(18.) - px(6.) * (columns - 1) as f32) / columns as f32;
-        let mut body = col().flex_none().pr(px(6.));
-        for section in &self.sections {
-            body = body.child(
+    fn header(&self, id: WordId, c: Colors, cx: &Context<Editor>) -> Div {
+        let open_document = !self.show_document;
+        let title = if open_document {
+            self.kind.trigger().1
+        } else {
+            "Document lists"
+        };
+        let (key, link) = if open_document {
+            ("word-list-document", "Document")
+        } else {
+            ("word-list-library", "Library")
+        };
+        row()
+            .flex_none()
+            .h(px(32.))
+            .pl(px(5.))
+            .pb(px(4.))
+            .child(
                 div()
-                    .bg(c.soft)
-                    .border_b_1()
-                    .border_color(c.line)
-                    .px(px(6.))
-                    .py(px(5.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(section.title),
-            );
-            let mut grid = col().p(px(6.)).gap(px(6.));
-            for tiles in section.tiles.chunks(columns) {
-                grid = grid.child(row().gap(px(6.)).children(tiles.iter().map(|tile| {
-                    let command = tile.command;
-                    let params = tile.params.clone();
+                    .text_size(px(14.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(spacer())
+            .when(!self.library.document.is_empty(), |header| {
+                header.child(
                     action_button(
-                        tile.key.clone(),
-                        tile.label.clone(),
+                        key,
+                        format!("Show {link} lists"),
                         cx.listener(move |editor, _, w, cx| {
-                            cx.stop_propagation();
-                            editor.apply_list(id, command, params.clone(), w, cx);
+                            if editor.words.active == Some(id)
+                                && let Some(picker) =
+                                    editor.word_mut().and_then(|t| t.lists.picker.as_mut())
+                            {
+                                picker.show_document = open_document;
+                                picker.scroll.set_offset(Default::default());
+                                w.focus(&picker.focus, cx);
+                                cx.notify();
+                            }
                         }),
                     )
-                    .outline()
-                    .selected(tile.selected)
-                    .size(size)
-                    .when(tile.selected, |button| {
-                        button.child(skaf_ui::surface::outline(
-                            skaf_ui::surface::CONTROL,
-                            px(1.),
-                            rgb(0x5289da),
-                        ))
-                    })
-                    .reveal_on_focus(&self.scroll)
-                    .tip(tile.label.clone())
-                    .child(tile.preview(self.kind, c))
+                    .h_full()
+                    .px(px(4.))
+                    .gap(px(3.))
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .when(!open_document, |b| b.child(icon("chevron-left", 12.)))
+                    .child(link)
+                    .when(open_document, |b| b.child(icon("chevron-right", 12.))),
+                )
+            })
+    }
+
+    fn items(&self, id: WordId, c: Colors, width: Pixels, cx: &Context<Editor>) -> Div {
+        let mut body = col().flex_none().gap(px(4.)).py(px(2.));
+        if !self.show_document
+            && let Some(tile) = &self.library.current
+        {
+            let name = if tile.selected {
+                "Current list"
+            } else {
+                "Default list"
+            };
+            body = body.child(tile.summary(id, name, c, cx).reveal_on_focus(&self.scroll));
+        }
+        let (columns, height, gap) = match self.kind {
+            Gallery::Numbers => (3, 54., px(6.)),
+            Gallery::Multi => (4, 54., px(6.)),
+            Gallery::Bullets => (4, 44., px(6.)),
+        };
+        // Heading presets include words such as “Section 1.01” alongside the marker.
+        let presets = &self.library.presets;
+        let (markers, headings) = presets.split_at(presets.partition_point(|t| !t.headings));
+        let groups: &[(&str, &[Tile], usize)] = if self.kind == Gallery::Bullets {
+            &[
+                ("Bullet library", markers, columns),
+                ("Recent", &self.library.recent, 5),
+                ("Document bullets", &self.library.document, columns),
+            ]
+        } else if self.show_document {
+            &[("", &self.library.document, 2)]
+        } else {
+            &[("", markers, columns), ("", headings, 2)]
+        };
+        let width = if self.show_document {
+            body = body.pr(px(10.));
+            width - px(10.)
+        } else {
+            width
+        };
+        for &(title, group, columns) in groups {
+            if group.is_empty() {
+                continue;
+            }
+            if !title.is_empty() {
+                body = body.child(
+                    div()
+                        .px(px(4.))
+                        .pt(px(4.))
+                        .pb(px(2.))
+                        .text_size(px(12.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(c.muted)
+                        .child(title),
+                );
+            }
+            let tile_width = (width + gap) / columns as f32 - gap;
+            for tiles in group.chunks(columns) {
+                body = body.child(row().gap(gap).children(tiles.iter().map(|tile| {
+                    let label = if self.show_document {
+                        format!("{} · {}", tile.label, tile.sample())
+                    } else {
+                        tile.label.clone()
+                    };
+                    tile.button(id, label, cx)
+                        .w(tile_width)
+                        .flex_col()
+                        .h(px(height + if self.show_document { 18. } else { 0. }))
+                        .when(self.kind == Gallery::Bullets, |b| b.outline())
+                        .selected(tile.selected)
+                        .when(tile.selected, |b| {
+                            b.child(surface::outline(surface::CONTROL, px(1.), c.ring))
+                        })
+                        .when(!tile.selected && self.kind != Gallery::Bullets, |b| {
+                            b.child(surface::outline(surface::CONTROL, px(1.), c.fg.alpha(0.11)))
+                        })
+                        .reveal_on_focus(&self.scroll)
+                        .child(tile.preview(self.kind, c).flex_1().min_h_0())
+                        .when(self.show_document, |b| {
+                            b.child(
+                                div()
+                                    .w_full()
+                                    .px(px(6.))
+                                    .pb(px(4.))
+                                    .text_size(px(11.))
+                                    .line_height(px(14.))
+                                    .text_color(c.muted)
+                                    .truncate()
+                                    .child(tile.label.clone()),
+                            )
+                        })
                 })));
             }
-            body = body.child(grid);
         }
+        body
+    }
+
+    fn actions(&self, id: WordId, c: Colors, cx: &Context<Editor>) -> Div {
         let define = |key: &'static str, title: &'static str, named| {
             action_button(
                 key,
@@ -376,75 +514,138 @@ impl Picker {
                     }
                 }),
             )
-            .h(px(32.))
+            .h(px(30.))
             .w_full()
             .justify_start()
-            .px(px(8.))
-            .reveal_on_focus(&self.scroll)
-            .child(format!("{title}…"))
+            .px(px(6.))
+            .gap(px(7.))
+            .child(icon("plus", 15.).text_color(c.muted))
+            .child(title)
         };
-        body.child(div().h(px(1.)).bg(c.line).mx(px(6.)).my(px(3.)))
+        col()
+            .flex_none()
+            .pt(px(4.))
+            .child(div().h(px(1.)).bg(c.line).mb(px(3.)))
             .child(define("word-list-define", self.kind.define_title(), false))
             .when(self.kind == Gallery::Multi, |body| {
-                body.child(define("word-list-style", "Define New List Style", true))
+                body.child(define("word-list-style", define::STYLE_TITLE, true))
             })
     }
 }
 
 impl Tile {
+    fn button(&self, id: WordId, label: String, cx: &Context<Editor>) -> Button {
+        let command = self.command;
+        let params = self.params.clone();
+        action_button(
+            self.key.clone(),
+            label.clone(),
+            cx.listener(move |editor, _, w, cx| {
+                cx.stop_propagation();
+                editor.apply_list(id, command, params.clone(), w, cx);
+            }),
+        )
+        .tip(label)
+    }
+
+    fn sample(&self) -> String {
+        self.lines
+            .as_ref()
+            .map(|lines| lines.join("   "))
+            .unwrap_or_default()
+    }
+
+    fn summary(&self, id: WordId, name: &'static str, c: Colors, cx: &Context<Editor>) -> Button {
+        let sample = self.sample();
+        self.button(id, format!("{name} · {sample}"), cx)
+            .w_full()
+            .h(px(24.))
+            .px(px(4.))
+            .gap(px(8.))
+            .text_size(px(12.))
+            .child(div().text_color(c.muted).child(name))
+            .child(spacer())
+            .child(div().max_w(px(132.)).min_w_0().truncate().child(sample))
+    }
+
     fn preview(&self, kind: Gallery, c: Colors) -> Div {
-        let mut tile = col()
+        let tile = col()
             .w_full()
             .h_full()
             .overflow_hidden()
             .items_center()
             .justify_center();
         let Some(lines) = &self.lines else {
-            return tile.text_size(px(11.)).child("None");
+            return tile.text_size(px(12.)).child("None");
         };
         if kind == Gallery::Bullets {
             return match lines[0].as_str() {
-                "•" => tile.child(div().size(px(9.)).rounded_full().bg(c.fg)),
+                "•" => tile.child(div().size(px(11.)).rounded_full().bg(c.fg)),
                 "○" => tile.child(
                     div()
-                        .size(px(11.))
+                        .size(px(12.))
                         .rounded_full()
                         .border(px(1.5))
                         .border_color(c.fg),
                 ),
-                "▪" => tile.child(div().size(px(7.)).bg(c.fg)),
+                "▪" => tile.child(div().size(px(9.)).bg(c.fg)),
                 _ => tile.text_size(px(21.)).child(lines[0].clone()),
             };
         }
-        tile = tile
-            .px(px(4.))
-            .justify_evenly()
-            .text_size(px(if self.headings { 9. } else { 11. }));
-        for (i, line) in lines.iter().enumerate() {
-            let indent = if kind == Gallery::Multi && !self.headings {
-                i as f32 * 8.
-            } else {
-                0.
-            };
-            tile = tile.child(
-                row()
-                    .w_full()
-                    .min_w_0()
-                    .pl(px(indent))
-                    .gap(px(3.))
-                    .child(div().min_w_0().truncate().child(line.clone()))
-                    .when(self.headings, |r| {
-                        r.child(div().min_w_0().truncate().text_color(c.muted).child(
-                            if line.len() > 4 {
-                                format!("H{}", i + 1)
-                            } else {
-                                format!("Heading {}", i + 1)
-                            },
-                        ))
-                    })
-                    .child(div().h(px(2.)).flex_1().bg(c.ring).opacity(0.6)),
-            );
-        }
-        tile
+        paper_sample(lines, kind == Gallery::Multi, self.headings, c)
     }
+}
+
+/// Render the marker and a short line of text at each of three baselines.
+fn paper_sample(lines: &[String; 3], nested: bool, headings: bool, c: Colors) -> Div {
+    let inset = if nested && !headings { 5. } else { 8. };
+    let indent = if nested { 4. } else { 0. };
+    let marker_width = match lines[2].chars().count() {
+        0..=2 => 12.,
+        3 => 16.,
+        _ => 19.,
+    };
+    col()
+        .w_full()
+        .h_full()
+        .overflow_hidden()
+        .justify_center()
+        .gap(px(1.))
+        .px(px(inset))
+        .text_size(px(10.))
+        .line_height(px(13.))
+        .children(lines.iter().enumerate().map(|(i, marker)| {
+            row()
+                .min_w_0()
+                .w_full()
+                .h(px(13.))
+                .pl(px(indent * i as f32))
+                .when(!nested, |r| r.pr(px([0., 5., 11.][i])))
+                .gap(px(3.))
+                .when(!marker.is_empty(), |r| {
+                    r.child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .when(!nested, |m| m.min_w(px(marker_width)))
+                            .child(marker.clone()),
+                    )
+                })
+                .when(headings && (marker.is_empty() || lines[0].len() < 6), |r| {
+                    r.child(
+                        div()
+                            .flex_none()
+                            .text_color(c.muted)
+                            .child(format!("Heading {}", i + 1)),
+                    )
+                })
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(1.5))
+                        .rounded_full()
+                        .bg(c.muted)
+                        .opacity(0.45),
+                )
+        }))
 }
