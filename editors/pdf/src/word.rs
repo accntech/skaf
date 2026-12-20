@@ -3,15 +3,19 @@ use super::*;
 use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
+mod font_color;
 mod fonts;
 mod input;
 mod inspector;
+mod links;
 mod live;
 mod navigation;
 mod page;
+mod picture;
 mod raster;
 mod rulers;
 mod stack;
+mod table;
 mod toolbar;
 
 use skaf_docs::doc::Pos;
@@ -21,7 +25,7 @@ use ui::PAGES_WIDTH;
 pub(crate) enum DocsPanel {
     Tools,
     Format,
-    Lists,
+    Picture,
     Insert,
     Layout,
     Review,
@@ -31,6 +35,7 @@ pub(crate) enum DocsPanel {
     Find,
     Properties,
     Table,
+    TableFormat,
     Link,
     Notes,
     Header,
@@ -66,6 +71,12 @@ pub(crate) struct Words {
     pub restored: Vec<PathBuf>,
 }
 
+struct WordPreview {
+    doc: WordDocument,
+    selection: skaf_docs::Selection,
+    layout: Arc<skaf_docs::layout::DocLayout>,
+}
+
 pub(crate) struct WordTab {
     pub session: WordSession,
     pub storage: Storage,
@@ -77,15 +88,25 @@ pub(crate) struct WordTab {
     animate_zoom: bool,
     word_count: Option<(u64, usize)>,
     panel: DocsPanel,
+    picture: picture::State,
     rulers: bool,
     ruler_drag: Option<rulers::RulerDrag>,
+    underline_style: skaf_pdf_engine::UnderlineStyle,
+    last_case: Option<&'static str>,
+    last_border: toolbar::BorderChoice,
     tab_kind: skaf_docs::doc::props::TabAlign,
     outline: bool,
     headings: Option<(u64, Vec<navigation::Heading>)>,
     font_picker: Option<fonts::Picker>,
+    font_color: font_color::State,
+    lists: toolbar::ListState,
     pub(super) page_input: Entity<InputState>,
     inspector: bool,
     pages: bool,
+    paragraph_inputs: Option<inspector::ParagraphInputs>,
+    link_inputs: Option<inspector::LinkInputs>,
+    table: table::Picker,
+    previous_table_panel: Option<(DocsPanel, bool, ScrollHandle)>,
     inspector_find: Entity<InputState>,
     inspector_comment: Entity<InputState>,
     visible_comments: usize,
@@ -106,6 +127,12 @@ pub(crate) struct WordTab {
 }
 
 impl WordTab {
+    fn command_enabled(&self, id: &str) -> bool {
+        self.session.registry.get(id).is_some_and(|spec| {
+            (!spec.mutates || !self.storage.read_only()) && (spec.enabled)(&self.session).is_none()
+        })
+    }
+
     pub(super) fn zoom_percent(&self) -> f32 {
         self.stack.scale * 75.
     }
@@ -141,6 +168,10 @@ impl Editor {
         self.words.tabs.get_mut(&self.words.active?)
     }
 
+    fn word_command_enabled(&self, id: &str) -> bool {
+        self.word().is_some_and(|tab| tab.command_enabled(id))
+    }
+
     pub(crate) fn add_word(
         &mut self,
         storage: Storage,
@@ -150,7 +181,7 @@ impl Editor {
     ) {
         self.words.next += 1;
         let id = WordId(self.words.next);
-        let mut session = WordSession::new(doc);
+        let mut session = skaf_docs::editor_session(doc);
         session.author = self.prefs.annotation_author().to_owned();
         let view = self
             .prefs
@@ -201,21 +232,31 @@ impl Editor {
                 animate_zoom: false,
                 word_count: None,
                 panel: DocsPanel::Tools,
+                picture: Default::default(),
                 rulers: true,
                 ruler_drag: None,
+                underline_style: Default::default(),
+                last_case: None,
+                last_border: toolbar::BorderChoice::BOTTOM,
                 tab_kind: Default::default(),
                 outline: false,
                 headings: None,
                 font_picker: None,
+                font_color: Default::default(),
+                lists: Default::default(),
                 page_input,
                 inspector: wide && self.prefs.reading.show_tools,
                 pages: wide && self.prefs.reading.show_sidebar,
+                paragraph_inputs: None,
+                link_inputs: None,
+                table: table::Picker::new(cx),
+                previous_table_panel: None,
                 inspector_find,
                 inspector_comment: cx.new(|cx| InputState::new(w, cx).placeholder("Comment text")),
                 visible_comments: 30,
                 reply_drafts: BTreeMap::new(),
                 inspector_insert: cx
-                    .new(|cx| InputState::new(w, cx).placeholder("Note, equation or URL")),
+                    .new(|cx| InputState::new(w, cx).placeholder("Note or equation")),
                 proof: None,
                 inspector_scroll: Default::default(),
                 scroll: Default::default(),
@@ -238,7 +279,14 @@ impl Editor {
     pub(crate) fn end_word_input(&mut self) {
         if let Some(t) = self.word_mut() {
             t.font_picker = None;
+            t.font_color.dismiss();
+            t.lists.dismiss();
             t.ruler_drag = None;
+            t.picture.drag = None;
+            t.table.reset();
+            if let Some(inputs) = &mut t.paragraph_inputs {
+                inputs.cancel_edit();
+            }
             t.input_epoch = t.input_epoch.wrapping_add(1);
             t.composition = None;
             t.preedit.clear();
@@ -278,6 +326,17 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.apply_word(id, params, true, w, cx);
+    }
+
+    fn apply_word(
+        &mut self,
+        id: &str,
+        params: serde_json::Value,
+        focus_document: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.word().is_some_and(|t| t.composition.is_some()) {
             self.end_word_input();
         }
@@ -293,6 +352,15 @@ impl Editor {
             return;
         }
         let rev = t.session.rev();
+        // A plain U or keyboard shortcut reuses this tab's last choice.
+        let params = if id == "format.underline"
+            && params.get("style").is_none()
+            && params.get("value").is_none()
+        {
+            toolbar::underline_toggle(t)
+        } else {
+            params
+        };
         let result = match t.session.run(id, &params) {
             Ok(value) => value,
             Err(e) => {
@@ -300,6 +368,17 @@ impl Editor {
                 return;
             }
         };
+        if matches!(id, "para.bullets" | "para.defineBullet" | "list.use")
+            && let Some(n) = toolbar::paragraph_state(t).0.numbering
+            && let Some(level) = t.session.doc.numbering.level(n.num, n.level)
+            && level.format == skaf_docs::doc::section::NumFormat::Bullet
+        {
+            t.lists.remember(&level.text);
+        }
+        if id == "insert.picture" {
+            t.select_inserted_picture();
+        }
+        let link_warning = id == "insert.link" && result.get("warning").is_some();
         t.proof =
             (id == "review.spelling").then(|| (t.session.rev(), t.session.sel.clone(), result));
         let layout = t.session.layout();
@@ -316,11 +395,31 @@ impl Editor {
         } else {
             w.notify_text_selection_changed(&self.focus);
         }
-        w.focus(find.as_ref().unwrap_or(&self.focus), cx);
+        if focus_document {
+            w.focus(find.as_ref().unwrap_or(&self.focus), cx);
+        }
+        if link_warning {
+            self.message("Linked the selection using its original text.", cx);
+        }
         cx.notify();
     }
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(tab) = self.word_mut()
+            && (tab.picture.drag.take().is_some() || tab.table.cancel())
+        {
+            w.focus(&self.focus, cx);
+            cx.notify();
+            return true;
+        }
+        if self
+            .word_mut()
+            .and_then(|tab| tab.paragraph_inputs.as_mut())
+            .is_some_and(inspector::ParagraphInputs::cancel_scrub)
+        {
+            cx.notify();
+            return true;
+        }
         if self.cancel_word_ruler(cx) {
             return true;
         }
@@ -389,6 +488,9 @@ impl Editor {
                 };
                 match cmd {
                     Search | Word(Action::Panel(_) | Action::Inspector | Action::ClosePanel) => {
+                        let showing_tools = t.inspector && t.panel == DocsPanel::Tools;
+                        t.restore_picture_panel();
+                        t.restore_table_panel();
                         let panel = match cmd {
                             Search => DocsPanel::Find,
                             Word(Action::Panel(panel)) => *panel,
@@ -396,14 +498,20 @@ impl Editor {
                             _ => DocsPanel::Tools,
                         };
                         t.inspector = match cmd {
-                            Word(Action::Inspector) => !t.inspector || t.panel != panel,
+                            Word(Action::Inspector) => !showing_tools,
                             Word(Action::ClosePanel) => false,
                             _ => true,
                         };
+                        t.lists.dismiss();
+                        t.table.reset();
+                        t.link_inputs = (t.inspector && panel == DocsPanel::Link)
+                            .then(|| inspector::LinkInputs::new(&t.session, w, cx));
                         if t.panel != panel {
                             t.inspector_scroll = Default::default();
                             t.inspector_insert
                                 .update(cx, |field, cx| field.set_value("", w, cx));
+                            t.paragraph_inputs = (panel == DocsPanel::Format)
+                                .then(|| inspector::ParagraphInputs::new(w, cx));
                             t.panel = panel;
                         }
                         if narrow && t.inspector {
@@ -411,6 +519,15 @@ impl Editor {
                         }
                         if t.inspector && panel == DocsPanel::Find {
                             w.focus(&t.inspector_find.focus_handle(cx), cx);
+                        } else if let Some(link) = &t.link_inputs
+                            && t.command_enabled("insert.link")
+                        {
+                            link.focus(w, cx);
+                        } else if t.inspector
+                            && panel == DocsPanel::Table
+                            && t.command_enabled("insert.table")
+                        {
+                            w.focus(&t.table.focus, cx);
                         } else {
                             w.focus(&focus, cx);
                         }
@@ -444,6 +561,7 @@ impl Editor {
                         t.pages = !t.pages;
                         if narrow {
                             t.inspector = false;
+                            t.table.reset();
                         }
                     }
                     Word(Action::Page(_)) | Next(_) => {

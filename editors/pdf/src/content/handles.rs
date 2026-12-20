@@ -1,4 +1,4 @@
-//! Text box and note geometry is measured in page points. Only grip sizes, line thickness
+//! Text box, picture and note geometry is measured in page points. Only grip sizes, line thickness
 //! and pointer tolerances are measured in screen pixels.
 use super::*;
 use skaf_pdf_engine::TextFrame;
@@ -300,6 +300,7 @@ impl BoxFrame {
             let action = Control::Resize(dir);
             result.push(
                 resize_handle(point(x, y), accent, active == Some(action))
+                    .debug_selector(move || format!("frame-grip-{}-{}", dir[0], dir[1]))
                     .when(!read_only, |grip| grip.cursor(action.cursor(self.angle)))
                     .into_any_element(),
             );
@@ -308,6 +309,7 @@ impl BoxFrame {
         let r = 6. * pt;
         result.push(
             frame([x - r, y - r, x + r, y + r], zoom)
+                .debug_selector(|| "frame-rotate".into())
                 .rounded_full()
                 .bg(accent)
                 .flex()

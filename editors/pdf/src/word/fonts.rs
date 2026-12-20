@@ -11,6 +11,8 @@ use nucleo_matcher::{
 };
 use unicode_segmentation::UnicodeSegmentation as _;
 
+const INSET: Pixels = px(4.);
+
 pub(super) type Picker = Entity<ListState<FontList>>;
 
 struct Family {
@@ -103,6 +105,13 @@ fn highlight_ranges<'a>(
         })
 }
 
+fn preview_label(name: SharedString, width: Pixels) -> Div {
+    // Some icon fonts give every letter in their own name zero advance.
+    div()
+        .truncate()
+        .when(width > px(0.), |label| label.font_family(name))
+}
+
 impl ListDelegate for FontList {
     type Item = ListItem;
 
@@ -127,10 +136,11 @@ impl ListDelegate for FontList {
     fn render_item(
         &mut self,
         ix: IndexPath,
-        _: &mut Window,
+        w: &mut Window,
         cx: &mut Context<ListState<Self>>,
     ) -> Option<ListItem> {
         let name = self.name(ix)?;
+        let font_size = px(14.);
         let style = HighlightStyle {
             color: Some(cx.theme().list_highlight_foreground),
             font_weight: Some(FontWeight::BOLD),
@@ -153,13 +163,18 @@ impl ListDelegate for FontList {
                     .child(name.clone()),
             )
         } else {
-            div().font_family(name.clone()).truncate().child(text)
+            let mut run = w.text_style().to_run(name.len());
+            run.font.family = name.clone();
+            let preview = w
+                .text_system()
+                .layout_line(name.clone(), font_size, &[run], None);
+            preview_label(name.clone(), preview.width).child(text)
         };
         Some(
             ListItem::new(("word-font-option", ix.row))
                 .debug_selector(move || format!("word-font-option-{}", ix.row))
                 .h(px(24.))
-                .text_size(px(14.))
+                .text_size(font_size)
                 .px(px(8.))
                 .py_0()
                 .rounded(px(5.))
@@ -211,8 +226,11 @@ impl Editor {
             .position(|f| f.name.eq_ignore_ascii_case(&fonts.current));
         let picker = cx.new(|cx| ListState::new(fonts, w, cx).searchable(true));
         picker.update(cx, |list, cx| {
-            list.set_selected_index(selected.map(|i| IndexPath::default().row(i)), w, cx);
-            list.scroll_to_selected_item(w, cx);
+            if let Some(row) = selected {
+                let index = IndexPath::default().row(row);
+                list.set_selected_index(Some(index), w, cx);
+                list.scroll_to_item(index, ScrollStrategy::Center, w, cx);
+            }
             list.focus(w, cx);
         });
         cx.subscribe_in(&picker, w, |editor, list, event, w, cx| {
@@ -238,6 +256,51 @@ impl Editor {
     }
 }
 
+fn font_list(picker: &Picker, max_height: Pixels) -> Div {
+    div()
+        .debug_selector(|| "word-font-list".into())
+        .w(toolbar::MORE_WIDTH - INSET * 2.)
+        .child(
+            List::new(picker)
+                .small()
+                .search_placeholder("Search fonts")
+                .max_h(px(390.).min(max_height))
+                .pt(INSET),
+        )
+}
+
+pub(super) fn in_menu(
+    popup: Popover,
+    picker: &Picker,
+    back: ui::Button,
+    w: &Window,
+    cx: &Context<Editor>,
+) -> Popover {
+    // Keep the search field and back button above the scrolling list.
+    let available = toolbar::more_height(w) - toolbar::BACK_HEIGHT - INSET * 2. - px(32.);
+    let height = (w.viewport_size().height * 0.55)
+        .min(available)
+        .max(px(24.));
+    popup
+        .open(true)
+        .appearance(false)
+        .track_focus(&picker.focus_handle(cx))
+        .on_open_change(cx.listener(|editor, open: &bool, w, cx| {
+            // The shared popover would otherwise restore focus to More.
+            if !*open && let Some(tab) = editor.word_mut() {
+                tab.font_picker = None;
+                w.focus(&editor.focus, cx);
+                cx.notify();
+            }
+        }))
+        .child(toolbar::picker_panel(
+            font_list(picker, height),
+            INSET,
+            Some(back),
+            cx,
+        ))
+}
+
 pub(super) fn popover(
     trigger: ui::Button,
     tab: &WordTab,
@@ -248,12 +311,11 @@ pub(super) fn popover(
     Popover::new("word-font-picker")
         .trigger(trigger)
         .open(picker.is_some())
-        .p(px(4.))
+        .p(INSET)
         .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
             if *open {
                 editor.show_word_fonts(current.clone(), w, cx);
             } else if let Some(picker) = editor.word_mut().and_then(|tab| tab.font_picker.take()) {
-                // In the compact toolbar the picker replaces the menu that opened it.
                 if picker.focus_handle(cx).is_focused(w) {
                     w.focus(&editor.focus, cx);
                 }
@@ -264,24 +326,23 @@ pub(super) fn popover(
             let picker = picker.clone();
             popup
                 .track_focus(&picker.focus_handle(cx))
-                .content(move |_, w, _| {
-                    div()
-                        .debug_selector(|| "word-font-list".into())
-                        .w(px(264.))
-                        .child(
-                            List::new(&picker)
-                                .small()
-                                .search_placeholder("Search fonts")
-                                .max_h(px(390.).min(w.viewport_size().height * 0.55))
-                                .pt(px(4.)),
-                        )
-                })
+                .content(move |_, w, _| font_list(&picker, w.viewport_size().height * 0.55))
         })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{FontList, highlight_ranges};
+    use gpui::{Styled, px};
+
+    #[test]
+    fn word_font_preview_inherits_ui_font_only_for_zero_width() {
+        let mut blank = super::preview_label("Icon Font".into(), px(0.));
+        assert!(blank.text_style().font_family.is_none());
+
+        let mut visible = super::preview_label("Skia".into(), px(24.));
+        assert_eq!(visible.text_style().font_family.as_deref(), Some("Skia"));
+    }
 
     #[test]
     fn word_font_search_ranks_and_highlights_the_matching_letters() {

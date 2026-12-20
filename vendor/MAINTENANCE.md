@@ -21,8 +21,8 @@ resolves path dependencies before it runs any build script.
 
 The [manifest](../patches/manifest.json) selects sources and files to keep.
 Preparation reads Cargo's local caches when available. Otherwise it downloads
-five checksum-pinned crates and fetches one exact Git commit for four Craft
-packages. Downloads go to `vendor/.patch-cache/`. It verifies each patch,
+five checksum-pinned crates and fetches pinned commits for Craft and
+WordCraft. Downloads go to `vendor/.patch-cache/`. It verifies each patch,
 applies it in staging and verifies every output tree before replacing the
 generated `vendor/.prepared/` directory. Both directories are ignored by Git.
 Changes made inside a generated package can be overwritten.
@@ -47,6 +47,11 @@ Changes made inside a generated package can be overwritten.
 | rav1e | A compatible release uses `pastey` or removes `paste`. This 0.8.1 backport preserves the optional AVIF encoder required by the lockfile. Test both color and alpha streams when updating. |
 
 ## WordCraft
+
+The layout and PDF patches keep dot-dash and dot-dot-dash underlines distinct
+from dashed underlines in both the page raster and PDF output. Remove both
+overrides when upstream supports these stroke patterns. Keep their source
+revisions aligned with the engine pin in `editors/docs/Cargo.toml`.
 
 The desktop editor pins WordCraft in editors/docs/Cargo.toml. WordCraft and Skaf use different revisions of craft-libs. A repository-wide path override for DOCX or DrawingML would mix the two revisions’ XML and document types. Each revision therefore uses its own upstream DOCX and DrawingML. WordCraft itself also needs Chrono. The patch inventory test limits direct Chrono use to the document readers and WordCraft. Keep the krilla override aligned with the prepared craft-pdf writer.
 

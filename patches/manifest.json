@@ -142,6 +142,34 @@
       ],
       "tree": "b7529213399fbe753f2567234969346e34f7a129b581698aa3a39f3c14cd589a",
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
+    },
+    {
+      "name": "wordcraft-layout",
+      "version": "0.21.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/wordcraft",
+      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
+      "path": "crates/layout",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "d49825a9631c7ab989ccbdb43dde46bcdb624437eb181e815b8dffee6053304d",
+      "patch_sha256": "4df0fb44d7546df81243475e65af94caa7603f2f23cfdf5753bebbfeaaf53fe9"
+    },
+    {
+      "name": "wordcraft-pdf",
+      "version": "0.21.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/wordcraft",
+      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
+      "path": "crates/pdf",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "cd44bb76768fbf8c9731bba8db3b95baefe967a80882aa71e2cef8e12a38ed36",
+      "patch_sha256": "47a66f32d713deb5a1a7003083f1e60c81a02ef13659d960b94de8e19c77f431"
     }
   ],
   "watch": [

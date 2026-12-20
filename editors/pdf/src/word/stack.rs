@@ -97,7 +97,7 @@ impl PageStack {
         self.page_at(top + self.viewport.height / 2.)
     }
 
-    fn page_at(&self, y: Pixels) -> usize {
+    pub(super) fn page_at(&self, y: Pixels) -> usize {
         if let Some(page) = self.single {
             return page;
         }

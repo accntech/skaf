@@ -8,11 +8,58 @@ pub const EXTENSIONS: &[&str] = &[
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+mod font_color;
+mod indent;
+mod lists;
 pub mod live;
 pub mod mail;
 mod pdf;
+mod picture;
 mod replies;
 mod storage;
 mod strict;
 pub use storage::Storage;
-pub use wordcraft_engine::{Selection, Session, doc, layout, render};
+use wordcraft_engine::{CommandSpec, Registry};
+pub use wordcraft_engine::{
+    Selection, Session,
+    cmd::{
+        insert::{MAX_TABLE_ROWS, selection_is_one_line},
+        objects::object_selection,
+        para::selection_para,
+        table_draw,
+    },
+    doc, layout, render,
+};
+
+pub fn editor_session(document: doc::Document) -> Session {
+    let mut session = Session::new(document);
+    let mut commands = session.registry.all().to_vec();
+    commands.push(CommandSpec::new(
+        "format.fontColor",
+        "Font Color",
+        "Home › Font",
+        font_color::font_color,
+    ));
+    commands.push(CommandSpec::new(
+        "para.specialIndent",
+        "Special indent",
+        "Home › Paragraph",
+        indent::special_indent,
+    ));
+    commands.push(CommandSpec::new(
+        "list.use",
+        "Continue Document List",
+        "Home › Paragraph",
+        lists::use_list,
+    ));
+    commands.push(CommandSpec::new(
+        "list.defineStyle",
+        "Define New List Style",
+        "Home › Paragraph",
+        lists::define_style,
+    ));
+    commands.push(picture::order_command());
+    commands.push(picture::correction_command());
+    session.registry = Registry::new(commands).into();
+    session
+}

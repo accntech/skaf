@@ -164,6 +164,7 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
     let cargo: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
     let overrides = cargo["patch"].as_table().unwrap();
     let registry = overrides["crates-io"].as_table().unwrap();
+    let docs: toml::Table = fs::read_to_string(root.join("editors/docs/Cargo.toml"))?.parse()?;
     let lock: toml::Table = fs::read_to_string(root.join("Cargo.lock"))?.parse()?;
     let locked = lock["package"].as_array().unwrap();
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("patches/manifest.json"))?)?;
@@ -197,6 +198,7 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
                 assert!(
                     registry
                         .values()
+                        .chain(docs["dependencies"].as_table().unwrap().values())
                         .any(
                             |pin| pin.get("git").and_then(|s| s.as_str()) == Some(repository)
                                 && pin["rev"].as_str() == Some(rev)

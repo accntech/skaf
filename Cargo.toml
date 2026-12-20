@@ -75,6 +75,10 @@ craft-metadata = { path = "vendor/.prepared/craft-metadata" }
 craft-mime = { path = "vendor/.prepared/craft-mime" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 
+[patch."https://github.com/storytold/wordcraft"]
+wordcraft-layout = { path = "vendor/.prepared/wordcraft-layout" }
+wordcraft-pdf = { path = "vendor/.prepared/wordcraft-pdf" }
+
 [workspace]
 members = ["engines/*", "crates/*", "editors/*"]
 exclude = ["vendor", "cli"]

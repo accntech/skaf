@@ -18,9 +18,36 @@ Word files open in Docs alongside PDF tabs. Install [LibreOffice](https://www.li
 
 Choose **New document** or open a DOCX. Click on the page to type. Drag to select, double-click a word, or hold Shift while moving the caret. Use ⌘B, ⌘I or ⌘U for bold, italic or underline. Use ⌘Z to undo and ⇧⌘Z to redo. On Windows and Linux use Ctrl in place of ⌘.
 
+Select text or place the caret, then hold **U** on the toolbar, right-click it or click its corner triangle to choose single, double, thick, dotted, dashed, dot-dash, dot-dot-dash or wavy underlining. Click **U** or press ⌘U to turn the last style you chose in that tab off or on.
+
+Click **Aa** to choose a case for the selection or the word at the caret. The next click repeats that choice in the same tab. To choose another case, click the corner triangle, right-click **Aa**, or hold it and drag to an option. On narrow windows, use **More formatting → Change case**.
+
+Hold **A**, right-click it, or click its corner triangle to choose a font color. A short click on **A** reuses the last color in this tab. On small windows, look under **More formatting → Font color**. Choose **More Colors** to enter a hex value, **Gradient** for a shaded fill, or **Automatic** to restore automatic text color. **High Contrast Only** dims and disables colors with too little contrast against the background at the caret.
+
+Click the highlighter to apply yellow or the last highlight you chose in this tab. Hold it, right-click it, or click its corner triangle to choose from Word’s 16 highlight colors. Choose **No Color** to remove highlighting. **High Contrast Only** dims and disables highlights that make the text hard to read. On narrow windows, use **More formatting → Text highlight color**.
+
+Place the caret in a paragraph or select several paragraphs. Click **Line and paragraph spacing** beside **Justify** or its bottom-right triangle. Choose a line spacing from 1.0 to 3.0, or open **Line Spacing Options** for a custom value. You can also hold the button and drag to a choice. On narrow windows, use **More formatting → Line spacing**.
+
+In the same menu, choose **Add Space Before Paragraph** (12 pt) or **Add Space After Paragraph** (8 pt). If that side already has space, choose **Remove** to clear it.
+
+Click **Paragraph shading** to apply light gray or **Paragraph borders** to toggle the bottom border. Each button remembers your last choice in that tab. To change it, click the corner triangle, right-click the button, or hold and drag to an option. The toolbar and Format panel share your choices. On narrow windows, use **More formatting**.
+
+Shading covers the full paragraph even if you select only a few words. Choose **More Colors** for a custom hex color or **No Color** to clear the fill. Choose a border edge to toggle it, select a preset for multiple edges, or choose **No Border** to clear them.
+
 - Use the left panel to switch pages. Use the bottom controls for page navigation, zoom and fit. The buttons at the ends of the toolbar toggle the panels.
-- Open **Document tools** on the right to change fonts, styles, lists and alignment, insert a table or picture, set up pages, add comments or review tracked changes. Press ⌘F to find text.
-- In **Insert**, type a footnote, endnote, linear equation or web address in the text field, then choose the matching button. To format an inserted picture, select it and choose **1 in square** or **2 in wide**. The square preset changes both dimensions.
+- Open **Document tools** on the right to change fonts, styles and alignment, insert a table or picture, set up pages, add comments or review tracked changes. Press ⌘F to find text.
+- In **Document tools → Link**, enter a **Label** and a web address in **Value (URL)**, then choose **Insert link**. Click the linked text to open it in your default browser. Right-click it to **Edit link…**, **Copy link** (the URL), or **Remove link** while keeping the text.
+- In **Document tools → Table**, hover over the grid to preview the number of columns and rows, then click to insert. You can also use the arrow keys and press **Return**. Choose **Insert Table…** to enter exact dimensions.
+- Click inside a cell to open **Table Format**. Pick a table style, toggle header or banded rows, change table borders, or use **AutoFit** to size columns. Cell shading and vertical alignment apply to the current cell or selected cells. Click outside the table to return to your previous panel.
+- Choose **Draw Table** and drag a rectangle on the page. Draw a horizontal or vertical line across cells to split them. Press **Escape** to stop drawing.
+- Click **Bullets**, **Numbering** or **Multilevel list** on the toolbar to toggle a list. Click the corner triangle or right-click a button to choose a format. On narrow windows, open **More formatting** and choose **Bullet Library**, **Numbering Library** or **Multilevel List**.
+- Choose **None** to remove a list or choose a document list to continue its numbering. To create a format, choose **Define New** at the bottom of a gallery. Use `#` for a single number or `%1.%2.` for the first two levels of an outline. **Define New List Style** saves a named format with the document.
+- In **Insert**, type a footnote, endnote, linear equation or web address in the text field, then choose the matching button.
+- Click a picture to open **Picture Format**. Click in the text to return to the previous sidebar.
+  - **Properties** lets you replace the picture, lock its proportions, rotate or flip it, crop individual edges, position it, wrap text and add alt text. Enter dimensions in the displayed unit or include `cm`, `mm`, `in` or `pt`.
+  - **Adjustments** lets you set brightness, contrast and transparency, apply color treatments, effects, styles and borders, remove a plain background or compress a picture. Use **Reset picture** to discard adjustments and cropping.
+  - **Layers** lists drawing objects in document order. Shift-click floating objects to group them. Bring forward and send backward work on floating objects anchored in the same paragraph on the same side of the text.
+- Drag a corner to resize proportionally, or hold **Shift** while dragging to change width and height independently. Drag the rotation handle above the picture, holding **Shift** to snap to 15° steps. You can also enter an exact angle in **Picture Format** or turn the picture 90° left or right. Drag the picture itself to move it. Inline pictures move with the text. Press **Escape** to cancel a drag.
 - **Markup** shows or hides tracked edits without accepting them. Use **Next change** and **Accept** or **Reject** for a single edit. **Accept all** and **Reject all** apply to the whole document. Undo reverses the decision.
 - To start a discussion, select text, type a comment in **Review** and choose **Add comment**. Use **Reply** and **Add reply** to keep a response with its original comment. **Resolve** marks a thread complete and **Reopen** makes it active again. Save the document to share the discussion with another author. In a live tab, comments and replies sync along with the document.
 - **Check spelling and grammar** selects the next issue. Choose a suggestion to replace it, or run the check again to move on.

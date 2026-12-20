@@ -1,3 +1,4 @@
+use super::raster::PaintMode;
 use super::*;
 use crate::canvas::THUMB as ROW;
 use skaf_docs::{Selection, render};
@@ -89,22 +90,43 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        if tab.ruler_drag.is_some() {
+        if tab.ruler_drag.is_some() || tab.picture.drag.is_some() {
             return;
         }
         let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
         let layout = tab.session.layout();
-        if let Some(pos) = layout.hit(
-            page,
-            f32::from(p.x) / tab.stack.scale,
-            f32::from(p.y) / tab.stack.scale,
-            tab.session.story(),
-        ) {
+        let x = f32::from(p.x) / tab.stack.scale;
+        let y = f32::from(p.y) / tab.stack.scale;
+        let picture = if clicks == 0 {
+            None
+        } else {
+            tab.pick_picture(&layout, page, point, p, extend)
+        };
+        let text = picture.is_none();
+        if let Some(selection) = picture.or_else(|| {
+            let pos = layout.hit(page, x, y, tab.session.story())?;
             let mut selection = Selection::caret(pos);
             if extend && tab.session.sel.anchor.story == selection.focus.story {
                 selection.anchor = tab.session.sel.anchor.clone();
             }
+            Some(selection)
+        }) {
+            tab.session.also_selected.clear();
             tab.session.set_selection(selection);
+            if text && clicks > 0 {
+                tab.restore_picture_panel();
+                // A click in the margin can resolve to the nearest cell's text.
+                // Open the inspector only for a hit inside the actual cell.
+                if layout
+                    .cell_at(page, x, y)
+                    .is_some_and(|(story, ..)| story == tab.session.story())
+                    && tab.session.sel.focus.path.cell().is_some()
+                {
+                    tab.show_table_panel(ui::compact_workspace(f32::from(w.viewport_size().width)));
+                } else {
+                    tab.restore_table_panel();
+                }
+            }
             tab.reveal = None;
             tab.view.page = page;
             tab.session.page_hint = page;
@@ -112,7 +134,7 @@ impl Editor {
             tab.input_epoch = tab.input_epoch.wrapping_add(1);
             tab.composition = None;
             tab.preedit.clear();
-            if clicks >= 2 {
+            if text && clicks >= 2 {
                 self.run_word(
                     if clicks == 2 {
                         "select.word"
@@ -135,7 +157,6 @@ impl Editor {
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);
         let compact = ui::compact_workspace(width);
-        let tools_width = ui::inspector_width(width);
         let nav_width = if compact { 226. } else { PAGES_WIDTH };
         let focus = self.focus.clone();
         let accepting = self.dialog.is_none() && focus.is_focused(w);
@@ -147,10 +168,26 @@ impl Editor {
             return div();
         };
         w.set_window_title(&format!("{} — {APP_NAME}", tab.name));
+        tab.sync_picture(compact, w, cx);
+        if tab.panel == DocsPanel::TableFormat && tab.session.sel.focus.path.cell().is_none() {
+            tab.restore_table_panel();
+        }
+        let tools_width = if tab.panel == DocsPanel::Picture && !compact {
+            (width * 0.25).clamp(276., 312.)
+        } else {
+            ui::inspector_width(width)
+        };
         let epoch = tab.input_epoch;
         let tools = tab.inspector;
         let pages = tab.pages && !(compact && tools);
-        let layout = tab.session.layout();
+        let preview = tab
+            .picture_preview()
+            .or_else(|| tab.adjustment_preview())
+            .or_else(|| tab.paragraph_preview(cx));
+        let layout = match &preview {
+            Some(frame) => frame.layout.clone(),
+            None => tab.session.layout(),
+        };
         let count = layout.pages.len();
         if count == 0 {
             return div().child("No page to display.");
@@ -167,22 +204,24 @@ impl Editor {
         let body_height = viewport.height - px(body_top);
         let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
         let canvas_height = (body_height - px(ruler_height)).max(px(1.));
+        let sel = preview
+            .as_ref()
+            .map_or(&tab.session.sel, |frame| &frame.selection);
         let cursor = tab.composition.as_ref().map(|state| state.origin());
-        let caret = layout.caret_on(
-            cursor.as_ref().unwrap_or(&tab.session.sel.focus),
-            tab.session.page_hint,
-        );
+        let caret = layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint);
         let canvas_size = size(px(canvas_width), canvas_height);
         let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
         let resizing = resizing || tab.animate_zoom;
-        tab.prepare_pages(
-            id,
-            &layout,
-            w.scale_factor(),
-            resizing,
-            scrolling && !resizing,
-            cx,
-        );
+        let mode = if let Some(frame) = &preview {
+            PaintMode::Preview(&frame.doc)
+        } else if resizing {
+            PaintMode::Resizing
+        } else if scrolling {
+            PaintMode::Scrolling
+        } else {
+            PaintMode::Normal
+        };
+        tab.prepare_pages(id, &layout, w.scale_factor(), mode, cx);
         let page = tab.view.page;
         // Go to Page can focus the input while the toolbar is hidden.
         let number = (page + 1).to_string();
@@ -193,15 +232,16 @@ impl Editor {
         }
         let scale = tab.stack.scale;
         let visible = tab.stack.visible();
-        let sel = &tab.session.sel;
+        let (doc, sel) = match &preview {
+            Some(frame) => (&frame.doc, &frame.selection),
+            None => (&tab.session.doc, &tab.session.sel),
+        };
         let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
-        if !sel.is_collapsed() {
-            for (i, r) in layout.selection_rects(
-                &tab.session.doc,
-                &sel.anchor,
-                &sel.focus,
-                tab.session.page_hint,
-            ) {
+        let picture = tab.picture_hit(&layout, sel);
+        if !sel.is_collapsed() && picture.is_none() {
+            for (i, r) in
+                layout.selection_rects(doc, &sel.anchor, &sel.focus, tab.session.page_hint)
+            {
                 if visible.contains(&i) {
                     highlights.entry(i).or_default().push(
                         div()
@@ -217,6 +257,7 @@ impl Editor {
         }
         // Keep a single native text client even when the caret's sheet is scrolled out of view.
         let hook = tab.bounds.clone();
+        let handle_input = accepting && preview.is_none();
         let mut stack = div()
             .relative()
             .flex_none()
@@ -226,7 +267,7 @@ impl Editor {
                 gpui::canvas(
                     move |bounds, _, _| hook.set(bounds),
                     move |bounds, _, win, cx| {
-                        if accepting {
+                        if handle_input {
                             win.handle_input(
                                 &focus,
                                 input::WordInput::new(bounds, entity.clone(), id, epoch),
@@ -274,7 +315,7 @@ impl Editor {
                 let mut options = render::RenderOptions::default();
                 options.display.markup = markup;
                 options.display.marks = marks;
-                let bitmap = render::render_page(&tab.session.doc, target, density, &options);
+                let bitmap = render::render_page(doc, target, density, &options);
                 if let Ok(image) = ui::raster(bitmap.width, bitmap.height, bitmap.pixels) {
                     tab.thumbnails.insert(i, CachedPage { key, image });
                 }
@@ -307,11 +348,22 @@ impl Editor {
                 .bg(white())
                 .shadow_md()
                 .overflow_hidden()
-                .cursor_text()
                 .when_some(image, |s, image| {
                     s.child(img(image.clone()).absolute().size_full())
                 })
-                .children(highlights.remove(&i).unwrap_or_default())
+                .children(highlights.remove(&i).unwrap_or_default());
+            if tab.table.drawing() {
+                stack = stack.child(paper.child(tab.table_overlay(i, &layout, cx)));
+                continue;
+            }
+            if preview.is_none() {
+                paper = paper.children(links::targets(&layout.pages[i], i, scale, id, rev, cx));
+            }
+            if let Some(hit) = picture.as_ref().filter(|hit| hit.page == i) {
+                paper = paper.children(tab.picture_overlay(hit, &layout));
+            }
+            paper = paper
+                .cursor_text()
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |s, event: &MouseDownEvent, w, cx| {
@@ -328,7 +380,7 @@ impl Editor {
                 )
                 .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
                     if event.pressed_button == Some(MouseButton::Left) {
-                        s.word_pointer(i, event.position, true, 1, w, cx);
+                        s.word_pointer(i, event.position, true, 0, w, cx);
                     }
                 }));
             if caret.is_some_and(|k| k.page == i)
@@ -339,6 +391,7 @@ impl Editor {
                     paper = paper.child(
                         div()
                             .absolute()
+                            .debug_selector(|| "word-caret".into())
                             .left(pos.x)
                             .top(pos.y)
                             .w(caret_bounds.size.width)
@@ -423,10 +476,10 @@ impl Editor {
         let body = body.when(tab.rulers, |s| {
             rulers::frame(s, tab, &layout, canvas_size, c, cx)
         });
-        let body = rulers::track(body, cx);
+        let body = picture::track(rulers::track(body, cx), cx);
         let mut nav = (pages || left > 0.)
             .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
-        let toolbar = toolbar::writing_bar(id, tab, width, pages, c, cx);
+        let toolbar = toolbar::writing_bar(id, tab, width, pages, c, w, cx);
         let body = self.with_page_toolbar(body, bounds, w, cx, |opacity, cx| {
             navigation::page_bar(self, &self.words.tabs[&id], count, bounds, opacity, cx)
         });
@@ -513,5 +566,32 @@ impl Editor {
                         }
                     }),
             )
+    }
+}
+
+#[cfg(test)]
+impl WordTab {
+    pub(crate) fn test_cell_center(&mut self, row_index: usize, column: usize) -> Point<Pixels> {
+        let layout = self.session.layout();
+        let rect = layout.pages[0]
+            .items
+            .iter()
+            .find_map(|item| match item {
+                skaf_docs::layout::Placed::Cell {
+                    rect, row, cell, ..
+                } if (*row, *cell) == (row_index, column) => Some(rect),
+                _ => None,
+            })
+            .expect("table cell on first page");
+        self.bounds.get().origin
+            + self.stack.sheet(0).origin
+            + point(
+                px((rect.x + rect.w * 0.5) * self.stack.scale),
+                px((rect.y + rect.h * 0.5) * self.stack.scale),
+            )
+    }
+
+    pub(crate) fn rendered_word_page(&self, page: usize) -> Arc<RenderImage> {
+        self.rasters.image(page).expect("visible page").clone()
     }
 }

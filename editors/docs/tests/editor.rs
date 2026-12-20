@@ -138,3 +138,66 @@ fn import_binary_word_document_from_textutil() -> Result<()> {
     assert!(output.stdout.starts_with(&[0xd0, 0xcf, 0x11, 0xe0]));
     check_import(dir.path(), "doc", output.stdout)
 }
+
+#[test]
+fn underline_patterns_remain_distinct_after_docx_round_trip_and_pdf_export() -> Result<()> {
+    use skaf_docs::doc::props::Underline;
+    use skaf_docs::layout::display::{Draw, page_display};
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("Underlines.docx");
+    let mut s = Session::new(Document::new());
+    let styles = [
+        Underline::Single,
+        Underline::Double,
+        Underline::Thick,
+        Underline::Dotted,
+        Underline::Dash,
+        Underline::DotDash,
+        Underline::DotDotDash,
+        Underline::Wave,
+    ];
+    s.run(
+        "text.insert",
+        &json!({"text":"Alpha Bravo Charlie Delta Echo Foxtrot Golf Hotel"}),
+    )?;
+    for (word, style) in s
+        .doc
+        .plain_text(StoryRef::Body)
+        .split_whitespace()
+        .zip(styles)
+    {
+        s.run("select.text", &json!({"text":word}))?;
+        s.run("format.underline", &json!({"style":style.ooxml()}))?;
+    }
+    Storage::default().save(&path, &s.doc, true)?;
+    let (storage, doc) = Storage::open(&path, fs::read(&path)?)?;
+    let actual: Vec<_> = doc.body[0]
+        .as_para()
+        .unwrap()
+        .runs
+        .iter()
+        .filter_map(|r| r.props.underline)
+        .collect();
+    assert_eq!(actual, styles);
+    let mut s = Session::new(doc);
+    let layout = s.layout();
+    let items = page_display(&s.doc, &layout.pages[0], &Default::default());
+    let patterns: Vec<_> = items
+        .iter()
+        .filter_map(|draw| match draw {
+            Draw::Line { stroke, .. } => stroke.dashes().map(<[f32]>::len),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(patterns, [2, 2, 4, 6]);
+    let pdf = lopdf::Document::load_mem(&storage.pdf_bytes(&s.doc)?)?;
+    let stream = pdf.get_page_content(pdf.get_pages()[&1]);
+    let ops = lopdf::content::Content::decode(&stream)?.operations;
+    for count in [4, 6] {
+        assert!(
+            ops.iter().any(|op| op.operator == "d"
+                && op.operands[0].as_array().is_ok_and(|a| a.len() == count))
+        );
+    }
+    Ok(())
+}

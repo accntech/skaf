@@ -4,6 +4,13 @@ use serde_json::{Value, json};
 use skaf_ui::{Button, action_button, field, input_height};
 
 mod formatting;
+mod picture;
+mod table_format;
+pub(super) use picture::{PictureInputs, PictureView};
+mod link;
+pub(super) use link::LinkInputs;
+mod numbers;
+pub(super) use numbers::ParagraphInputs;
 mod review;
 
 use DocsPanel::*;
@@ -15,19 +22,12 @@ type ToolGroup = (
 );
 
 const TOOL_GROUPS: &[ToolGroup] = &[
-    (
-        "Write",
-        0x2a66dd,
-        &[
-            (Format, "word-panel-format", "type"),
-            (Lists, "word-panel-lists", "list"),
-        ],
-    ),
+    ("Write", 0x2a66dd, &[(Format, "word-panel-format", "type")]),
     (
         "Insert",
         0x8654de,
         &[
-            (Table, "word-panel-table", "grid-3x3"),
+            (Table, "word-panel-table", "table"),
             (Link, "word-panel-link", "link-2"),
             (Notes, "word-panel-notes", "bookmark"),
             (Insert, "word-panel-insert", "type"),
@@ -65,7 +65,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
     match panel {
         Tools => "All tools",
         Format => "Text & paragraph",
-        Lists => "Lists & indentation",
+        Picture => "Picture Format",
         Insert => "Equations & check boxes",
         Layout => "Page setup",
         Review => "Comments & changes",
@@ -75,6 +75,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         DocsPanel::Find => "Find in document",
         Properties => "Properties",
         Table => "Table",
+        TableFormat => "Table Format",
         Link => "Link",
         Notes => "Footnotes & endnotes",
         Header => "Header & footer",
@@ -84,12 +85,18 @@ fn panel_title(panel: DocsPanel) -> &'static str {
 
 impl Editor {
     pub(crate) fn word_inspector(
-        &self,
+        &mut self,
         width: f32,
         layout: &skaf_docs::layout::DocLayout,
         window: &mut Window,
-        cx: &Context<Self>,
+        cx: &mut Context<Self>,
     ) -> Div {
+        if let Some(tab) = self.word_mut()
+            && tab.panel == Link
+            && let Some(inputs) = &mut tab.link_inputs
+        {
+            inputs.sync_selection(&tab.session, window, cx);
+        }
         let Some(tab) = self.word() else { return div() };
         let c = self.colors();
         let panel = tab.panel;
@@ -97,10 +104,14 @@ impl Editor {
         let compact = f32::from(window.viewport_size().width) < toolbar::FULL_WIDTH;
         let contents = match panel {
             Tools => self.word_tools(c, cx),
-            Format => self.word_format_controls(tab, layout, compact, c, cx),
-            Lists | Insert | Table | Link | Notes | Header | Numbers => {
-                self.word_insert_controls(tab, panel, c, cx)
-            }
+            Picture => self.word_picture_controls(tab, c, cx),
+            Format => self.word_format_controls(tab, layout, compact, c, window, cx),
+            Table => tab.table.panel(tab, width, c, window, cx),
+            TableFormat => self.word_table_format(tab, c, cx),
+            Link => tab.link_inputs.as_ref().map_or_else(div, |inputs| {
+                inputs.panel(tab.command_enabled("insert.link"), c, cx)
+            }),
+            Insert | Notes | Header | Numbers => self.word_insert_controls(tab, panel, c, cx),
             Layout => self.word_layout_controls(tab, layout, c, cx),
             Review => self.word_review_panel(tab, cx),
             Proof => self.word_proof_panel(tab, cx),
@@ -153,6 +164,9 @@ impl Editor {
                         .text_color(c.muted),
                     ),
             )
+            .when(panel == Picture, |root| {
+                root.child(self.picture_tabs(tab, c, cx))
+            })
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
             })
@@ -193,6 +207,18 @@ impl Editor {
                     } else {
                         rgb(tint)
                     };
+                    let page_action = |id: &'static str, label: &'static str, symbol, command| {
+                        ui::button(id, label, Command::Word(Action::Run(command)), cx)
+                            .enabled(self.word_command_enabled(command))
+                            .w_full()
+                            .h(px(36.))
+                            .gap(px(11.))
+                            .px(px(10.))
+                            .justify_start()
+                            .child(ui::icon(symbol, 17.).text_color(color))
+                            .child(label)
+                            .into_any_element()
+                    };
                     col()
                         .flex_none()
                         .when(index > 0, |s| {
@@ -223,11 +249,27 @@ impl Editor {
                             .child(panel_title(panel))
                             .child(ui::spacer())
                             .child(ui::icon("chevron-right", 14.).text_color(c.muted));
+                            let blank_page = (panel == Table).then(|| {
+                                page_action(
+                                    "word-insert-blank-page",
+                                    "Blank Page",
+                                    "file-plus",
+                                    "insert.blankPage",
+                                )
+                            });
                             let picture = (panel == Table)
                                 .then(|| self.word_picture_action(color, cx).into_any_element());
-                            let page_break = (panel == Notes)
-                                .then(|| self.word_page_break_action(color, cx).into_any_element());
-                            std::iter::once(entry.into_any_element())
+                            let page_break = (panel == Notes).then(|| {
+                                page_action(
+                                    "word-insert-page-break",
+                                    "Page break",
+                                    "files",
+                                    "insert.pageBreak",
+                                )
+                            });
+                            blank_page
+                                .into_iter()
+                                .chain([entry.into_any_element()])
                                 .chain(picture)
                                 .chain(page_break)
                         }))
@@ -239,7 +281,7 @@ impl Editor {
         action_button(
             "word-insert-picture",
             "Insert picture",
-            cx.listener(|this, _, w, cx| this.pick_word_picture(w, cx)),
+            cx.listener(|this, _, w, cx| this.pick_word_picture(false, w, cx)),
         )
         .enabled(self.word_command_enabled("insert.picture"))
         .w_full()
@@ -249,23 +291,6 @@ impl Editor {
         .justify_start()
         .child(ui::icon("image-plus", 17.).text_color(color))
         .child("Picture…")
-    }
-
-    fn word_page_break_action(&self, color: Rgba, cx: &Context<Self>) -> Button {
-        ui::button(
-            "word-insert-page-break",
-            "Page break",
-            Command::Word(Action::Run("insert.pageBreak")),
-            cx,
-        )
-        .enabled(self.word_command_enabled("insert.pageBreak"))
-        .w_full()
-        .h(px(36.))
-        .gap(px(11.))
-        .px(px(10.))
-        .justify_start()
-        .child(ui::icon("files", 17.).text_color(color))
-        .child("Page break")
     }
 
     fn word_find_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
@@ -495,38 +520,6 @@ impl Editor {
             .child(label)
         };
         match panel {
-            Lists => section("List style", c)
-                .child(
-                    tool_row()
-                        .child(simple("Bullets", "para.bullets"))
-                        .child(simple("Numbering", "para.numbering")),
-                )
-                .child(
-                    tool_row()
-                        .child(simple("Decrease indent", "para.outdent"))
-                        .child(simple("Increase indent", "para.indent")),
-                )
-                .child(
-                    tool_row()
-                        .child(simple("Hanging indent", "para.hangingIndent"))
-                        .child(simple("Reduce hanging indent", "para.removeHanging")),
-                ),
-            Table => section("Insert a table", c).child(
-                tool_row().children(
-                    [
-                        ("2 × 2 table", 2, 2),
-                        ("3 × 3 table", 3, 3),
-                        ("4 × 4 table", 4, 4),
-                    ]
-                    .into_iter()
-                    .map(|(label, rows, cols)| {
-                        tool(label, "insert.table", json!({"rows":rows,"cols":cols}))
-                    }),
-                ),
-            ),
-            Link => section("Insert a link", c)
-                .child(editor_field("Web address"))
-                .child(tool_row().child(insert("Web link", "insert.link"))),
             Notes => section("Insert a reference", c)
                 .child(editor_field("Note text"))
                 .child(
@@ -556,23 +549,6 @@ impl Editor {
                     )),
             ),
             _ => col()
-                .when(self.word_command_enabled("picture.size"), |s| {
-                    s.child(
-                        section("Picture size", c).child(
-                            tool_row()
-                                .child(tool(
-                                    "1 in square",
-                                    "picture.size",
-                                    json!({"width":72,"height":72,"lockAspect":false}),
-                                ))
-                                .child(tool(
-                                    "2 in wide",
-                                    "picture.size",
-                                    json!({"width":144,"lockAspect":true}),
-                                )),
-                        ),
-                    )
-                })
                 .child(
                     section("Check box", c).child(
                         tool_row()
@@ -586,15 +562,6 @@ impl Editor {
                         .child(tool_row().child(insert("Equation", "insert.equation"))),
                 ),
         }
-    }
-
-    fn word_command_enabled(&self, id: &str) -> bool {
-        self.word().is_some_and(|tab| {
-            tab.session.registry.get(id).is_some_and(|spec| {
-                (!spec.mutates || !tab.storage.read_only())
-                    && (spec.enabled)(&tab.session).is_none()
-            })
-        })
     }
 
     fn live_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
@@ -663,13 +630,6 @@ impl Editor {
         }
         let params = match id {
             "insert.equation" => json!({"linear":text}),
-            "insert.link" => {
-                if !(text.starts_with("https://") || text.starts_with("http://")) {
-                    self.message("Use a web address starting with https:// or http://.", cx);
-                    return;
-                }
-                json!({"url": text})
-            }
             _ => json!({"text":text}),
         };
         let rev = tab.session.rev();
@@ -740,7 +700,7 @@ impl Editor {
         }
     }
 
-    fn pick_word_picture(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn pick_word_picture(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word() else { return };
         let input = tab.inspector_find.entity_id();
         let revision = tab.session.rev();
@@ -752,7 +712,14 @@ impl Editor {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("Insert picture".into()),
+                prompt: Some(
+                    if replace {
+                        "Change picture"
+                    } else {
+                        "Insert picture"
+                    }
+                    .into(),
+                ),
             },
             Some(crate::file_picker::FileTypes::Images),
         );
@@ -772,7 +739,11 @@ impl Editor {
                             if let Some(path) = paths.first() {
                                 if let Some(path) = path.to_str() {
                                     this.run_word(
-                                        "insert.picture",
+                                        if replace {
+                                            "picture.change"
+                                        } else {
+                                            "insert.picture"
+                                        },
                                         json!({"path": path}),
                                         window,
                                         cx,

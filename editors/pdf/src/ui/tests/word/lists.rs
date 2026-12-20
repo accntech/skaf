@@ -1,0 +1,128 @@
+use super::*;
+use skaf_docs::doc::section::NumFormat;
+
+fn click(view: &mut VisualTestContext, id: &'static str) {
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let bounds = view
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"));
+    view.simulate_click(bounds.center(), Modifiers::default());
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+}
+
+fn marker(
+    editor: &gpui::Entity<Editor>,
+    view: &mut VisualTestContext,
+) -> Option<(NumFormat, String)> {
+    view.update(|_, cx| {
+        let s = &editor.read(cx).word().unwrap().session;
+        let n = s
+            .doc
+            .styles
+            .resolve_para(&s.doc.para_at(&s.sel.focus)?.props)
+            .numbering?;
+        let l = s.doc.numbering.level(n.num, n.level)?;
+        Some((l.format, l.text.clone()))
+    })
+}
+
+#[gpui::test]
+fn word_lists_galleries_apply_clear_and_nest(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    for width in [1100., 1280., 1300.] {
+        view.simulate_resize(size(px(width), px(740.)));
+        click(&mut view, "word-bullet-picker");
+        let menu = view.debug_bounds("word-list-gallery").unwrap();
+        assert!(menu.left() >= px(0.) && menu.right() <= px(width));
+        assert!(menu.top() >= px(0.) && menu.bottom() <= px(740.));
+        assert!(view.debug_bounds("word-list-square").is_some());
+        view.simulate_keystrokes("escape");
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("word-list-gallery").is_none());
+        assert_eq!(marker(&editor, &mut view), None);
+    }
+    click(&mut view, "word-bullet-picker");
+    click(&mut view, "word-list-circle");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Bullet, "○".into()))
+    );
+    click(&mut view, "word-bullet-picker");
+    assert!(view.debug_bounds("word-recent-bullet-0").is_some());
+    click(&mut view, "word-list-none");
+    assert_eq!(marker(&editor, &mut view), None);
+    click(&mut view, "word-number-picker");
+    click(&mut view, "word-list-parentheses");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::LowerLetter, "(%1)".into()))
+    );
+    click(&mut view, "word-multilevel-picker");
+    assert!(view.debug_bounds("word-current-list").is_some());
+    click(&mut view, "word-list-legal");
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("up up up up enter");
+    view.run_until_parked();
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.%2.".into()))
+    );
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("up up up up up enter");
+    view.run_until_parked();
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.".into()))
+    );
+}
+
+#[gpui::test]
+fn word_lists_custom_formats_commit_only_on_apply(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(800.)));
+    click(&mut view, "word-bullet-picker");
+    click(&mut view, "word-list-define");
+    view.simulate_keystrokes("x y");
+    click(&mut view, "word-list-apply");
+    assert_eq!(marker(&editor, &mut view), None);
+    click(&mut view, "word-list-back");
+    click(&mut view, "word-list-define");
+    click(&mut view, "word-list-apply");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Bullet, "★".into()))
+    );
+    click(&mut view, "word-number-picker");
+    click(&mut view, "word-list-define");
+    click(&mut view, "word-list-apply");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.".into()))
+    );
+}
+
+#[gpui::test]
+fn word_lists_named_style_and_heading_presets(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(800.)));
+    click(&mut view, "word-multilevel-picker");
+    click(&mut view, "word-list-style");
+    view.simulate_keystrokes("c l a u s e s");
+    click(&mut view, "word-list-apply");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert!(doc.styles.find("clauses").is_some());
+    });
+    click(&mut view, "word-multilevel-picker");
+    click(&mut view, "word-list-article");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::UpperRoman, "Article %1.".into()))
+    );
+}

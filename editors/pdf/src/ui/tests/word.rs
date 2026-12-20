@@ -2,6 +2,11 @@ use super::*;
 use crate::{FileFormat, Form, word::Action};
 use skaf_docs::doc::StoryRef;
 
+mod link;
+mod lists;
+mod picture;
+mod table;
+
 #[gpui::test]
 fn word_tab_edits_unicode_and_keeps_mixed_tabs_separate(cx: &mut TestAppContext) {
     exercise_word_input(cx, 1300., 848., false);
@@ -355,6 +360,27 @@ fn three_page_doc(
         editor.unwrap(),
         VisualTestContext::from_window(window.into(), cx),
     )
+}
+
+#[gpui::test]
+fn word_blank_page_precedes_table_and_inserts_in_one_undo_step(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let blank = view.debug_bounds("word-insert-blank-page").unwrap();
+    let table = view.debug_bounds("word-panel-table").unwrap();
+    assert_eq!(blank.bottom(), table.top());
+
+    view.simulate_click(blank.center(), Modifiers::default());
+    view.run_until_parked();
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            assert_eq!(editor.word_mut().unwrap().session.layout().pages.len(), 5);
+            editor.dispatch(Command::Undo, w, cx);
+            assert_eq!(editor.word_mut().unwrap().session.layout().pages.len(), 3);
+        });
+    });
 }
 
 #[gpui::test]
@@ -1143,6 +1169,20 @@ fn capture_word() -> anyhow::Result<()> {
         return Ok(());
     };
     for (name, width, height, dark) in [
+        ("docs-picture", 1300., 848., false),
+        ("docs-picture-adjust", 1100., 850., true),
+        ("docs-picture-layers", 390., 740., false),
+        ("docs-link", 390., 740., false),
+        ("docs-link-dark", 1100., 760., true),
+        ("table-format", 1200., 900., false),
+        ("table-format-dark", 1100., 860., true),
+        ("table-format-compact", 390., 780., false),
+        ("table-format-narrow", 926., 820., false),
+        ("docs-table", 1300., 848., false),
+        ("docs-table-dark", 926., 760., true),
+        ("docs-table-compact", 390., 740., false),
+        ("docs-format", 926., 960., false),
+        ("docs-format-dark", 1300., 848., true),
         ("docs-wide", 1720., 1080., false),
         ("docs", 1300., 848., false),
         ("docs-continuous", 926., 1050., false),
@@ -1182,7 +1222,40 @@ fn capture_word() -> anyhow::Result<()> {
                     s.run("select.text", &serde_json::json!({"text": "Return route"})).unwrap();
                     s.run("para.style", &serde_json::json!({"style": "Heading 1"})).unwrap();
                 }
+                if name.starts_with("table-format") {
+                    table::populate(&mut s, dark);
+                }
                 editor.add_word(Default::default(),s.doc,w,cx);
+                if name.starts_with("table-format") && width > 760. {
+                    editor.word_mut().unwrap().set_zoom(crate::Zoom::Width);
+                }
+                if name.starts_with("docs-picture") {
+                    let session = &mut editor.word_mut().unwrap().session;
+                    session.run("caret.docEnd", &serde_json::json!({})).unwrap();
+                    session.run("insert.picture", &serde_json::json!({
+                        "path":concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/skaf.png"), "width":245
+                    })).unwrap();
+                    let mut sel = session.sel.clone();
+                    sel.anchor.off -= skaf_docs::doc::para::OBJ.len_utf8();
+                    session.set_selection(sel);
+                    if name == "docs-picture-adjust" {
+                        session.run("arrange.rotation", &serde_json::json!({"degrees":15})).unwrap();
+                    }
+                    editor.word_mut().unwrap().preview_picture_view(name);
+                }
+                if name.starts_with("docs-link") {
+                    if dark {
+                        let session = &mut editor.words.tabs.get_mut(&editor.words.active.unwrap()).unwrap().session;
+                        session.run("select.text", &serde_json::json!({"text":"western ridge"})).unwrap();
+                    }
+                    editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Link)), w, cx);
+                }
+                if name.starts_with("docs-table") {
+                    editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Table)), w, cx);
+                }
+                if name.starts_with("docs-format") {
+                    editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Format)), w, cx);
+                }
                 if name.starts_with("notice") {
                     let (storage, doc) = skaf_docs::Storage::open(
                         std::path::Path::new("Imported.rtf"),
@@ -1200,6 +1273,34 @@ fn capture_word() -> anyhow::Result<()> {
         })?;
         cx.run_until_parked();
         cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        if name.starts_with("table-format") {
+            cx.update_window(window.into(), |_, w, cx| {
+                let position = handle
+                    .as_ref()
+                    .unwrap()
+                    .update(cx, |e, _| e.word_mut().unwrap().test_cell_center(2, 1));
+                w.dispatch_event(
+                    gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+                w.dispatch_event(
+                    gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                        position,
+                        button: MouseButton::Left,
+                        click_count: 1,
+                        ..Default::default()
+                    }),
+                    cx,
+                );
+            })?;
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        }
         if name == "docs-scrolled" {
             cx.update_window(window.into(), |_, w, cx| {
                 let editor = handle.as_ref().unwrap();
@@ -1964,20 +2065,792 @@ fn word_outline_page_field_and_formatting_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_font_actions_keep_the_selection_and_support_undo(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let button = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(button.center(), Modifiers::default());
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e
+                .words
+                .tabs
+                .get_mut(&e.words.active.unwrap())
+                .unwrap()
+                .session;
+            for (id, params) in [
+                ("select.text", serde_json::json!({"text":"First"})),
+                ("text.insert", serde_json::json!({"text":"two WORDS. next"})),
+                ("select.text", serde_json::json!({"text":"two WORDS. next"})),
+                ("format.size", serde_json::json!({"size":14})),
+                ("format.bold", serde_json::json!({"value":true})),
+            ] {
+                session.run(id, &params).unwrap();
+            }
+            cx.notify();
+        });
+    });
+    let check = |v: &mut VisualTestContext, text: &str, size: f32| {
+        v.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            assert_eq!(session.selected_text(), text);
+            let para = session.doc.body[0].as_para().unwrap();
+            for run in &para.runs {
+                assert_eq!(run.props.size, Some(size));
+                assert_eq!(run.props.bold, Some(true));
+            }
+        });
+    };
+    click(&mut view, "word-grow");
+    check(&mut view, "two WORDS. next", 16.);
+    click(&mut view, "word-shrink");
+    check(&mut view, "two WORDS. next", 14.);
+    click(&mut view, "word-case");
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    check(&mut view, "two WORDS. next", 14.);
+    for (keys, expected) in [
+        ("down enter", "Two words. Next"),
+        ("down down enter", "two words. next"),
+        ("down down down enter", "TWO WORDS. NEXT"),
+        ("down down down down enter", "Two Words. Next"),
+        ("up enter", "tWO wORDS. nEXT"),
+    ] {
+        click(&mut view, "word-case-corner");
+        view.simulate_keystrokes(keys);
+        view.run_until_parked();
+        check(&mut view, expected, 14.);
+    }
+    click(&mut view, "word-undo");
+    check(&mut view, "Two Words. Next", 14.);
+    click(&mut view, "word-case");
+    check(&mut view, "tWO wORDS. nEXT", 14.);
+    assert!(view.debug_bounds("menu-panel").is_none());
+
+    let at = view.debug_bounds("word-case").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    view.run_until_parked();
+    click(&mut view, "lowercase");
+    check(&mut view, "two words. next", 14.);
+
+    view.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let title = view.debug_bounds("Capitalize Each Word").unwrap().center();
+    view.simulate_mouse_move(title, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(title, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    check(&mut view, "Two Words. Next", 14.);
+
+    click(&mut view, "word-pages");
+    click(&mut view, "word-inspector");
+    view.simulate_resize(size(px(390.), px(740.)));
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("down down down enter");
+    check(&mut view, "Two Words. Next", 16.);
+    click(&mut view, "word-inspector");
+    click(&mut view, "word-panel-format");
+    click(&mut view, "word-format-shrink");
+    click(&mut view, "word-format-case-corner");
+    view.simulate_keystrokes("down down enter");
+    check(&mut view, "two words. next", 14.);
+    click(&mut view, "word-format-case-corner");
+    click(&mut view, "tOGGLE cASE");
+    check(&mut view, "TWO WORDS. NEXT", 14.);
+    click(&mut view, "word-format-case");
+    check(&mut view, "two words. next", 14.);
+}
+
+#[gpui::test]
+fn word_spacing_flyout_picks_lines_and_opens_custom_spacing(cx: &mut TestAppContext) {
+    use skaf_docs::doc::props::LineSpacing;
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let button = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(button.center(), Modifiers::default());
+        draw(v);
+    };
+    let spacing = |v: &mut VisualTestContext| {
+        v.update(|_, cx| {
+            skaf_docs::selection_para(&editor.read(cx).word().unwrap().session).line_spacing
+        })
+    };
+    view.simulate_resize(size(px(1300.), px(900.)));
+    draw(&mut view);
+    click(&mut view, "word-line-spacing-corner");
+    for label in [
+        "1.0",
+        "1.15",
+        "1.5",
+        "2.0",
+        "2.5",
+        "3.0",
+        "Line Spacing Options…",
+    ] {
+        assert!(view.debug_bounds(label).is_some(), "missing {label}");
+    }
+    click(&mut view, "2.5");
+    assert_eq!(spacing(&mut view), LineSpacing::Multiple(2.5));
+    assert!(view.debug_bounds("menu-panel").is_none());
+
+    let at = view.debug_bounds("word-line-spacing").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    draw(&mut view);
+    let triple = view.debug_bounds("3.0").unwrap().center();
+    view.simulate_mouse_move(triple, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(triple, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(spacing(&mut view), LineSpacing::Multiple(3.));
+
+    click(&mut view, "word-line-spacing");
+    click(&mut view, "Line Spacing Options…");
+    assert!(view.debug_bounds("word-format-line-spacing").is_some());
+    click(&mut view, "word-format-spacing-corner");
+    click(&mut view, "1.15");
+    assert_eq!(spacing(&mut view), LineSpacing::Multiple(1.15));
+}
+
+#[gpui::test]
+fn word_paragraph_shading_and_borders_preserve_partial_selection(cx: &mut TestAppContext) {
+    use skaf_docs::doc::props::Rgb;
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.simulate_resize(size(px(1300.), px(900.)));
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.word_mut()
+                .unwrap()
+                .session
+                .run("select.text", &serde_json::json!({"text":"irs"}))
+                .unwrap();
+            cx.notify();
+        });
+    });
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        draw(v);
+        let button = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(button.center(), Modifiers::default());
+        draw(v);
+    };
+    let paragraph = |v: &mut VisualTestContext| {
+        v.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            assert_eq!(session.selected_text(), "irs");
+            let first = session.doc.body[0].as_para().unwrap();
+            assert!(
+                first
+                    .runs
+                    .iter()
+                    .all(|r| r.props.shading.is_none() && r.props.color.is_none())
+            );
+            session.doc.styles.resolve_para(&first.props)
+        })
+    };
+    draw(&mut view);
+    let color = view.debug_bounds("word-color").unwrap();
+    let picker = view.debug_bounds("word-color-picker").unwrap();
+    for (main, corner) in [
+        ("word-shading", "word-shading-corner"),
+        ("word-borders", "word-borders-corner"),
+    ] {
+        let tool = view.debug_bounds(main).unwrap();
+        let corner = view.debug_bounds(corner).unwrap();
+        assert_eq!(tool.size, color.size);
+        assert_eq!(corner.size, picker.size);
+        assert_eq!(corner.bottom_right(), tool.bottom_right());
+        assert!(!corner.contains(&tool.center()));
+        let menu = if main == "word-shading" {
+            "word-shading-palette"
+        } else {
+            "Bottom Border"
+        };
+        for button in [MouseButton::Left, MouseButton::Right] {
+            view.simulate_mouse_down(tool.center(), button, Modifiers::default());
+            view.run_until_parked();
+            if button == MouseButton::Left {
+                view.executor().advance_clock(Duration::from_millis(400));
+            }
+            draw(&mut view);
+            view.simulate_mouse_up(tool.center(), button, Modifiers::default());
+            draw(&mut view);
+            assert!(view.debug_bounds(menu).is_some(), "{main} {button:?}");
+            view.simulate_keystrokes("escape");
+            draw(&mut view);
+            assert!(view.debug_bounds(menu).is_none());
+            assert_eq!(paragraph(&mut view).shading, None);
+            assert_eq!(paragraph(&mut view).borders, None);
+        }
+    }
+    click(&mut view, "word-shading");
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(217, 217, 217)));
+    assert!(view.debug_bounds("word-shading-palette").is_none());
+    click(&mut view, "word-shading-corner");
+    assert!(view.debug_bounds("word-shading-palette").is_some());
+    assert!(view.debug_bounds("word-color-gradient").is_none());
+    click(&mut view, "word-shading-swatch-63");
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(255, 255, 0)));
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(217, 217, 217)));
+    click(&mut view, "word-shading");
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(255, 255, 0)));
+    click(&mut view, "word-shading-corner");
+    click(&mut view, "word-shading-none");
+    assert_eq!(paragraph(&mut view).shading, None);
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(255, 255, 0)));
+    click(&mut view, "word-shading");
+    assert_eq!(paragraph(&mut view).shading, None);
+
+    let at = view.debug_bounds("word-shading").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    draw(&mut view);
+    let red = view
+        .debug_bounds("word-shading-swatch-61")
+        .unwrap()
+        .center();
+    view.simulate_mouse_move(red, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(red, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(255, 0, 0)));
+
+    click(&mut view, "word-borders");
+    assert!(paragraph(&mut view).borders.unwrap().bottom.is_some());
+    assert!(view.debug_bounds("Bottom Border").is_none());
+    click(&mut view, "word-borders-corner");
+    click(&mut view, "Left Border");
+    let edges = paragraph(&mut view).borders.unwrap();
+    assert!(edges.bottom.is_some() && edges.left.is_some() && edges.right.is_none());
+    click(&mut view, "word-borders");
+    let bottom = paragraph(&mut view).borders.unwrap();
+    assert!(bottom.bottom.is_some() && bottom.left.is_none());
+    click(&mut view, "word-borders");
+    assert_eq!(paragraph(&mut view).borders, Some(edges));
+    click(&mut view, "word-borders-corner");
+    click(&mut view, "No Border");
+    assert_eq!(paragraph(&mut view).borders, None);
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).borders, Some(edges));
+    click(&mut view, "word-borders");
+    assert_eq!(paragraph(&mut view).borders, None);
+    click(&mut view, "word-undo");
+
+    click(&mut view, "word-line-spacing");
+    click(&mut view, "Line Spacing Options…");
+    click(&mut view, "word-format-borders-corner");
+    click(&mut view, "All Borders");
+    let all = paragraph(&mut view).borders.unwrap();
+    assert!(all.top.is_some() && all.right.is_some() && all.between.is_some());
+    click(&mut view, "word-format-shading-corner");
+    click(&mut view, "word-color-more");
+    view.simulate_input("#175AC7");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(0x17, 0x5a, 0xc7)));
+    assert_eq!(paragraph(&mut view).borders, Some(all));
+    // The Format panel and toolbar share both choices, even after undo.
+    click(&mut view, "word-undo");
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).borders, Some(edges));
+    click(&mut view, "word-borders");
+    click(&mut view, "word-shading");
+    assert_eq!(paragraph(&mut view).borders, Some(all));
+    assert_eq!(paragraph(&mut view).shading, Some(Rgb(0x17, 0x5a, 0xc7)));
+
+    view.simulate_resize(size(px(640.), px(760.)));
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("up up up up up up up enter");
+    click(&mut view, "word-shading-none");
+    assert_eq!(paragraph(&mut view).shading, None);
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("up up up up up up enter down down down down enter");
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).borders, None);
+}
+
+#[gpui::test]
+fn word_line_spacing_menu_toggles_paragraph_gaps_independently(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session.run("select.all", &serde_json::json!({})).unwrap();
+            session
+                .run(
+                    "para.spacing",
+                    &serde_json::json!({"before": 0, "after": 0}),
+                )
+                .unwrap();
+            cx.notify();
+        });
+    });
+    let check = |v: &mut VisualTestContext, before, after| {
+        v.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            assert!(session.selected_text().contains("Third"));
+            for paragraph in session.doc.body.iter().filter_map(|block| block.as_para()) {
+                let props = session.doc.styles.resolve_para(&paragraph.props);
+                assert_eq!((props.space_before, props.space_after), (before, after));
+            }
+        });
+    };
+    let toggle = |v: &mut VisualTestContext, keys| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        if let Some(corner) = v.debug_bounds("word-line-spacing-corner") {
+            v.simulate_click(corner.center(), Modifiers::default());
+            v.run_until_parked();
+        } else {
+            let button = v.debug_bounds("word-more").unwrap();
+            v.simulate_click(button.center(), Modifiers::default());
+            v.run_until_parked();
+            // Open Line spacing from the bottom of More formatting.
+            v.simulate_keystrokes("up up up up up up up up enter");
+        }
+        v.simulate_keystrokes(keys);
+        v.run_until_parked();
+    };
+    for width in [1300., 640.] {
+        view.simulate_resize(size(px(width), px(760.)));
+        toggle(&mut view, "up up enter");
+        check(&mut view, 12., 0.);
+        toggle(&mut view, "up enter");
+        check(&mut view, 12., 8.);
+        toggle(&mut view, "up up enter");
+        check(&mut view, 0., 8.);
+        toggle(&mut view, "up enter");
+        check(&mut view, 0., 0.);
+    }
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    check(&mut view, 0., 8.);
+}
+
+#[gpui::test]
+fn word_paragraph_scrub_reflows_the_page_before_release(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let frame = |v: &mut VisualTestContext| {
+        let caret = v.debug_bounds("word-caret").unwrap().top();
+        v.update(|_, cx| {
+            let tab = editor.read(cx).word().unwrap();
+            (
+                caret,
+                tab.rendered_word_page(0),
+                tab.session.rev(),
+                tab.session.undo_history().len(),
+            )
+        })
+    };
+    view.update(|w, _| w.activate_window());
+    view.run_until_parked();
+    draw(&mut view);
+    let format = view.debug_bounds("word-panel-format").unwrap().center();
+    view.simulate_click(format, Modifiers::default());
+    view.run_until_parked();
+    draw(&mut view);
+    let label = view
+        .debug_bounds("word-format-before-label")
+        .unwrap()
+        .center();
+    let drag = |v: &mut VisualTestContext, dx| {
+        let end = point(label.x + px(dx), label.y);
+        v.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw(v);
+        end
+    };
+    let (start_y, original, rev, history) = frame(&mut view);
+    view.simulate_mouse_down(label, MouseButton::Left, Modifiers::default());
+    drag(&mut view, 40.);
+    let (middle, first, during, steps) = frame(&mut view);
+    assert!(middle > start_y);
+    assert!(first.as_bytes(0) != original.as_bytes(0));
+    assert_eq!((during, steps), (rev, history));
+    let end = drag(&mut view, 80.);
+    let (end_y, second, during, steps) = frame(&mut view);
+    assert!(end_y > middle);
+    assert!(second.as_bytes(0) != first.as_bytes(0));
+    assert_eq!((during, steps), (rev, history));
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    let (restored, cancelled, after, steps) = frame(&mut view);
+    assert_eq!((restored, after, steps), (start_y, rev, history));
+    assert!(cancelled.as_bytes(0) == original.as_bytes(0));
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+
+    view.simulate_mouse_down(label, MouseButton::Left, Modifiers::default());
+    drag(&mut view, 40.);
+    drag(&mut view, 80.);
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    let (committed, page, _, steps) = frame(&mut view);
+    assert_eq!((committed, steps), (end_y, history + 1));
+    assert!(page.as_bytes(0) == second.as_bytes(0));
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    let (undone, page, _, steps) = frame(&mut view);
+    assert_eq!((undone, steps), (start_y, history));
+    assert!(page.as_bytes(0) == original.as_bytes(0));
+}
+
+#[gpui::test]
+fn word_toolbar_lists_work_without_a_lists_panel(cx: &mut TestAppContext) {
+    use skaf_docs::doc::section::NumFormat;
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        v.run_until_parked();
+        draw(v);
+    };
+    view.update(|w, _| w.activate_window());
+    view.run_until_parked();
+    draw(&mut view);
+    assert!(view.debug_bounds("word-panel-lists").is_none());
+    assert!(view.debug_bounds("word-panel-format").is_some());
+    view.simulate_resize(size(px(1720.), px(740.)));
+    draw(&mut view);
+    let state = |v: &mut VisualTestContext| {
+        v.update(|_, cx| {
+            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let p = doc
+                .styles
+                .resolve_para(&doc.body[0].as_para().unwrap().props);
+            p.numbering
+                .and_then(|n| doc.numbering.level(n.num, n.level))
+                .map(|l| l.format)
+        })
+    };
+    click(&mut view, "word-bullets");
+    assert_eq!(state(&mut view), Some(NumFormat::Bullet));
+    click(&mut view, "word-numbering");
+    assert_eq!(state(&mut view), Some(NumFormat::Decimal));
+    click(&mut view, "word-numbering");
+    assert_eq!(state(&mut view), None);
+}
+
+#[gpui::test]
+fn word_paragraph_steppers_and_lists_respect_read_only_documents(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("protected.docx");
+    skaf_docs::Storage::default()
+        .save(&path, &skaf_docs::doc::Document::from_text("Sample"), true)
+        .unwrap();
+    let (storage, doc) =
+        skaf_docs::Storage::open(&path.with_extension("docm"), std::fs::read(path).unwrap())
+            .unwrap();
+    assert!(storage.read_only());
+    view.simulate_resize(size(px(926.), px(980.)));
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.add_word(storage, doc, w, cx);
+        });
+        w.draw(cx).clear(cx);
+    });
+    let revision =
+        |v: &mut VisualTestContext| v.update(|_, cx| editor.read(cx).word().unwrap().session.rev());
+    let original = revision(&mut view);
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Format)),
+                w,
+                cx,
+            )
+        });
+        w.draw(cx).clear(cx);
+    });
+    for id in ["word-format-before-increase", "word-format-after-increase"] {
+        let button = view.debug_bounds(id).unwrap();
+        view.simulate_click(button.center(), Modifiers::default());
+        view.run_until_parked();
+        assert_eq!(revision(&mut view), original);
+    }
+    view.simulate_resize(size(px(1300.), px(980.)));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    for (button, picker) in [
+        ("word-bullets", "word-bullet-picker"),
+        ("word-numbering", "word-number-picker"),
+        ("word-multilevel", "word-multilevel-picker"),
+    ] {
+        assert!(view.debug_bounds(picker).is_none());
+        let bounds = view.debug_bounds(button).unwrap();
+        view.simulate_click(bounds.center(), Modifiers::default());
+        view.run_until_parked();
+        assert!(view.debug_bounds("word-list-gallery").is_none());
+        assert_eq!(revision(&mut view), original);
+    }
+}
+
+#[gpui::test]
+fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        v.run_until_parked();
+        draw(v);
+    };
+    view.update(|w, _| w.activate_window());
+    view.run_until_parked();
+    draw(&mut view);
+    click(&mut view, "word-panel-format");
+    for width in [390., 926., 1300.] {
+        view.simulate_resize(size(px(width), px(980.)));
+        draw(&mut view);
+        let rows = [
+            (
+                "word-format-before",
+                "word-format-before-label",
+                "word-format-before-increase",
+                "word-format-before-decrease",
+            ),
+            (
+                "word-format-after",
+                "word-format-after-label",
+                "word-format-after-increase",
+                "word-format-after-decrease",
+            ),
+        ];
+        let panel = view.debug_bounds("word-inspector-scroll").unwrap();
+        let mut previous: Option<gpui::Bounds<gpui::Pixels>> = None;
+        for (id, label, up, down) in rows {
+            let field = view.debug_bounds(id).unwrap();
+            let label = view.debug_bounds(label).unwrap();
+            let up = view.debug_bounds(up).unwrap();
+            let down = view.debug_bounds(down).unwrap();
+            assert!(
+                panel.left() <= label.left()
+                    && label.right() < field.left()
+                    && field.right() <= panel.right()
+            );
+            assert_eq!(label.center().y, field.center().y);
+            assert!(
+                field.top() <= up.top()
+                    && up.bottom() <= down.top()
+                    && down.bottom() <= field.bottom()
+            );
+            assert!(field.center().x < up.left() && up.right() <= field.right());
+            assert_eq!(field.right() - up.right(), px(2.), "{id} at {width}px");
+            assert_eq!(up.left(), down.left());
+            assert_eq!(up.right(), down.right());
+            if let Some(prev) = previous {
+                assert_eq!(field.left(), prev.left());
+                assert!(prev.bottom() < field.top());
+            }
+            previous = Some(field);
+        }
+        assert!(view.debug_bounds("word-format-special").is_none());
+        assert!(view.debug_bounds("word-format-by").is_none());
+        assert!(view.debug_bounds("word-format-indent-left").is_none());
+        assert!(view.debug_bounds("word-format-indent-right").is_none());
+        assert!(view.debug_bounds("word-format-indent-first").is_none());
+        let line = view.debug_bounds("word-format-line-spacing").unwrap();
+        let after = view.debug_bounds("word-format-after").unwrap();
+        assert_eq!(line.left(), after.left());
+        assert!(after.bottom() < line.top());
+    }
+    let paragraph = |v: &mut VisualTestContext| {
+        v.update(|_, cx| {
+            let doc = &editor.read(cx).word().unwrap().session.doc;
+            doc.styles
+                .resolve_para(&doc.body[0].as_para().unwrap().props)
+        })
+    };
+    let initial = paragraph(&mut view);
+    click(&mut view, "word-format-para.alignCenter");
+    assert_eq!(
+        paragraph(&mut view).align,
+        skaf_docs::doc::props::Align::Center
+    );
+    click(&mut view, "word-format-before");
+    view.simulate_input("7.5");
+    view.simulate_keystrokes("enter");
+    assert_eq!(paragraph(&mut view).space_before, 7.5);
+    draw(&mut view);
+    let label = view
+        .debug_bounds("word-format-before-label")
+        .unwrap()
+        .center();
+    let end = point(label.x + px(20.), label.y + px(28.));
+    view.simulate_mouse_down(label, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    for dx in [4., 12., 20.] {
+        view.simulate_mouse_move(
+            point(label.x + px(dx), end.y),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        draw(&mut view);
+    }
+    assert_eq!(paragraph(&mut view).space_before, 7.5);
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).space_before, 12.5);
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).space_before, 7.5);
+    let shift = Modifiers {
+        shift: true,
+        ..Default::default()
+    };
+    view.simulate_mouse_down(label, MouseButton::Left, shift);
+    view.simulate_mouse_move(end, Some(MouseButton::Left), shift);
+    draw(&mut view);
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).space_before, 57.5);
+    view.simulate_mouse_down(label, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+    draw(&mut view);
+    view.simulate_keystrokes("escape");
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(paragraph(&mut view).space_before, 57.5);
+    click(&mut view, "word-format-after");
+    view.simulate_input("20");
+    view.simulate_keystrokes("escape");
+    assert_eq!(paragraph(&mut view).space_after, initial.space_after);
+    click(&mut view, "word-format-line-spacing");
+    view.simulate_input("0");
+    view.simulate_keystrokes("enter");
+    assert_eq!(paragraph(&mut view).line_spacing, initial.line_spacing);
+    view.simulate_input("1.37");
+    view.simulate_keystrokes("enter");
+    assert_eq!(
+        paragraph(&mut view).line_spacing,
+        skaf_docs::doc::props::LineSpacing::Multiple(1.37)
+    );
+    draw(&mut view);
+    click(&mut view, "word-format-before");
+    view.simulate_input("3.25");
+    view.simulate_keystrokes("tab");
+    view.simulate_input("2.5");
+    view.simulate_keystrokes("enter");
+    assert_eq!(paragraph(&mut view).space_before, 3.25);
+    assert_eq!(paragraph(&mut view).space_after, 2.5);
+    click(&mut view, "word-format-before-increase");
+    assert_eq!(paragraph(&mut view).space_before, 4.25);
+    click(&mut view, "word-format-after");
+    view.simulate_input("8.5");
+    click(&mut view, "word-format-after-decrease");
+    assert_eq!(paragraph(&mut view).space_after, 7.5);
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).space_after, 2.5);
+    click(&mut view, "word-format-before");
+    view.simulate_keystrokes("down");
+    assert_eq!(paragraph(&mut view).space_before, 3.25);
+    view.simulate_keystrokes("up enter");
+    assert_eq!(paragraph(&mut view).space_before, 4.25);
+    for (key, expected) in [
+        ("exactly", skaf_docs::doc::props::LineSpacing::Exactly(14.5)),
+        ("atLeast", skaf_docs::doc::props::LineSpacing::AtLeast(14.5)),
+    ] {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let session = &mut e.word_mut().unwrap().session;
+                session
+                    .run("para.lineSpacing", &serde_json::json!({ (key):12. }))
+                    .unwrap();
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+        });
+        click(&mut view, "word-format-line-spacing");
+        view.simulate_input("14.5");
+        view.simulate_keystrokes("enter");
+        assert_eq!(paragraph(&mut view).line_spacing, expected);
+    }
+    draw(&mut view);
+    click(&mut view, "para.keepNext");
+    click(&mut view, "para.widowControl");
+    let changed = paragraph(&mut view);
+    assert_ne!(changed.keep_next, initial.keep_next);
+    assert_ne!(changed.widow_control, initial.widow_control);
+    assert_eq!(changed.keep_lines, initial.keep_lines);
+    assert_eq!(changed.page_break_before, initial.page_break_before);
+    click(&mut view, "word-undo");
+    assert_eq!(paragraph(&mut view).widow_control, initial.widow_control);
+    assert_eq!(paragraph(&mut view).keep_next, changed.keep_next);
+}
+
+#[gpui::test]
 fn word_toolbar_fits_across_responsive_breakpoints(cx: &mut TestAppContext) {
     let (_editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     for width in [
-        320., 390., 540., 760., 860., 890., 965., 980., 1060., 1280., 1380., 1720.,
+        320., 390., 540., 580., 760., 860., 890., 930., 965., 980., 1060., 1100., 1280., 1380.,
+        1420., 1720.,
     ] {
         view.simulate_resize(size(px(width), px(800.)));
         view.update(|w, cx| w.draw(cx).clear(cx));
         assert!(view.debug_bounds("word-open").is_none(), "{width}px");
         assert!(view.debug_bounds("word-style").is_none());
         assert!(view.debug_bounds("word-more").is_some());
+        for control in ["word-grow", "word-shrink", "word-case"] {
+            assert_eq!(
+                view.debug_bounds(control).is_some(),
+                width >= 860.,
+                "{control} at {width}"
+            );
+        }
+        for id in [
+            "word-bullet-picker",
+            "word-number-picker",
+            "word-multilevel-picker",
+        ] {
+            assert_eq!(
+                view.debug_bounds(id).is_some(),
+                width >= 1100.,
+                "{id} at {width}"
+            );
+        }
+        let spacing = view.debug_bounds("word-line-spacing");
+        assert_eq!(spacing.is_some(), width >= 1280., "spacing at {width}");
+        if let Some(spacing) = spacing {
+            let justify = view.debug_bounds("para.justify").unwrap();
+            assert!(
+                spacing.left() >= justify.right() && spacing.left() <= justify.right() + px(4.)
+            );
+            let shading = view.debug_bounds("word-shading").unwrap();
+            let borders = view.debug_bounds("word-borders").unwrap();
+            assert!(
+                shading.left() >= spacing.right() && shading.left() <= spacing.right() + px(4.)
+            );
+            assert!(
+                borders.left() >= shading.right() && borders.left() <= shading.right() + px(4.)
+            );
+            assert!(borders.right() <= view.debug_bounds("word-bullets").unwrap().left());
+        }
         let save = view.debug_bounds("word-save").unwrap();
         assert!(save.right() <= px(width), "Save at {save:?} in {width}");
         let canvas = view.debug_bounds("word-canvas").unwrap();
         let controls = view.debug_bounds("word-page-toolbar").unwrap();
+        let toggle = view.debug_bounds("page-toolbar-auto-hide").unwrap();
+        assert!(
+            toggle.right() <= controls.right(),
+            "Auto-hide clips at {width}"
+        );
         assert!(
             controls.left() >= canvas.left() && controls.right() <= canvas.right(),
             "Controls at {controls:?} in {canvas:?} at {width}"
@@ -2310,6 +3183,90 @@ fn word_document_strip_is_above_rulers_and_switches_and_closes_files(cx: &mut Te
 }
 
 #[gpui::test]
+fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    for (width, height, reduced, row, selector, inset) in [
+        (390., 740., false, 1, "word-font-list", 4.),
+        (640., 460., true, 1, "word-font-list", 4.),
+        (320., 640., false, 7, "word-color-palette", 6.),
+        (360., 420., true, 7, "word-color-palette", 6.),
+        (320., 640., true, 8, "word-highlight-palette", 6.),
+        (640., 460., false, 7, "word-highlight-palette", 6.),
+        (900., 740., false, 2, "word-highlight-palette", 6.),
+        (390., 740., false, 11, "word-list-gallery", 6.),
+        (926., 740., true, 7, "word-list-gallery", 6.),
+        (926., 740., false, 8, "word-list-gallery", 6.),
+    ] {
+        view.update(|_, cx| cx.set_reduce_motion(reduced));
+        view.simulate_resize(size(px(width), px(height)));
+        draw(&mut view);
+        let button = view.debug_bounds("word-more").unwrap();
+        view.simulate_click(button.center(), Modifiers::default());
+        draw(&mut view);
+        view.simulate_keystrokes(&vec!["down"; row].join(" "));
+        draw(&mut view);
+        let menu = view.debug_bounds("menu-panel").unwrap();
+        let position = view.debug_bounds("menu-highlight").unwrap().center();
+        view.simulate_mouse_move(position, None, Modifiers::default());
+        view.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        // Dispatch the release without letting the test executor draw extra frames.
+        view.update(|w, cx| {
+            w.dispatch_event(
+                gpui::PlatformInput::MouseUp(gpui::MouseUpEvent {
+                    position,
+                    button: MouseButton::Left,
+                    modifiers: Modifiers::default(),
+                    click_count: 1,
+                }),
+                cx,
+            );
+        });
+        draw(&mut view);
+        let picker = view.debug_bounds(selector).unwrap_or_else(|| {
+            panic!(
+                "missing {selector} on first frame at {width}, menu {menu:?}, row {position:?}, panel {:?}",
+                view.debug_bounds("menu-panel")
+            )
+        });
+        let panel = view.debug_bounds("menu-panel").unwrap();
+        assert_eq!(panel.origin, menu.origin, "{selector} at {width}");
+        assert_eq!(panel.size.width, menu.size.width);
+        assert!(panel.bottom() <= px(height));
+        assert_eq!(picker.left(), menu.left() + px(inset));
+        assert_eq!(picker.right(), menu.right() - px(inset));
+        let back = view.debug_bounds("word-more-back").unwrap();
+        assert_eq!(back.top(), menu.top() + px(inset));
+        assert_eq!(picker.top(), back.bottom());
+        view.simulate_click(back.center(), Modifiers::default());
+        draw(&mut view);
+        assert_eq!(view.debug_bounds("menu-panel"), Some(menu));
+        assert!(view.debug_bounds(selector).is_none());
+        assert!(view.debug_bounds("word-more-back").is_none());
+        // Clear any hover on the row that appeared under the back button.
+        view.simulate_mouse_move(button.center(), None, Modifiers::default());
+        draw(&mut view);
+        // Back transfers keyboard focus to More without closing the popup.
+        view.simulate_keystrokes(&vec!["down"; row].join(" "));
+        draw(&mut view);
+        assert!(
+            view.debug_bounds("menu-highlight").is_some(),
+            "no menu focus at {width}"
+        );
+        view.simulate_keystrokes("enter");
+        draw(&mut view);
+        assert!(
+            view.debug_bounds(selector).is_some(),
+            "could not reopen {selector} at {width}"
+        );
+        view.simulate_keystrokes("escape");
+        draw(&mut view);
+        assert!(view.debug_bounds(selector).is_none());
+        view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
+    }
+}
+
+#[gpui::test]
 fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| {
@@ -2403,4 +3360,440 @@ fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext
             Some("Georgia")
         );
     });
+}
+
+#[gpui::test]
+fn word_underline_flyout_applies_the_sample_and_remembers_it(cx: &mut TestAppContext) {
+    use skaf_docs::doc::props::Underline;
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.words
+                .tabs
+                .get_mut(&e.words.active.unwrap())
+                .unwrap()
+                .session
+                .run("select.text", &serde_json::json!({"text":"First"}))
+                .unwrap();
+            cx.notify();
+        });
+    });
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let button = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(button.center(), Modifiers::default());
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let check = |v: &mut VisualTestContext, style| {
+        v.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            assert_eq!(session.selected_text(), "First");
+            assert_eq!(
+                session.doc.body[0].as_para().unwrap().runs[0]
+                    .props
+                    .underline,
+                Some(style)
+            );
+        });
+    };
+    for (sample, style) in [
+        ("Single underline", Underline::Single),
+        ("Double underline", Underline::Double),
+        ("Thick underline", Underline::Thick),
+        ("Dotted underline", Underline::Dotted),
+        ("Dashed underline", Underline::Dash),
+        ("Dot-dash underline", Underline::DotDash),
+        ("Dot-dot-dash underline", Underline::DotDotDash),
+        ("Wavy underline", Underline::Wave),
+    ] {
+        click(&mut view, "format.underline-corner");
+        assert!(view.debug_bounds("menu-panel").is_some());
+        click(&mut view, sample);
+        assert!(view.debug_bounds("menu-panel").is_none());
+        check(&mut view, style);
+    }
+    click(&mut view, "word-undo");
+    check(&mut view, Underline::DotDotDash);
+    click(&mut view, "word-redo");
+    check(&mut view, Underline::Wave);
+    click(&mut view, "format.underline");
+    check(&mut view, Underline::None);
+    click(&mut view, "format.underline");
+    check(&mut view, Underline::Wave);
+    let at = view.debug_bounds("format.underline").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    check(&mut view, Underline::Wave);
+    click(&mut view, "Thick underline");
+    check(&mut view, Underline::Thick);
+    // The pointer can move straight from a held tool to the desired style.
+    view.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let dotted = view.debug_bounds("Dotted underline").unwrap().center();
+    view.simulate_mouse_move(dotted, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(dotted, MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    check(&mut view, Underline::Dotted);
+    click(&mut view, "format.underline-corner");
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("Dotted underline").is_none());
+    check(&mut view, Underline::Dotted);
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    view.run_until_parked();
+    click(&mut view, "Dashed underline");
+    check(&mut view, Underline::Dash);
+    view.simulate_resize(size(px(390.), px(740.)));
+    click(&mut view, "format.underline-corner");
+    view.simulate_keystrokes("down down enter");
+    view.run_until_parked();
+    check(&mut view, Underline::Double);
+}
+
+#[gpui::test]
+fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut TestAppContext) {
+    use skaf_docs::doc::{
+        props::{Rgb, TextColor},
+        wordart::TextFill,
+    };
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session.doc.settings.theme_colors[4] = Rgb(1, 2, 3);
+            session
+                .run("select.text", &serde_json::json!({"text":"First"}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let check = |v: &mut VisualTestContext, color, gradient| {
+        v.update(|w, cx| {
+            let e = editor.read(cx);
+            let session = &e.word().unwrap().session;
+            assert!(e.focus.is_focused(w));
+            assert_eq!(session.selected_text(), "First");
+            let props = &session.doc.body[0].as_para().unwrap().runs[0].props;
+            assert_eq!(props.color, color);
+            assert_eq!(
+                matches!(
+                    props.text_effects.as_ref().and_then(|fx| fx.fill.as_ref()),
+                    Some(TextFill::Gradient { .. })
+                ),
+                gradient
+            );
+        });
+    };
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let tool = view.debug_bounds("word-color").unwrap();
+    let corner = view.debug_bounds("word-color-picker").unwrap();
+    assert_eq!(
+        tool.size,
+        view.debug_bounds("format.underline").unwrap().size
+    );
+    assert_eq!(corner.bottom_right(), tool.bottom_right());
+    assert!(!corner.contains(&tool.center()));
+    click(&mut view, "word-color-picker");
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    check(&mut view, None, false);
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-swatch-4");
+    assert!(view.debug_bounds("word-color-palette").is_none());
+    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), false);
+    click(&mut view, "word-undo");
+    check(&mut view, None, false);
+    // Opening the picker must not reapply the remembered color on release.
+    for (at, button) in [
+        (tool.center(), MouseButton::Left),
+        (tool.center(), MouseButton::Right),
+        (corner.center(), MouseButton::Right),
+    ] {
+        view.simulate_mouse_down(at, button, Modifiers::default());
+        view.run_until_parked();
+        if button == MouseButton::Left {
+            view.executor().advance_clock(Duration::from_millis(400));
+            view.run_until_parked();
+        }
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("word-color-palette").is_some());
+        view.simulate_mouse_up(at, button, Modifiers::default());
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert!(view.debug_bounds("word-color-palette").is_some());
+        view.simulate_keystrokes("escape");
+        view.run_until_parked();
+        check(&mut view, None, false);
+    }
+    view.simulate_mouse_down(tool.center(), MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(
+        tool.bottom_right() + point(px(2.), px(2.)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    view.executor().advance_clock(Duration::from_millis(400));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-color-palette").is_none());
+    check(&mut view, None, false);
+    click(&mut view, "word-color");
+    view.executor().advance_clock(Duration::from_millis(400));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-color-palette").is_none());
+    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), false);
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-gradient");
+    click(&mut view, "word-color-gradient-0");
+    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), true);
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-auto");
+    check(&mut view, Some(TextColor::Auto), false);
+    click(&mut view, "word-undo");
+    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), true);
+    // The shades share one outline but each band remains a separate target.
+    for (swatch, row) in [
+        ("word-color-swatch-70", 0.),
+        ("word-color-swatch-90", 2.),
+        ("word-color-swatch-110", 4.),
+    ] {
+        click(&mut view, "word-color-picker");
+        click(&mut view, "word-color-more");
+        click(&mut view, swatch);
+        let shade = Rgb::from_hsl(0., 0.82, 0.85 - row * 0.175);
+        check(&mut view, Some(TextColor::Rgb(shade)), false);
+    }
+    // Remember a low-contrast color, then restore the dark shade.
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-swatch-0");
+    click(&mut view, "word-undo");
+    let dark_red = Some(TextColor::Rgb(Rgb::from_hsl(0., 0.82, 0.85 - 4. * 0.175)));
+    check(&mut view, dark_red, false);
+    view.simulate_resize(size(px(390.), px(740.)));
+    click(&mut view, "word-color-picker");
+    let bounds = view.debug_bounds("word-color-palette").unwrap();
+    assert!(bounds.left() >= px(0.) && bounds.right() <= px(390.));
+    let white = view.debug_bounds("word-color-swatch-0").unwrap();
+    let gradient = view.debug_bounds("word-color-gradient").unwrap();
+    click(&mut view, "word-color-contrast");
+    assert_eq!(view.debug_bounds("word-color-swatch-0"), Some(white));
+    assert_eq!(view.debug_bounds("word-color-gradient"), Some(gradient));
+    click(&mut view, "word-color-swatch-0");
+    click(&mut view, "word-color-swatch-10");
+    click(&mut view, "word-color-swatch-63");
+    click(&mut view, "word-color-gradient");
+    assert!(view.debug_bounds("word-color-swatch-1").is_some());
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    click(&mut view, "word-color");
+    check(&mut view, dark_red, false);
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-swatch-1");
+    check(&mut view, Some(TextColor::Rgb(Rgb::BLACK)), false);
+    click(&mut view, "word-color-picker");
+    click(&mut view, "word-color-more");
+    click(&mut view, "word-color-swatch-70");
+    view.simulate_input("#fff");
+    click(&mut view, "word-color-apply");
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    assert!(view.debug_bounds("word-color-apply").is_some());
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("#123abc");
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    check(
+        &mut view,
+        Some(TextColor::Rgb(Rgb(0x12, 0x3a, 0xbc))),
+        false,
+    );
+    click(&mut view, "word-color-picker");
+    view.simulate_keystrokes("escape");
+    view.run_until_parked();
+    assert!(view.debug_bounds("word-color-palette").is_none());
+    check(
+        &mut view,
+        Some(TextColor::Rgb(Rgb(0x12, 0x3a, 0xbc))),
+        false,
+    );
+
+    view.simulate_resize(size(px(320.), px(640.)));
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("down down down down down down down enter");
+    // Turn off the contrast filter to make gradients available again.
+    click(&mut view, "word-color-contrast");
+    for page in ["word-color-more", "word-color-gradient"] {
+        click(&mut view, page);
+        assert!(view.debug_bounds("word-more-back").is_none());
+        click(&mut view, "word-color-back");
+        assert!(view.debug_bounds("word-more-back").is_some());
+    }
+    click(&mut view, "word-color-swatch-68");
+    check(&mut view, Some(TextColor::Rgb(Rgb(0, 0x20, 0x60))), false);
+}
+
+#[gpui::test]
+fn word_highlight_palette_applies_only_native_highlights(cx: &mut TestAppContext) {
+    use skaf_docs::doc::props::Highlight;
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.simulate_accessibility_activation();
+    view.simulate_resize(size(px(1380.), px(800.)));
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.word_mut()
+                .unwrap()
+                .session
+                .run("select.text", &serde_json::json!({"text":"First"}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, name: &'static str| {
+        draw(v);
+        let bounds = v
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("missing {name}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        draw(v);
+    };
+    let check = |v: &mut VisualTestContext, expected: Highlight| {
+        v.update(|w, cx| {
+            let e = editor.read(cx);
+            let session = &e.word().unwrap().session;
+            assert!(e.focus.is_focused(w));
+            assert_eq!(session.selected_text(), "First");
+            let props = &session.doc.body[0].as_para().unwrap().runs[0].props;
+            assert_eq!(props.highlight.unwrap_or_default(), expected);
+            assert_eq!(props.color, None);
+            assert_eq!(props.shading, None);
+        });
+    };
+    click(&mut view, "word-highlight");
+    check(&mut view, Highlight::Yellow);
+    let tool = view.debug_bounds("word-highlight").unwrap();
+    assert_eq!(
+        view.debug_bounds("word-highlight-picker")
+            .unwrap()
+            .bottom_right(),
+        tool.bottom_right()
+    );
+    view.simulate_mouse_down(tool.center(), MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(tool.center(), MouseButton::Right, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("word-highlight-palette").is_some());
+    let tree = view.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    for color in Highlight::ALL {
+        assert!(
+            nodes
+                .values()
+                .any(|node| node["aria"]["label"] == color.name()),
+            "missing {color:?}"
+        );
+    }
+    click(&mut view, "word-highlight-cyan");
+    check(&mut view, Highlight::Turquoise);
+    click(&mut view, "word-undo");
+    check(&mut view, Highlight::Yellow);
+    view.simulate_mouse_down(tool.center(), MouseButton::Left, Modifiers::default());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(400));
+    draw(&mut view);
+    view.simulate_mouse_up(tool.center(), MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("word-highlight-palette").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    check(&mut view, Highlight::Yellow);
+    click(&mut view, "word-highlight");
+    check(&mut view, Highlight::Turquoise);
+    view.update(|_, cx| {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("highlight.docx");
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        skaf_docs::Storage::default()
+            .save(&path, doc, true)
+            .unwrap();
+        let (_, saved) = skaf_docs::Storage::open(&path, std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(
+            saved.body[0].as_para().unwrap().runs[0].props.highlight,
+            Some(Highlight::Turquoise)
+        );
+    });
+    click(&mut view, "word-highlight-picker");
+    click(&mut view, "word-highlight-contrast");
+    click(&mut view, "word-highlight-black");
+    assert!(view.debug_bounds("word-highlight-palette").is_some());
+    click(&mut view, "word-highlight-none");
+    check(&mut view, Highlight::None);
+    view.simulate_resize(size(px(320.), px(640.)));
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("down down down down down down down down enter");
+    draw(&mut view);
+    let palette = view.debug_bounds("word-highlight-palette").unwrap();
+    assert!(palette.left() >= px(0.) && palette.right() <= px(320.));
+    click(&mut view, "word-highlight-yellow");
+    check(&mut view, Highlight::Yellow);
+}
+
+#[gpui::test]
+fn formatting_menu_keeps_rows_even_and_endpoints_visible(cx: &mut TestAppContext) {
+    let (_editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let select = |v: &mut VisualTestContext, keys: &str| {
+        v.simulate_keystrokes(keys);
+        draw(v);
+        v.debug_bounds("menu-highlight").unwrap()
+    };
+    for (width, height) in [(390., 740.), (640., 460.)] {
+        view.simulate_resize(size(px(width), px(height)));
+        draw(&mut view);
+        let button = view.debug_bounds("word-more").unwrap();
+        view.simulate_click(button.center(), Modifiers::default());
+        draw(&mut view);
+        let panel = view.debug_bounds("menu-panel").unwrap();
+        assert!(panel.top() >= button.bottom() && panel.bottom() <= px(height));
+
+        let first = select(&mut view, "down");
+        let submenu = select(&mut view, "down");
+        let next = select(&mut view, "down");
+        assert_eq!(first.size.height, submenu.size.height);
+        assert_eq!(next.size.height, submenu.size.height);
+        assert_eq!(submenu.top() - first.top(), next.top() - submenu.top());
+        assert!(first.top() > panel.top());
+
+        let last = select(&mut view, "up up up up");
+        assert!(last.top() > panel.top() && last.bottom() < panel.bottom());
+        assert_eq!(first.size.height, last.size.height);
+        view.simulate_keystrokes("escape");
+        draw(&mut view);
+        assert!(view.debug_bounds("menu-panel").is_none());
+    }
 }

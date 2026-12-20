@@ -1,7 +1,6 @@
 //! Paragraph formatting and section settings.
 use super::*;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-use skaf_docs::doc::props::{Align, LineSpacing, Underline};
 
 impl Editor {
     pub(super) fn word_format_controls(
@@ -10,7 +9,8 @@ impl Editor {
         layout: &skaf_docs::layout::DocLayout,
         compact: bool,
         c: ui::Colors,
-        cx: &Context<Self>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Div {
         let session = &tab.session;
         let para = layout
@@ -21,17 +21,12 @@ impl Editor {
             .doc
             .styles
             .resolve_char(Some(&para.style), &session.caret_props());
-        let spacing = match para.line_spacing {
-            LineSpacing::Multiple(n) => format!("{n}"),
-            LineSpacing::AtLeast(n) => format!("At least {n} pt"),
-            LineSpacing::Exactly(n) => format!("Exactly {n} pt"),
-        };
         let toggle = |label, id, value: bool| {
             self.word_tool(label, id, json!({"value": !value}), cx)
                 .selected(value)
         };
-        col()
-            .when(compact, |panel| {
+        let font = section("Font", c)
+            .when(compact, |font| {
                 let face = self.word_choice(
                     "word-format-font",
                     "Font family",
@@ -68,143 +63,104 @@ impl Editor {
                         .collect(),
                     cx,
                 );
-                panel
-                    .child(
-                        section("Font", c).child(face).child(size).child(
-                            tool_row()
-                                .child(toggle("Bold", "format.bold", chr.bold))
-                                .child(toggle("Italic", "format.italic", chr.italic))
-                                .child(toggle(
-                                    "Underline",
-                                    "format.underline",
-                                    chr.underline != Underline::None,
-                                )),
-                        ),
-                    )
-                    .child(
-                        section("Alignment", c).child(
-                            tool_row().children(
-                                [
-                                    ("Left", "left", Align::Left),
-                                    ("Center", "center", Align::Center),
-                                    ("Right", "right", Align::Right),
-                                    ("Justify", "justify", Align::Justify),
-                                ]
-                                .into_iter()
-                                .map(|(label, id, align)| {
-                                    self.word_tool(label, "para.align", json!({"value":id}), cx)
-                                        .selected(para.align.visual(para.bidi) == align)
-                                }),
-                            ),
-                        ),
-                    )
+                font.child(face).child(size)
             })
+            .when_some(self.words.active, |font, id| {
+                font.child(toolbar::font_actions(id, tab, true, cx))
+            })
+            .when(compact, |font| {
+                font.child(
+                    tool_row()
+                        .child(toggle("Bold", "format.bold", chr.bold))
+                        .child(toggle("Italic", "format.italic", chr.italic))
+                        .when_some(self.words.active, |tools, id| {
+                            tools.child(toolbar::underline_button(id, tab, chr.underline, true, cx))
+                        }),
+                )
+            });
+
+        let alignment =
+            toolbar::alignment_buttons(para.align.visual(para.bidi), |label, id, align| {
+                action_button(
+                    (ElementId::from("word-format"), id),
+                    label,
+                    cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.run_word("para.align", json!({"value":align}), w, cx);
+                    }),
+                )
+                .enabled(self.word_command_enabled("para.align"))
+            });
+        let direction = self.word_choice(
+            "word-format-direction",
+            "Text direction",
+            if para.bidi {
+                "Right to left"
+            } else {
+                "Left to right"
+            }
+            .into(),
+            "para.rtl",
+            vec![
+                ("Left to right".into(), json!({"value": false}), !para.bidi),
+                ("Right to left".into(), json!({"value": true}), para.bidi),
+            ],
+            cx,
+        );
+        let paragraph = section("Paragraph", c)
+            .gap(px(8.))
             .child(
-                section("Line spacing", c).child(
-                    self.word_choice(
-                        "word-format-line-spacing",
-                        "Line spacing",
-                        spacing,
-                        "para.lineSpacing",
-                        [1., 1.15, 1.5, 2.]
-                            .into_iter()
-                            .map(|n| {
-                                (
-                                    format!("{n}"),
-                                    json!({"value":n}),
-                                    para.line_spacing == LineSpacing::Multiple(n),
-                                )
-                            })
-                            .collect(),
-                        cx,
-                    ),
+                row()
+                    .gap(px(4.))
+                    .children(alignment.map(|button| button.flex_1()))
+                    .when_some(self.words.active, |tools, id| {
+                        let paragraph = skaf_docs::selection_para(session);
+                        let palette = font_color::Palette::new(id, tab, &chr, &paragraph, c, cx);
+                        tools.children(toolbar::paragraph_buttons(palette, &paragraph, true))
+                    }),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child("Text direction")
+                    .child(direction),
+            )
+            .when_some(tab.paragraph_inputs.as_ref(), |panel, inputs| {
+                panel.child(inputs.rows(self, &para, w, cx))
+            });
+
+        let pagination = section("Pagination", c).gap_0().children(
+            [
+                ("Keep with next", "para.keepNext", para.keep_next),
+                ("Keep lines together", "para.keepLines", para.keep_lines),
+                (
+                    "Widow & orphan control",
+                    "para.widowControl",
+                    para.widow_control,
                 ),
-            )
-            .child(
-                section("Paragraph spacing", c)
-                    .child(self.word_number(
-                        ("word-format-before", "Before"),
-                        ("para.spacing", "before"),
-                        para.space_before,
-                        &[0., 3., 6., 8., 12., 18., 24., 36.],
-                        "pt",
-                        cx,
-                    ))
-                    .child(self.word_number(
-                        ("word-format-after", "After"),
-                        ("para.spacing", "after"),
-                        para.space_after,
-                        &[0., 3., 6., 8., 12., 18., 24., 36.],
-                        "pt",
-                        cx,
-                    )),
-            )
-            .child(
-                section("Indentation", c)
-                    .child(self.word_number(
-                        ("word-format-indent-left", "Left"),
-                        ("para.indents", "left"),
-                        para.indent_left,
-                        &[0., 18., 36., 54., 72.],
-                        "in",
-                        cx,
-                    ))
-                    .child(self.word_number(
-                        ("word-format-indent-right", "Right"),
-                        ("para.indents", "right"),
-                        para.indent_right,
-                        &[0., 18., 36., 54., 72.],
-                        "in",
-                        cx,
-                    ))
-                    .child(self.word_number(
-                        ("word-format-indent-first", "First line"),
-                        ("para.indents", "firstLine"),
-                        para.indent_first,
-                        &[-36., -18., 0., 18., 36., 72.],
-                        "in",
-                        cx,
-                    )),
-            )
-            .child(
-                section("Pagination", c)
-                    .child(toggle("Keep with next", "para.keepNext", para.keep_next))
-                    .child(toggle(
-                        "Keep lines together",
-                        "para.keepLines",
-                        para.keep_lines,
-                    ))
-                    .child(toggle(
-                        "Widow & orphan control",
-                        "para.widowControl",
-                        para.widow_control,
-                    ))
-                    .child(toggle(
-                        "Page break before",
-                        "para.pageBreakBefore",
-                        para.page_break_before,
-                    )),
-            )
-            .child(
-                section("Text direction", c).child(
-                    self.word_choice(
-                        "word-format-direction",
-                        "Text direction",
-                        if para.bidi {
-                            "Right to left"
-                        } else {
-                            "Left to right"
-                        }
-                        .into(),
-                        "para.rtl",
-                        vec![
-                            ("Left to right".into(), json!({"value": false}), !para.bidi),
-                            ("Right to left".into(), json!({"value": true}), para.bidi),
-                        ],
-                        cx,
-                    ),
+                (
+                    "Page break before",
+                    "para.pageBreakBefore",
+                    para.page_break_before,
                 ),
-            )
+            ]
+            .map(|(label, command, checked)| {
+                ui::Checkbox::new(
+                    command,
+                    label,
+                    checked,
+                    cx.listener(move |this, value: &bool, w, cx| {
+                        cx.stop_propagation();
+                        this.run_word(command, json!({"value":value}), w, cx);
+                    }),
+                )
+                .enabled(self.word_command_enabled(command))
+                .h(px(32.))
+                .w_full()
+            }),
+        );
+        col().child(font).child(paragraph).child(pagination)
     }
 
     pub(super) fn word_layout_controls(
@@ -322,13 +278,15 @@ impl Editor {
                         ]
                         .into_iter()
                         .map(|(id, label, key, value)| {
-                            self.word_number(
-                                (id, label),
-                                ("layout.margins", key),
-                                value,
-                                margin_values,
-                                "in",
-                                cx,
+                            row().gap(px(8.)).child(div().flex_1().child(label)).child(
+                                self.word_number(
+                                    (id, label),
+                                    ("layout.margins", key),
+                                    value,
+                                    margin_values,
+                                    "in",
+                                    cx,
+                                ),
                             )
                         }),
                     ),
@@ -371,7 +329,7 @@ impl Editor {
         options: &[f32],
         unit: &'static str,
         cx: &Context<Self>,
-    ) -> Div {
+    ) -> impl IntoElement {
         let display = |v: f32| {
             if unit == "in" {
                 format!("{:.2} in", v / 72.)
@@ -379,22 +337,20 @@ impl Editor {
                 format!("{v} pt")
             }
         };
-        row().gap(px(8.)).child(div().flex_1().child(label)).child(
-            self.word_choice(
-                id,
-                label,
-                display(value),
-                command,
-                options
-                    .iter()
-                    .map(|&v| (display(v), json!({(key):v}), (v - value).abs() < 0.1))
-                    .collect(),
-                cx,
-            ),
+        self.word_choice(
+            id,
+            label,
+            display(value),
+            command,
+            options
+                .iter()
+                .map(|&v| (display(v), json!({(key):v}), (v - value).abs() < 0.1))
+                .collect(),
+            cx,
         )
     }
 
-    fn word_choice(
+    pub(super) fn word_choice(
         &self,
         id: &'static str,
         label: &'static str,

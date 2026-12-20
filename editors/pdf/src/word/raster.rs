@@ -1,6 +1,14 @@
 //! Keep the immediately adjacent sheets warm without blocking the next scroll frame.
 use super::*;
 use skaf_docs::{layout::DocLayout, render};
+use std::sync::Weak;
+
+pub(super) enum PaintMode<'a> {
+    Normal,
+    Scrolling,
+    Resizing,
+    Preview(&'a WordDocument),
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
@@ -30,6 +38,7 @@ impl Key {
 
 #[derive(Default)]
 pub(super) struct Rasters {
+    preview: Weak<DocLayout>,
     ready: BTreeMap<usize, (Key, Option<Arc<RenderImage>>)>,
     pending: BTreeMap<usize, (Key, Task<()>)>,
 }
@@ -66,12 +75,28 @@ impl WordTab {
         id: WordId,
         layout: &Arc<DocLayout>,
         backing: f32,
-        resizing: bool,
-        scrolling: bool,
+        mode: PaintMode<'_>,
         cx: &mut Context<Editor>,
     ) {
+        let resizing = matches!(mode, PaintMode::Resizing);
+        let scrolling = matches!(mode, PaintMode::Scrolling);
         let visible = self.stack.visible();
-        let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(layout.pages.len());
+        let (doc, preview, keep) = if let PaintMode::Preview(doc) = mode {
+            // Skip speculative adjacent pages while a new value can arrive every frame.
+            (doc, Arc::downgrade(layout), visible.clone())
+        } else {
+            let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(layout.pages.len());
+            (&self.session.doc, Weak::new(), keep)
+        };
+        // Preview frames share the saved revision. Invalidate on each new layout
+        // and when returning to the committed document, including after Escape.
+        if !self.rasters.preview.ptr_eq(&preview) {
+            self.rasters.preview = preview;
+            self.rasters.retain(0..0, cx);
+            for (_, thumbnail) in std::mem::take(&mut self.thumbnails) {
+                cx.defer(move |cx| cx.drop_image(thumbnail.image, None));
+            }
+        }
         self.rasters.retain(keep.clone(), cx);
         for i in keep {
             let sheet = &layout.pages[i];
@@ -108,7 +133,7 @@ impl WordTab {
             }
             if on_screen && !scrolling {
                 // Opening a document or typing must paint the new text immediately.
-                let image = key.render(&self.session.doc, sheet);
+                let image = key.render(doc, sheet);
                 self.rasters.replace(i, key, image, cx);
                 continue;
             }

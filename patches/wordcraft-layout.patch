@@ -1,0 +1,85 @@
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -1,31 +1,28 @@
+ [package]
+ name = "wordcraft-layout"
+-version.workspace = true
+-edition.workspace = true
+-license.workspace = true
++version = "0.21.0"
++edition = "2024"
++license = "MIT OR Apache-2.0"
+ description = "WordCraft layout: shaping, line breaking, tabs, lists, tables, pagination, headers/footers, hit testing"
+ 
+-[lints]
+-workspace = true
+-
+ [dependencies]
+-wordcraft-geom = { workspace = true, features = ["image"] }
+-wordcraft-doc = { workspace = true }
+-wordcraft-fonts = { workspace = true }
+-wordcraft-proof = { workspace = true }
+-craft-metafile = { workspace = true }
+-kurbo = { workspace = true }
+-unicode-bidi = { workspace = true }
+-unicode-linebreak = { workspace = true }
+-unicode-segmentation = { workspace = true }
+-serde = { workspace = true }
+-serde_json = { workspace = true }
+-image = { workspace = true }
+-log = { workspace = true }
++wordcraft-geom = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", features = ["image"] }
++wordcraft-doc = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063" }
++wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063" }
++wordcraft-proof = { package = "craft-proof", git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "=0.1.0" }
++craft-metafile = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "=0.1.0" }
++kurbo = { version = "0.13", features = ["serde"] }
++unicode-bidi = "0.3"
++unicode-linebreak = "0.1"
++unicode-segmentation = "1"
++serde = { version = "1", features = ["derive", "rc"] }
++serde_json = { version = "1", features = ["float_roundtrip"] }
++image = { version = "0.25", default-features = false }
++log = "0.4"
+ 
+ [dev-dependencies]
+-wordcraft-doc = { workspace = true, features = ["test-support"] }
+-wordcraft-fonts = { workspace = true, features = ["test-support"] }
++wordcraft-doc = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", features = ["test-support"] }
++wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", features = ["test-support"] }
+ 
+ [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+ # The browser clock (`SystemTime::now()`/`Instant::now()` panic on wasm32-unknown-unknown).
+--- a/src/display/page.rs
++++ b/src/display/page.rs
+@@ -21,7 +21,9 @@
+ pub(super) fn stroke_of(u: Underline) -> Stroke {
+     match u {
+         Underline::Dotted => Stroke::Dotted,
+-        Underline::Dash | Underline::DotDash | Underline::DotDotDash => Stroke::Dashed,
++        Underline::Dash => Stroke::Dashed,
++        Underline::DotDash => Stroke::DotDash,
++        Underline::DotDotDash => Stroke::DotDotDash,
+         Underline::Double => Stroke::Double,
+         Underline::Wave | Underline::DoubleWave => Stroke::Wave,
+         _ => Stroke::Solid,
+--- a/src/display/paint.rs
++++ b/src/display/paint.rs
+@@ -105,6 +105,8 @@
+     Solid,
+     Dotted,
+     Dashed,
++    DotDash,
++    DotDotDash,
+     Double,
+     /// Three thin lines side by side (a `triple` border).
+     Triple,
+@@ -123,6 +125,8 @@
+         match self {
+             Stroke::Dotted => Some(&[1.0, 2.0]),
+             Stroke::Dashed => Some(&[4.0, 2.0]),
++            Stroke::DotDash => Some(&[4.0, 2.0, 1.0, 2.0]),
++            Stroke::DotDotDash => Some(&[4.0, 2.0, 1.0, 2.0, 1.0, 2.0]),
+             Stroke::BorderDotted => Some(&[1.0, 1.0]),
+             Stroke::BorderDashed => Some(&[3.0, 1.0]),
+             Stroke::BorderDotDash => Some(&[3.0, 1.0, 1.0, 1.0]),
