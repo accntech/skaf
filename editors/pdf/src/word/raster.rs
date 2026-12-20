@@ -1,7 +1,18 @@
 //! Keep the immediately adjacent sheets warm without blocking the next scroll frame.
 use super::*;
-use skaf_docs::{layout::DocLayout, render};
+use skaf_docs::{doc::props::Rgb, layout::DocLayout, render};
 use std::sync::Weak;
+
+const LINK_BLUE: Rgb = Rgb(0x05, 0x63, 0xc1);
+
+pub(super) fn screen_options(markup: bool, marks: bool) -> render::RenderOptions {
+    let mut options = render::RenderOptions::default();
+    options.display.markup = markup;
+    options.display.marks = marks;
+    // Use the same eligibility as the browser action, including for imported links.
+    options.display.link_color = Some(|url| links::web_address(url).ok().map(|_| LINK_BLUE));
+    options
+}
 
 pub(super) enum PaintMode<'a> {
     Normal,
@@ -25,9 +36,7 @@ impl Key {
         doc: &WordDocument,
         sheet: &skaf_docs::layout::Page,
     ) -> Option<Arc<RenderImage>> {
-        let mut options = render::RenderOptions::default();
-        options.display.markup = self.markup;
-        options.display.marks = self.marks;
+        let mut options = screen_options(self.markup, self.marks);
         options.display.dim_header = !self.header;
         options.display.dim_body = self.header;
         options.baseline_snap = true;
@@ -174,5 +183,65 @@ impl WordTab {
             });
             self.rasters.pending.insert(i, (key, task));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{LINK_BLUE, Pos, Rgb, WordDocument, WordSession, screen_options};
+    use skaf_docs::doc::props::{TextColor, Underline};
+    use skaf_docs::layout::display::{Draw, Stroke, page_display};
+
+    #[test]
+    fn clickable_link_uses_blue_ink_and_one_underline_until_removed() {
+        let mut doc = WordDocument::from_text("Guide and Notes");
+        let original = Rgb(90, 25, 40);
+        // Imported hyperlinks need not use the Hyperlink character style.
+        for (start, end, url) in [(0, 5, "https://example.org"), (10, 15, "file:///notes")] {
+            doc.format_range(&Pos::body(0, start), &Pos::body(0, end), &|props| {
+                props.link = Some(url.into());
+                props.color = Some(TextColor::Rgb(original));
+                props.underline = Some(Underline::None);
+                props.underline_color = Some(original);
+            })
+            .unwrap();
+        }
+        let mut session = skaf_docs::editor_session(doc);
+        let options = screen_options(false, false);
+        let draw = |session: &mut WordSession| {
+            let layout = session.layout();
+            page_display(&session.doc, &layout.pages[0], &options.display)
+        };
+        let items = draw(&mut session);
+        let ink = |items: &[Draw], word: &str| {
+            items.iter().find_map(|item| match item {
+                Draw::Glyphs { text, color, .. } if text.trim() == word => Some(*color),
+                _ => None,
+            })
+        };
+        assert_eq!(ink(&items, "Guide"), Some(LINK_BLUE));
+        assert_eq!(ink(&items, "and"), Some(Rgb::BLACK));
+        assert_eq!(ink(&items, "Notes"), Some(original));
+        let lines: Vec<_> = items
+            .iter()
+            .filter_map(|item| match item {
+                Draw::Line {
+                    color,
+                    stroke: Stroke::Solid,
+                    ..
+                } => Some(*color),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(lines, [LINK_BLUE]);
+        session
+            .run("select.text", &serde_json::json!({"text":"Guide"}))
+            .unwrap();
+        session
+            .run("insert.removeLink", &serde_json::json!({}))
+            .unwrap();
+        let items = draw(&mut session);
+        assert_eq!(ink(&items, "Guide"), Some(original));
+        assert!(!items.iter().any(|item| matches!(item, Draw::Line { .. })));
     }
 }

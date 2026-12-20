@@ -49,9 +49,13 @@ Changes made inside a generated package can be overwritten.
 ## WordCraft
 
 The layout and PDF patches keep dot-dash and dot-dot-dash underlines distinct
-from dashed underlines in both the page raster and PDF output. Remove both
-overrides when upstream supports these stroke patterns. Keep their source
+from dashed underlines in both the page raster and PDF output. Remove the
+stroke changes when upstream supports these patterns. Keep the source
 revisions aligned with the engine pin in `editors/docs/Cargo.toml`.
+
+The layout patch also lets the Docs editor draw clickable web links in blue
+with a single underline. Keep `DisplayOptions::link_color` until upstream
+supports styling links on screen without changing saved or exported content.
 
 The desktop editor pins WordCraft in editors/docs/Cargo.toml. WordCraft and Skaf use different revisions of craft-libs. A repository-wide path override for DOCX or DrawingML would mix the two revisions’ XML and document types. Each revision therefore uses its own upstream DOCX and DrawingML. WordCraft itself also needs Chrono. The patch inventory test limits direct Chrono use to the document readers and WordCraft. Keep the krilla override aligned with the prepared craft-pdf writer.
 

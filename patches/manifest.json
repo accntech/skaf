@@ -154,8 +154,8 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "d49825a9631c7ab989ccbdb43dde46bcdb624437eb181e815b8dffee6053304d",
-      "patch_sha256": "4df0fb44d7546df81243475e65af94caa7603f2f23cfdf5753bebbfeaaf53fe9"
+      "tree": "4afef9294dd4cafd7a317485705476285330e11e81c2ff2febb4d79b9f750b5e",
+      "patch_sha256": "6da06eca50f8a9b408dd154ab999df18b79a834c4bc8c1d48606a3381d6b9f6a"
     },
     {
       "name": "wordcraft-pdf",

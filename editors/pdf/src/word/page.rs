@@ -312,9 +312,7 @@ impl Editor {
             let density = 160. / target.w.max(target.h);
             let key = (rev, i, density.to_bits(), marks, markup);
             if tab.thumbnails.get(&i).is_none_or(|image| image.key != key) {
-                let mut options = render::RenderOptions::default();
-                options.display.markup = markup;
-                options.display.marks = marks;
+                let options = raster::screen_options(markup, marks);
                 let bitmap = render::render_page(doc, target, density, &options);
                 if let Ok(image) = ui::raster(bitmap.width, bitmap.height, bitmap.pixels) {
                     tab.thumbnails.insert(i, CachedPage { key, image });
