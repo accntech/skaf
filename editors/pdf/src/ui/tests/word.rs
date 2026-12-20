@@ -1171,6 +1171,9 @@ fn capture_word() -> anyhow::Result<()> {
     for (name, width, height, dark) in [
         ("docs-picture", 1300., 848., false),
         ("docs-picture-adjust", 1100., 850., true),
+        ("docs-picture-crop", 1100., 760., false),
+        ("docs-picture-crop-overflow", 1100., 760., false),
+        ("docs-picture-crop-compact", 390., 740., false),
         ("docs-picture-layers", 390., 740., false),
         ("docs-link", 390., 740., false),
         ("docs-link-dark", 1100., 760., true),
@@ -1243,6 +1246,10 @@ fn capture_word() -> anyhow::Result<()> {
                     let mut sel = session.sel.clone();
                     sel.anchor.off -= skaf_docs::doc::para::OBJ.len_utf8();
                     session.set_selection(sel);
+                    if name == "docs-picture-crop-overflow" {
+                        let x = session.layout().pages[0].w - 100.;
+                        session.run("arrange.bounds", &serde_json::json!({"page":0, "x":x, "y":280.})).unwrap();
+                    }
                     if name == "docs-picture-adjust" {
                         session.run("arrange.rotation", &serde_json::json!({"degrees":15})).unwrap();
                     }
@@ -1302,6 +1309,17 @@ fn capture_word() -> anyhow::Result<()> {
                     }),
                     cx,
                 );
+            })?;
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        }
+        if name.starts_with("docs-picture-crop") {
+            cx.update_window(window.into(), |_, w, cx| {
+                handle.as_ref().unwrap().update(cx, |e, cx| {
+                    e.word_mut().unwrap().preview_crop();
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
             })?;
             cx.run_until_parked();
             cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;

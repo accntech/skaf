@@ -90,7 +90,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word_mut() else { return };
-        if tab.ruler_drag.is_some() || tab.picture.drag.is_some() || tab.transforming_table() {
+        if tab.crop_active()
+            || tab.ruler_drag.is_some()
+            || tab.picture.drag.is_some()
+            || tab.transforming_table()
+        {
             return;
         }
         let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
@@ -193,11 +197,15 @@ impl Editor {
         let epoch = tab.input_epoch;
         let tools = tab.inspector;
         let pages = tab.pages && !(compact && tools);
-        let preview = tab
-            .picture_preview()
-            .or_else(|| tab.table_preview())
-            .or_else(|| tab.adjustment_preview())
-            .or_else(|| tab.paragraph_preview(cx));
+        let cropping = tab.crop_active();
+        let preview = if cropping {
+            tab.crop_source_preview()
+        } else {
+            tab.picture_preview()
+                .or_else(|| tab.table_preview())
+                .or_else(|| tab.adjustment_preview())
+                .or_else(|| tab.paragraph_preview(cx))
+        };
         let layout = match &preview {
             Some(frame) => frame.layout.clone(),
             None => tab.session.layout(),
@@ -221,7 +229,15 @@ impl Editor {
             0.
         };
         let body_top = chrome + ui::documents::HEIGHT + notice_height + table_height;
-        let body_height = viewport.height - px(body_top);
+        // A modal drawer would cover the handles on a narrow canvas.
+        let bottom_crop = compact && cropping;
+        let crop_height = if bottom_crop {
+            let expanded = tab.picture.toggled.contains("word-picture-offsets");
+            ((viewport.height - px(body_top)) * 0.5).min(px(if expanded { 288. } else { 148. }))
+        } else {
+            px(0.)
+        };
+        let body_height = viewport.height - px(body_top) - crop_height;
         let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
         let canvas_height = (body_height - px(ruler_height)).max(px(1.));
         let sel = preview
@@ -230,6 +246,26 @@ impl Editor {
         let cursor = tab.composition.as_ref().map(|state| state.origin());
         let caret = layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint);
         let canvas_size = size(px(canvas_width), canvas_height);
+        let picture = tab.picture_hit(&layout, sel);
+        let crop_hit = picture.as_ref().filter(|_| cropping);
+        tab.stack.set_crop(&layout, crop_hit);
+        if !cropping {
+            tab.picture.crop_canvas_revealed = false;
+        } else if !tab.picture.crop_canvas_revealed
+            && let Some(hit) = &picture
+        {
+            // Expanding to the source image can move an inline picture to a new page.
+            tab.picture.crop_canvas_revealed = true;
+            tab.view.page = hit.page;
+            tab.reveal = Some(stack::Reveal::Zoom {
+                page: hit.page,
+                viewport_point: point(canvas_size.width / 2., canvas_size.height / 2.),
+                page_point: point(
+                    px(hit.rect.x + hit.rect.w / 2.),
+                    px(hit.rect.y + hit.rect.h / 2.),
+                ),
+            });
+        }
         let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
         let resizing = resizing || tab.animate_zoom;
         let mode = if let Some(frame) = &preview {
@@ -252,14 +288,19 @@ impl Editor {
         }
         let scale = tab.stack.scale;
         let visible = tab.stack.visible();
+        let crop_layer = crop_hit
+            .filter(|hit| visible.contains(&hit.page))
+            .map(|hit| {
+                let overflow = tab.crop_overflow(hit, &layout, w.scale_factor());
+                tab.crop_layer(hit, overflow, cx)
+            });
         let (doc, sel) = match &preview {
             Some(frame) => (&frame.doc, &frame.selection),
             None => (&tab.session.doc, &tab.session.sel),
         };
         let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
-        let picture = tab.picture_hit(&layout, sel);
         let cells = tab.session.cell_range();
-        if (!sel.is_collapsed() || cells.is_some()) && picture.is_none() {
+        if !cropping && (!sel.is_collapsed() || cells.is_some()) && picture.is_none() {
             let rects = if let Some(range) = cells {
                 skaf_docs::table_mouse::cell_rects(&layout, doc, range)
             } else {
@@ -287,7 +328,7 @@ impl Editor {
         }
         // Keep a single native text client even when the caret's sheet is scrolled out of view.
         let hook = tab.bounds.clone();
-        let handle_input = accepting && preview.is_none();
+        let handle_input = accepting && !cropping && preview.is_none();
         let mut stack = div()
             .relative()
             .flex_none()
@@ -382,6 +423,10 @@ impl Editor {
                 })
                 .children(tab.gridlines(&layout.pages[i]))
                 .children(highlights.remove(&i).unwrap_or_default());
+            if cropping {
+                stack = stack.child(paper);
+                continue;
+            }
             if tab.table.has_pen() {
                 stack = stack.child(paper.child(tab.table_pen_overlay(i, &layout, cx)));
                 continue;
@@ -451,6 +496,8 @@ impl Editor {
             }
             stack = stack.child(paper);
         }
+        // The crop and its hit targets may extend past any of the paper edges.
+        stack = stack.children(crop_layer);
         let viewport = div()
             .id(("word-canvas", id.0))
             .debug_selector(|| "word-canvas".into())
@@ -527,7 +574,17 @@ impl Editor {
             .child(self.document_strip(px(canvas_width), cx))
             .children(notice)
             .children(table_bar)
-            .child(body);
+            .child(body)
+            .when(bottom_crop, |column| {
+                column.child(
+                    col()
+                        .flex_none()
+                        .h(crop_height)
+                        .border_t_1()
+                        .border_color(c.line)
+                        .child(self.word_inspector(width, &layout, w, cx).h_full()),
+                )
+            });
         self.record_reading_position(cx);
         col()
             .flex_1()
@@ -554,7 +611,7 @@ impl Editor {
                         })
                     })
                     .child(body)
-                    .when(compact && (pages || tools), |s| {
+                    .when(compact && !bottom_crop && (pages || tools), |s| {
                         s.child(
                             div()
                                 .absolute()
@@ -583,7 +640,7 @@ impl Editor {
                             left / nav_width,
                         ))
                     })
-                    .when(tools || right > 0., |s| {
+                    .when(!bottom_crop && (tools || right > 0.), |s| {
                         let panel = self.word_inspector(tools_width, &layout, w, cx);
                         if compact {
                             s.child(Self::compact_drawer(

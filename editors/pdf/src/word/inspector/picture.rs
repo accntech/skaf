@@ -5,6 +5,7 @@ use skaf_docs::doc::para::InlineObject;
 use gpui_component::slider::{SliderEvent, SliderState};
 mod adjust;
 mod arrange;
+mod cropping;
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(in crate::word) enum PictureView {
@@ -24,6 +25,11 @@ enum Property {
 }
 
 use Property::*;
+
+enum PictureEdit {
+    Command(Value),
+    Offset(usize, f32),
+}
 
 const PROPERTIES: [Property; 8] = [
     Width,
@@ -46,9 +52,9 @@ impl Property {
         }
     }
 
-    fn params(self, input: &str, form: &PictureInputs) -> Option<Value> {
+    fn parse(self, input: &str, form: &PictureInputs) -> Option<PictureEdit> {
         let number = |text: &str| text.trim().parse::<f32>().ok().filter(|x| x.is_finite());
-        match self {
+        let params = match self {
             Width | Height => {
                 let input = input.trim();
                 let (text, factor) = [
@@ -74,12 +80,12 @@ impl Property {
             Angle => Some(json!({"degrees":number(input.trim_end_matches('°'))?.rem_euclid(360.)})),
             Alt => Some(json!({"text":input})),
             Crop(edge) => {
-                let mut crop = form.crop;
-                crop[edge] = number(input.trim_end_matches('%'))? / 100.;
-                (crop[edge] >= 0. && crop[edge] + crop[(edge + 2) % 4] <= 0.95)
-                    .then(|| form.crop_params(crop))
+                let value = number(input.trim().trim_end_matches('%'))? / 100.;
+                return (value >= 0. && value + form.crop[(edge + 2) % 4] <= 0.95)
+                    .then_some(PictureEdit::Offset(edge, value));
             }
-        }
+        }?;
+        Some(PictureEdit::Command(params))
     }
 }
 
@@ -90,7 +96,6 @@ pub(in crate::word) struct PictureInputs {
     original: [String; 8],
     unit: f32,
     crop: [f32; 4],
-    full: [f32; 2],
     lock: bool,
     source: Option<String>,
     sliders: [Entity<SliderState>; 3],
@@ -99,17 +104,18 @@ pub(in crate::word) struct PictureInputs {
 }
 
 impl PictureInputs {
-    // Keep the source scale when trimming a side. Only the visible frame shrinks.
-    fn crop_params(&self, [left, top, right, bottom]: [f32; 4]) -> Value {
-        json!({"left":left, "top":top, "right":right, "bottom":bottom,
-            "width": self.full[0]*(1.-left-right), "height": self.full[1]*(1.-top-bottom)})
-    }
-
-    fn ratio(&self, ratio: f32) -> Value {
-        let aspect = self.full[0] / self.full[1];
-        let x = (1. - ratio / aspect).max(0.) / 2.;
-        let y = (1. - aspect / ratio).max(0.) / 2.;
-        self.crop_params([x, y, x, y])
+    // Keep the numeric editor in sync without replacing a partially typed value.
+    fn sync_offsets(&mut self, offsets: [f32; 4], w: &mut Window, cx: &mut Context<Editor>) {
+        for (edge, value) in offsets.into_iter().enumerate() {
+            if self.crop[edge] != value {
+                let i = edge + 4;
+                self.crop[edge] = value;
+                self.original[i] = format!("{:.2}", value * 100.);
+                self.fields[i].update(cx, |field, cx| {
+                    field.set_value(self.original[i].clone(), w, cx)
+                });
+            }
+        }
     }
 
     pub(in crate::word) fn sync(tab: &mut WordTab, w: &mut Window, cx: &mut Context<Editor>) {
@@ -124,6 +130,12 @@ impl PictureInputs {
         let unit = units.pt_per_unit();
         let old = tab.picture.inputs.as_ref().filter(|form| form.pos == pos);
         if old.is_some_and(|form| form.revision == revision && form.unit == unit) {
+            if let InlineObject::Image { crop, .. } = object {
+                let offsets = tab.crop_offsets().unwrap_or(*crop);
+                if let Some(form) = &mut tab.picture.inputs {
+                    form.sync_offsets(offsets, w, cx);
+                }
+            }
             return;
         }
         let lock = old.is_none_or(|form| form.lock);
@@ -155,10 +167,6 @@ impl PictureInputs {
             .layout()
             .object(&pos, tab.session.page_hint)
             .map_or((width, height), |hit| (hit.rect.w, hit.rect.h));
-        let full = [
-            width / (1. - crop[0] - crop[2]).max(0.05),
-            height / (1. - crop[1] - crop[3]).max(0.05),
-        ];
         let original = PROPERTIES.map(|property| match property {
             Width => units.number(width, '.'),
             Height => units.number(height, '.'),
@@ -194,20 +202,33 @@ impl PictureInputs {
                             }
                             return;
                         }
-                        if let Some(params) = property.params(&text, form) {
-                            editor.apply_word(property.command(), params, enter, w, cx);
-                        } else {
-                            field.update(cx, |input, cx| {
-                                input.set_value(form.original[i].clone(), w, cx)
-                            });
-                            editor.message(
-                                match property {
-                                    Angle => "Enter an angle in degrees.",
-                                    Crop(_) => "Keep at least 5% of the picture on each axis.",
-                                    _ => "Enter a size between 1 and 4,000 points.",
-                                },
-                                cx,
-                            );
+                        match property.parse(&text, form) {
+                            Some(PictureEdit::Offset(edge, value)) => {
+                                if let Some(draft) =
+                                    editor.word_mut().and_then(|tab| tab.picture.crop.as_mut())
+                                {
+                                    draft.set_edge(edge, value);
+                                }
+                                if enter {
+                                    w.focus(&editor.focus, cx);
+                                }
+                            }
+                            Some(PictureEdit::Command(params)) => {
+                                editor.apply_word(property.command(), params, enter, w, cx);
+                            }
+                            None => {
+                                field.update(cx, |input, cx| {
+                                    input.set_value(form.original[i].clone(), w, cx)
+                                });
+                                editor.message(
+                                    match property {
+                                        Angle => "Enter an angle in degrees.",
+                                        Crop(_) => "Keep at least 5% of the picture on each axis.",
+                                        _ => "Enter a size between 1 and 4,000 points.",
+                                    },
+                                    cx,
+                                );
+                            }
                         }
                     }
                     _ => {}
@@ -271,7 +292,7 @@ impl PictureInputs {
             original,
             unit,
             crop,
-            full,
+
             lock,
             source,
         });
@@ -367,7 +388,7 @@ impl Editor {
             return div();
         };
         let section = |id: &'static str, title: &'static str, contents: Div| {
-            let open = tab.picture.toggled.contains(id) == (id == "word-picture-crop");
+            let open = tab.picture.toggled.contains(id) == (id == "word-picture-offsets");
             col()
                 .flex_none()
                 .border_b_1()
@@ -387,7 +408,7 @@ impl Editor {
                     )
                     .debug_selector(move || id.into())
                     .expanded(open)
-                    .h(px(36.))
+                    .h(px(32.))
                     .w_full()
                     .gap(px(6.))
                     .justify_start()
@@ -402,7 +423,24 @@ impl Editor {
                     ))
                     .child(title),
                 )
-                .when(open, |s| s.child(contents.px(px(6.)).pb(px(12.))))
+                .when(open, |s| {
+                    s.child(
+                        contents
+                            .px(px(
+                                if matches!(
+                                    id,
+                                    "word-picture-transform"
+                                        | "word-picture-offsets"
+                                        | "word-picture-accessibility"
+                                ) {
+                                    0.
+                                } else {
+                                    6.
+                                },
+                            ))
+                            .pb(px(8.)),
+                    )
+                })
         };
         let body = col()
             .debug_selector(|| "word-picture-format".into())
@@ -427,6 +465,11 @@ impl Editor {
                         "word-picture-adjustments",
                         "Image adjustments",
                         adjust::adjustments(self, tab, c, cx),
+                    ))
+                    .child(section(
+                        "word-picture-tools",
+                        "Image tools",
+                        adjust::tools(self, tab, c, cx),
                     ));
             }
             PictureView::Properties => {}
@@ -436,7 +479,7 @@ impl Editor {
             let property = PROPERTIES[i];
             let text = input.read(cx).value();
             let invalid =
-                text.as_str() != form.original[i] && property.params(&text, form).is_none();
+                text.as_str() != form.original[i] && property.parse(&text, form).is_none();
             col()
                 .min_w_0()
                 .when(!matches!(property, Alt), |s| s.flex_1())
@@ -459,6 +502,22 @@ impl Editor {
                     .debug_selector(move || id.into()),
                 )
         };
+        if let Some(draft) = &tab.picture.crop {
+            let offsets = col()
+                .child(
+                    row()
+                        .child(entry(4, "word-picture-crop-left", "Left (%)"))
+                        .child(entry(6, "word-picture-crop-right", "Right (%)")),
+                )
+                .child(
+                    row()
+                        .child(entry(5, "word-picture-crop-top", "Top (%)"))
+                        .child(entry(7, "word-picture-crop-bottom", "Bottom (%)")),
+                );
+            return body
+                .child(cropping::ratio(self, draft, c, cx))
+                .child(section("word-picture-offsets", "Crop offsets", offsets));
+        }
         let lock = action_button(
             "word-picture-lock",
             "Lock aspect ratio",
@@ -502,7 +561,6 @@ impl Editor {
             s => s,
         };
         let transform = col()
-            .gap(px(4.))
             .child(
                 row()
                     .items_end()
@@ -517,6 +575,8 @@ impl Editor {
                     .child(
                         row()
                             .pb(px(6.))
+                            .pr(px(6.))
+                            .gap(px(2.))
                             .child(turn(
                                 "word-picture-left",
                                 "rotate-ccw",
@@ -529,6 +589,7 @@ impl Editor {
                                 "Rotate right 90°",
                                 "right",
                             ))
+                            .child(div().mx(px(3.)).w(px(1.)).h(px(18.)).bg(c.line))
                             .child(turn(
                                 "word-picture-flip-h",
                                 "move-horizontal",
@@ -546,7 +607,7 @@ impl Editor {
         body.when_some(form.source.as_ref(), |s, source| {
             s.child(
                 row()
-                    .h(px(48.))
+                    .h(px(42.))
                     .px(px(6.))
                     .gap(px(6.))
                     .border_b_1()
@@ -587,40 +648,28 @@ impl Editor {
         })
         .child(section("word-picture-transform", "Transform", transform))
         .when(form.source.is_some(), |s| {
-            let crop = col()
-                .gap(px(4.))
-                .child(
-                    row()
-                        .child(entry(4, "word-picture-crop-left", "Left (%)"))
-                        .child(entry(6, "word-picture-crop-right", "Right (%)")),
-                )
-                .child(
-                    row()
-                        .child(entry(5, "word-picture-crop-top", "Top (%)"))
-                        .child(entry(7, "word-picture-crop-bottom", "Bottom (%)")),
-                )
-                .child(
-                    tool_row().children(
-                        [
-                            ("1:1", 1.),
-                            ("4:3", 4. / 3.),
-                            ("16:9", 16. / 9.),
-                            ("Reset", 0.),
-                        ]
-                        .into_iter()
-                        .map(|(label, ratio)| {
-                            let params = if ratio == 0. {
-                                form.crop_params([0.; 4])
-                            } else {
-                                form.ratio(ratio)
-                            };
-                            self.word_tool(label, "picture.crop", params, cx)
-                                .outline()
-                                .debug_selector(move || format!("word-picture-crop-{label}"))
-                        }),
+            s.child(
+                div()
+                    .px(px(6.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(c.line)
+                    .child(
+                        action_button(
+                            "word-picture-crop",
+                            "Crop picture",
+                            cx.listener(|editor, _, w, cx| editor.begin_crop(w, cx)),
+                        )
+                        .debug_selector(|| "word-picture-crop".into())
+                        .enabled(tab.command_enabled("picture.crop"))
+                        .outline()
+                        .h(px(32.))
+                        .w_full()
+                        .gap(px(6.))
+                        .child(icon("crop", 16.))
+                        .child("Crop picture"),
                     ),
-                );
-            s.child(section("word-picture-crop", "Crop", crop))
+            )
         })
         .child(section(
             "word-picture-arrange",
@@ -636,14 +685,24 @@ impl Editor {
                     s.child(entry(3, "word-picture-alt", "Alt text"))
                 })
                 .child(
-                    self.word_tool(
-                        "Mark as decorative",
-                        "object.altText",
-                        json!({"decorative":!decorative}),
-                        cx,
-                    )
-                    .selected(decorative)
-                    .debug_selector(|| "word-picture-decorative".into()),
+                    div().px(px(6.)).child(
+                        ui::Checkbox::new(
+                            "word-picture-decorative",
+                            "Mark as decorative",
+                            decorative,
+                            cx.listener(|editor, value: &bool, w, cx| {
+                                editor.run_word(
+                                    "object.altText",
+                                    json!({"decorative":value}),
+                                    w,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .enabled(tab.command_enabled("object.altText"))
+                        .h(px(32.))
+                        .w_full(),
+                    ),
                 )
         }))
     }

@@ -3,6 +3,7 @@ use super::*;
 use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
+mod crop;
 mod font_color;
 mod fonts;
 mod input;
@@ -287,6 +288,7 @@ impl Editor {
             t.lists.dismiss();
             t.ruler_drag = None;
             t.picture.drag = None;
+            t.cancel_crop();
             t.table.reset();
             if let Some(inputs) = &mut t.paragraph_inputs {
                 inputs.cancel_edit();
@@ -410,7 +412,7 @@ impl Editor {
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         if let Some(tab) = self.word_mut()
-            && (tab.picture.drag.take().is_some() || tab.table.cancel())
+            && (tab.cancel_crop() || tab.picture.drag.take().is_some() || tab.table.cancel())
         {
             w.focus(&self.focus, cx);
             cx.notify();

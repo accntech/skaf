@@ -23,7 +23,9 @@ pub(super) struct PageStack {
     largest: Size<f32>,
     single: Option<usize>,
     pub size: Size<Pixels>,
+    // Each row contains the paper plus any space the active crop needs outside it.
     sheets: Vec<Bounds<Pixels>>,
+    crop: Option<(usize, Edges<f32>)>,
     pub scale: f32,
     rulers: bool,
     last_top: Pixels,
@@ -31,6 +33,44 @@ pub(super) struct PageStack {
 }
 
 impl PageStack {
+    pub(super) fn set_crop(
+        &mut self,
+        layout: &DocLayout,
+        hit: Option<&skaf_docs::layout::hit::ObjectHit>,
+    ) {
+        let crop = hit.and_then(|hit| {
+            let page = &layout.pages[hit.page];
+            let r = hit.bounds();
+            let edges = Edges {
+                left: (-r.x).max(0.),
+                top: (-r.y).max(0.),
+                right: (r.right() - page.w).max(0.),
+                bottom: (r.bottom() - page.h).max(0.),
+            };
+            (edges != Edges::default()).then_some((hit.page, edges))
+        });
+        if self.crop != crop {
+            self.crop = crop;
+            // Starting or ending a crop need not change the document layout.
+            self.layout = Weak::new();
+        }
+    }
+
+    fn crop_edges(&self, page: usize) -> Edges<f32> {
+        self.crop
+            .filter(|(i, _)| *i == page)
+            .map(|(_, edges)| edges)
+            .unwrap_or_default()
+    }
+
+    fn row_size(&self, page: usize, sheet: &skaf_docs::layout::Page) -> Size<f32> {
+        let edges = self.crop_edges(page);
+        size(
+            sheet.w + edges.left + edges.right,
+            sheet.h + edges.top + edges.bottom,
+        )
+    }
+
     fn inset(rulers: bool) -> Pixels {
         if rulers { px(rulers::GUTTER + 8.) } else { GAP }
     }
@@ -65,11 +105,12 @@ impl PageStack {
             .max(px(self.largest.width * scale) + Self::inset(rulers) * 2.);
         let mut top = GAP;
         self.sheets.clear();
-        for sheet in pages {
-            let paper = size(px(sheet.w * self.scale), px(sheet.h * self.scale));
-            let left = (self.size.width - paper.width) / 2.;
-            self.sheets.push(Bounds::new(point(left, top), paper));
-            top += paper.height + GAP;
+        for (i, sheet) in pages.iter().enumerate() {
+            let row = self.row_size(i + single.unwrap_or(0), sheet);
+            let row = size(px(row.width * scale), px(row.height * scale));
+            let left = (self.size.width - row.width) / 2.;
+            self.sheets.push(Bounds::new(point(left, top), row));
+            top += row.height + GAP;
         }
         top += PAGE_TOOLBAR_CLEARANCE;
         self.size.height = top.max(viewport.height);
@@ -81,7 +122,14 @@ impl PageStack {
     }
 
     pub fn sheet(&self, page: usize) -> Bounds<Pixels> {
-        self.sheets[page - self.single.unwrap_or(0)]
+        let row = self.sheets[page - self.single.unwrap_or(0)];
+        let edges = self.crop_edges(page);
+        row.extend(Edges {
+            left: px(-edges.left * self.scale),
+            top: px(-edges.top * self.scale),
+            right: px(-edges.right * self.scale),
+            bottom: px(-edges.bottom * self.scale),
+        })
     }
 
     fn current(&self, top: Pixels) -> usize {
@@ -192,9 +240,14 @@ impl WordTab {
         let changed = stack.layout.as_ptr() != Arc::as_ptr(layout) || single != stack.single;
         if changed {
             // Use the largest dimensions across sections, independent of which sheet is visible.
-            stack.largest = pages.iter().fold(size(1_f32, 1_f32), |largest, sheet| {
-                size(largest.width.max(sheet.w), largest.height.max(sheet.h))
-            });
+            stack.largest =
+                pages
+                    .iter()
+                    .enumerate()
+                    .fold(size(1_f32, 1_f32), |largest, (i, sheet)| {
+                        let row = stack.row_size(i + single.unwrap_or(0), sheet);
+                        size(largest.width.max(row.width), largest.height.max(row.height))
+                    });
             stack.layout = Arc::downgrade(layout);
         }
         let destination = stack.destination(viewport, self.view.zoom, self.rulers);
@@ -225,7 +278,7 @@ impl WordTab {
                 } else {
                     screen_y.min(viewport.height - GAP)
                 };
-                offset.y = screen_y - stack.sheet(self.view.page).top();
+                offset.y = screen_y - stack.sheets[self.view.page - single.unwrap_or(0)].top();
             }
         }
         self.caret_in_stack = caret

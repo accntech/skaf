@@ -178,6 +178,24 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
     let tab_id = editor.words.active;
     let selected = skaf_docs::object_selection(session);
     let primary = selected.as_ref().map(|(pos, _)| pos);
+    let frame = selected
+        .as_ref()
+        .and_then(|(_, object)| object.frame())
+        .map(|(_, _, float)| float);
+    let wrap = frame.map(|float| float.wrap);
+    let order_hint = if tab.command_enabled("picture.order") || tab.storage.read_only() {
+        None
+    } else if frame.is_none() || !session.also_selected.is_empty() {
+        Some("Select one object to change its layer order.")
+    } else if frame.is_some_and(|float| float.hidden) {
+        Some("Show the selected object to change its layer order.")
+    } else if wrap == Some(Wrap::Inline) {
+        Some("This object is in line with text. Choose a text placement below to make it float.")
+    } else {
+        Some(
+            "Layer order needs another floating object in the same paragraph and on the same side of the text.",
+        )
+    };
     let layer_rows = session
         .doc
         .para_paths(StoryRef::Body)
@@ -276,7 +294,15 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
             })
     }) && tab.command_enabled("arrange.group");
     col()
-        .gap(px(5.))
+        .gap(px(8.))
+        .child(
+            col()
+                .debug_selector(|| "word-picture-selection-pane".into())
+                .pb(px(6.))
+                .border_b_1()
+                .border_color(c.line)
+                .children(layer_rows),
+        )
         .child(
             editor.word_choice(
                 "word-picture-order",
@@ -295,26 +321,45 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                 cx,
             ),
         )
-        .when(!tab.command_enabled("picture.order") && !tab.storage.read_only(), |s| {
-            s.child(div().text_color(c.muted).text_size(px(12.)).child("Reorder floating objects anchored to the same paragraph on the same side of the text."))
+        .when_some(order_hint, |s, hint| {
+            s.child(div().text_color(c.muted).text_size(px(12.)).child(hint))
         })
         // Text placement is separate from order within a stack.
         .child(
-            tool_row()
-                .child(editor.word_tool("In front of text", "arrange.bringForward", json!({}), cx))
-                .child(editor.word_tool("Behind text", "arrange.sendBackward", json!({}), cx)),
-        )
-        .child(
             col()
-                .debug_selector(|| "word-picture-selection-pane".into())
-                .py(px(3.))
-                .border_t_1()
-                .border_b_1()
-                .border_color(c.line)
-                .children(layer_rows),
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child("Text placement"),
+                )
+                .child(
+                    tool_row()
+                        .child(
+                            editor
+                                .word_tool(
+                                    "In front of text",
+                                    "arrange.bringForward",
+                                    json!({}),
+                                    cx,
+                                )
+                                .outline()
+                                .selected(wrap == Some(Wrap::InFrontOfText)),
+                        )
+                        .child(
+                            editor
+                                .word_tool("Behind text", "arrange.sendBackward", json!({}), cx)
+                                .outline()
+                                .selected(wrap == Some(Wrap::BehindText)),
+                        ),
+                ),
         )
         .child(
             tool_row()
+                .border_t_1()
+                .border_color(c.line)
+                .pt(px(4.))
                 .child(
                     editor
                         .word_tool("Group", "arrange.group", json!({}), cx)

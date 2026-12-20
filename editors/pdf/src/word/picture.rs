@@ -1,4 +1,6 @@
 //! Select pictures by their document position. The page bitmap is only a preview.
+mod canvas;
+
 use super::*;
 use crate::content::handles::{BoxFrame, Control};
 use serde_json::{Value, json};
@@ -15,7 +17,10 @@ pub(super) struct State {
     pub(super) view: inspector::PictureView,
     pub(super) toggled: BTreeSet<&'static str>,
     pub(super) inputs: Option<inspector::PictureInputs>,
+    pub(super) crop: Option<super::crop::CropSession>,
     pub(super) drag: Option<Drag>,
+    pub(super) crop_drag: Option<canvas::CropDrag>,
+    pub(super) crop_canvas_revealed: bool,
 }
 
 pub(super) struct Drag {
@@ -68,6 +73,7 @@ impl WordTab {
     }
 
     pub(super) fn restore_picture_panel(&mut self) {
+        self.cancel_crop();
         if let Some((panel, open, scroll)) = self.picture.previous.take() {
             self.panel = panel;
             self.inspector = open;
@@ -80,6 +86,7 @@ impl WordTab {
     // Follow exact object selections, including keyboard selection and undo. A caret
     // next to an image or a passage containing it is still a text selection.
     pub(super) fn sync_picture(&mut self, compact: bool, w: &mut Window, cx: &mut Context<Editor>) {
+        self.check_crop();
         let selected = skaf_docs::object_selection(&self.session).and_then(|(pos, o)| {
             matches!(o, InlineObject::Image { .. } | InlineObject::Group { .. }).then_some(pos)
         });
@@ -288,6 +295,19 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
         .on_mouse_up_out(MouseButton::Left, cx.listener(Editor::end_word_picture))
         .on_mouse_move(cx.listener(|editor, event: &MouseMoveEvent, _, cx| {
             let Some(tab) = editor.word_mut() else { return };
+            if tab.crop_active() {
+                if tab.picture.crop_drag.is_some() {
+                    if event.pressed_button == Some(MouseButton::Left) {
+                        if tab.move_crop_drag(event.position) {
+                            cx.notify();
+                        }
+                    } else {
+                        tab.picture.crop_drag = None;
+                        cx.notify();
+                    }
+                }
+                return;
+            }
             let Some(mut drag) = tab.picture.drag.take() else {
                 return;
             };
@@ -311,6 +331,15 @@ impl Editor {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
+        if tab.crop_active() {
+            if tab.picture.crop_drag.is_some() {
+                tab.move_crop_drag(event.position);
+                tab.picture.crop_drag = None;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            return;
+        }
         let Some(drag) = tab.picture.drag.take() else {
             return;
         };

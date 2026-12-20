@@ -298,6 +298,16 @@ impl Editor {
     ) {
         let Some(tab) = self.word() else { return };
         let key = event.keystroke.key.as_str();
+        if tab.crop_active() {
+            if key == "enter" {
+                self.finish_crop(true, w, cx);
+            }
+            if key != "tab" {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if tab.composition.is_some() {
             if key == "escape" {
                 self.unmark_text(w, cx);

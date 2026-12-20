@@ -223,7 +223,10 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-picture-flip-h");
     click(&mut view, "word-picture-crop");
-    click(&mut view, "word-picture-crop-16:9");
+    click(&mut view, "word-picture-crop-ratio");
+    view.simulate_keystrokes("down down down down enter");
+    draw(&mut view);
+    click(&mut view, "word-picture-crop-apply");
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
         let Some((
@@ -239,7 +242,9 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
         assert_eq!((*w, *h), (120., 67.5));
         assert!(crop[1] > 0. && crop[1] == crop[3]);
     });
-    click(&mut view, "word-picture-crop-Reset");
+    click(&mut view, "word-picture-crop");
+    click(&mut view, "word-picture-crop-reset");
+    click(&mut view, "word-picture-crop-apply");
     click(&mut view, "word-picture-adjust");
     assert!(view.debug_bounds("word-picture-width").is_none());
     click(&mut view, "word-picture-style-shadow");
@@ -334,4 +339,211 @@ fn word_picture_sliders_preserve_each_other_and_the_source(cx: &mut TestAppConte
     view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
     draw(&mut view);
     assert_eq!(values(&mut view).0.transparency, 0);
+}
+
+#[gpui::test]
+fn word_picture_crop_drag_move_cancel_and_undo(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    let snapshot = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
+            else {
+                panic!("no image")
+            };
+            (*crop, session.undo_history().len())
+        })
+    };
+    let original = snapshot(&mut view);
+    click(&mut view, "word-picture-crop");
+    let frame = view.debug_bounds("word-crop-frame").unwrap();
+    assert!(view.debug_bounds("frame-rotate").is_none());
+    let corner = view.debug_bounds("word-crop-grip-1-1").unwrap().center();
+    let mods = Modifiers::default();
+    let end = corner - point(frame.size.width * 0.25, frame.size.height * 0.3);
+    view.simulate_mouse_down(corner, MouseButton::Left, mods);
+    view.simulate_mouse_move(end, MouseButton::Left, mods);
+    draw(&mut view);
+    let kept = view.debug_bounds("word-crop-frame").unwrap();
+    assert!((kept.size.width - frame.size.width * 0.75).abs() < px(1.));
+    view.simulate_mouse_up(end, MouseButton::Left, mods);
+    draw(&mut view);
+    let end = kept.center() + point(px(6.), px(4.));
+    view.simulate_mouse_down(kept.center(), MouseButton::Left, mods);
+    view.simulate_mouse_up(end, MouseButton::Left, mods);
+    draw(&mut view);
+    let moved = view.debug_bounds("word-crop-frame").unwrap();
+    assert!((moved.left() - kept.left() - px(6.)).abs() < px(1.));
+    assert_eq!(snapshot(&mut view), original);
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    let committed = snapshot(&mut view);
+    assert_eq!(committed.1, original.1 + 1);
+    assert!(committed.0.iter().all(|edge| *edge > 0.));
+    for escape in [false, true] {
+        click(&mut view, "word-picture-crop");
+        let restored = view.debug_bounds("word-crop-frame").unwrap();
+        assert!((restored.size.width - moved.size.width).abs() < px(1.));
+        click(&mut view, "word-picture-crop-reset");
+        assert!(
+            (view.debug_bounds("word-crop-frame").unwrap().size.width - frame.size.width).abs()
+                < px(1.)
+        );
+        if escape {
+            view.simulate_keystrokes("escape");
+            draw(&mut view);
+        } else {
+            click(&mut view, "word-picture-crop-cancel");
+        }
+        assert_eq!(snapshot(&mut view), committed);
+    }
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(snapshot(&mut view), original);
+}
+
+#[gpui::test]
+fn word_picture_crop_numeric_offsets_are_drafts(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    click(&mut view, "word-picture-crop");
+    let frame = view.debug_bounds("word-crop-frame").unwrap();
+    click(&mut view, "word-picture-offsets");
+    click(&mut view, "word-picture-crop-left");
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("25%");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    let kept = view.debug_bounds("word-crop-frame").unwrap();
+    assert!((kept.size.width - frame.size.width * 0.75).abs() < px(1.));
+    click(&mut view, "word-picture-crop-right");
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("90");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("word-crop-frame").unwrap(), kept);
+    click(&mut view, "word-picture-crop-bottom");
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("10");
+    click(&mut view, "word-picture-crop-apply");
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
+        else {
+            panic!("no picture")
+        };
+        assert_eq!(*crop, [0.25, 0., 0., 0.1]);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cropped.docx");
+        Storage::default().save(&path, &session.doc, true).unwrap();
+        let (_, reopened) = Storage::open(&path, std::fs::read(&path).unwrap()).unwrap();
+        let Some(InlineObject::Image { crop: saved, .. }) =
+            reopened.para_at(&Pos::body(0, 0)).unwrap().object_at(0)
+        else {
+            panic!("lost cropped picture")
+        };
+        assert_eq!(saved, crop);
+    });
+}
+
+#[gpui::test]
+fn word_picture_crop_outside_paper(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    for top_left in [true, false] {
+        view.update(|_, cx| {
+            editor.update(cx, |e, cx| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let page = &layout.pages[0];
+                let (x, y) = if top_left {
+                    (-60., -60.)
+                } else {
+                    (page.w - 48., page.h - 60.)
+                };
+                session
+                    .run(
+                        "arrange.bounds",
+                        &serde_json::json!({
+                            "page":0, "x":x, "y":y, "width":150., "height":140.
+                        }),
+                    )
+                    .unwrap();
+                session
+                    .run(
+                        "arrange.rotation",
+                        &serde_json::json!({
+                            "degrees": if top_left {15} else {0}
+                        }),
+                    )
+                    .unwrap();
+                cx.notify();
+            });
+        });
+        draw(&mut view);
+        let original_paper = view.debug_bounds("word-paper").unwrap();
+        click(&mut view, "word-picture-crop");
+        let paper = view.debug_bounds("word-paper").unwrap();
+        let frame = view.debug_bounds("word-crop-frame").unwrap();
+        let id = if top_left {
+            "word-crop-grip--1--1"
+        } else {
+            "word-crop-grip-1-1"
+        };
+        let start = view.debug_bounds(id).unwrap().center();
+        assert!(view.debug_bounds("word-canvas").unwrap().contains(&start));
+        if top_left {
+            assert!(start.x < paper.left() && start.y < paper.top());
+        } else {
+            assert!(start.x > paper.right() && start.y > paper.bottom());
+        }
+        let delta = if top_left { px(15.) } else { px(-15.) };
+        let end = start + point(delta, delta);
+        let mods = Modifiers::default();
+        view.simulate_mouse_down(start, MouseButton::Left, mods);
+        view.simulate_mouse_move(end, MouseButton::Left, mods);
+        view.simulate_mouse_up(end, MouseButton::Left, mods);
+        draw(&mut view);
+        let kept = view.debug_bounds("word-crop-frame").unwrap();
+        assert!(kept.size.width < frame.size.width && kept.size.height < frame.size.height);
+        if top_left {
+            click(&mut view, "word-picture-crop-cancel");
+        } else {
+            click(&mut view, "word-picture-crop-apply");
+        }
+        assert!(view.debug_bounds("word-crop-frame").is_none());
+        assert_eq!(
+            view.debug_bounds("word-paper").unwrap().size,
+            original_paper.size
+        );
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
+            else {
+                panic!("lost selected picture")
+            };
+            if top_left {
+                assert_eq!(*crop, [0.; 4]);
+            } else {
+                assert!(crop[2] > 0. && crop[3] > 0.);
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn word_picture_crop_compact_keeps_canvas_interactive(cx: &mut TestAppContext) {
+    let (_editor, mut view) = open(cx);
+    view.simulate_resize(size(px(390.), px(740.)));
+    draw(&mut view);
+    click(&mut view, "word-picture-crop");
+    let frame = view.debug_bounds("word-crop-frame").unwrap();
+    assert!(frame.bottom() < view.debug_bounds("word-picture-crop-ratio").unwrap().top());
+    let start = view.debug_bounds("word-crop-grip-1-0").unwrap().center();
+    let end = start - point(px(10.), px(0.));
+    view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+    view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    draw(&mut view);
+    let trimmed = view.debug_bounds("word-crop-frame").unwrap();
+    assert!((trimmed.size.width - frame.size.width + px(10.)).abs() < px(1.));
+    click(&mut view, "word-picture-crop-cancel");
+    assert!(view.debug_bounds("word-picture-crop").is_some());
 }

@@ -4,6 +4,13 @@ use gpui_component::slider::Slider;
 
 type Choice = (String, Value, bool);
 
+fn presets(values: &[(&str, Value)]) -> Vec<Choice> {
+    values
+        .iter()
+        .map(|(label, value)| (label.to_string(), value.clone(), false))
+        .collect()
+}
+
 fn property(label: &'static str, control: impl IntoElement, c: Colors) -> Div {
     col()
         .gap(px(3.))
@@ -18,12 +25,6 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
             editor.word_choice(id, label, current, command, items, cx),
             c,
         )
-    };
-    let presets = |values: &[(&str, Value)]| -> Vec<Choice> {
-        values
-            .iter()
-            .map(|(label, value)| (label.to_string(), value.clone(), false))
-            .collect()
     };
     let mut effect = None;
     if let Some((_, InlineObject::Image { media, .. })) = skaf_docs::object_selection(&tab.session)
@@ -60,10 +61,16 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
                         let slider = &form.sliders[i];
                         let percent = slider.read(cx).value().end();
                         row()
-                            .gap(px(6.))
+                            .gap(px(10.))
                             .h(px(28.))
                             .text_size(px(12.))
-                            .child(div().w(px(84.)).text_color(c.muted).child(label))
+                            .child(
+                                div()
+                                    .w(px(84.))
+                                    .flex_none()
+                                    .text_color(c.muted)
+                                    .child(label),
+                            )
                             .child(
                                 div()
                                     .flex_1()
@@ -71,13 +78,15 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
                                     .debug_selector(move || format!("word-picture-slider-{i}"))
                                     .child(
                                         Slider::new(slider)
+                                            .bg(c.muted)
                                             .accessibility_label(label)
                                             .disabled(!tab.command_enabled("picture.adjust")),
                                     ),
                             )
                             .child(
                                 div()
-                                    .w(px(42.))
+                                    .w(px(34.))
+                                    .flex_none()
                                     .text_right()
                                     .child(format!("{percent:.0}%")),
                             )
@@ -113,6 +122,18 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
                 .map(|(label, mode)| (label.into(), json!({"effect":mode}), effect == Some(mode)))
                 .collect(),
         ))
+}
+
+pub(super) fn tools(editor: &Editor, _tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+    let choice = |id, label, current: String, command, items| {
+        property(
+            label,
+            editor.word_choice(id, label, current, command, items, cx),
+            c,
+        )
+    };
+    col()
+        .gap(px(8.))
         .child(choice(
             "word-picture-background",
             "Remove background",
@@ -141,11 +162,12 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
                 .collect(),
         ))
         .child(
-            editor
-                .word_tool("Reset picture", "picture.reset", json!({}), cx)
-                .debug_selector(|| "word-picture-reset".into())
-                .outline()
-                .w_full(),
+            row().border_t_1().border_color(c.line).pt(px(4.)).child(
+                editor
+                    .word_tool("Reset picture", "picture.reset", json!({}), cx)
+                    .debug_selector(|| "word-picture-reset".into())
+                    .tip("Restore original picture appearance and clear the crop"),
+            ),
         )
 }
 
@@ -216,7 +238,7 @@ pub(super) fn styles(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                 .gap(px(5.))
                 .children(choices.into_iter().map(|(style, label)| {
                     let sample = div()
-                        .size(px(26.))
+                        .size(px(24.))
                         .bg(c.tint)
                         .flex()
                         .justify_center()
@@ -224,9 +246,11 @@ pub(super) fn styles(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                         .text_color(c.accent)
                         .when(style == "simpleFrame", |s| s.border_1().border_color(c.fg))
                         .when(style == "thickFrame", |s| s.border_2().border_color(c.fg))
-                        .when(style == "rounded", |s| s.rounded_md())
-                        .when(style == "softEdge", |s| s.bg(c.tint.alpha(0.5)))
-                        .when(style == "shadow", |s| s.shadow_sm())
+                        .when(style == "rounded", |s| s.rounded_lg())
+                        .when(style == "softEdge", |s| {
+                            s.bg(c.tint.alpha(0.45)).text_color(c.muted)
+                        })
+                        .when(style == "shadow", |s| s.bg(c.soft).shadow_md())
                         .child(ui::icon("image", 14.));
                     let tab_id = editor.words.active;
                     action_button(
@@ -243,7 +267,7 @@ pub(super) fn styles(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                     .selected(active == Some(style))
                     .tip(label)
                     .debug_selector(move || format!("word-picture-style-{style}"))
-                    .size(px(36.))
+                    .size(px(32.))
                     .child(sample)
                 })),
         )

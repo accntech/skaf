@@ -104,6 +104,7 @@ impl Editor {
         let panel = tab.panel;
         let scroll = &tab.inspector_scroll;
         let compact = f32::from(window.viewport_size().width) < toolbar::FULL_WIDTH;
+        let cropping = panel == Picture && tab.crop_active();
         let contents = match panel {
             Tools => self.word_tools(c, cx),
             Picture => self.word_picture_controls(tab, c, cx),
@@ -131,46 +132,74 @@ impl Editor {
             .border_color(c.line)
             .bg(c.bg)
             .text_color(c.fg)
-            .child(
-                row()
-                    .h(px(53.))
-                    .flex_none()
-                    .pl(px(if panel == Tools { 19. } else { 7. }))
-                    .pr(px(10.))
-                    .gap(px(4.))
-                    .when(panel != Tools, |row| {
-                        row.child(ui::btn(
-                            "word-panel-back",
-                            "chevron-left",
-                            "All tools",
-                            Command::Word(Action::Panel(Tools)),
-                            cx,
-                        ))
-                    })
-                    .child(
+            .when(!cropping, |root| {
+                root.child(
+                    row()
+                        .h(px(if panel == Picture { 42. } else { 53. }))
+                        .flex_none()
+                        .pl(px(if panel == Tools { 19. } else { 7. }))
+                        .pr(px(10.))
+                        .gap(px(4.))
+                        .when(panel != Tools, |row| {
+                            row.child(ui::btn(
+                                "word-panel-back",
+                                "chevron-left",
+                                "All tools",
+                                Command::Word(Action::Panel(Tools)),
+                                cx,
+                            ))
+                        })
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(15.))
+                                .min_w_0()
+                                .truncate()
+                                .child(panel_title(panel)),
+                        )
+                        .child(ui::spacer())
+                        .child(
+                            ui::btn(
+                                "word-panel-close",
+                                "x",
+                                "Close panel",
+                                Command::Word(Action::ClosePanel),
+                                cx,
+                            )
+                            .text_color(c.muted),
+                        ),
+                )
+            })
+            .when(
+                cropping && !ui::compact_workspace(f32::from(window.viewport_size().width)),
+                |root| {
+                    root.child(
                         div()
+                            .flex_none()
+                            .px(px(15.))
+                            .py(px(12.))
+                            .border_b_1()
+                            .border_color(c.line)
                             .font_weight(FontWeight::SEMIBOLD)
                             .text_size(px(15.))
-                            .min_w_0()
-                            .truncate()
-                            .child(panel_title(panel)),
+                            .child("Crop picture")
+                            .child(
+                                div()
+                                    .pt(px(4.))
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::NORMAL)
+                                    .text_color(c.muted)
+                                    .child(
+                                        "Drag a handle to trim. Drag inside the frame to move it.",
+                                    ),
+                            ),
                     )
-                    .child(ui::spacer())
-                    .child(
-                        ui::btn(
-                            "word-panel-close",
-                            "x",
-                            "Close panel",
-                            Command::Word(Action::ClosePanel),
-                            cx,
-                        )
-                        .text_color(c.muted),
-                    ),
+                },
             )
             .when(panel == TableFormat, |root| {
                 root.child(tab.table.tabs(c, cx))
             })
-            .when(panel == Picture, |root| {
+            .when(panel == Picture && !cropping, |root| {
                 root.child(self.picture_tabs(tab, c, cx))
             })
             .when(panel == DocsPanel::Find, |root| {
@@ -200,6 +229,7 @@ impl Editor {
                             .mode(ScrollbarMode::Always),
                     ),
             )
+            .when(cropping, |root| root.child(self.crop_footer(c, cx)))
     }
 
     fn word_tools(&self, c: ui::Colors, cx: &Context<Self>) -> Div {
