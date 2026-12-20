@@ -70,6 +70,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> 
         }
         Edit::AddMeasurement(_)
         | Edit::AddAnnotation(_)
+        | Edit::AddStyledUnderline { .. }
         | Edit::AddRoundedRectangle { .. }
         | Edit::AddPrintableNote(_)
         | Edit::PasteComments { .. }
@@ -88,6 +89,7 @@ pub(crate) fn check_permission(edit: &Edit, p: &craft_pdf::cos::Permissions) -> 
         | Edit::ReshapeAnnotation { .. }
         | Edit::SetAnnotationPopup { .. }
         | Edit::SetMarkupRange { .. }
+        | Edit::SetUnderlineStyle { .. }
         | Edit::TransformNote { .. }
         | Edit::ResizeAnnotation { .. }
         | Edit::SetRectangleRadius { .. }
@@ -694,6 +696,9 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::AddAnnotation(a) | Edit::AddPrintableNote(a) => {
             crate::comments::add_annotation(doc, a, &cx.meta(), matches!(edit, Edit::AddPrintableNote(_)))?;
         }
+        Edit::AddStyledUnderline { annotation, style } => {
+            crate::comments::underline::add(doc, annotation, *style, &cx.meta())?;
+        }
         Edit::AddRoundedRectangle { annotation, radius, squircle } => {
             crate::comments::rectangle::add(doc, annotation, *radius, *squircle, &cx.meta())?
         }
@@ -740,6 +745,9 @@ pub(crate) fn run_edit(doc: &mut craft_pdf::cos::Document, edit: &Edit, cx: &mut
         Edit::SetMarkupRange { page, index, quads } => {
             skaf_annot::set_quads(doc, *page, *index, quads, &cx.meta())?;
             crate::comments::underline::apply(doc, *page, *index, None)?;
+        }
+        Edit::SetUnderlineStyle { page, index, style } => {
+            crate::comments::underline::set(doc, *page, *index, *style, &cx.meta())?;
         }
         Edit::TransformNote { page, index, rect, angle, aspect } => {
             crate::comments::transform_note(doc, *page, *index, *rect, *angle, *aspect, &cx.meta())?

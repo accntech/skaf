@@ -189,13 +189,14 @@ fn tool_defaults_and_existing_annotation_edits_are_independent(cx: &mut TestAppC
 
 #[gpui::test]
 fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mut TestAppContext) {
+    use skaf_pdf_engine::UnderlineStyle;
     use skaf_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
     cx.update(|cx| {
-        gpui_component::init(cx);
+        skaf_ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut entity = None;
-    let window = cx.open_window(size(px(900.), px(720.)), |w, cx| {
+    let window = cx.open_window(size(px(1120.), px(720.)), |w, cx| {
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
             let pdf = editor
@@ -211,9 +212,18 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
     });
     let editor = entity.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let button = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(button.center(), gpui::Modifiers::default());
+        v.run_until_parked();
+    };
+    click(&mut view, "Underline  U-corner");
+    click(&mut view, "Dot-dash underline");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.dispatch(Command::Mode(Tool::Underline), w, cx);
+            assert_eq!(e.tool, Tool::Underline);
+            assert_eq!(e.markup.underline_style(), UnderlineStyle::DotDash);
             let field = &e.markup.inspector.as_ref().unwrap().fields[&Property::Width];
             assert_eq!(field.read(cx).value().as_str(), "1");
             field.update(cx, |input, cx| input.replace_all("3.5", w, cx));
@@ -248,6 +258,10 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
                 .find(|a| a.subtype == "Underline")
                 .unwrap()
                 .index;
+            assert_eq!(
+                e.doc().unwrap().underline_style(0, index),
+                UnderlineStyle::DotDash
+            );
             e.format_existing(0, index, w, cx).unwrap();
             let field = &e.markup.inspector.as_ref().unwrap().fields[&Property::Width];
             assert_eq!(field.read(cx).value().as_str(), "3.5");
@@ -257,6 +271,23 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
                 Some(2.)
             );
             assert_eq!(e.markup.style(Tool::Underline).width, 3.5);
+        });
+    });
+    click(&mut view, "markup-underline-style");
+    click(&mut view, "Wavy underline");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let index = e.doc().unwrap().info.annotations[0].index;
+            assert_eq!(
+                e.doc().unwrap().underline_style(0, index),
+                UnderlineStyle::Wave
+            );
+            assert_eq!(e.markup.underline_style(), UnderlineStyle::DotDash);
+            e.dispatch(Command::Undo, w, cx);
+            assert_eq!(
+                e.doc().unwrap().underline_style(0, index),
+                UnderlineStyle::DotDash
+            );
         });
     });
 }

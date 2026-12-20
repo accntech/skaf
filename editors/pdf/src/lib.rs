@@ -30,6 +30,7 @@ mod saving;
 mod settings;
 mod stamps;
 mod ui;
+mod underline;
 mod word;
 mod workspace;
 use workspace::{Tabs, View, Zoom};

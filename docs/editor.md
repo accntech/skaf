@@ -58,7 +58,7 @@ Live editing supports writable DOCX copies up to 32 MiB. Use a single filesystem
 
 ## Annotate and sign
 
-- Select text on the page and copy it. Drag with Highlight or Underline to annotate text. In Underline, set **Stroke width** from 0.5 to 24 pt. To change an existing underline, edit it in **Comments**. Draw and sign with the pointer. The signature tool creates an ink annotation, without a digital certificate.
+- Select text on the page and copy it. Drag with Highlight or Underline to annotate text. Hold or right-click **Underline** to choose a line pattern. You can also click its corner triangle or use **Style** in the tool panel. Set **Stroke width** from 0.5 to 24 pt. To change an existing underline, edit it in **Comments**. Draw and sign with the pointer. The signature tool creates an ink annotation, without a digital certificate.
 - Press **N** and click the page to write a sticky note. To attach a comment to text, select the passage and choose **Comment on selection**. Press **Return** or click away to save the comment, **Shift+Return** for a new line, or **Escape** to cancel.
 - With **Select** (V), double-click a note or highlighted passage to edit its comment on the page. You can also choose **Edit comment** from the **…** menu in **Comments**. Editing a comment leaves the PDF text unchanged.
 - Click a row in **Comments** to bring the mark into view and show its selection while keeping the list open. Replies select their original mark. A lock above a note means its handles are read-only.

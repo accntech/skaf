@@ -3,6 +3,30 @@ use ui::inspector::{self, panel_control};
 use ui::{action_button, labeled, spacer};
 
 impl Editor {
+    pub(crate) fn underline_picker(
+        &self,
+        id: &'static str,
+        selected: bool,
+        cx: &Context<Self>,
+    ) -> Div {
+        underline::picker(
+            underline::Trigger::Tool {
+                id,
+                action: || Command::Mode(Tool::Underline),
+                selected,
+                show_label: false,
+            },
+            self.markup.underline_style(),
+            cx,
+            |e, style, w, cx| {
+                e.dispatch(Command::Mode(Tool::Underline), w, cx);
+                if e.tool == Tool::Underline && e.dialog.is_none() {
+                    e.change_markup(|a| a.underline = style, w, cx);
+                }
+            },
+        )
+    }
+
     pub(crate) fn markup_tool_strip(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let tool = self.tool;
@@ -125,6 +149,25 @@ impl Editor {
         if tool == Tool::Note {
             panel = panel.child(i.note_controls(c, cx));
         } else {
+            if tool == Tool::Underline {
+                panel = panel.child(row().justify_between().child("Style").child(
+                    underline::picker(
+                        underline::Trigger::Inspector,
+                        i.current.underline,
+                        cx,
+                        |e, style, w, cx| {
+                            if e.markup
+                                .inspector
+                                .as_ref()
+                                .is_some_and(|i| i.tool == Tool::Underline)
+                            {
+                                e.change_markup(|a| a.underline = style, w, cx);
+                                w.focus(&e.focus, cx);
+                            }
+                        },
+                    ),
+                ));
+            }
             let amount = if tool.has_stroke() {
                 Property::Width
             } else {
@@ -248,13 +291,21 @@ impl Inspector {
                 )
             }
             Tool::Underline => paper.child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(14.))
-                    .text_color(rgb(0x171717))
-                    .border_b(px(style.width.clamp(0.5, 5.) as f32))
-                    .border_color(ink)
-                    .child("Aa"),
+                col()
+                    .items_center()
+                    .text_color(ink)
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .line_height(px(13.))
+                            .text_color(rgb(0x171717))
+                            .child("Aa"),
+                    )
+                    .child(underline::sample(
+                        self.current.underline,
+                        20.,
+                        style.width.clamp(0.75, 2.) as f32,
+                    )),
             ),
             Tool::Highlight => self.highlight_preview(),
             _ => paper.child(

@@ -104,7 +104,7 @@ impl Wheel {
 pub(super) enum Mark {
     Path(Rc<[[f32; 2]]>, Style),
     Rectangle(content::handles::BoxFrame, markup::Corners, Style),
-    Text(Tool, Rc<[[f32; 4]]>, Style),
+    Text(Tool, Rc<[[f32; 4]]>, Style, skaf_pdf_engine::UnderlineStyle),
 }
 
 impl Editor {
@@ -535,7 +535,7 @@ impl Editor {
                         },
                         quads,
                     },
-                    Mark::text(self.tool, rects.into(), style),
+                    Mark::text(self.tool, rects.into(), &self.markup),
                 )
             }
             _ => return,

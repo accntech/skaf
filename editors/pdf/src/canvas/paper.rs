@@ -139,7 +139,7 @@ impl Editor {
             marks.push(Mark::text(
                 tool,
                 text.line_rects(range).into(),
-                self.markup.style(tool),
+                &self.markup,
             ));
         }
         if let Some(g) = &self.gesture

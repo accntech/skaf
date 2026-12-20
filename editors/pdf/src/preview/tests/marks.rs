@@ -45,7 +45,7 @@ fn rapid_marks_stay_with_their_own_raster_until_replaced() {
         Some(canvas::Mark::text(
             Tool::Highlight,
             Rc::from([[4., 6., 80., 16.]]),
-            Style::default(),
+            &crate::markup::Markup::default(),
         )),
     );
     assert_eq!(preview.generation, 2);

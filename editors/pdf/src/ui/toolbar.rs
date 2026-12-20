@@ -32,6 +32,9 @@ impl Editor {
                 .enumerate()
                 .map(|(i, (mode, tip))| {
                     let on = self.tool == mode && !self.grid && !self.in_studio();
+                    if mode == Tool::Underline {
+                        return self.underline_picker(tip, on, cx);
+                    }
                     row()
                         .when(i == 3, |s| s.child(rule(c)))
                         .child(btn(tip, mode.icon(), tip, Command::Mode(mode), cx).selected(on))

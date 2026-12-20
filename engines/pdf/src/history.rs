@@ -84,6 +84,7 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
         Edit::PasteComments { .. } => Scope::Links,
         Edit::AddMeasurement(_)
         | Edit::AddAnnotation(_)
+        | Edit::AddStyledUnderline { .. }
         | Edit::AddRoundedRectangle { .. }
         | Edit::AddPrintableNote(_)
         | Edit::AddCustomStamp { .. }
@@ -101,6 +102,7 @@ pub(crate) fn scope_of(edit: &Edit) -> Scope {
         | Edit::ReshapeAnnotation { .. }
         | Edit::SetAnnotationPopup { .. }
         | Edit::SetMarkupRange { .. }
+        | Edit::SetUnderlineStyle { .. }
         | Edit::TransformNote { .. }
         | Edit::ResizeAnnotation { .. }
         | Edit::SetRectangleRadius { .. }

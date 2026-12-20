@@ -222,6 +222,13 @@ impl Editor {
         let edit =
             if matches!(annotation.shape, Shape::Note { .. }) && self.markup.print_note_icon() {
                 Edit::AddPrintableNote(annotation)
+            } else if let Some(canvas::Mark::Text(Tool::Underline, _, _, style)) = &mark
+                && *style != skaf_pdf_engine::UnderlineStyle::Single
+            {
+                Edit::AddStyledUnderline {
+                    annotation,
+                    style: *style,
+                }
             } else if let Some(canvas::Mark::Rectangle(_, corners, _)) = &mark
                 && (corners.radius > 0. || corners.squircle)
             {

@@ -186,6 +186,11 @@ pub enum Edit {
     MeasurementGroup(measure::groups::GroupEdit),
     /// Add a comment (sticky note, highlight, shape, drawing, text box…).
     AddAnnotation(NewAnnotation),
+    /// Add an underline annotation with a custom stroke.
+    AddStyledUnderline {
+        annotation: NewAnnotation,
+        style: crate::UnderlineStyle,
+    },
     /// Add a Square annotation with an editable corner radius in PDF points.
     AddRoundedRectangle {
         annotation: NewAnnotation,
@@ -311,6 +316,12 @@ pub enum Edit {
         page: usize,
         index: usize,
         quads: Vec<[f64; 8]>,
+    },
+    /// Change the stroke pattern on an existing underline annotation.
+    SetUnderlineStyle {
+        page: usize,
+        index: usize,
+        style: crate::UnderlineStyle,
     },
     /// Resize a rectangle, oval, text box, sticky note, drawing or stamp in user space.
     ResizeAnnotation {

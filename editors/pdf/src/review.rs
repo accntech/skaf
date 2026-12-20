@@ -192,7 +192,7 @@ impl Editor {
                 },
                 quads,
             },
-            canvas::Mark::text(tool, rects.into(), self.markup.style(tool)),
+            canvas::Mark::text(tool, rects.into(), &self.markup),
         ))
     }
 

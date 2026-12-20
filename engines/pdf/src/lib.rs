@@ -32,6 +32,7 @@ pub mod catalog;
 pub mod commands;
 mod comments;
 pub use comments::rectangle::{rectangle_corner_profile, rectangle_corner_segments};
+pub use comments::underline::UnderlineStyle;
 pub mod compare;
 mod copy_image;
 pub use copy_image::{PagePicture, picture_at};

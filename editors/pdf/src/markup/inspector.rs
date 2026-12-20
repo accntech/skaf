@@ -35,6 +35,13 @@ impl Markup {
             .map(|a| a.style.clone())
             .unwrap_or_else(|| Appearance::initial(tool).style)
     }
+    pub(crate) fn underline_style(&self) -> skaf_pdf_engine::UnderlineStyle {
+        self.defaults
+            .get(&Tool::Underline)
+            .map(|a| a.underline)
+            .unwrap_or_default()
+    }
+
     pub(crate) fn rectangle_corners(&self) -> Corners {
         self.defaults
             .get(&Tool::Box)

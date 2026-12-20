@@ -73,7 +73,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let (shape, mark) = self.selection_markup(Tool::Highlight)?;
-        let canvas::Mark::Text(_, rects, _) = &mark else {
+        let canvas::Mark::Text(_, rects, ..) = &mark else {
             anyhow::bail!("Select text on a page.");
         };
         let anchor = rects

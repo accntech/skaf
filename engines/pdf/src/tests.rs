@@ -2938,6 +2938,67 @@ fn underline_width_survives_restyling_range_changes_and_flattening() {
 }
 
 #[test]
+fn pdf_underline_styles_draw_distinct_appearances() {
+    let mut rasters = Vec::new();
+    for style in UnderlineStyle::ALL {
+        let (mut session, id) = session_with(1);
+        let shape = Shape::TextMarkup { kind: Markup::Underline, quads: vec![[30., 112., 160., 112., 30., 100., 160., 100.]] };
+        let annotation = NewAnnotation {
+            page: 0,
+            style: Style { width: 2., color: [1., 0., 0.], ..Style::default_for(&shape) },
+            shape,
+            contents: String::new(),
+            author: String::new(),
+        };
+        session.apply(id, Edit::AddStyledUnderline { annotation, style }).unwrap();
+        let draw = |session: &Session, id| {
+            let doc = session.get(id).unwrap();
+            let mut renderer = skaf_render::PageRenderer::new(doc.bytes.clone(), doc.config.clone());
+            let raster = renderer.render(skaf_render::RenderRequest { page: 0, scale: 2.0, ..Default::default() });
+            assert!(raster.error.is_none(), "{style:?}: {:?}", raster.error);
+            raster.rgba
+        };
+        let raster = draw(&session, id);
+        assert!(!rasters.contains(&raster), "{style:?} must draw a distinct stroke");
+        assert_eq!(session.get(id).unwrap().underline_style(0, 0), style);
+
+        let other = if style == UnderlineStyle::Wave { UnderlineStyle::DotDotDash } else { UnderlineStyle::Wave };
+        session.apply(id, Edit::SetUnderlineStyle { page: 0, index: 0, style: other }).unwrap();
+        assert_eq!(session.get(id).unwrap().underline_style(0, 0), other);
+        session.undo(id).unwrap();
+        assert_eq!(draw(&session, id), raster, "{style:?} after undo");
+        session.redo(id).unwrap();
+        assert_eq!(session.get(id).unwrap().underline_style(0, 0), other);
+        session.undo(id).unwrap();
+
+        let moved = [140., 100., 140., 30., 128., 100., 128., 30.];
+        session.apply(id, Edit::SetMarkupRange { page: 0, index: 0, quads: vec![moved] }).unwrap();
+        session
+            .apply(id, Edit::StyleAnnotation { page: 0, index: 0, color: Some([0., 0., 1.]), opacity: Some(0.5), width: Some(3.), endings: None })
+            .unwrap();
+        session.apply(id, Edit::MoveAnnotation { page: 0, index: 0, dx: 10., dy: 5. }).unwrap();
+        let mut reopened = Session::new();
+        let saved = reopened.open("styled underline.pdf", None, session.save_bytes(id).unwrap(), None).unwrap();
+        let doc = reopened.get(saved).unwrap();
+        assert_eq!(doc.info.annotations[0].subtype, "Underline");
+        assert_eq!(doc.info.annotations[0].quads, vec![[150., 105., 150., 35., 138., 105., 138., 35.]]);
+        assert_eq!(doc.underline_style(0, 0), style);
+        let props = doc.comment_props(0, 0).unwrap();
+        assert_eq!((props.width, props.opacity, props.color), (Some(3.), 0.5, Some([0., 0., 1.])));
+        let lock = |locked| Edit::LockAnnotation { page: 0, index: 0, locked };
+        reopened.apply(saved, lock(true)).unwrap();
+        assert!(reopened.apply(saved, Edit::SetUnderlineStyle { page: 0, index: 0, style: other }).is_err());
+        assert_eq!(reopened.get(saved).unwrap().underline_style(0, 0), style);
+        reopened.apply(saved, lock(false)).unwrap();
+        let expected = draw(&reopened, saved);
+        reopened.apply(saved, Edit::Flatten { comments: true, fields: false }).unwrap();
+        let flattened = draw(&reopened, saved);
+        assert!(expected.iter().zip(flattened.iter()).all(|(a, b)| a.abs_diff(*b) <= 2), "{style:?} after flattening");
+        rasters.push(raster);
+    }
+}
+
+#[test]
 fn drawn_markup_styles_and_note_icons_survive_saving() {
     let strokes = vec![vec![[80.0, 90.0], [90.0, 100.0], [100.0, 90.0]]];
     for shape in [

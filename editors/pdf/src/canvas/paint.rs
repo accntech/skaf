@@ -27,19 +27,21 @@ impl Mark {
         Self::Rectangle(shape, markup.rectangle_corners(), style)
     }
 
-    pub(crate) fn text(tool: Tool, rects: Rc<[[f32; 4]]>, style: Style) -> Self {
-        Self::Text(tool, rects, style)
+    pub(crate) fn text(tool: Tool, rects: Rc<[[f32; 4]]>, markup: &markup::Markup) -> Self {
+        Self::Text(tool, rects, markup.style(tool), markup.underline_style())
     }
 
     pub(crate) fn style(&self) -> &Style {
         match self {
-            Self::Path(_, style) | Self::Text(_, _, style) | Self::Rectangle(_, _, style) => style,
+            Self::Path(_, style) | Self::Text(_, _, style, _) | Self::Rectangle(_, _, style) => {
+                style
+            }
         }
     }
 
     pub(crate) fn highlight_style(&self) -> Option<&Style> {
         match self {
-            Self::Text(Tool::Highlight, _, style) => Some(style),
+            Self::Text(Tool::Highlight, _, style, _) => Some(style),
             _ => None,
         }
     }
@@ -56,7 +58,7 @@ impl Mark {
         let style = self.style();
         let color = mark_color(style.color, style.opacity);
         match self {
-            Self::Text(tool, rects, _) => {
+            Self::Text(tool, rects, _, pattern) => {
                 let color = if *tool == Tool::Select {
                     rgba(0x3985fc60)
                 } else if *tool == Tool::Highlight {
@@ -71,18 +73,13 @@ impl Mark {
                     return;
                 }
                 for &[x, y, r, b] in rects.iter() {
-                    let (top, height) = if *tool == Tool::Underline {
-                        // Match the PDF appearance stream's centerline and stroke width.
-                        let h = b - y;
-                        let thickness = style.width as f32 * z;
-                        ((b - 0.08 * h) * z - thickness / 2., thickness)
-                    } else {
-                        (y * z, (b - y) * z)
-                    };
-                    let bounds = Bounds::new(
-                        origin + point(px(x * z), px(top)),
-                        size(px((r - x) * z), px(height)),
-                    );
+                    let bounds = Bounds::new(pos([x, y]), size(px((r - x) * z), px((b - y) * z)));
+                    if *tool == Tool::Underline {
+                        let center = pos([x, b - 0.08 * (b - y)]);
+                        let line = Bounds::new(center, size(bounds.size.width, px(0.)));
+                        underline::paint(*pattern, line, style.width as f32 * z, color, window);
+                        continue;
+                    }
                     if let Some(image) = highlight {
                         // Clip the original page mapping. Rescaling a cropped
                         // texture can shift glyphs at fractional zoom levels.

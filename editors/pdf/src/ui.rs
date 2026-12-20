@@ -3,6 +3,7 @@ use super::*;
 pub(crate) mod appearance;
 mod button;
 pub(super) mod documents;
+pub(super) mod flyout;
 mod home;
 mod layout;
 #[cfg(test)]

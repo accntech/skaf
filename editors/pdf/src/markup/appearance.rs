@@ -5,11 +5,12 @@ use crate::{
 };
 use anyhow::{Context as _, Result, ensure};
 use serde::{Deserialize, Serialize};
-use skaf_pdf_engine::{Document, Edit, NoteIcon, Style, render::Annotation};
+use skaf_pdf_engine::{Document, Edit, NoteIcon, Style, UnderlineStyle, render::Annotation};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Appearance {
     pub(super) style: Style,
+    pub(super) underline: UnderlineStyle,
     pub(super) corners: Corners,
     pub(super) icon: NoteIcon,
     pub(super) print_icon: bool,
@@ -22,6 +23,8 @@ pub(crate) struct SavedAppearance {
     color: [f64; 3],
     opacity: f64,
     width: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    underline: Option<String>,
     fill: Option<[f64; 3]>,
     fill_opacity: Option<f64>,
     radius: f64,
@@ -48,6 +51,8 @@ impl From<&Appearance> for SavedAppearance {
             color: appearance.style.color,
             opacity: appearance.style.opacity,
             width: appearance.style.width,
+            underline: (appearance.underline != UnderlineStyle::Single)
+                .then(|| appearance.underline.name().to_owned()),
             fill: appearance.style.fill,
             fill_opacity: appearance.style.fill_opacity,
             radius: appearance.corners.radius,
@@ -78,6 +83,11 @@ impl SavedAppearance {
         appearance.style.color = self.color;
         appearance.style.opacity = self.opacity;
         appearance.style.width = self.width;
+        if tool == Tool::Underline
+            && let Some(name) = &self.underline
+        {
+            appearance.underline = UnderlineStyle::from_name(name).unwrap_or_default();
+        }
         appearance.style.fill = self.fill;
         appearance.style.fill_opacity = self.fill_opacity;
         appearance.corners = Corners {
@@ -108,6 +118,7 @@ impl Appearance {
                 },
                 ..Default::default()
             },
+            underline: UnderlineStyle::Single,
             corners: Corners::default(),
             icon: NoteIcon::Comment,
             print_icon: false,
@@ -152,6 +163,9 @@ impl Appearance {
         if tool == Tool::Box {
             current.corners = Corners::read(doc, page, index);
         }
+        if tool == Tool::Underline {
+            current.underline = doc.underline_style(page, index);
+        }
         current.icon = props.icon.unwrap_or_default();
         if tool == Tool::Note {
             current.original_background = doc.note_has_original_background(page, index);
@@ -180,6 +194,13 @@ impl Appearance {
                 opacity: (a.opacity != b.opacity).then_some(b.opacity),
                 width: (a.width != b.width).then_some(b.width),
                 endings: None,
+            });
+        }
+        if self.underline != original.underline {
+            edits.push(Edit::SetUnderlineStyle {
+                page,
+                index,
+                style: self.underline,
             });
         }
         if a.fill != b.fill || self.original_background != original.original_background {
@@ -320,6 +341,20 @@ mod tests {
                 }
             ]
         ));
+    }
+
+    #[test]
+    fn saved_underline_preferences_accept_older_settings() {
+        let mut a = Appearance::initial(Tool::Underline);
+        for style in UnderlineStyle::ALL {
+            a.underline = style;
+            let json = serde_json::to_value(SavedAppearance::from(&a)).unwrap();
+            if style == UnderlineStyle::Single {
+                assert!(json.get("underline").is_none());
+            }
+            let saved: SavedAppearance = serde_json::from_value(json).unwrap();
+            assert_eq!(saved.restore(Tool::Underline).unwrap(), a);
+        }
     }
 
     #[test]

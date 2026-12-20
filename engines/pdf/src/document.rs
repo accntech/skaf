@@ -779,6 +779,11 @@ impl Document {
         Some(props)
     }
 
+    /// Skaf's stroke style for an underline annotation. Older annotations default to Single.
+    pub fn underline_style(&self, page: usize, index: usize) -> crate::UnderlineStyle {
+        self.editor.as_ref().map(|editor| crate::comments::underline::style(&editor.cos, page, index)).unwrap_or_default()
+    }
+
     /// Whether a sticky note's icon is marked to print. Returns `None` for other annotations.
     pub fn note_printable(&self, page: usize, index: usize) -> Option<bool> {
         crate::comments::note_printable(&self.editor.as_ref()?.cos, page, index)
