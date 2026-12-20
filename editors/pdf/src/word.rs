@@ -83,7 +83,7 @@ pub(crate) struct WordTab {
     outline: bool,
     headings: Option<(u64, Vec<navigation::Heading>)>,
     font_picker: Option<fonts::Picker>,
-    page_input: Entity<InputState>,
+    pub(super) page_input: Entity<InputState>,
     inspector: bool,
     pages: bool,
     inspector_find: Entity<InputState>,
@@ -354,6 +354,7 @@ impl Editor {
             Word(Action::Switch(id)) => self.switch_word(*id, cx),
             Word(Action::Close(id)) => self.close_tabs(vec![OpenDocument::Word(*id)], w, cx),
             _ if self.word().is_none() => return Ok(false),
+            GoToPage => self.focus_page_input(w, cx),
             Save(new) => self.save_word(*new, false, None, w, cx)?,
             #[cfg(test)]
             Word(Action::Export) => self.save_word(true, true, None, w, cx)?,

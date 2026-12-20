@@ -164,6 +164,7 @@ impl Setup {
                 p.reading.continuous = defaults.reading.continuous;
                 p.reading.remember_page = false;
                 p.reading.remember_zoom = false;
+                p.reading.auto_hide_page_toolbar = defaults.reading.auto_hide_page_toolbar;
                 p.reading.always_show_focus_toolbar = false;
                 set(&self.canvas, "");
             }

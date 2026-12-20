@@ -275,6 +275,7 @@ impl Render for Editor {
         {
             self.paper_cursor.clear();
         }
+        self.sync_page_toolbar(cx);
         let layout = self.workspace_layout(window, cx);
         let width = layout.width;
         let mut root = col()

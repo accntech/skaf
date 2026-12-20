@@ -817,3 +817,110 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
         }
     }
 }
+
+#[gpui::test]
+fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let target = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(target.center(), Modifiers::default());
+        draw(v);
+    };
+    let idle = |v: &mut VisualTestContext| {
+        v.simulate_mouse_move(point(px(520.), px(300.)), None, Modifiers::default());
+        v.executor().advance_clock(Duration::from_secs(3));
+        draw(v);
+    };
+    draw(&mut view);
+    idle(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_some());
+    view.dispatch_action(crate::NewDocument);
+    draw(&mut view);
+    let bar = view.debug_bounds("word-page-toolbar").unwrap();
+    let sheet = view.debug_bounds("word-paper").unwrap();
+    click(&mut view, "page-toolbar-auto-hide");
+    assert!(Preferences::load().reading.auto_hide_page_toolbar);
+    click(&mut view, "page-toolbar-auto-hide");
+    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
+    click(&mut view, "page-view");
+    view.simulate_keystrokes("up enter");
+    draw(&mut view);
+    assert!(Preferences::load().reading.auto_hide_page_toolbar);
+    idle(&mut view);
+    assert!(view.debug_bounds("word-page-toolbar").is_none());
+    assert_eq!(view.debug_bounds("word-paper"), Some(sheet));
+
+    view.simulate_mouse_move(bar.center(), None, Modifiers::default());
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("word-page-toolbar"), Some(bar));
+    click(&mut view, "page-view");
+    idle(&mut view);
+    assert!(view.debug_bounds("menu-panel").is_some());
+    assert!(view.debug_bounds("word-page-toolbar").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    idle(&mut view);
+    assert!(view.debug_bounds("word-page-toolbar").is_none());
+    view.update(|w, cx| {
+        assert!(
+            w.is_action_available(&crate::GoToPage, cx),
+            "focus after hiding: {:?}",
+            w.focused(cx)
+        );
+    });
+    view.dispatch_action(crate::GoToPage);
+    draw(&mut view);
+    assert!(view.debug_bounds("word-jump").is_some());
+    idle(&mut view);
+    assert!(view.debug_bounds("word-jump").is_some());
+    assert!(view.update(|w, cx| {
+        editor
+            .read(cx)
+            .word()
+            .unwrap()
+            .page_input
+            .focus_handle(cx)
+            .is_focused(w)
+    }));
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+
+    click(&mut view, "pdf-document-1");
+    assert!(view.debug_bounds("page-toolbar").is_some());
+    idle(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_none());
+    view.simulate_mouse_move(point(px(520.), px(755.)), None, Modifiers::default());
+    draw(&mut view);
+    click(&mut view, "canvas-alignment");
+    idle(&mut view);
+    assert!(view.debug_bounds("menu-panel").is_some());
+    assert!(view.debug_bounds("page-toolbar").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    view.simulate_resize(size(px(360.), px(760.)));
+    draw(&mut view);
+    click(&mut view, "page-toolbar-auto-hide");
+    idle(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_some());
+    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
+    click(&mut view, "page-toolbar-auto-hide");
+    assert!(Preferences::load().reading.auto_hide_page_toolbar);
+    click(&mut view, "zoom");
+    view.simulate_keystrokes("up up enter");
+    draw(&mut view);
+    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
+    idle(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_some());
+}

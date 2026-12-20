@@ -260,6 +260,7 @@ impl Editor {
                 ActualSize => Command::Actual,
                 FitPage => Command::Fit,
                 FitWidth => Command::Width,
+                GoToPage => Command::GoToPage,
                 NextPage => Command::Next(1),
                 PreviousPage => Command::Next(-1),
                 ToggleSidebar => Command::Word(Action::Pages),

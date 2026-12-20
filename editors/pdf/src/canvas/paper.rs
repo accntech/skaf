@@ -382,18 +382,9 @@ impl Editor {
             }))
     }
 
-    pub(super) fn canvas_scrollbar(&self, c: Colors) -> Scrollbar {
+    pub(super) fn canvas_scrollbar(&self) -> Scrollbar {
         Scrollbar::new(&self.canvas_scroll)
             .viewport_from_layout()
             .mode(ScrollbarMode::Always)
-            .styles(|s| {
-                s.track(|track| {
-                    track
-                        .width(Scrollbar::width())
-                        .bg(transparent_black())
-                        .border_color(transparent_black())
-                })
-                .thumb(|thumb| thumb.bg(c.muted))
-            })
     }
 }

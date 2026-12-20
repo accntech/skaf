@@ -118,6 +118,12 @@ impl PanelView<'_> {
                 "Canvas",
                 [
                     self.field("Background color", &self.setup.canvas, false),
+                    self.choices(
+                        "Page toolbar",
+                        p.reading.auto_hide_page_toolbar,
+                        [(false, "Normal"), (true, "Auto-hide")],
+                        |p, v| p.reading.auto_hide_page_toolbar = v,
+                    ),
                     self.toggle(
                         "Keep Focus Mode toolbar visible",
                         self.setup.draft.reading.always_show_focus_toolbar,
@@ -125,6 +131,13 @@ impl PanelView<'_> {
                     ),
                 ],
             ))
+            .when(p.reading.auto_hide_page_toolbar, |s| {
+                s.child(
+                    self.hint(
+                        "Move the pointer to the bottom of the page area to show the toolbar.",
+                    ),
+                )
+            })
             .child(self.hint(
                 "Enter a hex color for the area around the page. Leave blank to follow the theme.",
             ))

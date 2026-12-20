@@ -10,21 +10,10 @@ fn smoothstep(t: f32) -> f32 {
 /// Reading preferences and toolbar placement are local to this focus session.
 pub(crate) struct FocusMode {
     pub(crate) continuous: bool,
-    pub(super) bounds: Rc<Cell<Bounds<Pixels>>>,
-    pub(super) controls: FocusHandle,
-    hide_timer: Option<Task<()>>,
-    hide_at: Instant,
-    pointer: Option<Point<Pixels>>,
-    hovered: bool,
-    pub(super) menu_open: bool,
 }
 
 impl Editor {
-    pub(crate) fn toggle_focus_mode(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
+    pub(crate) fn toggle_focus_mode(&mut self, window: &mut Window) -> Result<()> {
         self.id()?;
         if self.focus_mode.is_some() {
             self.leave_focus_mode();
@@ -43,17 +32,7 @@ impl Editor {
         self.painted_page.set(None);
         self.wheel = Default::default();
         self.page_toolbar.focus_position = None;
-        self.focus_mode = Some(FocusMode {
-            continuous: true,
-            bounds: Default::default(),
-            controls: cx.focus_handle(),
-            hide_timer: None,
-            hide_at: cx.background_executor().now(),
-            pointer: None,
-            hovered: false,
-            menu_open: false,
-        });
-        self.reveal_focus_toolbar(cx);
+        self.focus_mode = Some(FocusMode { continuous: true });
         Ok(())
     }
 
@@ -72,70 +51,6 @@ impl Editor {
         }
     }
 
-    pub(super) fn reveal_focus_toolbar(&mut self, cx: &mut Context<Self>) {
-        let Some(mode) = &mut self.focus_mode else {
-            return;
-        };
-        // Pointer movement extends a single timer, including while dragging the grip.
-        mode.hide_at = cx.background_executor().now() + Duration::from_millis(2200);
-        if mode.hide_timer.is_some() {
-            return;
-        }
-        cx.notify();
-        let mut deadline = mode.hide_at;
-        mode.hide_timer = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let executor = cx.background_executor();
-                executor
-                    .timer(deadline.saturating_duration_since(executor.now()))
-                    .await;
-                let Ok(Some(next)) = this.update(cx, |editor, cx| {
-                    let mode = editor.focus_mode.as_mut()?;
-                    if mode.hide_at > cx.background_executor().now() {
-                        return Some(mode.hide_at);
-                    }
-                    mode.hide_timer = None;
-                    cx.notify();
-                    None
-                }) else {
-                    break;
-                };
-                deadline = next;
-            }
-        }));
-    }
-
-    pub(super) fn hover_focus_toolbar(
-        &mut self,
-        over: &bool,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(mode) = &mut self.focus_mode {
-            mode.hovered = *over;
-            self.reveal_focus_toolbar(cx);
-        }
-    }
-
-    fn track_focus_pointer(
-        &mut self,
-        event: &MouseMoveEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(mode) = &mut self.focus_mode else {
-            return;
-        };
-        let at = event.position;
-        if mode.pointer.replace(at) == Some(at) || event.dragging() || self.dialog.is_some() {
-            return;
-        }
-        // The bottom edge always works, even when the dock was moved and faded away.
-        if at.y >= w.viewport_size().height - px(90.) || mode.bounds.get().contains(&at) {
-            self.reveal_focus_toolbar(cx);
-        }
-    }
-
     pub(crate) fn page_overlays(
         &self,
         mut paper: Div,
@@ -147,34 +62,19 @@ impl Editor {
         if self.count() == 0 && self.focus_mode.is_none() {
             return paper;
         }
-        let show = self.focus_mode.as_ref().is_some_and(|mode| {
-            self.prefs.reading.always_show_focus_toolbar
-                || mode.hide_timer.is_some()
-                || mode.hovered
-                || cx.has_active_drag()
-                || self.page_input.focus_handle(cx).is_focused(window)
-                || self.page_toolbar.zoom_input.is_some()
-                || mode.menu_open
-                || (window.last_input_was_keyboard() && mode.controls.contains_focused(window, cx))
-        });
-        let toolbar = motion::focus_toolbar(show, window, cx);
-        if self.focus_mode.is_some() {
-            paper = paper.on_mouse_move(cx.listener(Self::track_focus_pointer));
-        } else {
-            paper = paper.child(self.canvas_scrollbar(self.colors()));
+        if self.focus_mode.is_none() {
+            paper = paper.child(self.canvas_scrollbar());
         }
         if transition.chrome < 1. {
             paper = self.focus_masks(paper, 1. - transition.chrome, viewport.size, window, cx);
         }
-        let focus = transition.focus_controls;
-        let opacity = transition.controls_opacity;
-        paper.when(!focus || toolbar.should_render(), |s| {
-            let opacity = if focus {
-                opacity.min(toolbar.progress)
-            } else {
-                opacity
-            };
-            s.child(self.page_controls(viewport, focus, opacity, cx))
+        self.with_page_toolbar(paper, viewport, window, cx, |opacity, cx| {
+            self.page_controls(
+                viewport,
+                transition.focus_controls,
+                transition.controls_opacity.min(opacity),
+                cx,
+            )
         })
     }
 

@@ -186,29 +186,16 @@ pub(super) fn page_bar(
     tab: &WordTab,
     count: usize,
     viewport: Bounds<Pixels>,
-    c: Colors,
-    w: &mut Window,
+    opacity: f32,
     cx: &mut Context<Editor>,
 ) -> Positioner {
+    let c = editor.colors();
     let page = tab.view.page;
-    let number = (page + 1).to_string();
-    let input = tab.page_input.read(cx);
-    if !input.has_selection_focus(w, cx) && input.value().as_str() != number {
-        tab.page_input
-            .update(cx, |field, cx| field.set_value(number, w, cx));
-    }
     let digits = count.to_string().len().max(2);
     let width = f32::from(viewport.size.width) - 16. * (digits - 2) as f32;
-    let compact = width < 480.;
-    let edge = gpui_base::Scrollbar::width();
-    let boundary = viewport.inset(edge);
-    let anchor = editor
-        .page_toolbar
-        .position
-        .filter(|_| !compact)
-        .map_or(boundary.bottom_center(), |p| viewport.origin + p);
-    let actual = Rc::new(Cell::new(anchor));
-    let grip = Editor::page_toolbar_grip(actual.clone(), c, cx);
+    let compact = width < 536.;
+    let target = px(if compact { ui::TOUCH_TARGET } else { 32. });
+    let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, false, opacity, cx);
     let jump = ui::field(&tab.page_input, false, |input| {
         ui::input_height(ui::numeric_input(input), px(26.))
             .aria_label(format!("Page number, 1 to {count}"))
@@ -238,83 +225,70 @@ pub(super) fn page_bar(
     }))
     .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
     .tooltip(|_, cx| ui::tooltip("Go to page", cx));
-    Positioner::corner(Anchor::BottomCenter, anchor)
-        .boundary(boundary)
-        .on_position(move |p| actual.set(p.bounds.bottom_center()))
-        .child(
-            row()
-                .id("word-page-toolbar")
-                .debug_selector(|| "word-page-toolbar".into())
-                .max_w(boundary.size.width)
-                .h(px(if compact { 52. } else { 42. }))
-                .px(px(5.))
-                .gap(px(2.))
-                .squircle_frame(px(11.), c.bg, c.line)
-                .shadow_sm()
-                .occlude()
-                .cursor(CursorStyle::Arrow)
-                .when(!compact, |s| s.child(grip).child(rule(c)))
-                .child(
-                    btn(
-                        "word-previous",
-                        "chevron-left",
-                        "Previous page",
-                        Command::Next(-1),
-                        cx,
-                    )
-                    .enabled(page > 0),
-                )
-                .child(jump)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(c.muted)
-                        .mx(px(4.))
-                        .child(format!("/ {count}")),
-                )
-                .child(
-                    btn(
-                        "word-next",
-                        "chevron-right",
-                        "Next page",
-                        Command::Next(1),
-                        cx,
-                    )
-                    .enabled(page + 1 < count),
-                )
-                .when(width >= 365., |s| {
-                    s.child(rule(c)).child(btn(
-                        "word-out",
-                        "minus",
-                        "Zoom out",
-                        Command::Zoom(1. / 1.2),
-                        cx,
-                    ))
-                })
-                .child(editor.zoom_button(compact, cx))
-                .when(width >= 365., |s| {
-                    s.child(btn("word-in", "plus", "Zoom in", Command::Zoom(1.2), cx))
-                        .child(rule(c))
-                        .child(
-                            btn("word-fit", "fit-page", "Fit page  ⌘0", Command::Fit, cx)
-                                .selected(tab.view.zoom == Zoom::Fit),
-                        )
-                })
-                .when(width >= 405., |s| {
-                    s.child(
-                        btn(
-                            "word-width",
-                            "move-horizontal",
-                            "Fit width",
-                            Command::Width,
-                            cx,
-                        )
-                        .selected(tab.view.zoom == Zoom::Width),
-                    )
-                })
-                .when(!compact, |s| {
-                    s.child(rule(c)).child(editor.page_view_button(cx))
-                }),
+    positioner.child(
+        bar.child(
+            btn(
+                "word-previous",
+                "chevron-left",
+                "Previous page",
+                Command::Next(-1),
+                cx,
+            )
+            .enabled(page > 0),
         )
+        .child(jump)
+        .child(
+            div()
+                .min_w_0()
+                .truncate()
+                .text_color(c.muted)
+                .mx(px(4.))
+                .child(format!("/ {count}")),
+        )
+        .child(
+            btn(
+                "word-next",
+                "chevron-right",
+                "Next page",
+                Command::Next(1),
+                cx,
+            )
+            .enabled(page + 1 < count),
+        )
+        .when(width >= 365., |s| {
+            s.child(rule(c)).child(btn(
+                "word-out",
+                "minus",
+                "Zoom out",
+                Command::Zoom(1. / 1.2),
+                cx,
+            ))
+        })
+        .child(editor.zoom_button(compact, cx))
+        .when(width >= 365., |s| {
+            s.child(btn("word-in", "plus", "Zoom in", Command::Zoom(1.2), cx))
+        })
+        .when(width >= 420., |s| {
+            s.child(rule(c)).child(
+                btn("word-fit", "fit-page", "Fit page  ⌘0", Command::Fit, cx)
+                    .selected(tab.view.zoom == Zoom::Fit),
+            )
+        })
+        .when(width >= 456., |s| {
+            s.child(
+                btn(
+                    "word-width",
+                    "move-horizontal",
+                    "Fit width",
+                    Command::Width,
+                    cx,
+                )
+                .selected(tab.view.zoom == Zoom::Width),
+            )
+        })
+        .when(!compact, |s| {
+            s.child(rule(c)).child(editor.page_view_button(cx))
+        })
+        .child(editor.page_toolbar_visibility_button(target, cx)),
+    )
 }

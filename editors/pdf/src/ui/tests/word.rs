@@ -525,7 +525,7 @@ fn docs_zoom_percentage_and_page_view_menu_work_at_both_widths(cx: &mut TestAppC
     }
     let continuous = view.update(|_, cx| editor.read(cx).word().unwrap().view.continuous);
     click(&mut view, "zoom");
-    view.simulate_keystrokes("up enter");
+    view.simulate_keystrokes("up up up enter");
     draw(&mut view);
     view.update(|_, cx| {
         let tab = editor.read(cx).word().unwrap();

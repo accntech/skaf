@@ -206,7 +206,14 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
             let snap = view.debug_bounds("canvas-alignment").unwrap();
             assert_eq!(snap.size, fit.size, "Snap and Fit differ at {width}px");
         }
-        for id in ["prev", "jump", "next", "zoom", "canvas-alignment"] {
+        for id in [
+            "prev",
+            "jump",
+            "next",
+            "zoom",
+            "canvas-alignment",
+            "page-toolbar-auto-hide",
+        ] {
             let control = view.debug_bounds(id).unwrap();
             assert!(
                 control.left() >= toolbar.left() && control.right() <= toolbar.right(),
@@ -306,7 +313,8 @@ fn phone_page_toolbar_fits_a_four_digit_page_number(cx: &mut TestAppContext) {
     let toolbar = view.debug_bounds("page-toolbar").unwrap();
     assert!(toolbar.left() >= px(0.) && toolbar.right() <= px(320.));
     let alignment = view.debug_bounds("canvas-alignment").unwrap();
-    assert!(alignment.right() <= toolbar.right());
+    let toggle = view.debug_bounds("page-toolbar-auto-hide").unwrap();
+    assert!(alignment.right() <= toggle.left() && toggle.right() <= toolbar.right());
 }
 
 #[gpui::test]
@@ -694,7 +702,7 @@ fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut T
         });
     }
     click(&mut view, "zoom");
-    view.simulate_keystrokes("up enter");
+    view.simulate_keystrokes("up up up enter");
     draw(&mut view);
     assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
     click(&mut view, "zoom");

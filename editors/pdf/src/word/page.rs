@@ -184,6 +184,13 @@ impl Editor {
             cx,
         );
         let page = tab.view.page;
+        // Go to Page can focus the input while the toolbar is hidden.
+        let number = (page + 1).to_string();
+        let input = tab.page_input.read(cx);
+        if !input.has_selection_focus(w, cx) && input.value().as_str() != number {
+            tab.page_input
+                .update(cx, |field, cx| field.set_value(number, w, cx));
+        }
         let scale = tab.stack.scale;
         let visible = tab.stack.visible();
         let sel = &tab.session.sel;
@@ -420,15 +427,9 @@ impl Editor {
         let mut nav = (pages || left > 0.)
             .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
         let toolbar = toolbar::writing_bar(id, tab, width, pages, c, cx);
-        let body = body.child(navigation::page_bar(
-            self,
-            &self.words.tabs[&id],
-            count,
-            bounds,
-            c,
-            w,
-            cx,
-        ));
+        let body = self.with_page_toolbar(body, bounds, w, cx, |opacity, cx| {
+            navigation::page_bar(self, &self.words.tabs[&id], count, bounds, opacity, cx)
+        });
         let body = col()
             .flex_1()
             .min_w_0()

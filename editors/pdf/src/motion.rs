@@ -1,5 +1,5 @@
 use gpui::{App, Pixels, Point, Window};
-use gpui_base::{Easing, Presence, PresenceSample, Transition};
+use gpui_base::{Easing, Transition};
 use std::time::{Duration, Instant};
 
 pub use skaf_ui::motion::{dialog, ease_out, enter, overlay, tween};
@@ -80,9 +80,14 @@ pub(crate) fn focus_transition(focus: bool, window: &mut Window, cx: &mut App) -
     }
 }
 
-pub fn focus_toolbar(open: bool, window: &mut Window, cx: &mut App) -> PresenceSample {
+pub fn page_toolbar(open: bool, window: &mut Window, cx: &mut App) -> f32 {
+    // Start visible so entering Focus Mode only animates the workspace transition.
     let duration = Duration::from_millis(if open { 210 } else { 165 });
-    Presence::new("focus-toolbar", open)
-        .transition(Transition::new(duration).easing(gpui_base::Easing::EaseInOut))
-        .sample(window, cx)
+    gpui_base::transition(
+        "page-toolbar-visibility",
+        if open { 1. } else { 0. },
+        Transition::new(duration).easing(Easing::EaseInOut),
+        window,
+        cx,
+    )
 }

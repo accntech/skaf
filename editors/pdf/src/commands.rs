@@ -269,7 +269,7 @@ impl Editor {
             TogglePanel(p) => self.toggle_inspector(p, compact),
             Fullscreen => window.toggle_fullscreen(),
             ToggleContinuous => self.toggle_continuous(page, cx)?,
-            ToggleFocusMode => self.toggle_focus_mode(window, cx)?,
+            ToggleFocusMode => self.toggle_focus_mode(window)?,
             Mode(Tool::QrCode) if !self.doc().is_some_and(Document::allows_modification) => {
                 self.show(Form::QrCode, window, cx);
             }

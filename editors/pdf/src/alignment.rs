@@ -323,6 +323,7 @@ impl Editor {
                 }
                 menu
             })
+            .on_open_change(cx.listener(Self::page_toolbar_menu_changed))
     }
 }
 

@@ -17,6 +17,7 @@ mod notes;
 mod page_drag;
 mod reading;
 mod thumbnail;
+mod toolbar_visibility;
 pub(super) use page_drag::{
     DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
 };
@@ -49,6 +50,7 @@ pub(super) struct CanvasLayout {
 
 #[derive(Default)]
 pub(super) struct PageToolbar {
+    auto_hide: Option<toolbar_visibility::AutoHide>,
     focus_position: Option<Point<Pixels>>,
     pub(crate) position: Option<Point<Pixels>>,
     grab: Point<Pixels>,

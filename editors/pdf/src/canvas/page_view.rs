@@ -38,6 +38,7 @@ impl Editor {
         let continuous = self.view_continuous();
         let pdf = self.word().is_none();
         let focus = self.focus_mode.is_some();
+        let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
         trigger
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 let item = |symbol, label: &'static str, command: Command| {
@@ -49,7 +50,7 @@ impl Editor {
                                 .update(cx, |editor, cx| editor.dispatch(command.clone(), w, cx));
                         })
                 };
-                let editor = editor.clone();
+                let zoom_editor = editor.clone();
                 menu.accessibility_label("Page view")
                     .min_w(px(214.))
                     .check_side(Side::Right)
@@ -63,7 +64,8 @@ impl Editor {
                         PopupMenuItem::new("Set zoom…")
                             .icon(icon("percent", 16.))
                             .on_click(move |_, w, cx| {
-                                _ = editor.update(cx, |editor, cx| editor.open_zoom_input(w, cx));
+                                _ = zoom_editor
+                                    .update(cx, |editor, cx| editor.open_zoom_input(w, cx));
                             }),
                     )
                     .separator()
@@ -80,13 +82,62 @@ impl Editor {
                             item("focus", "Focus mode", Command::ToggleFocusMode).checked(focus),
                         )
                     })
+                    .when(!focus, |mut menu| {
+                        menu = menu.separator().label("Page toolbar");
+                        for (value, label) in [(false, "Normal"), (true, "Auto-hide")] {
+                            let editor = editor.clone();
+                            menu = menu.item(
+                                PopupMenuItem::new(label)
+                                    .checked(auto_hide == value)
+                                    .on_click(move |_, w, cx| {
+                                        _ = editor.update(cx, |editor, cx| {
+                                            editor.set_page_toolbar_auto_hide(value, w, cx);
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    })
             })
-            .on_open_change(cx.listener(|editor, open: &bool, _, cx| {
-                if let Some(mode) = &mut editor.focus_mode {
-                    mode.menu_open = *open;
-                    editor.reveal_focus_toolbar(cx);
-                }
-            }))
+            .on_open_change(cx.listener(Self::page_toolbar_menu_changed))
+    }
+
+    pub(crate) fn page_toolbar_visibility_button(
+        &self,
+        target: Pixels,
+        cx: &Context<Self>,
+    ) -> ui::Button {
+        let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
+        let (symbol, tip) = if auto_hide {
+            ("pin-off", "Pin page toolbar to keep it visible")
+        } else {
+            ("pin", "Unpin page toolbar to auto-hide")
+        };
+        ui::action_button(
+            "page-toolbar-auto-hide",
+            "Auto-hide page toolbar",
+            cx.listener(move |editor, _, w, cx| {
+                cx.stop_propagation();
+                editor.set_page_toolbar_auto_hide(!auto_hide, w, cx);
+            }),
+        )
+        .tool_icon(symbol, tip)
+        .size(target)
+        .selected(auto_hide)
+    }
+
+    fn set_page_toolbar_auto_hide(&mut self, value: bool, w: &mut Window, cx: &mut Context<Self>) {
+        if self.prefs.reading.auto_hide_page_toolbar == value {
+            return;
+        }
+        let mut prefs = self.prefs.clone();
+        prefs.reading.auto_hide_page_toolbar = value;
+        if let Err(error) = prefs.persist() {
+            self.error(error, w, cx);
+            return;
+        }
+        self.prefs = prefs;
+        cx.notify();
     }
 
     fn open_zoom_input(&mut self, w: &mut Window, cx: &mut Context<Self>) {
