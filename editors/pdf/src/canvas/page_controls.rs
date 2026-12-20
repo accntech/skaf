@@ -129,7 +129,6 @@ impl Editor {
             .flex_none()
             .justify_center()
             .rounded(ui::surface::CONTROL)
-            .text_color(c.muted)
             .hover(|s| s.bg(c.hover))
             .cursor(CursorStyle::OpenHand)
             .tooltip(|_, cx| ui::tooltip("Move page toolbar", cx))
@@ -160,7 +159,7 @@ impl Editor {
                     cx.notify();
                 }),
             )
-            .child(icon("grip-vertical", 16.))
+            .child(icon("move", 16.))
     }
 
     pub(crate) fn page_toolbar_frame(

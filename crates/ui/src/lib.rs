@@ -43,6 +43,7 @@ pub use theme::{Colors, palette};
 
 pub const TOOL_ICON_SIZE: f32 = 17.;
 pub const TOUCH_TARGET: f32 = 44.;
+const MOVE_BLUE: u32 = 0x1564d2;
 
 pub fn icon(name: &str, size: f32) -> gpui_component::Icon {
     let icon = gpui_component::Icon::default();
@@ -54,7 +55,15 @@ pub fn icon(name: &str, size: f32) -> gpui_component::Icon {
     } else {
         icon.path(format!("icons/{name}.svg"))
     };
-    icon.size(px(size)).flex_none()
+    icon.size(px(size))
+        .flex_none()
+        .when(name == "move", |icon| {
+            icon.rounded_full().bg(white()).text_color(rgb(MOVE_BLUE))
+        })
+}
+
+pub fn move_handle(moving: bool) -> gpui_component::Icon {
+    icon("move", 14.).when(moving, |icon| icon.bg(rgb(MOVE_BLUE)).text_color(white()))
 }
 
 pub fn row() -> Div {
