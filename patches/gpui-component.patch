@@ -24,14 +24,14 @@ index 9e093ad..195f027 100644
  
 diff --git b/PATCH.md b/PATCH.md
 new file mode 100644
-index 0000000..c7270b6
+index 0000000..35e63fe
 --- /dev/null
 +++ b/PATCH.md
 @@ -0,0 +1,4 @@
 +# Local GPUI Component patch
 +
 +Based on [gpui-component 1.0.0](https://crates.io/crates/gpui-component/1.0.0), upstream commit `9c586e3a6ee147841a75aed97a33dcc8f47a870f`.
-+Use pastey in the color palette macros. The optional MenuSurfaces hook lets the application paint dropdown panels and row highlights. Retire the hook when upstream supports custom menu backgrounds. The pinned GPUI revision also uses typed font tags and the Menu API.
++Use pastey in the color palette macros. The optional MenuSurfaces hook lets the application paint dropdown panels, row highlights and popup scrollbars. Popup commands keep a consistent height, with inset separators and fixed vertical padding when scrolling. Retire the hook when upstream supports custom menu backgrounds. The pinned GPUI revision also uses typed font tags and the Menu API.
 diff --git a/src/menu/app_menu_bar.rs b/src/menu/app_menu_bar.rs
 index 513bad2..f861fda 100644
 --- a/src/menu/app_menu_bar.rs
@@ -73,7 +73,7 @@ index 513bad2..f861fda 100644
          cx: &mut App,
      ) -> Entity<Self> {
 diff --git a/src/menu/menu_item.rs b/src/menu/menu_item.rs
-index 6e6c468..760922c 100644
+index 6e6c468..b189f65 100644
 --- a/src/menu/menu_item.rs
 +++ b/src/menu/menu_item.rs
 @@ -171,9 +171,24 @@ impl RenderOnce for MenuItemElement {
@@ -90,7 +90,7 @@ index 6e6c468..760922c 100644
 +                                let color = if self.danger {
 +                                    cx.theme().danger.opacity(0.12)
 +                                } else {
-+                                    cx.theme().accent
++                                    surfaces.selection
 +                                };
 +                                this.child((surfaces.highlight)(color, true))
 +                                    .text_color(highlight_fg)
@@ -105,10 +105,10 @@ index 6e6c468..760922c 100644
                      .when_some(self.on_click, |this, on_click| {
                          this.on_mouse_down(MouseButton::Left, move |_, _, cx| {
 diff --git a/src/menu/mod.rs b/src/menu/mod.rs
-index a693ede..aad55a6 100644
+index a693ede..ad22966 100644
 --- a/src/menu/mod.rs
 +++ b/src/menu/mod.rs
-@@ -1,4 +1,26 @@
+@@ -1,4 +1,28 @@
 -use gpui::App;
 +use crate::ThemeStyled as _;
 +use gpui::{AnyElement, App, Hsla, ParentElement, Styled};
@@ -117,6 +117,8 @@ index a693ede..aad55a6 100644
 +/// these behind the existing controls, leaving layout and input to GPUI.
 +pub struct MenuSurfaces {
 +    pub panel: fn(&App) -> AnyElement,
++    pub selection: Hsla,
++    pub scrollbar: fn(gpui_base::Scrollbar, &App) -> gpui_base::Scrollbar,
 +    pub highlight: fn(color: Hsla, selected: bool) -> AnyElement,
 +}
 +
@@ -137,7 +139,7 @@ index a693ede..aad55a6 100644
  mod app_menu_bar;
  mod context_menu;
 diff --git a/src/menu/popup_menu.rs b/src/menu/popup_menu.rs
-index 235aa01..34874ff 100644
+index 235aa01..6965dce 100644
 --- a/src/menu/popup_menu.rs
 +++ b/src/menu/popup_menu.rs
 @@ -1,4 +1,3 @@
@@ -187,7 +189,55 @@ index 235aa01..34874ff 100644
              }
          }
  
-@@ -1779,7 +1778,7 @@ impl Render for PopupMenu {
+@@ -1385,7 +1384,9 @@ impl PopupMenu {
+ 
+         let this = MenuItemElement::new(ix)
+             .relative()
+-            .text_sm()
++            // Commands and submenu triggers keep the same height under a scroll cap.
++            .flex_shrink_0()
++            .text_size(rems(0.8125))
+             .py_0()
+             .px(INNER_PADDING)
+             .rounded(radius)
+@@ -1438,9 +1439,9 @@ impl PopupMenu {
+                 .h_auto()
+                 .p_0()
+                 .my_0p5()
+-                .mx_neg_1()
+-                .border_b(px(2.))
+-                .border_color(cx.theme().border)
++                .mx_2()
++                .border_b_1()
++                .border_color(cx.theme().border.opacity(0.7))
+                 .disabled(true),
+             PopupMenuItem::Label(label) => {
+                 this.presentational().disabled(true).cursor_default().child(
+@@ -1634,6 +1635,7 @@ impl PopupMenu {
+                 .when(selected, |this| {
+                     let menu = menu.clone();
+                     let priority = self.priority + 1;
++                    let scrollable = self.scrollable;
+                     let (corner, anchor) = submenu_attachment(LayoutDirection::global(cx).is_rtl());
+                     // Built once the item is placed and attached to it, with no
+                     // offset: a platform that places popups itself flips it
+@@ -1641,9 +1643,14 @@ impl PopupMenu {
+                     this.child(
+                         canvas(
+                             move |item, window, cx| {
++                                let mut target = submenu_target(item, window.rem_size());
++                                // Account for the extra right padding reserved for the thumb.
++                                if scrollable {
++                                    target.size.width += rems(0.25).to_pixels(window.rem_size());
++                                }
+                                 let mut submenu = deferred(
+                                     anchored()
+-                                        .attach(submenu_target(item, window.rem_size()), corner)
++                                        .attach(target, corner)
+                                         .anchor(anchor)
+                                         .snap_to_window_with_margin(Edges::all(EDGE_PADDING))
+                                         .child(
+@@ -1779,14 +1786,16 @@ impl Render for PopupMenu {
              .on_action(cx.listener(Self::confirm))
              .on_action(cx.listener(Self::dismiss))
              .on_mouse_down_out(cx.listener(Self::on_mouse_down_out))
@@ -196,6 +246,47 @@ index 235aa01..34874ff 100644
              .text_color(cx.theme().popover_foreground)
              .relative()
              .occlude()
++            // Keep the top and bottom insets outside the scrolling content mask.
++            .py_1()
+             .child(
+                 v_flex()
+                     .id("items")
+-                    .p_1()
++                    .px_1()
+                     .gap_y_0p5()
+                     .min_w(rems(8.))
+                     .when_some(self.min_width, |this, min_width| this.min_w(min_width))
+@@ -1795,7 +1804,9 @@ impl Render for PopupMenu {
+                         None => this.max_w(rems(31.25)),
+                     })
+                     .when(self.scrollable, |this| {
+-                        this.max_h(max_height)
++                        let inset = rems(0.5).to_pixels(window.rem_size());
++                        this.max_h((max_height - inset).max(px(0.)))
++                            .pr_2()
+                             .overflow_y_scroll()
+                             .track_scroll(&self.scroll_handle)
+                     })
+@@ -1830,7 +1841,18 @@ impl Render for PopupMenu {
+                 });
+             })
+             .when(self.scrollable, |this| {
+-                this.vertical_scrollbar(&self.scroll_handle)
++                let Some(surfaces) = cx.try_global::<super::MenuSurfaces>() else {
++                    return this.vertical_scrollbar(&self.scroll_handle);
++                };
++                use gpui_base::{Scrollbar, ScrollbarAxis};
++                Scrollbar::bind_scroll_parent(
++                    this,
++                    Rc::new(self.scroll_handle.clone()),
++                    ScrollbarAxis::Vertical,
++                )
++                .when(!window.is_inspector_picking(cx), |this| {
++                    this.child((surfaces.scrollbar)(Scrollbar::vertical(&self.scroll_handle), cx))
++                })
+             })
+     }
+ }
 diff --git a/src/searchable_list/item.rs b/src/searchable_list/item.rs
 index 55bcd04..baa5e56 100644
 --- a/src/searchable_list/item.rs

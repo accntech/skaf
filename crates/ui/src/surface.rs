@@ -1,8 +1,9 @@
 //! Skaf surfaces use a continuous curve at the junction with each straight edge.
 //! GPUI's rounded quads are still useful for the soft, blurred shadows underneath.
 use gpui::{
-    App, Bounds, Canvas, Div, ElementId, FocusHandle, Hsla, InteractiveElement, ParentElement,
-    PathBuilder, Pixels, Point, Rgba, Stateful, Styled, Window, canvas, div, point, px,
+    App, Background, Bounds, Canvas, Div, ElementId, FocusHandle, Hsla, InteractiveElement,
+    ParentElement, PathBuilder, Pixels, Point, Rgba, Stateful, Styled, Window, canvas, div, point,
+    px,
 };
 #[cfg(test)]
 use gpui::{ContentMask, PaintedPath, black, size};
@@ -61,8 +62,9 @@ fn paint(
     radius: Pixels,
     bottom_only: bool,
     inset: Pixels,
-    color: Hsla,
+    color: impl Into<Background>,
 ) {
+    let color = color.into();
     if color.is_transparent() || bounds.is_empty() {
         return;
     }
@@ -89,11 +91,16 @@ fn paint(
 /// Absolute children start inside the layout border, so a framed surface
 /// extends back out by one pixel to cover it.
 pub trait SurfaceExt: Styled + ParentElement + Sized {
-    fn squircle(self, radius: Pixels, color: impl Into<Hsla>) -> Self {
+    fn squircle(self, radius: Pixels, color: impl Into<Background>) -> Self {
         self.rounded(radius).child(fill(radius, color))
     }
 
-    fn squircle_frame(self, radius: Pixels, color: impl Into<Hsla>, edge: impl Into<Hsla>) -> Self {
+    fn squircle_frame(
+        self,
+        radius: Pixels,
+        color: impl Into<Background>,
+        edge: impl Into<Hsla>,
+    ) -> Self {
         self.rounded(radius)
             .border_1()
             .child(fill(radius, color).inset(px(-1.)))
@@ -103,7 +110,7 @@ pub trait SurfaceExt: Styled + ParentElement + Sized {
 
 impl<T: Styled + ParentElement> SurfaceExt for T {}
 
-fn fill(radius: Pixels, color: impl Into<Hsla>) -> Canvas<()> {
+fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
     let color = color.into();
     canvas(
         |_, _, _| (),
@@ -117,7 +124,7 @@ pub fn footer(color: Rgba) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |b, _, w, _| {
-            paint(w, b, DIALOG - px(1.), true, px(0.), color.into());
+            paint(w, b, DIALOG - px(1.), true, px(0.), color);
         },
     )
     .absolute()

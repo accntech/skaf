@@ -533,7 +533,7 @@ fn indent_marker(first: bool, fill: Rgba, outline: Rgba) -> impl IntoElement {
 }
 
 fn surface(c: ui::Colors) -> Rgba {
-    if c.dark { rgb(0x242424) } else { c.soft }
+    if c.dark { c.footer } else { c.soft }
 }
 
 fn ruler_handle(
@@ -658,7 +658,7 @@ fn ruler_handle(
                     div()
                         .w(px(12.))
                         .h(px(GRIP_HEIGHT))
-                        .rounded_full()
+                        .rounded(px(2.))
                         .border_1()
                         .border_color(outline)
                         .bg(fill),

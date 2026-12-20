@@ -65,7 +65,7 @@ fn luminance(Rgba { r, g, b, .. }: Rgba) -> f32 {
     0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
 }
 
-fn ratio(a: Rgba, b: Rgba) -> f32 {
+pub fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
     let (a, b) = (luminance(a), luminance(b));
     (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
@@ -90,7 +90,7 @@ impl ThemeValues {
         );
         let (bg, fg) = (rgb(self.background), rgb(self.foreground));
         ensure!(
-            ratio(bg, fg) >= 4.5,
+            contrast_ratio(bg, fg) >= 4.5,
             "Choose more contrast between background and foreground (at least 4.5:1)."
         );
         ensure!(
@@ -149,7 +149,7 @@ impl ThemeValues {
             c.hover = mix(0.04 + 0.06 * strength);
             c.line = mix(0.08 + 0.28 * strength);
             c.muted = mix(0.54 + 0.40 * strength);
-            if ratio(c.muted, bg) < 4.5 {
+            if contrast_ratio(c.muted, bg) < 4.5 {
                 c.muted = fg;
             }
         }
@@ -162,12 +162,16 @@ impl ThemeValues {
             rgb(0xffffff)
         };
         c.tint = bg.blend(accent.alpha(0.08 + 0.12 * strength));
-        c.accent = if ratio(accent, c.tint) >= 4.5 && ratio(accent, bg) >= 4.5 {
+        c.accent = if contrast_ratio(accent, c.tint) >= 4.5 && contrast_ratio(accent, bg) >= 4.5 {
             accent
         } else {
             fg
         };
-        c.primary = if ratio(accent, bg) >= 3. { accent } else { fg };
+        c.primary = if contrast_ratio(accent, bg) >= 3. {
+            accent
+        } else {
+            fg
+        };
         c.ring = c.primary;
         c
     }
@@ -231,15 +235,33 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
     let dark = c.dark;
     cx.set_global(c);
     cx.set_global(gpui_component::menu::MenuSurfaces {
+        selection: c.tint.into(),
+        scrollbar: |bar, cx| {
+            let c = palette(cx);
+            // Keep the hit target wider than the thumb in the menu's 8 px gutter.
+            bar.styles(|s| {
+                s.track(|t| t.width(px(12.)))
+                    .thumb(|t| t.width(px(3.)).inset(px(3.)).bg(c.fg.alpha(0.28)))
+                    .thumb_hover(|t| t.width(px(5.)).bg(c.fg.alpha(0.46)))
+                    .thumb_active(|t| t.width(px(5.)).bg(c.fg.alpha(0.60)))
+            })
+        },
         panel: |cx| {
             let c = palette(cx);
+            let raised =
+                c.bg.blend(rgb(0xffffff).alpha(if c.dark { 0.04 } else { 0.55 }));
+            let background = if contrast_ratio(raised, c.fg) >= 4.5 {
+                raised
+            } else {
+                c.bg
+            };
             // The menu insets its rows by 4 px. Nest the two contours.
             div()
                 .id("menu-panel")
                 .debug_selector(|| "menu-panel".into())
                 .absolute()
                 .inset_0()
-                .squircle_frame(surface::CONTROL + px(4.), c.bg, c.line)
+                .squircle_frame(surface::CONTROL + px(4.), background, c.line)
                 .shadow_md()
                 .into_any_element()
         },
@@ -282,10 +304,14 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
         .into();
         t.popover = c.bg.into();
         t.popover_foreground = c.fg.into();
+        t.list_hover = c.hover.into();
         t.ring = c.ring.into();
         t.danger = c.danger.into();
         t.muted = c.footer.into();
         t.muted_foreground = c.muted.into();
+        t.scrollbar = transparent_black();
+        t.scrollbar_thumb = c.muted.into();
+        t.scrollbar_thumb_hover = c.accent.into();
         t.accent = c.hover.into();
         t.accent_foreground = c.accent.into();
         theme.radius = surface::CONTROL;
@@ -301,7 +327,40 @@ pub fn palette(cx: &App) -> Colors {
 
 #[cfg(test)]
 mod tests {
-    use super::ThemeValues;
+    use super::{ThemeValues, set_theme};
+    use gpui::{Context, IntoElement, Modifiers, Render, Styled, Window, point, px};
+    use gpui_component::list::ListItem;
+
+    #[gpui::test]
+    fn list_hover_follows_theme_changes(cx: &mut gpui::TestAppContext) {
+        struct Row;
+
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                ListItem::new("option").w(px(200.)).h(px(24.))
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, view) = cx.add_window_view(|_, _| Row);
+        let pointer = point(px(100.), px(12.));
+        view.simulate_mouse_move(pointer, None, Modifiers::default());
+        for (dark, background) in [(true, 0x1e1e2e), (false, 0xeff1f5)] {
+            let colors = ThemeValues {
+                background,
+                ..ThemeValues::base(dark)
+            }
+            .colors(dark);
+            view.update(|w, cx| {
+                set_theme(colors, w, cx);
+                w.draw(cx).clear(cx);
+                assert!(w.rendered_scene().quads.iter().any(|quad| {
+                    quad.bounds.contains(&pointer.scale(w.scale_factor()))
+                        && quad.background.as_solid() == Some(colors.hover.into())
+                }));
+            });
+        }
+    }
 
     #[test]
     fn themes_round_trip_and_reject_unreadable_or_malformed_values() {

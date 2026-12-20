@@ -596,6 +596,46 @@ fn docs_zoom_gestures_keep_the_point_under_the_pointer(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn word_ruler_and_scrollbar_follow_theme_changes(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitWidth);
+    for dark in [true, false] {
+        let colors = view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.prefs.follow_system = false;
+                e.prefs.dark = dark;
+                e.prefs.themes.dark.background = 0x202540;
+                e.prefs.themes.dark.accent = 0x97bcfe;
+                e.prefs.themes.light.accent = 0x5934aa;
+                e.colors = crate::ui::appearance::apply(&mut e.prefs, w, cx);
+                cx.notify();
+            });
+            w.draw(cx).clear(cx);
+            editor.read(cx).colors()
+        });
+        let ruler = view.debug_bounds("word-ruler-horizontal").unwrap();
+        let canvas = view.debug_bounds("word-canvas").unwrap();
+        let thumb = point(canvas.right() - px(7.), canvas.top() + px(20.));
+        let surface = if dark { colors.footer } else { colors.soft };
+        view.update(|w, _| {
+            assert!(w.rendered_scene().quads.iter().any(|q| {
+                q.bounds == ruler.scale(w.scale_factor())
+                    && q.background.as_solid() == Some(surface.into())
+            }));
+        });
+        for (pointer, color) in [(canvas.center(), colors.muted), (thumb, colors.accent)] {
+            view.simulate_mouse_move(pointer, None, Modifiers::default());
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                assert!(w.rendered_scene().quads.iter().any(|q| {
+                    q.bounds.contains(&thumb.scale(w.scale_factor()))
+                        && q.background.as_solid() == Some(color.into())
+                }));
+            });
+        }
+    }
+}
+
+#[gpui::test]
 fn word_scrolls_across_sheets_without_moving_the_editing_selection(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitWidth);
     let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
