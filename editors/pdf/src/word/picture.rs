@@ -6,7 +6,10 @@ use crate::content::handles::{BoxFrame, Control};
 use serde_json::{Value, json};
 use skaf_docs::{
     Selection,
-    doc::para::{InlineObject, OBJ},
+    doc::{
+        StoryRef,
+        para::{InlineObject, OBJ},
+    },
     layout::{DocLayout, hit::ObjectHit},
 };
 
@@ -241,27 +244,31 @@ impl Drag {
             return None;
         }
         let layout = tab.session.layout();
-        let page = self.hit.page;
-        if self.control == Control::Move && !self.hit.floating() {
-            // Dropping an inline picture changes its position in the text flow.
-            let p = at - tab.bounds.get().origin;
-            let target = tab.stack.page_at(p.y);
-            let p = p - tab.stack.sheet(target).origin;
-            let to = layout.hit(
-                target,
-                f32::from(p.x) / tab.stack.scale,
-                f32::from(p.y) / tab.stack.scale,
-                self.hit.story,
-            )?;
-            return (to != self.selection.anchor && to != self.selection.focus)
-                .then(|| json!({"to":to}));
-        }
-        let sheet = layout.pages.get(page)?;
-        let original = frame(&self.hit);
-        let to = [
+        let mut page = self.hit.page;
+        let mut to = [
             self.start[0] + f64::from(f32::from(delta.x) / self.scale),
             self.start[1] + f64::from(f32::from(delta.y) / self.scale),
         ];
+        if self.control == Control::Move {
+            let p = at - tab.bounds.get().origin;
+            let target = tab.stack.page_at(p.y);
+            let local = (p - tab.stack.sheet(target).origin) / tab.stack.scale;
+            let [x, y] = [local.x, local.y].map(f32::from);
+            if !self.hit.floating() {
+                // Dropping an inline picture changes its position in the text flow.
+                let to = layout.hit(target, x, y, self.hit.story)?;
+                return (to != self.selection.anchor && to != self.selection.focus)
+                    .then(|| json!({"to":to}));
+            }
+            // Only body pictures travel between sheets. Resolve Shift in screen
+            // coordinates before subtracting the destination sheet's origin.
+            if self.hit.story == StoryRef::Body && (!shift || delta.y.abs() > delta.x.abs()) {
+                page = target;
+                to = [if shift { self.start[0] } else { x.into() }, y.into()];
+            }
+        }
+        let sheet = layout.pages.get(page)?;
+        let original = frame(&self.hit);
         let changed = original.drag_with_minimum(
             self.control,
             self.start,
@@ -270,7 +277,7 @@ impl Drag {
             [sheet.w.into(), sheet.h.into()],
             [4., 4.],
         );
-        if changed == original {
+        if page == self.hit.page && changed == original {
             return None;
         }
         if self.control == Control::Rotate {

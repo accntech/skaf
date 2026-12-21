@@ -178,6 +178,87 @@ fn word_picture_moves_inline_and_reopens_picture_format(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
+    use skaf_docs::doc::para::{Anchor, Wrap, WrapText};
+
+    let (editor, mut view) = open(cx);
+    let steps = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let tab = e.word_mut().unwrap();
+            tab.view.continuous = true;
+            let session = &mut tab.session;
+            let bottom = session.layout().pages[0].h;
+            session
+                .run("arrange.wrap", &serde_json::json!({"wrap":"through"}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &serde_json::json!({"page":0, "x":140., "y":bottom-295., "width":222., "height":295.}),
+                )
+                .unwrap();
+            cx.notify();
+            session.undo_history().len()
+        })
+    });
+    draw(&mut view);
+    let height = view.debug_bounds("word-paper").unwrap().size.height;
+    view.update(|_, cx| {
+        editor
+            .read(cx)
+            .word()
+            .unwrap()
+            .scroll
+            .set_offset(point(px(0.), -height * 0.45));
+    });
+    draw(&mut view);
+    let original = view.debug_bounds("picture-frame").unwrap();
+    let second = view.debug_bounds("word-paper-1").unwrap();
+    let start = original.center();
+    let end = point(start.x, second.top() + original.size.height / 2. + px(24.));
+    let mods = Modifiers::default();
+    view.simulate_mouse_down(start, MouseButton::Left, mods);
+    view.simulate_mouse_move(end, MouseButton::Left, mods);
+    draw(&mut view);
+    let preview = view.debug_bounds("picture-frame").unwrap();
+    assert!((preview.center().y - end.y).abs() < px(1.));
+    assert!((preview.center().x - start.x).abs() < px(1.));
+    view.update(|_, cx| {
+        assert_eq!(
+            editor.read(cx).word().unwrap().session.undo_history().len(),
+            steps
+        );
+    });
+    view.simulate_mouse_up(end, MouseButton::Left, mods);
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("picture-frame").unwrap(), preview);
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            let (pos, object) = skaf_docs::object_selection(session).unwrap();
+            let (_, _, float) = object.frame().unwrap();
+            assert_eq!(float.wrap, Wrap::Through);
+            assert_eq!(float.wrap_text, WrapText::BothSides);
+            assert_eq!(float.v_rel, Anchor::Paragraph);
+            assert_eq!(session.layout().object(&pos, 0).unwrap().page, 1);
+            assert_eq!(session.undo_history().len(), steps + 1);
+            e.dispatch(Command::Undo, w, cx);
+        })
+    });
+    draw(&mut view);
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            let session = &mut e.word_mut().unwrap().session;
+            let (pos, _) = skaf_docs::object_selection(session).unwrap();
+            let layout = session.layout();
+            let hit = layout.object(&pos, 0).unwrap();
+            assert_eq!(hit.page, 0);
+            assert_eq!(hit.rect.bottom(), layout.pages[0].h);
+        })
+    });
+}
+
+#[gpui::test]
 fn word_picture_rotates_from_handle_and_sidebar(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let angle = |view: &mut VisualTestContext| {
