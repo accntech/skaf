@@ -641,8 +641,16 @@ fn word_ruler_and_scrollbar_follow_theme_changes(cx: &mut TestAppContext) {
         let ruler = view.debug_bounds("word-ruler-horizontal").unwrap();
         let canvas = view.debug_bounds("word-canvas").unwrap();
         let thumb = point(canvas.right() - px(7.), canvas.top() + px(20.));
+        view.simulate_event(gpui::ScrollEvent {
+            position: canvas.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-8.))),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
         let surface = if dark { colors.footer } else { colors.soft };
-        view.update(|w, _| {
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
             assert!(w.rendered_scene().quads.iter().any(|q| {
                 q.bounds == ruler.scale(w.scale_factor())
                     && q.background.as_solid() == Some(surface.into())
@@ -688,19 +696,21 @@ fn word_scrolls_across_sheets_without_moving_the_editing_selection(cx: &mut Test
     view.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
 
     let canvas = view.debug_bounds("word-canvas").unwrap();
-    view.update(|w, _| {
+    let vertical_thumb = |w: &gpui::Window| {
         let scale = w.scale_factor();
-        let thumb = w
-            .rendered_scene()
-            .quads
-            .iter()
-            .find(|q| {
-                q.bounds.right() == (canvas.right() - px(4.)).scale(scale)
-                    && q.bounds.size.width <= px(8.).scale(scale)
-                    && q.bounds.size.height >= px(40.).scale(scale)
-            })
-            .expect("vertical document scrollbar");
-        assert_eq!(thumb.bounds.top(), (canvas.top() + px(4.)).scale(scale));
+        w.rendered_scene().quads.iter().find_map(|q| {
+            (q.bounds.right() == (canvas.right() - px(4.)).scale(scale)
+                && q.bounds.size.width <= px(8.).scale(scale)
+                && q.bounds.size.height >= px(40.).scale(scale))
+            .then_some(q.bounds)
+        })
+    };
+    view.update(|w, _| assert!(vertical_thumb(w).is_none()));
+    wheel(&mut view, px(-8.));
+    wheel(&mut view, px(8.));
+    view.update(|w, _| {
+        let thumb = vertical_thumb(w).expect("scrolling reveals the document scrollbar");
+        assert_eq!(thumb.top(), (canvas.top() + px(4.)).scale(w.scale_factor()));
     });
     let first = view.debug_bounds("word-paper").unwrap();
     wheel(&mut view, canvas.bottom() - first.bottom() - px(230.));

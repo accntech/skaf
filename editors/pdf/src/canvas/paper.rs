@@ -385,6 +385,6 @@ impl Editor {
     pub(super) fn canvas_scrollbar(&self) -> Scrollbar {
         Scrollbar::new(&self.canvas_scroll)
             .viewport_from_layout()
-            .mode(ScrollbarMode::Always)
+            .mode(ScrollbarMode::Scrolling)
     }
 }

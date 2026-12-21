@@ -549,7 +549,9 @@ impl Editor {
                 )),
             )
             // The scroll handle's bounds exclude the fixed ruler above the canvas.
-            .child(gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Always));
+            .child(
+                gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Scrolling),
+            );
         let bounds = Bounds::new(
             point(
                 px(if compact { 0. } else { left }),

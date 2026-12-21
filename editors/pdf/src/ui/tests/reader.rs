@@ -417,11 +417,25 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     assert_eq!(scroll.max_offset().x, px(0.));
     assert!(scroll.max_offset().y > px(0.));
     let modifiers = Modifiers::default();
-    view.simulate_click(
-        point(viewport.right() - px(6.), viewport.bottom() - px(4.)),
+    let vertical_track = point(viewport.right() - px(6.), viewport.bottom() - px(4.));
+    let start = scroll.offset();
+    view.simulate_click(vertical_track, modifiers);
+    assert_eq!(scroll.offset(), start, "the hidden track ignores clicks");
+    view.simulate_event(gpui::ScrollEvent {
+        position: viewport.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(-30.))),
         modifiers,
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let scrolled = scroll.offset();
+    assert!(scrolled.y < start.y);
+    view.simulate_click(vertical_track, modifiers);
+    assert!(
+        scroll.offset().y < scrolled.y,
+        "scrolling reveals the track"
     );
-    assert!(scroll.offset().y < px(0.));
     assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
 
     // Keep the same point on the page at the top of the viewport when zooming.
