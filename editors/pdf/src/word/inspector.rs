@@ -316,9 +316,7 @@ impl Editor {
                                     "insert.blankPage",
                                 )
                             });
-                            let picture = (panel == Table)
-                                .then(|| self.word_picture_action(color, cx).into_any_element());
-                            let page_break = (panel == Notes).then(|| {
+                            let page_break = (panel == Table).then(|| {
                                 page_action(
                                     "word-insert-page-break",
                                     "Page break",
@@ -326,11 +324,13 @@ impl Editor {
                                     "insert.pageBreak",
                                 )
                             });
+                            let picture = (panel == Table)
+                                .then(|| self.word_picture_action(color, cx).into_any_element());
                             blank_page
                                 .into_iter()
+                                .chain(page_break)
                                 .chain([entry.into_any_element()])
                                 .chain(picture)
-                                .chain(page_break)
                         }))
                 }),
         )

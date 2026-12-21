@@ -363,14 +363,16 @@ fn three_page_doc(
 }
 
 #[gpui::test]
-fn word_blank_page_precedes_table_and_inserts_in_one_undo_step(cx: &mut TestAppContext) {
+fn word_blank_page_precedes_page_break_and_inserts_in_one_undo_step(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     view.update(|w, _| w.activate_window());
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
     let blank = view.debug_bounds("word-insert-blank-page").unwrap();
+    let page_break = view.debug_bounds("word-insert-page-break").unwrap();
     let table = view.debug_bounds("word-panel-table").unwrap();
-    assert_eq!(blank.bottom(), table.top());
+    assert_eq!(blank.bottom(), page_break.top());
+    assert_eq!(page_break.bottom(), table.top());
 
     view.simulate_click(blank.center(), Modifiers::default());
     view.run_until_parked();
