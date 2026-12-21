@@ -10,6 +10,7 @@ mod input;
 mod inspector;
 mod links;
 mod live;
+mod look;
 mod navigation;
 mod page;
 mod picture;
@@ -131,6 +132,9 @@ pub(crate) struct WordTab {
 
 impl WordTab {
     fn command_enabled(&self, id: &str) -> bool {
+        if id == "picture.crop" && !self.session.also_selected.is_empty() {
+            return false;
+        }
         self.session.registry.get(id).is_some_and(|spec| {
             (!spec.mutates || !self.storage.read_only()) && (spec.enabled)(&self.session).is_none()
         })
@@ -357,6 +361,26 @@ impl Editor {
             );
             return;
         }
+        let pending = if matches!(id, "edit.undo" | "picture.reset" | "picture.change") {
+            t.picture.look.take()
+        } else {
+            None
+        };
+        let cancelled_only = id == "edit.undo" && pending.as_ref().is_some_and(|p| p.current(t));
+        let save_after = pending.and_then(|p| p.save);
+        if cancelled_only {
+            if let Some((as_new, export, close)) = save_after
+                && let Err(error) = self.save_word(as_new, export, close, w, cx)
+            {
+                self.error(error, w, cx);
+            }
+            cx.notify();
+            return;
+        }
+        if self.queue_picture_look(id, &params, focus_document, w, cx) {
+            return;
+        }
+        let Some(t) = self.word_mut() else { return };
         let rev = t.session.rev();
         // A plain U or keyboard shortcut reuses this tab's last choice.
         let params = if id == "format.underline"
@@ -374,6 +398,13 @@ impl Editor {
                 return;
             }
         };
+        if matches!(
+            id,
+            skaf_docs::drawing::MOVE_SELECTION | skaf_docs::drawing::LOCK_POSITION
+        ) {
+            t.session.also_selected =
+                serde_json::from_value(result["alsoSelected"].clone()).unwrap_or_default();
+        }
         if matches!(id, "para.bullets" | "para.defineBullet" | "list.use")
             && let Some(n) = toolbar::paragraph_state(t).0.numbering
             && let Some(level) = t.session.doc.numbering.level(n.num, n.level)
@@ -406,6 +437,11 @@ impl Editor {
         }
         if link_warning {
             self.message("Linked the selection using its original text.", cx);
+        }
+        if let Some((as_new, export, close)) = save_after
+            && let Err(error) = self.save_word(as_new, export, close, w, cx)
+        {
+            self.error(error, w, cx);
         }
         cx.notify();
     }
@@ -605,6 +641,27 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let id = self.words.active.context("No Word document")?;
+        self.save_word_tab(id, as_new, export, close, w, cx)
+    }
+
+    fn save_word_tab(
+        &mut self,
+        id: WordId,
+        as_new: bool,
+        export: bool,
+        close: Option<ClosePlan>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if let Some(pending) = self
+            .words
+            .tabs
+            .get_mut(&id)
+            .and_then(|t| t.picture.look.as_mut())
+        {
+            pending.save = Some((as_new, export, close));
+            return Ok(());
+        }
         let tab = &self.words.tabs[&id];
         if !as_new
             && tab.storage.can_overwrite()

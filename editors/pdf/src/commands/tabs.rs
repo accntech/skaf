@@ -97,7 +97,7 @@ impl Editor {
                     let Some(word) = self.words.tabs.get(&id) else {
                         continue;
                     };
-                    if !word.session.dirty {
+                    if !word.needs_save() {
                         self.close_word(id, false, cx);
                         continue;
                     }
@@ -193,7 +193,7 @@ impl Editor {
     }
 
     pub(super) fn ask_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((&id, _)) = self.words.tabs.iter().find(|(_, t)| t.session.dirty) {
+        if let Some((&id, _)) = self.words.tabs.iter().find(|(_, t)| t.needs_save()) {
             self.switch_word(id, cx);
             self.show(Form::Close(ClosePlan::Quit), window, cx);
             return;

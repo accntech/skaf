@@ -12,7 +12,10 @@ workspace = true
 [dependencies]
 anyhow = "1.0.105"
 craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "0.1.0" }
+crc32fast = "1"
+image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 skrifa = "0.50"
 tempfile = "3.27.0"

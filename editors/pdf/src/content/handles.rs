@@ -290,6 +290,17 @@ impl BoxFrame {
         }
     }
 
+    pub(crate) fn outline_path(self, origin: Point<Pixels>, zoom: f32) -> PathBuilder {
+        let position = |[x, y]: Point2| origin + point(px(x as f32 * zoom), px(y as f32 * zoom));
+        let mut line = PathBuilder::stroke(px(1.));
+        line.move_to(position(self.grip([-1, -1])));
+        for corner in [[1, -1], [1, 1], [-1, 1]] {
+            line.line_to(position(self.grip(corner)));
+        }
+        line.close();
+        line
+    }
+
     pub(super) fn draw_rotation(
         self,
         zoom: f32,
@@ -301,21 +312,17 @@ impl BoxFrame {
     ) {
         let pt = 1. / f64::from(zoom);
         let (stem, knob) = self.rotation_handle(pt, page);
-        let path = [-1, 1].map(|y| [-1, 1].map(|x| self.grip([x, y])));
         result.push(
             gpui::canvas(
                 |_, _, _| (),
                 move |b, _, w, _| {
                     let position =
                         |[x, y]: Point2| b.origin + point(px(x as f32 * zoom), px(y as f32 * zoom));
-                    let mut line = PathBuilder::stroke(px(1.));
-                    if draw_border {
-                        line.move_to(position(path[0][0]));
-                        for p in [path[0][1], path[1][1], path[1][0]] {
-                            line.line_to(position(p));
-                        }
-                        line.close();
-                    }
+                    let mut line = if draw_border {
+                        self.outline_path(b.origin, zoom)
+                    } else {
+                        PathBuilder::stroke(px(1.))
+                    };
                     line.move_to(position(stem));
                     line.line_to(position(knob));
                     if let Ok(path) = line.build() {

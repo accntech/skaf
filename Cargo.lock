@@ -9000,7 +9000,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "craft-cfb 0.1.0 (git+https://github.com/storytold/craft-libs?rev=823197fcff9ec689f6e09abca9d6976f64f06f84)",
+ "crc32fast",
+ "image",
  "lopdf",
+ "serde",
  "serde_json",
  "skrifa 0.50.0",
  "tempfile",
@@ -11445,7 +11448,6 @@ dependencies = [
 [[package]]
 name = "wordcraft-engine"
 version = "0.21.0"
-source = "git+https://github.com/storytold/wordcraft?rev=24735d4837dda050dfe69352d37c4ce652b5b063#24735d4837dda050dfe69352d37c4ce652b5b063"
 dependencies = [
  "chrono",
  "craft-codepage 0.1.0 (git+https://github.com/storytold/craft-libs?rev=823197fcff9ec689f6e09abca9d6976f64f06f84)",

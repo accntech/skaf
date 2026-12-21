@@ -8,6 +8,7 @@ pub const EXTENSIONS: &[&str] = &[
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+pub mod drawing;
 mod font_color;
 mod indent;
 mod lists;
@@ -15,6 +16,7 @@ pub mod live;
 pub mod mail;
 mod pdf;
 mod picture;
+pub mod picture_appearance;
 mod replies;
 mod storage;
 mod strict;
@@ -24,9 +26,8 @@ pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,
     draw::preview as table_stroke,
 };
-use wordcraft_engine::{CommandSpec, Registry};
 pub use wordcraft_engine::{
-    Selection, Session,
+    CmdError, Selection, Session,
     cmd::{
         insert::{MAX_TABLE_ROWS, selection_is_one_line},
         objects::object_selection,
@@ -36,6 +37,7 @@ pub use wordcraft_engine::{
     },
     doc, layout, render,
 };
+use wordcraft_engine::{CommandSpec, Registry};
 
 pub fn editor_session(document: doc::Document) -> Session {
     let mut session = Session::new(document);
@@ -69,6 +71,8 @@ pub fn editor_session(document: doc::Document) -> Session {
     commands.extend(table::commands());
     commands.push(picture::order_command());
     commands.push(picture::correction_command());
+    drawing::install(&mut commands);
+    picture_appearance::install(&mut commands);
     session.registry = Registry::new(commands).into();
     session
 }

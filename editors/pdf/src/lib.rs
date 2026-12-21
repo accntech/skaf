@@ -325,7 +325,7 @@ impl Editor {
     }
     fn dirty(&self) -> bool {
         self.session.docs().iter().any(|doc| doc.dirty)
-            || self.words.tabs.values().any(|t| t.session.dirty)
+            || self.words.tabs.values().any(|t| t.needs_save())
     }
     fn colors(&self) -> Colors {
         self.colors

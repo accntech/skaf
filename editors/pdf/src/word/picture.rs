@@ -1,5 +1,7 @@
-//! Select pictures by their document position. The page bitmap is only a preview.
+//! Select drawings by their document position. The page bitmap is only a preview.
 mod canvas;
+mod menu;
+pub(super) use menu::context_menu;
 
 use super::*;
 use crate::content::handles::{BoxFrame, Control};
@@ -10,6 +12,7 @@ use skaf_docs::{
         StoryRef,
         para::{InlineObject, OBJ},
     },
+    drawing::{self, MOVE_SELECTION, MoveDrawing},
     layout::{DocLayout, hit::ObjectHit},
 };
 
@@ -20,14 +23,19 @@ pub(super) struct State {
     pub(super) view: inspector::PictureView,
     pub(super) toggled: BTreeSet<&'static str>,
     pub(super) inputs: Option<inspector::PictureInputs>,
+    pub(super) look: Option<look::Pending>,
+    pub(super) raster_revision: Option<u64>,
     pub(super) crop: Option<super::crop::CropSession>,
     pub(super) drag: Option<Drag>,
     pub(super) crop_drag: Option<canvas::CropDrag>,
     pub(super) crop_canvas_revealed: bool,
+    pub(super) pointer_on_object: bool,
 }
 
 pub(super) struct Drag {
     hit: ObjectHit,
+    group: Option<Vec<ObjectHit>>,
+    extras: Vec<Pos>,
     control: Control,
     start: [f64; 2],
     grab: Point<Pixels>,
@@ -36,6 +44,7 @@ pub(super) struct Drag {
     selection: Selection,
     params: Option<Value>,
     preview: Option<Rc<WordPreview>>,
+    moved: bool,
 }
 
 fn frame(hit: &ObjectHit) -> BoxFrame {
@@ -60,19 +69,40 @@ impl WordTab {
             return;
         };
         pos.off = off;
-        if self.is_picture(&pos) {
-            self.session.set_selection(picture_selection(pos));
+        if self.is_drawing(&pos) {
+            self.select_drawing(pos, false);
         }
     }
 
-    fn is_picture(&self, pos: &Pos) -> bool {
-        matches!(
-            self.session
-                .doc
-                .para_at(pos)
-                .and_then(|p| p.object_at(pos.off)),
-            Some(InlineObject::Image { .. } | InlineObject::Group { .. })
-        )
+    fn is_drawing(&self, pos: &Pos) -> bool {
+        self.session
+            .doc
+            .para_at(pos)
+            .and_then(|p| p.object_at(pos.off))
+            .is_some_and(InlineObject::is_drawing)
+    }
+
+    pub(super) fn select_drawing(&mut self, pos: Pos, toggle: bool) {
+        self.session.member = None;
+        if toggle
+            && let Some((primary, _)) = skaf_docs::object_selection(&self.session)
+            && primary.story == pos.story
+        {
+            let extras = &mut self.session.also_selected;
+            if primary == pos {
+                let selection = extras
+                    .pop()
+                    .map_or_else(|| Selection::caret(pos), picture_selection);
+                self.session.set_selection(selection);
+            } else if let Some(index) = extras.iter().position(|selected| *selected == pos) {
+                extras.remove(index);
+            } else {
+                extras.push(pos);
+            }
+        } else {
+            self.session.also_selected.clear();
+            self.session.set_selection(picture_selection(pos));
+        }
     }
 
     pub(super) fn restore_picture_panel(&mut self) {
@@ -90,9 +120,10 @@ impl WordTab {
     // next to an image or a passage containing it is still a text selection.
     pub(super) fn sync_picture(&mut self, compact: bool, w: &mut Window, cx: &mut Context<Editor>) {
         self.check_crop();
-        let selected = skaf_docs::object_selection(&self.session).and_then(|(pos, o)| {
-            matches!(o, InlineObject::Image { .. } | InlineObject::Group { .. }).then_some(pos)
-        });
+        let selected = skaf_docs::object_selection(&self.session).map(|(pos, _)| pos);
+        if selected.is_none() {
+            self.session.also_selected.clear();
+        }
         if selected != self.picture.selected {
             self.picture.selected = selected;
             if self.picture.selected.is_none() {
@@ -128,54 +159,116 @@ impl WordTab {
         page: usize,
         at: Point<Pixels>,
         p: Point<Pixels>,
-        extend: bool,
-    ) -> Option<Selection> {
+        shift: bool,
+        shortcut: bool,
+    ) -> bool {
+        let Some(sheet) = layout.pages.get(page) else {
+            return false;
+        };
         let scale = self.stack.scale;
         let (x, y) = (f32::from(p.x) / scale, f32::from(p.y) / scale);
         let start = [x.into(), y.into()];
-        let sheet = layout.pages.get(page)?;
-        // Hit test the visible handles before text, even when Shift is held.
-        let grip = self
-            .picture_hit(layout, &self.session.sel)
-            .filter(|hit| hit.page == page && !self.storage.read_only())
-            .and_then(|hit| {
-                let control = frame(&hit).pick(
-                    start,
-                    1. / f64::from(scale),
-                    [sheet.w.into(), sheet.h.into()],
-                )?;
-                Some((hit, control))
-            });
-        let (hit, control) = match grip {
-            Some(pair) => pair,
-            None if extend => return None,
-            None => (
-                layout.object_at_in(page, x, y, 0., self.session.story())?,
-                Control::Move,
-            ),
+        let mut toggle = shift || shortcut;
+        // Keep Shift-modified resize and rotation gestures on their handles.
+        let grip = if !shortcut
+            && self.session.also_selected.is_empty()
+            && self.command_enabled("arrange.bounds")
+        {
+            self.picture_hit(layout, &self.session.sel)
+                .filter(|hit| hit.page == page)
+                .and_then(|hit| {
+                    let control = frame(&hit).pick(
+                        start,
+                        1. / f64::from(scale),
+                        [sheet.w.into(), sheet.h.into()],
+                    )?;
+                    (!shift || control != Control::Move).then_some((hit, control))
+                })
+        } else {
+            None
+        };
+        let (hit, control) = if let Some(grip) = grip {
+            toggle = false;
+            grip
+        } else if let Some(hit) = layout.object_at_in(page, x, y, 3. / scale, self.session.story())
+        {
+            (hit, Control::Move)
+        } else {
+            return false;
         };
         let pos = hit.pos();
-        if !self.is_picture(&pos) {
-            return None;
+        if !self.is_drawing(&pos) {
+            return false;
         }
         if control == Control::Move && self.panel != DocsPanel::Picture {
             self.picture.selected = None;
         }
-        let selection = picture_selection(pos);
-        if !self.storage.read_only() && (control != Control::Move || hit.path.depth() == 0) {
+        let keep_set = !toggle
+            && !self.session.also_selected.is_empty()
+            && drawing::contains(&self.session, &pos);
+        let group = if keep_set {
+            let positions = drawing::selection(&self.session);
+            if !self.storage.read_only() && drawing::can_move(&self.session, &positions) {
+                Some(
+                    positions
+                        .iter()
+                        .map(|pos| layout.object(pos, page))
+                        .collect::<Option<Vec<_>>>()
+                        .unwrap_or_default(),
+                )
+            } else {
+                Some(Vec::new())
+            }
+        } else {
+            self.select_drawing(pos, toggle);
+            None
+        };
+        if group.is_some()
+            || (!toggle
+                && !keep_set
+                && self.command_enabled("arrange.bounds")
+                && (control != Control::Move || hit.path.depth() == 0))
+        {
             self.picture.drag = Some(Drag {
                 hit,
+                group,
+                extras: self.session.also_selected.clone(),
                 control,
                 start,
                 grab: at,
                 scale,
                 revision: self.session.rev(),
-                selection: selection.clone(),
+                selection: self.session.sel.clone(),
                 params: None,
                 preview: None,
+                moved: false,
             });
         }
-        Some(selection)
+        true
+    }
+
+    pub(super) fn drawing_outline(&self, hit: &ObjectHit, index: usize) -> AnyElement {
+        let scale = self.stack.scale;
+        let object = frame(hit).outline(1. / f64::from(scale));
+        let bounds = object.bounds();
+        let [left, top, ..] = bounds;
+        content::frame(bounds, scale)
+            .debug_selector(move || format!("word-selected-object-{index}"))
+            .child(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |b, _, w, _| {
+                        let origin =
+                            b.origin - point(px(left as f32 * scale), px(top as f32 * scale));
+                        if let Ok(path) = object.outline_path(origin, scale).build() {
+                            w.paint_path(path, rgb(0x1564d2));
+                        }
+                    },
+                )
+                .absolute()
+                .size_full(),
+            )
+            .into_any_element()
     }
 
     pub(super) fn picture_overlay(&self, hit: &ObjectHit, layout: &DocLayout) -> Vec<AnyElement> {
@@ -207,11 +300,11 @@ impl WordTab {
     }
 
     pub(super) fn picture_preview(&mut self) -> Option<Rc<WordPreview>> {
-        let drag = self.picture.drag.as_mut()?;
-        if drag.revision != self.session.rev() || self.session.sel != drag.selection {
+        if !self.picture.drag.as_ref()?.current(self) {
             self.picture.drag = None;
             return None;
         }
+        let drag = self.picture.drag.as_mut()?;
         let params = drag.params.as_ref()?;
         if drag.preview.is_none() {
             let (doc, selection, layout) = self.session.preview_layout(drag.command(), params)?;
@@ -223,27 +316,124 @@ impl WordTab {
         }
         drag.preview.clone()
     }
+
+    pub(super) fn moved_drawing_hits(&self) -> Option<Vec<ObjectHit>> {
+        let drag = self.picture.drag.as_ref()?;
+        let moves: Vec<MoveDrawing> =
+            serde_json::from_value(drag.params.as_ref()?["moves"].clone()).ok()?;
+        Some(
+            drag.group
+                .as_ref()?
+                .iter()
+                .cloned()
+                .zip(moves)
+                .map(|(mut hit, change)| {
+                    hit.page = change.page;
+                    hit.rect.x = change.x;
+                    hit.rect.y = change.y;
+                    hit
+                })
+                .collect(),
+        )
+    }
 }
 
 impl Drag {
     fn command(&self) -> &'static str {
-        if self.control == Control::Rotate {
+        if self.group.is_some() {
+            MOVE_SELECTION
+        } else if self.control == Control::Rotate {
             "arrange.rotation"
         } else {
             "arrange.bounds"
         }
     }
 
+    fn current(&self, tab: &WordTab) -> bool {
+        self.revision == tab.session.rev()
+            && self.selection == tab.session.sel
+            && self.extras == tab.session.also_selected
+    }
+
+    fn group_moves(
+        &self,
+        tab: &WordTab,
+        layout: &DocLayout,
+        at: Point<Pixels>,
+        shift: bool,
+    ) -> Option<Value> {
+        let delta = at - self.grab;
+        let horizontal = shift && delta.x.abs() >= delta.y.abs();
+        let vertical = shift && !horizontal;
+        let cursor = at - tab.bounds.get().origin;
+        let page = if horizontal || self.hit.story != StoryRef::Body {
+            self.hit.page
+        } else {
+            tab.stack.page_at(cursor.y)
+        };
+        let local = (cursor - tab.stack.sheet(page).origin) / tab.stack.scale;
+        let dx = if vertical {
+            0.
+        } else {
+            f32::from(local.x) - self.start[0] as f32
+        };
+        let dy = if horizontal {
+            0.
+        } else {
+            f32::from(local.y) - self.start[1] as f32
+        };
+        let mut min = [f32::NEG_INFINITY; 2];
+        let mut max = [f32::INFINITY; 2];
+        let group = self.group.as_ref().filter(|group| !group.is_empty())?;
+        let mut moves = Vec::with_capacity(group.len());
+        for hit in group {
+            let page = if page >= self.hit.page {
+                hit.page.checked_add(page - self.hit.page)?
+            } else {
+                hit.page.checked_sub(self.hit.page - page)?
+            };
+            let sheet = layout.pages.get(page)?;
+            let r = hit.rect;
+            // Apply the same limit to every drawing, keeping the set's spacing intact.
+            min[0] = min[0].max(12. - r.right());
+            min[1] = min[1].max(12. - r.bottom());
+            max[0] = max[0].min(sheet.w - 12. - r.x);
+            max[1] = max[1].min(sheet.h - 12. - r.y);
+            moves.push(MoveDrawing {
+                pos: hit.pos(),
+                source_page: hit.page,
+                page,
+                x: r.x,
+                y: r.y,
+            });
+        }
+        if min[0] > max[0] || min[1] > max[1] {
+            return None;
+        }
+        let dx = dx.clamp(min[0], max[0]);
+        let dy = dy.clamp(min[1], max[1]);
+        if dx == 0. && dy == 0. && page == self.hit.page {
+            return None;
+        }
+        for change in &mut moves {
+            change.x += dx;
+            change.y += dy;
+        }
+        Some(json!({"moves":moves}))
+    }
+
     fn change(&self, tab: &mut WordTab, at: Point<Pixels>, shift: bool) -> Option<Value> {
         let delta = at - self.grab;
-        if self.revision != tab.session.rev()
-            || self.selection != tab.session.sel
+        if !self.current(tab)
             || !tab.command_enabled(self.command())
             || delta.x.abs().max(delta.y.abs()) < px(2.)
         {
             return None;
         }
         let layout = tab.session.layout();
+        if self.group.is_some() {
+            return self.group_moves(tab, &layout, at, shift);
+        }
         let mut page = self.hit.page;
         let mut to = [
             self.start[0] + f64::from(f32::from(delta.x) / self.scale),
@@ -319,6 +509,8 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
                 return;
             };
             if event.pressed_button == Some(MouseButton::Left) {
+                let delta = event.position - drag.grab;
+                drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(2.);
                 let params = drag.change(tab, event.position, event.modifiers.shift);
                 if params != drag.params {
                     drag.params = params;
@@ -338,6 +530,7 @@ impl Editor {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
+        tab.picture.pointer_on_object = false;
         if tab.crop_active() {
             if tab.picture.crop_drag.is_some() {
                 tab.move_crop_drag(event.position);
@@ -354,6 +547,13 @@ impl Editor {
         cx.stop_propagation();
         if let Some(params) = drag.change(tab, event.position, event.modifiers.shift) {
             self.run_word(drag.command(), params, w, cx);
+        } else if drag.group.is_some()
+            && !drag.moved
+            && drag.current(tab)
+            && (event.position - drag.grab).magnitude() < 2.
+        {
+            tab.select_drawing(drag.hit.pos(), false);
+            w.notify_text_selection_changed(&self.focus);
         }
     }
 }

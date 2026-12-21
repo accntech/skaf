@@ -17,6 +17,7 @@ pub(super) fn screen_options(markup: bool, marks: bool) -> render::RenderOptions
 pub(super) enum PaintMode<'a> {
     Normal,
     Scrolling,
+    AppearanceChanged,
     Resizing,
     Preview(&'a WordDocument),
 }
@@ -57,6 +58,10 @@ impl Rasters {
         self.ready.get(&page)?.1.as_ref()
     }
 
+    pub fn is_pending(&self, page: usize) -> bool {
+        self.pending.contains_key(&page)
+    }
+
     pub fn retain(&mut self, keep: Range<usize>, cx: &mut App) {
         self.pending.retain(|i, _| keep.contains(i));
         self.ready.retain(|i, (_, image)| {
@@ -88,7 +93,7 @@ impl WordTab {
         cx: &mut Context<Editor>,
     ) {
         let resizing = matches!(mode, PaintMode::Resizing);
-        let scrolling = matches!(mode, PaintMode::Scrolling);
+        let background = matches!(mode, PaintMode::Scrolling | PaintMode::AppearanceChanged);
         let visible = self.stack.visible();
         let (doc, preview, keep) = if let PaintMode::Preview(doc) = mode {
             // Skip speculative adjacent pages while a new value can arrive every frame.
@@ -140,7 +145,7 @@ impl WordTab {
             {
                 continue;
             }
-            if on_screen && !scrolling {
+            if on_screen && !background {
                 // Opening a document or typing must paint the new text immediately.
                 let image = key.render(doc, sheet);
                 self.rasters.replace(i, key, image, cx);
@@ -175,6 +180,16 @@ impl WordTab {
                             .is_some_and(|(requested, _)| *requested == key)
                     {
                         tab.rasters.replace(i, key, image, cx);
+                        if tab.picture.raster_revision == Some(key.revision)
+                            && tab.stack.visible().all(|page| {
+                                tab.rasters
+                                    .ready
+                                    .get(&page)
+                                    .is_some_and(|(ready, _)| ready.revision == key.revision)
+                            })
+                        {
+                            tab.picture.raster_revision = None;
+                        }
                         if editor.words.active == Some(id) && tab.stack.visible().contains(&i) {
                             cx.notify();
                         }

@@ -57,7 +57,7 @@ impl Editor {
         let words = self.words.tabs.iter().map(|(&id, tab)| TabInfo {
             id: OpenDocument::Word(id),
             name: tab.name.clone(),
-            dirty: tab.session.dirty,
+            dirty: tab.needs_save(),
             pinned: self.document_strip.pinned.contains(&OpenDocument::Word(id)),
             zoom: Some(tab.zoom_percent()).filter(|z| *z > 0.),
         });

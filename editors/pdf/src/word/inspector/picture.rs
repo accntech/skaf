@@ -4,8 +4,25 @@ use skaf_docs::doc::para::InlineObject;
 
 use gpui_component::slider::{SliderEvent, SliderState};
 mod adjust;
+mod appearance;
 mod arrange;
 mod cropping;
+
+fn picture_choice(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    symbol: &str,
+    text: &'static str,
+) -> Button {
+    Button::new(id, label)
+        .outline()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(7.))
+        .child(icon(symbol, 18.))
+        .child(div().min_w_0().flex_1().truncate().child(text))
+        .child(icon("chevron-down", 13.))
+}
 
 #[derive(Default, Clone, Copy, PartialEq)]
 pub(in crate::word) enum PictureView {
@@ -111,6 +128,7 @@ pub(in crate::word) struct PictureInputs {
     sliders: [Entity<SliderState>; 3],
     pending: Option<Value>,
     preview: Option<Rc<WordPreview>>,
+    appearance: Option<appearance::Inputs>,
 }
 
 impl PictureInputs {
@@ -142,8 +160,12 @@ impl PictureInputs {
         if old.is_some_and(|form| form.revision == revision && form.unit == unit) {
             if let InlineObject::Image { crop, .. } = object {
                 let offsets = tab.crop_offsets().unwrap_or(*crop);
+                let look = tab.picture_look();
                 if let Some(form) = &mut tab.picture.inputs {
                     form.sync_offsets(offsets, w, cx);
+                    if let (Some(fields), Some(look)) = (&mut form.appearance, look) {
+                        fields.sync(look.appearance(), w, cx);
+                    }
                 }
             }
             return;
@@ -292,7 +314,11 @@ impl PictureInputs {
             .detach();
             slider
         });
+        let appearance = tab
+            .picture_look()
+            .map(|look| appearance::Inputs::new(look.appearance(), w, cx));
         tab.picture.inputs = Some(Self {
+            appearance,
             sliders,
             pending: None,
             preview: None,
@@ -344,12 +370,12 @@ impl Editor {
             .as_ref()
             .is_some_and(|form| form.source.is_some());
         let triggers = [
-            (PictureView::Properties, "word-picture-properties"),
-            (PictureView::Adjustments, "word-picture-adjust"),
-            (PictureView::Layers, "word-picture-layers"),
+            (PictureView::Properties, "word-picture-properties", 1.),
+            (PictureView::Adjustments, "word-picture-adjust", 1.18),
+            (PictureView::Layers, "word-picture-layers", 0.82),
         ]
-        .map(|(view, id)| {
-            action_button(
+        .map(|(view, id, weight)| {
+            let trigger = action_button(
                 id,
                 view.label(),
                 cx.listener(move |editor, _, _, cx| {
@@ -361,9 +387,10 @@ impl Editor {
                 }),
             )
             .enabled(view != PictureView::Adjustments || can_adjust)
-            .child(view.label())
+            .child(view.label());
+            (trigger, weight)
         });
-        ui::tabs::segmented(
+        ui::tabs::weighted_segmented(
             ("word-picture-tabs", document),
             "Picture Format",
             tab.picture.view as usize,
@@ -456,8 +483,8 @@ impl Editor {
                 return body
                     .child(section(
                         "word-picture-styles",
-                        "Styles & border",
-                        adjust::styles(self, tab, c, cx),
+                        "Appearance",
+                        appearance::controls(self, tab, c, cx),
                     ))
                     .child(section(
                         "word-picture-adjustments",
@@ -518,7 +545,7 @@ impl Editor {
         }
         let lock = action_button(
             "word-picture-lock",
-            "Lock aspect ratio",
+            "Link width and height",
             cx.listener(|editor, _, _, cx| {
                 if let Some(inputs) = editor
                     .word_mut()
@@ -533,8 +560,12 @@ impl Editor {
         .selected(form.lock)
         .debug_selector(|| "word-picture-lock".into())
         .tool_icon(
-            if form.lock { "lock" } else { "lock-open" },
-            "Lock aspect ratio",
+            if form.lock { "link-2" } else { "link-broken" },
+            if form.lock {
+                "Unlink width and height"
+            } else {
+                "Link width and height"
+            },
         );
         let turn = |id: &'static str, symbol, label, direction: &'static str| {
             action_button(
@@ -544,13 +575,7 @@ impl Editor {
                     editor.run_word("arrange.rotate", json!({"direction":direction}), w, cx);
                 }),
             )
-            .size(px(32.))
-            .child(
-                icon(symbol, ui::TOOL_ICON_SIZE).when(direction == "flipV", |icon| {
-                    icon.rotate(gpui::radians(std::f32::consts::FRAC_PI_2))
-                }),
-            )
-            .tip(label)
+            .tool_icon(symbol, label)
             .enabled(tab.command_enabled("arrange.rotate"))
             .debug_selector(move || id.into())
         };
@@ -577,26 +602,26 @@ impl Editor {
                             .gap(px(2.))
                             .child(turn(
                                 "word-picture-left",
-                                "rotate-ccw",
+                                "picture-rotate-left",
                                 "Rotate left 90°",
                                 "left",
                             ))
                             .child(turn(
                                 "word-picture-right",
-                                "rotate-cw",
+                                "picture-rotate-right",
                                 "Rotate right 90°",
                                 "right",
                             ))
                             .child(div().mx(px(3.)).w(px(1.)).h(px(18.)).bg(c.line))
                             .child(turn(
                                 "word-picture-flip-h",
-                                "move-horizontal",
+                                "flip-horizontal",
                                 "Flip horizontally",
                                 "flipH",
                             ))
                             .child(turn(
                                 "word-picture-flip-v",
-                                "move-horizontal",
+                                "flip-vertical",
                                 "Flip vertically",
                                 "flipV",
                             )),
@@ -604,74 +629,70 @@ impl Editor {
             );
         body.when_some(form.source.as_ref(), |s, source| {
             s.child(
-                row()
-                    .h(px(42.))
+                col()
                     .px(px(6.))
-                    .gap(px(6.))
+                    .pb(px(8.))
+                    .gap(px(4.))
                     .border_b_1()
                     .border_color(c.line)
-                    .child(icon("image", 16.).text_color(c.muted))
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .truncate()
-                            .text_size(px(12.))
-                            .child(source.clone()),
+                        row()
+                            .h(px(34.))
+                            .gap(px(6.))
+                            .child(icon("image", 16.).text_color(c.muted))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .child(source.clone()),
+                            )
+                            .child(
+                                action_button(
+                                    "word-picture-original",
+                                    "Restore original size",
+                                    cx.listener(|e, _, w, cx| {
+                                        e.run_word("picture.size", json!({"original":true}), w, cx)
+                                    }),
+                                )
+                                .enabled(tab.command_enabled("picture.size"))
+                                .tool_icon("actual-size", "Restore original size"),
+                            ),
                     )
                     .child(
-                        action_button(
-                            "word-picture-change",
-                            "Change picture",
-                            cx.listener(|e, _, w, cx| e.pick_word_picture(true, w, cx)),
-                        )
-                        .enabled(tab.command_enabled("picture.change"))
-                        .outline()
-                        .h(px(30.))
-                        .px(px(8.))
-                        .child("Change…"),
-                    )
-                    .child(
-                        action_button(
-                            "word-picture-original",
-                            "Restore original size",
-                            cx.listener(|e, _, w, cx| {
-                                e.run_word("picture.size", json!({"original":true}), w, cx)
-                            }),
-                        )
-                        .enabled(tab.command_enabled("picture.size"))
-                        .tool_icon("refresh-cw", "Restore original size"),
+                        row()
+                            .gap(px(6.))
+                            .child(
+                                action_button(
+                                    "word-picture-crop",
+                                    "Crop picture",
+                                    cx.listener(|editor, _, w, cx| editor.begin_crop(w, cx)),
+                                )
+                                .debug_selector(|| "word-picture-crop".into())
+                                .enabled(tab.command_enabled("picture.crop"))
+                                .outline()
+                                .flex_1()
+                                .labeled("crop", "Crop"),
+                            )
+                            .child(
+                                action_button(
+                                    "word-picture-change",
+                                    "Replace picture",
+                                    cx.listener(|e, _, w, cx| e.pick_word_picture(true, w, cx)),
+                                )
+                                .enabled(tab.command_enabled("picture.change"))
+                                .outline()
+                                .flex_1()
+                                .labeled("replace", "Replace…"),
+                            ),
                     ),
             )
         })
         .child(section("word-picture-transform", "Transform", transform))
-        .when(form.source.is_some(), |s| {
-            s.child(
-                div()
-                    .px(px(6.))
-                    .py(px(8.))
-                    .border_b_1()
-                    .border_color(c.line)
-                    .child(
-                        action_button(
-                            "word-picture-crop",
-                            "Crop picture",
-                            cx.listener(|editor, _, w, cx| editor.begin_crop(w, cx)),
-                        )
-                        .debug_selector(|| "word-picture-crop".into())
-                        .enabled(tab.command_enabled("picture.crop"))
-                        .outline()
-                        .h(px(32.))
-                        .w_full()
-                        .gap(px(6.))
-                        .child(icon("crop", 16.))
-                        .child("Crop picture"),
-                    ),
-            )
-        })
         .child(section(
             "word-picture-arrange",
-            "Arrange",
+            "Text layout",
             arrange::arrange(self, tab, c, cx),
         ))
         .child(section("word-picture-accessibility", "Accessibility", {

@@ -144,6 +144,20 @@
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
     },
     {
+      "name": "wordcraft-engine",
+      "version": "0.21.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/wordcraft",
+      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
+      "path": "crates/engine",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "589da0b845e89bc9dbd94e1fec899ec5acdaac4471934e159e3563769ed411de",
+      "patch_sha256": "2dce7b3dbd190ee83455ea7f41f44aa6a621975707ee928055e8c183bdedef64"
+    },
+    {
       "name": "wordcraft-layout",
       "version": "0.21.0",
       "source": "git",
@@ -224,13 +238,6 @@
       "name": "nexaccess-atspi-common",
       "source": "crates.io",
       "version": "0.2.1"
-    },
-    {
-      "name": "wordcraft-engine",
-      "version": "0.21.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/wordcraft",
-      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063"
     }
   ]
 }

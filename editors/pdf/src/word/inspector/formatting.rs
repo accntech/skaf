@@ -1,6 +1,25 @@
 //! Paragraph formatting and section settings.
 use super::*;
-use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::{
+    Side,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+};
+
+pub(super) fn word_choice_button(
+    id: &'static str,
+    label: &str,
+    current: impl Into<SharedString>,
+) -> Button {
+    let current = current.into();
+    Button::new(id, format!("{label}, {current}"))
+        .outline()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(8.))
+        .justify_between()
+        .child(div().min_w_0().truncate().child(current))
+        .child(ui::icon("chevron-down", 13.))
+}
 
 impl Editor {
     pub(super) fn word_format_controls(
@@ -359,35 +378,53 @@ impl Editor {
         choices: Vec<(String, Value, bool)>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
+        self.word_choice_menu(
+            word_choice_button(id, label, current),
+            (label, Side::Left),
+            command,
+            move |_, _| {
+                choices
+                    .iter()
+                    .map(|(label, params, checked)| {
+                        (
+                            PopupMenuItem::new(label.clone()).checked(*checked),
+                            params.clone(),
+                        )
+                    })
+                    .collect()
+            },
+            cx,
+        )
+    }
+
+    pub(super) fn word_choice_menu(
+        &self,
+        trigger: Button,
+        (label, check_side): (&'static str, Side),
+        command: &'static str,
+        items: impl Fn(&mut Window, &mut Context<PopupMenu>) -> Vec<(PopupMenuItem, Value)> + 'static,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
         let weak = cx.weak_entity();
         let tab_id = self.words.active;
-        Button::new(id, format!("{label}, {current}"))
-            .outline()
+        trigger
             .enabled(self.word_command_enabled(command))
-            .h(px(32.))
-            .px(px(8.))
-            .gap(px(8.))
-            .justify_between()
-            .child(div().min_w_0().truncate().child(current))
-            .child(ui::icon("chevron-down", 13.))
-            .dropdown_menu(move |menu, _, _| {
+            .dropdown_menu(move |menu, window, cx| {
+                let items = items(window, cx);
                 let mut menu = menu
                     .accessibility_label(label)
+                    .check_side(check_side)
                     .max_h(px(300.))
-                    .scrollable(choices.len() > 1);
-                for (label, params, checked) in &choices {
-                    let (weak, params) = (weak.clone(), params.clone());
-                    menu = menu.item(
-                        PopupMenuItem::new(label.clone())
-                            .checked(*checked)
-                            .on_click(move |_, w, cx| {
-                                _ = weak.update(cx, |this, cx| {
-                                    if this.words.active == tab_id {
-                                        this.run_word(command, params.clone(), w, cx);
-                                    }
-                                });
-                            }),
-                    );
+                    .scrollable(items.len() > 1);
+                for (item, params) in items {
+                    let weak = weak.clone();
+                    menu = menu.item(item.on_click(move |_, w, cx| {
+                        _ = weak.update(cx, |this, cx| {
+                            if this.words.active == tab_id {
+                                this.run_word(command, params.clone(), w, cx);
+                            }
+                        });
+                    }));
                 }
                 menu
             })

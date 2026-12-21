@@ -1,30 +1,31 @@
 //! Text flow and object selection for the Picture Format inspector.
 use super::*;
+use gpui_component::{Side, menu::PopupMenuItem};
 use skaf_docs::doc::{
     StoryRef,
     para::{Anchor, InlineObject, Wrap, WrapText},
 };
 
-const WRAP_MODES: [(Wrap, &str); 7] = [
-    (Wrap::Inline, "In line with text"),
-    (Wrap::Square, "Square"),
-    (Wrap::Tight, "Tight"),
-    (Wrap::Through, "Through"),
-    (Wrap::TopAndBottom, "Top and bottom"),
-    (Wrap::BehindText, "Behind text"),
-    (Wrap::InFrontOfText, "In front of text"),
+const WRAP_MODES: [(Wrap, &str, &str); 7] = [
+    (Wrap::Inline, "In line with text", "wrap-inline"),
+    (Wrap::Square, "Square", "wrap-square"),
+    (Wrap::Tight, "Tight", "wrap-tight"),
+    (Wrap::Through, "Through", "wrap-through"),
+    (Wrap::TopAndBottom, "Top and bottom", "wrap-top-bottom"),
+    (Wrap::BehindText, "Behind text", "wrap-behind"),
+    (Wrap::InFrontOfText, "In front of text", "wrap-front"),
 ];
 
-const POSITIONS: [(&str, &str); 9] = [
-    ("topLeft", "Top left"),
-    ("topCenter", "Top center"),
-    ("topRight", "Top right"),
-    ("middleLeft", "Middle left"),
-    ("middleCenter", "Middle center"),
-    ("middleRight", "Middle right"),
-    ("bottomLeft", "Bottom left"),
-    ("bottomCenter", "Bottom center"),
-    ("bottomRight", "Bottom right"),
+const POSITIONS: [(&str, &str, &str); 9] = [
+    ("topLeft", "Top left", "position-top-left"),
+    ("topCenter", "Top center", "position-top-center"),
+    ("topRight", "Top right", "position-top-right"),
+    ("middleLeft", "Middle left", "position-middle-left"),
+    ("middleCenter", "Middle center", "position-middle-center"),
+    ("middleRight", "Middle right", "position-middle-right"),
+    ("bottomLeft", "Bottom left", "position-bottom-left"),
+    ("bottomCenter", "Bottom center", "position-bottom-center"),
+    ("bottomRight", "Bottom right", "position-bottom-right"),
 ];
 
 fn property(label: &'static str, control: impl IntoElement, c: Colors) -> Div {
@@ -48,10 +49,17 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
         return div();
     };
 
-    let wrap = WRAP_MODES
-        .iter()
-        .find(|(mode, _)| *mode == float.wrap)
-        .map_or("In line with text", |(_, label)| *label);
+    let (_, wrap, symbol) = WRAP_MODES
+        .into_iter()
+        .find(|(mode, _, _)| *mode == float.wrap)
+        .unwrap_or(WRAP_MODES[0]);
+    let current_wrap = float.wrap;
+    let wrap_trigger = picture_choice(
+        "word-picture-wrap",
+        format!("Wrap text, {wrap}"),
+        symbol,
+        wrap,
+    );
     let choice = |id, label, current: &str, command, choices| {
         editor.word_choice(id, label, current.into(), command, choices, cx)
     };
@@ -82,16 +90,25 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
     col()
         .gap(px(4.))
         .child(property(
-            "Wrap",
-            choice(
-                "word-picture-wrap",
-                "Wrap text",
-                wrap,
+            "Wrap text",
+            editor.word_choice_menu(
+                wrap_trigger,
+                ("Wrap text", Side::Right),
                 "arrange.wrap",
-                WRAP_MODES
-                    .into_iter()
-                    .map(|(mode, label)| (label.into(), json!({"wrap":mode}), mode == float.wrap))
-                    .collect(),
+                move |_, _| {
+                    WRAP_MODES
+                        .into_iter()
+                        .map(|(mode, label, symbol)| {
+                            (
+                                PopupMenuItem::new(label)
+                                    .icon(icon(symbol, 20.))
+                                    .checked(mode == current_wrap),
+                                json!({"wrap":mode}),
+                            )
+                        })
+                        .collect()
+                },
+                cx,
             ),
             c,
         ))
@@ -122,29 +139,56 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
         )
         .child(property(
             "Position",
-            choice(
-                "word-picture-position",
-                "Position within margins",
-                "Choose position",
+            editor.word_choice_menu(
+                picture_choice(
+                    "word-picture-position",
+                    "Position within margins",
+                    "position",
+                    "Choose position",
+                ),
+                ("Position within margins", Side::Left),
                 "arrange.position",
-                POSITIONS
-                    .into_iter()
-                    .map(|(preset, label)| (label.into(), json!({"preset":preset}), false))
-                    .collect(),
+                |_, _| {
+                    POSITIONS
+                        .into_iter()
+                        .map(|(preset, label, symbol)| {
+                            (
+                                PopupMenuItem::new(label).icon(icon(symbol, 20.)),
+                                json!({"preset":preset}),
+                            )
+                        })
+                        .collect()
+                },
+                cx,
             ),
             c,
         ))
         .child(property(
             "Align",
-            choice(
-                "word-picture-align",
-                "Align horizontally to margins",
-                "Choose alignment",
-                "arrange.align",
-                [("left", "Left"), ("center", "Center"), ("right", "Right")]
-                    .into_iter()
-                    .map(|(value, label)| (label.into(), json!({"value":value}), false))
-                    .collect(),
+            row().gap(px(4.)).children(
+                [
+                    ("left", "Align left to the margin", "object-align-left"),
+                    (
+                        "center",
+                        "Center between the margins",
+                        "object-align-center",
+                    ),
+                    ("right", "Align right to the margin", "object-align-right"),
+                ]
+                .into_iter()
+                .map(|(value, label, symbol)| {
+                    action_button(
+                        (ElementId::from("word-picture-align"), value),
+                        label,
+                        cx.listener(move |editor, _, w, cx| {
+                            editor.run_word("arrange.align", json!({"value": value}), w, cx);
+                        }),
+                    )
+                    .enabled(tab.command_enabled("arrange.align"))
+                    .outline()
+                    .tool_icon(symbol, label)
+                    .flex_1()
+                }),
             ),
             c,
         ))
@@ -190,10 +234,10 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
     } else if frame.is_some_and(|float| float.hidden) {
         Some("Show the selected object to change its layer order.")
     } else if wrap == Some(Wrap::Inline) {
-        Some("This object is in line with text. Choose a text placement below to make it float.")
+        Some("Choose a text placement below to make this object float.")
     } else {
         Some(
-            "Layer order needs another floating object in the same paragraph and on the same side of the text.",
+            "Requires two floating objects in the same paragraph and on the same side of the text.",
         )
     };
     let layer_rows = session
@@ -237,6 +281,7 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                 object.alt_text().to_owned()
             };
             let hidden = object.frame().is_some_and(|(_, _, float)| float.hidden);
+            let locked = skaf_docs::drawing::is_locked(session, &pos);
             action_button(
                 ("word-picture-layer", index),
                 name.clone(),
@@ -249,15 +294,21 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                     {
                         return;
                     }
-                    let command = if event.modifiers().shift {
-                        "select.addObject"
+                    if event.modifiers().shift || event.modifiers().secondary(cx) {
+                        editor.end_word_input();
+                        if let Some(tab) = editor.word_mut() {
+                            tab.select_drawing(pos.clone(), true);
+                            tab.session.close_typing();
+                        }
+                        w.focus(&editor.focus, cx);
+                        w.notify_text_selection_changed(&editor.focus);
+                        cx.notify();
                     } else {
                         if let Some(tab) = editor.word_mut() {
                             tab.session.also_selected.clear();
                         }
-                        "select.objects"
-                    };
-                    editor.run_word(command, json!({"index":index}), w, cx);
+                        editor.run_word("select.objects", json!({"index":index}), w, cx);
+                    }
                 }),
             )
             .selected(picked)
@@ -267,8 +318,21 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
             .px(px(6.))
             .gap(px(7.))
             .justify_start()
-            .child(icon(symbol, 15.).text_color(c.muted))
+            .child(
+                div()
+                    .flex_none()
+                    .size(px(22.))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(4.))
+                    .bg(c.soft)
+                    .child(icon(symbol, 15.).text_color(c.muted)),
+            )
             .child(div().min_w_0().flex_1().truncate().child(name))
+            .when(locked, |button| {
+                button.child(icon("lock", 14.).text_color(c.muted))
+            })
             .when(hidden, |button| {
                 button.child(icon("eye-off", 14.).text_color(c.muted))
             })
@@ -345,12 +409,16 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                                     cx,
                                 )
                                 .outline()
+                                .gap(px(5.))
+                                .child(icon("wrap-front", 17.))
                                 .selected(wrap == Some(Wrap::InFrontOfText)),
                         )
                         .child(
                             editor
                                 .word_tool("Behind text", "arrange.sendBackward", json!({}), cx)
                                 .outline()
+                                .gap(px(5.))
+                                .child(icon("wrap-behind", 17.))
                                 .selected(wrap == Some(Wrap::BehindText)),
                         ),
                 ),

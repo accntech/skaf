@@ -759,7 +759,12 @@ impl Editor {
         }
     }
 
-    fn pick_word_picture(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn pick_word_picture(
+        &mut self,
+        replace: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(tab) = self.word() else { return };
         let input = tab.inspector_find.entity_id();
         let revision = tab.session.rev();

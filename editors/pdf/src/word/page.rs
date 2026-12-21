@@ -84,16 +84,19 @@ impl Editor {
         &mut self,
         page: usize,
         point: Point<Pixels>,
-        extend: bool,
+        modifiers: Modifiers,
         clicks: usize,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let shortcut = modifiers.secondary(cx);
+        let extend = clicks == 0 || modifiers.shift;
         let Some(tab) = self.word_mut() else { return };
         if tab.crop_active()
             || tab.ruler_drag.is_some()
             || tab.picture.drag.is_some()
             || tab.transforming_table()
+            || (clicks == 0 && tab.picture.pointer_on_object)
         {
             return;
         }
@@ -101,24 +104,19 @@ impl Editor {
         let layout = tab.session.layout();
         let x = f32::from(p.x) / tab.stack.scale;
         let y = f32::from(p.y) / tab.stack.scale;
-        let picture = if clicks == 0 {
-            None
-        } else {
-            tab.pick_picture(&layout, page, point, p, extend)
-        };
-        let text = picture.is_none();
-        if let Some(selection) = picture.or_else(|| {
-            let pos = layout.hit(page, x, y, tab.session.story())?;
+        let text =
+            clicks == 0 || !tab.pick_picture(&layout, page, point, p, modifiers.shift, shortcut);
+        tab.picture.pointer_on_object = !text;
+        if text {
+            let Some(pos) = layout.hit(page, x, y, tab.session.story()) else {
+                return;
+            };
             let mut selection = Selection::caret(pos);
             if extend && tab.session.sel.anchor.story == selection.focus.story {
                 selection.anchor = tab.session.sel.anchor.clone();
             }
-            Some(selection)
-        }) {
             tab.session.also_selected.clear();
-            if text
-                && (selection.focus.path.cell().is_some()
-                    || tab.session.sel.anchor.path.cell().is_some())
+            if selection.focus.path.cell().is_some() || tab.session.sel.anchor.path.cell().is_some()
             {
                 // The engine widens drags across cells to a rectangular cell selection
                 // and clears even a single empty selected cell on the next click.
@@ -129,7 +127,7 @@ impl Editor {
             } else {
                 tab.session.set_selection(selection);
             }
-            if text && clicks > 0 {
+            if clicks > 0 {
                 tab.restore_picture_panel();
                 // A click in the margin can resolve to the nearest cell's text.
                 // Open the inspector only for a hit inside the actual cell.
@@ -143,29 +141,29 @@ impl Editor {
                     tab.restore_table_panel();
                 }
             }
-            tab.reveal = None;
-            tab.view.page = page;
-            tab.session.page_hint = page;
-            tab.session.close_typing();
-            tab.input_epoch = tab.input_epoch.wrapping_add(1);
-            tab.composition = None;
-            tab.preedit.clear();
-            if text && clicks >= 2 {
-                self.run_word(
-                    if clicks == 2 {
-                        "select.word"
-                    } else {
-                        "select.paragraph"
-                    },
-                    serde_json::json!({}),
-                    w,
-                    cx,
-                );
-            }
-            w.focus(&self.focus, cx);
-            w.notify_text_selection_changed(&self.focus);
-            cx.notify();
         }
+        tab.reveal = None;
+        tab.view.page = page;
+        tab.session.page_hint = page;
+        tab.session.close_typing();
+        tab.input_epoch = tab.input_epoch.wrapping_add(1);
+        tab.composition = None;
+        tab.preedit.clear();
+        if text && clicks >= 2 {
+            self.run_word(
+                if clicks == 2 {
+                    "select.word"
+                } else {
+                    "select.paragraph"
+                },
+                serde_json::json!({}),
+                w,
+                cx,
+            );
+        }
+        w.focus(&self.focus, cx);
+        w.notify_text_selection_changed(&self.focus);
+        cx.notify();
     }
 
     pub(crate) fn word_body(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -244,6 +242,7 @@ impl Editor {
         let caret = layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint);
         let canvas_size = size(px(canvas_width), canvas_height);
         let picture = tab.picture_hit(&layout, sel);
+        let multi_select = !tab.session.also_selected.is_empty();
         let crop_hit = picture.as_ref().filter(|_| cropping);
         tab.stack.set_crop(&layout, crop_hit);
         if !cropping {
@@ -265,8 +264,11 @@ impl Editor {
         }
         let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
         let resizing = resizing || tab.animate_zoom;
+        let appearance_changed = tab.picture.raster_revision == Some(tab.session.rev());
         let mode = if let Some(frame) = &preview {
             PaintMode::Preview(&frame.doc)
+        } else if appearance_changed {
+            PaintMode::AppearanceChanged
         } else if resizing {
             PaintMode::Resizing
         } else if scrolling {
@@ -285,6 +287,35 @@ impl Editor {
         }
         let scale = tab.stack.scale;
         let visible = tab.stack.visible();
+        let mut drawing_outlines = BTreeMap::<usize, Vec<AnyElement>>::new();
+        if multi_select && !cropping {
+            let objects = layout.object_index();
+            let moved = preview.as_ref().and_then(|_| tab.moved_drawing_hits());
+            let hits: Vec<_> = moved.as_ref().map_or_else(
+                || {
+                    picture
+                        .iter()
+                        .chain(
+                            tab.session
+                                .also_selected
+                                .iter()
+                                .filter_map(|pos| objects.object(pos, tab.session.page_hint)),
+                        )
+                        .collect()
+                },
+                |hits| hits.iter().collect(),
+            );
+            for (index, hit) in hits
+                .into_iter()
+                .enumerate()
+                .filter(|(_, hit)| visible.contains(&hit.page))
+            {
+                drawing_outlines
+                    .entry(hit.page)
+                    .or_default()
+                    .push(tab.drawing_outline(hit, index));
+            }
+        }
         let crop_layer = crop_hit
             .filter(|hit| visible.contains(&hit.page))
             .map(|hit| {
@@ -297,7 +328,11 @@ impl Editor {
         };
         let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
         let cells = tab.session.cell_range();
-        if !cropping && (!sel.is_collapsed() || cells.is_some()) && picture.is_none() {
+        if !cropping
+            && (!sel.is_collapsed() || cells.is_some())
+            && picture.is_none()
+            && !multi_select
+        {
             let rects = if let Some(range) = cells {
                 skaf_docs::table_mouse::cell_rects(&layout, doc, range)
             } else {
@@ -376,6 +411,9 @@ impl Editor {
             .clone()
             .filter(|&i| !rows.contains(&i) && tab.rasters.image(i).is_none());
         for i in rows.clone().chain(missing) {
+            if appearance_changed && tab.rasters.is_pending(i) {
+                continue;
+            }
             let target = &layout.pages[i];
             let density = 160. / target.w.max(target.h);
             let key = (rev, i, density.to_bits(), marks, markup);
@@ -438,10 +476,13 @@ impl Editor {
             if preview.is_none() {
                 paper = paper.children(links::targets(&layout.pages[i], i, scale, id, rev, cx));
             }
-            if picture.is_none() && (preview.is_none() || tab.transforming_table()) {
+            if picture.is_none() && !multi_select && (preview.is_none() || tab.transforming_table())
+            {
                 paper = paper.children(tab.table_grips(i, doc, &layout, &mut columns, cx));
             }
-            if let Some(hit) = picture.as_ref().filter(|hit| hit.page == i) {
+            if multi_select {
+                paper = paper.children(drawing_outlines.remove(&i).unwrap_or_default());
+            } else if let Some(hit) = picture.as_ref().filter(|hit| hit.page == i) {
                 paper = paper.children(tab.picture_overlay(hit, &layout));
             }
             paper = paper
@@ -453,7 +494,7 @@ impl Editor {
                         s.word_pointer(
                             i,
                             event.position,
-                            event.modifiers.shift,
+                            event.modifiers,
                             event.click_count,
                             w,
                             cx,
@@ -462,7 +503,7 @@ impl Editor {
                 )
                 .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
                     if event.pressed_button == Some(MouseButton::Left) {
-                        s.word_pointer(i, event.position, true, 0, w, cx);
+                        s.word_pointer(i, event.position, event.modifiers, 0, w, cx);
                     }
                 }));
             if caret.is_some_and(|k| k.page == i)
@@ -494,7 +535,7 @@ impl Editor {
                     );
                 }
             }
-            stack = stack.child(paper);
+            stack = stack.child(picture::context_menu(paper, id, i, cx));
         }
         if let Some(tool) = table_tool.filter(|_| show_cursor) {
             let sheets = tab.stack.visible().map(|i| tab.stack.sheet(i)).collect();

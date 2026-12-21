@@ -209,7 +209,16 @@ impl WordTab {
         else {
             return false;
         };
-        let original = *crop;
+        let stored = skaf_docs::picture_appearance::crop_geometry(&self.session);
+        let (original, fraction) = stored.unwrap_or_else(|| {
+            (
+                *crop,
+                [
+                    (1. - crop[0] - crop[2]).max(0.05),
+                    (1. - crop[1] - crop[3]).max(0.05),
+                ],
+            )
+        });
         let fallback = (*w, *h);
         let (width, height) = self
             .session
@@ -221,19 +230,19 @@ impl WordTab {
             selection: self.session.sel.clone(),
             original,
             offsets: original,
-            full: [
-                width / (1. - original[0] - original[2]).max(0.05),
-                height / (1. - original[1] - original[3]).max(0.05),
-            ],
+            full: [width / fraction[0], height / fraction[1]],
             ratio: None,
             source: None,
             overflow: None,
         };
-        if original != [0.; 4] {
-            let Some((doc, selection, layout)) = self
-                .session
-                .preview_layout("picture.crop", &draft.params([0.; 4]))
-            else {
+        if stored.is_some() || original != [0.; 4] {
+            let preview = if stored.is_some() {
+                skaf_docs::picture_appearance::preview_crop_source(&mut self.session)
+            } else {
+                self.session
+                    .preview_layout("picture.crop", &draft.params([0.; 4]))
+            };
+            let Some((doc, selection, layout)) = preview else {
                 return false;
             };
             draft.source = Some(Rc::new(WordPreview {
@@ -252,6 +261,16 @@ impl WordTab {
 
 impl Editor {
     pub(super) fn begin_crop(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(tab) = self.word_mut()
+            && tab
+                .picture
+                .look
+                .as_ref()
+                .is_some_and(|pending| pending.current(tab))
+        {
+            tab.picture.look.as_mut().unwrap().crop = true;
+            return;
+        }
         if self.word_mut().is_some_and(WordTab::start_crop) {
             w.focus(&self.focus, cx);
             cx.notify();
