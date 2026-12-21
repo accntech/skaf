@@ -52,8 +52,8 @@ fn independent_authors_merge_concurrent_paragraph_edits() -> Result<()> {
     let mut bob_editor = Session::new(bob_doc);
     assert_paragraphs(&alice_editor.doc, ORIGINAL_INTRO, ORIGINAL_CONCLUSION);
     assert_paragraphs(&bob_editor.doc, ORIGINAL_INTRO, ORIGINAL_CONCLUSION);
-    assert!(alice.sync(&alice_editor.doc)?.is_none());
-    assert!(bob.sync(&bob_editor.doc)?.is_none());
+    assert!(alice.poll()?.is_none());
+    assert!(bob.poll()?.is_none());
 
     // Both edits are based on the initial shared version.
     replace_text(&mut alice_editor, ORIGINAL_INTRO, ALICE_INTRO)?;
@@ -67,11 +67,11 @@ fn independent_authors_merge_concurrent_paragraph_edits() -> Result<()> {
         .context("Bob should receive the merged document")?;
     assert_paragraphs(&bob_merged, ALICE_INTRO, BOB_CONCLUSION);
     let alice_merged = alice
-        .sync(&alice_editor.doc)?
+        .poll()?
         .context("Alice should receive Bob's published edit")?;
     assert_paragraphs(&alice_merged, ALICE_INTRO, BOB_CONCLUSION);
-    assert!(alice.sync(&alice_merged)?.is_none());
-    assert!(bob.sync(&bob_merged)?.is_none());
+    assert!(alice.poll()?.is_none());
+    assert!(bob.poll()?.is_none());
 
     let bytes = fs::read(&working)?;
     let (_, reopened) = Storage::open(&working, bytes.clone())?;
@@ -171,5 +171,30 @@ fn busy_session_can_retry_and_invalid_remote_is_never_replaced() -> Result<()> {
     assert!(peer.sync(&editor.doc).is_err());
     assert_eq!(fs::read(&working)?, b"invalid remote");
     assert_paragraphs(&editor.doc, ALICE_INTRO, BOB_CONCLUSION);
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn detects_same_size_remote_replacement_with_original_mtime() -> Result<()> {
+    use std::fs::FileTimes;
+
+    let root = tempfile::tempdir()?;
+    let folder = root.path().join("Replaced.skaflive");
+    let (mut peer, _) = Peer::create(&folder, &original_document()?)?;
+    let working = folder.join("Working.docx");
+    let meta = fs::metadata(&working)?;
+    assert!(peer.poll()?.is_none());
+    assert!(peer.poll()?.is_none());
+
+    let replacement = root.path().join("Replacement.docx");
+    fs::write(&replacement, vec![0; usize::try_from(meta.len())?])?;
+    OpenOptions::new()
+        .write(true)
+        .open(&replacement)?
+        .set_times(FileTimes::new().set_modified(meta.modified()?))?;
+    fs::rename(&replacement, &working)?;
+    assert_eq!(fs::metadata(&working)?.modified()?, meta.modified()?);
+    assert!(peer.poll().is_err());
     Ok(())
 }

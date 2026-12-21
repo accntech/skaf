@@ -98,6 +98,9 @@ impl Editor {
         }
         self.add_word(Storage::default(), doc, w, cx);
         let Some(id) = self.words.active else { return };
+        let Some(mut synced_rev) = self.word().map(|tab| tab.session.rev()) else {
+            return;
+        };
         let worker = cx.spawn_in(w, async move |this, cx| {
             loop {
                 cx.background_executor()
@@ -112,7 +115,9 @@ impl Editor {
                         {
                             return None;
                         }
-                        Some((tab.session.rev(), tab.session.doc.clone()))
+                        let rev = tab.session.rev();
+                        let doc = (rev != synced_rev).then(|| tab.session.doc.clone());
+                        Some((rev, doc))
                     })
                 }) else {
                     break;
@@ -120,7 +125,10 @@ impl Editor {
                 let Some((rev, doc)) = snapshot else { continue };
                 let (next, result) = cx
                     .background_spawn(async move {
-                        let result = peer.sync(&doc);
+                        let result = match doc {
+                            Some(doc) => peer.sync(&doc),
+                            None => peer.poll(),
+                        };
                         (peer, result)
                     })
                     .await;
@@ -131,13 +139,24 @@ impl Editor {
                 }) {
                     continue;
                 }
-                let Ok(Ok(true)) = cx.update(|w, cx| {
+                let Ok(Ok(Some(next_rev))) = cx.update(|w, cx| {
                     this.update(cx, |editor, cx| {
-                        editor.apply_live_result(id, rev, result, w, cx)
+                        let remote = matches!(result, Ok(Some(_)));
+                        if !editor.apply_live_result(id, rev, result, w, cx) {
+                            return None;
+                        }
+                        // A read-only poll or a local save acknowledges the
+                        // captured revision. Installing a remote copy creates a new one.
+                        if remote {
+                            editor.words.tabs.get(&id).map(|tab| tab.session.rev())
+                        } else {
+                            Some(rev)
+                        }
                     })
                 }) else {
                     break;
                 };
+                synced_rev = next_rev;
             }
         });
         if let Some(tab) = self.word_mut() {

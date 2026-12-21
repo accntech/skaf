@@ -6,18 +6,53 @@ use std::{
     fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
 };
 use wordcraft_engine::io;
 
 const WORKING: &str = "Working.docx";
 const MARKER: &str = ".skaf-live-v1";
 const LIMIT: u64 = 32 * 1024 * 1024;
+const VERIFY_INTERVAL: Duration = Duration::from_secs(30);
 
 pub struct Peer {
     folder: PathBuf,
     base: Document,
     storage: Storage,
     marker: io::FileStamp,
+    verified: Option<(WorkingStamp, Instant)>,
+}
+
+/// A cheap check for the read-only poll. The inode catches atomic replacement
+/// and ctime catches in-place writes that restore the original mtime on Unix.
+#[derive(PartialEq, Eq)]
+struct WorkingStamp {
+    len: u64,
+    modified: SystemTime,
+    created: Option<SystemTime>,
+    #[cfg(unix)]
+    inode: (u64, u64),
+    #[cfg(unix)]
+    changed: (i64, i64),
+}
+
+impl WorkingStamp {
+    fn read(path: &Path) -> Result<Option<Self>> {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        let meta = path.symlink_metadata()?;
+        ensure!(meta.is_file(), "Expected a regular working copy.");
+        ensure!(meta.len() <= LIMIT, "Live copies must be at most 32 MiB.");
+        Ok(meta.modified().ok().map(|modified| Self {
+            len: meta.len(),
+            modified,
+            created: meta.created().ok(),
+            #[cfg(unix)]
+            inode: (meta.dev(), meta.ino()),
+            #[cfg(unix)]
+            changed: (meta.ctime(), meta.ctime_nsec()),
+        }))
+    }
 }
 
 fn check_folder(folder: &Path) -> Result<()> {
@@ -96,6 +131,7 @@ impl Peer {
                 base,
                 storage,
                 marker,
+                verified: None,
             },
             doc,
         ))
@@ -108,6 +144,15 @@ impl Peer {
     /// Every writer locks the stable marker, not the DOCX inode replaced
     /// during save. The final stamp/byte check also covers nonparticipants.
     pub fn sync(&mut self, local: &Document) -> Result<Option<Document>> {
+        self.exchange(Some(local))
+    }
+
+    /// Check for a remote update when the editor still has the last synced revision.
+    pub fn poll(&mut self) -> Result<Option<Document>> {
+        self.exchange(None)
+    }
+
+    fn exchange(&mut self, local: Option<&Document>) -> Result<Option<Document>> {
         let marker = self.folder.join(MARKER);
         ensure!(
             self.folder.symlink_metadata()?.is_dir()
@@ -121,17 +166,40 @@ impl Peer {
             TryLockError::Error(e) => e,
         })?;
         let path = self.folder.join(WORKING);
+        let stamp = if local.is_none() {
+            let stamp = WorkingStamp::read(&path)?;
+            if let Some((verified, when)) = &self.verified
+                && stamp.as_ref() == Some(verified)
+                && when.elapsed() < VERIFY_INTERVAL
+            {
+                return Ok(None);
+            }
+            stamp
+        } else {
+            None
+        };
+        self.verified = None;
         let bytes = read_copy(&path)?;
-        let edited = *local != self.base;
+        // Only cache metadata observed on both sides of a read. A periodic
+        // byte comparison also covers filesystems with coarse timestamps.
+        let verified = if let Some(stamp) = stamp
+            && WorkingStamp::read(&path)?.as_ref() == Some(&stamp)
+        {
+            Some((stamp, Instant::now()))
+        } else {
+            None
+        };
+        let edited = local.filter(|doc| **doc != self.base);
         if self.storage.matches_original(&bytes) {
-            if edited {
+            if let Some(local) = edited {
                 self.storage.save_live(&path, local, LIMIT)?;
                 self.base = local.clone();
             }
+            self.verified = verified;
             return Ok(None);
         }
         let (mut storage, mut remote) = open_copy(&path, bytes)?;
-        if edited {
+        if let Some(local) = edited {
             // Word normalizes some properties during serialization. Compare
             // remote changes with the persisted base and local edits with
             // the original in-memory base, without confusing the two.
@@ -141,6 +209,7 @@ impl Peer {
         }
         self.storage = storage;
         self.base = remote.clone();
+        self.verified = verified;
         Ok(Some(remote))
     }
 }
