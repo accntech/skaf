@@ -16,12 +16,22 @@ use skaf_docs::{
     layout::{DocLayout, hit::ObjectHit},
 };
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+pub(super) enum AlignTarget {
+    #[default]
+    Margins,
+    Selection,
+    KeyObject,
+}
+
 #[derive(Default)]
 pub(super) struct State {
     selected: Option<Pos>,
     previous: Option<(DocsPanel, bool, ScrollHandle)>,
     pub(super) view: inspector::PictureView,
     pub(super) toggled: BTreeSet<&'static str>,
+    pub(super) align_target: AlignTarget,
+    pub(super) key_object: Option<(Pos, u64)>,
     pub(super) inputs: Option<inspector::PictureInputs>,
     pub(super) look: Option<look::Pending>,
     pub(super) raster_revision: Option<u64>,
@@ -44,6 +54,7 @@ pub(super) struct Drag {
     selection: Selection,
     params: Option<Value>,
     preview: Option<Rc<WordPreview>>,
+    settle: Option<Task<()>>,
     moved: bool,
 }
 
@@ -62,7 +73,63 @@ fn picture_selection(pos: Pos) -> Selection {
     selection
 }
 
+pub(super) fn cursor_layer(
+    id: WordId,
+    page: usize,
+    layout: Arc<DocLayout>,
+    cx: &Context<Editor>,
+) -> AnyElement {
+    let editor = cx.weak_entity();
+    gpui::canvas(
+        |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
+        move |bounds, hitbox, w, cx| {
+            let cursor_at = move |point, cx: &App| {
+                let editor = editor.upgrade()?;
+                let editor = editor.read(cx);
+                if editor.words.active != Some(id) || editor.dialog.is_some() {
+                    return None;
+                }
+                editor
+                    .word()?
+                    .drawing_cursor(&layout, page, point - bounds.origin)
+            };
+            let cursor = hitbox
+                .is_hovered(w)
+                .then(|| cursor_at(w.mouse_position(), cx))
+                .flatten();
+            if let Some(cursor) = cursor {
+                w.set_cursor_style(cursor, &hitbox);
+            }
+            w.on_mouse_event(move |event: &MouseMoveEvent, phase, w, cx| {
+                if phase == DispatchPhase::Capture
+                    && hitbox.is_hovered(w)
+                    && cursor_at(event.position, cx) != cursor
+                {
+                    w.refresh();
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+    .into_any_element()
+}
+
 impl WordTab {
+    pub(super) fn key_object(&self) -> Option<&Pos> {
+        let (pos, revision) = self.picture.key_object.as_ref()?;
+        (*revision == self.session.rev()
+            && !self.session.also_selected.is_empty()
+            && drawing::contains(&self.session, pos))
+        .then_some(pos)
+    }
+
+    pub(super) fn set_key_object(&mut self, pos: Pos) {
+        if drawing::can_align_to_key(&self.session, &pos) {
+            self.picture.key_object = Some((pos, self.session.rev()));
+        }
+    }
+
     pub(super) fn select_inserted_picture(&mut self) {
         let mut pos = self.session.sel.focus.clone();
         let Some(off) = pos.off.checked_sub(OBJ.len_utf8()) else {
@@ -120,6 +187,9 @@ impl WordTab {
     // next to an image or a passage containing it is still a text selection.
     pub(super) fn sync_picture(&mut self, compact: bool, w: &mut Window, cx: &mut Context<Editor>) {
         self.check_crop();
+        if self.key_object().is_none() {
+            self.picture.key_object = None;
+        }
         let selected = skaf_docs::object_selection(&self.session).map(|(pos, _)| pos);
         if selected.is_none() {
             self.session.also_selected.clear();
@@ -151,6 +221,41 @@ impl WordTab {
     pub(super) fn picture_hit(&self, layout: &DocLayout, sel: &Selection) -> Option<ObjectHit> {
         self.picture.selected.as_ref()?;
         layout.object(&sel.ordered().0, self.session.page_hint)
+    }
+
+    fn drawing_at(&self, layout: &DocLayout, page: usize, x: f32, y: f32) -> Option<ObjectHit> {
+        layout
+            .object_at_in(page, x, y, 3. / self.stack.scale, self.session.story())
+            .filter(|hit| self.is_drawing(&hit.pos()))
+    }
+
+    fn drawing_cursor(
+        &self,
+        layout: &DocLayout,
+        page: usize,
+        point: Point<Pixels>,
+    ) -> Option<CursorStyle> {
+        if let Some(drag) = &self.picture.drag
+            && drag.control == Control::Move
+            && drag.group.as_ref().is_none_or(|group| !group.is_empty())
+        {
+            return Some(CursorStyle::ClosedHand);
+        }
+        let local = point / self.stack.scale;
+        let pos = self
+            .drawing_at(layout, page, f32::from(local.x), f32::from(local.y))?
+            .pos();
+        let movable = !self.storage.read_only()
+            && if !self.session.also_selected.is_empty() && drawing::contains(&self.session, &pos) {
+                drawing::can_move(&self.session, &drawing::selection(&self.session))
+            } else {
+                drawing::can_move(&self.session, &[pos])
+            };
+        Some(if movable {
+            CursorStyle::OpenHand
+        } else {
+            CursorStyle::Arrow
+        })
     }
 
     pub(super) fn pick_picture(
@@ -190,8 +295,7 @@ impl WordTab {
         let (hit, control) = if let Some(grip) = grip {
             toggle = false;
             grip
-        } else if let Some(hit) = layout.object_at_in(page, x, y, 3. / scale, self.session.story())
-        {
+        } else if let Some(hit) = self.drawing_at(layout, page, x, y) {
             (hit, Control::Move)
         } else {
             return false;
@@ -241,6 +345,7 @@ impl WordTab {
                 selection: self.session.sel.clone(),
                 params: None,
                 preview: None,
+                settle: None,
                 moved: false,
             });
         }
@@ -252,6 +357,9 @@ impl WordTab {
         let object = frame(hit).outline(1. / f64::from(scale));
         let bounds = object.bounds();
         let [left, top, ..] = bounds;
+        let key = self.picture.align_target == AlignTarget::KeyObject
+            && self.key_object().is_some_and(|pos| *pos == hit.pos());
+        let accent = if key { rgb(0x16664f) } else { rgb(0x1564d2) };
         content::frame(bounds, scale)
             .debug_selector(move || format!("word-selected-object-{index}"))
             .child(
@@ -261,13 +369,28 @@ impl WordTab {
                         let origin =
                             b.origin - point(px(left as f32 * scale), px(top as f32 * scale));
                         if let Ok(path) = object.outline_path(origin, scale).build() {
-                            w.paint_path(path, rgb(0x1564d2));
+                            w.paint_path(path, accent);
                         }
                     },
                 )
                 .absolute()
                 .size_full(),
             )
+            .when(key, |outline| {
+                outline.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .left(px(2.))
+                        .px(px(4.))
+                        .rounded(px(3.))
+                        .bg(accent)
+                        .text_color(white())
+                        .text_size(px(11.))
+                        .debug_selector(|| "word-key-object".into())
+                        .child("Key"),
+                )
+            })
             .into_any_element()
     }
 
@@ -279,13 +402,6 @@ impl WordTab {
         let mut result = vec![
             content::frame(box_frame.bounds(), self.stack.scale)
                 .debug_selector(|| "picture-frame".into())
-                .when(!read_only && hit.path.depth() == 0, |s| {
-                    s.cursor(if active == Some(Control::Move) {
-                        CursorStyle::ClosedHand
-                    } else {
-                        CursorStyle::OpenHand
-                    })
-                })
                 .into_any_element(),
         ];
         box_frame.draw(
@@ -306,7 +422,7 @@ impl WordTab {
         }
         let drag = self.picture.drag.as_mut()?;
         let params = drag.params.as_ref()?;
-        if drag.preview.is_none() {
+        if drag.preview.is_none() && drag.settle.is_none() {
             let (doc, selection, layout) = self.session.preview_layout(drag.command(), params)?;
             drag.preview = Some(Rc::new(WordPreview {
                 doc,
@@ -315,6 +431,36 @@ impl WordTab {
             }));
         }
         drag.preview.clone()
+    }
+
+    // Keep the last exact bitmap while the pointer is moving. Only the handles
+    // need to follow each sample. A pause or the drop resolves text wrapping.
+    pub(super) fn drag_outline(&self, layout: &DocLayout) -> Option<ObjectHit> {
+        let drag = self.picture.drag.as_ref()?;
+        drag.settle.as_ref()?;
+        let params = drag.params.as_ref()?;
+        let mut hit = drag.hit.clone();
+        if let Some(to) = params.get("to") {
+            let pos: Pos = serde_json::from_value(to.clone()).ok()?;
+            let caret = layout.caret_on(&pos, hit.page)?;
+            hit.page = caret.page;
+            hit.rect.x = caret.x;
+            hit.rect.y = caret.top + caret.height - hit.rect.h;
+        }
+        if let Some(page) = params["page"].as_u64() {
+            hit.page = page as usize;
+            layout.pages.get(hit.page)?;
+            hit.rect.x = params["x"].as_f64()? as f32;
+            hit.rect.y = params["y"].as_f64()? as f32;
+        }
+        if let Some(width) = params["width"].as_f64() {
+            hit.rect.w = width as f32;
+            hit.rect.h = params["height"].as_f64()? as f32;
+        }
+        if let Some(degrees) = params["degrees"].as_f64() {
+            hit.spin.deg = degrees as f32;
+        }
+        Some(hit)
     }
 
     pub(super) fn moved_drawing_hits(&self) -> Option<Vec<ObjectHit>> {
@@ -514,7 +660,28 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
                 let params = drag.change(tab, event.position, event.modifiers.shift);
                 if params != drag.params {
                     drag.params = params;
-                    drag.preview = None;
+                    drag.settle = None;
+                    if drag.params.is_none() {
+                        drag.preview = None;
+                    } else if drag.preview.is_some() || drag.hit.floating() || drag.group.is_some()
+                    {
+                        // The task belongs to the gesture, so a new sample, Escape,
+                        // switching tabs or releasing the mouse cancels it.
+                        drag.settle = Some(cx.spawn(async move |editor, cx| {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(55))
+                                .await;
+                            let _ = editor.update(cx, |editor, cx| {
+                                if let Some(drag) =
+                                    editor.word_mut().and_then(|t| t.picture.drag.as_mut())
+                                {
+                                    drag.settle = None;
+                                    drag.preview = None;
+                                    cx.notify();
+                                }
+                            });
+                        }));
+                    }
                     cx.notify();
                 }
                 tab.picture.drag = Some(drag);
@@ -552,8 +719,12 @@ impl Editor {
             && drag.current(tab)
             && (event.position - drag.grab).magnitude() < 2.
         {
-            tab.select_drawing(drag.hit.pos(), false);
-            w.notify_text_selection_changed(&self.focus);
+            if tab.picture.align_target == AlignTarget::KeyObject {
+                tab.set_key_object(drag.hit.pos());
+            } else {
+                tab.select_drawing(drag.hit.pos(), false);
+                w.notify_text_selection_changed(&self.focus);
+            }
         }
     }
 }

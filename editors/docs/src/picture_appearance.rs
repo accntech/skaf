@@ -213,11 +213,50 @@ impl Look {
 
 pub fn look(session: &Session) -> Option<Look> {
     let (_, _, bytes) = selected_media(session)?;
-    Some(
-        bitmap::metadata(bytes)
-            .and_then(decode_state)
-            .map_or_else(Look::default, |state| Look::from_state(&state)),
-    )
+    Some(bitmap_look(bytes))
+}
+
+fn bitmap_look(bytes: &[u8]) -> Look {
+    bitmap::metadata(bytes)
+        .and_then(decode_state)
+        .map_or_else(Look::default, |state| Look::from_state(&state))
+}
+
+pub(crate) fn match_looks<'a>(
+    session: &mut Session,
+    key: &Pos,
+    peers: impl Iterator<Item = &'a Pos>,
+) -> Result<(), CmdError> {
+    fn image_at<'s>(session: &'s Session, pos: &Pos) -> Result<(&'s str, [f32; 4]), CmdError> {
+        if let Some(InlineObject::Image { media, crop, .. }) =
+            session.doc.para_at(pos).and_then(|p| p.object_at(pos.off))
+        {
+            return Ok((media, *crop));
+        }
+        Err(fail("The selected picture changed."))
+    }
+    let (media, _) = image_at(session, key)?;
+    let look = bitmap_look(
+        session
+            .doc
+            .media
+            .get(media)
+            .ok_or_else(|| fail("The key picture could not be read."))?,
+    );
+    for pos in peers {
+        let (media, crop) = image_at(session, pos)?;
+        let bytes = session
+            .doc
+            .media
+            .get(media)
+            .ok_or_else(|| fail("The selected picture could not be read."))?;
+        if bitmap_look(bytes) != look {
+            let mut picture = Picture::from_media(session, pos.clone(), media, crop)?;
+            look.clone().apply(&mut picture);
+            picture.redraw(session)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn settings(session: &Session) -> Option<Appearance> {
@@ -230,6 +269,7 @@ pub struct LookJob {
     doc: Document,
     selection: Selection,
     originals: std::collections::HashMap<String, String>,
+    picture_looks: std::collections::HashMap<String, wordcraft_engine::cmd::objects::PictureLook>,
     look: Look,
 }
 
@@ -239,6 +279,7 @@ impl LookJob {
             doc: session.doc.clone(),
             selection: session.sel.clone(),
             originals: session.originals.clone(),
+            picture_looks: session.picture_looks.clone(),
             look,
         }
     }
@@ -247,6 +288,7 @@ impl LookJob {
         let mut session = Session::new(self.doc);
         session.set_selection(self.selection);
         session.originals = self.originals;
+        session.picture_looks = self.picture_looks;
         let mut picture = Picture::selected(&session)?;
         self.look.apply(&mut picture);
         let result = picture.redraw(&mut session)?;
@@ -418,18 +460,19 @@ fn reset(session: &mut Session, params: &Value) -> CmdResult {
     };
     picture.crop = [0.; 4];
     let original = picture.original.clone();
-    let key = add_source(session, &original);
+    let key = session
+        .doc
+        .add_media(original.as_ref().clone(), source_extension(&original));
     let size =
         image_size(&original).ok_or_else(|| fail("The original picture could not be read."))?;
     picture.replace(session, key, size, [0; 4], true)
 }
 
-fn add_source(session: &mut Session, source: &[u8]) -> String {
-    let extension = image::guess_format(source)
+fn source_extension(source: &[u8]) -> &'static str {
+    image::guess_format(source)
         .ok()
         .and_then(|format| format.extensions_str().first().copied())
-        .unwrap_or("png");
-    session.doc.add_media(source.to_vec(), extension)
+        .unwrap_or("png")
 }
 
 fn original_size(session: &Session, object: &InlineObject) -> Option<(f32, f32)> {
@@ -470,7 +513,9 @@ fn crop_source(session: &mut Session) -> CmdResult {
     let source = picture.effected()?;
     let size =
         image_size(&source).ok_or_else(|| fail("The selected picture could not be read."))?;
-    let key = add_source(session, &source);
+    let key = session
+        .doc
+        .add_generated_media(source.as_ref().clone(), source_extension(&source));
     picture.replace(session, key, size, [0; 4], false)
 }
 
@@ -484,7 +529,10 @@ fn crop(session: &mut Session, params: &Value) -> CmdResult {
     // Give the native crop command the source-space frame for its positioning and sizing.
     let source_size = image_size(&picture.source)
         .ok_or_else(|| fail("The selected picture could not be read."))?;
-    let key = add_source(session, &picture.source);
+    let key = session.doc.add_generated_media(
+        picture.source.as_ref().clone(),
+        source_extension(&picture.source),
+    );
     picture.replace(session, key, source_size, [0; 4], false)?;
     native(session, CROP, params)?;
     let (_, InlineObject::Image { crop, .. }) =
@@ -512,13 +560,23 @@ struct Picture {
 
 impl Picture {
     fn selected(session: &Session) -> Result<Self, CmdError> {
-        let (pos, media, current) = selected_media(session)
-            .ok_or_else(|| CmdError::Disabled("Select a picture.".into()))?;
-        let (_, InlineObject::Image { crop, .. }) =
-            selected(session).ok_or_else(|| fail("The selected picture changed."))?
-        else {
-            return Err(fail("The selected picture changed."));
+        let Some((pos, InlineObject::Image { media, crop, .. })) = selected(session) else {
+            return Err(CmdError::Disabled("Select a picture.".into()));
         };
+        Self::from_media(session, pos, &media, crop)
+    }
+
+    fn from_media(
+        session: &Session,
+        pos: Pos,
+        media: &str,
+        crop: [f32; 4],
+    ) -> Result<Self, CmdError> {
+        let current = session
+            .doc
+            .media
+            .get(media)
+            .ok_or_else(|| fail("The selected picture could not be read."))?;
         let old_size =
             image_size(current).ok_or_else(|| fail("The selected picture could not be read."))?;
         let backup = session
@@ -585,7 +643,7 @@ impl Picture {
             .map_err(|error| CmdError::Failed(error.to_string()))?;
         let size = image_size(&self.source)
             .ok_or_else(|| fail("The selected picture could not be read."))?;
-        let key = session.doc.add_media(output, "png");
+        let key = session.doc.add_generated_media(output, "png");
         self.replace(session, key, size, padding, false)
     }
 
@@ -597,6 +655,7 @@ impl Picture {
         padding: [u32; 4],
         reset: bool,
     ) -> CmdResult {
+        let previous = std::cell::Cell::new(None);
         let object = edit_obj(session, &self.pos, |object| {
             let InlineObject::Image {
                 media,
@@ -610,7 +669,9 @@ impl Picture {
             else {
                 return;
             };
-            *media = key.clone();
+            if *media != key {
+                previous.set(Some(std::mem::replace(media, key.clone())));
+            }
             let axis = |i: usize, extent: &mut f32, old: u32, core: u32, flipped: bool| {
                 let before = old as f32;
                 let before_core =
@@ -640,6 +701,16 @@ impl Picture {
                 *fx = Default::default();
             }
         })?;
+        if let Some(previous) = previous.into_inner()
+            && !session.originals.values().any(|source| source == &previous)
+            && !session.picture_looks.contains_key(&previous)
+            && !session
+                .picture_looks
+                .values()
+                .any(|look| look.base == previous)
+        {
+            session.doc.discard_unused_generated_media(&previous);
+        }
         Ok(json!({"object": object}))
     }
 }
@@ -670,6 +741,130 @@ fn source_geometry(crop: [f32; 4], size: (u32, u32), state: &Stored) -> ([f32; 4
 mod tests {
     use super::*;
     use image::{ExtendedColorType, ImageEncoder as _, codecs::png::PngEncoder};
+
+    #[test]
+    fn match_style_reuses_each_pictures_source_and_undoes_the_batch() -> anyhow::Result<()> {
+        use crate::{doc::para::OBJ, drawing::MATCH_STYLE};
+
+        let mut doc = Document::new();
+        let mut sources = Vec::new();
+        let mut picks = Vec::new();
+        for (index, color) in [[255, 20, 30, 255], [20, 120, 190, 255], [40, 220, 90, 255]]
+            .into_iter()
+            .enumerate()
+        {
+            let pixels = image::RgbaImage::from_pixel(64, 48, image::Rgba(color));
+            let mut png = Vec::new();
+            PngEncoder::new(&mut png).write_image(
+                pixels.as_raw(),
+                64,
+                48,
+                ExtendedColorType::Rgba8,
+            )?;
+            let pos = Pos::body(0, index * OBJ.len_utf8());
+            let object = InlineObject::Image {
+                media: doc.add_media(png.clone(), "png"),
+                w: 64.,
+                h: 48.,
+                alt: format!("Picture {}", index + 1),
+                float: Default::default(),
+                crop: [0.1, 0., 0., 0.],
+                fx: Default::default(),
+                ole: None,
+            };
+            doc.insert_object(&pos, object, &Default::default())?;
+            sources.push(png);
+            picks.push(pos);
+        }
+        let mut session = crate::editor_session(doc);
+        session.run("select.addObject", &json!({"pos":picks[0]}))?;
+        session.run(
+            "picture.appearance",
+            &json!(Appearance {
+                border_width: 3,
+                border_color: [60, 80, 155],
+                outer: Shadow {
+                    enabled: true,
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        )?;
+        session.run("picture.effects", &json!({"effect":"blur"}))?;
+        let key_look = look(&session).unwrap();
+        let before = session.doc.clone();
+        let steps = session.undo_history().len();
+        let params = json!({"key":picks[0]});
+        session.also_selected = picks[1..].to_vec();
+        session.run(MATCH_STYLE, &params)?;
+        for (index, pos) in picks.iter().enumerate() {
+            let drawing = session
+                .doc
+                .para_at(pos)
+                .unwrap()
+                .object_at(pos.off)
+                .unwrap();
+            let InlineObject::Image {
+                media, alt, crop, ..
+            } = drawing
+            else {
+                unreachable!()
+            };
+            let bytes = &session.doc.media[media];
+            assert!(bitmap_look(bytes) == key_look);
+            assert_eq!(source_bitmap(bytes), Some(sources[index].as_slice()));
+            assert_eq!(alt, &format!("Picture {}", index + 1));
+            let original = Picture::from_media(&session, pos.clone(), media, *crop)?;
+            assert!((original.crop[0] - 0.1).abs() < 0.001);
+        }
+        assert_eq!(session.undo_history().len(), steps + 1);
+        let styled = session.doc.clone();
+        session.also_selected = picks[1..].to_vec();
+        session.run(MATCH_STYLE, &params)?;
+        assert_eq!(session.undo_history().len(), steps + 1);
+        assert!(session.undo());
+        assert_eq!(session.doc, before);
+        assert!(session.redo());
+        assert_eq!(session.doc, styled);
+        Ok(())
+    }
+
+    #[test]
+    fn replaced_picture_media_is_kept_only_for_undo() -> anyhow::Result<()> {
+        let pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba([20, 80, 180, 255]));
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png).write_image(pixels.as_raw(), 8, 8, ExtendedColorType::Rgba8)?;
+        let sample = sample_picture(png, (8, 8))?;
+        let selection = sample.sel;
+        let mut session = crate::editor_session(sample.doc);
+        session.set_selection(selection);
+        let mut appearance = Appearance {
+            border_width: 2,
+            ..Default::default()
+        };
+        session.run("picture.appearance", &json!(appearance))?;
+        let (_, previous_key, previous) = selected_media(&session).unwrap();
+        let previous_key = previous_key.to_owned();
+        let previous = Arc::downgrade(previous);
+
+        appearance.border_color = [30, 120, 180];
+        session.run("picture.appearance", &json!(appearance))?;
+        assert!(!session.doc.media.contains_key(&previous_key));
+        assert!(session.undo());
+        let (_, key, bytes) = selected_media(&session).unwrap();
+        assert_eq!(key, previous_key);
+        assert!(previous.ptr_eq(&Arc::downgrade(bytes)));
+        assert!(session.redo());
+        assert!(!session.doc.media.contains_key(&previous_key));
+        let current = session.doc.clone();
+        drop(session);
+        assert!(
+            previous.upgrade().is_none(),
+            "the current document still owns old pixels"
+        );
+        assert_eq!(current.media.len(), 2);
+        Ok(())
+    }
 
     #[test]
     fn appearance_and_effect_remain_editable_after_docx_save() -> anyhow::Result<()> {
@@ -749,6 +944,43 @@ mod tests {
         let (_, _, output) = selected_media(&reopened).unwrap();
         assert_eq!(output.as_slice(), bytes);
         assert!(source_bitmap(output).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn prepared_picture_edit_preserves_shared_media() -> anyhow::Result<()> {
+        let pixels = image::RgbaImage::from_pixel(8, 8, image::Rgba([20, 80, 180, 255]));
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png).write_image(pixels.as_raw(), 8, 8, ExtendedColorType::Rgba8)?;
+        let sample = sample_picture(png, (8, 8))?;
+        let selection = sample.sel;
+        let mut session = crate::editor_session(sample.doc);
+        session.set_selection(selection.clone());
+        let first = Appearance {
+            border_width: 2,
+            ..Default::default()
+        };
+        session.run("picture.appearance", &json!(first))?;
+        let (_, shared_key, shared) = selected_media(&session).unwrap();
+        let shared_key = shared_key.to_owned();
+        let shared = shared.clone();
+        let (_, object) = selected(&session).unwrap();
+        session
+            .doc
+            .insert_object(&selection.focus, object, &Default::default())?;
+        session.set_selection(selection);
+
+        let mut next = look(&session).unwrap();
+        next.edit(
+            "picture.appearance",
+            &json!(Appearance {
+                border_color: [30, 120, 180],
+                ..first
+            }),
+        )?;
+        let (doc, _) = LookJob::new(&session, next).render()?;
+        assert!(Arc::ptr_eq(&doc.media[&shared_key], &shared));
+        assert_eq!(doc.media.len(), 3);
         Ok(())
     }
 

@@ -401,10 +401,33 @@ impl Editor {
         };
         if matches!(
             id,
-            skaf_docs::drawing::MOVE_SELECTION | skaf_docs::drawing::LOCK_POSITION
-        ) {
-            t.session.also_selected =
-                serde_json::from_value(result["alsoSelected"].clone()).unwrap_or_default();
+            skaf_docs::drawing::MOVE_SELECTION
+                | skaf_docs::drawing::DISTRIBUTE_SELECTION
+                | skaf_docs::drawing::ALIGN_TO_KEY
+                | skaf_docs::drawing::MATCH_SIZE
+                | skaf_docs::drawing::MATCH_POSITION
+                | skaf_docs::drawing::MATCH_ROTATION
+                | skaf_docs::drawing::MATCH_FLIP
+                | skaf_docs::drawing::MATCH_STYLE
+                | skaf_docs::drawing::LOCK_POSITION
+                | "arrange.align"
+        ) && let Some(extras) = result.get("alsoSelected")
+        {
+            t.session.also_selected = serde_json::from_value(extras.clone()).unwrap_or_default();
+        }
+        if matches!(
+            id,
+            skaf_docs::drawing::ALIGN_TO_KEY
+                | skaf_docs::drawing::MATCH_SIZE
+                | skaf_docs::drawing::MATCH_POSITION
+                | skaf_docs::drawing::MATCH_ROTATION
+                | skaf_docs::drawing::MATCH_FLIP
+                | skaf_docs::drawing::MATCH_STYLE
+        ) && let Some((pos, key_revision)) = &mut t.picture.key_object
+            && *key_revision == rev
+            && serde_json::to_value(pos).is_ok_and(|key| params["key"] == key)
+        {
+            *key_revision = t.session.rev();
         }
         if matches!(id, "para.bullets" | "para.defineBullet" | "list.use")
             && let Some(n) = toolbar::paragraph_state(t).0.numbering

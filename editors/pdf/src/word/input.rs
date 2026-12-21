@@ -362,6 +362,9 @@ impl Editor {
             "end" => "caret.end",
             "pageup" => "caret.pageUp",
             "pagedown" => "caret.pageDown",
+            "backspace" | "delete" if skaf_docs::drawing::whole_drawing_selected(&tab.session) => {
+                skaf_docs::drawing::DELETE_SELECTION
+            }
             "backspace" if shortcut && mods.shift => "text.deleteSentenceBack",
             "backspace" if shortcut || mods.alt => "text.deleteWordBack",
             "delete" if shortcut || mods.alt => "text.deleteWordForward",

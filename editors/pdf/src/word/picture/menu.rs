@@ -152,6 +152,14 @@ pub(in crate::word) fn context_menu(
                             )));
                         }
                     }
+                    actions.push(None);
+                    actions.push(Some((
+                        "word-drawing-delete",
+                        "Delete",
+                        "trash",
+                        tab.command_enabled(drawing::DELETE_SELECTION),
+                        Action::Command(drawing::DELETE_SELECTION, json!({})),
+                    )));
                     let revision = tab.session.rev();
                     if replace_selection {
                         w.notify_text_selection_changed(&editor.focus);

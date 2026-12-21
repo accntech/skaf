@@ -1,6 +1,10 @@
 //! Text flow and object selection for the Picture Format inspector.
 use super::*;
-use gpui_component::{Side, menu::PopupMenuItem};
+use crate::word::{inspector::formatting::word_choice_button, picture::AlignTarget};
+use gpui_component::{
+    Side,
+    menu::{DropdownMenu as _, PopupMenuItem},
+};
 use skaf_docs::doc::{
     StoryRef,
     para::{Anchor, InlineObject, Wrap, WrapText},
@@ -42,6 +46,267 @@ fn property(label: &'static str, control: impl IntoElement, c: Colors) -> Div {
         .child(div().flex_1().min_w_0().child(control))
 }
 
+fn align_target(editor: &Editor, target: AlignTarget, cx: &Context<Editor>) -> impl IntoElement {
+    let weak = cx.weak_entity();
+    let tab_id = editor.words.active;
+    word_choice_button(
+        "word-picture-align-target",
+        "Align to",
+        match target {
+            AlignTarget::Margins => "Page margins",
+            AlignTarget::Selection => "Selection",
+            AlignTarget::KeyObject => "Key object",
+        },
+    )
+    .debug_selector(|| "word-picture-align-target".into())
+    .dropdown_menu(move |menu, _, _| {
+        let mut menu = menu.accessibility_label("Align to").check_side(Side::Left);
+        for (option, label, id) in [
+            (
+                AlignTarget::Margins,
+                "Align to page margins",
+                "word-picture-align-to-margins",
+            ),
+            (
+                AlignTarget::Selection,
+                "Align to selection",
+                "word-picture-align-to-selection",
+            ),
+            (
+                AlignTarget::KeyObject,
+                "Align to key object",
+                "word-picture-align-to-key",
+            ),
+        ] {
+            let weak = weak.clone();
+            menu = menu.item(
+                PopupMenuItem::element(move |_, _| {
+                    div().debug_selector(move || id.into()).child(label)
+                })
+                .accessibility_label(label)
+                .checked(option == target)
+                .on_click(move |_, _, cx| {
+                    _ = weak.update(cx, |editor, cx| {
+                        if editor.words.active == tab_id
+                            && let Some(tab) = editor.word_mut()
+                        {
+                            tab.picture.align_target = option;
+                            cx.notify();
+                        }
+                    });
+                }),
+            );
+        }
+        menu
+    })
+}
+
+fn key_object_picker(editor: &Editor, tab: &WordTab, cx: &Context<Editor>) -> impl IntoElement {
+    let key = tab.key_object().cloned();
+    let choices: Vec<_> = skaf_docs::drawing::selection(&tab.session)
+        .into_iter()
+        .enumerate()
+        .filter_map(|(index, pos)| {
+            let drawing = tab.session.doc.para_at(&pos)?.object_at(pos.off)?;
+            let kind = match drawing {
+                InlineObject::Image { .. } => "Picture",
+                InlineObject::Shape { .. } => "Shape",
+                InlineObject::Group { .. } => "Group",
+                _ => "Drawing",
+            };
+            let label = if drawing.alt_text().trim().is_empty() {
+                format!("{kind} {}", index + 1)
+            } else {
+                drawing.alt_text().to_owned()
+            };
+            let enabled = skaf_docs::drawing::can_align_to_key(&tab.session, &pos);
+            Some((pos, label, enabled))
+        })
+        .collect();
+    let current = choices
+        .iter()
+        .find(|(pos, _, _)| key.as_ref() == Some(pos))
+        .map_or("Choose key object", |(_, label, _)| label.as_str());
+    let weak = cx.weak_entity();
+    let tab_id = editor.words.active;
+    let revision = tab.session.rev();
+    word_choice_button("word-picture-key-picker", "Key object", current.to_owned())
+        .debug_selector(|| "word-picture-key-picker".into())
+        .enabled(choices.len() > 1)
+        .tip("Click a selected drawing or choose it from this list")
+        .dropdown_menu(move |menu, _, _| {
+            let mut menu = menu
+                .accessibility_label("Key object")
+                .check_side(Side::Left);
+            for (index, (pos, label, enabled)) in choices.iter().enumerate() {
+                let pos = pos.clone();
+                let text = label.clone();
+                let weak = weak.clone();
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .debug_selector(move || format!("word-picture-key-choice-{index}"))
+                            .child(text.clone())
+                    })
+                    .accessibility_label(label.clone())
+                    .disabled(!enabled)
+                    .checked(key.as_ref() == Some(&pos))
+                    .on_click(move |_, _, cx| {
+                        _ = weak.update(cx, |editor, cx| {
+                            if editor.words.active == tab_id
+                                && let Some(tab) = editor.word_mut()
+                                && tab.session.rev() == revision
+                            {
+                                tab.set_key_object(pos.clone());
+                                cx.notify();
+                            }
+                        });
+                    }),
+                );
+            }
+            menu
+        })
+}
+
+fn key_command_enabled(tab: &WordTab, command: &str) -> bool {
+    tab.command_enabled(command)
+        && tab
+            .key_object()
+            .is_some_and(|key| skaf_docs::drawing::can_align_to_key(&tab.session, key))
+}
+
+fn match_size(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+    match_key_axes(
+        tab,
+        c,
+        cx,
+        skaf_docs::drawing::MATCH_SIZE,
+        "Match size",
+        "word-picture-match-size",
+        [
+            ("width", "Width", "Match the key object's width"),
+            ("height", "Height", "Match the key object's height"),
+            ("both", "Both", "Match the key object's width and height"),
+        ],
+    )
+}
+
+fn match_position(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+    match_key_axes(
+        tab,
+        c,
+        cx,
+        skaf_docs::drawing::MATCH_POSITION,
+        "Match position",
+        "word-picture-match-position",
+        [
+            (
+                "x",
+                "X",
+                "Match the key object's horizontal position on the page",
+            ),
+            (
+                "y",
+                "Y",
+                "Match the key object's vertical position on the page",
+            ),
+            (
+                "both",
+                "Both",
+                "Match both of the key object's positions on the page",
+            ),
+        ],
+    )
+}
+
+fn match_flip(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+    match_key_axes(
+        tab,
+        c,
+        cx,
+        skaf_docs::drawing::MATCH_FLIP,
+        "Match flip",
+        "word-picture-match-flip",
+        [
+            (
+                "horizontal",
+                "Horizontal",
+                "Match the key object's horizontal flip",
+            ),
+            (
+                "vertical",
+                "Vertical",
+                "Match the key object's vertical flip",
+            ),
+            ("both", "Both", "Match both of the key object's flips"),
+        ],
+    )
+}
+
+fn match_key_axes(
+    tab: &WordTab,
+    c: Colors,
+    cx: &Context<Editor>,
+    command: &'static str,
+    title: &'static str,
+    id: &'static str,
+    axes: [(&'static str, &'static str, &'static str); 3],
+) -> Div {
+    let enabled = key_command_enabled(tab, command);
+    property(
+        title,
+        row()
+            .gap(px(4.))
+            .children(axes.into_iter().map(|(axis, label, help)| {
+                action_button(
+                    (ElementId::from(id), axis),
+                    help,
+                    cx.listener(move |editor, _, w, cx| {
+                        if let Some(key) = editor.word().and_then(WordTab::key_object) {
+                            editor.run_word(command, json!({"axis":axis,"key":key}), w, cx);
+                        }
+                    }),
+                )
+                .debug_selector(move || format!("{id}-{axis}"))
+                .enabled(enabled)
+                .outline()
+                .h(px(32.))
+                .flex_1()
+                .min_w_0()
+                .child(label)
+                .tip(help)
+            })),
+        c,
+    )
+}
+
+fn match_key_action(
+    id: &'static str,
+    command: &'static str,
+    label: &'static str,
+    help: &'static str,
+    enabled: bool,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    action_button(
+        id,
+        label,
+        cx.listener(move |editor, _, w, cx| {
+            if let Some(key) = editor.word().and_then(WordTab::key_object) {
+                editor.run_word(command, json!({"key":key}), w, cx);
+            }
+        }),
+    )
+    .debug_selector(move || id.into())
+    .enabled(enabled)
+    .outline()
+    .flex_1()
+    .min_w_0()
+    .h(px(32.))
+    .child(label)
+    .tip(help)
+}
+
 pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
     let Some((_, _, float)) =
         skaf_docs::object_selection(&tab.session).and_then(|(_, object)| object.frame())
@@ -62,6 +327,66 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
     );
     let choice = |id, label, current: &str, command, choices| {
         editor.word_choice(id, label, current.into(), command, choices, cx)
+    };
+    let target = tab.picture.align_target;
+    let align_enabled = match target {
+        AlignTarget::Margins => tab.command_enabled("arrange.align"),
+        AlignTarget::Selection => {
+            tab.command_enabled("arrange.align")
+                && skaf_docs::drawing::can_align_to_selection(&tab.session)
+        }
+        AlignTarget::KeyObject => key_command_enabled(tab, skaf_docs::drawing::ALIGN_TO_KEY),
+    };
+    let vertical_enabled = align_enabled
+        && (target != AlignTarget::Margins
+            || skaf_docs::drawing::can_align_vertically(&tab.session));
+    let align_button = |value, margin_label, selection_label, symbol, vertical| {
+        let label = if target == AlignTarget::Margins {
+            margin_label
+        } else {
+            selection_label
+        };
+        let glyph = icon(symbol, ui::TOOL_ICON_SIZE);
+        let glyph = if vertical {
+            glyph.rotate(gpui::radians(std::f32::consts::FRAC_PI_2))
+        } else {
+            glyph
+        };
+        action_button(
+            (ElementId::from("word-picture-align"), value),
+            label,
+            cx.listener(move |editor, _, w, cx| {
+                if target == AlignTarget::KeyObject {
+                    if let Some(key) = editor.word().and_then(WordTab::key_object) {
+                        let params = json!({"value":value,"key":key});
+                        editor.run_word(skaf_docs::drawing::ALIGN_TO_KEY, params, w, cx);
+                    }
+                } else {
+                    let target = if target == AlignTarget::Selection {
+                        "selection"
+                    } else {
+                        "margins"
+                    };
+                    editor.run_word(
+                        "arrange.align",
+                        json!({"value":value,"target":target}),
+                        w,
+                        cx,
+                    );
+                }
+            }),
+        )
+        .debug_selector(move || format!("word-picture-align-{value}"))
+        .enabled(if vertical {
+            vertical_enabled
+        } else {
+            align_enabled
+        })
+        .outline()
+        .size(px(32.))
+        .child(glyph)
+        .tip(label)
+        .flex_1()
     };
     let anchored_to_page = matches!(
         float.v_rel,
@@ -165,29 +490,120 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
         ))
         .child(property(
             "Align",
+            col()
+                .gap(px(4.))
+                .child(align_target(editor, target, cx))
+                .when(target == AlignTarget::KeyObject, |controls| {
+                    controls.child(key_object_picker(editor, tab, cx))
+                })
+                .child(row().gap(px(4.)).children([
+                    align_button(
+                        "left",
+                        "Align left to the margin",
+                        "Align the selection's left edges",
+                        "object-align-left",
+                        false,
+                    ),
+                    align_button(
+                        "center",
+                        "Center between the side margins",
+                        "Align the selection's horizontal centers",
+                        "object-align-center",
+                        false,
+                    ),
+                    align_button(
+                        "right",
+                        "Align right to the margin",
+                        "Align the selection's right edges",
+                        "object-align-right",
+                        false,
+                    ),
+                ]))
+                .child(row().gap(px(4.)).children([
+                    align_button(
+                        "top",
+                        "Align top to the margin",
+                        "Align the selection's top edges",
+                        "object-align-left",
+                        true,
+                    ),
+                    align_button(
+                        "middle",
+                        "Center between the top and bottom margins",
+                        "Align the selection's vertical centers",
+                        "object-align-center",
+                        true,
+                    ),
+                    align_button(
+                        "bottom",
+                        "Align bottom to the margin",
+                        "Align the selection's bottom edges",
+                        "object-align-right",
+                        true,
+                    ),
+                ])),
+            c,
+        ))
+        .when(target == AlignTarget::KeyObject, |panel| {
+            let rotation = skaf_docs::drawing::MATCH_ROTATION;
+            let style = skaf_docs::drawing::MATCH_STYLE;
+            let style_enabled = tab.command_enabled(style)
+                && tab
+                    .key_object()
+                    .is_some_and(|key| skaf_docs::drawing::can_match_style(&tab.session, key));
+            panel.child(match_size(tab, c, cx)).child(match_position(tab, c, cx)).child(
+                row()
+                    .gap(px(4.))
+                    .child(match_key_action(
+                        "word-picture-match-rotation",
+                        rotation,
+                        "Match rotation",
+                        "Match the key object's rotation",
+                        key_command_enabled(tab, rotation),
+                        cx,
+                    ))
+                    .child(match_key_action(
+                        "word-picture-match-style",
+                        style,
+                        "Match style",
+                        if style_enabled {
+                            "Match the key object's fill, border, and effects"
+                        } else {
+                            "Choose a key object from pictures, shapes, or canvases of the same type"
+                        },
+                        style_enabled,
+                        cx,
+                    )),
+            ).child(match_flip(tab, c, cx))
+        })
+        .child(property(
+            "Distribute",
             row().gap(px(4.)).children(
                 [
-                    ("left", "Align left to the margin", "object-align-left"),
                     (
-                        "center",
-                        "Center between the margins",
-                        "object-align-center",
+                        "horizontal",
+                        "Horizontal",
+                        "Space drawings evenly from left to right",
                     ),
-                    ("right", "Align right to the margin", "object-align-right"),
+                    (
+                        "vertical",
+                        "Vertical",
+                        "Space drawings evenly from top to bottom",
+                    ),
                 ]
                 .into_iter()
-                .map(|(value, label, symbol)| {
-                    action_button(
-                        (ElementId::from("word-picture-align"), value),
-                        label,
-                        cx.listener(move |editor, _, w, cx| {
-                            editor.run_word("arrange.align", json!({"value": value}), w, cx);
-                        }),
-                    )
-                    .enabled(tab.command_enabled("arrange.align"))
-                    .outline()
-                    .tool_icon(symbol, label)
-                    .flex_1()
+                .map(|(axis, label, help)| {
+                    let command = skaf_docs::drawing::DISTRIBUTE_SELECTION;
+                    editor
+                        .word_tool(label, command, json!({"axis":axis}), cx)
+                        .debug_selector(move || format!("word-picture-distribute-{axis}"))
+                        .outline()
+                        .tip(if tab.command_enabled(command) {
+                            help
+                        } else {
+                            "Select at least three movable drawings on the same page"
+                        })
+                        .flex_1()
                 }),
             ),
             c,

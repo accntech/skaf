@@ -241,7 +241,9 @@ impl Editor {
         let cursor = tab.composition.as_ref().map(|state| state.origin());
         let caret = layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint);
         let canvas_size = size(px(canvas_width), canvas_height);
-        let picture = tab.picture_hit(&layout, sel);
+        let picture = tab
+            .drag_outline(&layout)
+            .or_else(|| tab.picture_hit(&layout, sel));
         let multi_select = !tab.session.also_selected.is_empty();
         let crop_hit = picture.as_ref().filter(|_| cropping);
         tab.stack.set_crop(&layout, crop_hit);
@@ -311,22 +313,20 @@ impl Editor {
         let visible = tab.stack.visible();
         let mut drawing_outlines = BTreeMap::<usize, Vec<AnyElement>>::new();
         if multi_select && !cropping {
-            let objects = layout.object_index();
-            let moved = preview.as_ref().and_then(|_| tab.moved_drawing_hits());
-            let hits: Vec<_> = moved.as_ref().map_or_else(
-                || {
-                    picture
-                        .iter()
-                        .chain(
-                            tab.session
-                                .also_selected
-                                .iter()
-                                .filter_map(|pos| objects.object(pos, tab.session.page_hint)),
-                        )
-                        .collect()
-                },
-                |hits| hits.iter().collect(),
-            );
+            let moved = tab.moved_drawing_hits();
+            let objects = moved.is_none().then(|| layout.object_index());
+            let hits: Vec<_> =
+                moved.as_ref().map_or_else(
+                    || {
+                        picture
+                            .iter()
+                            .chain(tab.session.also_selected.iter().filter_map(|pos| {
+                                objects.as_ref()?.object(pos, tab.session.page_hint)
+                            }))
+                            .collect()
+                    },
+                    |hits| hits.iter().collect(),
+                );
             for (index, hit) in hits
                 .into_iter()
                 .enumerate()
@@ -452,6 +452,7 @@ impl Editor {
                 stack = stack.child(paper);
                 continue;
             }
+            paper = paper.child(picture::cursor_layer(id, i, layout.clone(), cx));
             if preview.is_none() {
                 paper = paper.children(links::targets(&layout.pages[i], i, scale, id, rev, cx));
             }

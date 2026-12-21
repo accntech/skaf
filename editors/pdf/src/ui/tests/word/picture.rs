@@ -245,6 +245,86 @@ fn two_drawings(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestCon
 }
 
 #[gpui::test]
+fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
+    use gpui::CursorStyle;
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, picture, _) = two_drawings(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let session = &mut editor.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":picture}))
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":35}))
+                .unwrap();
+            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+
+    let on_page = |view: &mut VisualTestContext, x: f32, y: f32| {
+        let sheet = view.debug_bounds("word-paper").unwrap();
+        let scale = view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let layout = editor.word_mut().unwrap().session.layout();
+                f32::from(sheet.size.width) / layout.pages[0].w
+            })
+        });
+        sheet.origin + point(px(x * scale), px(y * scale))
+    };
+    let hover = |view: &mut VisualTestContext, cx: &mut TestAppContext, position, style| {
+        view.simulate_mouse_move(position, None, Modifiers::default());
+        draw(view);
+        let cursor = cx.update(|cx| cx.debug_state()["windows"][0]["cursor_style"].clone());
+        assert_eq!(cursor, json!(style));
+    };
+    let image = on_page(&mut view, 152., 178.);
+    let text = on_page(&mut view, 85., 77.);
+    hover(&mut view, cx, image, CursorStyle::OpenHand);
+    assert!(view.debug_bounds("picture-frame").is_none());
+    hover(&mut view, cx, text, CursorStyle::IBeam);
+
+    view.simulate_click(image, Modifiers::default());
+    draw(&mut view);
+    let grip = view.debug_bounds("frame-grip--1--1").unwrap().center();
+    let resize = crate::content::handles::Control::Resize([-1, -1]).cursor(35.);
+    hover(&mut view, cx, grip, resize);
+    let bounds = view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            editor
+                .word_mut()
+                .unwrap()
+                .session
+                .layout()
+                .object(&picture, 0)
+                .unwrap()
+                .bounds()
+        })
+    });
+    let outside = on_page(&mut view, bounds.x + 4., bounds.y + 4.);
+    hover(&mut view, cx, outside, CursorStyle::IBeam);
+
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            editor
+                .word_mut()
+                .unwrap()
+                .session
+                .run(drawing::LOCK_POSITION, &json!({"locked":true}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    let image = on_page(&mut view, 152., 178.);
+    hover(&mut view, cx, image, CursorStyle::Arrow);
+}
+
+#[gpui::test]
 fn word_picture_multiselects_drawings_from_the_canvas(cx: &mut TestAppContext) {
     let (editor, mut view, picture, shape) = two_drawings(cx);
     let center = |view: &mut VisualTestContext, pos: &Pos| {
@@ -420,6 +500,851 @@ fn word_picture_drags_selected_drawings_and_offers_group_and_lock_actions(cx: &m
     right_click(&mut view, group);
     click(&mut view, "word-drawing-ungroup");
     assert_eq!(locks(&mut view), [false, false]);
+}
+
+#[gpui::test]
+fn word_picture_align_and_delete_act_on_every_selected_drawing(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::drawing;
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = [picture, shape];
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            for pos in &picks {
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+            }
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let positions = picks
+                    .each_ref()
+                    .map(|pos| layout.object(pos, 0).map(|hit| hit.rect));
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    positions,
+                    layout.pages[0].body,
+                )
+            })
+        })
+    };
+    let (history, _, prior, _) = state(&mut view);
+    click(&mut view, "word-picture-align-center");
+    let (after_align, selected, aligned, body) = state(&mut view);
+    assert_eq!(selected, picks);
+    assert_eq!(after_align, history + 1);
+    for (old, new) in prior.into_iter().zip(aligned) {
+        let (old, new) = (old.unwrap(), new.unwrap());
+        assert_eq!(old.y, new.y);
+        assert!((new.x + new.w / 2. - (body.x + body.w / 2.)).abs() < 0.1);
+    }
+
+    view.simulate_keystrokes("delete");
+    draw(&mut view);
+    let (after_delete, selected, hits, _) = state(&mut view);
+    assert_eq!(after_delete, after_align + 1);
+    assert!(selected.is_empty());
+    assert_eq!(hits, [None, None]);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, aligned);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, prior);
+}
+
+#[gpui::test]
+fn word_picture_aligns_tops_middles_and_bottoms_with_one_undo_each(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::drawing;
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = [shape, picture];
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":picks[0]}))
+                .unwrap();
+            session
+                .run("arrange.bounds", &json!({"height":56.}))
+                .unwrap();
+            session
+                .run("select.addObject", &json!({"pos":picks[1]}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let boxes = picks
+                    .each_ref()
+                    .map(|pos| layout.object(pos, 0).unwrap().rect);
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    boxes,
+                    layout.pages[0].body,
+                )
+            })
+        })
+    };
+    let (steps, _, before, _) = state(&mut view);
+    let mut undo_frames = vec![before];
+    for (step, (button, fraction)) in [
+        ("word-picture-align-top", 0.),
+        ("word-picture-align-middle", 0.5),
+        ("word-picture-align-bottom", 1.),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        click(&mut view, button);
+        let (history, selected, frames, body) = state(&mut view);
+        assert_eq!(history, steps + step + 1);
+        assert_eq!(selected, picks);
+        for (original, aligned) in before.into_iter().zip(frames) {
+            let expected_y = body.y + (body.h - aligned.h) * fraction;
+            assert!((aligned.y - expected_y).abs() < 0.1);
+            assert!((aligned.x - original.x).abs() < 0.1);
+            assert_eq!(aligned.h, original.h);
+        }
+        if fraction < 1. {
+            undo_frames.push(frames);
+        }
+    }
+    for expected in undo_frames.into_iter().rev() {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+}
+
+#[gpui::test]
+fn word_picture_aligns_to_a_picked_key_without_moving_it(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::drawing;
+
+    let (editor, mut view, picture, _) = two_drawings(cx);
+    let picks = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":picture}))
+                .unwrap();
+            session
+                .run(drawing::LOCK_POSITION, &json!({"locked":true}))
+                .unwrap();
+            let key = skaf_docs::object_selection(session).unwrap().0;
+            let layout = session.layout();
+            let shape = layout
+                .object_at_in(0, 316., 178., 0., skaf_docs::doc::StoryRef::Body)
+                .unwrap()
+                .pos();
+            session.set_selection(skaf_docs::Selection::caret(shape.clone()));
+            session
+                .run("select.addObject", &json!({"pos":shape}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":268.,"y":310.,"width":64.,"height":78.}),
+                )
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":22.}))
+                .unwrap();
+            let peer = skaf_docs::object_selection(session).unwrap().0;
+            session
+                .run("select.addObject", &json!({"pos":key}))
+                .unwrap();
+            cx.notify();
+            [peer, key]
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let frames = picks
+                    .each_ref()
+                    .map(|pos| layout.object(pos, 0).unwrap().bounds());
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    frames,
+                )
+            })
+        })
+    };
+    let (steps, _, before) = state(&mut view);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    assert!(view.debug_bounds("word-key-object").is_none());
+    click(&mut view, "word-selected-object-1");
+    assert!(view.debug_bounds("word-key-object").is_some());
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    assert_eq!(state(&mut view), (steps, picks.to_vec(), before));
+
+    click(&mut view, "word-picture-align-right");
+    let (history, selected, right) = state(&mut view);
+    assert_eq!((history, selected), (steps + 1, picks.to_vec()));
+    assert_eq!(right[1], before[1]);
+    assert!((right[0].right() - right[1].right()).abs() < 0.1);
+    assert!(view.debug_bounds("word-key-object").is_some());
+
+    click(&mut view, "word-picture-align-bottom");
+    let (history, selected, bottom) = state(&mut view);
+    assert_eq!((history, selected), (steps + 2, picks.to_vec()));
+    assert_eq!(bottom[1], before[1]);
+    assert!((bottom[0].bottom() - bottom[1].bottom()).abs() < 0.1);
+    for expected in [right, before] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+}
+
+#[gpui::test]
+fn word_picture_matches_the_key_size_and_keeps_the_selection(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":shape}))
+                .unwrap();
+            session
+                .run("arrange.bounds", &json!({"width":55,"height":72}))
+                .unwrap();
+            session.set_selection(Selection::caret(picture.clone()));
+            session
+                .run("select.addObject", &json!({"pos":picture}))
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":24.}))
+                .unwrap();
+            session
+                .run(drawing::LOCK_POSITION, &json!({"locked":true}))
+                .unwrap();
+            let key = skaf_docs::object_selection(session).unwrap().0;
+            let peer = session
+                .layout()
+                .object_at_in(0, 290., 150., 0., shape.story)
+                .unwrap()
+                .pos();
+            session.set_selection(Selection::caret(peer.clone()));
+            for pos in [&peer, &key] {
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+            }
+            cx.notify();
+            [peer, key]
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    picks
+                        .each_ref()
+                        .map(|pos| layout.object(pos, 0).unwrap().rect),
+                )
+            })
+        })
+    };
+    let (steps, _, before) = state(&mut view);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    click(&mut view, "word-picture-match-size-both");
+    assert_eq!(state(&mut view), (steps, picks.to_vec(), before));
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-size-width");
+    let (history, selected, width) = state(&mut view);
+    assert_eq!((history, selected), (steps + 1, picks.to_vec()));
+    assert_eq!(width[1], before[1]);
+    assert_eq!(width[0].w, before[1].w);
+    assert_eq!(width[0].h, before[0].h);
+    assert!(view.debug_bounds("word-key-object").is_some());
+
+    click(&mut view, "word-picture-match-size-height");
+    let (history, selected, matched) = state(&mut view);
+    assert_eq!((history, selected), (steps + 2, picks.to_vec()));
+    assert_eq!(matched[1], before[1]);
+    assert_eq!((matched[0].w, matched[0].h), (before[1].w, before[1].h));
+    click(&mut view, "word-picture-match-size-both");
+    assert_eq!(state(&mut view), (steps + 2, picks.to_vec(), matched));
+    for expected in [width, before] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+}
+
+#[gpui::test]
+fn word_picture_matches_key_position_on_each_axis(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::drawing;
+
+    let (editor, mut view, key, peer) = two_drawings(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":peer}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":268,"y":280,"width":55,"height":70}),
+                )
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":23}))
+                .unwrap();
+            session
+                .run("select.addObject", &json!({"pos":key}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    [&peer, &key].map(|pos| layout.object(pos, 0).unwrap().rect),
+                )
+            })
+        })
+    };
+    let (steps, picks, before) = state(&mut view);
+    assert_eq!(picks, vec![peer.clone(), key.clone()]);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-position-x");
+    let mut expected_x = before;
+    expected_x[0].x = before[1].x;
+    assert_eq!(state(&mut view), (steps + 1, picks.clone(), expected_x));
+    assert!(view.debug_bounds("word-key-object").is_some());
+    click(&mut view, "word-picture-match-position-y");
+    let mut expected_both = expected_x;
+    expected_both[0].y = before[1].y;
+    assert_eq!(state(&mut view), (steps + 2, picks.clone(), expected_both));
+    for expected in [expected_x, before] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session.also_selected.clear();
+            session
+                .run("select.addObject", &json!({"pos":key}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-position-both");
+    assert_eq!(state(&mut view), (steps + 1, picks.clone(), expected_both));
+    click(&mut view, "word-picture-match-position-both");
+    assert_eq!(state(&mut view), (steps + 1, picks, expected_both));
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, before);
+}
+
+#[gpui::test]
+fn word_picture_matches_all_selected_rotations_with_one_undo(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("insert.shape", &json!({"kind":"ellipse"}))
+                .unwrap();
+            session
+                .run("arrange.wrap", &json!({"wrap":"inFrontOfText"}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":408,"y":130,"width":96,"height":96}),
+                )
+                .unwrap();
+            let ellipse = skaf_docs::object_selection(session).unwrap().0;
+            for (pos, degrees, flip_h, flip_v) in [
+                (ellipse, 75., true, true),
+                (shape, 12.5, false, true),
+                (picture.clone(), -24., true, false),
+            ] {
+                session.set_selection(Selection::caret(pos.clone()));
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+                session
+                    .run(
+                        "arrange.rotation",
+                        &json!({"degrees":degrees,"flipH":flip_h,"flipV":flip_v}),
+                    )
+                    .unwrap();
+            }
+            session
+                .run(drawing::LOCK_POSITION, &json!({"locked":true}))
+                .unwrap();
+            let layout = session.layout();
+            let picks = [316., 152., 456.].map(|x| {
+                layout
+                    .object_at_in(0, x, 178., 0., picture.story)
+                    .unwrap()
+                    .pos()
+            });
+            session.set_selection(Selection::caret(picks[0].clone()));
+            for pos in &picks {
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+            }
+            cx.notify();
+            picks
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    picks.each_ref().map(|pos| layout.object(pos, 0).unwrap()),
+                )
+            })
+        })
+    };
+    let (steps, _, before) = state(&mut view);
+    assert_eq!(before[1].spin.deg, 336.);
+    let mut expected = before.clone();
+    for hit in &mut expected {
+        hit.spin.deg = before[1].spin.deg;
+    }
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    click(&mut view, "word-picture-match-rotation");
+    assert_eq!(state(&mut view), (steps, picks.to_vec(), before.clone()));
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-rotation");
+    assert_eq!(
+        state(&mut view),
+        (steps + 1, picks.to_vec(), expected.clone())
+    );
+    assert!(view.debug_bounds("word-key-object").is_some());
+    click(&mut view, "word-picture-match-rotation");
+    assert_eq!(
+        state(&mut view),
+        (steps + 1, picks.to_vec(), expected.clone())
+    );
+
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, before);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Redo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, expected);
+}
+
+#[gpui::test]
+fn word_picture_matches_flip_axes_to_the_key(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, key, peer) = two_drawings(cx);
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            for (pos, degrees, flip_h, flip_v) in
+                [(&key, 71, true, false), (&peer, 23, false, true)]
+            {
+                session.set_selection(Selection::caret(pos.clone()));
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+                session
+                    .run(
+                        "arrange.rotation",
+                        &json!({"degrees":degrees,"flipH":flip_h,"flipV":flip_v}),
+                    )
+                    .unwrap();
+            }
+            session
+                .run("select.addObject", &json!({"pos":key}))
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    [&peer, &key].map(|pos| layout.object(pos, 0).unwrap().spin),
+                )
+            })
+        })
+    };
+    let (steps, picks, before) = state(&mut view);
+    assert_eq!(picks, vec![peer.clone(), key.clone()]);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-flip-horizontal");
+    let mut horizontal = before;
+    horizontal[0].flip_h = before[1].flip_h;
+    assert_eq!(state(&mut view), (steps + 1, picks.clone(), horizontal));
+    assert!(view.debug_bounds("word-key-object").is_some());
+    click(&mut view, "word-picture-match-flip-vertical");
+    let mut both = horizontal;
+    both[0].flip_v = before[1].flip_v;
+    assert_eq!(state(&mut view), (steps + 2, picks.clone(), both));
+    click(&mut view, "word-picture-match-flip-both");
+    assert_eq!(state(&mut view), (steps + 2, picks, both));
+    for expected in [horizontal, before] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+}
+
+#[gpui::test]
+fn word_picture_matches_the_key_shapes_fill_border_and_effects(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, _, peer) = two_drawings(cx);
+    let key = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("insert.shape", &json!({"kind":"ellipse"}))
+                .unwrap();
+            session
+                .run("arrange.wrap", &json!({"wrap":"inFrontOfText"}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":415,"y":135,"width":70,"height":55}),
+                )
+                .unwrap();
+            session
+                .run(
+                    "shape.fill",
+                    &json!({"gradient":{"angle":45,"stops":[
+                        {"pos":0,"color":"175AC7"}, {"pos":100,"color":"7E45B8"}
+                    ]}}),
+                )
+                .unwrap();
+            session
+                .run(
+                    "shape.outline",
+                    &json!({"color":"AF1B43","width":3,"dash":"dashDot","cap":"rnd"}),
+                )
+                .unwrap();
+            session
+                .run(
+                    "shape.effects",
+                    &json!({"shadow":"offsetBottomRight","glow":6,"softEdge":2}),
+                )
+                .unwrap();
+            let key = skaf_docs::object_selection(session).unwrap().0;
+            session.set_selection(Selection::caret(peer.clone()));
+            for pos in [&peer, &key] {
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+            }
+            cx.notify();
+            key
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            (
+                session.undo_history().len(),
+                drawing::selection(session),
+                [&peer, &key].map(|pos| {
+                    session
+                        .doc
+                        .para_at(pos)
+                        .unwrap()
+                        .object_at(pos.off)
+                        .unwrap()
+                        .clone()
+                }),
+            )
+        })
+    };
+    let (steps, _, before) = state(&mut view);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-key");
+    click(&mut view, "word-picture-key-picker");
+    click(&mut view, "word-picture-key-choice-1");
+    click(&mut view, "word-picture-match-style");
+    let (history, selection, after) = state(&mut view);
+    assert_eq!(
+        (history, selection),
+        (steps + 1, vec![peer.clone(), key.clone()])
+    );
+    assert!(view.debug_bounds("word-key-object").is_some());
+    let style = |object: &InlineObject| match object {
+        InlineObject::Shape {
+            fill,
+            stroke,
+            stroke_width,
+            effects,
+            extra,
+            ..
+        } => (
+            fill.clone(),
+            *stroke,
+            *stroke_width,
+            *effects,
+            extra.cap,
+            extra.dash.clone(),
+        ),
+        _ => panic!("expected a shape"),
+    };
+    assert_ne!(style(&before[0]), style(&before[1]));
+    assert_eq!(style(&after[0]), style(&before[1]));
+    assert_eq!(after[1], before[1]);
+    assert_eq!(after[0].frame().unwrap().0, before[0].frame().unwrap().0);
+    click(&mut view, "word-picture-match-style");
+    assert_eq!(state(&mut view).0, steps + 1);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, before);
+}
+
+#[gpui::test]
+fn word_picture_aligns_to_selection_bounds_and_undoes_each_axis(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::drawing;
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":shape}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":270.,"y":310.,"width":56.,"height":80.}),
+                )
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":30.}))
+                .unwrap();
+            let shape = skaf_docs::object_selection(session).unwrap().0;
+            session
+                .run("select.addObject", &json!({"pos":picture}))
+                .unwrap();
+            cx.notify();
+            [shape, picture]
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let frames = picks
+                    .each_ref()
+                    .map(|pos| layout.object(pos, 0).unwrap().bounds());
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    frames,
+                )
+            })
+        })
+    };
+    let (steps, _, before) = state(&mut view);
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-selection");
+    assert_eq!(state(&mut view), (steps, picks.to_vec(), before));
+
+    click(&mut view, "word-picture-align-center");
+    let (count, selected, centered) = state(&mut view);
+    assert_eq!((count, selected), (steps + 1, picks.to_vec()));
+    let center = (before[0].x.min(before[1].x) + before[0].right().max(before[1].right())) / 2.;
+    for (old, new) in before.into_iter().zip(centered) {
+        assert!((new.x + new.w / 2. - center).abs() < 0.1);
+        assert!((new.y - old.y).abs() < 0.1);
+    }
+
+    click(&mut view, "word-picture-align-bottom");
+    let (count, selected, aligned) = state(&mut view);
+    assert_eq!((count, selected), (steps + 2, picks.to_vec()));
+    let bottom = centered[0].bottom().max(centered[1].bottom());
+    for (old, new) in centered.into_iter().zip(aligned) {
+        assert!((new.bottom() - bottom).abs() < 0.1);
+        assert!((new.x - old.x).abs() < 0.1);
+    }
+    for expected in [centered, before] {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        draw(&mut view);
+        assert_eq!(state(&mut view).2, expected);
+    }
+    click(&mut view, "word-picture-align-target");
+    click(&mut view, "word-picture-align-to-margins");
+    assert_eq!(state(&mut view).0, steps);
+}
+
+#[gpui::test]
+fn word_picture_distributes_drawings_on_both_axes_with_one_undo_each(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::{Selection, drawing};
+
+    let (editor, mut view, picture, shape) = two_drawings(cx);
+    let picks = view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.addObject", &json!({"pos":shape}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":240.,"y":248.,"width":56.,"height":80.}),
+                )
+                .unwrap();
+            session
+                .run("arrange.rotation", &json!({"degrees":30.}))
+                .unwrap();
+            let shape = skaf_docs::object_selection(session).unwrap().0;
+            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session
+                .run("insert.shape", &json!({"kind":"ellipse"}))
+                .unwrap();
+            session
+                .run("arrange.wrap", &json!({"wrap":"inFrontOfText"}))
+                .unwrap();
+            session
+                .run(
+                    "arrange.bounds",
+                    &json!({"page":0,"x":432.,"y":428.,"width":88.,"height":62.}),
+                )
+                .unwrap();
+            let third = skaf_docs::object_selection(session).unwrap().0;
+            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            for pos in [&shape, &picture, &third] {
+                session
+                    .run("select.addObject", &json!({"pos":pos}))
+                    .unwrap();
+            }
+            cx.notify();
+            [picture, shape, third]
+        })
+    });
+    draw(&mut view);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let session = &mut e.word_mut().unwrap().session;
+                let layout = session.layout();
+                let boxes = picks
+                    .each_ref()
+                    .map(|pos| layout.object(pos, 0).unwrap().bounds());
+                (
+                    session.undo_history().len(),
+                    drawing::selection(session),
+                    boxes,
+                )
+            })
+        })
+    };
+    let (history, selection, before) = state(&mut view);
+    assert_eq!(selection.len(), 3);
+    click(&mut view, "word-picture-distribute-horizontal");
+    let (steps, selected, horizontal) = state(&mut view);
+    assert_eq!(selected, selection);
+    assert_eq!(steps, history + 1);
+    assert_eq!([horizontal[0], horizontal[2]], [before[0], before[2]]);
+    assert!((horizontal[1].y - before[1].y).abs() < 0.1);
+    assert!(
+        (horizontal[1].x - horizontal[0].right() - (horizontal[2].x - horizontal[1].right())).abs()
+            < 0.1
+    );
+
+    click(&mut view, "word-picture-distribute-vertical");
+    let (steps, selected, vertical) = state(&mut view);
+    assert_eq!(selected, selection);
+    assert_eq!(steps, history + 2);
+    assert_eq!([vertical[0], vertical[2]], [before[0], before[2]]);
+    assert!((vertical[1].x - horizontal[1].x).abs() < 0.1);
+    assert!(
+        (vertical[1].y - vertical[0].bottom() - (vertical[2].y - vertical[1].bottom())).abs() < 0.1
+    );
+
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, horizontal);
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(state(&mut view).2, before);
 }
 
 #[gpui::test]
