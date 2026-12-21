@@ -51,16 +51,21 @@ fn view_choices_keep_their_hover_fill_on_mouse_down(cx: &mut TestAppContext) {
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
     let modifiers = Modifiers::default();
-    for id in ["width", "Bookmarks"] {
+    let colors = Colors::new(false);
+    for (id, expected) in [
+        ("width", colors.hover),
+        ("Bookmarks", colors.fg.alpha(0.05)),
+    ] {
         view.update(|w, cx| w.draw(cx).clear(cx));
         let center = view.debug_bounds(id).unwrap().center();
         view.simulate_mouse_move(center, None, modifiers);
         let hovered = fill(&mut view, id);
+        assert_eq!(hovered, expected.into(), "hovered {id}");
         view.simulate_mouse_down(center, MouseButton::Left, modifiers);
         assert_eq!(fill(&mut view, id), hovered, "pressed {id}");
         view.simulate_mouse_up(center, MouseButton::Left, modifiers);
     }
-    assert_eq!(fill(&mut view, "width"), Colors::new(false).tint.into());
+    assert_eq!(fill(&mut view, "width"), colors.tint.into());
     view.update(|_, cx| assert!(editor.read(cx).bookmarks));
 }
 

@@ -389,8 +389,10 @@ impl RenderOnce for Button {
                 (hover, background.0, foreground.0, border.0, pressed)
             });
         let border = if focus_visible { c.ring.into() } else { border };
-        // The row's 32 px target keeps a 24 px face inside its one-pixel border.
         let face = surface::control_face(background, border, self.square)
+            // Segmented tabs have no layout border for the face to cover.
+            .when(matches!(self.variant, Variant::Tab { .. }), |s| s.inset_0())
+            // The row's 32 px target keeps a 24 px face inside its one-pixel border.
             .when(row_action, |s| s.inset(px(3.)))
             .when(!disabled, |s| s.cursor_pointer())
             .when(!disabled && self.pressed_fill, |s| {
