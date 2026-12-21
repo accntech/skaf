@@ -74,7 +74,32 @@ const MEASURES: [Measure; 10] = [
     },
 ];
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Section {
+    Table,
+    Size,
+    Alignment,
+    Actions,
+    Advanced,
+    Data,
+}
+
+impl Section {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Table => "Table",
+            Self::Size => "Cell size",
+            Self::Alignment => "Cell alignment",
+            Self::Actions => "Quick actions",
+            Self::Advanced => "Advanced",
+            Self::Data => "Data",
+        }
+    }
+}
+
 pub(in crate::word) struct Fields {
+    collapsed: std::collections::HashSet<Section>,
+    splitting: bool,
     measures: [Entity<InputState>; MEASURES.len()],
     formula: Entity<InputState>,
     split: [Entity<InputState>; 2],
@@ -146,6 +171,8 @@ impl Fields {
             field
         });
         Self {
+            collapsed: [Section::Advanced, Section::Data].into(),
+            splitting: false,
             measures,
             formula,
             split,
@@ -265,12 +292,19 @@ impl Editor {
             && tab.command_enabled("table.split")
             && let Some([columns, rows]) = fields.split_size(cx)
         {
+            let rev = tab.session.rev();
             self.run_word(
                 "table.split",
                 json!({"columns":columns, "rows":rows}),
                 w,
                 cx,
             );
+            if let Some(tab) = self.word_mut()
+                && tab.session.rev() != rev
+                && let Some(fields) = &mut tab.table_fields
+            {
+                fields.splitting = false;
+            }
         }
     }
 
@@ -329,51 +363,122 @@ impl Editor {
                 .debug_selector(move || format!("word-table-{id}"))
                 .enabled(tab.command_enabled(command))
                 .reveal_on_focus(&tab.inspector_scroll)
-                .outline()
                 .h(px(32.))
                 .px(px(8.))
                 .text_size(px(12.))
             };
-        let tool = |label, command| button(command, label, command, json!({})).child(label);
-        let insert = |label, symbol, command| {
-            button(command, label, command, json!({}))
-                .flex_1()
-                .gap(px(3.))
-                .child(icon(symbol, 14.))
+        let caption = |label: &'static str| {
+            div()
+                .text_size(px(12.))
+                .font_weight(FontWeight::MEDIUM)
                 .child(label)
         };
-        let menu = |id, label, entries: &[(&'static str, &'static str)]| {
+        let section = |kind: Section, body: Div| {
+            let expanded = !fields.collapsed.contains(&kind);
+            let title = kind.title();
+            let toggle = action_button(
+                ("word-table-section", kind as usize),
+                title,
+                cx.listener(move |editor, _, _, cx| {
+                    if let Some(fields) = editor.word_mut().and_then(|t| t.table_fields.as_mut()) {
+                        if !fields.collapsed.remove(&kind) {
+                            fields.collapsed.insert(kind);
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
+            .debug_selector(move || format!("word-table-section-{title}"))
+            .reveal_on_focus(&tab.inspector_scroll)
+            .expanded(expanded)
+            .flex_1()
+            .min_w_0()
+            .h(px(32.))
+            .px(px(ui::FIELD_GUTTER))
+            .justify_between()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(title)
+            .child(
+                icon(
+                    if expanded {
+                        "chevron-up"
+                    } else {
+                        "chevron-down"
+                    },
+                    14.,
+                )
+                .text_color(c.muted),
+            );
+            col()
+                .flex_none()
+                .py(px(4.))
+                .when(kind != Section::Data, |s| {
+                    s.border_b_1().border_color(c.line)
+                })
+                .child(row().child(toggle))
+                .when(expanded, |s| s.child(body.pt(px(4.)).pb(px(6.))))
+        };
+        let menu = |id: &'static str,
+                    label: &'static str,
+                    symbol: &'static str,
+                    entries: Vec<(&'static str, &'static str, Value)>| {
             let weak = cx.weak_entity();
             let tab_id = self.words.active;
             let choices: Vec<_> = entries
-                .iter()
-                .copied()
-                .filter(|(_, cmd)| tab.command_enabled(cmd))
+                .into_iter()
+                .filter(|(_, cmd, _)| {
+                    tab.command_enabled(cmd) && (*cmd != "table.splitTable" || r > 0)
+                })
                 .collect();
             Button::new(id, label)
-                .outline()
+                .debug_selector(move || id.into())
+                .reveal_on_focus(&tab.inspector_scroll)
                 .enabled(!choices.is_empty())
+                .gap(px(4.))
+                .text_size(px(12.))
+                .outline()
+                .w_full()
                 .h(px(32.))
-                .px(px(8.))
-                .gap(px(5.))
+                .px(px(7.))
+                .child(icon(symbol, 16.))
                 .child(label)
-                .child(icon("chevron-down", 13.))
+                .child(ui::spacer())
+                .child(icon("chevron-down", 12.))
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu.accessibility_label(label);
-                    for &(name, command) in &choices {
+                    for &(name, command, ref params) in &choices {
                         let weak = weak.clone();
+                        let params = params.clone();
                         menu = menu.item(PopupMenuItem::new(name).on_click(move |_, w, cx| {
                             _ = weak.update(cx, |editor, cx| {
-                                if editor.words.active == tab_id
-                                    && editor.word_command_enabled(command)
+                                if editor.words.active != tab_id
+                                    || !editor.word_command_enabled(command)
                                 {
-                                    editor.run_word(command, json!({}), w, cx);
+                                    return;
+                                }
+                                if command == "table.split" {
+                                    if let Some(fields) =
+                                        editor.word_mut().and_then(|t| t.table_fields.as_mut())
+                                    {
+                                        fields.splitting = true;
+                                        cx.notify();
+                                    }
+                                } else {
+                                    editor.run_word(command, params.clone(), w, cx);
                                 }
                             });
                         }));
                     }
                     menu
                 })
+        };
+        let pair = || row().items_start();
+        let half = || {
+            col()
+                .flex_1()
+                .min_w_0()
+                .px(px(ui::FIELD_GUTTER))
+                .gap(px(5.))
         };
         let unit = match session.units().suffix().trim() {
             "\"" => "in",
@@ -390,37 +495,25 @@ impl Editor {
                 .flex_1()
                 .min_w_0()
                 .child(
-                    div()
-                        .px(px(6.))
-                        .text_size(px(12.))
-                        .text_color(c.muted)
-                        .child(setting.label),
+                    caption(match index {
+                        2 => "Width",
+                        3 => "Indent",
+                        _ => setting.label,
+                    })
+                    .px(px(ui::FIELD_GUTTER))
+                    .mb(px(-2.)),
                 )
                 .debug_selector(move || format!("word-table-measure-{index}"))
                 .child(field(state, invalid, |input| {
                     input_height(input, px(32.))
                         .aria_label(setting.label)
                         .disabled(!tab.command_enabled(setting.command))
-                        .suffix(div().text_size(px(11.)).text_color(c.muted).child(unit))
+                        .when(!state.read(cx).value().is_empty(), |input| {
+                            input.suffix(div().text_size(px(11.)).text_color(c.muted).child(unit))
+                        })
                 }))
         };
-        let group = || row().gap(px(4.));
-        let command_row = || group().flex_wrap();
-        let cell_range =
-            if let Some(range) = session.cell_range().filter(|range| range.table == path) {
-                range.cells(table).len() > 1
-            } else {
-                session
-                    .sel
-                    .anchor
-                    .path
-                    .cell()
-                    .is_some_and(|(anchor, row, col)| {
-                        focus.story == session.sel.anchor.story
-                            && anchor == path
-                            && (row, col) != (r, index)
-                    })
-            };
+        let count = skaf_docs::selected_cells(session).len();
         let align = skaf_docs::selection_para(session).align;
         let valign = cell
             .props
@@ -445,57 +538,63 @@ impl Editor {
                     .last()
             })
             .unwrap_or_default();
-        let alignment = [
-            [
-                ("Top", "Top left", "topLeft"),
-                ("TopCenter", "Top center", "topCenter"),
-                ("TopRight", "Top right", "topRight"),
-            ],
-            [
-                ("Middle", "Middle left", "centerLeft"),
-                ("MiddleCenter", "Middle center", "center"),
-                ("MiddleRight", "Middle right", "centerRight"),
-            ],
-            [
-                ("Bottom", "Bottom left", "bottomLeft"),
-                ("BottomCenter", "Bottom center", "bottomCenter"),
-                ("BottomRight", "Bottom right", "bottomRight"),
-            ],
-        ];
-        let horizontal = [Align::Left, Align::Center, Align::Right];
-        let vertical = [VAlign::Top, VAlign::Center, VAlign::Bottom];
-        let matrix =
-            col()
-                .gap(px(3.))
-                .children(alignment.into_iter().enumerate().map(|(y, options)| {
-                    group().children(options.into_iter().enumerate().map(
-                        |(x, (id, label, value))| {
-                            let sample = col()
-                                .w(px(18.))
-                                .h(px(18.))
-                                .gap(px(2.))
-                                .when(y == 1, |s| s.justify_center())
-                                .when(y == 2, |s| s.justify_end())
-                                .when(x == 1, |s| s.items_center())
-                                .when(x == 2, |s| s.items_end())
-                                .children(
-                                    [11., 7., 11.]
-                                        .map(|width| div().w(px(width)).h(px(1.)).bg(c.fg)),
-                                );
-                            button(id, label, "table.cellAlign", json!({"value":value}))
-                                .tip(label)
-                                .flex_1()
-                                .justify_center()
-                                .selected(align == horizontal[x] && valign == vertical[y])
-                                .child(sample)
-                        },
-                    ))
-                }));
+        let horizontal = [
+            (
+                "Left",
+                "Align left",
+                "text-align-start",
+                "left",
+                Align::Left,
+            ),
+            (
+                "Center",
+                "Center horizontally",
+                "text-align-center",
+                "center",
+                Align::Center,
+            ),
+            (
+                "Right",
+                "Align right",
+                "text-align-end",
+                "right",
+                Align::Right,
+            ),
+        ]
+        .map(|(id, label, symbol, value, pos)| {
+            button(id, label, "table.horizontalAlign", json!({"value":value}))
+                .tip(label)
+                .flex_1()
+                .min_w_0()
+                .px_0()
+                .justify_center()
+                .selected(align == pos)
+                .child(icon(symbol, 18.))
+        });
+        let vertical = [
+            ("Top", "Align top", "top", VAlign::Top),
+            ("Middle", "Align middle", "center", VAlign::Center),
+            ("Bottom", "Align bottom", "bottom", VAlign::Bottom),
+        ]
+        .map(|(id, label, value, pos)| {
+            button(id, label, "table.properties", json!({"valign":value}))
+                .tip(label)
+                .flex_1()
+                .min_w_0()
+                .px_0()
+                .justify_center()
+                .selected(valign == pos)
+                .child(vertical_icon(pos, c))
+        });
         let choice = |id, label, command, key: &str, options: &[(&str, &str)], selected: &str| {
             self.word_choice(
                 id,
                 label,
-                label.to_owned(),
+                options
+                    .iter()
+                    .find(|(_, value)| *value == selected)
+                    .map_or(label, |(name, _)| *name)
+                    .to_owned(),
                 command,
                 options
                     .iter()
@@ -536,239 +635,353 @@ impl Editor {
             cx.listener(move |editor, _, w, cx| editor.apply_table_formula(&formula, w, cx)),
         )
         .enabled(tab.command_enabled("table.formula"))
+        .reveal_on_focus(&tab.inspector_scroll)
         .outline()
         .h(px(32.))
         .px(px(8.))
         .child("Insert");
-        col()
-            .debug_selector(|| "word-table-layout".into())
+        let position = choice(
+            "word-table-position",
+            "Position",
+            "table.properties",
+            "align",
+            &[("Left", "left"), ("Center", "center"), ("Right", "right")],
+            match table.props.align {
+                Some(Align::Center) => "center",
+                Some(Align::Right) => "right",
+                _ => "left",
+            },
+        );
+        let table_controls = col()
+            .child(pair().child(measure(2)).child(measure(3)))
             .child(
-                section("Position & size", c)
-                    .child(
-                        group()
-                            .child(menu(
-                                "word-table-select",
-                                "Select",
-                                &[
-                                    ("Cell", "table.selectCell"),
-                                    ("Row", "table.selectRow"),
-                                    ("Column", "table.selectColumn"),
-                                    ("Table", "table.selectTable"),
-                                ],
-                            ))
-                            .child(choice(
-                                "word-table-position",
-                                "Position",
+                pair()
+                    .child(half().child(caption("Position")).child(position))
+                    .when(
+                        path.0.len() == 1 && focus.story == skaf_docs::doc::StoryRef::Body,
+                        |bar| {
+                            bar.child(half().child(caption("Text wrap")).child(choice(
+                                "word-table-wrap",
+                                "Text wrap",
                                 "table.properties",
-                                "align",
-                                &[("Left", "left"), ("Center", "center"), ("Right", "right")],
-                                match table.props.align {
-                                    Some(Align::Center) => "center",
-                                    Some(Align::Right) => "right",
-                                    _ => "left",
-                                },
-                            )),
-                    )
-                    .child(group().child(measure(2)).child(measure(3)))
-                    .child(
-                        command_row()
-                            .when(
-                                path.0.len() == 1 && focus.story == skaf_docs::doc::StoryRef::Body,
-                                |bar| {
-                                    bar.child(choice(
-                                        "word-table-wrap",
-                                        "Text wrap",
-                                        "table.properties",
-                                        "wrapping",
-                                        &[("Inline", "none"), ("Around table", "around")],
-                                        if table.props.float.is_some() {
-                                            "around"
-                                        } else {
-                                            "none"
-                                        },
-                                    ))
-                                },
-                            )
-                            .child(
-                                button("rtl", "Right-to-left table", "table.rtl", json!({}))
-                                    .selected(table.props.bidi_visual)
-                                    .child("Right to left"),
-                            ),
-                    ),
-            )
-            .child(
-                section("Rows & columns", c)
-                    .child(
-                        group()
-                            .child(insert("Row above", "arrow-up", "table.insertRowAbove"))
-                            .child(insert("Row below", "arrow-down", "table.insertRowBelow")),
-                    )
-                    .child(
-                        group()
-                            .child(insert(
-                                "Column left",
-                                "arrow-left",
-                                "table.insertColumnLeft",
-                            ))
-                            .child(insert(
-                                "Column right",
-                                "arrow-right",
-                                "table.insertColumnRight",
-                            )),
-                    )
-                    .child(menu(
-                        "word-table-delete",
-                        "Delete",
-                        &[
-                            ("Cell", "table.deleteCells"),
-                            ("Row", "table.deleteRow"),
-                            ("Column", "table.deleteColumn"),
-                            ("Table", "table.deleteTable"),
-                        ],
-                    )),
-            )
-            .child(
-                section("Merge & split", c)
-                    .child(
-                        command_row()
-                            .child(
-                                tool("Merge cells", "table.merge")
-                                    .enabled(tab.command_enabled("table.merge") && cell_range),
-                            )
-                            .child(
-                                tool("Split table", "table.splitTable")
-                                    .enabled(tab.command_enabled("table.splitTable") && r > 0),
-                            ),
-                    )
-                    .child(
-                        group()
-                            .items_end()
-                            .children(fields.split.iter().zip(["Columns", "Rows"]).map(
-                                |(state, label)| {
-                                    col()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .child(
-                                            div()
-                                                .px(px(6.))
-                                                .text_size(px(12.))
-                                                .text_color(c.muted)
-                                                .child(label),
-                                        )
-                                        .child(field(state, false, |input| {
-                                            input_height(ui::numeric_input(input), px(32.))
-                                                .aria_label(label)
-                                                .disabled(!tab.command_enabled("table.split"))
-                                        }))
-                                },
-                            ))
-                            .child(
-                                action_button(
-                                    "word-table-split-cells",
-                                    "Split cells",
-                                    cx.listener(|editor, _, w, cx| editor.split_table_cells(w, cx)),
-                                )
-                                .enabled(
-                                    tab.command_enabled("table.split")
-                                        && fields.split_size(cx).is_some(),
-                                )
-                                .outline()
-                                .h(px(32.))
-                                .px(px(8.))
-                                .mb(px(6.))
-                                .child("Split cells"),
-                            ),
-                    ),
-            )
-            .child(
-                section("Cell size", c)
-                    .child(group().child(measure(0)).child(measure(1)))
-                    .child(choice(
-                        "word-table-autofit",
-                        "AutoFit",
-                        "table.autofit",
-                        "mode",
-                        &[
-                            ("Fit to contents", "contents"),
-                            ("Fit to page", "window"),
-                            ("Fixed widths", "fixed"),
-                        ],
-                        "",
-                    ))
-                    .child(
-                        command_row()
-                            .child(tool("Distribute rows", "table.distributeRows"))
-                            .child(tool("Distribute columns", "table.distributeColumns")),
-                    ),
-            )
-            .child(section("Cell alignment", c).child(matrix).child(choice(
-                "word-table-direction",
-                "Text direction",
-                "table.textDirection",
-                "value",
-                &[("Horizontal", "horizontal"), ("Down", "down"), ("Up", "up")],
-                match cell.props.text_direction {
-                    TextDirection::Horizontal => "horizontal",
-                    TextDirection::Down => "down",
-                    TextDirection::Up => "up",
-                },
-            )))
-            .child(
-                section("Active cell margins", c)
-                    .child(group().child(measure(8)).child(measure(9))),
-            )
-            .child(
-                section("Default cell margins", c)
-                    .child(group().child(measure(4)).child(measure(5)))
-                    .child(group().child(measure(6)).child(measure(7))),
-            )
-            .child(
-                section("Data", c)
-                    .child(
-                        command_row().when(can_sort, |bar| bar.child(sort)).child(
-                            button(
-                                "table.repeatHeader",
-                                "Repeat header rows",
-                                "table.properties",
-                                json!({"headerRow": !table.rows[r].props.header}),
-                            )
-                            .selected(table.rows[r].props.header)
-                            .child("Repeat header rows"),
-                        ),
-                    )
-                    .child(choice(
-                        "word-table-convert",
-                        "Convert to text",
-                        "table.toText",
-                        "separator",
-                        &[
-                            ("Tabs", "tab"),
-                            ("Commas", "comma"),
-                            ("Paragraphs", "paragraph"),
-                        ],
-                        "",
-                    ))
-                    .child(
-                        div()
-                            .pl(px(6.))
-                            .text_size(px(12.))
-                            .text_color(c.muted)
-                            .child("Formula"),
-                    )
-                    .child(
-                        group()
-                            .items_center()
-                            .child(div().flex_1().min_w_0().child(field(
-                                &fields.formula,
-                                false,
-                                |input| {
-                                    input_height(input, px(32.))
-                                        .aria_label("Formula")
-                                        .disabled(!tab.command_enabled("table.formula"))
+                                "wrapping",
+                                &[("Inline", "none"), ("Around table", "around")],
+                                if table.props.float.is_some() {
+                                    "around"
+                                } else {
+                                    "none"
                                 },
                             )))
-                            .child(insert_formula),
+                        },
                     ),
+            );
+        let size_controls = col()
+            .child(pair().child(measure(0)).child(measure(1)))
+            .child(
+                pair()
+                    .child(half().child(menu(
+                        "word-table-autofit",
+                        "AutoFit",
+                        "move-horizontal",
+                        vec![
+                            (
+                                "Fit to contents",
+                                "table.autofit",
+                                json!({"mode":"contents"}),
+                            ),
+                            ("Fit to page", "table.autofit", json!({"mode":"window"})),
+                            ("Fixed widths", "table.autofit", json!({"mode":"fixed"})),
+                        ],
+                    )))
+                    .child(half().child(menu(
+                        "word-table-distribute",
+                        "Distribute",
+                        "columns-3",
+                        vec![
+                            ("Distribute rows", "table.distributeRows", json!({})),
+                            ("Distribute columns", "table.distributeColumns", json!({})),
+                        ],
+                    ))),
+            );
+        let axes = pair()
+            .child(
+                half()
+                    .child(caption("Horizontal"))
+                    .child(alignment_group(c).children(horizontal)),
             )
+            .child(
+                half()
+                    .child(caption("Vertical"))
+                    .child(alignment_group(c).children(vertical)),
+            );
+        let select = menu(
+            "word-table-select",
+            "Select",
+            "square-mouse-pointer",
+            vec![
+                ("Cell", "table.selectCell", json!({})),
+                ("Row", "table.selectRow", json!({})),
+                ("Column", "table.selectColumn", json!({})),
+                ("Table", "table.selectTable", json!({})),
+            ],
+        );
+        let selection = div()
+            .text_size(px(12.))
+            .text_color(c.muted)
+            .child(if count > 1 {
+                format!("{count} cells selected")
+            } else {
+                "1 cell selected".into()
+            });
+        let actions = col()
+            .gap(px(8.))
+            .child(
+                row()
+                    .child(half().child(select))
+                    .child(half().child(selection)),
+            )
+            .child(
+                pair()
+                    .child(half().child(menu(
+                        "word-table-insert",
+                        "Insert",
+                        "plus",
+                        vec![
+                            ("Row above", "table.insertRowAbove", json!({})),
+                            ("Row below", "table.insertRowBelow", json!({})),
+                            ("Column left", "table.insertColumnLeft", json!({})),
+                            ("Column right", "table.insertColumnRight", json!({})),
+                        ],
+                    )))
+                    .child(half().child(menu(
+                        "word-table-delete",
+                        "Delete",
+                        "trash",
+                        vec![
+                            ("Cell", "table.deleteCells", json!({})),
+                            ("Row", "table.deleteRow", json!({})),
+                            ("Column", "table.deleteColumn", json!({})),
+                            ("Table", "table.deleteTable", json!({})),
+                        ],
+                    ))),
+            )
+            .child(
+                pair()
+                    .child(
+                        half().child(
+                            button("table.merge", "Merge cells", "table.merge", json!({}))
+                                .outline()
+                                .w_full()
+                                .justify_start()
+                                .gap(px(5.))
+                                .enabled(tab.command_enabled("table.merge") && count > 1)
+                                .child(icon("merge", 16.))
+                                .child("Merge cells"),
+                        ),
+                    )
+                    .child(half().child(menu(
+                        "word-table-split",
+                        "Split",
+                        "panel-left",
+                        vec![
+                            ("Split cells…", "table.split", json!({})),
+                            ("Split table", "table.splitTable", json!({})),
+                        ],
+                    ))),
+            )
+            .when(fields.splitting, |s| {
+                s.child(self.table_split_controls(tab, fields, c, cx))
+            });
+        let advanced = col()
+            .child(
+                caption("Active cell margins")
+                    .px(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .pb(px(4.)),
+            )
+            .child(pair().child(measure(8)).child(measure(9)))
+            .child(
+                caption("Default cell margins")
+                    .px(px(6.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .py(px(4.)),
+            )
+            .child(pair().child(measure(5)).child(measure(7)))
+            .child(pair().child(measure(4)).child(measure(6)))
+            .child(
+                pair()
+                    .child(half().child(caption("Text direction")).child(choice(
+                        "word-table-direction",
+                        "Text direction",
+                        "table.textDirection",
+                        "value",
+                        &[("Horizontal", "horizontal"), ("Down", "down"), ("Up", "up")],
+                        match cell.props.text_direction {
+                            TextDirection::Horizontal => "horizontal",
+                            TextDirection::Down => "down",
+                            TextDirection::Up => "up",
+                        },
+                    )))
+                    .child(
+                        half().child(caption("Table direction")).child(
+                            self.word_choice(
+                                "word-table-rtl",
+                                "Table direction",
+                                if table.props.bidi_visual {
+                                    "Right to left"
+                                } else {
+                                    "Left to right"
+                                }
+                                .to_owned(),
+                                "table.rtl",
+                                [("Left to right", false), ("Right to left", true)]
+                                    .map(|(name, rtl)| {
+                                        (
+                                            name.into(),
+                                            json!({"value":rtl}),
+                                            table.props.bidi_visual == rtl,
+                                        )
+                                    })
+                                    .into(),
+                                cx,
+                            ),
+                        ),
+                    ),
+            );
+        let data = col()
+            .gap(px(5.))
+            .px(px(6.))
+            .when(can_sort, |bar| bar.child(sort))
+            .child(
+                button(
+                    "table.repeatHeader",
+                    "Repeat header rows",
+                    "table.properties",
+                    json!({"headerRow": !table.rows[r].props.header}),
+                )
+                .outline()
+                .selected(table.rows[r].props.header)
+                .child("Repeat header rows"),
+            )
+            .child(choice(
+                "word-table-convert",
+                "Convert to text",
+                "table.toText",
+                "separator",
+                &[
+                    ("Tabs", "tab"),
+                    ("Commas", "comma"),
+                    ("Paragraphs", "paragraph"),
+                ],
+                "",
+            ))
+            .child(caption("Formula"))
+            .child(
+                row()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .ml(px(-ui::FIELD_GUTTER))
+                            .child(field(&fields.formula, false, |input| {
+                                input_height(input, px(32.))
+                                    .aria_label("Formula")
+                                    .disabled(!tab.command_enabled("table.formula"))
+                            })),
+                    )
+                    .child(insert_formula),
+            );
+        col()
+            .flex_none()
+            .text_size(px(13.))
+            .debug_selector(|| "word-table-layout".into())
+            .child(section(Section::Table, table_controls))
+            .child(section(Section::Size, size_controls))
+            .child(section(Section::Alignment, axes))
+            .child(section(Section::Actions, actions))
+            .child(section(Section::Advanced, advanced))
+            .child(section(Section::Data, data))
+    }
+
+    fn table_split_controls(
+        &self,
+        tab: &WordTab,
+        fields: &Fields,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> Div {
+        let enabled = tab.command_enabled("table.split");
+        let counts = fields
+            .split
+            .iter()
+            .zip(["Columns", "Rows"])
+            .map(|(state, label)| {
+                col()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child(label),
+                    )
+                    .child(field(state, false, |input| {
+                        input_height(ui::numeric_input(input), px(32.))
+                            .aria_label(label)
+                            .disabled(!enabled)
+                    }))
+            });
+        let cancel = action_button(
+            "word-table-split-cancel",
+            "Cancel split",
+            cx.listener(|editor, _, w, cx| {
+                if let Some(fields) = editor.word_mut().and_then(|tab| tab.table_fields.as_mut()) {
+                    fields.splitting = false;
+                    w.focus(&editor.focus, cx);
+                    cx.notify();
+                }
+            }),
+        )
+        .outline()
+        .reveal_on_focus(&tab.inspector_scroll)
+        .flex_1()
+        .h(px(32.))
+        .child("Cancel");
+        let apply = action_button(
+            "word-table-split-cells",
+            "Split cells",
+            cx.listener(|editor, _, w, cx| editor.split_table_cells(w, cx)),
+        )
+        .enabled(enabled && fields.split_size(cx).is_some())
+        .reveal_on_focus(&tab.inspector_scroll)
+        .outline()
+        .flex_1()
+        .h(px(32.))
+        .child("Split cells");
+        col()
+            .debug_selector(|| "word-table-split-options".into())
+            .child(row().children(counts))
+            .child(row().px(px(6.)).gap(px(12.)).child(cancel).child(apply))
+    }
+}
+
+fn alignment_group(c: Colors) -> Div {
+    row()
+        .p(px(2.))
+        .gap(px(2.))
+        .squircle(ui::surface::CONTROL + px(2.), c.hover)
+}
+
+fn vertical_icon(position: VAlign, c: Colors) -> Div {
+    let bar = div().flex_none().w(px(16.)).h(px(1.)).bg(c.fg);
+    let glyph = col().size(px(20.)).items_center().justify_center();
+    match position {
+        VAlign::Top => glyph.child(bar).child(icon("arrow-up", 16.)),
+        VAlign::Center => glyph
+            .child(icon("arrow-down", 9.))
+            .child(bar)
+            .child(icon("arrow-up", 9.)),
+        VAlign::Bottom => glyph.child(icon("arrow-down", 16.)).child(bar),
     }
 }

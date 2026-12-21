@@ -59,13 +59,13 @@ const CASE_MODES: [(&str, &str); 5] = [
     ("tOGGLE cASE", "toggle"),
 ];
 #[derive(Clone)]
-struct MenuTarget {
+pub(super) struct MenuTarget {
     editor: WeakEntity<Editor>,
     tab: WordId,
 }
 
 impl MenuTarget {
-    fn apply<F>(&self, action: F) -> impl Fn(&mut Window, &mut App) + use<F>
+    pub(super) fn apply<F>(&self, action: F) -> impl Fn(&mut Window, &mut App) + use<F>
     where
         F: Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
     {
@@ -1017,6 +1017,7 @@ pub(super) fn writing_bar(
         editor: cx.weak_entity(),
         tab: id,
     };
+    let table_tools = tab.table_tools(target.clone());
     let show_color = width >= 390.;
     let compact = (!wide).then(|| CompactMore {
         target: target.clone(),
@@ -1030,7 +1031,14 @@ pub(super) fn writing_bar(
             .enabled(state.enabled)
     };
     let mut bar = skaf_ui::chrome::toolbar(!medium, c)
-        .when(tight, |s| s.gap(px(2.)))
+        .when(
+            tight || (table_tools.is_some() && medium && width < 1460.),
+            |s| s.gap(px(2.)),
+        )
+        .when(
+            table_tools.is_some() && (width < 390. || (tight && width < FULL_WIDTH + 36.)),
+            |s| s.gap(px(1.)),
+        )
         .child(
             btn(
                 "word-pages",
@@ -1182,7 +1190,8 @@ pub(super) fn writing_bar(
             .dropdown_menu(more_menu(target, state, wide, medium, show_color))
             .into_any_element()
     };
-    bar.child(more)
+    bar.children(table_tools)
+        .child(more)
         .child(spacer())
         .child(find.selected(open(DocsPanel::Find)))
         .when(width >= 540., |bar| {

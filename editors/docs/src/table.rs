@@ -1,17 +1,21 @@
 //! Direct table formatting and the page-space border painter.
 
+pub(crate) mod draw;
+pub(crate) mod erase;
+
 use crate::{
     Session,
     doc::{
-        Path, StoryRef,
-        props::{Border, BorderStyle, Borders, Rgb},
+        Block, Path, StoryRef,
+        props::{Align, Border, BorderStyle, Borders, Rgb},
     },
     layout::{DocLayout, Page, Placed},
 };
 use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet};
 use wordcraft_engine::{CmdError, CmdResult, CommandSpec, cmd::table_style::set_edges};
 
-pub(super) fn commands() -> [CommandSpec; 3] {
+pub(super) fn commands() -> [CommandSpec; 4] {
     [
         CommandSpec::new(
             "table.applyBorders",
@@ -37,8 +41,16 @@ pub(super) fn commands() -> [CommandSpec; 3] {
             "Table Design › Borders",
             paint_border,
         )
-        .params(r#"{"page": n, "x": pt, "y": pt, "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#)
+        .params(r#"{"page": n, "x": pt, "y": pt, "style"?: string, "width"?: pt, "color"?: "RRGGBB"} or {"points": [[page, x, y, horizontal?], ...], "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#)
         .when(formatting_restricted),
+        CommandSpec::new(
+            "table.horizontalAlign",
+            "Align cell text",
+            "Table Layout › Alignment",
+            horizontal_align,
+        )
+        .params(r#"{"value":"left|center|right"}"#)
+        .when(cell_formatting_restricted),
         CommandSpec::new(
             "table.cellMargin",
             "Set active cell margin",
@@ -46,18 +58,54 @@ pub(super) fn commands() -> [CommandSpec; 3] {
             set_cell_margin,
         )
         .params(r#"{"left": pt} or {"right": pt}"#)
-        .when(|session| {
-            formatting_restricted(session).or_else(|| {
-                session
-                    .sel
-                    .focus
-                    .path
-                    .cell()
-                    .is_none()
-                    .then_some("Select a table cell.")
-            })
-        }),
+        .when(cell_formatting_restricted),
     ]
+}
+
+fn cell_formatting_restricted(session: &Session) -> Option<&'static str> {
+    formatting_restricted(session).or_else(|| {
+        session
+            .sel
+            .focus
+            .path
+            .cell()
+            .is_none()
+            .then_some("Select a table cell.")
+    })
+}
+
+// table.cellAlign also overwrites each cell's vertical alignment. Apply only
+// the horizontal component to every direct paragraph, including outside the caret.
+fn horizontal_align(session: &mut Session, params: &Value) -> CmdResult {
+    let align = match params["value"].as_str() {
+        Some("left") => Align::Left,
+        Some("center") => Align::Center,
+        Some("right") => Align::Right,
+        _ => return Err(CmdError::Params("Expected left, center or right.".into())),
+    };
+    let focus = &session.sel.focus;
+    let story = focus.story;
+    let (path, _, _) = focus
+        .path
+        .cell()
+        .ok_or_else(|| CmdError::Disabled("Select a table cell.".into()))?;
+    let cells = crate::selected_cells(session);
+    let table = session.doc.table_mut(story, &path)?;
+    for (row, column) in cells {
+        let Some(cell) = table
+            .rows
+            .get_mut(row)
+            .and_then(|row| row.cells.get_mut(column))
+        else {
+            continue;
+        };
+        for block in &mut cell.blocks {
+            if let Block::Para(para) = std::sync::Arc::make_mut(block) {
+                para.props.align = Some(align);
+            }
+        }
+    }
+    touch_table(session, story, &path)
 }
 
 fn formatting_restricted(session: &Session) -> Option<&'static str> {
@@ -176,7 +224,7 @@ fn apply_borders(session: &mut Session, params: &Value) -> CmdResult {
     touch_table(session, story, &path)
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Side {
     Top,
     Left,
@@ -254,8 +302,9 @@ fn page_edges(page: &Page) -> impl Iterator<Item = CellEdge<'_>> {
         .flatten()
 }
 
-fn nearest_edge(page: &Page, x: f32, y: f32) -> Option<CellEdge<'_>> {
+fn nearest_edge(page: &Page, x: f32, y: f32, horizontal: Option<bool>) -> Option<CellEdge<'_>> {
     page_edges(page)
+        .filter(|edge| horizontal.is_none_or(|axis| edge.side.horizontal() == axis))
         .filter_map(|edge| {
             let (along, across) = if edge.side.horizontal() {
                 (x, y)
@@ -275,7 +324,17 @@ fn nearest_edge(page: &Page, x: f32, y: f32) -> Option<CellEdge<'_>> {
 
 /// The painter's target, in page points, for the hover preview.
 pub fn border_segment(layout: &DocLayout, page: usize, x: f32, y: f32) -> Option<[(f32, f32); 2]> {
-    let edge = nearest_edge(layout.pages.get(page)?, x, y)?;
+    border_segment_on_axis(layout, page, x, y, None)
+}
+
+pub fn border_segment_on_axis(
+    layout: &DocLayout,
+    page: usize,
+    x: f32,
+    y: f32,
+    horizontal: Option<bool>,
+) -> Option<[(f32, f32); 2]> {
+    let edge = nearest_edge(layout.pages.get(page)?, x, y, horizontal)?;
     Some([edge.span.0, edge.span.1].map(|p| {
         if edge.side.horizontal() {
             (p, edge.axis)
@@ -285,50 +344,79 @@ pub fn border_segment(layout: &DocLayout, page: usize, x: f32, y: f32) -> Option
     }))
 }
 
-fn paint_border(session: &mut Session, params: &Value) -> CmdResult {
-    let (Some(page), Some(x), Some(y)) = (
-        params["page"]
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok()),
-        params["x"].as_f64(),
-        params["y"].as_f64(),
-    ) else {
-        return Err(CmdError::Params("A page and position are required.".into()));
+type BorderPoint = (usize, f32, f32, Option<bool>);
+
+fn border_points(params: &Value) -> Result<Vec<BorderPoint>, CmdError> {
+    let read_point = |page: &Value, x: &Value, y: &Value| {
+        let page = usize::try_from(page.as_u64()?).ok()?;
+        Some((page, x.as_f64()? as f32, y.as_f64()? as f32))
     };
-    let layout = session.layout();
-    let Some(page) = layout.pages.get(page) else {
-        return Ok(Value::Null);
-    };
-    let Some(edge) = nearest_edge(page, x as f32, y as f32) else {
-        return Ok(Value::Null);
-    };
-    // Facing edges can have distinct borders. Update both so a neighbor's old
-    // border does not win when the layout resolves the shared line.
-    let facing = page_edges(page).filter(|other| {
-        other.story == edge.story
-            && other.table == edge.table
-            && other.side == edge.side.opposite()
-            && (other.axis - edge.axis).abs() < 0.25
-            && other.span.0 < edge.span.1
-            && other.span.1 > edge.span.0
-    });
-    let table = session.doc.table_mut(edge.story, edge.table)?;
-    let line = border(params);
-    let rtl = table.props.bidi_visual;
-    for (r, c, side) in facing
-        .map(|e| (e.row, e.cell, e.side))
-        .chain(std::iter::once((edge.row, edge.cell, edge.side)))
-    {
-        if let Some(cell) = table.rows.get_mut(r).and_then(|row| row.cells.get_mut(c)) {
-            let side = if rtl && !side.horizontal() {
-                side.opposite()
-            } else {
-                side
-            };
-            side.set(cell.props.borders.get_or_insert_default(), line);
-        }
+    let bad_point = || CmdError::Params("A page and position are required for each border.".into());
+    if let Some(points) = params.get("points") {
+        points
+            .as_array()
+            .ok_or_else(bad_point)?
+            .iter()
+            .map(|p| {
+                let (page, x, y) = read_point(&p[0], &p[1], &p[2]).ok_or_else(bad_point)?;
+                Ok((page, x, y, p[3].as_bool()))
+            })
+            .collect()
+    } else {
+        let (page, x, y) =
+            read_point(&params["page"], &params["x"], &params["y"]).ok_or_else(bad_point)?;
+        Ok(vec![(page, x, y, None)])
     }
-    touch_table(session, edge.story, edge.table)
+}
+
+fn paint_border(session: &mut Session, params: &Value) -> CmdResult {
+    let points = border_points(params)?;
+
+    // Resolve the entire stroke against the same layout before any table changes.
+    let layout = session.layout();
+    let mut updates = BTreeMap::<_, BTreeSet<_>>::new();
+    for (page, x, y, horizontal) in points {
+        let Some(page) = layout.pages.get(page) else {
+            continue;
+        };
+        let Some(edge) = nearest_edge(page, x, y, horizontal) else {
+            continue;
+        };
+        // A neighbor's explicit border can win when the layout resolves a shared edge.
+        let facing = page_edges(page).filter(|other| {
+            other.story == edge.story
+                && other.table == edge.table
+                && other.side == edge.side.opposite()
+                && (other.axis - edge.axis).abs() < 0.25
+                && other.span.0 < edge.span.1
+                && other.span.1 > edge.span.0
+        });
+        let sides = updates.entry((edge.story, edge.table)).or_default();
+        sides.insert((edge.row, edge.cell, edge.side));
+        sides.extend(facing.map(|e| (e.row, e.cell, e.side)));
+    }
+
+    let line = border(params);
+    for ((story, path), sides) in updates {
+        let table = session.doc.table_mut(story, path)?;
+        let rtl = table.props.bidi_visual;
+        for (row, col, side) in sides {
+            if let Some(cell) = table
+                .rows
+                .get_mut(row)
+                .and_then(|row| row.cells.get_mut(col))
+            {
+                let side = if rtl && !side.horizontal() {
+                    side.opposite()
+                } else {
+                    side
+                };
+                side.set(cell.props.borders.get_or_insert_default(), line);
+            }
+        }
+        touch_table(session, story, path)?;
+    }
+    Ok(Value::Null)
 }
 
 #[cfg(test)]
@@ -352,6 +440,37 @@ mod tests {
         let focus = &session.sel.focus;
         let (path, _, _) = focus.path.cell().unwrap();
         session.doc.table(focus.story, &path).unwrap()
+    }
+
+    #[test]
+    fn cell_alignment_preserves_the_other_axis_across_a_selection() -> anyhow::Result<()> {
+        use crate::doc::props::VAlign;
+        let mut s = session();
+        s.run("table.cellAlign", &json!({"value":"bottomLeft"}))?;
+        s.run("table.selectRow", &json!({}))?;
+        let original = table(&s).clone();
+        s.run("table.horizontalAlign", &json!({"value":"right"}))?;
+        let row = &table(&s).rows[0];
+        assert_eq!(row.cells[0].props.valign, Some(VAlign::Bottom));
+        assert_eq!(
+            row.cells[1].props.valign,
+            original.rows[0].cells[1].props.valign
+        );
+        for cell in &row.cells {
+            assert_eq!(
+                cell.blocks[0].as_para().unwrap().props.align,
+                Some(Align::Right)
+            );
+        }
+        assert_eq!(table(&s).rows[1], original.rows[1]);
+        s.run("edit.undo", &json!({}))?;
+        assert_eq!(*table(&s), original);
+        s.doc.settings.protect_formatting = true;
+        assert!(
+            s.run("table.horizontalAlign", &json!({"value":"center"}))
+                .is_err()
+        );
+        Ok(())
     }
 
     #[test]

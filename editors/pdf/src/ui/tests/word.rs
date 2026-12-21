@@ -1191,6 +1191,8 @@ fn capture_word() -> anyhow::Result<()> {
         ("docs-link-dark", 1100., 760., true),
         ("table-format", 1200., 900., false),
         ("table-format-layout", 1200., 1000., false),
+        ("table-format-layout-light", 926., 820., false),
+        ("table-format-gridlines", 1100., 820., false),
         ("table-format-layout-dark", 926., 880., true),
         ("table-format-dark", 1100., 860., true),
         ("table-format-compact", 390., 780., false),
@@ -1221,8 +1223,21 @@ fn capture_word() -> anyhow::Result<()> {
             cx.set_reduce_motion(true);
         });
         let mut handle = None;
+        let mut prefs = Preferences {
+            follow_system: false,
+            dark,
+            ..Default::default()
+        };
+        if name == "table-format-layout-light" {
+            prefs.themes.light = skaf_ui::theme::ThemeValues {
+                background: 0xeff1f5,
+                foreground: 0x4c4f69,
+                accent: 0x8839ef,
+                contrast: 50,
+            };
+        }
         let window=cx.open_window(size(px(width),px(height)),|w,cx|{
-            let e=cx.new(|cx|Editor::new(vec![],Preferences{follow_system:false,dark,..Default::default()},w,cx));
+            let e=cx.new(|cx|Editor::new(vec![],prefs,w,cx));
             handle = Some(e.clone());
             e.update(cx,|editor,cx|{
                 let mut s=skaf_docs::Session::new(skaf_docs::doc::Document::new());
@@ -1240,9 +1255,13 @@ fn capture_word() -> anyhow::Result<()> {
                     s.run("para.style", &serde_json::json!({"style": "Heading 1"})).unwrap();
                 }
                 if name.starts_with("table-format") {
-                    table::populate(&mut s, dark);
+                    let style = if name == "table-format-gridlines" { "TableNormal" } else { "GridTable4AccentBlue" };
+                    table::populate(&mut s, dark, style);
                 }
                 editor.add_word(Default::default(),s.doc,w,cx);
+                if name == "table-format-gridlines" {
+                    editor.word_mut().unwrap().session.view.table_gridlines = true;
+                }
                 if name.starts_with("table-format-layout") {
                     editor.word_mut().unwrap().preview_table_layout();
                 }

@@ -6,8 +6,12 @@ use ui::{action_button, field, input_height, numeric_input};
 
 mod controls;
 mod movement;
-pub(super) use controls::BAR_HEIGHT;
-pub(super) use movement::{RulerColumn, track};
+mod preview;
+pub(super) use movement::RulerColumn;
+
+pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
+    controls::track_stroke(movement::track(body, cx), cx)
+}
 
 const COLS: usize = 10;
 const ROWS: usize = 8;
@@ -24,7 +28,7 @@ enum Mode {
     Grid,
     Custom([Entity<InputState>; 2]),
     Draw(Option<Drag>),
-    Pen(controls::Pen, Option<(usize, Point<f32>)>),
+    Pen(controls::Pen, controls::PenState),
 }
 
 pub(super) struct Picker {
@@ -149,7 +153,7 @@ impl Picker {
                             .right(px(-2.))
                             .top(px(-2.))
                             .bg(if self.drawing() { c.tint } else { c.bg })
-                            .child(icon("pencil", 12.).text_color(blue)),
+                            .child(icon(cursor::TableTool::Draw.icon(), 12.).text_color(blue)),
                     )
                 });
             action_button(
@@ -199,7 +203,7 @@ impl Picker {
                         .text_size(px(12.))
                         .text_color(c.muted)
                         .child(
-                            "Drag to draw a table. Draw a line to split cells. Press Esc to stop.",
+                            "Drag to draw a table. To split a cell, draw at least halfway across it, away from existing borders. Press Esc to stop.",
                         ),
                 )
             })
@@ -380,7 +384,7 @@ struct Drag {
 
 impl Drag {
     fn stroke(&self, layout: &skaf_docs::layout::DocLayout) -> Option<table_draw::Stroke> {
-        table_draw::stroke(
+        skaf_docs::table_stroke(
             layout,
             self.page,
             self.start.x,
@@ -414,27 +418,9 @@ impl WordTab {
             .id(("word-table-canvas", page))
             .absolute()
             .inset_0()
-            .cursor(CursorStyle::Crosshair)
+            .cursor(CursorStyle::Arrow)
             .when_some(stroke, |s, stroke| {
-                use table_draw::Stroke::*;
-                let (x, y, width, height) = match stroke {
-                    Rect(r) => (r.x, r.y, r.w, r.h),
-                    Vertical { x, y0, y1 } => (x, y0, 0., y1 - y0),
-                    Horizontal { y, x0, x1 } => (x0, y, x1 - x0, 0.),
-                };
-                let scale = self.stack.scale;
-                s.child(
-                    div()
-                        .absolute()
-                        .debug_selector(|| "word-table-preview".into())
-                        .left(px(x * scale))
-                        .top(px(y * scale))
-                        .w(px((width * scale).max(2.)))
-                        .h(px((height * scale).max(2.)))
-                        .border_1()
-                        .border_color(rgb(0x2563ce))
-                        .bg(rgba(0x2563ce18)),
-                )
+                s.child(self.border_pen.preview(stroke, self.stack.scale))
             })
             .on_mouse_down(
                 MouseButton::Left,
@@ -472,15 +458,13 @@ impl WordTab {
                         cx.notify();
                         drag.end = tab.table_point(page, event.position);
                         if drag.stroke(&tab.session.layout()).is_some() {
-                            editor.run_word(
-                                "table.draw",
-                                json!({
-                                    "page":page, "x0":drag.start.x, "y0":drag.start.y,
-                                    "x1":drag.end.x, "y1":drag.end.y
-                                }),
-                                w,
-                                cx,
-                            );
+                            let mut params = tab.border_params();
+                            params["page"] = json!(page);
+                            params["x0"] = json!(drag.start.x);
+                            params["y0"] = json!(drag.start.y);
+                            params["x1"] = json!(drag.end.x);
+                            params["y1"] = json!(drag.end.y);
+                            editor.run_word("table.draw", params, w, cx);
                         }
                     }
                 }),

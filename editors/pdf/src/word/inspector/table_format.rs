@@ -11,9 +11,9 @@ pub(in crate::word) mod layout;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(in crate::word) struct BorderPen {
-    line: BorderStyle,
-    width: f32,
-    color: Rgb,
+    pub(in crate::word) line: BorderStyle,
+    pub(in crate::word) width: f32,
+    pub(in crate::word) color: Rgb,
 }
 
 impl Default for BorderPen {
@@ -28,16 +28,28 @@ impl Default for BorderPen {
 
 #[derive(Clone, Copy, PartialEq)]
 enum PenOption {
-    Preset(BorderPen),
     Line(BorderStyle),
     Weight(f32),
     Color(Rgb),
 }
 
 impl PenOption {
+    fn menu_item(self, name: SharedString, c: Colors) -> PopupMenuItem {
+        let label = name.clone();
+        let item = match self {
+            Self::Line(style) => {
+                PopupMenuItem::element(move |_, _| line_label(style, c.fg, name.clone()).flex_1())
+            }
+            Self::Color(color) => PopupMenuItem::element(move |_, _| {
+                color_label(color, c.line, name.clone()).flex_1()
+            }),
+            Self::Weight(_) => return PopupMenuItem::new(name),
+        };
+        item.accessibility_label(label)
+    }
+
     fn apply(self, pen: &mut BorderPen) {
         match self {
-            Self::Preset(preset) => *pen = preset,
             Self::Line(line) => pen.line = line,
             Self::Weight(width) => pen.width = width,
             Self::Color(color) => pen.color = color,
@@ -86,6 +98,14 @@ impl WordTab {
 
 fn swatch(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
+}
+
+fn appearance_section(label: &'static str) -> Div {
+    col()
+        .py(px(12.))
+        .gap(px(8.))
+        .text_size(px(13.))
+        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
 }
 
 fn style_sample(header: Option<Rgb>, band: Option<Rgb>) -> Div {
@@ -178,7 +198,7 @@ impl Editor {
                 }),
             )
             .enabled(tab.command_enabled("table.look"))
-            .h(px(25.))
+            .h(px(26.))
             .text_size(px(12.))
         };
         let borders = props
@@ -187,6 +207,22 @@ impl Editor {
             .unwrap_or_default();
         let sides = [borders.top, borders.bottom, borders.left, borders.right];
         let inner = [borders.between, borders.inside_v];
+        let border_button = |label: &'static str, kind, name: SharedString| {
+            button(
+                kind,
+                name,
+                "table.applyBorders",
+                border_placement(tab, kind),
+            )
+            .outline()
+            .flex_1()
+            .min_w_0()
+            .h(px(44.))
+            .flex_col()
+            .gap(px(2.))
+            .child(toolbar::BorderChoice::preview(kind))
+            .child(div().text_size(px(11.)).child(label))
+        };
         let border_options = [
             ("All", "all", true, true),
             ("Outside", "outside", true, false),
@@ -195,7 +231,7 @@ impl Editor {
         ];
         let borders =
             row()
-                .gap(px(2.))
+                .gap(px(4.))
                 .children(border_options.map(|(label, kind, outer, inside)| {
                     let selected = sides
                         .iter()
@@ -203,21 +239,18 @@ impl Editor {
                         && inner
                             .iter()
                             .all(|b| b.is_some_and(|b| b.is_visible()) == inside);
-                    button(
-                        kind,
-                        format!("{label} table borders").into(),
-                        "table.applyBorders",
-                        border_placement(tab, kind),
-                    )
-                    .selected(selected)
-                    .flex_1()
-                    .min_w_0()
-                    .h(px(46.))
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(toolbar::BorderChoice::preview(kind))
-                    .child(div().text_size(px(11.)).child(label))
+                    border_button(label, kind, format!("{label} table borders").into())
+                        .selected(selected)
                 }));
+        let edges = row().gap(px(4.)).children(
+            [
+                ("Top", "top"),
+                ("Bottom", "bottom"),
+                ("Left", "left"),
+                ("Right", "right"),
+            ]
+            .map(|(label, kind)| border_button(label, kind, format!("{label} border").into())),
+        );
         let shades = [
             ("No fill", None),
             ("Gray", Some(0xe2e5e9)),
@@ -252,13 +285,15 @@ impl Editor {
         col()
             .debug_selector(|| "word-table-format".into())
             .flex_none()
-            .px(px(4.))
+            .px(px(6.))
             .when(!choices.is_empty(), |s| {
                 let name = styles
                     .get(current)
                     .map_or_else(|| "Choose style".to_owned(), |s| s.name.clone());
                 s.child(
-                    section("Table style", c)
+                    appearance_section("Table style")
+                        .border_b_1()
+                        .border_color(c.line)
                         .when(!samples.is_empty(), |s| {
                             s.child(row().justify_between().children(samples))
                         })
@@ -310,29 +345,17 @@ impl Editor {
                         ),
                 )
             })
-            .child(section("Cell shading", c).child(shading))
             .child(
-                section("Table borders", c)
+                appearance_section("Cell shading")
+                    .border_b_1()
+                    .border_color(c.line)
+                    .child(shading),
+            )
+            .child(
+                appearance_section("Table borders")
                     .child(self.border_pen_controls(tab, c, cx))
                     .child(borders)
-                    .child(
-                        self.word_choice(
-                            "word-table-border-placement",
-                            "Border placement",
-                            "Apply to an edge".into(),
-                            "table.applyBorders",
-                            [
-                                ("Top border", "top"),
-                                ("Bottom border", "bottom"),
-                                ("Left border", "left"),
-                                ("Right border", "right"),
-                            ]
-                            .into_iter()
-                            .map(|(label, kind)| (label.into(), border_placement(tab, kind), false))
-                            .collect(),
-                            cx,
-                        ),
-                    ),
+                    .child(edges),
             )
     }
 
@@ -361,71 +384,37 @@ impl Editor {
             ("Red", Rgb(185, 46, 46)),
             ("Purple", Rgb(106, 67, 173)),
         ];
-        let presets = [
-            ("Fine solid", BorderStyle::Single, 0.5),
-            ("Bold solid", BorderStyle::Single, 2.),
-            ("Dashed", BorderStyle::Dashed, 0.75),
-            ("Dotted", BorderStyle::Dotted, 0.75),
-            ("Double rule", BorderStyle::Double, 1.5),
-        ];
+        let color_name = colors
+            .iter()
+            .find(|(_, color)| *color == pen.color)
+            .map_or_else(|| pen.color.hex(), |(name, _)| (*name).to_owned());
         col()
-            .gap(px(4.))
+            .gap(px(8.))
+            .child(
+                row().child(
+                    self.border_pen_menu(
+                        ("word-table-border-line", "Border style"),
+                        tab,
+                        line_label(pen.line, c.fg, line_name.into()),
+                        line_styles
+                            .into_iter()
+                            .map(|(name, line)| (name.into(), PenOption::Line(line)))
+                            .collect(),
+                        cx,
+                    ),
+                ),
+            )
             .child(
                 row()
-                    .gap(px(4.))
-                    .child(
-                        self.border_pen_menu(
-                            ("word-table-border-styles", "Border styles"),
-                            tab,
-                            div().child("Border styles"),
-                            presets
-                                .into_iter()
-                                .map(|(name, line, width)| {
-                                    (
-                                        name.into(),
-                                        PenOption::Preset(BorderPen { line, width, ..pen }),
-                                    )
-                                })
-                                .collect(),
-                            cx,
-                        ),
-                    )
+                    .gap(px(8.))
                     .child(
                         self.border_pen_menu(
                             ("word-table-pen-color", "Pen color"),
                             tab,
-                            row()
-                                .gap(px(5.))
-                                .items_center()
-                                .child(div().size(px(13.)).squircle_frame(
-                                    px(3.),
-                                    swatch(pen.color),
-                                    c.line,
-                                ))
-                                .child("Pen color"),
+                            color_label(pen.color, c.line, color_name.into()),
                             colors
                                 .into_iter()
                                 .map(|(name, color)| (name.into(), PenOption::Color(color)))
-                                .collect(),
-                            cx,
-                        ),
-                    ),
-            )
-            .child(
-                row()
-                    .gap(px(4.))
-                    .child(
-                        self.border_pen_menu(
-                            ("word-table-border-line", "Border line"),
-                            tab,
-                            row()
-                                .gap(px(5.))
-                                .items_center()
-                                .child(line_sample(pen.line, c.fg))
-                                .child(line_name),
-                            line_styles
-                                .into_iter()
-                                .map(|(name, line)| (name.into(), PenOption::Line(line)))
                                 .collect(),
                             cx,
                         ),
@@ -436,7 +425,9 @@ impl Editor {
                             tab,
                             div().child(format!("{} pt", pen.width)),
                             [0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.]
-                                .map(|width| (format!("{width} pt"), PenOption::Weight(width)))
+                                .map(|width| {
+                                    (format!("{width} pt").into(), PenOption::Weight(width))
+                                })
                                 .to_vec(),
                             cx,
                         ),
@@ -449,50 +440,63 @@ impl Editor {
         (id, label): (&'static str, &'static str),
         tab: &WordTab,
         face: Div,
-        options: Vec<(String, PenOption)>,
+        options: Vec<(SharedString, PenOption)>,
         cx: &Context<Self>,
     ) -> impl IntoElement {
         let entity = cx.weak_entity();
         let id_at_open = self.words.active;
         let pen = tab.border_pen;
-        div().flex_1().min_w_0().child(
-            Button::new(id, label)
-                .debug_selector(move || id.into())
-                .outline()
-                .tip(label)
-                .enabled(tab.command_enabled("table.applyBorders"))
-                .w_full()
-                .h(px(29.))
-                .px(px(6.))
-                .gap(px(3.))
-                .justify_between()
-                .text_size(px(12.))
-                .child(face)
-                .child(icon("chevron-down", 11.))
-                .dropdown_menu(move |menu, _, _| {
-                    let mut menu = menu.accessibility_label(label);
-                    for (name, option) in &options {
-                        let entity = entity.clone();
-                        let option = *option;
-                        menu = menu.item(
-                            PopupMenuItem::new(name.clone())
-                                .checked(option.selected(pen))
-                                .on_click(move |_, _, cx| {
-                                    _ = entity.update(cx, |editor, cx| {
-                                        if editor.words.active == id_at_open
-                                            && let Some(tab) = editor.word_mut()
-                                            && tab.command_enabled("table.applyBorders")
-                                        {
-                                            option.apply(&mut tab.border_pen);
-                                            cx.notify();
-                                        }
-                                    });
-                                }),
-                        );
-                    }
-                    menu
-                }),
-        )
+        let c = self.colors();
+        col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(4.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label),
+            )
+            .child(
+                Button::new(id, label)
+                    .debug_selector(move || id.into())
+                    .reveal_on_focus(&tab.inspector_scroll)
+                    .outline()
+                    .tip(label)
+                    .enabled(tab.command_enabled("table.applyBorders"))
+                    .w_full()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(3.))
+                    .justify_between()
+                    .text_size(px(12.))
+                    .child(face)
+                    .child(icon("chevron-down", 11.))
+                    .dropdown_menu(move |menu, _, _| {
+                        let mut menu = menu.accessibility_label(label);
+                        for (name, option) in &options {
+                            let entity = entity.clone();
+                            let option = *option;
+                            menu = menu.item(
+                                option
+                                    .menu_item(name.clone(), c)
+                                    .checked(option.selected(pen))
+                                    .on_click(move |_, _, cx| {
+                                        _ = entity.update(cx, |editor, cx| {
+                                            if editor.words.active == id_at_open
+                                                && let Some(tab) = editor.word_mut()
+                                                && tab.command_enabled("table.applyBorders")
+                                            {
+                                                option.apply(&mut tab.border_pen);
+                                                cx.notify();
+                                            }
+                                        });
+                                    }),
+                            );
+                        }
+                        menu
+                    }),
+            )
     }
 }
 
@@ -502,14 +506,15 @@ fn border_placement(tab: &WordTab, kind: &str) -> Value {
     params
 }
 
-fn line_sample(style: BorderStyle, ink: Rgba) -> Div {
+fn line_label(style: BorderStyle, ink: Rgba, name: SharedString) -> Div {
     let rule = || div().h(px(1.)).w_full().bg(ink);
     let broken = |lengths: &[f32]| {
         row()
             .gap(px(2.))
             .children(lengths.iter().map(|n| div().w(px(*n)).h(px(1.)).bg(ink)))
     };
-    col()
+    let sample = col()
+        .flex_none()
         .w(px(22.))
         .gap(px(1.))
         .items_center()
@@ -521,5 +526,19 @@ fn line_sample(style: BorderStyle, ink: Rgba) -> Div {
             BorderStyle::DotDash => vec![broken(&[2., 6., 2., 6.])],
             BorderStyle::Wave => vec![div().line_height(px(8.)).child("∿∿")],
             _ => vec![rule()],
-        })
+        });
+    row().gap(px(5.)).items_center().child(sample).child(name)
+}
+
+fn color_label(color: Rgb, outline: Rgba, name: SharedString) -> Div {
+    row()
+        .gap(px(5.))
+        .items_center()
+        .child(
+            div()
+                .size(px(13.))
+                .flex_none()
+                .squircle_frame(px(3.), swatch(color), outline),
+        )
+        .child(name)
 }

@@ -1,8 +1,9 @@
 //! Selection-specific controls stay available with the properties panel closed.
 use super::*;
+use crate::cursor::TableTool;
+use gpui_component::Side;
 use skaf_docs::layout::{DocLayout, Placed};
-
-pub(in crate::word) const BAR_HEIGHT: f32 = 40.;
+use ui::flyout;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Pen {
@@ -18,12 +19,153 @@ impl Pen {
         }
     }
 
-    fn segment(self, layout: &DocLayout, page: usize, p: Point<f32>) -> Option<[(f32, f32); 2]> {
+    fn segment(
+        self,
+        layout: &DocLayout,
+        page: usize,
+        p: Point<f32>,
+        horizontal: Option<bool>,
+    ) -> Option<BorderSegment> {
         match self {
-            Self::Paint => skaf_docs::table_border_segment(layout, page, p.x, p.y),
+            Self::Paint => {
+                skaf_docs::table_border_segment_on_axis(layout, page, p.x, p.y, horizontal)
+            }
             Self::Erase => {
                 table_draw::erase_target(layout, page, p.x, p.y).map(|hit| [hit.from, hit.to])
             }
+        }
+    }
+}
+
+type BorderSegment = [(f32, f32); 2];
+
+#[derive(Default)]
+pub(super) struct PenState {
+    hover: Option<(usize, Point<f32>)>,
+    stroke: Option<BorderStroke>,
+}
+
+struct BorderStroke {
+    revision: u64,
+    last: (usize, Point<f32>),
+    horizontal: Option<bool>,
+    edges: BTreeMap<usize, Vec<(Point<f32>, BorderSegment)>>,
+}
+
+impl BorderStroke {
+    fn new(revision: u64, page: usize, start: Point<f32>) -> Self {
+        Self {
+            revision,
+            last: (page, start),
+            horizontal: None,
+            edges: BTreeMap::new(),
+        }
+    }
+
+    fn extend(
+        &mut self,
+        pen: Pen,
+        layout: &DocLayout,
+        page: usize,
+        end: Point<f32>,
+        release: bool,
+    ) {
+        let (previous_page, previous) = self.last;
+        let start = if page == previous_page { previous } else { end };
+        let delta = end - start;
+        let dx = delta.x.abs();
+        let dy = delta.y.abs();
+        let distance = dx.max(dy);
+        if pen == Pen::Paint {
+            if distance >= 2. {
+                // Keep the previous axis through diagonal jitter, but follow a clear turn.
+                self.horizontal = Some(if dx >= dy * 1.5 {
+                    true
+                } else if dy >= dx * 1.5 {
+                    false
+                } else {
+                    self.horizontal.unwrap_or(dx >= dy)
+                });
+            } else if !release {
+                if previous_page != page {
+                    self.last = (page, end);
+                }
+                return;
+            }
+        }
+        self.last = (page, end);
+        let delta = if pen == Pen::Paint && self.horizontal.is_none() {
+            // A click with slight pointer movement still paints just the pressed edge.
+            point(0., 0.)
+        } else {
+            delta
+        };
+        // Sample between events so a fast drag still catches intervening edges.
+        let steps = (distance / 2.).ceil().max(1.) as usize;
+        let edges = self.edges.entry(page).or_default();
+        for step in 0..=steps {
+            let p = start + delta * (step as f32 / steps as f32);
+            if let Some(segment) = pen.segment(layout, page, p, self.horizontal)
+                && !edges.iter().any(|(_, edge)| *edge == segment)
+            {
+                edges.push((p, segment));
+            }
+        }
+    }
+}
+
+pub(super) fn track_stroke(body: Div, cx: &Context<Editor>) -> Div {
+    body.capture_any_mouse_up(cx.listener(Editor::finish_border_stroke))
+        .on_mouse_up_out(MouseButton::Left, cx.listener(Editor::finish_border_stroke))
+}
+
+impl Editor {
+    fn finish_border_stroke(
+        &mut self,
+        event: &MouseUpEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if event.button != MouseButton::Left {
+            return;
+        }
+        let Some(tab) = self.word_mut() else { return };
+        let Mode::Pen(pen, state) = &mut tab.table.mode else {
+            return;
+        };
+        let pen = *pen;
+        let Some(mut stroke) = state.stroke.take() else {
+            return;
+        };
+        state.hover = None;
+        cx.notify();
+        if stroke.revision != tab.session.rev() || !tab.command_enabled(pen.command()) {
+            return;
+        }
+        if tab.scroll.bounds().contains(&event.position) {
+            let local = event.position - tab.bounds.get().origin;
+            if let Some(page) = tab
+                .stack
+                .visible()
+                .find(|&page| tab.stack.sheet(page).contains(&local))
+            {
+                let end = tab.table_point(page, event.position);
+                stroke.extend(pen, &tab.session.layout(), page, end, true);
+            }
+        }
+        let points: Vec<_> = stroke
+            .edges
+            .into_iter()
+            .flat_map(|(page, edges)| {
+                edges.into_iter().map(move |(p, [(x0, _), (x1, _)])| {
+                    (page, p.x, p.y, (pen == Pen::Paint).then_some(x0 != x1))
+                })
+            })
+            .collect();
+        if !points.is_empty() {
+            let mut params = tab.border_params();
+            params["points"] = json!(points);
+            self.run_word(pen.command(), params, w, cx);
         }
     }
 }
@@ -67,156 +209,153 @@ impl Picker {
         .mx(px(14.))
         .mb(px(6.))
     }
-
-    pub(in crate::word) fn has_pen(&self) -> bool {
-        matches!(self.mode, Mode::Pen(..))
-    }
 }
 
 impl WordTab {
-    pub(in crate::word) fn table_bar(
-        &self,
-        width: f32,
-        c: Colors,
-        cx: &Context<Editor>,
-    ) -> Option<Div> {
-        let focus = &self.session.sel.focus;
-        let (path, ..) = focus.path.cell()?;
-        let table = self.session.doc.table(focus.story, &path)?;
+    pub(crate) fn table_tool(&self) -> Option<TableTool> {
+        if self.crop_active() {
+            return None;
+        }
+        match self.table.mode {
+            Mode::Draw(_) => Some(TableTool::Draw),
+            Mode::Pen(Pen::Erase, _) => Some(TableTool::Erase),
+            Mode::Pen(Pen::Paint, _) => Some(TableTool::Paint),
+            Mode::Grid | Mode::Custom(_) => None,
+        }
+    }
+
+    fn focused_table_size(&self) -> Option<Dimensions> {
         if self.panel == DocsPanel::Picture {
             return None;
         }
-        let wide = width >= 590.;
-        let tool = |id: &'static str,
-                    label: &'static str,
-                    symbol,
-                    command: &'static str,
-                    active: bool,
-                    pen: Option<Pen>| {
-            action_button(
-                id,
-                label,
-                cx.listener(move |editor, _, w, cx| {
+        let focus = &self.session.sel.focus;
+        let (path, ..) = focus.path.cell()?;
+        let table = self.session.doc.table(focus.story, &path)?;
+        Some(Dimensions {
+            cols: table.cols(),
+            rows: table.rows.len(),
+        })
+    }
+
+    fn toggle_table_tool(&mut self, tool: TableTool, compact: bool) {
+        let selected = self.table_tool() == Some(tool);
+        self.table.reset();
+        if !selected {
+            self.table.mode = match tool {
+                TableTool::Draw => Mode::Draw(None),
+                TableTool::Erase => Mode::Pen(Pen::Erase, PenState::default()),
+                TableTool::Paint => Mode::Pen(Pen::Paint, PenState::default()),
+            };
+            if compact {
+                self.inspector = false;
+            }
+        }
+    }
+
+    pub(in crate::word) fn table_tools(
+        &self,
+        target: toolbar::MenuTarget,
+    ) -> Option<flyout::Picker> {
+        let Dimensions { cols, rows } = self.focused_table_size()?;
+        let active = self.table_tool();
+        let properties = self.inspector && self.panel == DocsPanel::TableFormat;
+        let gridlines = self.session.view.table_gridlines;
+        let tools = [
+            ("Draw", TableTool::Draw, "table.draw"),
+            ("Eraser", TableTool::Erase, "table.eraser"),
+            ("Border painter", TableTool::Paint, "table.paintBorder"),
+        ]
+        .map(|(label, tool, command)| (label, tool, command, self.command_enabled(command)));
+
+        Some(flyout::Picker {
+            id: "word-table-tools",
+            trigger: flyout::Trigger::Tool {
+                title: "Table tools",
+                tip: format!("Table tools · {cols} × {rows}"),
+                action: None,
+                style: Box::new(move |button| {
+                    button
+                        .size(px(32.))
+                        .selected(active.is_some() || properties)
+                        .child(icon(
+                            active.map_or("table", TableTool::icon),
+                            ui::TOOL_ICON_SIZE,
+                        ))
+                }),
+            },
+            menu: Box::new(move |menu, state| {
+                let item = |label: &'static str, symbol: &'static str, apply: flyout::Action| {
+                    flyout::item(
+                        state,
+                        label,
+                        move || row().gap(px(8.)).child(icon(symbol, 16.)).child(label),
+                        apply,
+                    )
+                };
+                let run = |command| -> flyout::Action {
+                    Box::new(target.apply(move |editor, w, cx| {
+                        if editor
+                            .word()
+                            .is_some_and(|tab| tab.focused_table_size().is_some())
+                        {
+                            editor.dispatch(Command::Word(Action::Run(command)), w, cx);
+                        }
+                    }))
+                };
+                let mut menu = menu
+                    .accessibility_label("Table tools")
+                    .check_side(Side::Right)
+                    .min_w(px(210.))
+                    .label(format!("Table  {cols} × {rows}"))
+                    .item(item(
+                        "Select table",
+                        "square-mouse-pointer",
+                        run("table.selectTable"),
+                    ))
+                    .item(
+                        item("View gridlines", "grid-3x3", run("table.viewGridlines"))
+                            .checked(gridlines),
+                    )
+                    .separator();
+                for (label, tool, command, enabled) in tools {
+                    let choose = target.apply(move |editor, w, cx| {
+                        let Some(tab) = editor.word_mut() else { return };
+                        if tab.focused_table_size().is_none() || !tab.command_enabled(command) {
+                            return;
+                        }
+                        tab.toggle_table_tool(
+                            tool,
+                            ui::compact_workspace(f32::from(w.viewport_size().width)),
+                        );
+                        w.focus(&editor.focus, cx);
+                        cx.notify();
+                    });
+                    menu = menu.item(
+                        item(label, tool.icon(), Box::new(choose))
+                            .checked(active == Some(tool))
+                            .disabled(!enabled),
+                    );
+                }
+                let toggle = target.apply(|editor, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
-                    if !tab.command_enabled(command) {
+                    if tab.focused_table_size().is_none() {
                         return;
                     }
-                    tab.table.reset();
-                    if !active {
-                        tab.table.mode = match pen {
-                            Some(pen) => Mode::Pen(pen, None),
-                            None => Mode::Draw(None),
-                        };
-                        if ui::compact_workspace(f32::from(w.viewport_size().width)) {
-                            tab.inspector = false;
-                        }
+                    if tab.inspector && tab.panel == DocsPanel::TableFormat {
+                        tab.inspector = false;
+                    } else {
+                        tab.show_table_panel(ui::compact_workspace(f32::from(
+                            w.viewport_size().width,
+                        )));
                     }
                     w.focus(&editor.focus, cx);
                     cx.notify();
-                }),
-            )
-            .debug_selector(move || id.into())
-            .selected(active)
-            .enabled(self.command_enabled(command))
-            .tip(label)
-            .h(px(30.))
-            .px(px(7.))
-            .gap(px(5.))
-            .child(icon(symbol, 16.))
-            .when(wide, |s| s.child(label))
-        };
-        let bar = row()
-            .debug_selector(|| "word-table-controls".into())
-            .h(px(BAR_HEIGHT))
-            .flex_none()
-            .px(px(8.))
-            .gap(px(3.))
-            .bg(c.bg)
-            .border_b_1()
-            .border_color(c.line)
-            .text_color(c.fg)
-            .text_size(px(12.))
-            .when(width >= 375., |s| {
-                s.child(
-                    div()
-                        .px(px(5.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("Table  {} × {}", table.cols(), table.rows.len())),
+                });
+                menu.separator().item(
+                    item("Table properties", "settings-2", Box::new(toggle)).checked(properties),
                 )
-                .child(ui::rule(c))
-            })
-            .child(ui::btn(
-                "word-table-select-all",
-                "square-mouse-pointer",
-                "Select table",
-                Command::Word(Action::Run("table.selectTable")),
-                cx,
-            ))
-            .child(
-                ui::btn(
-                    "word-table-gridlines",
-                    "grid-3x3",
-                    "View gridlines",
-                    Command::Word(Action::Run("table.viewGridlines")),
-                    cx,
-                )
-                .debug_selector(|| "word-table-gridlines".into())
-                .selected(self.session.view.table_gridlines),
-            )
-            .child(ui::rule(c))
-            .child(tool(
-                "word-table-pen",
-                "Draw",
-                "pencil",
-                "table.draw",
-                self.table.drawing(),
-                None,
-            ))
-            .child(tool(
-                "word-table-erase",
-                "Eraser",
-                "eraser",
-                "table.eraser",
-                matches!(self.table.mode, Mode::Pen(Pen::Erase, _)),
-                Some(Pen::Erase),
-            ))
-            .child(tool(
-                "word-table-paint",
-                "Border painter",
-                "highlighter",
-                "table.paintBorder",
-                matches!(self.table.mode, Mode::Pen(Pen::Paint, _)),
-                Some(Pen::Paint),
-            ))
-            .child(ui::spacer())
-            .child(
-                action_button(
-                    "word-table-properties",
-                    "Table properties",
-                    cx.listener(|editor, _, w, cx| {
-                        if let Some(tab) = editor.word_mut() {
-                            if tab.inspector && tab.panel == DocsPanel::TableFormat {
-                                tab.inspector = false;
-                            } else {
-                                tab.show_table_panel(ui::compact_workspace(f32::from(
-                                    w.viewport_size().width,
-                                )));
-                            }
-                            w.focus(&editor.focus, cx);
-                            cx.notify();
-                        }
-                    }),
-                )
-                .debug_selector(|| "word-table-properties".into())
-                .tip("Table properties")
-                .selected(self.inspector && self.panel == DocsPanel::TableFormat)
-                .h(px(30.))
-                .px(px(7.))
-                .gap(px(5.))
-                .child(icon("settings-2", 16.))
-                .when(width >= 465., |s| s.child("Properties")),
-            );
-        Some(bar)
+            }),
+        })
     }
 
     pub(in crate::word) fn table_pen_overlay(
@@ -225,38 +364,64 @@ impl WordTab {
         layout: &DocLayout,
         cx: &Context<Editor>,
     ) -> Div {
-        let Mode::Pen(pen, hover) = self.table.mode else {
+        let Mode::Pen(pen, state) = &self.table.mode else {
             return div();
         };
-        let segment = hover
+        let pen = *pen;
+        let touched = state
+            .stroke
+            .as_ref()
+            .and_then(|stroke| stroke.edges.get(&page));
+        let segment = state
+            .hover
             .filter(|(i, _)| *i == page)
-            .and_then(|(_, p)| pen.segment(layout, page, p));
+            .filter(|_| {
+                state
+                    .stroke
+                    .as_ref()
+                    .is_none_or(|stroke| stroke.horizontal.is_none())
+            })
+            .and_then(|(_, p)| pen.segment(layout, page, p, None));
         let scale = self.stack.scale;
+        let preview = |segment @ [(x0, y0), (x1, y1)]: BorderSegment| match pen {
+            Pen::Paint => self.border_pen.border_preview(segment, scale),
+            Pen::Erase => div()
+                .absolute()
+                .left(px(x0 * scale - 1.))
+                .top(px(y0 * scale - 1.))
+                .w(px(((x1 - x0) * scale).max(2.)))
+                .h(px(((y1 - y0) * scale).max(2.)))
+                .bg(rgb(0xd73337)),
+        };
         div()
             .absolute()
             .inset_0()
-            .cursor(CursorStyle::Crosshair)
-            .when_some(segment, |s, [(x0, y0), (x1, y1)]| {
-                s.child(
-                    div()
-                        .debug_selector(|| "word-table-pen-preview".into())
-                        .absolute()
-                        .left(px(x0 * scale - 1.))
-                        .top(px(y0 * scale - 1.))
-                        .w(px(((x1 - x0) * scale).max(2.)))
-                        .h(px(((y1 - y0) * scale).max(2.)))
-                        .bg(if pen == Pen::Erase {
-                            rgb(0xd73337)
-                        } else {
-                            rgb(0x2563ce)
-                        }),
-                )
-            })
+            .cursor(CursorStyle::Arrow)
+            .children(touched.into_iter().flatten().map(|(_, segment)| {
+                preview(*segment).debug_selector(|| "word-table-stroke-edge".into())
+            }))
+            .when_some(
+                segment.filter(|segment| {
+                    !touched.is_some_and(|edges| edges.iter().any(|(_, edge)| edge == segment))
+                }),
+                |s, segment| {
+                    s.child(preview(segment).debug_selector(|| "word-table-pen-preview".into()))
+                },
+            )
             .on_mouse_move(cx.listener(move |editor, e: &MouseMoveEvent, _, cx| {
                 let Some(tab) = editor.word_mut() else { return };
                 let p = tab.table_point(page, e.position);
-                if let Mode::Pen(_, hover) = &mut tab.table.mode {
-                    *hover = Some((page, p));
+                if let Mode::Pen(pen, state) = &mut tab.table.mode {
+                    state.hover = Some((page, p));
+                    if let Some(stroke) = &mut state.stroke {
+                        if e.pressed_button == Some(MouseButton::Left)
+                            && stroke.revision == tab.session.rev()
+                        {
+                            stroke.extend(*pen, &tab.session.layout(), page, p, false);
+                        } else {
+                            state.stroke = None;
+                        }
+                    }
                     cx.notify();
                 }
             }))
@@ -267,51 +432,95 @@ impl WordTab {
                     cx.stop_propagation();
                     let Some(tab) = editor.word_mut() else { return };
                     let p = tab.table_point(page, e.position);
-                    if !tab.command_enabled(pen.command())
-                        || pen.segment(&tab.session.layout(), page, p).is_none()
-                    {
+                    if !tab.command_enabled(pen.command()) {
                         return;
                     }
-                    let mut params = tab.border_params();
-                    params["page"] = json!(page);
-                    params["x"] = json!(p.x);
-                    params["y"] = json!(p.y);
-                    editor.run_word(pen.command(), params, w, cx);
+                    if let Mode::Pen(current, state) = &mut tab.table.mode
+                        && *current == pen
+                    {
+                        let mut stroke = BorderStroke::new(tab.session.rev(), page, p);
+                        if pen == Pen::Erase {
+                            stroke.extend(pen, &tab.session.layout(), page, p, false);
+                        }
+                        state.hover = Some((page, p));
+                        state.stroke = Some(stroke);
+                        w.focus(&editor.focus, cx);
+                        cx.notify();
+                    }
                 }),
             )
     }
 
-    pub(in crate::word) fn gridlines(&self, page: &skaf_docs::layout::Page) -> Vec<Div> {
+    pub(in crate::word) fn gridlines(&self, page: &skaf_docs::layout::Page) -> Option<Div> {
         if !self.session.view.table_gridlines {
-            return Vec::new();
+            return None;
         }
-        let scale = self.stack.scale;
-        page.items
-            .iter()
-            .chain(&page.header)
-            .chain(&page.footer)
-            .filter_map(|item| {
-                let Placed::Cell {
-                    rect,
-                    covered: false,
-                    ..
-                } = item
-                else {
-                    return None;
-                };
-                Some(
-                    div()
-                        .absolute()
-                        .debug_selector(|| "word-table-gridline".into())
-                        .left(px(rect.x * scale))
-                        .top(px(rect.y * scale))
-                        .w(px(rect.w * scale))
-                        .h(px(rect.h * scale))
-                        .border_1()
-                        .border_color(rgba(0x64748b55)),
-                )
-            })
-            .collect()
+        let screen = |value| px(value * self.stack.scale);
+        let mut edges = Vec::new();
+        for item in page.items.iter().chain(&page.header).chain(&page.footer) {
+            let Placed::Cell {
+                rect,
+                covered: false,
+                ..
+            } = item
+            else {
+                continue;
+            };
+            let (left, right) = (screen(rect.x), screen(rect.x + rect.w));
+            let (top, bottom) = (screen(rect.y), screen(rect.y + rect.h));
+            edges.extend([
+                (false, top, left, right),
+                (false, bottom, left, right),
+                (true, left, top, bottom),
+                (true, right, top, bottom),
+            ]);
+        }
+        if edges.is_empty() {
+            return None;
+        }
+        // Join shared edges so dashes continue across cells without doubling the stroke.
+        edges.sort_unstable();
+        edges.dedup_by(
+            |(axis, fixed, start, end), (prev_axis, prev_fixed, _, prev_end)| {
+                if axis == prev_axis && fixed == prev_fixed && start <= prev_end {
+                    *prev_end = (*prev_end).max(*end);
+                    true
+                } else {
+                    false
+                }
+            },
+        );
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .debug_selector(|| "word-table-gridline".into())
+                .child(
+                    canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            let mut path =
+                                PathBuilder::stroke(px(0.5)).dash_array(&[px(6.), px(3.)]);
+                            for (vertical, fixed, start, end) in edges {
+                                let at = |along| {
+                                    bounds.origin
+                                        + if vertical {
+                                            point(fixed, along)
+                                        } else {
+                                            point(along, fixed)
+                                        }
+                                };
+                                path.move_to(at(start));
+                                path.line_to(at(end));
+                            }
+                            if let Ok(path) = path.build() {
+                                w.paint_path(path, rgba(0x80808099));
+                            }
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
     }
 }
 

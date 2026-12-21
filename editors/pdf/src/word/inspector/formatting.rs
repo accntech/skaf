@@ -374,7 +374,7 @@ impl Editor {
                 let mut menu = menu
                     .accessibility_label(label)
                     .max_h(px(300.))
-                    .scrollable(true);
+                    .scrollable(choices.len() > 1);
                 for (label, params, checked) in &choices {
                     let (weak, params) = (weak.clone(), params.clone());
                     menu = menu.item(

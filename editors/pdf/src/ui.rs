@@ -260,21 +260,25 @@ impl Render for Editor {
         let c = self.colors();
         let precise = window.capslock().on;
         #[cfg(target_os = "macos")]
-        self.paper_cursor.set_precision(self.prefs.crosshair);
-        #[cfg(target_os = "macos")]
-        if !cursor::tracks(self.tool)
-            || self.combine_open()
-            || self.comment.is_some()
-            || self.content.is_editing()
-            || self.text_drag_mode()
-            || self.dialog.is_some()
-            || self.grid
-            || self
-                .doc()
-                .and_then(|doc| doc.info.pages.get(self.page()))
-                .is_none()
         {
-            self.paper_cursor.clear();
+            self.paper_cursor.set_precision(self.prefs.crosshair);
+            let tracking = match self.word() {
+                Some(tab) => tab.table_tool().is_some(),
+                None => {
+                    cursor::tracks(self.tool)
+                        && self.comment.is_none()
+                        && !self.content.is_editing()
+                        && !self.text_drag_mode()
+                        && !self.grid
+                        && self
+                            .doc()
+                            .and_then(|doc| doc.info.pages.get(self.page()))
+                            .is_some()
+                }
+            };
+            if !tracking || self.combine_open() || self.dialog.is_some() {
+                self.paper_cursor.clear();
+            }
         }
         self.sync_page_toolbar(cx);
         let layout = self.workspace_layout(window, cx);

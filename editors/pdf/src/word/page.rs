@@ -176,6 +176,9 @@ impl Editor {
         let nav_width = if compact { 226. } else { PAGES_WIDTH };
         let focus = self.focus.clone();
         let accepting = self.dialog.is_none() && focus.is_focused(w);
+        let show_cursor = self.dialog.is_none();
+        #[cfg(target_os = "macos")]
+        let paper_cursor = self.paper_cursor.clone();
         let entity = cx.entity();
         let Some(id) = self.words.active else {
             return div();
@@ -222,13 +225,7 @@ impl Editor {
         let resizing = !compact && (left != left_target || right != right_target);
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
         let chrome = skaf_ui::chrome::TITLEBAR_HEIGHT + skaf_ui::chrome::TOOLBAR_HEIGHT;
-        let table_bar = tab.table_bar(canvas_width, c, cx);
-        let table_height = if table_bar.is_some() {
-            table::BAR_HEIGHT
-        } else {
-            0.
-        };
-        let body_top = chrome + ui::documents::HEIGHT + notice_height + table_height;
+        let body_top = chrome + ui::documents::HEIGHT + notice_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
         let crop_height = if bottom_crop {
@@ -391,6 +388,7 @@ impl Editor {
             }
         }
         let mut columns = Vec::new();
+        let table_tool = tab.table_tool();
         for i in visible {
             let bounds = tab.stack.sheet(i);
             let image = tab.rasters.image(i).or_else(|| {
@@ -427,12 +425,14 @@ impl Editor {
                 stack = stack.child(paper);
                 continue;
             }
-            if tab.table.has_pen() {
-                stack = stack.child(paper.child(tab.table_pen_overlay(i, &layout, cx)));
-                continue;
-            }
-            if tab.table.drawing() {
-                stack = stack.child(paper.child(tab.table_overlay(i, &layout, cx)));
+            if let Some(tool) = table_tool {
+                let paper = match tool {
+                    cursor::TableTool::Draw => paper.child(tab.table_overlay(i, &layout, cx)),
+                    cursor::TableTool::Erase | cursor::TableTool::Paint => {
+                        paper.child(tab.table_pen_overlay(i, &layout, cx))
+                    }
+                };
+                stack = stack.child(paper);
                 continue;
             }
             if preview.is_none() {
@@ -495,6 +495,15 @@ impl Editor {
                 }
             }
             stack = stack.child(paper);
+        }
+        if let Some(tool) = table_tool.filter(|_| show_cursor) {
+            let sheets = tab.stack.visible().map(|i| tab.stack.sheet(i)).collect();
+            stack = stack.child(cursor::table_layer(
+                tool,
+                sheets,
+                #[cfg(target_os = "macos")]
+                paper_cursor,
+            ));
         }
         // The crop and its hit targets may extend past any of the paper edges.
         stack = stack.children(crop_layer);
@@ -575,7 +584,6 @@ impl Editor {
             .min_h_0()
             .child(self.document_strip(px(canvas_width), cx))
             .children(notice)
-            .children(table_bar)
             .child(body)
             .when(bottom_crop, |column| {
                 column.child(
