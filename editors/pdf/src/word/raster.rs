@@ -49,6 +49,8 @@ impl Key {
 #[derive(Default)]
 pub(super) struct Rasters {
     preview: Weak<DocLayout>,
+    parked: Option<Instant>,
+    thumbnails: Option<(ThumbRequest, Task<()>)>,
     ready: BTreeMap<usize, (Key, Option<Arc<RenderImage>>)>,
     pending: BTreeMap<usize, (Key, Task<()>)>,
 }
@@ -58,11 +60,10 @@ impl Rasters {
         self.ready.get(&page)?.1.as_ref()
     }
 
-    pub fn is_pending(&self, page: usize) -> bool {
-        self.pending.contains_key(&page)
-    }
-
     pub fn retain(&mut self, keep: Range<usize>, cx: &mut App) {
+        if keep.is_empty() {
+            self.thumbnails = None;
+        }
         self.pending.retain(|i, _| keep.contains(i));
         self.ready.retain(|i, (_, image)| {
             if keep.contains(i) {
@@ -83,7 +84,191 @@ impl Rasters {
     }
 }
 
+const PARKED_BYTES: usize = 64 * 1024 * 1024;
+
+impl Words {
+    /// Only the last viewed page of each inactive tab can survive a switch.
+    /// Charge its actual pixels against one shared, most-recent-first budget.
+    pub(crate) fn park_pages(&mut self, cx: &mut App) {
+        let Some(tab) = self.active.and_then(|id| self.tabs.get_mut(&id)) else {
+            return;
+        };
+        tab.rasters.pending.clear();
+        tab.rasters.thumbnails = None;
+        tab.retain_thumbnails(0..0, cx);
+        let page = tab.view.page;
+        let keep = if tab.rasters.preview.ptr_eq(&Weak::new()) {
+            page..page + 1
+        } else {
+            0..0
+        };
+        tab.rasters.retain(keep, cx);
+        tab.rasters.parked = Some(Instant::now());
+        self.trim_parked(PARKED_BYTES, cx);
+    }
+
+    fn trim_parked(&mut self, mut remaining: usize, cx: &mut App) {
+        let mut tabs: Vec<_> = self
+            .tabs
+            .values_mut()
+            .filter(|t| !t.rasters.ready.is_empty())
+            .collect();
+        tabs.sort_unstable_by_key(|t| std::cmp::Reverse(t.rasters.parked));
+        for tab in tabs {
+            let cost = tab
+                .rasters
+                .ready
+                .values()
+                .filter_map(|(_, image)| image.as_ref()?.as_bytes(0))
+                .map(<[u8]>::len)
+                .sum::<usize>();
+            if let Some(left) = remaining.checked_sub(cost) {
+                remaining = left;
+            } else {
+                tab.rasters.retain(0..0, cx);
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct ThumbRequest {
+    revision: u64,
+    markup: bool,
+    marks: bool,
+    rows: Range<usize>,
+}
+
 impl WordTab {
+    pub(super) fn retain_thumbnails(&mut self, rows: Range<usize>, cx: &mut App) {
+        self.thumbnails.retain(|i, thumb| {
+            if rows.contains(i) {
+                return true;
+            }
+            let image = thumb.image.clone();
+            cx.defer(move |cx| cx.drop_image(image, None));
+            false
+        });
+    }
+
+    /// Let edits settle before cloning the document once for the whole rail.
+    /// Keep existing thumbnails visible while the replacement batch renders.
+    pub(super) fn prepare_thumbnails(
+        &mut self,
+        id: WordId,
+        layout: &Arc<DocLayout>,
+        rows: Range<usize>,
+        cx: &mut Context<Editor>,
+    ) {
+        self.retain_thumbnails(rows.clone(), cx);
+        let request = ThumbRequest {
+            revision: self.session.rev(),
+            markup: self.session.view.show_markup,
+            marks: self.session.view.marks,
+            rows,
+        };
+        if self
+            .rasters
+            .thumbnails
+            .as_ref()
+            .is_some_and(|(old, _)| old == &request)
+        {
+            return;
+        }
+        self.rasters.thumbnails = None;
+        let pending: Vec<_> = request
+            .rows
+            .clone()
+            .filter(|i| {
+                self.thumbnails.get(i).is_none_or(|thumb| {
+                    thumb.key != (request.revision, request.marks, request.markup)
+                })
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let job = request.clone();
+        let layout = Arc::downgrade(layout);
+        let replacing = !self.thumbnails.is_empty();
+        let task = cx.spawn(async move |editor, cx| {
+            if replacing {
+                cx.background_executor()
+                    .timer(Duration::from_millis(75))
+                    .await;
+            }
+            let current = |tab: &WordTab| {
+                tab.session.rev() == job.revision
+                    && tab.session.view.show_markup == job.markup
+                    && tab.session.view.marks == job.marks
+                    && tab
+                        .rasters
+                        .thumbnails
+                        .as_ref()
+                        .is_some_and(|(key, _)| key == &job)
+            };
+            let Some(layout) = layout.upgrade() else {
+                let _ = editor.update(cx, |editor, cx| {
+                    if let Some(tab) = editor.words.tabs.get_mut(&id).filter(|tab| current(tab)) {
+                        tab.rasters.thumbnails = None;
+                        cx.notify();
+                    }
+                });
+                return;
+            };
+            let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
+                let tab = editor.words.tabs.get(&id)?;
+                current(tab).then(|| tab.session.doc.clone())
+            }) else {
+                return;
+            };
+            let ThumbRequest {
+                revision,
+                marks,
+                markup,
+                ..
+            } = job;
+            let images: Vec<_> = cx
+                .background_spawn(async move {
+                    let options = screen_options(markup, marks);
+                    pending
+                        .into_iter()
+                        .filter_map(|i| {
+                            let page = &layout.pages[i];
+                            let bitmap = render::render_page(
+                                &doc,
+                                page,
+                                160. / page.w.max(page.h),
+                                &options,
+                            );
+                            let image =
+                                ui::raster(bitmap.width, bitmap.height, bitmap.pixels).ok()?;
+                            Some((
+                                i,
+                                page::CachedPage {
+                                    key: (revision, marks, markup),
+                                    image,
+                                },
+                            ))
+                        })
+                        .collect()
+                })
+                .await;
+            let _ = editor.update(cx, |editor, cx| {
+                let Some(tab) = editor.words.tabs.get_mut(&id).filter(|tab| current(tab)) else {
+                    return;
+                };
+                for (i, thumb) in images {
+                    if let Some(old) = tab.thumbnails.insert(i, thumb) {
+                        cx.defer(move |cx| cx.drop_image(old.image, None));
+                    }
+                }
+                cx.notify();
+            });
+        });
+        self.rasters.thumbnails = Some((request, task));
+    }
+
     pub(super) fn prepare_pages(
         &mut self,
         id: WordId,
@@ -92,6 +277,7 @@ impl WordTab {
         mode: PaintMode<'_>,
         cx: &mut Context<Editor>,
     ) {
+        self.rasters.parked = None;
         let resizing = matches!(mode, PaintMode::Resizing);
         let background = matches!(mode, PaintMode::Scrolling | PaintMode::AppearanceChanged);
         let visible = self.stack.visible();
@@ -107,9 +293,6 @@ impl WordTab {
         if !self.rasters.preview.ptr_eq(&preview) {
             self.rasters.preview = preview;
             self.rasters.retain(0..0, cx);
-            for (_, thumbnail) in std::mem::take(&mut self.thumbnails) {
-                cx.defer(move |cx| cx.drop_image(thumbnail.image, None));
-            }
         }
         self.rasters.retain(keep.clone(), cx);
         for i in keep {
@@ -151,7 +334,7 @@ impl WordTab {
                 self.rasters.replace(i, key, image, cx);
                 continue;
             }
-            let layout = layout.clone();
+            let layout = Arc::downgrade(layout);
             let task = cx.spawn(async move |editor, cx| {
                 // Don't start speculative work for each intermediate keystroke.
                 if !on_screen {
@@ -159,6 +342,21 @@ impl WordTab {
                         .timer(Duration::from_millis(65))
                         .await;
                 }
+                let Some(layout) = layout.upgrade() else {
+                    let _ = editor.update(cx, |editor, cx| {
+                        if let Some(tab) = editor.words.tabs.get_mut(&id)
+                            && tab
+                                .rasters
+                                .pending
+                                .get(&i)
+                                .is_some_and(|(old, _)| *old == key)
+                        {
+                            tab.rasters.pending.remove(&i);
+                            cx.notify();
+                        }
+                    });
+                    return;
+                };
                 let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
                     let tab = editor.words.tabs.get(&id)?;
                     (tab.session.rev() == key.revision).then(|| tab.session.doc.clone())
@@ -206,6 +404,64 @@ mod tests {
     use super::{LINK_BLUE, Pos, Rgb, WordDocument, WordSession, screen_options};
     use skaf_docs::doc::props::{TextColor, Underline};
     use skaf_docs::layout::display::{Draw, Stroke, page_display};
+
+    #[gpui::test]
+    fn inactive_tabs_release_thumbnails_and_share_one_pixel_budget(cx: &mut gpui::TestAppContext) {
+        use crate::{Editor, Root};
+        use gpui::{AppContext as _, VisualTestContext, px, size};
+        cx.update(|cx| {
+            skaf_ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
+            let e = cx.new(|cx| Editor::new(vec![], Default::default(), w, cx));
+            e.update(cx, |e, cx| {
+                e.add_word(Default::default(), WordDocument::from_text("First"), w, cx);
+                e.word_mut().unwrap().pages = true;
+            });
+            editor = Some(e.clone());
+            Root::new(e, w, cx)
+        });
+        let e = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.run_until_parked();
+        let first = view.update(|w, cx| {
+            e.update(cx, |e, cx| {
+                let id = e.words.active.unwrap();
+                let tab = e.word().unwrap();
+                assert!(tab.thumbnails.contains_key(&0));
+                assert!(tab.rasters.image(0).is_some());
+                e.add_word(Default::default(), WordDocument::from_text("Second"), w, cx);
+                let parked = &e.words.tabs[&id];
+                assert!(parked.thumbnails.is_empty());
+                assert!(parked.rasters.pending.is_empty());
+                assert!(parked.rasters.thumbnails.is_none());
+                assert_eq!(parked.rasters.ready.len(), 1);
+                id
+            })
+        });
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.update(|_, cx| {
+            e.update(cx, |e, cx| {
+                let second = e.words.active.unwrap();
+                e.words.park_pages(cx);
+                let bytes = e.words.tabs[&second]
+                    .rasters
+                    .image(0)
+                    .unwrap()
+                    .as_bytes(0)
+                    .unwrap()
+                    .len();
+                e.words.trim_parked(bytes, cx);
+                assert!(e.words.tabs[&first].rasters.ready.is_empty());
+                assert!(e.words.tabs[&second].rasters.image(0).is_some());
+                e.words.trim_parked(bytes - 1, cx);
+                assert!(e.words.tabs[&second].rasters.ready.is_empty());
+            })
+        });
+    }
 
     #[test]
     fn clickable_link_uses_blue_ink_and_one_underline_until_removed() {

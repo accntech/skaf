@@ -215,7 +215,7 @@ impl Editor {
                 tab.proof = None;
                 tab.word_count = None;
                 tab.rasters.retain(0..0, cx);
-                tab.thumbnails.clear();
+                tab.retain_thumbnails(0..0, cx);
                 if self.words.active == Some(id) {
                     w.notify_text_input_changed(&self.focus);
                 }

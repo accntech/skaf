@@ -105,6 +105,7 @@ impl Editor {
             return;
         }
         self.end_word_input();
+        self.words.park_pages(cx);
         self.words.active = None;
         self.switch_preview(id, cx);
         self.leave_focus_mode();

@@ -1,10 +1,10 @@
 use super::raster::PaintMode;
 use super::*;
 use crate::canvas::THUMB as ROW;
-use skaf_docs::{Selection, render};
+use skaf_docs::Selection;
 
 pub(super) struct CachedPage {
-    key: (u64, usize, u32, bool, bool),
+    pub(super) key: (u64, bool, bool),
     pub(super) image: Arc<RenderImage>,
 }
 
@@ -278,6 +278,28 @@ impl Editor {
         };
         tab.prepare_pages(id, &layout, w.scale_factor(), mode, cx);
         let page = tab.view.page;
+        let rev = tab.session.rev();
+        // Stable row heights let the sidebar scroll independently of the active page.
+        let mut rows = 0..0;
+        if (pages || left > 0.) && !tab.outline {
+            let height = (f32::from(viewport.height) - chrome - navigation::RAIL_CHROME).max(1.);
+            let mut top = -f32::from(tab.nav_scroll.offset().y);
+            if tab.stack.thumbnail != Some(page) {
+                tab.stack.thumbnail = Some(page);
+                let y = page as f32 * ROW;
+                top = top.min(y).max(y + ROW + 12. - height).max(0.);
+                tab.nav_scroll.set_offset(point(px(0.), px(-top)));
+            }
+            top = top.min((count as f32 * ROW + 12. - height).max(0.));
+            let start = ((top / ROW) as usize).saturating_sub(1);
+            let end = (((top + height) / ROW) as usize + 2).min(count);
+            rows = start..end;
+        } else {
+            tab.stack.thumbnail = None;
+        }
+        if preview.is_none() {
+            tab.prepare_thumbnails(id, &layout, rows.clone(), cx);
+        }
         // Go to Page can focus the input while the toolbar is hidden.
         let number = (page + 1).to_string();
         let input = tab.page_input.read(cx);
@@ -382,49 +404,6 @@ impl Editor {
                 .absolute()
                 .size_full(),
             );
-        let rev = tab.session.rev();
-        let markup = tab.session.view.show_markup;
-        // Stable row heights let the sidebar scroll independently of the active page.
-        let marks = tab.session.view.marks;
-        let mut rows = 0..0;
-        if (pages || left > 0.) && !tab.outline {
-            let height = (f32::from(viewport.height) - chrome - navigation::RAIL_CHROME).max(1.);
-            let mut top = -f32::from(tab.nav_scroll.offset().y);
-            if tab.stack.thumbnail != Some(page) {
-                tab.stack.thumbnail = Some(page);
-                let y = page as f32 * ROW;
-                top = top.min(y).max(y + ROW + 12. - height).max(0.);
-                tab.nav_scroll.set_offset(point(px(0.), px(-top)));
-            }
-            top = top.min((count as f32 * ROW + 12. - height).max(0.));
-            let start = ((top / ROW) as usize).saturating_sub(1);
-            let end = (((top + height) / ROW) as usize + 2).min(count);
-            rows = start..end;
-        } else {
-            tab.stack.thumbnail = None;
-        }
-        // A fast flick may land outside the prefetched sheets. Show a small
-        // preview immediately while the full-resolution page finishes.
-        tab.thumbnails
-            .retain(|i, _| rows.contains(i) || visible.contains(i));
-        let missing = visible
-            .clone()
-            .filter(|&i| !rows.contains(&i) && tab.rasters.image(i).is_none());
-        for i in rows.clone().chain(missing) {
-            if appearance_changed && tab.rasters.is_pending(i) {
-                continue;
-            }
-            let target = &layout.pages[i];
-            let density = 160. / target.w.max(target.h);
-            let key = (rev, i, density.to_bits(), marks, markup);
-            if tab.thumbnails.get(&i).is_none_or(|image| image.key != key) {
-                let options = raster::screen_options(markup, marks);
-                let bitmap = render::render_page(doc, target, density, &options);
-                if let Ok(image) = ui::raster(bitmap.width, bitmap.height, bitmap.pixels) {
-                    tab.thumbnails.insert(i, CachedPage { key, image });
-                }
-            }
-        }
         let mut columns = Vec::new();
         let table_tool = tab.table_tool();
         for i in visible {
@@ -433,7 +412,7 @@ impl Editor {
                 tab.thumbnails
                     .get(&i)
                     .filter(|preview| {
-                        preview.key.0 == rev && preview.key.3 == marks && preview.key.4 == markup
+                        preview.key == (rev, tab.session.view.marks, tab.session.view.show_markup)
                     })
                     .map(|preview| &preview.image)
             });

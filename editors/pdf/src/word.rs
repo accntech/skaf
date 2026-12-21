@@ -315,6 +315,7 @@ impl Editor {
         self.remove_tab_pin(OpenDocument::Word(id), quit, cx);
         if let Some(mut tab) = self.words.tabs.remove(&id) {
             tab.rasters.retain(0..0, cx);
+            tab.retain_thumbnails(0..0, cx);
             if quit && let Some(path) = tab.storage.path() {
                 self.words.restored.push(path.into());
             }
