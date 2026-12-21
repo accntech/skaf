@@ -223,10 +223,12 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-picture-flip-h");
     click(&mut view, "word-picture-crop");
+    assert!(view.debug_bounds("word-picture-tabs").is_none());
     click(&mut view, "word-picture-crop-ratio");
     view.simulate_keystrokes("down down down down enter");
     draw(&mut view);
     click(&mut view, "word-picture-crop-apply");
+    assert!(view.debug_bounds("word-picture-tabs").is_some());
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
         let Some((
@@ -266,6 +268,53 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-picture-selection-pane").is_some());
     click(&mut view, "word-picture-properties");
     assert!(view.debug_bounds("word-picture-width").is_some());
+}
+
+#[gpui::test]
+fn word_picture_tab_indicator_slides_to_each_segment(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    draw(&mut view);
+    let track = view.debug_bounds("word-picture-tabs").unwrap();
+    let tabs = [
+        "word-picture-properties",
+        "word-picture-adjust",
+        "word-picture-layers",
+    ]
+    .map(|id| view.debug_bounds(id).unwrap());
+    let indicator_left = |view: &mut VisualTestContext| {
+        view.update(|w, cx| {
+            let track = track.scale(w.scale_factor());
+            let segment = tabs[0].scale(w.scale_factor());
+            let ink = editor.read(cx).colors().bg;
+            let indicator = crate::ui::test_support::painted(w)
+                .find(|(paint, _)| {
+                    paint.color.as_solid() == Some(ink.into())
+                        && track.contains(&paint.bounds.center())
+                        && (paint.bounds.size.width - segment.size.width).0.abs() <= 1.
+                })
+                .expect("selected picture tab indicator");
+            px(indicator.0.bounds.left().0 / w.scale_factor())
+        })
+    };
+    let start = indicator_left(&mut view);
+    assert!((start - tabs[0].left()).abs() <= px(1.));
+    click(&mut view, "word-picture-adjust");
+    assert!(view.debug_bounds("word-picture-adjustments").is_some());
+    assert_eq!(indicator_left(&mut view), start);
+    view.executor().advance_clock(Duration::from_millis(45));
+    draw(&mut view);
+    let midway = indicator_left(&mut view);
+    assert!(midway > start && midway < tabs[1].left());
+    view.executor().advance_clock(Duration::from_millis(195));
+    draw(&mut view);
+    assert!((indicator_left(&mut view) - tabs[1].left()).abs() <= px(1.));
+
+    click(&mut view, "word-picture-layers");
+    assert!(view.debug_bounds("word-picture-selection-pane").is_some());
+    view.executor().advance_clock(Duration::from_millis(195));
+    draw(&mut view);
+    assert!((indicator_left(&mut view) - tabs[2].left()).abs() <= px(1.));
 }
 
 #[gpui::test]

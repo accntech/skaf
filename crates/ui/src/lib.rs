@@ -20,6 +20,7 @@ mod number;
 mod raster;
 mod scroll;
 pub mod surface;
+pub mod tabs;
 pub mod theme;
 
 use gpui::{prelude::*, *};

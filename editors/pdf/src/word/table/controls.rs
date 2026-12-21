@@ -29,45 +29,43 @@ impl Pen {
 }
 
 impl Picker {
-    pub(in crate::word) fn tabs(&self, c: Colors, cx: &Context<Editor>) -> Div {
-        row()
-            .flex_none()
-            .px(px(10.))
-            .border_b_1()
-            .border_color(c.line)
-            .children(
-                [
-                    (false, "word-table-appearance-tab", "Appearance"),
-                    (true, "word-table-layout-tab", "Layout"),
-                ]
-                .map(|(layout, id, label)| {
-                    let active = layout == self.layout;
-                    div()
-                        .border_b_2()
-                        .border_color(if active { c.fg } else { rgba(0) })
-                        .child(
-                            action_button(
-                                id,
-                                label,
-                                cx.listener(move |editor, _, w, cx| {
-                                    if let Some(tab) = editor.word_mut() {
-                                        tab.table.layout = layout;
-                                        tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
-                                        w.focus(&editor.focus, cx);
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .debug_selector(move || id.into())
-                            .h(px(32.))
-                            .px(px(10.))
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(if active { c.fg } else { c.muted })
-                            .child(label),
-                        )
+    pub(in crate::word) fn tabs(
+        &self,
+        document: usize,
+        c: Colors,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> Stateful<Div> {
+        let triggers = [
+            (false, "word-table-appearance-tab", "Appearance"),
+            (true, "word-table-layout-tab", "Layout"),
+        ]
+        .map(|(layout, id, label)| {
+            action_button(
+                id,
+                label,
+                cx.listener(move |editor, _, w, cx| {
+                    if let Some(tab) = editor.word_mut() {
+                        tab.table.layout = layout;
+                        tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
+                        w.focus(&editor.focus, cx);
+                        cx.notify();
+                    }
                 }),
             )
+            .child(label)
+        });
+        ui::tabs::segmented(
+            ("word-table-properties-tabs", document),
+            "Table properties",
+            usize::from(self.layout),
+            triggers,
+            c,
+            w,
+            cx,
+        )
+        .mx(px(14.))
+        .mb(px(6.))
     }
 
     pub(in crate::word) fn has_pen(&self) -> bool {

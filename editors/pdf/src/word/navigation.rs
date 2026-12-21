@@ -3,7 +3,7 @@ use super::*;
 use crate::canvas::{THUMB, Thumbnail};
 use gpui_base::Positioner;
 use skaf_docs::{doc::StoryRef, layout::DocLayout};
-use ui::{bind, btn, rule, surface::SurfaceExt as _};
+use ui::{bind, btn, button, rule};
 
 pub(super) const RAIL_CHROME: f32 = 61. + 47.;
 
@@ -90,30 +90,25 @@ pub(super) fn rail(
             count
         }
     };
-    let segment = |id: &'static str, label: &'static str, outline: bool| {
-        let selected = tab.outline == outline;
-        bind(id, label, Command::Word(Action::Outline(outline)), cx)
-            .without_pressed_fill()
-            .aria_selected(selected)
-            .debug_selector(move || id.into())
-            .h(px(29.))
-            .justify_center()
-            .flex_1()
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if selected { c.fg } else { c.muted })
-            .child(label)
-            .when(selected, |s| s.surface(c.bg, None).shadow_sm())
-    };
-    let top = row()
-        .mx(px(12.))
-        .my(px(13.))
-        .p(px(3.))
-        .h(px(35.))
-        .squircle(px(10.), c.hover)
-        .flex_none()
-        .child(segment("word-nav-pages", "Pages", false))
-        .child(segment("word-nav-outline", "Outline", true));
+    let triggers = [
+        ("word-nav-pages", "Pages", false),
+        ("word-nav-outline", "Outline", true),
+    ]
+    .map(|(id, label, outline)| {
+        button(id, label, Command::Word(Action::Outline(outline)), cx).child(label)
+    });
+    let top = ui::tabs::segmented(
+        ("word-navigator-tabs", id.0),
+        "Document navigation",
+        usize::from(tab.outline),
+        triggers,
+        c,
+        w,
+        cx,
+    )
+    .mx(px(12.))
+    .mt(px(11.))
+    .mb(px(12.));
     let list = if tab.outline {
         outline(tab, layout, c, cx)
     } else {
@@ -145,6 +140,7 @@ pub(super) fn rail(
                 }))
             }))
     };
+    let label = if tab.outline { "Outline" } else { "Pages" };
     let pages = if count == 1 { "page" } else { "pages" };
     let unit = if words == 1 { "word" } else { "words" };
     col()
@@ -157,11 +153,13 @@ pub(super) fn rail(
         .child(skaf_ui::smooth_scroll_with(
             col()
                 .id(("word-navigator", id.0))
+                .role(Role::TabPanel)
+                .aria_label(label)
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
                 .track_scroll(&tab.nav_scroll)
-                .child(list),
+                .child(ui::tabs::reveal((label, id.0), list)),
             &tab.nav_scroll,
         ))
         .child(

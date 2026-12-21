@@ -2,7 +2,6 @@ mod inspector;
 use super::*;
 use Command::*;
 use gpui_component::{Sizable as _, live_region::LiveRegion, spinner::Spinner};
-use ui::surface::SurfaceExt as _;
 use ui::{active, bind, btn, button, control, labeled, spacer};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -265,34 +264,31 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let c = self.colors();
-        let tab = |id: &'static str, selected: bool| {
-            let c1 = c;
-            control(id, id, c)
-                .without_pressed_fill()
-                .debug_selector(move || id.into())
-                .h(px(29.))
-                .justify_center()
-                .flex_1()
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(if selected { c.fg } else { c.muted })
-                .child(id)
-                .when(selected, move |s| s.surface(c1.bg, None).shadow_sm())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    this.bookmarks = id == "Bookmarks";
+        let document = self.active.map_or(0, |id| id.0 as usize);
+        let triggers = [("Pages", false), ("Bookmarks", true)].map(|(label, bookmarks)| {
+            ui::action_button(
+                label,
+                label,
+                cx.listener(move |this, _, _, cx| {
+                    this.bookmarks = bookmarks;
                     this.reveal_page(this.page());
                     cx.notify();
-                }))
-        };
-        let top = row()
-            .mx(px(12.))
-            .my(px(13.))
-            .p(px(3.))
-            .h(px(35.))
-            .squircle(px(10.), c.hover)
-            .flex_none()
-            .child(tab("Pages", !self.bookmarks))
-            .child(tab("Bookmarks", self.bookmarks));
+                }),
+            )
+            .child(label)
+        });
+        let top = ui::tabs::segmented(
+            ("pdf-navigator-tabs", document),
+            "PDF navigation",
+            usize::from(self.bookmarks),
+            triggers,
+            c,
+            window,
+            cx,
+        )
+        .mx(px(12.))
+        .mt(px(11.))
+        .mb(px(12.));
         let mut panel = col()
             .w(px(width))
             .flex_none()

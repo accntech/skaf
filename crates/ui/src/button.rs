@@ -36,6 +36,7 @@ enum Variant {
     Primary,
     Danger,
     Selected,
+    Tab { selected: bool },
 }
 
 impl Variant {
@@ -80,6 +81,11 @@ impl Variant {
                 )
             }
             Self::Selected => (c.tint, c.accent.into(), c.line),
+            Self::Tab { selected } => {
+                let ink = if selected || over { c.fg } else { c.muted };
+                let fill = c.fg.alpha(if over && !selected { 0.05 } else { 0. });
+                (fill, ink.into(), fill)
+            }
         }
     }
 }
@@ -116,7 +122,10 @@ impl gpui_component::Selectable for Button {
     }
 
     fn is_selected(&self) -> bool {
-        matches!(self.variant, Variant::Selected)
+        matches!(
+            self.variant,
+            Variant::Selected | Variant::Tab { selected: true }
+        )
     }
 
     fn open(self, open: bool) -> Self {
@@ -288,6 +297,14 @@ impl Button {
         self
     }
 
+    /// A trigger on a muted, segmented tab bar.
+    pub(super) fn tab_segment(mut self, selected: bool) -> Self {
+        self.base = self.base.role(Role::Tab).aria_selected(selected);
+        self.pressed_fill = false;
+        self.variant = Variant::Tab { selected };
+        self
+    }
+
     /// Arrow keys move between options. Tab leaves the list as a single control.
     pub fn list_option(mut self, selected: bool) -> Self {
         self.base = self.base.role(Role::ListBoxOption).tab_stop(false);
@@ -326,14 +343,10 @@ impl RenderOnce for Button {
         let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
         let row_action = matches!(self.variant, Variant::RowAction);
         let idle_text = self.base.text_style().color.unwrap_or(c.button_fg.into());
-        let outline = if matches!(self.variant, Variant::Outline) {
-            if c.dark {
-                white().alpha(0.15)
-            } else {
-                c.line.into()
-            }
-        } else {
-            transparent_black()
+        let outline = match self.variant {
+            Variant::Outline if c.dark => white().alpha(0.15),
+            Variant::Outline => c.line.into(),
+            _ => transparent_black(),
         };
         let (hover, background, foreground, border, pressed) =
             window.with_element_namespace(self.id.clone(), |w| {

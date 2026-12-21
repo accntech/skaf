@@ -110,6 +110,12 @@ pub trait SurfaceExt: Styled + ParentElement + Sized {
 
 impl<T: Styled + ParentElement> SurfaceExt for T {}
 
+/// Paint a framed control at a position supplied by a canvas.
+pub(super) fn paint_frame(window: &mut Window, bounds: Bounds<Pixels>, fill: Rgba, edge: Rgba) {
+    paint(window, bounds, CONTROL, false, px(0.), fill);
+    paint(window, bounds, CONTROL, false, px(1.), edge);
+}
+
 fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
     let color = color.into();
     canvas(

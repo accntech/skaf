@@ -97,13 +97,28 @@ impl Editor {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let (id, handle) = list.viewport(self);
+        let label = match list {
+            PageList::Pages => Some("Pages"),
+            PageList::Bookmarks => Some("Bookmarks"),
+            PageList::Grid => None,
+        };
+        let content = content.w_full().flex_none();
+        let content = if let Some(label) = label {
+            let document = self.active.map_or(0, |id| id.0 as usize);
+            ui::tabs::reveal((label, document), content).into_any_element()
+        } else {
+            content.into_any_element()
+        };
         let viewport = col()
             .id(id)
+            .when_some(label, |viewport, label| {
+                viewport.role(Role::TabPanel).aria_label(label)
+            })
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(handle)
-            .child(content.w_full().flex_none());
+            .child(content);
         skaf_ui::smooth_scroll_with(viewport, handle).on_input(cx.listener(|this, _, _, _| {
             this.page_stack.following_thumbnail = None;
         }))

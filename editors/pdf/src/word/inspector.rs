@@ -124,6 +124,27 @@ impl Editor {
             Properties => self.word_properties(tab, layout, c),
             DocsPanel::Find => div(),
         };
+        let document = self.words.active.map_or(0, |id| id.0);
+        let (tabs, active_tab) = match panel {
+            TableFormat => (
+                Some(tab.table.tabs(document, c, window, cx)),
+                Some(if tab.table.layout {
+                    "Layout"
+                } else {
+                    "Appearance"
+                }),
+            ),
+            Picture if !cropping => (
+                Some(self.picture_tabs(document, tab, c, window, cx)),
+                Some(tab.picture.view.label()),
+            ),
+            _ => (None, None),
+        };
+        let contents = if let Some(label) = active_tab {
+            ui::tabs::reveal((label, document), contents).into_any_element()
+        } else {
+            contents.into_any_element()
+        };
         col()
             .w(px(width))
             .flex_none()
@@ -135,7 +156,11 @@ impl Editor {
             .when(!cropping, |root| {
                 root.child(
                     row()
-                        .h(px(if panel == Picture { 42. } else { 53. }))
+                        .h(px(match panel {
+                            Picture => 42.,
+                            TableFormat => 48.,
+                            _ => 53.,
+                        }))
                         .flex_none()
                         .pl(px(if panel == Tools { 19. } else { 7. }))
                         .pr(px(10.))
@@ -196,12 +221,7 @@ impl Editor {
                     )
                 },
             )
-            .when(panel == TableFormat, |root| {
-                root.child(tab.table.tabs(c, cx))
-            })
-            .when(panel == Picture && !cropping, |root| {
-                root.child(self.picture_tabs(tab, c, cx))
-            })
+            .children(tabs)
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
             })
@@ -214,11 +234,14 @@ impl Editor {
                         col()
                             .id(("word-inspector-scroll", panel as usize))
                             .debug_selector(|| "word-inspector-scroll".into())
+                            .when_some(active_tab, |body, label| {
+                                body.role(Role::TabPanel).aria_label(label)
+                            })
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
                             .track_scroll(scroll)
-                            .px(px(9.))
+                            .px(px(if panel == TableFormat { 8. } else { 9. }))
                             .pb(px(16.))
                             .child(contents),
                         scroll,

@@ -19,7 +19,7 @@ pub(crate) use skaf_ui::{
     Button, Checkbox, Colors, Control, FIELD_GUTTER, NumberControl, NumberStyle, TOOL_ICON_SIZE,
     TOUCH_TARGET, action_button, active, brand_icon, col, control, dialog_backdrop, digits_only,
     field, icon, input_height, inspector, numeric_input, palette, raster, reveal_focused, row,
-    rule, spacer, surface, tooltip,
+    rule, spacer, surface, tabs, tooltip,
 };
 use surface::SurfaceExt as _;
 

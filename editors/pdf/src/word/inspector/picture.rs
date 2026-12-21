@@ -15,6 +15,16 @@ pub(in crate::word) enum PictureView {
     Layers,
 }
 
+impl PictureView {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Properties => "Properties",
+            Self::Adjustments => "Adjustments",
+            Self::Layers => "Layers",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Property {
     Width,
@@ -320,62 +330,50 @@ impl WordTab {
 }
 
 impl Editor {
-    pub(super) fn picture_tabs(&self, tab: &WordTab, c: Colors, cx: &Context<Self>) -> Div {
-        row()
-            .border_b_1()
-            .border_color(c.line)
-            .px(px(8.))
-            .flex_none()
-            .children(
-                [
-                    (
-                        PictureView::Properties,
-                        "word-picture-properties",
-                        "Properties",
-                    ),
-                    (
-                        PictureView::Adjustments,
-                        "word-picture-adjust",
-                        "Adjustments",
-                    ),
-                    (PictureView::Layers, "word-picture-layers", "Layers"),
-                ]
-                .into_iter()
-                .map(|(view, id, label)| {
-                    let active = tab.picture.view == view;
-                    div()
-                        .border_b_2()
-                        .border_color(if active { c.fg } else { rgba(0) })
-                        .child(
-                            action_button(
-                                id,
-                                label,
-                                cx.listener(move |editor, _, _, cx| {
-                                    if let Some(tab) = editor.word_mut() {
-                                        tab.picture.view = view;
-                                        tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .debug_selector(move || id.into())
-                            .enabled(
-                                view != PictureView::Adjustments
-                                    || tab
-                                        .picture
-                                        .inputs
-                                        .as_ref()
-                                        .is_some_and(|form| form.source.is_some()),
-                            )
-                            .h(px(32.))
-                            .px(px(8.))
-                            .text_size(px(12.))
-                            .text_color(if active { c.fg } else { c.muted })
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(label),
-                        )
+    pub(super) fn picture_tabs(
+        &self,
+        document: usize,
+        tab: &WordTab,
+        c: Colors,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let can_adjust = tab
+            .picture
+            .inputs
+            .as_ref()
+            .is_some_and(|form| form.source.is_some());
+        let triggers = [
+            (PictureView::Properties, "word-picture-properties"),
+            (PictureView::Adjustments, "word-picture-adjust"),
+            (PictureView::Layers, "word-picture-layers"),
+        ]
+        .map(|(view, id)| {
+            action_button(
+                id,
+                view.label(),
+                cx.listener(move |editor, _, _, cx| {
+                    if let Some(tab) = editor.word_mut() {
+                        tab.picture.view = view;
+                        tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
+                        cx.notify();
+                    }
                 }),
             )
+            .enabled(view != PictureView::Adjustments || can_adjust)
+            .child(view.label())
+        });
+        ui::tabs::segmented(
+            ("word-picture-tabs", document),
+            "Picture Format",
+            tab.picture.view as usize,
+            triggers,
+            c,
+            w,
+            cx,
+        )
+        .mx(px(14.))
+        .mb(px(6.))
     }
 
     pub(super) fn word_picture_controls(
