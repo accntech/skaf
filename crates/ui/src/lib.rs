@@ -38,7 +38,7 @@ pub use gpui_component::{
 };
 pub use icons::{RECTANGLE_TOOL, SolarIcons};
 pub use number::{NumberControl, NumberStyle};
-pub use raster::raster;
+pub use raster::{raster, raster_bgra};
 pub use scroll::{ScrollArea, ScrollMotion, smooth_scroll, smooth_scroll_with};
 pub use theme::{Colors, palette};
 

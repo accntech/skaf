@@ -252,7 +252,17 @@ impl PoolParser {
 }
 
 fn failure(request: RenderRequest, error: String) -> RenderedPage {
-    RenderedPage { request, error: Some(error), width: 0, height: 0, rgba: Pixels::default(), millis: 0, warnings: Vec::new(), text: None }
+    RenderedPage {
+        request,
+        error: Some(error),
+        width: 0,
+        height: 0,
+        rgba: Pixels::default(),
+        bgra: Vec::new(),
+        millis: 0,
+        warnings: Vec::new(),
+        text: None,
+    }
 }
 pub struct Retiring(pub(crate) Vec<JoinHandle<()>>);
 impl Retiring {

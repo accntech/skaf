@@ -7,7 +7,12 @@ pub fn raster(width: u32, height: u32, mut rgba: Vec<u8>) -> Result<Arc<RenderIm
     for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    let image = image::RgbaImage::from_raw(width, height, rgba)
+    raster_bgra(width, height, rgba)
+}
+
+/// Wrap the renderer's display buffer without a copy or a second channel swap.
+pub fn raster_bgra(width: u32, height: u32, bgra: Vec<u8>) -> Result<Arc<RenderImage>> {
+    let image = image::RgbaImage::from_raw(width, height, bgra)
         .context("The preview image could not be displayed.")?;
     Ok(Arc::new(RenderImage::new([image::Frame::new(image)])))
 }

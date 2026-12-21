@@ -45,7 +45,10 @@ impl Frame {
     #[cfg(any(test, not(target_arch = "wasm32")))]
     fn wrap(image: RenderedPage, tokens: Vec<Token>) -> Self {
         let mut cost = std::mem::size_of::<Self>() + tokens.capacity() * std::mem::size_of::<Token>();
-        cost = cost.saturating_add(image.rgba.byte_capacity()).saturating_add(image.error.as_ref().map_or(0, String::capacity));
+        cost = cost
+            .saturating_add(image.rgba.byte_capacity())
+            .saturating_add(image.bgra.capacity())
+            .saturating_add(image.error.as_ref().map_or(0, String::capacity));
         if let Some(t) = &image.text {
             cost = cost
                 .saturating_add(std::mem::size_of_val(t.as_ref()))
@@ -266,6 +269,7 @@ mod tests {
             width: 1,
             height: 1,
             rgba: Pixels::from(vec![0u32; bytes / 4]),
+            bgra: Vec::new(),
             error: None,
             text: None,
             warnings: Vec::new(),

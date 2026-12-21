@@ -17,6 +17,7 @@ pub(super) fn screen_request(
         .max(0.001);
     RenderRequest {
         page,
+        kind: RequestKind::Bgra,
         scale,
         tag,
         ..Default::default()

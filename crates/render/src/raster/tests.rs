@@ -467,7 +467,7 @@ fn worker_reuses_parser_and_releases_source_after_rendering() {
         assert!(page.error.is_none(), "{:?}", page.error);
         assert_eq!(page.request.tag, tag as u64);
         match kind {
-            RequestKind::Pixels => assert_eq!((page.width, page.height), (100, 50)),
+            RequestKind::Pixels | RequestKind::Bgra => assert_eq!((page.width, page.height), (100, 50)),
             RequestKind::Text => assert!(page.text.is_some()),
         }
         assert_eq!(pool.shared.parses.load(std::sync::atomic::Ordering::Relaxed), 1, "requests reuse one parser");
@@ -6098,6 +6098,25 @@ fn a_rectangle_is_still_painted_as_a_rectangle() {
     }
 }
 
+#[test]
+fn display_bgra_matches_export_without_a_second_buffer() {
+    let bytes = Arc::new(one_page_pdf(b"1 0 0 rg 0 0 25 40 re f", ""));
+    let mut renderer = PageRenderer::new(bytes, RenderConfig { transparent: true, ..Default::default() });
+    for tile in [None, Some(Tile { x: 3, y: 1, w: 32, h: 8 })] {
+        let req = RenderRequest { scale: 1., tile, ..Default::default() };
+        let normal = renderer.render(req);
+        let display = renderer.render(RenderRequest { kind: RequestKind::Bgra, ..req });
+        assert!(normal.error.is_none() && display.error.is_none());
+        assert!(normal.bgra.is_empty() && display.rgba.is_empty());
+        let mut expected = normal.rgba.to_vec();
+        for pixel in expected.as_chunks_mut::<4>().0 {
+            pixel.swap(0, 2);
+        }
+        assert_eq!(&expected[..4], &[0, 0, 255, 255]);
+        assert_eq!(display.bgra, expected);
+    }
+}
+
 /// A one-page PDF whose content is the stream `stream`, with the entries `dict` in its
 /// dictionary.
 fn one_page_pdf(stream: &[u8], dict: &str) -> Vec<u8> {
@@ -9549,8 +9568,8 @@ fn decoded_images_with_identical_dictionaries_keep_their_own_pixels() {
     let preview = render_page(&pdf, &cache, &settings, &RenderConfig::default(), req(true)).expect("preview renders");
     let fin = render_page(&pdf, &cache, &settings, &RenderConfig::default(), req(false)).expect("final renders");
     let fresh = render_page(&pdf, &RenderCache::new(), &settings, &RenderConfig::default(), req(false)).expect("final renders");
-    assert_eq!(rgb_at(&preview.2, w, 35, 35), [0, 0, 255]);
-    assert_eq!(&fin.2[..], &fresh.2[..], "a final render after a preview matches one with a fresh cache");
+    assert_eq!(rgb_at(&preview.rgba, w, 35, 35), [0, 0, 255]);
+    assert_eq!(&fin.rgba[..], &fresh.rgba[..], "a final render after a preview matches one with a fresh cache");
 }
 
 /// An image drawn under a transfer function (`/TR`) is decoded with it, even when the same

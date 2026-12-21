@@ -321,8 +321,7 @@ impl Preview {
             {
                 continue;
             } else {
-                crate::ui::raster(out.width, out.height, out.rgba.to_vec())
-                    .map_err(|err| err.to_string())
+                skaf_ui::raster_bgra(out.width, out.height, out.bgra).map_err(|err| err.to_string())
             };
             let image = match raster {
                 Ok(image) => image,
@@ -424,6 +423,7 @@ impl Preview {
             if let Some(p) = doc.info.pages.get(n) {
                 queue.push(RenderRequest {
                     page: n,
+                    kind: RequestKind::Bgra,
                     scale: 320. / p.height.max(p.width).max(1.),
                     preview: true,
                     tag: self.generation,

@@ -187,6 +187,8 @@ pub enum RequestKind {
     /// A raster of the page.
     #[default]
     Pixels,
+    /// Render into a byte buffer for direct upload to BGRA display surfaces.
+    Bgra,
     /// The page's text layer (glyphs with Unicode and boxes); `scale` is ignored.
     Text,
 }
@@ -242,7 +244,8 @@ struct RequestFailureKey {
 
 impl From<RenderRequest> for RequestFailureKey {
     fn from(RenderRequest { page, kind, .. }: RenderRequest) -> Self {
-        Self { page, kind }
+        // Both pixel formats use the same interpreter and share the watchdog.
+        Self { page, kind: if kind == RequestKind::Bgra { RequestKind::Pixels } else { kind } }
     }
 }
 
@@ -253,6 +256,8 @@ pub struct RenderedPage {
     pub height: u32,
     /// Premultiplied RGBA8, row-major. Empty when `error` is set.
     pub rgba: Pixels,
+    /// Premultiplied BGRA8 for a successful Bgra request. All other requests leave this empty.
+    pub bgra: Vec<u8>,
     /// Why the page could not be rendered (renderer panic, empty page box, …).
     pub error: Option<String>,
     /// For `RequestKind::Text`.
@@ -353,7 +358,14 @@ pub fn device_pixels(pt: f32, scale: f32) -> u32 {
     ((size - 0.01).ceil() as u32).max(1)
 }
 
-type Output = (u32, u32, Pixels, Option<Arc<crate::text::PageText>>);
+#[derive(Default)]
+struct Output {
+    width: u32,
+    height: u32,
+    rgba: Pixels,
+    bgra: Vec<u8>,
+    text: Option<Arc<crate::text::PageText>>,
+}
 type RenderResult = Result<Output, (String, bool)>;
 fn raster_options(config: &RenderConfig, req: RenderRequest, w: f32, h: f32) -> Result<RasterOptions, String> {
     let n = req.page.saturating_add(1);
@@ -410,7 +422,7 @@ fn render_page<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, settings: &Interpreter
         let missing = || (format!("page {n} does not exist"), false);
         if req.kind == RequestKind::Text {
             let text = crate::text::extract_page(pdf, req.page, &opts).ok_or_else(missing)?;
-            return Ok((0, 0, Pixels::default(), Some(Arc::new(text))));
+            return Ok(Output { text: Some(Arc::new(text)), ..Default::default() });
         }
         opts.preview = req.preview;
         opts.view_auto_state &= !print;
@@ -427,10 +439,27 @@ fn render_page<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, settings: &Interpreter
             }
         })?;
         let [x, y] = size.map(|v| v as usize);
-        let mut pixels = Pixels::zeroed(x, y).ok_or_else(|| (format!("page {n} is too large to render"), false))?;
+        let too_large = || (format!("page {n} is too large to render"), false);
+        let mut output = Output { width: size[0], height: size[1], ..Default::default() };
+        // GPUI owns a Vec<u8>. Render directly into that allocation so the UI
+        // never has to copy a full page out of the word-aligned export buffer.
+        let buffer = if req.kind == RequestKind::Bgra {
+            let len = x.checked_mul(y).and_then(|count| count.checked_mul(4)).ok_or_else(too_large)?;
+            output.bgra.try_reserve_exact(len).map_err(|_| too_large())?;
+            output.bgra.resize(len, 0);
+            output.bgra.as_mut_slice()
+        } else {
+            output.rgba = Pixels::zeroed(x, y).ok_or_else(too_large)?;
+            output.rgba.bytes_mut()
+        };
         let fresh = independent.then(RenderCache::new);
-        match shared_raster::render_into(page, fresh.as_ref().unwrap_or(cache), &opts, &options, pixels.bytes_mut()) {
-            Ok(_) => Ok((size[0], size[1], pixels, None)),
+        match shared_raster::render_into(page, fresh.as_ref().unwrap_or(cache), &opts, &options, buffer) {
+            Ok(_) => {
+                for pixel in output.bgra.as_chunks_mut::<4>().0 {
+                    pixel.swap(0, 2);
+                }
+                Ok(output)
+            }
             Err(shared_raster::Error::BackendPanic) => Err((format!("renderer crashed on page {n}"), true)),
             Err(e) => Err((e.to_string(), false)),
         }
@@ -442,11 +471,11 @@ fn render_page<'a>(pdf: &'a Pdf, cache: &RenderCache<'a>, settings: &Interpreter
 }
 
 fn finish(request: RenderRequest, start: Stopwatch, result: RenderResult, warnings: Vec<RenderWarning>) -> RenderedPage {
-    let (error, (width, height, rgba, text)) = match result {
+    let (error, Output { width, height, rgba, bgra, text }) = match result {
         Ok(output) => (None, output),
         Err((why, _)) => (Some(why), Output::default()),
     };
-    RenderedPage { request, error, width, height, rgba, text, warnings, millis: start.millis() }
+    RenderedPage { request, error, width, height, rgba, bgra, text, warnings, millis: start.millis() }
 }
 fn warning_settings(settings: &InterpreterSettings, warnings: Arc<Mutex<Vec<RenderWarning>>>) -> InterpreterSettings {
     fn put(sink: &Mutex<Vec<RenderWarning>>, value: RenderWarning) {
