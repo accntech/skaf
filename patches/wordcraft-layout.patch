@@ -127,3 +127,153 @@
 +            link_color: None,
              marks: false,
              always: FormattingMarks::default(),
+--- a/src/floats.rs
++++ b/src/floats.rs
+@@ -199,8 +199,23 @@
+ /// index) placed above the top of their anchor paragraph, with text before it on the page, and
+ /// their areas. Layout places a float only when it reaches its anchor, so the text above that
+ /// was laid out without it: the pass is done again with these known from the page's start.
+-pub(crate) type EarlyFloats = HashMap<usize, Vec<(usize, usize, WrapArea)>>;
++#[derive(Default)]
++pub(crate) struct EarlyFloats {
++    pub(crate) areas: HashMap<usize, Vec<(usize, usize, WrapArea)>>,
++    /// First page an anchor paragraph may start on after its Through wrap pushed it forward.
++    pub(crate) anchor_pages: HashMap<usize, usize>,
++}
+ 
++impl EarlyFloats {
++    pub(crate) fn new() -> Self {
++        Self::default()
++    }
++
++    pub(crate) fn get(&self, page: &usize) -> Option<&Vec<(usize, usize, WrapArea)>> {
++        self.areas.get(page)
++    }
++}
++
+ /// Layout passes made again at most for [`EarlyFloats`] (a float moving with the text it pushes
+ /// down may move again). The pass after the last one keeps each float clear of the text laid
+ /// out before it ([`settle_early`]).
+@@ -247,20 +262,22 @@
+ /// The early floats a pass found, `found`, are all among those the pass started with, `early`,
+ /// each inside the area the page started with for it.
+ pub(crate) fn early_covered(found: &EarlyFloats, early: &EarlyFloats) -> bool {
+-    found.iter().all(|(page, v)| {
++    found.areas.iter().all(|(page, v)| {
+         v.iter().all(|(b, k, area)| early.get(page).is_some_and(|w| w.iter().any(|(eb, ek, seed)| (eb, ek) == (b, k) && covers(seed, area))))
+     })
+ }
+ 
+-/// Adds the early floats a pass found to those pages start with (#2048). Nothing is taken away:
+-/// a float whose wrap area pushes its own anchor onto the next page has no settled place (back
+-/// on the first page, its anchor fits there again), so the first page keeps the room it was
+-/// given and the float goes on the next, rather than the passes swapping between the two. A
+-/// float found somewhere else on the same page keeps text clear of both places (one plain
+-/// rectangle around them), so the areas only grow.
++/// Add early wrap areas from the last pass. For Through wrapping, keep a displaced anchor on
++/// its later page and reclaim the room its float had reserved on earlier pages. Holding the
++/// anchor there keeps the next pass from moving it back and repeating the cycle.
+ pub(crate) fn merge_early(early: &mut EarlyFloats, found: EarlyFloats) {
+-    for (page, v) in found {
+-        let have = early.entry(page).or_default();
++    early.anchor_pages.extend(found.anchor_pages);
++    early.areas.retain(|page, areas| {
++        areas.retain(|(block, ..)| early.anchor_pages.get(block).is_none_or(|first| page >= first));
++        !areas.is_empty()
++    });
++    for (page, v) in found.areas {
++        let have = early.areas.entry(page).or_default();
+         for (b, k, area) in v {
+             match have.iter_mut().find(|(eb, ek, _)| (*eb, *ek) == (b, k)) {
+                 Some((_, _, seed)) if !covers(seed, &area) => {
+--- a/src/flow.rs
++++ b/src/flow.rs
+@@ -1299,6 +1299,11 @@
+ }
+ 
+ fn place_para_in_flow(ctx: &mut Ctx, pb: &mut PageBuilder, p: &Paragraph, block: usize, body_top: f32) {
++    if let Some(&page) = pb.early.anchor_pages.get(&block) {
++        while pb.pages.len() <= page {
++            pb.new_page(block, body_top);
++        }
++    }
+     let mut f = Flow::new(ctx, pb, p, (block, body_top));
+     let spot = |pb: &PageBuilder| (pb.pages.len(), pb.col);
+     let placed_at = spot(pb);
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -380,7 +380,13 @@
+                 totals = t;
+                 passes += 1;
+             }
+-            Pass::Rewrap(found) => {
++            Pass::Rewrap(mut found) => {
++                if rewraps >= MAX_REWRAP_PASSES {
++                    // A late change in pagination invalidated a seed on the final pass.
++                    // Settle above-anchor placement without seeds on the cleanup pass.
++                    early.areas.clear();
++                    found.areas.clear();
++                }
+                 merge_early(&mut early, found);
+                 rewraps += 1;
+             }
+--- a/src/pass.rs
++++ b/src/pass.rs
+@@ -567,16 +567,42 @@
+     p.h = bottom + 36.0;
+ }
+ 
+-/// The floats found above their anchors, if they aren't all in the `early` floats' wrap areas.
+-fn uncovered_floats(ctx: &mut Ctx, early: &EarlyFloats) -> Option<EarlyFloats> {
++/// Seed new early floats and resolve Through exclusions left on pages their anchors have left.
++fn uncovered_floats(ctx: &mut Ctx, early: &EarlyFloats, pages: &[Page], may_rewrap: bool) -> Option<EarlyFloats> {
+     let mut above: Vec<((usize, usize), usize, WrapArea)> =
+         ctx.floats_above.drain().filter_map(|(k, v)| v.map(|(page, area)| (k, page, area))).collect();
+     above.sort_by_key(|(k, ..)| *k);
+     let mut found = EarlyFloats::new();
+     for ((block, oi), page, area) in above {
+-        found.entry(page).or_default().push((block, oi, area));
++        found.areas.entry(page).or_default().push((block, oi, area));
+     }
+-    (!early_covered(&found, early)).then_some(found)
++    let mut seeded_through = HashMap::new();
++    for (&page, areas) in &early.areas {
++        for &(block, oi, _) in areas {
++            if let Some(Block::Para(p)) = ctx.doc.body.get(block).map(AsRef::as_ref)
++                && p.objects.get(oi).and_then(InlineObject::frame).is_some_and(|(_, _, f)| f.wrap == wordcraft_doc::para::Wrap::Through)
++            {
++                seeded_through.entry(block).and_modify(|first: &mut usize| *first = (*first).min(page)).or_insert(page);
++            }
++        }
++    }
++    if !seeded_through.is_empty() {
++        for (page, sheet) in pages.iter().enumerate() {
++            for item in &sheet.items {
++                if let Placed::Lines { story: StoryRef::Body, path, l0: 0, .. } = item
++                    && let [block] = path.0.as_slice()
++                    && let Some(seed_page) = seeded_through.remove(&(*block as usize))
++                    && page > seed_page
++                {
++                    found.anchor_pages.insert(*block as usize, page);
++                }
++            }
++            if seeded_through.is_empty() {
++                break;
++            }
++        }
++    }
++    (!found.anchor_pages.is_empty() || (may_rewrap && !early_covered(&found, early))).then_some(found)
+ }
+ 
+ /// Fill in what depends on the finished pagination: page totals and page references in headers
+@@ -723,8 +749,8 @@
+     }
+     ctx.grid = para::Grid::default();
+     if !mode.reflow
+-        && may_rewrap
+-        && let Some(found) = uncovered_floats(&mut ctx, early)
++        && (may_rewrap || !early.areas.is_empty())
++        && let Some(found) = uncovered_floats(&mut ctx, early, &pages, may_rewrap)
+     {
+         return Pass::Rewrap(found);
+     }

@@ -118,7 +118,92 @@ pub(super) fn correction_command() -> CommandSpec {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Storage, doc::Document, editor_session};
+    use crate::{
+        Storage,
+        doc::{Document, Pos, StoryRef, para::Anchor},
+        editor_session,
+        layout::Placed,
+    };
+
+    #[test]
+    fn through_wrap_reflows_each_page_around_its_own_picture() -> anyhow::Result<()> {
+        let text = "Earlier text must stay clear of the anchored picture while pagination moves its paragraph. ".repeat(4);
+        let mut s = editor_session(Document::from_text(&format!(
+            "{}The anchor paragraph.",
+            format!("{text}\n").repeat(7)
+        )));
+        let anchor = Pos::body(7, 0);
+        s.doc.last_section.page_h = 1400.;
+        s.touch();
+        let caret = s.layout().caret(&anchor).unwrap();
+        assert_eq!(caret.page, 0);
+        s.doc.last_section.page_h =
+            caret.top + caret.height + s.doc.last_section.margin_bottom + 5.;
+        s.touch();
+        assert_eq!(s.layout().caret(&anchor).unwrap().page, 0);
+        s.set_selection(crate::Selection::caret(anchor.clone()));
+        s.run(
+            "insert.picture",
+            &json!({"width":150,"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}),
+        )?;
+        let paragraph = s.doc.para_mut(anchor.story, &anchor.path)?;
+        let object = paragraph.object_at_mut(anchor.off).unwrap();
+        object.set_size(150., 260.);
+        let float = object.float_mut().unwrap();
+        float.wrap = Wrap::Through;
+        float.h_rel = Anchor::Column;
+        float.v_rel = Anchor::Page;
+        float.y = 72.;
+        float.dist = 9.;
+        paragraph.touch();
+        s.touch();
+
+        let layout = s.layout();
+        let picture = layout.object(&anchor, 0).unwrap();
+        assert_eq!(picture.page, 1);
+        let mut covered = [0; 8];
+        let mut wrapped = false;
+        for (page, sheet) in layout.pages.iter().enumerate() {
+            for item in &sheet.items {
+                let Placed::Lines {
+                    story: StoryRef::Body,
+                    path,
+                    para,
+                    l0,
+                    l1,
+                    x,
+                    y,
+                    ..
+                } = item
+                else {
+                    continue;
+                };
+                let block = path.0[0] as usize;
+                for line in &para.lines[*l0..*l1] {
+                    assert_eq!(
+                        line.start, covered[block],
+                        "missing or repeated text in block {block}"
+                    );
+                    covered[block] = line.stop;
+                    if page == 0 {
+                        assert!(line.left.abs() < 0.1, "page one still wraps at y={y}");
+                    }
+                    let top = y + line.top - para.lines[*l0].top;
+                    if page == picture.page
+                        && top < picture.rect.bottom()
+                        && top + line.height > picture.rect.y
+                    {
+                        assert!(x + line.left >= picture.rect.right() - 0.1);
+                        wrapped = true;
+                    }
+                }
+            }
+        }
+        assert_eq!(&covered[..7], &[text.len(); 7]);
+        assert_eq!(covered[7], s.doc.para_at(&anchor).unwrap().len());
+        assert!(wrapped, "text wraps beside the picture on page two");
+        Ok(())
+    }
 
     #[test]
     fn picture_order_survives_undo_and_docx() -> anyhow::Result<()> {
