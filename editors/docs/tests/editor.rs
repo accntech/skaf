@@ -201,3 +201,33 @@ fn underline_patterns_remain_distinct_after_docx_round_trip_and_pdf_export() -> 
     }
     Ok(())
 }
+
+#[test]
+fn typing_reuses_unchanged_pages_and_matches_full_pagination() -> Result<()> {
+    use skaf_docs::{Selection, doc::Pos};
+    use std::sync::Arc;
+
+    let mut session =
+        skaf_docs::editor_session(Document::from_text(&"A short line of text.\n".repeat(130)));
+    let focus = Pos::body(53, 2);
+    session.set_selection(Selection {
+        anchor: focus.clone(),
+        focus,
+    });
+    for text in ["warm ".to_owned(), "long words ".repeat(100)] {
+        let initial = Arc::as_ptr(&session.layout());
+        session.run("text.insert", &json!({"text": text, "paragraphs": false}))?;
+        let actual = session.layout();
+        if text == "warm " {
+            assert_eq!(initial, Arc::as_ptr(&actual));
+        }
+        session.relayout();
+        let full = session.layout();
+        assert_eq!(actual.index, full.index);
+        assert_eq!(actual.pages.len(), full.pages.len());
+        for (page, expected) in actual.pages.iter().zip(&full.pages) {
+            assert_eq!(format!("{page:?}"), format!("{expected:?}"));
+        }
+    }
+    Ok(())
+}

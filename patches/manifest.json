@@ -144,6 +144,20 @@
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
     },
     {
+      "name": "wordcraft-doc",
+      "version": "0.21.0",
+      "source": "git",
+      "repository": "https://github.com/storytold/wordcraft",
+      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
+      "path": "crates/doc",
+      "include": [
+        "Cargo.toml",
+        "src"
+      ],
+      "tree": "3b1f4e913aec825640cb8f9b15c9e751a0f82d48eb7507b5ede4b76ef98bb962",
+      "patch_sha256": "ff7d08249ab58feb025a23463a78ef75de5d3a5c9c31168e0f8efeb640fb3d27"
+    },
+    {
       "name": "wordcraft-engine",
       "version": "0.21.0",
       "source": "git",
@@ -154,8 +168,8 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "589da0b845e89bc9dbd94e1fec899ec5acdaac4471934e159e3563769ed411de",
-      "patch_sha256": "2dce7b3dbd190ee83455ea7f41f44aa6a621975707ee928055e8c183bdedef64"
+      "tree": "3b564149e95da5e8dc3fe3f7af0838a6dab23ef4558aa5bde74f1c33dc831b2f",
+      "patch_sha256": "d9b1432b0e97c63c5236331ab72949911615bc4338385467dfe1efb8bbd41a47"
     },
     {
       "name": "wordcraft-layout",
@@ -168,8 +182,8 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "062dc9b22adb6a54085542cbfc59f9e144b5b6dd59768b1705d232fe48a44306",
-      "patch_sha256": "e4a45f49dce156949d2ac318f699cfd4d55218b52ef7349ac8eb24bab4dec523"
+      "tree": "190495afff1cab6c1fe93ff424ecd1581081b0853d0750bca0aacb9b080faf37",
+      "patch_sha256": "ace0fede209a3f854255314edf933366b993755451c3b60e58482f32f6a18407"
     },
     {
       "name": "wordcraft-pdf",

@@ -11406,7 +11406,6 @@ dependencies = [
 [[package]]
 name = "wordcraft-doc"
 version = "0.21.0"
-source = "git+https://github.com/storytold/wordcraft?rev=24735d4837dda050dfe69352d37c4ce652b5b063#24735d4837dda050dfe69352d37c4ce652b5b063"
 dependencies = [
  "base64 0.23.1",
  "craft-codepage 0.1.0 (git+https://github.com/storytold/craft-libs?rev=823197fcff9ec689f6e09abca9d6976f64f06f84)",
