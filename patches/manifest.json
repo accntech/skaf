@@ -154,7 +154,7 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "3b1f4e913aec825640cb8f9b15c9e751a0f82d48eb7507b5ede4b76ef98bb962",
+      "tree": "5cb031087cd3eb9a04f60cebff203065069aaf71d90c79b87ca03d33c28194df",
       "patch_sha256": "ff7d08249ab58feb025a23463a78ef75de5d3a5c9c31168e0f8efeb640fb3d27"
     },
     {
@@ -168,8 +168,8 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "3b564149e95da5e8dc3fe3f7af0838a6dab23ef4558aa5bde74f1c33dc831b2f",
-      "patch_sha256": "d9b1432b0e97c63c5236331ab72949911615bc4338385467dfe1efb8bbd41a47"
+      "tree": "715c85edfa725c5f70523ea1c77761cbc3e8cdd738ff093e11c802735c9fceda",
+      "patch_sha256": "7225788b16b28022fd38dd07606929b0115e4bf27a1dd0761ab9bfacd089ced7"
     },
     {
       "name": "wordcraft-layout",
@@ -182,8 +182,8 @@
         "Cargo.toml",
         "src"
       ],
-      "tree": "190495afff1cab6c1fe93ff424ecd1581081b0853d0750bca0aacb9b080faf37",
-      "patch_sha256": "ace0fede209a3f854255314edf933366b993755451c3b60e58482f32f6a18407"
+      "tree": "98750834d37c683b224b9e6290b8c2bfb8133a3781cf01edf555f30e2b908181",
+      "patch_sha256": "9b0e15c03f612074d2e12bd6f8b5c7d5397e35cd9d70b2b67f0192a8571cc5e7"
     },
     {
       "name": "wordcraft-pdf",

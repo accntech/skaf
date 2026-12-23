@@ -717,3 +717,137 @@ index e0faadc..a403fb3 100644
              // The word being typed, like `column`: valid only while `sel` is where typing left it.
              typing: _,
              originals: _,
+diff --git a/src/cmd/references/notes.rs b/src/cmd/references/notes.rs
+index 19defd3..fda041a 100644
+--- a/src/cmd/references/notes.rs
++++ b/src/cmd/references/notes.rs
+@@ -1,6 +1,5 @@
+ use super::{
+-    CharProps, CmdError, CmdResult, InlineObject, NoteKind, Paragraph, PartKind, Pos, Selection, Session, StoryRef, Value, delete_selection, json, p,
+-    para_block,
++    CharProps, CmdError, CmdResult, InlineObject, NoteKind, Paragraph, PartKind, Pos, Selection, Session, StoryRef, Value, json, p, para_block,
+ };
+ 
+ pub(super) fn note(s: &mut Session, v: &Value, kind: NoteKind) -> CmdResult {
+@@ -21,7 +20,8 @@ pub(super) fn note(s: &mut Session, v: &Value, kind: NoteKind) -> CmdResult {
+     let len = para.len();
+     para.insert_text(len, &format!(" {text}"), &CharProps::default())?;
+     s.doc.set_story(StoryRef::Part(id), vec![para_block(para)])?;
+-    let at = delete_selection(s)?;
++    // A reference follows the selected text in document order. A caret is already the insertion point.
++    let (_, at) = s.sel.ordered();
+     s.doc.insert_object(&at, InlineObject::NoteRef { kind, id, custom }, &CharProps { style: Some(refstyle.into()), ..Default::default() })?;
+     // Like Word, the caret moves into the new note.
+     s.sel = Selection::caret(s.doc.end_of(StoryRef::Part(id)));
+diff --git a/src/cmd/controls.rs b/src/cmd/controls.rs
+index 1fd89c6..e98f462 100644
+--- a/src/cmd/controls.rs
++++ b/src/cmd/controls.rs
+@@ -10,7 +10,8 @@ use serde_json::{Value, json};
+ use std::sync::Arc;
+ use wordcraft_doc::control::{ContentControl, ControlKind, ControlLock, ControlRange, ListItem, MAX_CONTROL_TEXT, MAX_LIST_ITEMS};
+ use wordcraft_doc::para::OBJ;
+-use wordcraft_doc::props::{CharProps, Rgb, TextColor};
++use wordcraft_doc::props::{CharProps, NumRef, Rgb, TextColor};
++use wordcraft_doc::section::NumFormat;
+ use wordcraft_doc::styles::{Style, StyleKind};
+ use wordcraft_doc::{InlineObject, Pos, StoryRef};
+ 
+@@ -34,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
+         })
+         .params(INSERT),
+         CommandSpec::new("developer.checkBox", "Check Box Content Control", LOC, |s, v| insert(s, v, ControlKind::check_box()))
+-            .params(r#"{"title"?: string, "tag"?: string, "checked"?: bool}"#),
++            .params(r#"{"title"?: string, "tag"?: string, "checked"?: bool, "checklist"?: bool}"#),
+         CommandSpec::new("developer.comboBox", "Combo Box Content Control", LOC, |s, v| {
+             insert(s, v, ControlKind::ComboBox { items: Vec::new(), last_value: String::new() })
+         })
+@@ -458,6 +459,12 @@ fn insert(s: &mut Session, v: &Value, kind: ControlKind) -> CmdResult {
+     if a.story != b.story || s.doc.para_at(&a).is_none() || s.doc.para_at(&b).is_none() {
+         return Err(CmdError::Failed("no paragraph at the selection".into()));
+     }
++    if let ControlKind::CheckBox { checked, checked_char, unchecked_char, .. } = ctl.kind
++        && p::bool(v, "checklist") == Some(true)
++    {
++        let symbol = if checked { checked_char } else { unchecked_char };
++        return insert_checklist_control(s, &a, &b, ctl, symbol);
++    }
+     if s.doc.control_at(&a).is_some_and(|r| !r.control.lock.can_edit()) {
+         return Err(locked(s, CANT_EDIT));
+     }
+@@ -503,6 +510,48 @@ fn insert(s: &mut Session, v: &Value, kind: ControlKind) -> CmdResult {
+     sel_result(s)
+ }
+ 
++/// Add a check box before a label without replacing the selected content. An ordinary bullet
++/// uses the checkbox in place of its marker, in the same undo step as the insertion.
++fn insert_checklist_control(s: &mut Session, a: &Pos, b: &Pos, control: ContentControl, symbol: char) -> CmdResult {
++    let paragraph = s.doc.para_at(a).expect("validated insertion paragraph");
++    let numbering = s.doc.styles.resolve_para(&paragraph.props).numbering;
++    let bullet = a.path == b.path && !s.doc.settings.protect_formatting && numbering.is_some_and(|n| {
++        let level = |i| s.doc.numbering.level(n.num, i);
++        n.num != 0
++            && level(n.level).is_some_and(|l| l.format == NumFormat::Bullet)
++            && (0..9).all(|i| level(i).is_none_or(|l| l.format == NumFormat::Bullet))
++    });
++    let start = if bullet { Pos { off: 0, ..a.clone() } } else { a.clone() };
++    let at = s.doc.typing_pos(&start);
++    if s.doc.control_at(&at).is_some_and(|r| !r.control.lock.can_edit() || matches!(r.control.kind, ControlKind::CheckBox { .. })) {
++        return Err(locked(s, CANT_EDIT));
++    }
++    let paragraph = s.doc.para_at(&at).expect("validated insertion paragraph");
++    let props = content_props(&s.doc, paragraph.props_of_char(at.off));
++    let space = (bullet || a != b) && at.off < paragraph.len();
++    let inside = s.doc.insert_object(&at, InlineObject::ControlStart { control: Box::new(control) }, &props)?;
++    let end = s.doc.insert_text(&inside, &symbol.to_string(), &props)?;
++    let mut after = s.doc.insert_object(&end, InlineObject::ControlEnd, &props)?;
++    if space {
++        after = s.doc.insert_text(&after, " ", &props)?;
++    }
++    if bullet {
++        s.doc.para_mut(at.story, &at.path)?.props.numbering = Some(NumRef { num: 0, level: 0 });
++    }
++    if a == b && !bullet {
++        s.sel = Selection::caret(after);
++    } else {
++        let added = after.off - at.off;
++        for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
++            if pos.story == at.story && pos.path == at.path && pos.off >= at.off {
++                pos.off += added;
++            }
++        }
++    }
++    s.goal_x = None;
++    sel_result(s)
++}
++
+ /// A block-level control around the paragraphs from `a`'s to `b`'s (same block list).
+ fn insert_block(s: &mut Session, mut ctl: ContentControl, a: &Pos, b: &Pos) -> CmdResult {
+     let story = a.story;
+@@ -721,7 +770,15 @@ fn set_checkbox_state(s: &mut Session, r: &ControlRange, now: bool) -> Result<()
+     if !font.is_empty() {
+         props.font = Some(font.clone());
+     }
+-    set_content(s, r, &ch.to_string(), &props)?;
++    let end = set_content(s, r, &ch.to_string(), &props)?;
++    if r.start.path == r.end.path {
++        let start = r.content_start();
++        for pos in [&mut s.sel.anchor, &mut s.sel.focus] {
++            if pos.story == start.story && pos.path == start.path && pos.off > start.off {
++                pos.off = if pos.off < r.end.off { end.off } else { end.off + (pos.off - r.end.off) };
++            }
++        }
++    }
+     if let Some(c) = s.doc.control_mut(&r.start) {
+         if let ControlKind::CheckBox { checked, .. } = &mut c.kind {
+             *checked = now;
+@@ -876,7 +933,8 @@ mod editing_tests {
+     /// WordCraft kept the German placeholder style, so entries stayed grey.
+     #[test]
+     fn typing_over_a_localized_placeholder_takes_the_controls_formatting() {
+-        use wordcraft_doc::props::{CharProps, Rgb, TextColor};
++        use wordcraft_doc::props::{CharProps, NumRef, Rgb, TextColor};
++use wordcraft_doc::section::NumFormat;
+         use wordcraft_doc::styles::{Style, StyleKind};
+         let style =
+             |id: &str, name: &str, chr: CharProps| Style { id: id.into(), name: name.into(), kind: StyleKind::Character, chr, ..Default::default() };

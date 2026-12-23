@@ -394,3 +394,62 @@ index 4c64497..acb8311 100644
      /// `p` laid out on its own, as the paragraph after a kept one is measured before it is placed
      /// (no wrap areas, typed word or resized text boxes), through the cache when
      /// [`Ctx::para_labelled`] would lay it out with those same inputs: it is then not laid out a
+--- a/src/para/paragraph.rs
++++ b/src/para/paragraph.rs
+@@ -363,6 +363,12 @@
+         };
+         match o {
+             _ if o.is_drawing() => self.drawing(cx, (k, o), slot, rc.position),
++            InlineObject::ControlEnd => {
++                if let Some(InlineObject::ControlStart { control }) = k.checked_sub(1).and_then(|i| cx.p.objects.get(i)) {
++                    self.fit_check_box(cx.p, control, slot.start);
++                }
++                self.bare_marker(slot);
++            }
+             InlineObject::Field { .. } => self.field(cx, (k, o), slot, rc),
+             InlineObject::NoteRef { kind, id, custom } => self.note_ref(cx, (*kind, *id, custom), slot, rc),
+             InlineObject::Equation { linear, display, math } => self.equation(cx, k, slot, rc, (linear, *display, math)),
+@@ -380,6 +386,43 @@
+             }
+             _ => self.bare_marker(slot),
+         }
++    }
++
++    /// Word's default MS Gothic ballot boxes occupy one em, with the square just taller
++    /// than the capitals. Some fallback fonts (Apple Symbols) draw only 0.55 em of ink.
++    /// Fit the single glyph without changing line metrics, typing style or saved run size.
++    fn fit_check_box(&mut self, p: &Paragraph, control: &wordcraft_doc::control::ContentControl, end: usize) {
++        use wordcraft_doc::control::{CHECKED, ControlKind, UNCHECKED};
++        let ControlKind::CheckBox { checked, checked_char, unchecked_char, checked_font, unchecked_font } = &control.kind else { return };
++        let (ch, font) = if *checked { (*checked_char, checked_font) } else { (*unchecked_char, unchecked_font) };
++        if !font.is_empty() || !matches!(ch, UNCHECKED | CHECKED | '☑') || control.radio_state().is_some() {
++            return;
++        }
++        let [.., start, c] = self.b.clusters.as_mut_slice() else { return };
++        if start.kind != ClKind::Marker || c.kind != ClKind::Text || c.end != end || c.g1 != c.g0 + 1
++            || start.start + OBJ.len_utf8() != c.start || c.start + ch.len_utf8() != end
++            || !p.text.get(c.start..end).is_some_and(|s| s.starts_with(ch))
++        {
++            return;
++        }
++        let g = &mut self.b.glyphs[c.g0 as usize];
++        let mut style = self.b.styles[c.style as usize].clone();
++        let Some((left, bottom, right, top)) = wordcraft_fonts::math::glyph_bounds(&style.face, g.gid) else { return };
++        let height = (top - bottom) / style.face.upem as f32;
++        let cap = (style.requested_face.cap_height / style.requested_face.upem) as f32;
++        let target = (1.1 * cap).clamp(0.734, 0.8);
++        if g.gid == 0 || !(0.4..target).contains(&height) {
++            return;
++        }
++        let em = style.size;
++        style.size *= target / height;
++        let scale = style.size / style.face.upem as f32;
++        let horizontal = style.rc.scale / 100.0;
++        c.adv = em * horizontal + style.rc.spacing;
++        g.dx = (em - (left + right) * scale) * horizontal / 2.0;
++        g.dy = -bottom * scale;
++        c.style = self.b.styles.len() as u32;
++        self.b.styles.push(style);
+     }
+ 
+     fn bare_marker(&mut self, slot: Slot) {
