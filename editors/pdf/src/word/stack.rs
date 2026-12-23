@@ -75,7 +75,7 @@ impl PageStack {
         if rulers { px(rulers::GUTTER + 8.) } else { GAP }
     }
 
-    fn destination(&self, viewport: Size<Pixels>, zoom: Zoom, rulers: bool) -> f32 {
+    pub(super) fn destination(&self, viewport: Size<Pixels>, zoom: Zoom, rulers: bool) -> f32 {
         let fit = f32::from(viewport.width - Self::inset(rulers) * 2.) / self.largest.width;
         match zoom {
             Zoom::Fit => fit.min(

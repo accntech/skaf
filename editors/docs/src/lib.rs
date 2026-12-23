@@ -9,6 +9,7 @@ pub const EXTENSIONS: &[&str] = &[
 pub mod macos;
 
 pub mod drawing;
+mod equation;
 mod font_color;
 mod indent;
 mod lists;
@@ -21,6 +22,9 @@ mod replies;
 mod storage;
 mod strict;
 mod table;
+pub use equation::{
+    can_position_equation, equation_end, insert_equation, movable_equation, selected_equation,
+};
 pub use storage::Storage;
 pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,
@@ -38,6 +42,7 @@ pub use wordcraft_engine::{
     doc, layout, render,
 };
 use wordcraft_engine::{CommandSpec, Registry};
+pub use wordcraft_fonts::math::glyph_bounds;
 
 pub fn editor_session(document: doc::Document) -> Session {
     let mut session = Session::new(document);
@@ -71,6 +76,7 @@ pub fn editor_session(document: doc::Document) -> Session {
     commands.extend(table::commands());
     commands.push(picture::order_command());
     commands.push(picture::correction_command());
+    commands.push(equation::move_command());
     drawing::install(&mut commands);
     picture_appearance::install(&mut commands);
     session.registry = Registry::new(commands).into();

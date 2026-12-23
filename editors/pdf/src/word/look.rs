@@ -41,6 +41,10 @@ impl WordTab {
     pub(crate) fn needs_save(&self) -> bool {
         self.session.dirty
             || self
+                .equation
+                .as_ref()
+                .is_some_and(equation::EquationEditor::needs_save)
+            || self
                 .picture
                 .look
                 .as_ref()

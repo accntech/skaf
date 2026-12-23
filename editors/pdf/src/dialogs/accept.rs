@@ -145,7 +145,7 @@ impl Editor {
                 return Ok(());
             }
             Form::NewFile | Form::Commands | Form::More | Form::CompactTools => {
-                let cmd = menu_items(&form, self.active.is_some(), &text)
+                let cmd = menu_items(&form, self.active.is_some(), self.word().is_some(), &text)
                     .into_iter()
                     .nth(d.selected)
                     .context("No matching command.")?

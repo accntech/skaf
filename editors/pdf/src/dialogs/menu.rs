@@ -1,8 +1,28 @@
 use super::*;
 
-pub(super) fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
+pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<panels::Item> {
     let query = query.trim().to_lowercase();
-    panels::commands(has_doc)
+    let mut commands = panels::commands(has_doc);
+    if has_word {
+        commands.extend([
+            (
+                "superscript",
+                "Insert equation",
+                Command::Word(word::Action::InsertEquation),
+            ),
+            (
+                "superscript",
+                "Edit equation",
+                Command::Word(word::Action::EditEquation),
+            ),
+            (
+                "square-check",
+                "Insert check box",
+                Command::Word(word::Action::InsertCheckBox),
+            ),
+        ]);
+    }
+    commands
         .into_iter()
         .filter(|(_, name, command)| {
             let aliases = match command {
@@ -28,6 +48,9 @@ pub(super) fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
                 Command::Text => "txt",
                 Command::Compress => "reduce size optimize shrink",
                 Command::TogglePanel(Panel::Studio) => "prepare form add edit detect fillable fields checkbox radio button signature comb",
+                Command::Word(word::Action::InsertEquation) => "add math formula fraction",
+                Command::Word(word::Action::EditEquation) => "change math formula",
+                Command::Word(word::Action::InsertCheckBox) => "add checkbox checklist field",
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
                 Command::Ask(Form::Protect) => "password encrypt security",
                 Command::Unprotect => "remove password unlock decrypt security",
@@ -43,7 +66,12 @@ pub(super) fn matching_tools(has_doc: bool, query: &str) -> Vec<panels::Item> {
         .collect()
 }
 
-pub(super) fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels::Item> {
+pub(super) fn menu_items(
+    form: &Form,
+    has_doc: bool,
+    has_word: bool,
+    query: &str,
+) -> Vec<panels::Item> {
     use Command::*;
     use panels::tool_item;
     match form {
@@ -83,6 +111,6 @@ pub(super) fn menu_items(form: &Form, has_doc: bool, query: &str) -> Vec<panels:
             ("layout-grid", "Organize pages", Grid),
             ("printer", "Print", Ask(Form::Print)),
         ],
-        _ => matching_tools(has_doc, query),
+        _ => matching_tools(has_doc, has_word, query),
     }
 }

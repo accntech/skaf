@@ -33,7 +33,6 @@ const TOOL_GROUPS: &[ToolGroup] = &[
             (Table, "word-panel-table", "table"),
             (Link, "word-panel-link", "link-2"),
             (Notes, "word-panel-notes", "bookmark"),
-            (Insert, "word-panel-insert", "type"),
         ],
     ),
     (
@@ -69,7 +68,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         Tools => "All tools",
         Format => "Text & paragraph",
         Picture => "Picture Format",
-        Insert => "Equations & check boxes",
+        Equation => "Equation",
         Layout => "Page setup",
         Review => "Comments & changes",
         Proof => "Spelling & grammar",
@@ -118,7 +117,8 @@ impl Editor {
                 inputs.panel(tab.command_enabled("insert.link"), c, cx)
             }),
             Notes => self.word_notes_panel(tab, layout, c, cx),
-            Insert | Header | Numbers => self.word_insert_controls(tab, panel, c, cx),
+            Equation => tab.equation_tools(c, cx),
+            Header | Numbers => self.word_insert_controls(tab, panel, c, cx),
             Layout => self.word_layout_controls(tab, layout, c, cx),
             Review => self.word_review_panel(tab, cx),
             Proof => self.word_proof_panel(tab, cx),
@@ -269,18 +269,20 @@ impl Editor {
                     } else {
                         rgb(tint)
                     };
-                    let page_action = |id: &'static str, label: &'static str, symbol, command| {
-                        ui::button(id, label, Command::Word(Action::Run(command)), cx)
-                            .enabled(self.word_command_enabled(command))
-                            .w_full()
-                            .h(px(36.))
-                            .gap(px(11.))
-                            .px(px(10.))
-                            .justify_start()
-                            .child(ui::icon(symbol, 17.).text_color(color))
-                            .child(label)
-                            .into_any_element()
-                    };
+                    let insert_action =
+                        |id: &'static str, label: &'static str, symbol, action, command| {
+                            ui::button(id, label, Command::Word(action), cx)
+                                .enabled(self.word_command_enabled(command))
+                                .debug_selector(move || id.into())
+                                .w_full()
+                                .h(px(36.))
+                                .gap(px(11.))
+                                .px(px(10.))
+                                .justify_start()
+                                .child(ui::icon(symbol, 17.).text_color(color))
+                                .child(label)
+                                .into_any_element()
+                        };
                     col()
                         .flex_none()
                         .when(index > 0, |s| {
@@ -296,44 +298,63 @@ impl Editor {
                                 .child(label.to_owned()),
                         )
                         .children(entries.iter().flat_map(|&(panel, id, symbol)| {
-                            let entry = ui::bind(
-                                id,
-                                panel_title(panel),
-                                Command::Word(Action::Panel(panel)),
-                                cx,
-                            )
-                            .debug_selector(move || id.into())
-                            .w_full()
-                            .gap(px(11.))
-                            .px(px(10.))
-                            .h(px(36.))
-                            .child(ui::icon(symbol, 17.).text_color(color))
-                            .child(panel_title(panel))
-                            .child(ui::spacer())
-                            .child(ui::icon("chevron-right", 14.).text_color(c.muted));
+                            let title = panel_title(panel);
+                            let entry =
+                                ui::bind(id, title, Command::Word(Action::Panel(panel)), cx)
+                                    .debug_selector(move || id.into())
+                                    .w_full()
+                                    .gap(px(11.))
+                                    .px(px(10.))
+                                    .h(px(36.))
+                                    .child(ui::icon(symbol, 17.).text_color(color))
+                                    .child(title)
+                                    .child(ui::spacer())
+                                    .child(ui::icon("chevron-right", 14.).text_color(c.muted));
                             let blank_page = (panel == Table).then(|| {
-                                page_action(
+                                insert_action(
                                     "word-insert-blank-page",
                                     "Blank Page",
                                     "file-plus",
+                                    Action::Run("insert.blankPage"),
                                     "insert.blankPage",
                                 )
                             });
                             let page_break = (panel == Table).then(|| {
-                                page_action(
+                                insert_action(
                                     "word-insert-page-break",
                                     "Page break",
                                     "files",
+                                    Action::Run("insert.pageBreak"),
                                     "insert.pageBreak",
                                 )
                             });
                             let picture = (panel == Table)
                                 .then(|| self.word_picture_action(color, cx).into_any_element());
+                            let equation = (panel == Notes).then(|| {
+                                insert_action(
+                                    "word-tools-equation",
+                                    "Equation",
+                                    "superscript",
+                                    Action::InsertEquation,
+                                    "insert.equation",
+                                )
+                            });
+                            let check_box = (panel == Notes).then(|| {
+                                insert_action(
+                                    "word-tools-check-box",
+                                    "Check box",
+                                    "square-check",
+                                    Action::InsertCheckBox,
+                                    "developer.checkBox",
+                                )
+                            });
                             blank_page
                                 .into_iter()
                                 .chain(page_break)
                                 .chain([entry.into_any_element()])
                                 .chain(picture)
+                                .chain(equation)
+                                .chain(check_box)
                         }))
                 }),
         )
@@ -342,7 +363,7 @@ impl Editor {
     fn word_picture_action(&self, color: Rgba, cx: &Context<Self>) -> Button {
         action_button(
             "word-insert-picture",
-            "Insert picture",
+            "Picture",
             cx.listener(|this, _, w, cx| this.pick_word_picture(false, w, cx)),
         )
         .enabled(self.word_command_enabled("insert.picture"))
@@ -556,31 +577,6 @@ impl Editor {
     ) -> Div {
         let simple = |label, id| self.word_tool(label, id, json!({}), cx);
         let tool = |label, id, params| self.word_tool(label, id, params, cx);
-        let editor_field = |label| {
-            col()
-                .child(
-                    div()
-                        .px(px(6.))
-                        .text_color(c.muted)
-                        .text_size(px(12.))
-                        .child(label),
-                )
-                .child(field(&tab.inspector_insert, false, |input| {
-                    input_height(input.aria_label(label), px(32.))
-                }))
-        };
-        let insert = |label: &'static str, id: &'static str| {
-            action_button(
-                (ElementId::from("word-insert"), label),
-                label,
-                cx.listener(move |this, _, w, cx| this.insert_word_value(id, w, cx)),
-            )
-            .enabled(self.word_command_enabled(id))
-            .outline()
-            .h(px(32.))
-            .px(px(7.))
-            .child(label)
-        };
         match panel {
             Header => section("Header and footer", c).child(
                 tool_row()
@@ -603,19 +599,7 @@ impl Editor {
                         json!({"position":"bottom","align":"center"}),
                     )),
             ),
-            _ => col()
-                .child(
-                    section("Check box", c).child(
-                        tool_row()
-                            .child(simple("Check box", "developer.checkBox"))
-                            .child(simple("Toggle check box", "developer.toggleCheckBox")),
-                    ),
-                )
-                .child(
-                    section("Equation", c)
-                        .child(editor_field("Linear equation"))
-                        .child(tool_row().child(insert("Equation", "insert.equation"))),
-                ),
+            _ => div(),
         }
     }
 
@@ -672,26 +656,6 @@ impl Editor {
         .h(px(32.))
         .px(px(7.))
         .child(label)
-    }
-
-    fn insert_word_value(&mut self, id: &str, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.word() else { return };
-        let field = tab.inspector_insert.clone();
-        let value = field.read(cx).value().to_string();
-        let text = value.trim();
-        if text.is_empty() {
-            self.message("Enter text in the field above first.", cx);
-            return;
-        }
-        let params = match id {
-            "insert.equation" => json!({"linear":text}),
-            _ => json!({"text":text}),
-        };
-        let rev = tab.session.rev();
-        self.run_word(id, params, w, cx);
-        if self.word().is_some_and(|t| t.session.rev() != rev) {
-            field.update(cx, |state, cx| state.set_value("", w, cx));
-        }
     }
 
     fn pick_recipients(&mut self, w: &mut Window, cx: &mut Context<Self>) {

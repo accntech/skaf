@@ -80,7 +80,7 @@ fn save_notice(
 }
 
 impl Editor {
-    fn word_pointer(
+    pub(super) fn word_pointer(
         &mut self,
         page: usize,
         point: Point<Pixels>,
@@ -89,6 +89,32 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let Some(tab) = self.word() else { return };
+        if tab.equation_drag.is_some() {
+            return;
+        }
+        let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
+        let x = f32::from(p.x) / tab.stack.scale;
+        let y = f32::from(p.y) / tab.stack.scale;
+        let revision = tab.session.rev();
+        let equation = tab.shown_equation();
+        let equation = equation.as_ref();
+        let replaced_selection = equation.is_some_and(equation::EquationPreview::inserts_equation)
+            && !tab.session.sel.is_collapsed();
+        if let Some(preview) = equation
+            && preview.fraction_frame_contains(page, x, y, tab.stack.scale)
+        {
+            if matches!(clicks, 1 | 2)
+                && !modifiers.modified()
+                && let Some(hit) = preview.fraction_hit(page, x, y)
+            {
+                self.select_word_fraction_slot(hit, clicks == 2, w, cx);
+            }
+            return;
+        }
+        if clicks > 0 && !self.commit_word_equation(w, cx) {
+            return;
+        }
         let shortcut = modifiers.secondary(cx);
         let extend = clicks == 0 || modifiers.shift;
         let Some(tab) = self.word_mut() else { return };
@@ -100,15 +126,22 @@ impl Editor {
         {
             return;
         }
-        let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
-        let layout = tab.session.layout();
-        let x = f32::from(p.x) / tab.stack.scale;
-        let y = f32::from(p.y) / tab.stack.scale;
-        let text =
-            clicks == 0 || !tab.pick_picture(&layout, page, point, p, modifiers.shift, shortcut);
+        if replaced_selection && revision != tab.session.rev() {
+            return;
+        }
+        let committed = tab.session.layout();
+        let layout = equation.map_or(&committed, |preview| &preview.frame.layout);
+        let unchanged = revision == tab.session.rev();
+        let source_pos = |pos| match equation {
+            Some(preview) if unchanged => preview.source_position(pos),
+            _ => pos,
+        };
+        let text = equation.is_some()
+            || clicks == 0
+            || !tab.pick_picture(&committed, page, point, p, modifiers.shift, shortcut);
         tab.picture.pointer_on_object = !text;
         if text {
-            let doc = &tab.session.doc;
+            let doc = equation.map_or(&tab.session.doc, |preview| &preview.frame.doc);
             let current = tab.session.story();
             // Crossing between the page and a note is a click, never a text drag.
             let story = if !extend
@@ -123,6 +156,17 @@ impl Editor {
             } else {
                 current
             };
+            if matches!(clicks, 1 | 2)
+                && !extend
+                && !shortcut
+                && !modifiers.alt
+                && !tab.storage.read_only()
+                && let Some((pos, hit)) = layout.equation_hit(page, x, y, story)
+            {
+                tab.session.page_hint = page;
+                self.edit_word_equation(source_pos(pos), Some(hit), clicks == 2, w, cx);
+                return;
+            }
             let Some(pos) = layout.hit(page, x, y, story).or_else(|| {
                 (story != current)
                     .then(|| layout.hit(page, x, y, current))
@@ -130,7 +174,7 @@ impl Editor {
             }) else {
                 return;
             };
-            let mut selection = Selection::caret(pos);
+            let mut selection = Selection::caret(source_pos(pos));
             if extend && tab.session.sel.anchor.story == selection.focus.story {
                 selection.anchor = tab.session.sel.anchor.clone();
             }
@@ -161,7 +205,14 @@ impl Editor {
                 }
             }
         }
-        tab.reveal = None;
+        let page = if equation.is_some() {
+            committed
+                .caret_on(&tab.session.sel.focus, page)
+                .map_or(page, |caret| caret.page)
+        } else {
+            page
+        };
+        tab.reveal = equation.is_some().then_some(stack::Reveal::Caret);
         tab.view.page = page;
         tab.session.page_hint = page;
         tab.session.close_typing();
@@ -215,11 +266,11 @@ impl Editor {
                 ui::inspector_width(width)
             };
         let epoch = tab.input_epoch;
-        let tools = tab.inspector;
+        let tools = tab.inspector && !(compact && tab.panel == DocsPanel::Equation);
         let note_return = notes::active(tab).is_some() && !(tools && tab.panel == DocsPanel::Notes);
         let pages = tab.pages && !(compact && tools);
         let cropping = tab.crop_active();
-        let preview = if cropping {
+        let mut preview = if cropping {
             tab.crop_source_preview()
         } else {
             tab.picture_preview()
@@ -227,14 +278,6 @@ impl Editor {
                 .or_else(|| tab.adjustment_preview())
                 .or_else(|| tab.paragraph_preview(cx))
         };
-        let layout = match &preview {
-            Some(frame) => frame.layout.clone(),
-            None => tab.session.layout(),
-        };
-        let count = layout.pages.len();
-        if count == 0 {
-            return div().child("No page to display.");
-        }
         let left_target = if pages { nav_width } else { 0. };
         let right_target = if tools { tools_width } else { 0. };
         let left = motion::tween("word-pages-rail", left_target, 195, w, cx);
@@ -255,15 +298,37 @@ impl Editor {
         let body_height = viewport.height - px(body_top) - crop_height;
         let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
         let canvas_height = (body_height - px(ruler_height)).max(px(1.));
+        let canvas_size = size(px(canvas_width), canvas_height);
+        let equation = preview
+            .is_none()
+            .then(|| tab.equation_preview(canvas_size, cx))
+            .flatten();
+        if let Some(equation) = &equation {
+            preview = Some(equation.frame.clone());
+        }
+        let layout = match &preview {
+            Some(frame) => frame.layout.clone(),
+            None => tab.session.layout(),
+        };
+        let count = layout.pages.len();
+        if count == 0 {
+            return div().child("No page to display.");
+        }
         let sel = preview
             .as_ref()
             .map_or(&tab.session.sel, |frame| &frame.selection);
         let cursor = tab.composition.as_ref().map(|state| state.origin());
-        let caret = layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint);
-        let canvas_size = size(px(canvas_width), canvas_height);
-        let picture = tab
-            .drag_outline(&layout)
-            .or_else(|| tab.picture_hit(&layout, sel));
+        let caret = if let Some(equation) = &equation {
+            Some(equation.caret())
+        } else {
+            layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint)
+        };
+        let picture = if equation.is_some() {
+            None
+        } else {
+            tab.drag_outline(&layout)
+                .or_else(|| tab.picture_hit(&layout, sel))
+        };
         let multi_select = !tab.session.also_selected.is_empty();
         let crop_hit = picture.as_ref().filter(|_| cropping);
         tab.stack.set_crop(&layout, crop_hit);
@@ -284,7 +349,9 @@ impl Editor {
                 ),
             });
         }
+        tab.scroll_equation_drag(&layout, w, cx);
         let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
+        tab.refresh_equation_drag(&layout);
         let resizing = resizing || tab.animate_zoom;
         let appearance_changed = tab.picture.raster_revision == Some(tab.session.rev());
         let mode = if let Some(frame) = &preview {
@@ -472,11 +539,24 @@ impl Editor {
                 stack = stack.child(paper);
                 continue;
             }
-            paper = paper.child(picture::cursor_layer(id, i, layout.clone(), cx));
+            if equation.is_none() {
+                paper = paper.child(picture::cursor_layer(id, i, layout.clone(), cx));
+            }
             if preview.is_none() {
                 paper = paper
                     .children(links::targets(&layout.pages[i], i, scale, id, rev, cx))
                     .children(notes::targets(&layout.pages[i], i, scale, id, tab, cx));
+            }
+            if preview.is_none() || equation.is_some() {
+                paper = paper.children(check_boxes::targets(
+                    &layout.pages[i],
+                    i,
+                    id,
+                    tab,
+                    equation.as_ref(),
+                    w,
+                    cx,
+                ));
             }
             if picture.is_none() && !multi_select && (preview.is_none() || tab.transforming_table())
             {
@@ -487,32 +567,33 @@ impl Editor {
             } else if let Some(hit) = picture.as_ref().filter(|hit| hit.page == i) {
                 paper = paper.children(tab.picture_overlay(hit, &layout));
             }
-            paper = paper
-                .cursor_text()
-                .on_mouse_down(
-                    MouseButton::Left,
-                    cx.listener(move |s, event: &MouseDownEvent, w, cx| {
-                        w.prevent_default();
-                        s.word_pointer(
-                            i,
-                            event.position,
-                            event.modifiers,
-                            event.click_count,
-                            w,
-                            cx,
-                        );
-                    }),
-                )
-                .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
-                    if event.pressed_button == Some(MouseButton::Left) {
-                        s.word_pointer(i, event.position, event.modifiers, 0, w, cx);
-                    }
-                }));
+            paper = if let Some(drag) = &tab.equation_drag {
+                paper.cursor(drag.cursor())
+            } else {
+                paper.cursor_text()
+            }
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |s, event: &MouseDownEvent, w, cx| {
+                    w.prevent_default();
+                    s.word_pointer(i, event.position, event.modifiers, event.click_count, w, cx);
+                }),
+            )
+            .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
+                if event.pressed_button == Some(MouseButton::Left) && s.focus.is_focused(w) {
+                    s.word_pointer(i, event.position, event.modifiers, 0, w, cx);
+                }
+            }));
             if caret.is_some_and(|k| k.page == i)
                 && let Some(caret_bounds) = tab.caret_in_stack
             {
                 let pos = caret_bounds.origin - bounds.origin;
-                if accepting && sel.is_collapsed() && cells.is_none() && !tab.transforming_table() {
+                if accepting
+                    && equation.is_none()
+                    && sel.is_collapsed()
+                    && cells.is_none()
+                    && !tab.transforming_table()
+                {
                     paper = paper.child(
                         div()
                             .absolute()
@@ -537,7 +618,17 @@ impl Editor {
                     );
                 }
             }
-            stack = stack.child(picture::context_menu(paper, id, i, cx));
+            if let Some(equation) = &equation
+                && equation.caret().page == i
+            {
+                paper = paper.children(tab.equation_field(equation, w, cx));
+            }
+            paper = paper.children(tab.equation_grip(i, &layout, equation.as_ref(), w, cx));
+            if equation.is_some() {
+                stack = stack.child(paper);
+            } else {
+                stack = stack.child(picture::context_menu(paper, id, i, cx));
+            }
         }
         if let Some(tool) = table_tool.filter(|_| show_cursor) {
             let sheets = tab.stack.visible().map(|i| tab.stack.sheet(i)).collect();
@@ -639,7 +730,10 @@ impl Editor {
         let body = body.when(tab.rulers, |s| {
             rulers::frame(s, tab, &layout, canvas_size, columns, c, cx)
         });
-        let body = table::track(picture::track(rulers::track(body, cx), cx), cx);
+        let body = equation::track(
+            table::track(picture::track(rulers::track(body, cx), cx), cx),
+            cx,
+        );
         let mut nav = (pages || left > 0.)
             .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
         let toolbar = toolbar::writing_bar(id, tab, width, pages, c, w, cx);

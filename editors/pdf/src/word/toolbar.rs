@@ -1053,11 +1053,11 @@ pub(super) fn writing_bar(
             bar.child(rule(c))
                 .child(
                     btn("word-undo", "undo-2", "Undo", Command::Undo, cx)
-                        .enabled(state.enabled && tab.session.can_undo()),
+                        .enabled(state.enabled && tab.history_available(false)),
                 )
                 .child(
                     btn("word-redo", "redo-2", "Redo", Command::Redo, cx)
-                        .enabled(state.enabled && tab.session.can_redo()),
+                        .enabled(state.enabled && tab.history_available(true)),
                 )
         })
         .child(spacer());

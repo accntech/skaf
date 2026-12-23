@@ -20,5 +20,6 @@ serde_json.workspace = true
 skrifa = "0.50"
 tempfile = "3.27.0"
 wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", version = "0.21.0" }
+wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", version = "0.21.0" }
 xmlparser = "0.13.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

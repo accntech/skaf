@@ -174,7 +174,13 @@ impl Editor {
             let len = if matches!(d.form, Form::Documents) {
                 d.documents.len()
             } else {
-                menu_items(&d.form, self.active.is_some(), &query).len()
+                menu_items(
+                    &d.form,
+                    self.active.is_some(),
+                    self.words.active.is_some(),
+                    &query,
+                )
+                .len()
             };
             if len > 0 {
                 d.selected = (d.selected + if key == "up" { len - 1 } else { 1 }) % len;

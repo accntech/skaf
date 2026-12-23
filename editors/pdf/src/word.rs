@@ -3,7 +3,9 @@ use super::*;
 use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
+mod check_boxes;
 mod crop;
+mod equation;
 mod font_color;
 mod fonts;
 mod input;
@@ -29,7 +31,7 @@ pub(crate) enum DocsPanel {
     Tools,
     Format,
     Picture,
-    Insert,
+    Equation,
     Layout,
     Review,
     Proof,
@@ -59,6 +61,9 @@ pub(crate) enum Action {
     Outline(bool),
     Heading(Pos),
     Pages,
+    InsertEquation,
+    EditEquation,
+    InsertCheckBox,
     #[cfg(test)]
     Export,
     Page(usize),
@@ -116,7 +121,8 @@ pub(crate) struct WordTab {
     inspector_comment: Entity<InputState>,
     visible_comments: usize,
     reply_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
-    inspector_insert: Entity<InputState>,
+    equation: Option<equation::EquationEditor>,
+    equation_drag: Option<equation::EquationDrag>,
     note_origin: Option<notes::Origin>,
     note_settings: inspector::NoteSettings,
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
@@ -267,8 +273,8 @@ impl Editor {
                 inspector_comment: cx.new(|cx| InputState::new(w, cx).placeholder("Comment text")),
                 visible_comments: 30,
                 reply_drafts: BTreeMap::new(),
-                inspector_insert: cx
-                    .new(|cx| InputState::new(w, cx).placeholder("Note or equation")),
+                equation: None,
+                equation_drag: None,
                 note_origin: None,
                 note_settings: Default::default(),
                 proof: None,
@@ -297,6 +303,7 @@ impl Editor {
             t.lists.dismiss();
             t.ruler_drag = None;
             t.picture.drag = None;
+            t.equation_drag = None;
             t.cancel_crop();
             t.table.reset();
             if let Some(inputs) = &mut t.paragraph_inputs {
@@ -353,6 +360,10 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let toggle_at = id == "developer.toggleCheckBox" && params.get("at").is_some();
+        if !toggle_at && !self.commit_word_equation(w, cx) {
+            return;
+        }
         let insert_note = notes::is_insert(id);
         let compact_note = insert_note && ui::compact_workspace(f32::from(w.viewport_size().width));
         if self.word().is_some_and(|t| t.composition.is_some()) {
@@ -406,6 +417,15 @@ impl Editor {
         } else {
             params
         };
+        let check_box_before = if toggle_at {
+            params.get("at").and_then(|at| {
+                let at = serde_json::from_value(at.clone()).ok()?;
+                let end = t.session.doc.control_at(&at)?.end.off;
+                Some((at, end))
+            })
+        } else {
+            None
+        };
         let result = match t.session.run(id, &params) {
             Ok(value) => value,
             Err(e) => {
@@ -413,6 +433,11 @@ impl Editor {
                 return;
             }
         };
+        if let Some((at, old_end)) = check_box_before
+            && let Some(control) = t.session.doc.control_at(&at)
+        {
+            t.sync_equation_after_checkbox(&at, old_end, control.end.off, rev);
+        }
         if insert_note {
             t.note_origin = None;
             if compact_note && t.panel == DocsPanel::Notes {
@@ -464,7 +489,9 @@ impl Editor {
         t.proof =
             (id == "review.spelling").then(|| (t.session.rev(), t.session.sel.clone(), result));
         let layout = t.session.layout();
-        if let Some(caret) = layout.caret_on(&t.session.sel.focus, t.session.page_hint) {
+        if !toggle_at
+            && let Some(caret) = layout.caret_on(&t.session.sel.focus, t.session.page_hint)
+        {
             t.view.page = caret.page;
             t.session.page_hint = caret.page;
             t.reveal = Some(stack::Reveal::Caret);
@@ -492,8 +519,14 @@ impl Editor {
     }
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.dismiss_word_equation(w, cx) {
+            return true;
+        }
         if let Some(tab) = self.word_mut()
-            && (tab.cancel_crop() || tab.picture.drag.take().is_some() || tab.table.cancel())
+            && (tab.cancel_crop()
+                || tab.picture.drag.take().is_some()
+                || tab.equation_drag.take().is_some()
+                || tab.table.cancel())
         {
             w.focus(&self.focus, cx);
             cx.notify();
@@ -536,14 +569,33 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<bool> {
         use Command::*;
+        if matches!(
+            cmd,
+            Search
+                | Next(_)
+                | Word(Action::Heading(_) | Action::Page(_) | Action::Panel(_) | Action::Inspector)
+        ) && self.word().is_some()
+            && !self.commit_word_equation(w, cx)
+        {
+            return Ok(true);
+        }
         match cmd {
             Word(Action::Switch(id)) => self.switch_word(*id, cx),
             Word(Action::Close(id)) => self.close_tabs(vec![OpenDocument::Word(*id)], w, cx),
             _ if self.word().is_none() => return Ok(false),
             GoToPage => self.focus_page_input(w, cx),
             Save(new) => self.save_word(*new, false, None, w, cx)?,
+            Word(Action::InsertEquation) => self.open_word_equation(w, cx),
+            Word(Action::EditEquation) => self.edit_word_equation_at_caret(w, cx),
+            Word(Action::InsertCheckBox) => self.run_word(
+                "developer.checkBox",
+                serde_json::json!({"checklist":true}),
+                w,
+                cx,
+            ),
             #[cfg(test)]
             Word(Action::Export) => self.save_word(true, true, None, w, cx)?,
+            Undo | Redo if self.restore_word_fraction_history(matches!(cmd, Redo), w, cx) => {}
             Undo | Redo | SelectAll | Word(Action::Run(_)) => {
                 let id = match cmd {
                     Undo => "edit.undo",
@@ -595,8 +647,6 @@ impl Editor {
                             .then(|| inspector::LinkInputs::new(&t.session, w, cx));
                         if t.panel != panel {
                             t.inspector_scroll = Default::default();
-                            t.inspector_insert
-                                .update(cx, |field, cx| field.set_value("", w, cx));
                             t.paragraph_inputs = (panel == DocsPanel::Format)
                                 .then(|| inspector::ParagraphInputs::new(w, cx));
                             t.panel = panel;
@@ -686,6 +736,9 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let id = self.words.active.context("No Word document")?;
+        if !self.commit_word_equation(w, cx) {
+            return Ok(());
+        }
         self.save_word_tab(id, as_new, export, close, w, cx)
     }
 

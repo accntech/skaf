@@ -29,7 +29,7 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
         (icon, label, action)
     };
     let check = |form, expected: &[(&str, &str, &str)]| {
-        let rows = super::menu_items(&form, true, "");
+        let rows = super::menu_items(&form, true, false, "");
         assert_eq!(rows.len(), expected.len());
         for ((icon, label, action), &expected) in rows.into_iter().map(describe).zip(expected) {
             assert_eq!((icon, label, action.as_str()), expected);
@@ -107,7 +107,7 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
 #[test]
 fn common_tool_names_find_the_intended_command() {
     use crate::Pick;
-    let first = |query| super::matching_tools(true, query).remove(0).2;
+    let first = |query| super::matching_tools(true, false, query).remove(0).2;
     assert!(matches!(first("add image"), Command::Pick(Pick::Image)));
     assert!(matches!(
         first("insert picture"),
@@ -125,7 +125,17 @@ fn common_tool_names_find_the_intended_command() {
         Command::Mode(crate::Tool::Highlight)
     ));
     assert!(matches!(first("search document"), Command::Search));
-    assert!(super::matching_tools(false, "marker").is_empty());
+    assert!(super::matching_tools(false, false, "marker").is_empty());
+    assert!(matches!(
+        super::matching_tools(false, true, "math formula")
+            .remove(0)
+            .2,
+        Command::Word(crate::word::Action::InsertEquation)
+    ));
+    assert!(matches!(
+        super::matching_tools(false, true, "checkbox").remove(0).2,
+        Command::Word(crate::word::Action::InsertCheckBox)
+    ));
 }
 
 fn backdrop_opacity(w: &gpui::Window) -> f32 {

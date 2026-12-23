@@ -2,6 +2,7 @@ use super::*;
 use crate::{FileFormat, Form, word::Action};
 use skaf_docs::doc::StoryRef;
 
+mod insert_objects;
 mod link;
 mod lists;
 mod notes;

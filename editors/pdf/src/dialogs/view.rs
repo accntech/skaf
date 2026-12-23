@@ -312,7 +312,12 @@ impl Editor {
                 .as_ref()
                 .map(|i| i.read(cx).value())
                 .unwrap_or_default();
-            let items = menu_items(&d.form, self.active.is_some(), &query);
+            let items = menu_items(
+                &d.form,
+                self.active.is_some(),
+                self.word().is_some(),
+                &query,
+            );
             let commands =
                 col()
                     .id("commands-list")
