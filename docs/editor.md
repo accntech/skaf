@@ -42,7 +42,8 @@ Shading covers the full paragraph even if you select only a few words. Choose **
 - Choose **Draw Table** and drag a rectangle on the page. Draw a horizontal or vertical line across cells to split them. Press **Escape** to stop drawing.
 - Click **Bullets**, **Numbering** or **Multilevel list** on the toolbar to toggle a list. Click the corner triangle or right-click a button to choose a format. On narrow windows, open **More formatting** and choose **Bullet Library**, **Numbering Library** or **Multilevel List**.
 - Choose **None** to remove a list or choose a document list to continue its numbering. To create a format, choose **Define New** at the bottom of a gallery. Use `#` for a single number or `%1.%2.` for the first two levels of an outline. **Define New List Style** saves a named format with the document.
-- In **Insert**, type a footnote, endnote, linear equation or web address in the text field, then choose the matching button.
+- In **Document tools → Notes**, choose **Insert footnote** or **Insert endnote** and type directly on the page. If text is selected, the marker goes after the selection. Click a marker or choose a note in the sidebar to edit it, then choose **Back to reference** to resume writing. **Note settings** controls placement and numbering.
+- In **Insert**, enter a linear equation and choose **Equation**.
 - Click a picture to open **Picture Format**. Click in the text to return to the previous sidebar.
   - **Properties** lets you replace the picture, lock its proportions, rotate or flip it, crop individual edges, position it, wrap text and add alt text. Enter dimensions in the displayed unit or include `cm`, `mm`, `in` or `pt`.
   - **Adjustments** lets you set brightness, contrast and transparency, apply color treatments, effects, styles and borders, remove a plain background or compress a picture. Use **Reset picture** to discard adjustments and cropping.

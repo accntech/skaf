@@ -1,7 +1,7 @@
 use super::raster::PaintMode;
 use super::*;
 use crate::canvas::THUMB as ROW;
-use skaf_docs::Selection;
+use skaf_docs::{Selection, doc::StoryRef};
 
 pub(super) struct CachedPage {
     pub(super) key: (u64, bool, bool),
@@ -108,7 +108,26 @@ impl Editor {
             clicks == 0 || !tab.pick_picture(&layout, page, point, p, modifiers.shift, shortcut);
         tab.picture.pointer_on_object = !text;
         if text {
-            let Some(pos) = layout.hit(page, x, y, tab.session.story()) else {
+            let doc = &tab.session.doc;
+            let current = tab.session.story();
+            // Crossing between the page and a note is a click, never a text drag.
+            let story = if !extend
+                && (current == StoryRef::Body
+                    || notes::note_story(&tab.session.doc, current).is_some())
+            {
+                layout
+                    .pages
+                    .get(page)
+                    .and_then(|sheet| notes::story_at(doc, sheet, x, y))
+                    .unwrap_or(StoryRef::Body)
+            } else {
+                current
+            };
+            let Some(pos) = layout.hit(page, x, y, story).or_else(|| {
+                (story != current)
+                    .then(|| layout.hit(page, x, y, current))
+                    .flatten()
+            }) else {
                 return;
             };
             let mut selection = Selection::caret(pos);
@@ -197,6 +216,7 @@ impl Editor {
             };
         let epoch = tab.input_epoch;
         let tools = tab.inspector;
+        let note_return = notes::active(tab).is_some() && !(tools && tab.panel == DocsPanel::Notes);
         let pages = tab.pages && !(compact && tools);
         let cropping = tab.crop_active();
         let preview = if cropping {
@@ -454,7 +474,9 @@ impl Editor {
             }
             paper = paper.child(picture::cursor_layer(id, i, layout.clone(), cx));
             if preview.is_none() {
-                paper = paper.children(links::targets(&layout.pages[i], i, scale, id, rev, cx));
+                paper = paper
+                    .children(links::targets(&layout.pages[i], i, scale, id, rev, cx))
+                    .children(notes::targets(&layout.pages[i], i, scale, id, tab, cx));
             }
             if picture.is_none() && !multi_select && (preview.is_none() || tab.transforming_table())
             {
@@ -579,9 +601,34 @@ impl Editor {
                 )),
             )
             // The scroll handle's bounds exclude the fixed ruler above the canvas.
-            .child(
-                gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Scrolling),
-            );
+            .child(gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Scrolling))
+            .when(note_return && !cropping, |body| {
+                body.child(
+                    div()
+                        .absolute()
+                        .right(px(12.))
+                        .top(px(ruler_height + 8.))
+                        .occlude()
+                        .child(
+                            ui::action_button(
+                                "word-canvas-note-back",
+                                "Back to reference",
+                                cx.listener(|editor, _, w, cx| {
+                                    editor.back_to_word_reference(w, cx)
+                                }),
+                            )
+                            .debug_selector(|| "word-canvas-note-back".into())
+                            .outline()
+                            .bg(c.bg)
+                            .h(px(32.))
+                            .px(px(8.))
+                            .gap(px(8.))
+                            .text_color(FileFormat::Docs.color(c))
+                            .child(icon("arrow-left", 16.))
+                            .child("Back to reference"),
+                        ),
+                )
+            });
         let bounds = Bounds::new(
             point(
                 px(if compact { 0. } else { left }),

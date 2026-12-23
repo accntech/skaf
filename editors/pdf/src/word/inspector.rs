@@ -10,6 +10,8 @@ pub(super) use picture::{PictureInputs, PictureView};
 pub(super) use table_format::{BorderPen, layout::Fields as TableFields};
 mod link;
 pub(super) use link::LinkInputs;
+mod notes;
+pub(super) use notes::NoteSettings;
 mod numbers;
 pub(super) use numbers::ParagraphInputs;
 mod review;
@@ -78,7 +80,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         Table => "Table",
         TableFormat => "Table properties",
         Link => "Link",
-        Notes => "Footnotes & endnotes",
+        Notes => "Notes",
         Header => "Header & footer",
         Numbers => "Page numbers",
     }
@@ -115,7 +117,8 @@ impl Editor {
             Link => tab.link_inputs.as_ref().map_or_else(div, |inputs| {
                 inputs.panel(tab.command_enabled("insert.link"), c, cx)
             }),
-            Insert | Notes | Header | Numbers => self.word_insert_controls(tab, panel, c, cx),
+            Notes => self.word_notes_panel(tab, layout, c, cx),
+            Insert | Header | Numbers => self.word_insert_controls(tab, panel, c, cx),
             Layout => self.word_layout_controls(tab, layout, c, cx),
             Review => self.word_review_panel(tab, cx),
             Proof => self.word_proof_panel(tab, cx),
@@ -579,13 +582,6 @@ impl Editor {
             .child(label)
         };
         match panel {
-            Notes => section("Insert a reference", c)
-                .child(editor_field("Note text"))
-                .child(
-                    tool_row()
-                        .child(insert("Footnote", "references.footnote"))
-                        .child(insert("Endnote", "references.endnote")),
-                ),
             Header => section("Header and footer", c).child(
                 tool_row()
                     .child(simple("Edit header", "insert.editHeader"))

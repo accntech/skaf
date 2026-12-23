@@ -4,6 +4,7 @@ use skaf_docs::doc::StoryRef;
 
 mod link;
 mod lists;
+mod notes;
 mod picture;
 mod table;
 

@@ -12,6 +12,7 @@ mod links;
 mod live;
 mod look;
 mod navigation;
+mod notes;
 mod page;
 mod picture;
 mod raster;
@@ -116,6 +117,8 @@ pub(crate) struct WordTab {
     visible_comments: usize,
     reply_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
     inspector_insert: Entity<InputState>,
+    note_origin: Option<notes::Origin>,
+    note_settings: inspector::NoteSettings,
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
     inspector_scroll: ScrollHandle,
     pub(crate) scroll: ScrollHandle,
@@ -266,6 +269,8 @@ impl Editor {
                 reply_drafts: BTreeMap::new(),
                 inspector_insert: cx
                     .new(|cx| InputState::new(w, cx).placeholder("Note or equation")),
+                note_origin: None,
+                note_settings: Default::default(),
                 proof: None,
                 inspector_scroll: Default::default(),
                 scroll: Default::default(),
@@ -348,6 +353,8 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let insert_note = notes::is_insert(id);
+        let compact_note = insert_note && ui::compact_workspace(f32::from(w.viewport_size().width));
         if self.word().is_some_and(|t| t.composition.is_some()) {
             self.end_word_input();
         }
@@ -358,6 +365,13 @@ impl Editor {
         {
             self.message(
                 "This document is read-only. You can save an unchanged copy.",
+                cx,
+            );
+            return;
+        }
+        if insert_note && t.session.story() != skaf_docs::doc::StoryRef::Body {
+            self.message(
+                "Place the cursor in the document body to insert a note.",
                 cx,
             );
             return;
@@ -399,6 +413,13 @@ impl Editor {
                 return;
             }
         };
+        if insert_note {
+            t.note_origin = None;
+            if compact_note && t.panel == DocsPanel::Notes {
+                // On a narrow window the inspector is a drawer over the page.
+                t.inspector = false;
+            }
+        }
         if matches!(
             id,
             skaf_docs::drawing::MOVE_SELECTION
