@@ -8,11 +8,11 @@ use super::{
 };
 
 use crate::text::rewrite::{base_font, break_marker};
-use craft_pdf::cos::{DecodeBudget, content::num};
-use skaf_fonts::{
+use ::fonts::{
     embedding,
     source_shaping::{self as shaping, ShapedGlyph, ShapedRun},
 };
+use craft_pdf::cos::{DecodeBudget, content::num};
 use std::{
     collections::{BTreeMap, HashSet},
     ops::Range,
@@ -70,13 +70,13 @@ struct Frame<'a> {
     width: f64,
 }
 impl<'a> Frame<'a> {
-    fn for_edit(doc: &Document, page: &skaf_model::Page, source: &'a TextBlock, ctx: &mut Styles<'_>) -> Result<Self, EditError> {
+    fn for_edit(doc: &Document, page: &model::Page, source: &'a TextBlock, ctx: &mut Styles<'_>) -> Result<Self, EditError> {
         let mut block = std::borrow::Cow::Borrowed(source);
         let mut crop = page.crop(doc);
         let mut axes = Matrix::IDENTITY;
         let style = ctx.style;
         if style.resource.is_some() && source.lines.iter().any(|&id| !ctx.get(id).upright()) {
-            axes = Matrix(skaf_model::view_matrix_for((360 - page.rotation(doc)) % 360, [0.; 4]));
+            axes = Matrix(model::view_matrix_for((360 - page.rotation(doc)) % 360, [0.; 4]));
             for id in &source.lines {
                 let (a, b) = ctx.get(*id).direction();
                 let (x, y) = axes.apply(a, b);

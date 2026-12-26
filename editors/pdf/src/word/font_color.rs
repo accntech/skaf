@@ -1,5 +1,6 @@
 //! Word's font, highlight and paragraph colors share a toolbar gesture and one active palette.
 use super::*;
+use ::ui::{surface::SurfaceExt as _, theme::contrast_ratio};
 use gpui_component::{Sizable as _, popover::Popover};
 use serde_json::json;
 use skaf_docs::doc::{
@@ -8,7 +9,6 @@ use skaf_docs::doc::{
     resolve::{ResolvedChar, ResolvedPara},
     wordart::{GradStop, TextFill},
 };
-use skaf_ui::{surface::SurfaceExt as _, theme::contrast_ratio};
 
 const PALETTE_WIDTH: Pixels = px(260.);
 const CHIP: Pixels = px(21.);
@@ -424,7 +424,7 @@ impl Palette<'_, '_> {
             cx.stop_propagation();
             editor.show_color_picker(id, kind, cx);
         };
-        let main = ui::action_button(
+        let main = ::ui::action_button(
             key,
             label,
             cx.listener(move |editor, _, w, cx| {
@@ -450,7 +450,7 @@ impl Palette<'_, '_> {
                 if event.button == MouseButton::Left
                     && let Some(tab) = editor.words.tabs.get_mut(&id)
                 {
-                    tab.font_color.hold = Some(ui::flyout::after_hold(cx, move |e, cx| {
+                    tab.font_color.hold = Some(crate::ui::flyout::after_hold(cx, move |e, cx| {
                         e.show_color_picker(id, kind, cx);
                         if matches!(kind, ColorTool::Shading { .. })
                             && let Some(picker) = e
@@ -512,7 +512,7 @@ impl Palette<'_, '_> {
                     }
                     // Center the bucket with the paragraph icons without moving its swatch.
                     ColorTool::Shading { .. } => icon("paragraph-shading", COLOR_ICON_SIZE)
-                        .mt(px(ui::TOOL_ICON_SIZE - COLOR_ICON_SIZE))
+                        .mt(px(::ui::TOOL_ICON_SIZE - COLOR_ICON_SIZE))
                         .top(px(1.5))
                         .into_any_element(),
                 })
@@ -527,9 +527,11 @@ impl Palette<'_, '_> {
             return tool;
         }
         // The corner remains focusable even when contrast rules disable reapply.
-        let corner =
-            ui::flyout::corner_button(ui::Button::new(picker_key, picker_label), picker_label)
-                .on_mouse_down(MouseButton::Right, cx.listener(right_click));
+        let corner = crate::ui::flyout::corner_button(
+            ::ui::Button::new(picker_key, picker_label),
+            picker_label,
+        )
+        .on_mouse_down(MouseButton::Right, cx.listener(right_click));
         tool.child(
             div()
                 .absolute()
@@ -540,7 +542,7 @@ impl Palette<'_, '_> {
         )
     }
 
-    fn popover(self, kind: ColorTool, trigger: ui::Button) -> Popover {
+    fn popover(self, kind: ColorTool, trigger: ::ui::Button) -> Popover {
         let key = match kind {
             ColorTool::Font { panel: false } => "word-color-menu",
             ColorTool::Font { panel: true } => "word-format-color-menu",
@@ -560,7 +562,7 @@ impl Palette<'_, '_> {
         self,
         kind: ColorTool,
         popup: Popover,
-        back: ui::Button,
+        back: ::ui::Button,
         w: &Window,
     ) -> Popover {
         let inset = (toolbar::MORE_WIDTH - PALETTE_WIDTH) * 0.5;
@@ -693,7 +695,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         if matches!(picker, Page::Palette) {
             return self.grid(body);
         }
-        let back = ui::action_button(
+        let back = ::ui::action_button(
             "word-color-back",
             if shading {
                 "Back to paragraph shading"
@@ -729,9 +731,9 @@ impl<'a, 'b> Palette<'a, 'b> {
         key: impl Into<ElementId>,
         label: impl Into<SharedString>,
         choice: Choice,
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let id = self.id;
-        ui::action_button(
+        ::ui::action_button(
             key,
             label,
             self.cx.listener(move |editor, _, w, cx| {
@@ -775,7 +777,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         name: String,
         color: Rgb,
         selection: &mut Option<Rgb>,
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let shading = self.tab.font_color.shading_open();
         let allowed = shading || self.tab.font_color.allows(color, self.background);
         let selected = selection.take_if(|value| *value == color).is_some();
@@ -838,7 +840,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         } else {
             ("word-color-contrast", self.tab.font_color.contrast)
         };
-        ui::inspector::checkbox(
+        ::ui::inspector::checkbox(
             key,
             "High contrast only",
             checked,
@@ -891,7 +893,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         ];
         let id = self.id;
         let choose = |key: ElementId, color: Highlight| {
-            ui::action_button(
+            ::ui::action_button(
                 key,
                 color.name(),
                 self.cx.listener(move |editor, _, w, cx| {
@@ -977,7 +979,7 @@ impl<'a, 'b> Palette<'a, 'b> {
                 .map(|(i, color)| self.swatch(i, theme_name(i), color, &mut selection)),
         );
         let shades = std::array::from_fn(|r| theme_row(theme, r + 1));
-        let more = ui::action_button(
+        let more = ::ui::action_button(
             "word-color-more",
             "More colors…",
             self.cx.listener(move |editor, _, w, cx| {
@@ -986,7 +988,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         )
         .labeled("palette", "More colors…")
         .justify_start();
-        let gradients = ui::action_button(
+        let gradients = ::ui::action_button(
             "word-color-gradient",
             "Gradient",
             self.cx.listener(move |editor, _, w, cx| {
@@ -1016,7 +1018,7 @@ impl<'a, 'b> Palette<'a, 'b> {
             c.line,
         ))
         .child("Gradient")
-        .child(ui::spacer())
+        .child(::ui::spacer())
         .child(icon("chevron-right", 14.));
         body.child(
             row()
@@ -1055,10 +1057,10 @@ impl<'a, 'b> Palette<'a, 'b> {
             color.is_some_and(|rgb| shading || self.tab.font_color.allows(rgb, self.background));
         let id = self.id;
         let input = input.clone();
-        let field = ui::field(&input, !allowed, |i| {
-            ui::input_height(
+        let field = ::ui::field(&input, !allowed, |i| {
+            ::ui::input_height(
                 i.small()
-                    .prefix(ui::inspector::hex_prefix(color.map(ink), self.c))
+                    .prefix(::ui::inspector::hex_prefix(color.map(ink), self.c))
                     .aria_label(if shading {
                         "Paragraph shading in hexadecimal"
                     } else {
@@ -1069,7 +1071,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         });
         body.child(
             row().gap(px(4.)).child(field.flex_1()).child(
-                ui::action_button(
+                ::ui::action_button(
                     "word-color-apply",
                     if shading {
                         "Apply paragraph shading"

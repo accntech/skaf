@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     Block, CharProps, FitState, Paragraph, Path, Style, StyleKind, Table, para::PAGE_BREAK, para_block, props::LineSpacing, styles::TableStyleParts,
 };
 use std::sync::Arc;
@@ -40,14 +40,14 @@ fn candidate_search_has_a_finite_prefix_then_half_point_steps() {
 fn measure_overlapping_non_text_items_without_double_counting() {
     assert_eq!(height(vec![]), 0.);
     assert_eq!(height(vec![(7., 13.), (3., 10.), (6., 8.), (13., 16.), (31., 29.), (f32::NAN, 2.)]), 13.);
-    let mut page = Page { body: skaf_docs_geom::Rect::new(0., 0., 400., 600.), ..Default::default() };
+    let mut page = Page { body: units::Rect::new(0., 0., 400., 600.), ..Default::default() };
     for (index, y) in [0., 75.].into_iter().enumerate() {
         page.items.push(Placed::Cell {
             story: StoryRef::Body,
             table: Path::top(1),
             row: index,
             cell: 0,
-            rect: skaf_docs_geom::Rect::new(0., y, 150., 225.),
+            rect: units::Rect::new(0., y, 150., 225.),
             covered: false,
             clip: false,
         });
@@ -181,9 +181,9 @@ fn legacy_history_compares_only_matching_units_and_reductions_within_budget() {
 fn probe_uses_the_editors_revisions_and_number_system() {
     let mut editor = Session::new(styled_pair());
     editor.view.mode = ViewMode::Print;
-    editor.view.numeral = skaf_docs_layout::NumeralMode::Hindi;
+    editor.view.numeral = layout::NumeralMode::Hindi;
     editor.prefs.markup.insertions_deletions = true;
-    editor.prefs.markup.balloons = skaf_docs_layout::display::BalloonMode::Revisions;
+    editor.prefs.markup.balloons = layout::display::BalloonMode::Revisions;
     editor.view.proofing = false;
     editor.prefs.mark_grammar = false;
     for markup in [true, false] {

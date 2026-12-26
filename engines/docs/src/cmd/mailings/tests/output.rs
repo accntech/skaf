@@ -35,7 +35,7 @@ fn letter_merge_rebuilds_header_and_footer_stories_for_each_recipient() {
     }
 }
 
-fn first_label_table(file: &Session) -> &skaf_docs_model::Table {
+fn first_label_table(file: &Session) -> &document::Table {
     match &*file.doc.body[0] {
         Block::Grid(table) => table,
         other => panic!("label sheet starts with {other:?}"),

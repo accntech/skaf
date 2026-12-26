@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use document::props::{Border, BorderStyle, Borders, VMerge};
+use document::{Block, Cell, Document, Paragraph, Path, Pos, StoryRef, Table, para_block};
 use serde_json::json;
-use skaf_docs_model::props::{Border, BorderStyle, Borders, VMerge};
-use skaf_docs_model::{Block, Cell, Document, Paragraph, Path, Pos, StoryRef, Table, para_block};
 
 use crate::{Selection, Session};
 
@@ -55,7 +55,7 @@ fn explicit(session: &Session, row: usize, col: usize) -> u8 {
 }
 
 fn presented(session: &Session, row: usize, col: usize) -> u8 {
-    mask(skaf_docs_layout::cell_borders(&session.doc, table(session), row, col))
+    mask(layout::cell_borders(&session.doc, table(session), row, col))
 }
 
 fn press(session: &mut Session, kind: &str) {

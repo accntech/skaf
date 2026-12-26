@@ -1,7 +1,7 @@
 use super::odt_objects::{fixture, xml};
+use document::{InlineObject, chart::ChartType};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{InlineObject, chart::ChartType};
 
 fn drawing(grouped: bool) -> Session {
     let rows=[("Jan",8),("Feb",2),("Mar",6)].map(|(month,count)|format!("<table:table-row><table:table-cell office:value-type='string'><text:p>{month}</text:p></table:table-cell><table:table-cell office:value-type='float' office:value='{count}'/></table:table-row>")).join("");

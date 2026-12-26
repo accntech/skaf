@@ -325,7 +325,7 @@ fn cached_fields(codes: impl IntoIterator<Item = String>, cache: &str) -> Paragr
 #[test]
 fn field_refresh_is_case_sensitive_keeps_first_duplicate_and_preserves_missing_caches() {
     let mut doc = Document::new();
-    doc.body[0] = skaf_docs_model::para_block(cached_fields(["T", "P", "missing", "t", "P"].map(|tag| format!("CITATION {tag}")), "Cache"));
+    doc.body[0] = document::para_block(cached_fields(["T", "P", "missing", "t", "P"].map(|tag| format!("CITATION {tag}")), "Cache"));
     doc.sources = [
         ("P", "Zulu, Jo", "Zoo"),
         ("T", "Alpha, Mei", "Alps"),
@@ -365,7 +365,7 @@ fn citation_refresh_scales_with_sources_and_fields() {
     fn big(count: usize) -> Session {
         let mut doc = Document::new();
         let p = cached_fields((0..count).rev().map(|n| format!("CITATION Ref{n}")), "");
-        doc.body[0] = skaf_docs_model::para_block(p);
+        doc.body[0] = document::para_block(p);
         doc.sources = (0..count).map(|n| Source { tag: format!("Ref{n}"), ..Default::default() }).collect();
         let mut s = Session::new(doc);
         s.bib_style = "IEEE".into();

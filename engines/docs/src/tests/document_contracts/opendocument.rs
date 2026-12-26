@@ -1,11 +1,11 @@
 use super::artwork::png;
 use super::redlines::extract;
 use super::*;
-use skaf_docs_formats::odt::{export, export_flat};
-use skaf_docs_model::{InlineObject, chart::ChartType};
+use document::{InlineObject, chart::ChartType};
+use formats::odt::{export, export_flat};
 
 pub(super) fn archive(items: &[(&str, &[u8])]) -> Vec<u8> {
-    use skaf_docs_archive::{Compression, Writer};
+    use archive::{Compression, Writer};
     let mut zip = Writer::new();
     for &(name, bytes) in items {
         zip.add(name, bytes, Compression::Stored).unwrap();
@@ -17,7 +17,7 @@ pub(super) fn archive(items: &[(&str, &[u8])]) -> Vec<u8> {
 fn older_reader_options_are_still_deserializable() {
     let settings: crate::Prefs = serde_json::from_value(json!({"odf":{"columnGap":4.5,"preset":"libreoffice"},"countNotes":false})).unwrap();
     assert!(!settings.count_notes);
-    let layout: skaf_docs_model::OdfLayout = serde_json::from_value(json!({"tabsFromIndent":true,"pictureLinesFitPictures":true})).unwrap();
+    let layout: document::OdfLayout = serde_json::from_value(json!({"tabsFromIndent":true,"pictureLinesFitPictures":true})).unwrap();
     assert!(layout.tabs_from_indent);
 }
 

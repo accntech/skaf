@@ -4,15 +4,15 @@
 //! colours off, the print's own colours) with only what the print's content choice keeps, made
 //! into an image-only document, and that document is imposed on the paper like any other. The
 //! print is no longer searchable text. With app-managed colour the pictures are converted into
-//! the printer's ICC profile ([`skaf_print::colour`]).
+//! the printer's ICC profile ([`print::colour`]).
 
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
 use std::sync::Arc;
 
 use craft_pdf::cos::{Dict, Document as Pdf, ObjRef, Object, SaveOptions, Stream, serialize, write_full, write_incremental};
-use skaf_print::{Content, Raster};
-use skaf_render::{PRINT_TAG, PageRenderer, RenderRequest};
+use print::{Content, Raster};
+use render::{PRINT_TAG, PageRenderer, RenderRequest};
 
 use crate::{Document, guard, print_layer_states};
 
@@ -37,9 +37,9 @@ pub(crate) fn raster_document(doc: &Document, pages: &[usize], raster: &Raster, 
     // Printing has its own layer visibility and comment filter.
     config.hide_comments = false;
     config.for_print = true;
-    let (printed, layers) = guard(|| -> Result<(Vec<u8>, Option<Vec<skaf_render::Layer>>), String> {
+    let (printed, layers) = guard(|| -> Result<(Vec<u8>, Option<Vec<render::Layer>>), String> {
         let mut cos = Pdf::open_with_password(src.bytes.clone(), config.password.as_deref()).map_err(|e| e.to_string())?;
-        skaf_print::keep_printed(&mut cos, content);
+        print::keep_printed(&mut cos, content);
         let layers = print_layer_states(&cos, &doc.info.layers);
         Ok((write_incremental(&cos, &SaveOptions::default()).map_err(|e| e.to_string())?, layers))
     })??;
@@ -51,7 +51,7 @@ pub(crate) fn raster_document(doc: &Document, pages: &[usize], raster: &Raster, 
     for &page in pages {
         let number = page.saturating_add(1);
         let (width, height) = src.sizes.get(page).copied().ok_or_else(|| format!("page {number} does not exist"))?;
-        let scale = skaf_render::effective_scale(width, height, (dpi / 72.0) as f32);
+        let scale = render::effective_scale(width, height, (dpi / 72.0) as f32);
         let rendered = renderer.render(RenderRequest { page, scale, tag: PRINT_TAG, ..Default::default() });
         if let Some(error) = rendered.error {
             return Err(format!("page {number}: {error}"));
@@ -212,8 +212,8 @@ mod tests {
     use std::sync::Arc;
 
     use craft_pdf::cos::{Dict, Document, Object, SaveOptions, write_full};
-    use skaf_print::{Content, Layout, Orientation, Raster, Settings, SizeMode};
-    use skaf_render::{PageRenderer, RenderRequest};
+    use print::{Content, Layout, Orientation, Raster, Settings, SizeMode};
+    use render::{PageRenderer, RenderRequest};
 
     use super::{RasterPdf, WHITE_AT, black_only, on_paper, raster_image, rasterize};
     use crate::{DocId, Session};
@@ -226,12 +226,12 @@ mod tests {
     }
 
     fn mixed_size_source() -> (Session, DocId) {
-        let mut source = skaf_create::from_contents(&[
+        let mut source = create::from_contents(&[
             (300.0, 400.0, Dict::new(), b"1 0 0 rg 0 0 300 400 re f".to_vec()),
             (100.0, 10_000.0, Dict::new(), b"0 0 1 rg 0 0 100 10000 re f".to_vec()),
         ])
         .unwrap();
-        let rotated = skaf_model::pages(&source)[1].obj;
+        let rotated = model::pages(&source)[1].obj;
         source.update_dict(rotated, |page| page.set("Rotate", Object::Int(90))).unwrap();
         open_source(&source)
     }
@@ -245,7 +245,7 @@ mod tests {
         for order in [[0, 1], [1, 0]] {
             let pdf = rasterize(doc, &order, &raster, Content::Document).unwrap();
             let document = Document::open(Arc::new(pdf)).unwrap();
-            let sizes: Vec<_> = skaf_model::pages(&document).iter().map(|page| page.display_size(&document)).collect();
+            let sizes: Vec<_> = model::pages(&document).iter().map(|page| page.display_size(&document)).collect();
             assert_eq!(sizes, order.map(|index| expected[index]));
         }
     }
@@ -281,12 +281,12 @@ mod tests {
     #[test]
     fn identical_raster_pages_share_one_image_stream() {
         let artwork = b"0 0 1 rg 0 0 40 40 re f".to_vec();
-        let source = skaf_create::from_contents(&[(100.0, 100.0, Dict::new(), artwork.clone()), (100.0, 100.0, Dict::new(), artwork)]).unwrap();
+        let source = create::from_contents(&[(100.0, 100.0, Dict::new(), artwork.clone()), (100.0, 100.0, Dict::new(), artwork)]).unwrap();
         let (session, id) = open_source(&source);
         let raster = Raster { dpi: 72.0, ..Default::default() };
         let pdf = rasterize(session.get(id).unwrap(), &[0, 1], &raster, Content::Document).unwrap();
         let doc = Document::open(Arc::new(pdf)).unwrap();
-        let pages = skaf_model::pages(&doc);
+        let pages = model::pages(&doc);
         assert_eq!(pages.len(), 2);
         assert_eq!(
             doc.scan_objects()

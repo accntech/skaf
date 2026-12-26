@@ -2,8 +2,8 @@
 //! coordinates callers may apply individually until the document changes.
 use super::{run, text};
 use crate::{Selection, Session};
+use document::{Block, Cell, CharProps, Document, PartKind, Path, Pos, StoryRef, Table};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, Cell, CharProps, Document, PartKind, Path, Pos, StoryRef, Table};
 
 fn span(row: usize, lo: usize, hi: usize) -> Selection {
     Selection::new(Pos::body(row, lo), Pos::body(row, hi))

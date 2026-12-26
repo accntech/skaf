@@ -137,11 +137,11 @@ impl Editor {
                     Command::Word(_) => {
                         icon(FileFormat::Docs.symbol(), 17.).text_color(FileFormat::Docs.color(c))
                     }
-                    _ => ui::recent_icon(&entry.name, missing, c),
+                    _ => crate::ui::recent_icon(&entry.name, missing, c),
                 };
-                ui::control(("document-result", i), label.clone(), c)
+                ::ui::control(("document-result", i), label.clone(), c)
                     .debug_selector(move || format!("document-result-{i}"))
-                    .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
+                    .tooltip(move |_, cx| ::ui::tooltip(label.clone(), cx))
                     .reveal_on_focus(&d.scroll)
                     .h(px(if compact { 44. } else { 36. }))
                     .w_full()
@@ -184,7 +184,7 @@ impl Editor {
             }));
         let footer_action =
             |id: &'static str, symbol: &str, label: &'static str, action: &'static dyn Action| {
-                ui::action_button(id, label, move |_, window, cx| {
+                ::ui::action_button(id, label, move |_, window, cx| {
                     window.dispatch_action(action.boxed_clone(), cx);
                 })
                 .labeled(symbol, label)
@@ -194,7 +194,7 @@ impl Editor {
         col()
             .min_h_0()
             .gap(px(6.))
-            .child(skaf_ui::smooth_scroll_with(results, &d.scroll))
+            .child(::ui::smooth_scroll_with(results, &d.scroll))
             .child(
                 row()
                     .flex_none()

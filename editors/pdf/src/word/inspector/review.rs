@@ -35,7 +35,7 @@ impl Editor {
                     .outline()
                     .w_full()
                     .justify_between()
-                    .child(ui::icon("chevron-right", 14.)),
+                    .child(::ui::icon("chevron-right", 14.)),
             )
             .child(
                 row().gap(px(6.)).children(
@@ -66,7 +66,7 @@ impl Editor {
                         px(32.),
                     )
                 })
-                .m(px(-ui::FIELD_GUTTER)),
+                .m(px(-::ui::FIELD_GUTTER)),
             )
             .child(
                 row()
@@ -233,7 +233,7 @@ impl Editor {
                             field(input, false, |field| {
                                 input_height(field.aria_label("Reply text"), px(32.))
                             })
-                            .m(px(-ui::FIELD_GUTTER)),
+                            .m(px(-::ui::FIELD_GUTTER)),
                         )
                         .child(
                             tool_row()

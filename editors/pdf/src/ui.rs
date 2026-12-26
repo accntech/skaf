@@ -13,14 +13,13 @@ mod tests;
 mod titlebar;
 mod toolbar;
 
-pub(crate) use button::{bind, btn, button, labeled, overlap_action};
-pub(crate) use home::recent_icon;
-pub(crate) use skaf_ui::{
-    Button, Checkbox, Colors, Control, FIELD_GUTTER, NumberControl, TOOL_ICON_SIZE, TOUCH_TARGET,
-    action_button, active, brand_icon, col, control, dialog_backdrop, digits_only, field, icon,
-    input_height, inspector, palette, raster, reveal_focused, row, rule, spacer, surface, tabs,
+pub(crate) use ::ui::{
+    Button, Colors, Control, NumberControl, TOOL_ICON_SIZE, TOUCH_TARGET, action_button, active,
+    col, control, digits_only, icon, inspector, palette, raster, row, rule, spacer, surface,
     tooltip,
 };
+pub(crate) use button::{bind, btn, button, labeled, overlap_action};
+pub(crate) use home::recent_icon;
 use surface::SurfaceExt as _;
 
 fn overflow_tool(tool: Tool) -> bool {

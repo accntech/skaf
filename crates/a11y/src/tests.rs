@@ -64,7 +64,7 @@ fn autotag_text_writes_marked_content_and_parent_tree_across_pages() {
     assert_eq!(entries[3].as_array().unwrap().len(), 1);
     // The 18 pt line stands out from the 12 pt body: a heading, the rest paragraphs.
     let first_marks = ["/H1 <</MCID 0>> BDC", "/P <</MCID 0>> BDC"];
-    for (page, first) in skaf_model::pages(&doc).iter().zip(first_marks) {
+    for (page, first) in model::pages(&doc).iter().zip(first_marks) {
         let content = page.dict.get(b"Contents").unwrap();
         let stream = doc.resolve(content);
         let Object::Stream(stream) = &*stream else { panic!("marked page content") };
@@ -127,7 +127,7 @@ fn autotag_text_marks_running_headers_and_footers_as_pagination_artifacts() {
     );
     let result = autotag_text(&mut doc).unwrap();
     assert_eq!(result, AutoTagResult { pages: 3, paragraphs: 6, headings: 0, headers: 3, footers: 3 });
-    for page in skaf_model::pages(&doc) {
+    for page in model::pages(&doc) {
         let content = doc.resolve(page.dict.get(b"Contents").unwrap());
         let Object::Stream(stream) = &*content else { panic!("marked page content") };
         let text = String::from_utf8(stream.decoded_strict().unwrap()).unwrap();
@@ -200,7 +200,7 @@ fn autotag_text_gives_a_page_of_running_text_alone_no_struct_parents() {
     );
     let result = autotag_text(&mut doc).unwrap();
     assert_eq!(result, AutoTagResult { pages: 1, paragraphs: 1, headings: 0, headers: 2, footers: 0 });
-    let keys: Vec<Option<i64>> = skaf_model::pages(&doc).iter().map(|p| p.dict.get(b"StructParents").and_then(Object::as_int)).collect();
+    let keys: Vec<Option<i64>> = model::pages(&doc).iter().map(|p| p.dict.get(b"StructParents").and_then(Object::as_int)).collect();
     assert_eq!(keys, [None, Some(0)]);
     assert_eq!(status(&check(&doc, &Options::default()), Rule::TaggedContent), Status::Passed);
 }
@@ -297,7 +297,7 @@ fn autotag_text_reads_content_with_parameters_given_by_reference() {
     predicted.dict.set(b"DecodeParms".to_vec(), Object::Ref(parms));
     doc.set(ObjRef::new(4, 0), predicted);
     assert_eq!(autotag_text(&mut doc).unwrap(), AutoTagResult { pages: 1, paragraphs: 1, headings: 0, headers: 0, footers: 0 });
-    let page = &skaf_model::pages(&doc)[0];
+    let page = &model::pages(&doc)[0];
     let written = doc.resolve(page.dict.get(b"Contents").unwrap());
     let Object::Stream(written) = &*written else { panic!("page content") };
     let text = String::from_utf8_lossy(&written.decoded_strict().unwrap()).into_owned();
@@ -376,7 +376,7 @@ fn autotag_artifacts_wrap_complete_paths_and_leave_unpainted_clips_outside() {
     autotag_text(&mut doc).unwrap();
     let bytes = craft_pdf::cos::write_incremental(&doc, &craft_pdf::cos::SaveOptions::default()).unwrap();
     let doc = Document::open(Arc::new(bytes)).unwrap();
-    let page = skaf_model::pages(&doc).remove(0);
+    let page = model::pages(&doc).remove(0);
     let content = doc.resolve(page.dict.get(b"Contents").unwrap());
     let Object::Stream(content) = &*content else { panic!("page stream") };
     let ops = craft_pdf::cos::content::parse(&content.decoded_strict().unwrap()).ops;
@@ -472,7 +472,7 @@ fn autotag_form_fields_writes_widget_structure_and_parent_tree() {
     assert_eq!(status(&report, Rule::TaggedFormFields), Status::Passed);
     let tree = doc.get(doc.root().unwrap()).as_dict().unwrap().reference(b"StructTreeRoot").unwrap();
     assert!(doc.get(tree).as_dict().unwrap().contains(b"ParentTree"));
-    let widget = skaf_model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().cloned()).unwrap()[1].as_ref().unwrap();
+    let widget = model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().cloned()).unwrap()[1].as_ref().unwrap();
     assert_eq!(doc.get(widget).as_dict().unwrap().get(b"StructParent").and_then(Object::as_int), Some(0));
     let written = craft_pdf::cos::write_full(&doc, &craft_pdf::cos::SaveOptions::default()).unwrap();
     let reopened = Document::open(Arc::new(written)).unwrap();
@@ -516,7 +516,7 @@ fn autotag_form_fields_extends_a_direct_existing_structure_tree() {
         "",
     );
     assert_eq!(tag_form_fields(&mut doc).unwrap(), 1);
-    let widget = skaf_model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().cloned()).unwrap()[0].as_ref().unwrap();
+    let widget = model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().cloned()).unwrap()[0].as_ref().unwrap();
     assert_eq!(doc.get(widget).as_dict().unwrap().get(b"StructParent").and_then(Object::as_int), Some(1));
     let report = check(&doc, &Options { rules: [Rule::TaggedFormFields].into(), pages: None });
     assert_eq!(status(&report, Rule::TaggedFormFields), Status::Passed);
@@ -1282,7 +1282,7 @@ fn setting_alt_text_and_marking_decorative() {
     assert_eq!(left[0].alt.as_deref(), Some("A bar"));
     let r = check(&doc, &Options { rules: [Rule::FiguresAltText, Rule::TaggedContent].into(), pages: None });
     assert_eq!(failed(&r), Vec::<Rule>::new(), "{:?}", r.results);
-    let pages = skaf_model::pages(&doc);
+    let pages = model::pages(&doc);
     let c = doc.resolve(pages[0].dict.get(b"Contents").unwrap());
     let craft_pdf::cos::Object::Stream(c) = &*c else { panic!("one content stream") };
     let text = String::from_utf8(c.decoded().unwrap()).unwrap();
@@ -1292,7 +1292,7 @@ fn setting_alt_text_and_marking_decorative() {
 #[test]
 fn marking_a_leaf_tag_as_an_artifact_preserves_appearance_and_structure_integrity() {
     let mut doc = figures_doc();
-    let page = skaf_model::pages(&doc)[0].obj;
+    let page = model::pages(&doc)[0].obj;
     mark_tag_artifact(&mut doc, craft_pdf::cos::ObjRef::new(7, 0)).unwrap();
     assert_eq!(tags(&doc).into_iter().map(|tag| tag.object.num).collect::<Vec<_>>(), [6, 8]);
     let c = doc.resolve(doc.get(page).as_dict().unwrap().get(b"Contents").unwrap());
@@ -1358,7 +1358,7 @@ fn named_property_lists_are_found_and_marked_decorative_like_inline_ones() {
         mark_decorative(doc, craft_pdf::cos::ObjRef::new(8, 0)).unwrap();
         let left = figures(doc);
         assert_eq!((left.len(), left[0].obj.num, left[0].bbox), (1, 7, Some([10.0, 150.0, 50.0, 170.0])));
-        let pages = skaf_model::pages(doc);
+        let pages = model::pages(doc);
         let c = doc.resolve(pages[0].dict.get(b"Contents").unwrap());
         let Object::Stream(c) = &*c else { panic!("one content stream") };
         let text = String::from_utf8(c.decoded().unwrap()).unwrap();
@@ -1373,7 +1373,7 @@ fn named_property_lists_are_found_and_marked_decorative_like_inline_ones() {
         let r = check(doc, &Options { rules: [Rule::FiguresAltText, Rule::TaggedContent].into(), pages: None });
         assert_eq!(r.result(Rule::TaggedContent).unwrap().status, Status::Passed, "{:?}", r.results);
     }
-    let props = skaf_model::pages(&named)[0].dict.get(b"Resources").and_then(|r| named.resolve(r).as_dict().cloned());
+    let props = model::pages(&named)[0].dict.get(b"Resources").and_then(|r| named.resolve(r).as_dict().cloned());
     let props = props.and_then(|r| r.get(b"Properties").and_then(|p| named.resolve(p).as_dict().cloned())).unwrap();
     assert!(props.contains(b"P0") && props.contains(b"P1") && props.contains(b"Other"), "resources are left as they were");
 }
@@ -1388,7 +1388,7 @@ fn mark_tag_artifact_finds_named_property_lists_and_indirect_mcrs() {
 
     for (tag, gone) in [(ObjRef::new(7, 0), "/P0"), (ObjRef::new(8, 0), "/P1")] {
         mark_tag_artifact(&mut doc, tag).unwrap();
-        let pages = skaf_model::pages(&doc);
+        let pages = model::pages(&doc);
         let c = doc.resolve(pages[0].dict.get(b"Contents").unwrap());
         let Object::Stream(c) = &*c else { panic!("one content stream") };
         let text = String::from_utf8(c.decoded().unwrap()).unwrap();
@@ -2198,7 +2198,7 @@ fn checker_reports_each_untagged_annotation_without_copying_shared_dictionaries(
         ],
         "",
     );
-    let pages = skaf_model::pages(&doc);
+    let pages = model::pages(&doc);
     let found = content::page_rule(&doc, Rule::TaggedAnnotations, &pages, &[0], &Default::default(), false);
     assert_eq!(found.len(), 2, "the popup is skipped, each listed text annotation reported");
 }
@@ -2218,7 +2218,7 @@ fn autotag_keeps_original_text_bytes_and_comments_in_place() {
         "",
     );
     assert_eq!(autotag_text(&mut doc).unwrap().paragraphs, 1);
-    let bytes = alt::page_content(&doc, &skaf_model::pages(&doc)[0].dict);
+    let bytes = alt::page_content(&doc, &model::pages(&doc)[0].dict);
     assert!(bytes.windows(data.len()).any(|s| s == data.as_bytes()));
 }
 #[test]

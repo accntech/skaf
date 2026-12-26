@@ -42,7 +42,7 @@ impl Key {
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
         let bitmap = render::render_page(doc, sheet, f32::from_bits(self.density), &options);
-        ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()
+        ::ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()
     }
 }
 
@@ -242,7 +242,8 @@ impl WordTab {
                                 &options,
                             );
                             let image =
-                                ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()?;
+                                ::ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels)
+                                    .ok()?;
                             Some((
                                 i,
                                 page::CachedPage {
@@ -410,7 +411,7 @@ mod tests {
         use crate::{Editor, Root};
         use gpui::{AppContext as _, VisualTestContext, px, size};
         cx.update(|cx| {
-            skaf_ui::init(cx);
+            ::ui::init(cx);
             cx.set_reduce_motion(true);
         });
         let mut editor = None;

@@ -6,8 +6,8 @@ use std::{
     sync::{Arc, Mutex, PoisonError},
 };
 
-use skaf_docs_layout::display::BalloonMode;
-use skaf_docs_model::{Block, Cell, Document, PartKind, Path, Pos, StoryRef, Table};
+use document::{Block, Cell, Document, PartKind, Path, Pos, StoryRef, Table};
+use layout::display::BalloonMode;
 
 use super::doc_state::{CellRange, ColumnBlock, EDIT_MARKS, Selection};
 use super::{Session, ViewMode, untitled_name};
@@ -534,8 +534,8 @@ fn map_offset(before: &str, after: &str, byte: usize, is_end: bool, hint: Option
 #[cfg(test)]
 mod anchor_cache_tests {
     use super::*;
+    use document::CharProps;
     use serde_json::json;
-    use skaf_docs_model::CharProps;
 
     fn editor_with_anchor() -> (Session, u32) {
         let mut editor = Session::new(Document::from_text("Page"));

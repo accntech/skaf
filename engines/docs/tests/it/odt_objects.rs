@@ -1,6 +1,6 @@
-use skaf_docs_archive::{Archive, Compression, Limits, Writer};
+use archive::{Archive, Compression, Limits, Writer};
+use document::{Document, InlineObject};
 use skaf_docs_engine::io;
-use skaf_docs_model::{Document, InlineObject};
 
 // Construct small ODF parts directly; no Office installation is needed for these tests.
 pub(super) fn xml(root: &str, children: &str) -> String {

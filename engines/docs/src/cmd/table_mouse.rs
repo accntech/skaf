@@ -6,9 +6,9 @@ use std::{
 };
 
 use serde_json::Value;
-use skaf_docs_geom::{Point, Rect};
-use skaf_docs_layout::{DocLayout, Placed, hit::LineHit};
-use skaf_docs_model::{Document, Path, Pos, StoryRef, Table, para::Anchor, props::TableFloat};
+use units::{Point, Rect};
+use layout::{DocLayout, Placed, hit::LineHit};
+use document::{Document, Path, Pos, StoryRef, Table, para::Anchor, props::TableFloat};
 
 use super::table_resize::{self, DrawnRow, Edge, PageTable, REACH, ResizeTarget, clean_reach, holds, span};
 use super::{sel_result, table};
@@ -236,7 +236,7 @@ fn body_lines(layout: &DocLayout, story: StoryRef, page: usize) -> Vec<LineHit<'
     if story != StoryRef::Body {
         return Vec::new();
     }
-    layout.pages.get(page).map(|page| skaf_docs_layout::hit::page_lines(page, story)).unwrap_or_default()
+    layout.pages.get(page).map(|page| layout::hit::page_lines(page, story)).unwrap_or_default()
 }
 
 pub fn spots(layout: &DocLayout, doc: &Document, story: StoryRef, page: usize, reach: f32) -> Vec<SpotArea> {
@@ -670,7 +670,7 @@ fn fit_column(session: &mut Session, args: &Value) -> CmdResult {
     let Edge::Line(table_resize::Axis::Across, drawn) = target.edge else { return sel_result(session) };
     let table = table_at(session, &target)?;
     let logical = target.grid_line(drawn).checked_sub(1).ok_or_else(|| CmdError::Failed("Choose a border with a column to its left.".into()))?;
-    let measured = skaf_docs_layout::measure_table_columns(&session.doc, table);
+    let measured = layout::measure_table_columns(&session.doc, table);
     let &(min, preferred) = measured.get(logical).ok_or_else(|| CmdError::Failed("Choose an existing column.".into()))?;
     let current = (target.cols[drawn] - target.cols[target.grid_line(logical)]).abs();
     let available = current + space_after(&layout, &session.doc, click.page, &target).max(0.0);
@@ -694,7 +694,7 @@ fn space_after(layout: &DocLayout, doc: &Document, page: usize, table: &ResizeTa
         && let Some(parent) = doc.table(table.story, &outer)
         && let Some(bounds) = table_resize::cell_box(layout, page, table.story, &outer, row, cell)
     {
-        let padding = skaf_docs_layout::cell_margins(doc, parent, row, cell);
+        let padding = layout::cell_margins(doc, parent, row, cell);
         margin = if table.rtl { margin.max(bounds.x + padding[1]) } else { margin.min(bounds.right() - padding[3]) };
     }
     if table.rtl { table.left() - margin } else { margin - table.right() }

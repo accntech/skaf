@@ -1,8 +1,8 @@
 //! Table size picker and page drawing share the active document's insertion commands.
 use super::*;
+use ::ui::{NumberControl, action_button, surface, surface::SurfaceExt as _};
 use serde_json::json;
 use skaf_docs::{MAX_TABLE_ROWS, doc::table::MAX_COLS, table_draw};
-use ui::{NumberControl, action_button, surface, surface::SurfaceExt as _};
 
 mod controls;
 mod movement;
@@ -238,7 +238,7 @@ impl Picker {
             )
             .child(label)
             .when(!draw, |s| {
-                s.child(ui::spacer()).child(
+                s.child(::ui::spacer()).child(
                     svg()
                         .data(include_bytes!("../../../../assets/table-size-chevron.svg"))
                         .size(px(13.))
@@ -401,7 +401,7 @@ fn custom_panel(
     cx: &Context<Editor>,
 ) -> Div {
     let size = custom_size(fields, cx);
-    let gutter = px(ui::FIELD_GUTTER);
+    let gutter = px(::ui::FIELD_GUTTER);
     let entry = |index: usize, label: &'static str, max| {
         let input = &fields[index];
         let invalid = number(input, max, cx).is_none();
@@ -535,7 +535,7 @@ impl Editor {
             } else {
                 Mode::Draw(None)
             };
-            if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+            if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
                 tab.inspector = false;
             }
             w.focus(&self.focus, cx);
@@ -544,7 +544,7 @@ impl Editor {
                 let input = cx.new(|cx| {
                     InputState::new(w, cx)
                         .default_value(n.to_string())
-                        .validate(|text, _| ui::digits_only(text))
+                        .validate(|text, _| crate::ui::digits_only(text))
                 });
                 cx.subscribe_in(&input, w, |editor, input, event, w, cx| {
                     if let Some(tab) = editor.word()
@@ -594,7 +594,7 @@ impl Editor {
             return;
         }
         tab.table.reset();
-        if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+        if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.inspector = false;
         }
         self.run_word(

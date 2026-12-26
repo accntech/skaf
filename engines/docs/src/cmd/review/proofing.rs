@@ -2,10 +2,10 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
 
-use skaf_docs_layout::Placed;
-use skaf_docs_layout::para::{is_list_item, paragraph_issues, proof_runs};
-use skaf_docs_model::{Block, Document, PARA_WALK_DEPTH, Paragraph, Path, count_chars, count_chars_no_spaces, count_words};
-use skaf_docs_proof::{Issue, IssueKind, Options, ProofLang, suggest_in};
+use layout::Placed;
+use layout::para::{is_list_item, paragraph_issues, proof_runs};
+use document::{Block, Document, PARA_WALK_DEPTH, Paragraph, Path, count_chars, count_chars_no_spaces, count_words};
+use proof::{Issue, IssueKind, Options, ProofLang, suggest_in};
 
 use super::{CmdError, CmdResult, Pos, Selection, Session, StoryRef, Value, json, p, pos_json};
 
@@ -347,7 +347,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use skaf_docs_model::{Table, para_block};
+    use document::{Table, para_block};
 
     #[test]
     fn thesaurus_links_senses_in_both_directions_without_duplicates() {

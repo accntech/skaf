@@ -29,8 +29,8 @@ mod table;
 mod toolbar;
 mod watermark;
 
+use crate::ui::PAGES_WIDTH;
 use skaf_docs::doc::Pos;
-use ui::PAGES_WIDTH;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DocsPanel {
@@ -228,7 +228,7 @@ impl Editor {
             select_page(&mut session, view.page);
         }
         let reveal = (view.page > 0).then_some(stack::Reveal::Page(motion::PageJump::Instant));
-        let wide = !ui::compact_workspace(f32::from(w.viewport_size().width));
+        let wide = !crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         let name = storage
             .path()
             .map(document::name)
@@ -395,7 +395,8 @@ impl Editor {
             return;
         }
         let insert_note = notes::is_insert(id);
-        let compact_note = insert_note && ui::compact_workspace(f32::from(w.viewport_size().width));
+        let compact_note =
+            insert_note && crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         if self.word().is_some_and(|t| t.composition.is_some()) {
             self.end_word_input();
         }
@@ -624,7 +625,7 @@ impl Editor {
         if t.composition.is_some() {
             return false;
         }
-        let narrow = ui::compact_workspace(f32::from(w.viewport_size().width));
+        let narrow = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         if t.session.in_header_footer() && self.focus.is_focused(w) {
             self.run_word("insert.closeHeader", serde_json::json!({}), w, cx);
         } else if t.inspector && (narrow || t.panel == DocsPanel::Find) {
@@ -697,7 +698,7 @@ impl Editor {
             )
             | ToggleContinuous
             | Next(_) => {
-                let narrow = ui::compact_workspace(f32::from(w.viewport_size().width));
+                let narrow = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
                 let focus = self.focus.clone();
                 let Some(t) = self.word_mut() else {
                     return Ok(true);

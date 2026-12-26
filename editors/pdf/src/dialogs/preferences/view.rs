@@ -28,7 +28,7 @@ impl Setup {
         row()
             .gap(px(5.))
             .child(
-                ui::action_button(
+                ::ui::action_button(
                     "reset-section",
                     label,
                     cx.listener(move |e, _, w, cx| {
@@ -80,7 +80,7 @@ impl Setup {
                 .border_b_1()
                 .border_color(c.line)
                 .child(
-                    ui::Button::new("settings-sections", format!("Settings section, {title}"))
+                    ::ui::Button::new("settings-sections", format!("Settings section, {title}"))
                         .track_focus(&self.nav_focus)
                         .outline()
                         .h(px(36.))
@@ -136,13 +136,13 @@ impl Setup {
                         .gap(px(9.))
                         .pl(px(8.))
                         .mb(px(18.))
-                        .child(ui::brand_icon(24.))
+                        .child(::ui::brand_icon(24.))
                         .text_size(px(16.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child("Settings"),
                 )
                 .children(SECTIONS.map(|(section, label, symbol)| {
-                    ui::action_button(
+                    ::ui::action_button(
                         SharedString::from(format!("section-{label}")),
                         label,
                         cx.listener(move |e, _, w, cx| e.select_settings_section(section, w, cx)),
@@ -162,7 +162,7 @@ impl Setup {
                 .when(self.section != About, |s| {
                     s.child(autosave().pl(px(8.)).pt(px(12.)).flex_none())
                 });
-            skaf_ui::smooth_scroll(sections).into_any_element()
+            ::ui::smooth_scroll(sections).into_any_element()
         };
         let available = width.min(916.) - if compact { 24. } else { 216. };
         let panel = PanelView {
@@ -217,7 +217,7 @@ impl Setup {
                                 .relative()
                                 .min_h_0()
                                 .flex_1()
-                                .child(skaf_ui::smooth_scroll_with(
+                                .child(::ui::smooth_scroll_with(
                                     gpui_component::scroll::Scrollbar::bind_scroll_parent(
                                         col()
                                             .id(("settings-content", self.section as usize))

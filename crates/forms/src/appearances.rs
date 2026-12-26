@@ -77,7 +77,7 @@ pub fn with_field_appearances_cached(doc: &Document, cache: &mut FieldAppearance
                 stream
             };
             let draft = target.get_or_insert_with(|| doc.clone());
-            skaf_fonts::shaped_text::store_streams(draft, &mut stream.dict);
+            fonts::shaped_text::store_streams(draft, &mut stream.dict);
             let stream = Object::Ref(draft.add(Object::Stream(stream)));
             let mut normal = Dict::new();
             let replacement = if let Some(state) = state {
@@ -264,14 +264,14 @@ pub fn declares_pdfa(doc: &Document) -> bool {
 }
 
 /// Every field with a widget whose appearance Skaf drew with `?` for a character its font
-/// can't hold (`skaf_fonts::UNDRAWN_MARK`): the field's name and that character, once per
+/// can't hold (`fonts::UNDRAWN_MARK`): the field's name and that character, once per
 /// field.
 pub fn undrawn_fields(doc: &Document) -> Vec<(String, char)> {
     let mut undrawn = Vec::new();
     for field in fields(doc) {
         for widget in field.widgets {
             let object = doc.get(widget.obj);
-            if let Some(character) = object.as_dict().and_then(skaf_fonts::undrawn_mark) {
+            if let Some(character) = object.as_dict().and_then(fonts::undrawn_mark) {
                 undrawn.push((field.name, character));
                 break;
             }

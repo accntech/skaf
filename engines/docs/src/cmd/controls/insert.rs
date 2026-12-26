@@ -1,5 +1,5 @@
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     InlineObject, Pos,
     control::{ContentControl, ControlKind},
     props::{CharProps, NumRef},

@@ -103,7 +103,7 @@ pub fn optimize(doc: &mut Document, settings: &Settings) -> Result<Report, Optim
 }
 pub fn optimize_with_progress(doc: &mut Document, settings: &Settings, progress: &mut dyn FnMut(Stage) -> bool) -> Result<Report, OptimizeError> {
     check_output(doc, settings.compatibility)?;
-    let pages = skaf_annot::page_refs(doc).map_err(|_| OptimizeError::NoPages)?;
+    let pages = annot::page_refs(doc).map_err(|_| OptimizeError::NoPages)?;
     let mut report = Report::default();
     let mut budget = ImageBudget::new(doc);
     if settings.merge_fragments {

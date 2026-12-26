@@ -3,7 +3,7 @@
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Align, Document, StyleKind, StyleSheet, THEME_COLORS,
     props::{Border, BorderStyle, Borders, CharProps, DEFAULT_FONT_SIZE, LineSpacing, ParaProps, Rgb, TextColor},
     styles,
@@ -318,7 +318,7 @@ fn borders(s: &mut Session, args: &Value) -> CmdResult {
 mod tests {
     use super::*;
     use serde_json::json;
-    use skaf_docs_model::Style;
+    use document::Style;
 
     #[test]
     fn inherited_spacing_is_cancelled_without_changing_ancestors() {

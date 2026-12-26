@@ -1,6 +1,6 @@
 //! Built-in templates are assembled in memory and use only styles in the
 //! default document. No starter files or user fonts need to be installed.
-use skaf_docs_model::{
+use document::{
     APPLICATION_NAME, Block, Cell, CharProps, Document, InlineObject, ListKind, Paragraph, PartKind, Table, para_block,
     props::{Align, Border, BorderStyle, Borders, NumRef, Rgb, TabAlign, TabLeader, TabStop, TextColor},
 };
@@ -203,7 +203,7 @@ pub fn sample_document() -> Document {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_layout::{LayoutCache, layout};
+    use layout::{LayoutCache, layout};
 
     #[test]
     fn templates_open_with_content_and_paginate() {

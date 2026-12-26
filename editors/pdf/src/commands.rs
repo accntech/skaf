@@ -27,7 +27,7 @@ fn is_missing(error: &std::io::Error) -> bool {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Pick {
     Open,
-    OpenFormat(skaf_ui::home::Format),
+    OpenFormat(::ui::home::Format),
     Combine,
     Insert,
     Image,

@@ -374,7 +374,7 @@ pub(super) fn targets(
             }
 
             let focus =
-                ui::surface::focus_handle((group.clone(), index).into(), w, cx).tab_stop(true);
+                ::ui::surface::focus_handle((group.clone(), index).into(), w, cx).tab_stop(true);
             let at = match equation {
                 Some(preview) => preview.source_position(check_box.at),
                 None => check_box.at,
@@ -420,7 +420,7 @@ pub(super) fn targets(
                 .block_mouse_except_scroll()
                 .cursor_pointer()
                 .child(indicator)
-                .tooltip(move |_, cx| ui::tooltip(tip, cx))
+                .tooltip(move |_, cx| ::ui::tooltip(tip, cx))
                 .on_click(cx.listener(move |editor, event: &ClickEvent, w, cx| {
                     if let ClickEvent::Mouse(click) = event
                         && (click.down.click_count != 1

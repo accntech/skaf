@@ -20,7 +20,7 @@ impl Editor {
         let Some((pos, _)) = tab.drawing_frame_selection() else {
             return;
         };
-        let reopen = ui::compact_workspace(f32::from(w.viewport_size().width));
+        let reopen = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         tab.shapes.cancel();
         tab.shapes.sample = Some(Sample {
             command,
@@ -116,7 +116,7 @@ mod tests {
     use super::{Rgb, sample_pixel, ui};
     #[test]
     fn sample_bgra_page_coordinates() {
-        let image = ui::raster(2, 1, vec![0, 0, 0, 0, 10, 35, 180, 255]).unwrap();
+        let image = ::ui::raster(2, 1, vec![0, 0, 0, 0, 10, 35, 180, 255]).unwrap();
         assert_eq!(sample_pixel(&image, 0.1, 0.5), Some(Rgb::WHITE));
         assert_eq!(sample_pixel(&image, 0.95, 0.5), Some(Rgb(10, 35, 180)));
         assert_eq!(sample_pixel(&image, 1., 0.5), None);

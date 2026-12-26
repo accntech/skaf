@@ -1,5 +1,6 @@
 //! The Word command bar shares the PDF workspace's navigation and file controls.
 use super::*;
+use crate::ui::{btn, button, flyout, icon, labeled, rule, spacer};
 use font_color::ColorTool;
 use gpui_component::{
     Side,
@@ -13,7 +14,6 @@ use skaf_docs::doc::{
     section::NumFormat,
 };
 use skaf_pdf_engine::UnderlineStyle;
-use ui::{btn, button, flyout, icon, labeled, rule, spacer};
 
 mod lists;
 pub(super) use lists::ListState;
@@ -118,8 +118,8 @@ fn dropdown_button(
     value: String,
     width: f32,
     enabled: bool,
-) -> ui::Button {
-    ui::Button::new(id, format!("{label}, {value}"))
+) -> ::ui::Button {
+    ::ui::Button::new(id, format!("{label}, {value}"))
         .tip(label)
         .outline()
         .enabled(enabled)
@@ -133,7 +133,7 @@ fn dropdown_button(
 }
 
 pub(super) fn font_size_menu(
-    trigger: ui::Button,
+    trigger: ::ui::Button,
     id: WordId,
     size: f32,
     cx: &Context<Editor>,
@@ -202,7 +202,7 @@ fn case_options(
 }
 
 fn case_button(id: &'static str, target: MenuTarget, tab: &WordTab) -> AnyElement {
-    let style = |b: ui::Button| {
+    let style = |b: ::ui::Button| {
         b.size(px(32.)).child(
             div()
                 .text_size(px(14.))
@@ -211,7 +211,7 @@ fn case_button(id: &'static str, target: MenuTarget, tab: &WordTab) -> AnyElemen
         )
     };
     if tab.storage.read_only() {
-        return style(ui::Button::new(id, "Change case").enabled(false)).into_any_element();
+        return style(::ui::Button::new(id, "Change case").enabled(false)).into_any_element();
     }
     let current = tab.last_case;
     let last = CASE_MODES
@@ -241,8 +241,8 @@ fn case_button(id: &'static str, target: MenuTarget, tab: &WordTab) -> AnyElemen
 
 pub(super) fn alignment_buttons(
     active: Align,
-    make_button: impl Fn(&'static str, &'static str, Align) -> ui::Button,
-) -> [ui::Button; 4] {
+    make_button: impl Fn(&'static str, &'static str, Align) -> ::ui::Button,
+) -> [::ui::Button; 4] {
     ALIGNMENT.map(|(label, symbol, id, align)| {
         make_button(label, id, align)
             .selected(active == align)
@@ -405,7 +405,7 @@ impl BorderChoice {
                 }
             },
         )
-        .size(px(ui::TOOL_ICON_SIZE))
+        .size(px(::ui::TOOL_ICON_SIZE))
     }
 }
 
@@ -472,9 +472,9 @@ fn paragraph_button(
     primary: Option<(String, flyout::Action)>,
     menu: impl Fn(PopupMenu, &Entity<flyout::Flyout>) -> PopupMenu + 'static,
 ) -> AnyElement {
-    let style = move |button: ui::Button| button.size(px(32.)).child(glyph);
+    let style = move |button: ::ui::Button| button.size(px(32.)).child(glyph);
     if !enabled {
-        return style(ui::Button::new(id, title).enabled(false)).into_any_element();
+        return style(::ui::Button::new(id, title).enabled(false)).into_any_element();
     }
     let (tip, action) = match primary {
         Some((tip, action)) => (tip, Some(action)),
@@ -515,7 +515,7 @@ pub(super) fn paragraph_buttons(
                 "word-line-spacing"
             },
             SPACING_TITLE,
-            icon("line-spacing", ui::TOOL_ICON_SIZE),
+            icon("line-spacing", ::ui::TOOL_ICON_SIZE),
             enabled,
             None,
             move |menu, state| spacing_options(menu, &spacing_target, &paragraph, Some(state)),
@@ -541,8 +541,8 @@ pub(super) fn paragraph_buttons(
     ]
 }
 
-fn more_button() -> ui::Button {
-    ui::Button::new("word-more", "More formatting").tool_icon("ellipsis", "More formatting")
+fn more_button() -> ::ui::Button {
+    ::ui::Button::new("word-more", "More formatting").tool_icon("ellipsis", "More formatting")
 }
 
 fn menu_icon(name: &str) -> gpui_component::Icon {
@@ -550,14 +550,14 @@ fn menu_icon(name: &str) -> gpui_component::Icon {
 }
 
 pub(super) fn more_height(window: &Window) -> Pixels {
-    use skaf_ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
+    use ::ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
     (window.viewport_size().height - px(TITLEBAR_HEIGHT + TOOLBAR_HEIGHT + 8.)).max(px(32.))
 }
 
 pub(super) fn picker_panel(
     content: impl IntoElement,
     inset: Pixels,
-    back: Option<ui::Button>,
+    back: Option<::ui::Button>,
     cx: &App,
 ) -> Div {
     let surfaces = cx.global::<gpui_component::menu::MenuSurfaces>();
@@ -868,8 +868,8 @@ impl CompactMore {
         });
     }
 
-    fn back_button(self) -> ui::Button {
-        ui::action_button(
+    fn back_button(self) -> ::ui::Button {
+        ::ui::action_button(
             "word-more-back",
             "Back to More formatting",
             move |_, w, cx| {
@@ -880,7 +880,7 @@ impl CompactMore {
         .child(icon("arrow-left", 16.))
     }
 
-    fn back(self) -> ui::Button {
+    fn back(self) -> ::ui::Button {
         self.back_button()
             .w_full()
             .h(BACK_HEIGHT)
@@ -1045,7 +1045,7 @@ fn underline_button(
         .unwrap_or(tab.underline_style);
     if tab.storage.read_only() {
         return row().child(
-            ui::Button::new(toggle, "Underline")
+            ::ui::Button::new(toggle, "Underline")
                 .enabled(false)
                 .size(px(32.))
                 .child(underline::glyph(current)),
@@ -1081,7 +1081,7 @@ pub(super) fn writing_bar(
     tab: &WordTab,
     width: f32,
     pages: bool,
-    c: ui::Colors,
+    c: ::ui::Colors,
     w: &mut Window,
     cx: &mut Context<Editor>,
 ) -> Div {
@@ -1109,7 +1109,7 @@ pub(super) fn writing_bar(
             .selected(selected)
             .enabled(state.enabled)
     };
-    let mut bar = skaf_ui::chrome::toolbar(!medium, c)
+    let mut bar = ::ui::chrome::toolbar(!medium, c)
         .when(
             tight || (table_tools.is_some() && medium && width < 1460.),
             |s| s.gap(px(2.)),

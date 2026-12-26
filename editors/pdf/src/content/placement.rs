@@ -9,7 +9,7 @@ impl Editor {
         self.clear_notice();
         self.select_editor_tool(
             Tool::EditImage,
-            ui::compact_workspace(window.viewport_size().width.into()),
+            crate::ui::compact_workspace(window.viewport_size().width.into()),
             window,
             cx,
         );

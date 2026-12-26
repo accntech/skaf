@@ -1,4 +1,4 @@
-use skaf_docs_model::{Block, Blocks, PARA_WALK_DEPTH};
+use document::{Block, Blocks, PARA_WALK_DEPTH};
 
 use super::cells::{cell, cell_at, grid_cols, row_ends, selected_cells};
 use super::{CmdError, CmdResult, Path, Pos, Selection, Session, StoryRef, Value, sel_result};

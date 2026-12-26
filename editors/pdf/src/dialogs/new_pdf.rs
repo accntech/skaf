@@ -41,8 +41,8 @@ impl NewPdf {
         selected: bool,
         c: Colors,
         cx: &Context<Editor>,
-    ) -> ui::Control {
-        ui::control(id, label, c)
+    ) -> ::ui::Control {
+        ::ui::control(id, label, c)
             .without_pressed_fill()
             .debug_selector(move || id.to_string())
             .role(Role::RadioButton)
@@ -60,7 +60,7 @@ impl NewPdf {
             }))
     }
 
-    fn preset(self, paper: Paper, c: Colors, compact: bool, cx: &Context<Editor>) -> ui::Control {
+    fn preset(self, paper: Paper, c: Colors, compact: bool, cx: &Context<Editor>) -> ::ui::Control {
         let selected = self.paper == paper;
         let option = Self { paper, ..self };
         let (w, h) = option.dimensions();

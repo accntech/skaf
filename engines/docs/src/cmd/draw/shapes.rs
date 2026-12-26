@@ -1,9 +1,9 @@
 use std::{collections::HashSet, sync::Arc};
 
 use serde_json::{Value, json};
-use skaf_docs_geom::Rect;
-use skaf_docs_layout::DocLayout;
-use skaf_docs_model::{
+use units::Rect;
+use layout::DocLayout;
+use document::{
     InlineObject, Pos,
     freeform::{FreePath, Freeform, InkTool},
     para::ShapeKind,

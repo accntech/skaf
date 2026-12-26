@@ -2,7 +2,7 @@
 //! across a paragraph break only when the author and document ranges agree.
 use super::{after, position};
 use crate::Session;
-use skaf_docs_model::{
+use document::{
     Document, Pos, StoryRef,
     para::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK},
 };

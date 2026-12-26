@@ -1,8 +1,8 @@
 //! Paragraph operations must preserve objects, formatting, selection scope
 //! and the distinction between physical deletion and tracked deletion.
 use crate::{Selection, Session};
+use document::{Document, InlineObject, Paragraph, Path, Pos, RevisionKind, StoryRef, para::PAGE_BREAK};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, InlineObject, Paragraph, Path, Pos, RevisionKind, StoryRef, para::PAGE_BREAK};
 
 struct Draft(Session);
 impl Draft {

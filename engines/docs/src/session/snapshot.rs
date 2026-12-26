@@ -2,7 +2,7 @@
 
 use std::sync::PoisonError;
 
-use skaf_docs_model::{Document, InlineObject, StoryRef, math_edit};
+use document::{Document, InlineObject, StoryRef, math_edit};
 
 use super::doc_state::{Selection, doc_bib_style};
 use super::snapshot_types::EditSnapshot;

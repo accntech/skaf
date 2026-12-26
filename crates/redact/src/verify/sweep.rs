@@ -773,7 +773,7 @@ fn sweep_nested_pdf(needles: &[Needle], bytes: &[u8], depth: usize, loc: &str, a
 pub(super) fn sweep_pages(needles: &[Needle], doc: &Document, depth: usize, tag: &str, acc: &mut Acc) {
     let surface = Surface::ExtractedText;
     let mut tally = Tally::default();
-    for (index, page) in skaf_model::pages(doc).into_iter().enumerate() {
+    for (index, page) in model::pages(doc).into_iter().enumerate() {
         acc.scanned(surface);
         let location = format!("{tag}page {}", index + 1);
         let Ok(extracted) = extract_page(doc, &page.dict, &acc.ctx, &[]) else {

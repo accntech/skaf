@@ -1,7 +1,7 @@
 use super::*;
 use crate::CmdError;
+use document::{CharProps, Document, ParaProps, props::Align};
 use serde_json::Value;
-use skaf_docs_model::{CharProps, Document, ParaProps, props::Align};
 
 fn edit(value: &str) -> Session {
     Session::new(Document::from_text(value))
@@ -177,7 +177,7 @@ fn nested_style_validation_reports_wire_paths_and_accepted_values() {
     assert_eq!(para.borders.as_ref().unwrap().outer[0].unwrap().metrics.width, 1.75);
 }
 
-use skaf_docs_model::{
+use document::{
     Rgb, TextColor,
     wordart::{GradStop, TextEffects, TextFill},
 };
@@ -213,10 +213,7 @@ fn invalid_text_fill_fields_do_not_rename_or_partly_format_a_style() {
         assert_eq!(edit.doc.styles.get("Heading1"), Some(&baseline));
     }
     for (value, expected) in [
-        (
-            json!({"type":"solid","color":"AB2455"}),
-            TextFill::Flat(skaf_docs_model::wordart::ColorOpacity { color: Rgb(171, 36, 85), transparency: 0. }),
-        ),
+        (json!({"type":"solid","color":"AB2455"}), TextFill::Flat(document::wordart::ColorOpacity { color: Rgb(171, 36, 85), transparency: 0. })),
         (
             json!({"type":"gradient","angle":47,"stops":stops}),
             TextFill::Gradient { angle: 47., stops: vec![GradStop::new(0., Rgb(52, 75, 104), 0.), GradStop::new(100., Rgb(192, 132, 98), 28.)] },
@@ -281,7 +278,7 @@ fn text_fill_variant_tags_match_the_decoder_in_both_wire_notations() {
     }
     let variants = [
         TextFill::None,
-        TextFill::Flat(skaf_docs_model::wordart::ColorOpacity { color: Rgb(118, 84, 50), transparency: 16. }),
+        TextFill::Flat(document::wordart::ColorOpacity { color: Rgb(118, 84, 50), transparency: 16. }),
         TextFill::Gradient { angle: 137., stops: vec![GradStop::new(0., Rgb(2, 4, 6), 8.), GradStop::new(100., Rgb(11, 13, 15), 17.)] },
     ];
     let stops = json!([{"pos":0,"color":"020406","transparency":8},[100,"0B0D0F",17]]);
@@ -360,7 +357,7 @@ fn undo_eviction_keeps_recent_states_with_shared_resources_and_releases_stale_st
     let sheets = Arc::make_mut(&mut edit.doc.styles);
     let base = sheets.get("Normal").unwrap().clone();
     for i in 0..600 {
-        sheets.upsert(skaf_docs_model::Style {
+        sheets.upsert(document::Style {
             id: format!("Fixture{i}"),
             name: format!("Fixture {i}"),
             based_on: Some("Normal".into()),
@@ -372,7 +369,7 @@ fn undo_eviction_keeps_recent_states_with_shared_resources_and_releases_stale_st
     }
     let lists = Arc::make_mut(&mut edit.doc.numbering);
     for _ in 0..60 {
-        lists.add_list(skaf_docs_model::ListKind::Legal);
+        lists.add_list(document::ListKind::Legal);
     }
     let mut expired = None;
     let mut records = Vec::with_capacity(1000);
@@ -475,7 +472,7 @@ fn an_omitted_frame_lock_survives_geometry_changes_until_explicitly_released() {
     let mut edit = edit("Legend");
     let pos = Pos::body(0, 0);
     edit.doc.para_mut(StoryRef::Body, &pos.path).unwrap().props.frame =
-        Some(skaf_docs_model::props::TextFrame { anchor_lock: Some(true), ..Default::default() });
+        Some(document::props::TextFrame { anchor_lock: Some(true), ..Default::default() });
     run(&mut edit, "para.set", json!({"props":{"frame":{"x":35.,"y":75.,"w":105.}}}));
     let frame = edit.doc.para_at(&pos).unwrap().props.frame.as_ref().unwrap();
     assert_eq!((frame.horizontal.offset, frame.vertical.offset, frame.extent.w, frame.anchor_lock), (35., 75., Some(105.), Some(true)));

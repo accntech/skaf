@@ -43,11 +43,11 @@ impl Setup {
                                 FontWeight::MEDIUM
                             })
                             .text_color(if selected { c.fg } else { c.muted })
-                            .rounded(ui::surface::CONTROL)
+                            .rounded(::ui::surface::CONTROL)
                             .border_1()
                             .focus_visible(|style| style.border_color(c.ring))
                             .when(selected, |tab| {
-                                tab.squircle(ui::surface::CONTROL, c.bg).shadow_sm()
+                                tab.squircle(::ui::surface::CONTROL, c.bg).shadow_sm()
                             })
                             .when(!selected, |tab| tab.hover(|style| style.text_color(c.fg)))
                             .child(icon(glyph, 16.))
@@ -78,7 +78,7 @@ impl Setup {
                 .flex_none()
                 .gap(px(10.))
                 .child(
-                    ui::action_button(
+                    ::ui::action_button(
                         "print-back",
                         "Back",
                         cx.listener(|e, _, w, cx| {
@@ -94,7 +94,7 @@ impl Setup {
                 .child(title("Preview"))
                 .child(spacer())
                 .child(
-                    ui::action_button(
+                    ::ui::action_button(
                         "print-zoom",
                         "Toggle preview zoom",
                         cx.listener(|e, _, _, cx| {
@@ -133,9 +133,9 @@ impl Setup {
                 .flex_none()
                 .gap(px(2.))
                 .child(line)
-                .when(!inset, |col| col.child(skaf_ui::smooth_scroll(file)))
+                .when(!inset, |col| col.child(::ui::smooth_scroll(file)))
         } else {
-            line.child(skaf_ui::smooth_scroll(file.flex_1()))
+            line.child(::ui::smooth_scroll(file.flex_1()))
                 .when(compact && !self.submitting, |r| r.child(self.tabs(c, cx)))
         }
     }

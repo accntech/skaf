@@ -1,7 +1,7 @@
 use super::{COMMAND, enforced, next_region, outside_unchanged, state, typing_pos};
 use crate::{Selection, Session};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, Document, InlineObject, Paragraph, PartKind, Path, Pos, StoryRef, para::OBJ, props::CharProps};
+use document::{Block, Document, InlineObject, Paragraph, PartKind, Path, Pos, StoryRef, para::OBJ, props::CharProps};
 
 mod forms;
 mod policy;
@@ -169,7 +169,7 @@ fn marker(id: u32, group: &str, editor: &str) -> InlineObject {
 fn provision(count: usize) -> Session {
     let text = format!("λ {}Here{} 終", OBJ.to_string().repeat(count), OBJ.to_string().repeat(count));
     let para = Paragraph {
-        runs: vec![skaf_docs_model::para::Run::new(text.len(), CharProps::default())],
+        runs: vec![document::para::Run::new(text.len(), CharProps::default())],
         text,
         objects: (0..count as u32)
             .map(|index| marker(index, "everyone", ""))

@@ -340,7 +340,7 @@ pub(crate) fn append_to(doc: &mut Document, page: ObjRef, entries: &mut Vec<Obje
             d.set(b"Name".to_vec(), Object::name(mark.name()));
             border(&mut d);
             // Drawn upright for the page as displayed, as a stamp is (#2392).
-            let turn = skaf_model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
+            let turn = model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
             if matches!(turn, 90 | 180 | 270) {
                 d.set(b"PCStampRotate".to_vec(), Object::Int(turn));
             }
@@ -355,7 +355,7 @@ pub(crate) fn append_to(doc: &mut Document, page: ObjRef, entries: &mut Vec<Obje
                 d.set(b"PCByLine".to_vec(), PdfString::text(b));
             }
             // The label is drawn for the page as displayed. A later page rotation is a new edit.
-            let turn = skaf_model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
+            let turn = model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
             if matches!(turn, 90 | 180 | 270) {
                 d.set(b"PCStampRotate".to_vec(), Object::Int(turn));
             }
@@ -380,7 +380,7 @@ pub(crate) fn append_to(doc: &mut Document, page: ObjRef, entries: &mut Vec<Obje
             // turned back (see `appearance::build`), so it reads upright as displayed. A stamp
             // with a line is laid out in the displayed box, so it needs the turn too.
             if lined.is_some() || (*image && matches!(clean.as_str(), "Signature" | "Initials")) {
-                let turn = skaf_model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
+                let turn = model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
                 if turn != 0 {
                     d.set(b"PCPictureRotate".to_vec(), Object::Int(turn));
                 }
@@ -460,7 +460,7 @@ pub(crate) fn append_to(doc: &mut Document, page: ObjRef, entries: &mut Vec<Obje
             rich_text(&mut d);
             if !matches!(new.shape, Shape::Callout { .. }) {
                 // The text is laid out for the page as displayed, like a stamp's label.
-                let turn = skaf_model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
+                let turn = model::page_at(doc, new.page).map_or(0, |p| p.rotation(doc));
                 if matches!(turn, 90 | 180 | 270) {
                     d.set(b"PCTextRotate".to_vec(), Object::Int(turn));
                 }
@@ -482,7 +482,7 @@ pub(crate) fn append_to(doc: &mut Document, page: ObjRef, entries: &mut Vec<Obje
     if d.name(b"Subtype") == Some(b"Redact")
         && let Some((what, c)) = appearance::undrawable_text(&d)
     {
-        return Err(AnnotError::Undrawable(skaf_fonts::undrawable_message(what, c)));
+        return Err(AnnotError::Undrawable(fonts::undrawable_message(what, c)));
     }
     refuse_undrawable_thai(d.name(b"Subtype") == Some(b"FreeText"), &new.contents)?;
     let built = build_listed_by(doc, &d, page).ok_or_else(|| AnnotError::Unsupported(new.shape.subtype().into()))?;
@@ -504,7 +504,7 @@ fn attached_file(doc: &mut Document, name: &str, data: &[u8], meta: &Meta) -> Ob
     }
     let stream = [
         (b"Type".as_slice(), Some(Object::name("EmbeddedFile"))),
-        (b"Subtype", skaf_model::mime_for_name(name).map(Object::name)),
+        (b"Subtype", model::mime_for_name(name).map(Object::name)),
         (b"Params", Some(Object::Dict(params))),
     ]
     .into_iter()
@@ -525,7 +525,7 @@ fn attached_file(doc: &mut Document, name: &str, data: &[u8], meta: &Meta) -> Ob
 /// fits inside the padding `pad`, as the appearance lays it out at `size`. Other text, and a box
 /// tall enough already, keep the box they were given.
 fn fit_thai_ink(tb: [f64; 4], turn: i64, text: &str, size: f64, pad: f64) -> [f64; 4] {
-    if !text.chars().any(skaf_fonts::shaped_text::is_thai) {
+    if !text.chars().any(fonts::shaped_text::is_thai) {
         return tb;
     }
     let mut rect = normalize(tb);

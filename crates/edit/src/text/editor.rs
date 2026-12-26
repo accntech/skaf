@@ -1,7 +1,7 @@
 use super::{
     BlockStyle, DecodeBudget, Dict, Document, EditError, MAX_TYPE3_GLYPHS, Object, TextLine, TextSession, page_dict, rewrite_block_from, text_lines,
 };
-use skaf_fonts::{embedding, pdf};
+use fonts::{embedding, pdf};
 use std::collections::{HashMap, HashSet};
 /// An embedded source font or an approved bundled document-font choice.
 /// Source bytes stay in memory and are never installed or copied into another document.
@@ -71,7 +71,7 @@ pub fn text_editor_fonts(doc: &Document, page: usize) -> Result<Vec<TextEditorFo
         }
     }
     output.extend(extras);
-    if let Some(face) = skaf_fonts::document_thai_font().filter(|f| f.bytes.len() <= left) {
+    if let Some(face) = fonts::document_thai_font().filter(|f| f.bytes.len() <= left) {
         output.push(TextEditorFont { choice_only: true, face: face.family.into(), resource: builtin_thai_choice(&fonts), bytes: face.bytes.to_vec() })
     }
     Ok(output)

@@ -1,8 +1,6 @@
 //! Regression cases for the page-fit command and its document history.
 use crate::{CmdError, Session};
-use serde_json::{Value, json};
-use skaf_docs_layout::{DECOR_STORY, Placed};
-use skaf_docs_model::{
+use document::{
     Block, Blocks, Document, FitState, InlineObject, Paragraph, PartKind, Pos, StoryRef, Style, StyleKind, Table,
     para::{NoteKind, PAGE_BREAK, ShapeKind},
     para_block,
@@ -10,6 +8,8 @@ use skaf_docs_model::{
     section::{LineNumbering, PageVAlign},
     styles::TableStyleParts,
 };
+use layout::{DECOR_STORY, Placed};
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const FIT: &str = "layout.fitOnePage";
@@ -78,7 +78,7 @@ fn all_paragraphs(file: &mut Session, mut change: impl FnMut(&mut Paragraph)) {
 }
 
 fn first(file: &mut Session) -> &mut Paragraph {
-    file.doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(0)).unwrap()
+    file.doc.para_mut(StoryRef::Body, &document::Path::top(0)).unwrap()
 }
 
 fn set_font(file: &mut Session, points: f32, mark: bool) {
@@ -117,7 +117,7 @@ fn spill_margin(file: &mut Session) {
     let last = file.doc.body.len() - 1;
     let before = file.doc.body[last].as_para().unwrap().props.space_before.unwrap_or_default();
     let mut place = |tics: u32| {
-        let p = file.doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(last)).unwrap();
+        let p = file.doc.para_mut(StoryRef::Body, &document::Path::top(last)).unwrap();
         p.props.space_before = Some(before + tics as f32 / 2.);
         invalidated(file);
         pages(file)
@@ -173,7 +173,7 @@ fn manual_section_and_paragraph_breaks_cannot_be_shrunk_away() {
             .enumerate()
     {
         if index == 1 {
-            let paragraph = file.doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(1)).unwrap();
+            let paragraph = file.doc.para_mut(StoryRef::Body, &document::Path::top(1)).unwrap();
             paragraph.props.page_break_before = Some(true);
             invalidated(&mut file);
         } else if index == 2 {
@@ -391,7 +391,7 @@ fn a_trial_cannot_leave_editable_body_and_table_text_below_the_readability_floor
     invalidated(&mut box_file);
     assert_eq!(pages(&mut box_file), 2);
     let _ = box_file.run(FIT, &font_args(1.));
-    let text = box_file.doc.para(StoryRef::part(part), &skaf_docs_model::Path::top(0)).unwrap();
+    let text = box_file.doc.para(StoryRef::part(part), &document::Path::top(0)).unwrap();
     assert!(text.runs[0].props.size.unwrap() >= 8.5);
 
     for style in [false, true] {

@@ -2984,7 +2984,7 @@ fn drawings_resize_by_scaling_their_strokes() {
 #[test]
 fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     let mut doc = fixture();
-    let mark = |doc: &Document, i: usize| skaf_fonts::undrawn_mark(&list(doc, 0)[i]);
+    let mark = |doc: &Document, i: usize| fonts::undrawn_mark(&list(doc, 0)[i]);
     let mut boxed = new(0, Shape::TextBox { rect: [100.0, 600.0, 300.0, 650.0], font_size: 12.0 });
     boxed.contents = "签名 Ada".into();
     let t = add_annotation(&mut doc, &boxed, &meta("t")).unwrap();
@@ -3061,7 +3061,7 @@ fn comment_text_the_standard_fonts_cannot_draw_is_kept_and_marked() {
     assert!(shown.get(b).as_dict().unwrap().contains(b"AP"), "displayed anyway");
     assert!(!doc.get(b).as_dict().unwrap().contains(b"AP"), "the document itself is unchanged");
     set_appearance(&mut doc, b).unwrap();
-    assert_eq!(doc.get(b).as_dict().and_then(skaf_fonts::undrawn_mark), Some('欢'));
+    assert_eq!(doc.get(b).as_dict().and_then(fonts::undrawn_mark), Some('欢'));
     // Kept through a save.
     let doc = reopen(&doc);
     assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "签名");
@@ -4238,10 +4238,10 @@ fn new_text_is_fitted_with_the_border_the_box_is_drawn_with() {
 /// with its widths for wrapping; any other font stays Helvetica.
 #[test]
 fn free_text_da_fonts_draw_in_their_standard_face() {
-    use skaf_fonts::Std14;
+    use fonts::Std14;
     let width = 120.0 - 2.0 * 2.0;
     let words = "iiiiiiiiii iiiiiiiiii";
-    let lines = |face: Std14| skaf_fonts::wrap_with(words, 12.0, width, |s, z| face.text_width(s, z)).len();
+    let lines = |face: Std14| fonts::wrap_with(words, 12.0, width, |s, z| face.text_width(s, z)).len();
     assert_eq!((lines(Std14::Helvetica), lines(Std14::Courier)), (1, 2), "the case tells the faces apart");
     for (da, base, key, n) in [
         ("0 g /Cour 12 Tf", "Courier", "/Cour 12 Tf", 2),
@@ -4269,7 +4269,7 @@ fn thai_in_a_times_text_box_keeps_times_for_the_rest() {
     let (ap, fonts) = display_of(annot);
     assert!(!ap.contains("/Helv"), "{ap}");
     assert!(base_fonts(&fonts).contains(&"Times-Roman".to_string()), "{fonts:?}");
-    if skaf_fonts::document_thai_font().is_none() {
+    if fonts::document_thai_font().is_none() {
         return;
     }
     assert!(ap.contains("/PCTh1 ") && !ap.contains('?'), "the Thai is shaped: {ap}");
@@ -4452,7 +4452,7 @@ fn new_text_refits_the_box_in_its_drawn_face_and_size() {
 /// (ISO 32000-2 Table 177).
 #[test]
 fn a_colour_or_size_change_keeps_the_drawn_face() {
-    use skaf_fonts::Std14;
+    use fonts::Std14;
     let doc = |da: &str| {
         let annot = format!("<< /Type /Annot /Subtype /FreeText /Rect [45 500 300 700] /Contents (Hi) /DA ({da}) >>");
         document_of(&[
@@ -4757,7 +4757,7 @@ fn summaries_give_a_callouts_points_and_text_box() {
 }
 
 /// A callout whose text box can't be read (no `/RD`, a negative inset, or no box left inside
-/// `/Rect`) lists no points either, as `skaf_render::inspect` does: `set_points` refuses it.
+/// `/Rect`) lists no points either, as `render::inspect` does: `set_points` refuses it.
 #[test]
 fn summaries_give_no_callout_points_without_a_text_box() {
     for rd in [None, Some([-1.0, 0.0, 0.0, 0.0]), Some([0.0, 0.0, 0.0, 1000.0])] {
@@ -5539,7 +5539,7 @@ fn text_markup_whose_quads_reach_past_its_rect_is_drawn_over_them() {
 }
 
 /// The box widens over the quads the markup is drawn over, read as every `/QuadPoints` reader
-/// reads them (`skaf_geom::quad_points::usable_quads`): an indirect array or entry is
+/// reads them (`geom::quad_points::usable_quads`): an indirect array or entry is
 /// followed, and a malformed quad or trailing partial one is skipped while the others still widen
 /// the box, so what is drawn is not cut to `/Rect`.
 #[test]
@@ -5874,7 +5874,7 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
         Shape::Typewriter { rect: [100.0, 700.0, 300.0, 716.0], font_size: 24.0 },
         Shape::TextBox { rect: [100.0, 400.0, 400.0, 430.0], font_size: 30.0 },
     ];
-    if skaf_fonts::document_thai_font().is_none() {
+    if fonts::document_thai_font().is_none() {
         for shape in shapes {
             let err = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap_err();
             assert!(matches!(&err, AnnotError::Undrawable(m) if m.contains("Thai") && m.contains("CRAFT_FONTS_DIR")), "{err:?}");
@@ -5885,13 +5885,13 @@ fn thai_in_fill_sign_text_and_text_boxes_is_drawn_from_the_thai_face() {
         assert_eq!(text(&list(&doc, 0)[t], b"Contents"), "hello");
         return;
     }
-    let reach = skaf_fonts::shaped_text::thai_reach;
+    let reach = fonts::shaped_text::thai_reach;
     let (lo, hi) = (reach("ฎู").unwrap()[0], reach("น้ำ").unwrap()[1]);
     for (shape, size) in shapes.into_iter().zip([24.0, 30.0]) {
         let t = add_annotation(&mut doc, &item(shape), &meta("t")).unwrap();
         let doc = reopen(&doc);
         let d = &list(&doc, 0)[t];
-        assert_eq!((text(d, b"Contents").as_str(), skaf_fonts::undrawn_mark(d)), (thai, None));
+        assert_eq!((text(d, b"Contents").as_str(), fonts::undrawn_mark(d)), (thai, None));
         let content = ap_content(&doc, d);
         assert!(!content.contains('?') && content.contains("/PCTh1 "), "{content}");
         // The glyphs and the text they stand for are objects of the saved file.

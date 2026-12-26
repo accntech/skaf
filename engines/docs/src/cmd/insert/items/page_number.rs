@@ -3,7 +3,7 @@ use super::{add_field, make_field};
 use crate::cmd::insert::header_footer::shown_or_create_hf_part;
 use crate::{CmdResult, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Document, InlineObject, Paragraph, PartKind, StoryRef, para_block,
     props::{Align, CharProps},
     table::{Cell, Row},
@@ -189,7 +189,7 @@ pub(in crate::cmd::insert) fn page_number(s: &mut Session, args: &Value) -> CmdR
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{para::ShapeKind, table::Table};
+    use document::{para::ShapeKind, table::Table};
 
     #[test]
     fn page_scan_protects_fields_below_the_header_paragraph() {

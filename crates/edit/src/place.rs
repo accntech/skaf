@@ -1,8 +1,8 @@
 use super::marks::{MarkKind, matrix_number};
 use super::{Dict, Document, EditError, ObjRef, Object, Stream};
 
-pub(crate) fn page_list(doc: &Document) -> Vec<skaf_model::Page> {
-    skaf_model::pages(doc)
+pub(crate) fn page_list(doc: &Document) -> Vec<model::Page> {
+    model::pages(doc)
 }
 
 pub(crate) fn check(pages: &[usize], count: usize) -> Result<(), EditError> {
@@ -13,7 +13,7 @@ pub(crate) fn check(pages: &[usize], count: usize) -> Result<(), EditError> {
 }
 
 /// The page's `/Contents` as a list of stream references (inline content is promoted).
-pub(crate) fn contents(doc: &mut Document, page: &skaf_model::Page) -> Result<Vec<Object>, EditError> {
+pub(crate) fn contents(doc: &mut Document, page: &model::Page) -> Result<Vec<Object>, EditError> {
     let current = doc.get(page.obj);
     let Some(item) = current.as_dict().and_then(|dict| dict.get(b"Contents")) else {
         return Ok(Vec::new());
@@ -29,7 +29,7 @@ pub(crate) fn contents(doc: &mut Document, page: &skaf_model::Page) -> Result<Ve
 }
 
 /// Add Skaf's standard resources requested by the mark body.
-pub(crate) fn add_resources(doc: &mut Document, page: &skaf_model::Page, opacity: Option<f64>, content: Option<&[u8]>) -> Result<(), EditError> {
+pub(crate) fn add_resources(doc: &mut Document, page: &model::Page, opacity: Option<f64>, content: Option<&[u8]>) -> Result<(), EditError> {
     let mut faces = vec![(b"PCHelv".to_vec(), "Helvetica")];
     if let Some(content) = content {
         for (resource, base) in [(b"PCTimes".as_slice(), "Times-Roman"), (b"PCCour", "Courier")] {
@@ -42,7 +42,7 @@ pub(crate) fn add_resources(doc: &mut Document, page: &skaf_model::Page, opacity
 }
 
 /// The effective font dictionary, which can be inherited.
-pub(crate) fn page_fonts(doc: &Document, page: &skaf_model::Page) -> Dict {
+pub(crate) fn page_fonts(doc: &Document, page: &model::Page) -> Dict {
     let resources = page.dict.get(b"Resources").map(|raw| doc.resolve(raw));
     resources.as_deref().and_then(Object::as_dict).map_or_else(Dict::new, |resources| copied_dict(doc, resources, b"Font"))
 }
@@ -75,7 +75,7 @@ pub(crate) fn copied_dict(doc: &Document, parent: &Dict, key: &[u8]) -> Dict {
     resolved.as_deref().unwrap_or(raw).as_dict().cloned().unwrap_or_default()
 }
 
-pub(crate) fn edit_resources(doc: &mut Document, page: &skaf_model::Page, edit: impl FnOnce(&Document, &mut Dict)) -> Result<(), EditError> {
+pub(crate) fn edit_resources(doc: &mut Document, page: &model::Page, edit: impl FnOnce(&Document, &mut Dict)) -> Result<(), EditError> {
     let mut resources = copied_dict(doc, &page.dict, b"Resources");
     edit(doc, &mut resources);
     doc.update_dict(page.obj, |dict| dict.set(b"Resources".to_vec(), Object::Dict(resources)))?;
@@ -83,7 +83,7 @@ pub(crate) fn edit_resources(doc: &mut Document, page: &skaf_model::Page, edit: 
 }
 
 /// Add `fonts` to a copy of the page's resources.
-pub(crate) fn add_page_fonts(doc: &mut Document, page: &skaf_model::Page, fonts: &Dict) -> Result<(), EditError> {
+pub(crate) fn add_page_fonts(doc: &mut Document, page: &model::Page, fonts: &Dict) -> Result<(), EditError> {
     edit_resources(doc, page, |doc, resources| {
         let mut entries = copied_dict(doc, resources, b"Font");
         for (name, font) in fonts.iter() {
@@ -94,12 +94,7 @@ pub(crate) fn add_page_fonts(doc: &mut Document, page: &skaf_model::Page, fonts:
 }
 
 /// Add known faces and an optional opacity state.
-pub(crate) fn add_page_resources(
-    doc: &mut Document,
-    page: &skaf_model::Page,
-    opacity: Option<f64>,
-    faces: &[(Vec<u8>, &str)],
-) -> Result<(), EditError> {
+pub(crate) fn add_page_resources(doc: &mut Document, page: &model::Page, opacity: Option<f64>, faces: &[(Vec<u8>, &str)]) -> Result<(), EditError> {
     edit_resources(doc, page, |doc, resources| {
         let mut fonts = copied_dict(doc, resources, b"Font");
         for (name, base) in faces {
@@ -347,7 +342,7 @@ impl IsolationScan {
 
 /// Put a mark's content on a page: behind (with the behind-marks at the start) or on top
 /// (appended, after wrapping the original content in q/Q).
-pub(crate) fn place(doc: &mut Document, page: &skaf_model::Page, kind: MarkKind, content: Vec<u8>, behind: bool) -> Result<ObjRef, EditError> {
+pub(crate) fn place(doc: &mut Document, page: &model::Page, kind: MarkKind, content: Vec<u8>, behind: bool) -> Result<ObjRef, EditError> {
     let mark = place_tagged(doc, page, kind.tag(), content, behind)?;
     #[cfg(test)]
     fail_after_mark_placement(kind)?;
@@ -357,18 +352,18 @@ pub(crate) fn place(doc: &mut Document, page: &skaf_model::Page, kind: MarkKind,
 /// Put a mark's content on a page in the place of the stream at `at` in its `/Contents`: an
 /// earlier mark of the same kind, which drew there in the state the content before it leaves, so
 /// the new one needs no wrapper and keeps the old one's place among the page's other marks.
-pub(crate) fn place_at(doc: &mut Document, page: &skaf_model::Page, index: usize, kind: MarkKind, content: Vec<u8>) -> Result<ObjRef, EditError> {
+pub(crate) fn place_at(doc: &mut Document, page: &model::Page, index: usize, kind: MarkKind, content: Vec<u8>) -> Result<ObjRef, EditError> {
     put_mark(doc, page, index, kind, &content, true)
 }
 
 /// Put a mark's content on a page at `at` in its `/Contents`, before the stream there (at the end
 /// when `at` is the list's length): a second stream of a mark [`place_at`] put in an earlier one's
 /// place, so the two keep that place together.
-pub(crate) fn insert_at(doc: &mut Document, page: &skaf_model::Page, index: usize, kind: MarkKind, content: Vec<u8>) -> Result<ObjRef, EditError> {
+pub(crate) fn insert_at(doc: &mut Document, page: &model::Page, index: usize, kind: MarkKind, content: Vec<u8>) -> Result<ObjRef, EditError> {
     put_mark(doc, page, index, kind, &content, false)
 }
 
-fn put_mark(doc: &mut Document, page: &skaf_model::Page, index: usize, kind: MarkKind, content: &[u8], replace: bool) -> Result<ObjRef, EditError> {
+fn put_mark(doc: &mut Document, page: &model::Page, index: usize, kind: MarkKind, content: &[u8], replace: bool) -> Result<ObjRef, EditError> {
     let count = read_contents(doc, page, <[Object]>::len);
     if index > count || (replace && index == count) {
         return Err(EditError::Invalid("the mark to replace is no longer on the page".into()));
@@ -414,7 +409,7 @@ fn fail_after_mark_placement(kind: MarkKind) -> Result<(), EditError> {
 /// content that leaves state set is wrapped in q/Q, once. Any known unfinished marked-content
 /// sequences are closed at the end too, so hidden optional content cannot hide the new mark; when
 /// their number is unknown, nothing is placed on top. Returns the new content stream.
-pub(crate) fn place_tagged(doc: &mut Document, page: &skaf_model::Page, tag: &str, content: Vec<u8>, behind: bool) -> Result<ObjRef, EditError> {
+pub(crate) fn place_tagged(doc: &mut Document, page: &model::Page, tag: &str, content: Vec<u8>, behind: bool) -> Result<ObjRef, EditError> {
     place_tagged_sized(doc, page, tag, content, behind, false)
 }
 
@@ -422,7 +417,7 @@ pub(crate) fn place_tagged(doc: &mut Document, page: &skaf_model::Page, tag: &st
 /// content that cannot be read precisely is, instead of refusing the mark.
 fn place_tagged_sized(
     doc: &mut Document,
-    page: &skaf_model::Page,
+    page: &model::Page,
     tag: &str,
     content: Vec<u8>,
     behind: bool,
@@ -432,7 +427,7 @@ fn place_tagged_sized(
     write_layer(doc, page, Stream::flate(tagged(tag), &content), layout)
 }
 
-pub(crate) fn place_stream_on_top(doc: &mut Document, page: &skaf_model::Page, stream: Stream) -> Result<ObjRef, EditError> {
+pub(crate) fn place_stream_on_top(doc: &mut Document, page: &model::Page, stream: Stream) -> Result<ObjRef, EditError> {
     let layout = read_contents(doc, page, |entries| Layer::of(doc, entries, false, false))?;
     write_layer(doc, page, stream, layout)
 }
@@ -485,7 +480,7 @@ impl Layer {
     }
 }
 
-fn write_layer(doc: &mut Document, page: &skaf_model::Page, stream: Stream, layout: Layer) -> Result<ObjRef, EditError> {
+fn write_layer(doc: &mut Document, page: &model::Page, stream: Stream, layout: Layer) -> Result<ObjRef, EditError> {
     let mut list = contents(doc, page)?;
     let reference = doc.add(Object::Stream(stream));
     let entry = Object::Ref(reference);
@@ -516,7 +511,7 @@ fn write_layer(doc: &mut Document, page: &skaf_model::Page, stream: Stream, layo
 /// Draw `ops`, written for the space whose CTM is `ctm`, on top of everything on `page`, tagged
 /// `Edited`. A rewritten invisible paragraph goes here when [`revealed_under_paint`]: an OCR
 /// layer written before the scan image it lies under would keep the revealed text hidden (#3973).
-pub(crate) fn draw_on_top(doc: &mut Document, page: &skaf_model::Page, ctm: [f64; 6], ops: &[craft_pdf::cos::content::Op]) -> Result<(), EditError> {
+pub(crate) fn draw_on_top(doc: &mut Document, page: &model::Page, ctm: [f64; 6], ops: &[craft_pdf::cos::content::Op]) -> Result<(), EditError> {
     if ops.is_empty() {
         return Ok(());
     }
@@ -609,7 +604,7 @@ fn too_deep_on_top() -> EditError {
 
 /// The refusal [`place_tagged`] gives for a mark on top of `page`, checked before an edit changes
 /// anything (removing old marks, adding resources) so a refused edit leaves the document as it was.
-pub(crate) fn check_on_top(doc: &Document, page: &skaf_model::Page) -> Result<(), EditError> {
+pub(crate) fn check_on_top(doc: &Document, page: &model::Page) -> Result<(), EditError> {
     match read_contents(doc, page, |entries| isolation(doc, entries)) {
         Isolation::TooDeep => Err(too_deep_on_top()),
         Isolation::TooLarge => Err(too_large_on_top()),
@@ -618,11 +613,11 @@ pub(crate) fn check_on_top(doc: &Document, page: &skaf_model::Page) -> Result<()
 }
 
 /// The streams of a page's /Contents, read without changing the document.
-pub(crate) fn content_list(doc: &Document, page: &skaf_model::Page) -> Vec<Object> {
+pub(crate) fn content_list(doc: &Document, page: &model::Page) -> Vec<Object> {
     read_contents(doc, page, <[Object]>::to_vec)
 }
 
-fn read_contents<T>(doc: &Document, page: &skaf_model::Page, read: impl FnOnce(&[Object]) -> T) -> T {
+fn read_contents<T>(doc: &Document, page: &model::Page, read: impl FnOnce(&[Object]) -> T) -> T {
     let source = doc.get(page.obj);
     let Some(contents) = source.as_dict().and_then(|dict| dict.get(b"Contents")) else { return read(&[]) };
     let indirect = contents.as_ref().map(|reference| doc.get(reference));
@@ -633,7 +628,7 @@ fn read_contents<T>(doc: &Document, page: &skaf_model::Page, read: impl FnOnce(&
 /// Put content tagged `tag` first inside the q/Q wrapper, so it applies to the page's original
 /// content and nothing else (a header's shrink). A page without a wrapper has no original content
 /// on it and is left alone. Returns the new content stream, if one was placed.
-pub(crate) fn place_inside_wrapper(doc: &mut Document, page: &skaf_model::Page, tag: &str, content: Vec<u8>) -> Result<Option<ObjRef>, EditError> {
+pub(crate) fn place_inside_wrapper(doc: &mut Document, page: &model::Page, tag: &str, content: Vec<u8>) -> Result<Option<ObjRef>, EditError> {
     let Some(open) = read_contents(doc, page, |entries| first_wrapper(doc, entries)) else { return Ok(None) };
     let mut entries = contents(doc, page)?;
     let stream = Stream::flate(tagged(tag), &content);
@@ -653,7 +648,7 @@ pub(crate) fn first_wrapper(doc: &Document, list: &[Object]) -> Option<usize> {
 /// it away); the original content is wrapped in q/Q first. Used for applied redaction boxes.
 /// Returns the new content stream.
 pub fn stamp(doc: &mut Document, page: usize, tag: &str, content: Vec<u8>) -> Result<ObjRef, EditError> {
-    stamp_with_fonts(doc, page, tag, &mut skaf_fonts::TextPlan::default(), |_| content)
+    stamp_with_fonts(doc, page, tag, &mut fonts::TextPlan::default(), |_| content)
 }
 
 /// Draw the content `make` builds on top of a page, with standard Helvetica as `/PCHelv` and
@@ -666,8 +661,8 @@ pub fn stamp_with_fonts(
     doc: &mut Document,
     page: usize,
     tag: &str,
-    plan: &mut skaf_fonts::TextPlan,
-    make: impl FnOnce(&skaf_fonts::TextPlan) -> Vec<u8>,
+    plan: &mut fonts::TextPlan,
+    make: impl FnOnce(&fonts::TextPlan) -> Vec<u8>,
 ) -> Result<ObjRef, EditError> {
     stamp_sized(doc, page, tag, plan, make, false)
 }
@@ -676,15 +671,15 @@ pub fn stamp_with_fonts(
 /// so a page too large to check for open marked content (see [`stamp`]) still takes the box, with
 /// the original content wrapped whole, rather than failing the whole redaction.
 pub fn stamp_redaction(doc: &mut Document, page: usize, tag: &str, content: Vec<u8>) -> Result<ObjRef, EditError> {
-    stamp_sized(doc, page, tag, &mut skaf_fonts::TextPlan::default(), |_| content, true)
+    stamp_sized(doc, page, tag, &mut fonts::TextPlan::default(), |_| content, true)
 }
 
 fn stamp_sized(
     doc: &mut Document,
     page: usize,
     tag: &str,
-    plan: &mut skaf_fonts::TextPlan,
-    make: impl FnOnce(&skaf_fonts::TextPlan) -> Vec<u8>,
+    plan: &mut fonts::TextPlan,
+    make: impl FnOnce(&fonts::TextPlan) -> Vec<u8>,
     wrap_large: bool,
 ) -> Result<ObjRef, EditError> {
     let mut page = page_list(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))?;
@@ -703,7 +698,7 @@ fn stamp_sized(
 }
 
 /// Add the plan's fonts, sharing already built Type3 objects on later pages.
-pub fn add_type3_fonts(doc: &mut Document, page: usize, plan: &mut skaf_fonts::TextPlan) -> Result<(), EditError> {
+pub fn add_type3_fonts(doc: &mut Document, page: usize, plan: &mut fonts::TextPlan) -> Result<(), EditError> {
     if plan.fonts.is_empty() {
         return Ok(());
     }
@@ -711,7 +706,7 @@ pub fn add_type3_fonts(doc: &mut Document, page: usize, plan: &mut skaf_fonts::T
     register_type3(doc, &page, plan)
 }
 
-fn register_type3(doc: &mut Document, page: &skaf_model::Page, plan: &mut skaf_fonts::TextPlan) -> Result<(), EditError> {
+fn register_type3(doc: &mut Document, page: &model::Page, plan: &mut fonts::TextPlan) -> Result<(), EditError> {
     let mut resources = copied_dict(doc, &page.dict, b"Resources");
     let mut fonts = copied_dict(doc, &resources, b"Font");
     for planned in &mut plan.fonts {

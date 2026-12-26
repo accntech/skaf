@@ -1,7 +1,7 @@
 use super::*;
+use ::ui::{Button, action_button, field, input_height};
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use serde_json::{Value, json};
-use skaf_ui::{Button, action_button, field, input_height};
 
 mod actions;
 mod formatting;
@@ -158,7 +158,7 @@ impl Editor {
             _ => (None, None),
         };
         let contents = if let Some(label) = active_tab {
-            ui::tabs::reveal((label, document), contents).into_any_element()
+            ::ui::tabs::reveal((label, document), contents).into_any_element()
         } else {
             contents.into_any_element()
         };
@@ -193,7 +193,7 @@ impl Editor {
                                     .tool_icon("chevron-left", "Insert table"),
                                 );
                             }
-                            row.child(ui::btn(
+                            row.child(crate::ui::btn(
                                 "word-panel-back",
                                 "chevron-left",
                                 if matches!(panel, Watermark | PageColor | PageBorders) {
@@ -232,7 +232,7 @@ impl Editor {
                                 }),
                         )
                         .child(
-                            ui::btn(
+                            crate::ui::btn(
                                 "word-panel-close",
                                 "x",
                                 "Close panel",
@@ -244,7 +244,7 @@ impl Editor {
                 )
             })
             .when(
-                cropping && !ui::compact_workspace(f32::from(window.viewport_size().width)),
+                cropping && !crate::ui::compact_workspace(f32::from(window.viewport_size().width)),
                 |root| {
                     root.child(
                         div()
@@ -279,7 +279,7 @@ impl Editor {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(skaf_ui::smooth_scroll_with(
+                    .child(::ui::smooth_scroll_with(
                         col()
                             .id(("word-inspector-scroll", panel as usize))
                             .debug_selector(|| "word-inspector-scroll".into())

@@ -1,4 +1,4 @@
-//! skaf-annot — comments (annotations), ISO 32000-2 §12.5, execution plan M5.1–M5.3.
+//! annot — comments (annotations), ISO 32000-2 §12.5, execution plan M5.1–M5.3.
 //!
 //! Builders for the comment types Acrobat's commenting tools create (sticky note, highlight,
 //! underline, strikethrough, squiggly, rectangle, oval, line/arrow, freehand ink, text box),
@@ -6,7 +6,7 @@
 //! change its text, recolour, move, resize and delete.
 //!
 //! Addressing: a comment is `(page, index)`, its position in the page's `/Annots` array, which
-//! is what `skaf_render::Annotation::index` reports. Inline annotation dictionaries are
+//! is what `render::Annotation::index` reports. Inline annotation dictionaries are
 //! promoted to indirect objects when they are edited (replies need a reference to point at).
 //!
 //! Every edit mutates a `craft_pdf::cos::Document` (copy-on-write); callers snapshot it first

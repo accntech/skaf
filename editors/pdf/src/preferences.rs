@@ -3,9 +3,9 @@ mod storage;
 pub(crate) mod theme;
 
 use crate::saving::{Destination, IMAGE_DPI, ImageKind};
+use ::ui::color::parse_hex;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
-use skaf_ui::color::parse_hex;
 use std::path::PathBuf;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

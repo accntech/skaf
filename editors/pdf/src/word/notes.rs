@@ -233,7 +233,7 @@ pub(super) fn targets(
                 .cursor_pointer()
                 .when(selected, |marker| marker.bg(rgba(0x4094ff44)))
                 .hover(|marker| marker.bg(rgba(0x4094ff33)))
-                .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
+                .tooltip(move |_, cx| ::ui::tooltip(label.clone(), cx))
                 .on_click(cx.listener(move |editor, event: &ClickEvent, w, cx| {
                     if let ClickEvent::Mouse(click) = event
                         && (click.down.click_count != 1
@@ -333,7 +333,7 @@ impl Editor {
         tab.view.page = caret.page;
         tab.reveal = Some(stack::Reveal::Caret);
         if tab.panel == DocsPanel::Notes
-            && ui::compact_workspace(f32::from(w.viewport_size().width))
+            && crate::ui::compact_workspace(f32::from(w.viewport_size().width))
         {
             tab.inspector = false;
         }

@@ -1,5 +1,5 @@
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Pos,
     math::{Arg, MClass, math_class, parse_linear},
     math_edit::{self as me, MathPos, TypeStyle},
@@ -87,7 +87,7 @@ pub(super) fn structure(editor: &mut Session, request: &Value) -> CmdResult {
         if !math.linear {
             return Ok(me::insert_nodes(&mut math.nodes, &editing.pos, nodes));
         }
-        let linear = skaf_docs_model::math::to_linear(&nodes);
+        let linear = document::math::to_linear(&nodes);
         let next = me::insert_text(&mut math.nodes, &editing.pos, &linear, TypeStyle::default());
         literal(&mut math.nodes);
         Ok(next)

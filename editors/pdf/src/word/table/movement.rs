@@ -265,7 +265,7 @@ impl WordTab {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(skaf_ui::move_handle(moving)),
+                    .child(::ui::move_handle(moving)),
             );
         }
         if let Some(h) = corner {

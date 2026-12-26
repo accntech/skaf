@@ -241,7 +241,7 @@ fn select_index(editor: &mut Session, args: &Value) -> CmdResult {
 }
 
 fn change_shape(editor: &mut Session, args: &Value) -> CmdResult {
-    use skaf_docs_model::para::ShapeKind;
+    use document::para::ShapeKind;
     let replacement = args
         .get("kind")
         .map(ShapeKind::deserialize)

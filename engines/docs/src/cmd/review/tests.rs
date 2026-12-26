@@ -1,7 +1,7 @@
 //! Review behavior through editor commands and round-trip fixtures.
 use crate::{Selection, Session};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Paragraph, Path, Pos, StoryRef};
+use document::{Document, Paragraph, Path, Pos, StoryRef};
 
 mod comments;
 mod rendering;

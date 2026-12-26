@@ -2,7 +2,7 @@
 //! for their UTF-8 width even when the markers have no visible width.
 use super::{Mode, enforced};
 use crate::{CmdError, Selection, Session};
-use skaf_docs_model::{Document, InlineObject, Path, PermRange, Pos, StoryRef, para::OBJ, props::CharProps};
+use document::{Document, InlineObject, Path, PermRange, Pos, StoryRef, para::OBJ, props::CharProps};
 use std::collections::HashSet;
 
 const WIDTH: usize = OBJ.len_utf8();
@@ -64,7 +64,7 @@ fn free_id(doc: &Document) -> Result<u32, CmdError> {
     }
     let mut used = Vec::new();
     markers(&mut |id| used.push(id));
-    skaf_docs_model::free_id(highest, used.into_iter(), 0).ok_or_else(|| CmdError::Failed("no unused permission range id".into()))
+    document::free_id(highest, used.into_iter(), 0).ok_or_else(|| CmdError::Failed("no unused permission range id".into()))
 }
 
 fn grant(editor: &mut Session) -> Result<(), CmdError> {

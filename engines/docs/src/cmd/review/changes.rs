@@ -1,7 +1,7 @@
 //! Revision commands. The index describes live changes and the decision pass
 //! edits their original ranges before pruning unreferenced history.
 use super::{CmdResult, Selection, Session, Value, fmt_revisions, json, pos_json, sel_result};
-use skaf_docs_model::{Document, Path, Pos, StoryRef};
+use document::{Document, Path, Pos, StoryRef};
 
 mod balloons;
 mod history;

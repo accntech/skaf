@@ -1,8 +1,8 @@
 use super::*;
 use crate::custom_dict::dict_test_lock;
 use crate::tests::czech_test_dict as cs;
+use proof;
 use proof::ProofLang;
-use skaf_docs_proof as proof;
 
 struct Dictionary {
     locale: &'static str,

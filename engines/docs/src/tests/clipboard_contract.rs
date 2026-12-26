@@ -1,6 +1,6 @@
 use super::*;
+use document::{Document, InlineObject, section::NumFormat};
 use serde_json::Value;
-use skaf_docs_model::{Document, InlineObject, section::NumFormat};
 
 fn editor(source: &str) -> Session {
     let mut edit = s();
@@ -103,7 +103,7 @@ fn inline_equations_use_html_and_keep_the_surrounding_text() {
     assert!(html.contains("Power") && !html.contains("<math"));
     assert!(letters.get("mathml").is_none());
 
-    select(&mut edit, (0, 6), (0, 6 + skaf_docs_model::para::OBJ.len_utf8()));
+    select(&mut edit, (0, 6), (0, 6 + document::para::OBJ.len_utf8()));
     let cut = click(&mut edit, "edit.cut");
     assert!(cut["mathml"].as_str().is_some_and(|m| m.contains("<msub>") && !m.contains("display=")));
 }
@@ -185,7 +185,7 @@ fn copy_exports_html_and_rtf_and_cut_uses_the_same_rtf_format() {
     let rtf = clip["rtf"].as_str().unwrap();
     assert!(rtf.starts_with(r"{\rtf1"));
     assert_eq!(edit.clipboard_rtf, rtf);
-    let opened = skaf_docs_formats::rtf::import(rtf.as_bytes()).unwrap();
+    let opened = formats::rtf::import(rtf.as_bytes()).unwrap();
     assert_eq!(opened.body[0].as_para().unwrap().text, "low strong");
     assert_eq!(opened.body[1].as_para().unwrap().text, "some leaning");
     let mut pasted = s();
@@ -233,7 +233,7 @@ fn html_and_rtf_export_numbering_and_nested_list_levels() {
     let (_, after) = html.split_once("ridge").unwrap();
     assert!(after.contains("<ul"));
     let rtf = payload["rtf"].as_str().unwrap();
-    for doc in [skaf_docs_formats::html::import(html).unwrap(), skaf_docs_formats::rtf::import(rtf.as_bytes()).unwrap()] {
+    for doc in [formats::html::import(html).unwrap(), formats::rtf::import(rtf.as_bytes()).unwrap()] {
         assert_eq!(numbering(&doc), expected);
     }
 }
@@ -270,10 +270,10 @@ fn copied_symbol_font_text_uses_unicode_and_private_paste_uses_source_codes() {
 
 fn painted(edit: &mut Session) -> String {
     let pages = edit.layout();
-    skaf_docs_layout::display::page_display(&edit.doc, &pages.pages[0], &Default::default())
+    layout::display::page_display(&edit.doc, &pages.pages[0], &Default::default())
         .into_iter()
         .filter_map(|item| match item {
-            skaf_docs_layout::display::Draw::Glyphs { text, .. } => Some(text),
+            layout::display::Draw::Glyphs { text, .. } => Some(text),
             _ => None,
         })
         .collect()

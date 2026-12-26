@@ -349,7 +349,7 @@ fn string_list(a: &Args, key: &str) -> Result<Option<Vec<String>>> {
 fn rect(a: &Args) -> Result<[f64; 4]> {
     a.nums::<4>("rect")?.filter(|v| v.iter().all(|n| (*n as f32).is_finite())).ok_or_else(|| bad("rect must be 4 numbers"))
 }
-fn place(a: &Args, info: &skaf_render::PageInfo) -> Result<[f64; 4]> {
+fn place(a: &Args, info: &render::PageInfo) -> Result<[f64; 4]> {
     let r = crate::comments::rect_to_user(info, rect(a)?);
     if r[2] - r[0] >= 1. && r[3] - r[1] >= 1. { Ok(r) } else { Err(bad("rect is empty")) }
 }

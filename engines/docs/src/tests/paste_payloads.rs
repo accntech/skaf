@@ -1,9 +1,9 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Document, Paragraph, Rgb, Style, StyleKind, TextColor,
     props::{Align, ParaProps},
 };
+use serde_json::Value;
 
 fn editor(input: &str) -> Session {
     let mut edit = Session::new(Document::from_text(input));

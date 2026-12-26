@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     fill::{Fill, Gradient, GradientFlip, GradientKind, PathShape},
     para::InlineObject,
     props::Rgb,
@@ -32,10 +32,10 @@ impl Change {
             Self::Replace(value) => value.clone(),
             Self::Paint { color, transparency } => {
                 let inherited = match target {
-                    Some(Fill::Flat(skaf_docs_model::wordart::ColorOpacity { transparency, .. })) => *transparency,
+                    Some(Fill::Flat(document::wordart::ColorOpacity { transparency, .. })) => *transparency,
                     _ => 0.0,
                 };
-                Fill::Flat(skaf_docs_model::wordart::ColorOpacity { color: *color, transparency: transparency.unwrap_or(inherited) }).sanitized()
+                Fill::Flat(document::wordart::ColorOpacity { color: *color, transparency: transparency.unwrap_or(inherited) }).sanitized()
             }
         };
         *target = new_fill;
@@ -136,7 +136,7 @@ fn parse(args: &Value) -> Result<Change, CmdError> {
 pub fn params(fill: Option<&Fill>) -> Value {
     let Some(fill) = fill else { return json!({"color": null}) };
     let gradient = match fill {
-        Fill::Flat(skaf_docs_model::wordart::ColorOpacity { color, transparency }) => {
+        Fill::Flat(document::wordart::ColorOpacity { color, transparency }) => {
             return json!({"color": color.hex(), "transparency": transparency});
         }
         Fill::Gradient(value) => value,
@@ -283,7 +283,7 @@ pub fn path_direction_name(focus: [f32; 4]) -> String {
 }
 
 pub mod stops {
-    use skaf_docs_model::{
+    use document::{
         props::Rgb,
         wordart::{GradStop, MAX_STOPS},
     };
@@ -342,7 +342,7 @@ pub mod stops {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::wordart::MAX_STOPS;
+    use document::wordart::MAX_STOPS;
 
     fn sample(pos: f32, value: u8, transparency: f32) -> GradStop {
         GradStop { pos, ink: From::from((Rgb(value, value, value), transparency)) }
@@ -358,7 +358,7 @@ mod tests {
             GradientKind::Path { shape: PathShape::Rect, focus: [50.0; 4] },
             GradientKind::Path { shape: PathShape::Shape, focus: [50.0; 4] },
         ];
-        let solid = Fill::Flat(skaf_docs_model::wordart::ColorOpacity { color: Rgb(1, 2, 3), transparency: 35.0 });
+        let solid = Fill::Flat(document::wordart::ColorOpacity { color: Rgb(1, 2, 3), transparency: 35.0 });
         assert!(matches!(parse(&params(Some(&solid))), Ok(Change::Paint { color: Rgb(1, 2, 3), transparency: Some(35.0) })));
         assert!(matches!(parse(&params(None)), Ok(Change::Replace(None))));
         for direction in directions {

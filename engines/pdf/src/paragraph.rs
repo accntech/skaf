@@ -3,7 +3,7 @@
 use crate::{
     AddedText, BlockStyle, DocId, Document, Edit, EditError, FontFamily, FramedText, ObjectKind, ObjectTarget, Session, TextBlock, TextFrame, guard,
 };
-use skaf_render::{PageRenderer, RenderRequest, RenderedPage, RequestKind};
+use render::{PageRenderer, RenderRequest, RenderedPage, RequestKind};
 use std::sync::Arc;
 
 type Rect = [f64; 4];
@@ -241,7 +241,7 @@ impl Document {
                         continue;
                     }
                     let mut trial = cos.clone();
-                    let resource = skaf_edit::text::register_text_font(&mut trial, page, &bytes).map_err(|e| e.to_string())?;
+                    let resource = edit::text::register_text_font(&mut trial, page, &bytes).map_err(|e| e.to_string())?;
                     let edit = Edit::RegisterTextFont { page, bytes };
                     run(&mut cos, &edit)?;
                     edits.push(edit);
@@ -283,13 +283,13 @@ impl Document {
                     let b = info.view_to_user_f64(right, f64::from(info.height) - y);
                     let rect = [a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1])];
                     bounds = Some(rect);
-                    let old = if rich { skaf_edit::text_blocks(&cos, page).map_err(|e| e.to_string())? } else { vec![] };
+                    let old = if rich { edit::text_blocks(&cos, page).map_err(|e| e.to_string())? } else { vec![] };
                     let add = Edit::AddText { page, text: add };
                     let edit = if rich { add } else { framed(add, f64::from(info.rotation)) };
                     run(&mut cos, &edit)?;
                     edits.push(edit);
                     if rich {
-                        let blocks = skaf_edit::text_blocks(&cos, page).map_err(|e| e.to_string())?;
+                        let blocks = edit::text_blocks(&cos, page).map_err(|e| e.to_string())?;
                         let normal = |s: &str| s.split_whitespace().collect::<String>();
                         let expected = normal(&text);
                         target = blocks
@@ -310,7 +310,7 @@ impl Document {
                     }
                 }
                 if let Some(mut index) = target {
-                    let source_session = skaf_edit::text::TextSession::open(&cos, page, index).map_err(|e| e.to_string())?;
+                    let source_session = edit::text::TextSession::open(&cos, page, index).map_err(|e| e.to_string())?;
                     let blocks = source_session.blocks();
                     let source = source_session.source();
                     if frame.is_some() && source.invisible {
@@ -352,13 +352,13 @@ impl Document {
                         && let Some(box_after) = bounds
                         && box_after[1] < source.rect[1] - 1.
                     {
-                        obstacles.extend(skaf_edit::page_images(&cos, page).unwrap_or_default().iter().filter_map(|im| im.visible_rect));
+                        obstacles.extend(edit::page_images(&cos, page).unwrap_or_default().iter().filter_map(|im| im.visible_rect));
                         if let Some((following, down)) = flow(blocks, index, box_after, crop[1], &obstacles) {
                             let locked = crate::content_lock::text_lock_test(&cos, page);
                             if following.iter().any(|&i| locked(blocks[i].rect)) {
                                 return Err("Unlock the paragraph below or expand this box in another direction.".into());
                             }
-                            let inventory = skaf_edit::editable_objects(&cos, page).unwrap_or_default();
+                            let inventory = edit::editable_objects(&cos, page).unwrap_or_default();
                             let objects = following
                                 .iter()
                                 .map(|&i| {
@@ -377,8 +377,8 @@ impl Document {
                                 .collect::<Option<Vec<ObjectTarget>>>();
                             let mut trial = cos.clone();
                             if let Some(objects) = objects
-                                && skaf_edit::move_objects(&mut trial, page, &objects, [0., -down]).is_ok()
-                                && let Some(new_index) = skaf_edit::text_blocks(&trial, page)
+                                && edit::move_objects(&mut trial, page, &objects, [0., -down]).is_ok()
+                                && let Some(new_index) = edit::text_blocks(&trial, page)
                                     .ok()
                                     .and_then(|v| v.iter().position(|b| b.rect == source.rect && b.editor_text == source.editor_text))
                             {
@@ -410,7 +410,7 @@ impl Document {
                 let edit = if edits.len() == 1 { edits.remove(0) } else { Edit::Batch { label: "Edit paragraph".to_string(), edits } };
                 let blocks = match edited_blocks {
                     Some(blocks) => blocks,
-                    None => skaf_edit::text_blocks(&cos, page).map_err(|e| e.to_string())?,
+                    None => edit::text_blocks(&cos, page).map_err(|e| e.to_string())?,
                 };
                 let frames = crate::text_frame::frames(&cos, page, &blocks);
                 if let Some(frame) = frame {
@@ -455,7 +455,7 @@ impl Document {
     pub fn text_editor_font_choices_job(&self, page: usize) -> Option<impl FnOnce() -> Vec<(String, String)> + Send + 'static> {
         let cos = self.editor.as_ref()?.cos.clone();
         Some(move || {
-            guard(|| skaf_edit::text::text_editor_fonts(&cos, page).unwrap_or_default().into_iter().map(|font| (font.resource, font.face)).collect())
+            guard(|| edit::text::text_editor_fonts(&cos, page).unwrap_or_default().into_iter().map(|font| (font.resource, font.face)).collect())
                 .unwrap_or_default()
         })
     }

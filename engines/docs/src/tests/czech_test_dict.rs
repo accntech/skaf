@@ -59,7 +59,7 @@ pub const DIC: &str = concat!(
 
 pub fn install() -> std::sync::MutexGuard<'static, ()> {
     let lease = super::dictionaries_turn();
-    match skaf_docs_proof::cs::install_dictionary(AFF, DIC) {
+    match proof::cs::install_dictionary(AFF, DIC) {
         Ok(_) => lease,
         Err(error) => panic!("Cannot install synthetic Czech dictionary: {error}"),
     }

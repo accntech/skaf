@@ -140,9 +140,9 @@ fn global_commands_need_protection_stopped_across_every_mode() {
 #[test]
 fn document_wide_state_and_existing_story_metadata_are_compared() {
     let mut original = Document::from_text("Main body");
-    original.glossary.push(skaf_docs_model::BuildingBlock {
+    original.glossary.push(document::BuildingBlock {
         name: "notice".into(),
-        blocks: vec![skaf_docs_model::para_block(Paragraph::with_text("Annex", CharProps::default()))],
+        blocks: vec![document::para_block(Paragraph::with_text("Annex", CharProps::default()))],
         ..Default::default()
     });
     let story = original.add_part(PartKind::Header, Vec::new());
@@ -151,7 +151,7 @@ fn document_wide_state_and_existing_story_metadata_are_compared() {
         |doc| doc.settings.remove_personal_info = true,
         |doc| {
             doc.glossary[0].blocks[0] =
-                skaf_docs_model::para_block(Paragraph::with_text("Annex", CharProps { lang: Some("fi-FI".into()), ..Default::default() }))
+                document::para_block(Paragraph::with_text("Annex", CharProps { lang: Some("fi-FI".into()), ..Default::default() }))
         },
         |doc| Arc::make_mut(&mut doc.styles).default_chr.bold = Some(true),
     ];

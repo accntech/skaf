@@ -17,7 +17,7 @@ fn anchors(document: &Document) -> Option<Vec<(usize, usize, u32)>> {
         index += 1;
     });
     for part in document.parts.values() {
-        if part.kind == skaf_docs_model::PartKind::TextBox && part.body.next.is_some() {
+        if part.kind == document::PartKind::TextBox && part.body.next.is_some() {
             return None;
         }
         for_each_para(&part.blocks, |p| valid &= !p.objects.iter().any(|obj| !obj.text_boxes().is_empty()));
@@ -38,8 +38,8 @@ pub(super) fn pairs(base: &Document, other: &Document) -> Option<Vec<(u32, u32)>
     let mut reverse = BTreeMap::new();
     for ((p, i, a), (q, j, b)) in old.into_iter().zip(new) {
         if (p, i) != (q, j)
-            || base.parts.get(&a)?.kind != skaf_docs_model::PartKind::TextBox
-            || other.parts.get(&b)?.kind != skaf_docs_model::PartKind::TextBox
+            || base.parts.get(&a)?.kind != document::PartKind::TextBox
+            || other.parts.get(&b)?.kind != document::PartKind::TextBox
             || map.insert(a, b).is_some()
             || reverse.insert(b, a).is_some()
         {

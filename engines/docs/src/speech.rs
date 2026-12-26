@@ -1,7 +1,7 @@
 //! Read Aloud keeps position and playback state together. Each user action
 //! invalidates pending native output before the next sentence can advance.
+use document::{Document, Pos};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Pos};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 #[cfg(not(target_arch = "wasm32"))]

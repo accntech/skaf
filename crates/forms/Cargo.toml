@@ -1,5 +1,5 @@
 [package]
-name = "skaf-forms"
+name = "forms"
 description = "Interactive forms (AcroForm): field model, filling, appearances, reset (ISO 32000-2 §12.7)"
 version.workspace = true
 edition.workspace = true
@@ -11,8 +11,8 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-skaf-fonts.workspace = true
-skaf-model.workspace = true
+fonts.workspace = true
+model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

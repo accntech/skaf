@@ -45,7 +45,7 @@ pub(super) fn drop_marker(target: DragPage, colors: Colors) -> Div {
             data.downcast_ref::<DragPage>()
                 .is_some_and(|drag| drag.can_drop_on(target))
         })
-        .group_drag_over::<DragPage>(ui::surface::GROUP, |s| s.bg(colors.accent))
+        .group_drag_over::<DragPage>(::ui::surface::GROUP, |s| s.bg(colors.accent))
 }
 
 pub(crate) struct Preview {

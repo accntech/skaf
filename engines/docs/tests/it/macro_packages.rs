@@ -1,9 +1,9 @@
 //! Packaging checks for the four Word OOXML extensions and opaque VBA data.
 use std::collections::BTreeMap;
 
-use skaf_docs_archive::{Archive, Compression, Limits, Writer};
+use archive::{Archive, Compression, Limits, Writer};
+use document::{Document, StoryRef};
 use skaf_docs_engine::io::{open_bytes, save_bytes};
-use skaf_docs_model::{Document, StoryRef};
 
 const TYPES: &str = "[Content_Types].xml";
 const MAIN: &str = "word/document.xml";

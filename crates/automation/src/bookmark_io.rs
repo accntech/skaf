@@ -19,7 +19,7 @@ impl Automation {
             .outline_tree(id, &path)
             .ok_or_else(|| failed(format!("document {} is not open, or its bookmarks can't be read for editing", id.0)))?;
         tree.map_err(|e| {
-            if matches!(e, skaf_organize::OutlineError::NoSuchBookmark(_)) {
+            if matches!(e, organize::OutlineError::NoSuchBookmark(_)) {
                 failed(format!("there is no bookmark at {:?}", display_path(&path)))
             } else {
                 failed(e)

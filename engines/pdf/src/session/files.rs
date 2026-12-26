@@ -7,7 +7,7 @@ use super::{
 /// Why printer's marks were refused for a print that goes as pictures.
 const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are, not as pictures: leave out as_image and app-managed colour (a document that allows only low-resolution printing always prints as pictures)";
 
-type OfficeConverter = fn(&str, &[u8]) -> Result<Vec<u8>, skaf_create::CreateError>;
+type OfficeConverter = fn(&str, &[u8]) -> Result<Vec<u8>, create::CreateError>;
 
 /// How to handle Office documents. Both local rendering and external conversion
 /// can take seconds, so frame-thread callers refuse them.
@@ -29,17 +29,17 @@ pub struct GroupedCombineSource<'a> {
 impl Session {
     /// The page count of another PDF (Replace Pages, Insert Pages dialogs).
     pub fn page_count_of(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<usize, EditError> {
-        Ok(skaf_organize::page_count(&open_source(name, bytes)?)?)
+        Ok(organize::page_count(&open_source(name, bytes)?)?)
     }
 
     /// A new blank document (Create ▸ Blank page).
     pub fn create_blank(&self, width: f64, height: f64, pages: usize) -> Result<Arc<Vec<u8>>, EditError> {
-        self.write_new(&skaf_create::blank(width, height, pages)?)
+        self.write_new(&create::blank(width, height, pages)?)
     }
 
     /// A new document with one page per image (PNG, JPEG).
     pub fn create_from_images(&self, images: &[(String, Vec<u8>)]) -> Result<Arc<Vec<u8>>, EditError> {
-        self.write_new(&skaf_create::from_images(images)?)
+        self.write_new(&create::from_images(images)?)
     }
 
     /// Create image pages at embedded resolution or a fixed dpi, without resampling.
@@ -55,14 +55,14 @@ impl Session {
         resolution: ImageResolution,
         page: ImagePage,
     ) -> Result<Arc<Vec<u8>>, EditError> {
-        self.write_new(&skaf_create::from_images_with(images, resolution, page)?)
+        self.write_new(&create::from_images_with(images, resolution, page)?)
     }
 
     /// A new document from plain text (US Letter, 11 pt Helvetica, or the bundled Inter face for
     /// text with Latin, Greek or Cyrillic letters Helvetica can't draw). Text neither can draw is
     /// refused, naming the line and the character (never set as `?`).
     pub fn create_from_text(&self, title: &str, text: &str) -> Result<Arc<Vec<u8>>, EditError> {
-        self.write_new(&skaf_create::from_text(title, text, skaf_create::LETTER, 11.0)?)
+        self.write_new(&create::from_text(title, text, create::LETTER, 11.0)?)
     }
 
     /// [`Self::create_from_text`] for a report Skaf writes from documents (comment summaries,
@@ -70,7 +70,7 @@ impl Session {
     /// all, characters Helvetica can't draw are written as `[U+XXXX]`, and the report's first line
     /// says so, rather than the report being refused.
     pub(crate) fn create_report(&self, title: &str, text: &str) -> Result<Arc<Vec<u8>>, EditError> {
-        let (doc, _escaped) = skaf_create::from_text_escaped(title, text, skaf_create::LETTER, 11.0)?;
+        let (doc, _escaped) = create::from_text_escaped(title, text, create::LETTER, 11.0)?;
         self.write_new(&doc)
     }
 
@@ -141,14 +141,14 @@ impl Session {
             return Ok((self.page_count_of(name, &pdf)?, pdf));
         }
         let src = crate::sources::open_source_into(name, bytes, self.cos(dest)?)?;
-        Ok((skaf_organize::page_count(&src)?, bytes.clone()))
+        Ok((organize::page_count(&src)?, bytes.clone()))
     }
 
     /// The page count of a PDF for Replace Pages in `dest`, checked as the replace itself checks
     /// it: as with [`Self::insert_source`], a file under `dest`'s own protection that withholds
     /// only page extraction is accepted (#5081).
     pub fn replace_source(&self, dest: DocId, name: &str, bytes: &Arc<Vec<u8>>) -> Result<usize, EditError> {
-        Ok(skaf_organize::page_count(&crate::sources::open_source_into(name, bytes, self.cos(dest)?)?)?)
+        Ok(organize::page_count(&crate::sources::open_source_into(name, bytes, self.cos(dest)?)?)?)
     }
 
     /// A file for Combine as PDF bytes: an image, text or Office file is converted; a PDF is
@@ -160,7 +160,7 @@ impl Session {
 
     /// [`Self::as_pdf`] for the desktop Combine Files workspace, which can automate Microsoft Office.
     pub fn as_pdf_for_desktop_combine(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
-        self.as_pdf_for_desktop_combine_with(name, bytes, skaf_create::office_to_pdf_prefer_microsoft)
+        self.as_pdf_for_desktop_combine_with(name, bytes, create::office_to_pdf_prefer_microsoft)
     }
 
     pub(crate) fn as_pdf_for_desktop_combine_with(
@@ -224,43 +224,43 @@ impl Session {
         // of it (Table 22, bit 5), as the text exports are.
         doc.check_copying()?;
         guard(|| match format {
-            DataFormat::Xfdf => Ok(skaf_xfdf::export_xfdf(&cos, comments, fields, &doc.name).into_bytes()),
-            DataFormat::Fdf => skaf_xfdf::export_fdf(&cos, comments, fields, &doc.name).map_err(|e| e.to_string()),
+            DataFormat::Xfdf => Ok(xfdf::export_xfdf(&cos, comments, fields, &doc.name).into_bytes()),
+            DataFormat::Fdf => xfdf::export_fdf(&cos, comments, fields, &doc.name).map_err(|e| e.to_string()),
             DataFormat::Xml | DataFormat::Xdp if xfa => {
-                skaf_xfa::export_data(&cos, format == DataFormat::Xdp, &doc.name).map(String::into_bytes).map_err(|e| e.to_string())
+                xfa::export_data(&cos, format == DataFormat::Xdp, &doc.name).map(String::into_bytes).map_err(|e| e.to_string())
             }
-            other => Ok(skaf_xfdf::export_data(&cos, other).into_bytes()),
+            other => Ok(xfdf::export_data(&cos, other).into_bytes()),
         })
         .map_err(EditError::Write)?
         .map_err(EditError::Write)
     }
 
     /// What Convert colours would change on `pages` of `id`, without changing the document.
-    pub fn count_colours(&self, id: DocId, pages: &[usize], settings: &skaf_edit::ConvertColours) -> skaf_edit::ColoursConverted {
+    pub fn count_colours(&self, id: DocId, pages: &[usize], settings: &edit::ConvertColours) -> edit::ColoursConverted {
         let Some(doc) = self.get(id) else { return Default::default() };
         let Some(editor) = doc.editor.as_ref() else { return Default::default() };
         let mut cos = editor.cos.clone();
-        let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, t: skaf_edit::ColourTarget| {
+        let mut recolour = |doc: &craft_pdf::cos::Document, s: &craft_pdf::cos::Stream, t: edit::ColourTarget| {
             let target = match t {
-                skaf_edit::ColourTarget::Gray => skaf_optimize::ImageTarget::Gray,
-                skaf_edit::ColourTarget::Rgb => skaf_optimize::ImageTarget::Rgb,
-                skaf_edit::ColourTarget::Cmyk => skaf_optimize::ImageTarget::Cmyk,
+                edit::ColourTarget::Gray => optimize::ImageTarget::Gray,
+                edit::ColourTarget::Rgb => optimize::ImageTarget::Rgb,
+                edit::ColourTarget::Cmyk => optimize::ImageTarget::Cmyk,
             };
-            skaf_optimize::recolour_image(doc, s, target)
+            optimize::recolour_image(doc, s, target)
         };
         // The preview runs the image decoders over the document's own bytes; a panic in one is
         // a count of nothing, not a crash.
-        guard(|| skaf_edit::convert_colours(&mut cos, pages, settings, &mut recolour).unwrap_or_default()).unwrap_or_default()
+        guard(|| edit::convert_colours(&mut cos, pages, settings, &mut recolour).unwrap_or_default()).unwrap_or_default()
     }
 
     /// What Convert spots to process would change in `id` for `inks`, and what it would refuse,
     /// without changing the document.
-    pub fn count_spots_to_process(&self, id: DocId, inks: &[String]) -> Result<skaf_edit::SpotsConverted, String> {
+    pub fn count_spots_to_process(&self, id: DocId, inks: &[String]) -> Result<edit::SpotsConverted, String> {
         let doc = self.get(id).ok_or("no such document")?;
         let editor = doc.editor.as_ref().ok_or("the document is not editable")?;
         let mut cos = editor.cos.clone();
         // The preview decodes the document's own images; a panic in a decoder is an error here.
-        guard(|| skaf_edit::convert_spots_to_process(&mut cos, inks))?.map_err(|e| e.to_string())
+        guard(|| edit::convert_spots_to_process(&mut cos, inks))?.map_err(|e| e.to_string())
     }
 
     /// How many hairlines [`Edit::FixHairlines`] would change on `pages` of `id`, and on how many
@@ -269,16 +269,16 @@ impl Session {
         let Some(doc) = self.get(id) else { return HairlinesFixed::default() };
         let Some(editor) = doc.editor.as_ref() else { return HairlinesFixed::default() };
         let mut cos = editor.cos.clone();
-        skaf_edit::fix_hairlines(&mut cos, pages, settings).unwrap_or_default()
+        edit::fix_hairlines(&mut cos, pages, settings).unwrap_or_default()
     }
 
     /// What [`Edit::RenameInk`] would change in `id`, without changing the document; an error
     /// when the names are refused or the document isn't open for editing.
-    pub fn count_ink_rename(&self, id: DocId, from: &str, to: &str) -> Result<skaf_edit::InkRenamed, EditError> {
+    pub fn count_ink_rename(&self, id: DocId, from: &str, to: &str) -> Result<edit::InkRenamed, EditError> {
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let editor = doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?;
         let mut cos = editor.cos.clone();
-        skaf_edit::rename_ink(&mut cos, from, to).map_err(EditError::Edit)
+        edit::rename_ink(&mut cos, from, to).map_err(EditError::Edit)
     }
 
     /// XFDF with these comments (0-based page, position in the page's `/Annots`) and their
@@ -290,15 +290,15 @@ impl Session {
             None => craft_pdf::cos::Document::open_with_password(doc.bytes.clone(), doc.password.as_deref())
                 .map_err(|e| EditError::Write(e.to_string()))?,
         };
-        guard(|| skaf_xfdf::export_xfdf_comments(&cos, which, &doc.name)).map_err(EditError::Write)
+        guard(|| xfdf::export_xfdf_comments(&cos, which, &doc.name)).map_err(EditError::Write)
     }
 
-    /// The print-ready PDF for `settings` (sheets laid out for the paper; see `skaf-print`).
+    /// The print-ready PDF for `settings` (sheets laid out for the paper; see `print`).
     pub fn print_pdf(&self, id: DocId, settings: &print::Settings) -> Result<Vec<u8>, EditError> {
         self.print_pdf_marked(id, settings, None)
     }
 
-    /// Whether printer's marks fit around `pages` (0-based): [`skaf_edit::add_printer_marks`]
+    /// Whether printer's marks fit around `pages` (0-based): [`edit::add_printer_marks`]
     /// run on a scratch copy, so a page the marks would widen past the largest page a PDF can
     /// have is refused before anything (the Will Print actions) changes the document. Returns
     /// every page's displayed size on that copy, the pages [`Session::print_pdf_marked`] lays
@@ -314,13 +314,13 @@ impl Session {
         let mut pages = pages.to_vec();
         pages.sort_unstable();
         pages.dedup();
-        skaf_edit::add_printer_marks(&mut cos, &pages, marks, true)?;
-        Ok(skaf_model::pages(&cos).iter().map(|p| p.display_size(&cos)).collect())
+        edit::add_printer_marks(&mut cos, &pages, marks, true)?;
+        Ok(model::pages(&cos).iter().map(|p| p.display_size(&cos)).collect())
     }
 
     /// [`Session::print_pdf`] with printer's marks (Acrobat's Marks and Bleeds) drawn around each
     /// printed page on the print copy only: the document itself gets none. A page is widened for
-    /// them as [`skaf_edit::add_printer_marks`] widens it, and marks the document already
+    /// them as [`edit::add_printer_marks`] widens it, and marks the document already
     /// carries are replaced, so a page never prints two sets. With form fields only, the fields
     /// and the marks print and the page content doesn't. The pages print as they are, so
     /// marks can't go with a print as pictures (Print as image, app-managed colour, or a document
@@ -359,7 +359,7 @@ impl Session {
                 .collect();
             let pictures = print_raster::raster_document(doc, &distinct, raster, settings.content).map_err(EditError::Print)?;
             let remapped = print::Settings { pages, content: print::Content::Document, raster: None, ..settings.clone() };
-            return skaf_print::impose(&pictures, &remapped).map_err(|e| EditError::Print(e.to_string()));
+            return print::impose(&pictures, &remapped).map_err(|e| EditError::Print(e.to_string()));
         }
         let mut cos = match doc.editor.as_ref() {
             Some(e) => e.cos.clone(),
@@ -386,7 +386,7 @@ impl Session {
         // Signature states as the screen shows them, so not when its display copy could not be
         // written. This copy is only printed, never saved.
         if doc.signatures.iter().any(|s| s.verdict_shown) {
-            let _ = skaf_sign::show_status_layers(&mut cos, &mut doc.signatures.to_vec(), &doc.captions);
+            let _ = sign::show_status_layers(&mut cos, &mut doc.signatures.to_vec(), &doc.captions);
         }
         let marked;
         let mut settings = settings;
@@ -394,19 +394,19 @@ impl Session {
             // Form fields only prints no page content, so the page content goes before the
             // marks are added, and the marks then print as the page content does.
             if settings.content == print::Content::FormFieldsOnly {
-                skaf_print::keep_printed(&mut cos, print::Content::FormFieldsOnly);
+                print::keep_printed(&mut cos, print::Content::FormFieldsOnly);
                 marked = print::Settings { content: print::Content::Document, ..settings.clone() };
                 settings = &marked;
             }
             let mut pages = settings.pages.clone();
             pages.sort_unstable();
             pages.dedup();
-            skaf_edit::add_printer_marks(&mut cos, &pages, marks, true)?;
+            edit::add_printer_marks(&mut cos, &pages, marks, true)?;
         }
-        skaf_print::impose(&cos, settings).map_err(|e| EditError::Print(e.to_string()))
+        print::impose(&cos, settings).map_err(|e| EditError::Print(e.to_string()))
     }
 
-    /// For each page, whether its text mostly runs bottom-to-top ([`skaf_print::text_reads_up`]);
+    /// For each page, whether its text mostly runs bottom-to-top ([`print::text_reads_up`]);
     /// only `pages` are read, the others are `false`.
     pub fn print_text_up(&self, id: DocId, pages: &[usize]) -> Vec<bool> {
         let Some(doc) = self.get(id) else { return Vec::new() };
@@ -420,7 +420,7 @@ impl Session {
         // The page tree is read once, and each page is looked up, not searched for, in `pages`.
         let mut out = vec![false; doc.info.pages.len()];
         let wanted: Vec<usize> = pages.iter().copied().filter(|&p| p < out.len()).collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-        for (p, up) in wanted.iter().zip(skaf_print::texts_read_up(&cos, &wanted)) {
+        for (p, up) in wanted.iter().zip(print::texts_read_up(&cos, &wanted)) {
             out[*p] = up;
         }
         out
@@ -430,7 +430,7 @@ impl Session {
     pub fn combine(&self, sources: &[(String, Arc<Vec<u8>>)]) -> Result<Arc<Vec<u8>>, EditError> {
         let docs = sources.iter().map(|(n, b)| open_source(n, b)).collect::<Result<Vec<_>, _>>()?;
         let named: Vec<(&str, &craft_pdf::cos::Document)> = sources.iter().map(|(n, _)| n.as_str()).zip(docs.iter()).collect();
-        let out = skaf_organize::combine(&named)?;
+        let out = organize::combine(&named)?;
         self.write_new(&out)
     }
 
@@ -452,17 +452,17 @@ impl Session {
         E: From<EditError>,
     {
         let sources = sources.into_iter().map(|source| source.map(|s| (s, None)));
-        Ok(self.combine_each_reporting(sources, skaf_organize::FieldConflicts::Rename)?.map(|c| c.bytes))
+        Ok(self.combine_each_reporting(sources, organize::FieldConflicts::Rename)?.map(|c| c.bytes))
     }
 
     /// Import one item at a time while preserving passwords, page ranges and
     /// the report of renamed fields. Grouped runs use a shared source instead.
-    pub fn combine_each_reporting<'a, I, E>(&self, sources: I, conflicts: skaf_organize::FieldConflicts) -> Result<Option<Combined>, E>
+    pub fn combine_each_reporting<'a, I, E>(&self, sources: I, conflicts: organize::FieldConflicts) -> Result<Option<Combined>, E>
     where
         I: IntoIterator<Item = Result<(CombineSource, Option<&'a str>), E>>,
         E: From<EditError>,
     {
-        let mut combiner = skaf_organize::Combiner::with_field_conflicts(conflicts);
+        let mut combiner = organize::Combiner::with_field_conflicts(conflicts);
         let mut added = false;
         for source in sources {
             let ((title, bytes, range), password) = source?;
@@ -470,9 +470,8 @@ impl Session {
             let range = range.as_deref().map(str::trim).filter(|r| !r.is_empty());
             let pages = match range {
                 Some(r) => {
-                    let n = skaf_organize::page_count(&doc).map_err(EditError::from)?;
-                    let p = skaf_print::select_pages(n, Some(r), &[], skaf_print::Subset::All, false)
-                        .map_err(|e| EditError::Print(format!("{title}: {e}")))?;
+                    let n = organize::page_count(&doc).map_err(EditError::from)?;
+                    let p = print::select_pages(n, Some(r), &[], print::Subset::All, false).map_err(|e| EditError::Print(format!("{title}: {e}")))?;
                     Some(p)
                 }
                 None => None,
@@ -490,7 +489,7 @@ impl Session {
     /// [`Self::combine_ranges`] with the password each encrypted source is opened with, by
     /// position (missing or `None`: no password). The result is not encrypted.
     pub fn combine_unlocked(&self, sources: &[CombineSource], passwords: &[Option<&str>]) -> Result<Arc<Vec<u8>>, EditError> {
-        Ok(self.combine_unlocked_reporting(sources, passwords, skaf_organize::FieldConflicts::Rename)?.bytes)
+        Ok(self.combine_unlocked_reporting(sources, passwords, organize::FieldConflicts::Rename)?.bytes)
     }
 
     /// The pre-flight over byte sources: what combining them, in order, would rename in each one
@@ -500,7 +499,7 @@ impl Session {
         let docs: Vec<Option<craft_pdf::cos::Document>> =
             sources.iter().enumerate().map(|(i, (n, b, _))| open_source_with(n, b, passwords.get(i).copied().flatten()).ok()).collect();
         let refs: Vec<&craft_pdf::cos::Document> = docs.iter().filter_map(Option::as_ref).collect();
-        let mut opened = skaf_organize::combine_field_conflicts(&refs).into_iter();
+        let mut opened = organize::combine_field_conflicts(&refs).into_iter();
         // One preview per source, in step with it: a file that cannot be opened has none.
         docs.iter().map(|d| if d.is_some() { opened.next().unwrap_or_default() } else { Default::default() }).collect()
     }
@@ -510,7 +509,7 @@ impl Session {
         &self,
         sources: &[CombineSource],
         passwords: &[Option<&str>],
-        field_conflicts: skaf_organize::FieldConflicts,
+        field_conflicts: organize::FieldConflicts,
     ) -> Result<Combined, EditError> {
         let docs = sources
             .iter()
@@ -522,9 +521,8 @@ impl Session {
             let range = range.as_deref().map(str::trim).filter(|r| !r.is_empty());
             pages.push(match range {
                 Some(r) => {
-                    let n = skaf_organize::page_count(d)?;
-                    let p = skaf_print::select_pages(n, Some(r), &[], skaf_print::Subset::All, false)
-                        .map_err(|e| EditError::Print(format!("{name}: {e}")))?;
+                    let n = organize::page_count(d)?;
+                    let p = print::select_pages(n, Some(r), &[], print::Subset::All, false).map_err(|e| EditError::Print(format!("{name}: {e}")))?;
                     Some(p)
                 }
                 None => None,
@@ -532,7 +530,7 @@ impl Session {
         }
         let named: Vec<(&str, &craft_pdf::cos::Document, Option<&[usize]>)> =
             sources.iter().zip(docs.iter()).zip(&pages).map(|(((n, _, _), d), p)| (n.as_str(), d, p.as_deref())).collect();
-        let out = skaf_organize::combine_selected_with(&named, field_conflicts)?;
+        let out = organize::combine_selected_with(&named, field_conflicts)?;
         let bytes = self.write_new(&out.doc)?;
         Ok(Combined { bytes, renamed_fields: out.renamed_fields })
     }
@@ -541,10 +539,10 @@ impl Session {
     /// file split into several runs placed apart: each file is opened and copied once, so it keeps
     /// one bookmark, and its links between its own pages and its fields whole across its runs; its
     /// attachments come along when its runs use all of its pages (see
-    /// `skaf_organize::combine_grouped`). A group's later sources use its first source's bytes
+    /// `organize::combine_grouped`). A group's later sources use its first source's bytes
     /// and password; a source without a key is a file of its own.
     pub fn combine_grouped(&self, sources: &[CombineSource], groups: &[u64], passwords: &[Option<&str>]) -> Result<Arc<Vec<u8>>, EditError> {
-        Ok(self.combine_grouped_reporting(sources, groups, passwords, skaf_organize::FieldConflicts::Rename)?.bytes)
+        Ok(self.combine_grouped_reporting(sources, groups, passwords, organize::FieldConflicts::Rename)?.bytes)
     }
 
     /// [`Self::combine_grouped`] reporting what the conflict resolution renamed.
@@ -553,7 +551,7 @@ impl Session {
         sources: &[CombineSource],
         groups: &[u64],
         passwords: &[Option<&str>],
-        field_conflicts: skaf_organize::FieldConflicts,
+        field_conflicts: organize::FieldConflicts,
     ) -> Result<Combined, EditError> {
         let (mut keys, mut docs, mut file): (Vec<Option<u64>>, Vec<craft_pdf::cos::Document>, Vec<usize>) = (Vec::new(), Vec::new(), Vec::new());
         for (i, (name, bytes, _)) in sources.iter().enumerate() {
@@ -575,20 +573,19 @@ impl Session {
             let Some(d) = docs.get(*at) else { return Err(EditError::Write(format!("{name}: not opened"))) };
             pages.push(match range {
                 Some(r) => {
-                    let n = skaf_organize::page_count(d)?;
-                    let p = skaf_print::select_pages(n, Some(r), &[], skaf_print::Subset::All, false)
-                        .map_err(|e| EditError::Print(format!("{name}: {e}")))?;
+                    let n = organize::page_count(d)?;
+                    let p = print::select_pages(n, Some(r), &[], print::Subset::All, false).map_err(|e| EditError::Print(format!("{name}: {e}")))?;
                     Some(p)
                 }
                 None => None,
             });
         }
-        let mut runs: Vec<skaf_organize::Run<'_>> = Vec::with_capacity(sources.len());
+        let mut runs: Vec<organize::Run<'_>> = Vec::with_capacity(sources.len());
         for (((name, _, _), at), p) in sources.iter().zip(&file).zip(&pages) {
             let Some(d) = docs.get(*at) else { return Err(EditError::Write(format!("{name}: not opened"))) };
             runs.push((*at, name.as_str(), d, p.as_deref()));
         }
-        let out = skaf_organize::combine_grouped_with(&runs, field_conflicts)?;
+        let out = organize::combine_grouped_with(&runs, field_conflicts)?;
         let bytes = self.write_new(&out.doc)?;
         Ok(Combined { bytes, renamed_fields: out.renamed_fields })
     }
@@ -602,10 +599,10 @@ impl Session {
     {
         enum GroupError<E> {
             Load(E),
-            Import(skaf_organize::OrganizeError),
+            Import(organize::OrganizeError),
         }
-        impl<E> From<skaf_organize::OrganizeError> for GroupError<E> {
-            fn from(error: skaf_organize::OrganizeError) -> Self {
+        impl<E> From<organize::OrganizeError> for GroupError<E> {
+            fn from(error: organize::OrganizeError) -> Self {
                 Self::Import(error)
             }
         }
@@ -617,24 +614,23 @@ impl Session {
         let loaded = sources.map(|source| {
             let GroupedCombineSource { title, bytes, password, runs } = source?;
             let document = open_source_with(&title, &bytes, password)?;
-            let n = skaf_organize::page_count(&document).map_err(EditError::from)?;
+            let n = organize::page_count(&document).map_err(EditError::from)?;
             let runs = runs
                 .into_iter()
                 .map(|(position, range)| {
                     let range = range.as_deref().map(str::trim).filter(|r| !r.is_empty());
                     let pages = range
                         .map(|r| {
-                            skaf_print::select_pages(n, Some(r), &[], skaf_print::Subset::All, false)
-                                .map_err(|e| EditError::Print(format!("{title}: {e}")))
+                            print::select_pages(n, Some(r), &[], print::Subset::All, false).map_err(|e| EditError::Print(format!("{title}: {e}")))
                         })
                         .transpose()?;
                     Ok::<_, EditError>((position, pages))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            Ok::<_, E>(skaf_organize::CombineGroup { document, title, runs })
+            Ok::<_, E>(organize::CombineGroup { document, title, runs })
         });
         let loaded = loaded.map(|group| group.map_err(GroupError::Load));
-        let out = skaf_organize::combine_ordered_groups(loaded, skaf_organize::FieldConflicts::Rename).map_err(|error| match error {
+        let out = organize::combine_ordered_groups(loaded, organize::FieldConflicts::Rename).map_err(|error| match error {
             GroupError::Load(error) => error,
             GroupError::Import(error) => E::from(EditError::from(error)),
         })?;
@@ -655,7 +651,7 @@ impl Session {
         let scrub = doc
             .editor
             .as_ref()
-            .filter(|editor| skaf_forms::has_password_values(&editor.cos) || skaf_xfa::has_password_values(&editor.cos))
+            .filter(|editor| forms::has_password_values(&editor.cos) || xfa::has_password_values(&editor.cos))
             .map(|editor| editor.cos.clone());
         Ok(move || {
             let bytes = if let Some(cos) = scrub {
@@ -681,27 +677,27 @@ impl Session {
         if src.permissions().is_some_and(|p| !p.extract_pages()) {
             return Err(EditError::NotPermitted("extracting pages"));
         }
-        let out = skaf_organize::extract_pages(src, pages)?;
+        let out = organize::extract_pages(src, pages)?;
         self.write_new(&out)
     }
 
     /// Split the document into several new PDFs.
-    pub fn split(&self, id: DocId, by: &skaf_organize::SplitBy) -> Result<Vec<SplitPart>, EditError> {
+    pub fn split(&self, id: DocId, by: &organize::SplitBy) -> Result<Vec<SplitPart>, EditError> {
         self.split_parts(id, by)?.collect()
     }
 
     /// Validate the split up front, then materialize and verify only the next
     /// output requested. A disk-backed caller can stage it and drop its bytes.
-    pub fn split_parts(&self, id: DocId, by: &skaf_organize::SplitBy) -> Result<impl Iterator<Item = Result<SplitPart, EditError>> + '_, EditError> {
+    pub fn split_parts(&self, id: DocId, by: &organize::SplitBy) -> Result<impl Iterator<Item = Result<SplitPart, EditError>> + '_, EditError> {
         let src = self.cos(id)?;
         if src.permissions().is_some_and(|p| !p.extract_pages()) {
             return Err(EditError::NotPermitted("splitting the document"));
         }
-        let n = skaf_organize::page_count(src)?;
-        let ranges = skaf_organize::split_ranges(n, by);
+        let n = organize::page_count(src)?;
+        let ranges = organize::split_ranges(n, by);
         Ok(ranges.into_iter().map(move |r| {
             let (first, last) = (r.start + 1, r.end);
-            let doc = skaf_organize::extract_pages(src, &r.collect::<Vec<_>>())?;
+            let doc = organize::extract_pages(src, &r.collect::<Vec<_>>())?;
             Ok((first, last, self.write_new(&doc)?))
         }))
     }
@@ -715,23 +711,23 @@ impl Session {
     }
 
     /// Determine the file-size split before writing any output parts.
-    pub fn split_size_rule(&self, id: DocId, max_bytes: usize) -> Result<skaf_organize::SplitBy, EditError> {
+    pub fn split_size_rule(&self, id: DocId, max_bytes: usize) -> Result<organize::SplitBy, EditError> {
         let src = self.cos(id)?;
         if src.permissions().is_some_and(|p| !p.extract_pages()) {
             return Err(EditError::NotPermitted("splitting the document"));
         }
-        let n = skaf_organize::page_count(src)?;
+        let n = organize::page_count(src)?;
         let mut cuts = Vec::new();
         let mut used = 0usize;
         for p in 0..n {
-            let size = self.write_unchecked(&skaf_organize::extract_pages(src, &[p])?)?.len();
+            let size = self.write_unchecked(&organize::extract_pages(src, &[p])?)?.len();
             if used > 0 && size > max_bytes.saturating_sub(used) {
                 cuts.push(p);
                 used = 0;
             }
             used += size;
         }
-        Ok(skaf_organize::SplitBy::Before(cuts))
+        Ok(organize::SplitBy::Before(cuts))
     }
 
     fn cos(&self, id: DocId) -> Result<&craft_pdf::cos::Document, EditError> {
@@ -743,9 +739,9 @@ impl Session {
     /// writes it (#1698, #2166): it reopens, and shows the pages it was built from.
     pub(crate) fn write_new(&self, doc: &craft_pdf::cos::Document) -> Result<Arc<Vec<u8>>, EditError> {
         let bytes = self.write_unchecked(doc)?;
-        let expected = skaf_organize::page_count(doc)?;
+        let expected = organize::page_count(doc)?;
         craft_pdf::cos::Document::open(bytes.clone()).map_err(|e| EditError::Reopen(e.to_string()))?;
-        skaf_render::check_pages(bytes.clone(), None, expected).map_err(|e| EditError::Reopen(e.to_string()))?;
+        render::check_pages(bytes.clone(), None, expected).map_err(|e| EditError::Reopen(e.to_string()))?;
         Ok(bytes)
     }
 

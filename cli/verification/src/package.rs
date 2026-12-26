@@ -24,12 +24,12 @@ const MARKERS: &[&str] = &[
     "craft-libs",
     "skaf_engine",
     "skaf_pdf_engine",
-    "skaf_automation",
-    "skaf_platform",
+    "automation",
+    "platform",
     "skaf-engine",
     "skaf-pdf-engine",
-    "skaf-automation",
-    "skaf-platform",
+    "automation",
+    "platform",
 ];
 const LIBRARIES: &[&str] = &[
     "/usr/lib/libSystem.B.dylib",

@@ -2,7 +2,7 @@
 //! Reports retain a limited preview. Deletion always visits the full document.
 use crate::{CmdError, CmdResult, Session};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, Blocks, Document, InlineObject, Paragraph, PartKind, Path, Pos, StoryRef};
+use document::{Block, Blocks, Document, InlineObject, Paragraph, PartKind, Path, Pos, StoryRef};
 use std::{collections::BTreeSet, ops::Range};
 
 const PREVIEW: usize = 1000;

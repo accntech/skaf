@@ -1,7 +1,7 @@
 //! Shape commands that format geometry effects or edit a text-box story.
 use super::select::{edit_obj, first_selected, object_at_index, picked_objects, target_objects};
 use super::{CmdError, CmdResult, InlineObject, Pos, Rgb, Session, StoryRef, TextBody, Value, json, p};
-use skaf_docs_model::{
+use document::{
     MAX_LINKED_BOXES, PartKind,
     effects::{Glow, Shadow, ShapeEffects},
     para::OBJ,
@@ -208,7 +208,7 @@ pub(super) fn shape_effects(editor: &mut Session, args: &Value) -> CmdResult {
 }
 
 pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
-    use skaf_docs_model::{connector::LineCap, line_dash::LineDash};
+    use document::{connector::LineCap, line_dash::LineDash};
 
     let color = args
         .get("color")

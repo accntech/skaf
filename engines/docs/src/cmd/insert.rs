@@ -7,7 +7,7 @@ mod objects;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Paragraph, PartKind, Path, Pos, StoryRef, Table,
     para::{Float, InlineObject, ShapeKind, Wrap},
     para_block,

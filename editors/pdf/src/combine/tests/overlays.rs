@@ -155,11 +155,11 @@ fn capture_combine_options() -> anyhow::Result<()> {
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
-            std::sync::Arc::new(skaf_ui::SolarIcons),
+            std::sync::Arc::new(::ui::SolarIcons),
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {
-            skaf_ui::init(cx);
+            ::ui::init(cx);
             cx.set_reduce_motion(true);
         });
         let window = cx.open_window(size(px(width), px(height)), |w, cx| {

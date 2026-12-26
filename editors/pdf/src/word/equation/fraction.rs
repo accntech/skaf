@@ -657,7 +657,7 @@ pub(super) fn field(
                 .debug_selector(|| "word-fraction-frame".into())
                 .absolute()
                 .inset(px(-FRAME_PADDING))
-                .child(ui::surface::outline(ui::surface::CONTROL, px(1.), edge)),
+                .child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), edge)),
         )
         .on_key_down(cx.listener(|editor, event: &KeyDownEvent, w, cx| {
             if event.keystroke.key == "escape" {

@@ -1,7 +1,7 @@
 //! Smart paste treats a deleted paragraph break as a join. Limit the search
 //! to the adjacent paragraphs in the same container and the requested span.
 use super::{Document, Fragment, Paragraph, Pos, Session};
-use skaf_docs_model::para::OBJ;
+use document::para::OBJ;
 
 struct Visible<'a> {
     paragraph: &'a Paragraph,

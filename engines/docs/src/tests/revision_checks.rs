@@ -1,10 +1,10 @@
 //! Observable revision ranges, table deletion, and protected content editing.
 use crate::{Selection, Session};
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Blocks, CharProps, Document, InlineObject, Paragraph, Path, Pos, Revision, RevisionKind, StoryRef, Table, para::OBJ, para_block,
     props::PropChange,
 };
+use serde_json::{Value, json};
 
 fn synthetic(text: &str) -> Session {
     Session::new(Document::from_text(text))
@@ -52,8 +52,8 @@ fn inspect(file: &mut Session) -> Value {
 }
 
 fn roundtrip(doc: &Document) -> Document {
-    let compressed = skaf_docs_docx::write(doc).unwrap();
-    skaf_docs_docx::read(&compressed).unwrap()
+    let compressed = docx::write(doc).unwrap();
+    docx::read(&compressed).unwrap()
 }
 
 #[test]

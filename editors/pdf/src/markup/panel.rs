@@ -1,6 +1,6 @@
 use super::*;
-use ui::inspector::{self, panel_control};
-use ui::{action_button, labeled, spacer};
+use crate::ui::{action_button, labeled, spacer};
+use ::ui::inspector::{self, panel_control};
 
 impl Editor {
     pub(crate) fn underline_picker(

@@ -8,7 +8,7 @@ mod styles;
 use super::{delete_selection, references::FieldCode, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Document, Paragraph, Path, Pos, Source, StoryRef,
     collate::{heading_letter, sort_key},
     para::InlineObject,

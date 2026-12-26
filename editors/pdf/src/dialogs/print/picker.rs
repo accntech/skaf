@@ -1,6 +1,6 @@
 use super::*;
+use ::ui::choice;
 use gpui_base::{Align, Placement, Positioner};
-use skaf_ui::choice;
 use std::rc::Rc;
 
 type Select = Rc<dyn Fn(usize, &mut Editor, &mut Window, &mut Context<Editor>)>;
@@ -152,7 +152,7 @@ impl Setup {
         let margin = px(8.);
         // Keep the footer clear when the menu can show at least two complete rows.
         let row = if compact {
-            px(ui::TOUCH_TARGET)
+            px(::ui::TOUCH_TARGET)
         } else {
             choice::ROW_HEIGHT
         };
@@ -206,7 +206,7 @@ impl Setup {
 impl Picker {
     fn view(&self, compact: bool, printer_count: usize, cx: &Context<Editor>) -> Div {
         let target = if compact {
-            px(ui::TOUCH_TARGET)
+            px(::ui::TOUCH_TARGET)
         } else {
             choice::ROW_HEIGHT
         };
@@ -221,7 +221,7 @@ impl Picker {
             .when(self.names.len() > 5, |list| list.pr(choice::INSET))
             .children(self.names.iter().enumerate().map(|(i, name)| {
                 let selected = self.selected == Some(i);
-                ui::action_button(
+                ::ui::action_button(
                     ("print-option", i),
                     name.clone(),
                     cx.listener(move |editor, _, w, cx| {
@@ -256,7 +256,7 @@ impl Picker {
             }));
         choice::panel(cx)
             .debug_selector(|| "print-popup".into())
-            .child(skaf_ui::smooth_scroll_with(list, &self.scroll))
+            .child(::ui::smooth_scroll_with(list, &self.scroll))
             .child(super::view::scrollbar(&self.scroll))
     }
 }

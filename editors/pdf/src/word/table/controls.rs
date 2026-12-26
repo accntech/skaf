@@ -1,9 +1,9 @@
 //! Selection-specific controls stay available with the properties panel closed.
 use super::*;
 use crate::cursor::TableTool;
+use crate::ui::flyout;
 use gpui_component::Side;
 use skaf_docs::layout::{DocLayout, Placed};
-use ui::flyout;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Pen {
@@ -197,7 +197,7 @@ impl Picker {
             )
             .child(label)
         });
-        ui::tabs::segmented(
+        ::ui::tabs::segmented(
             ("word-table-properties-tabs", document),
             "Table Format",
             usize::from(self.layout),
@@ -279,7 +279,7 @@ impl WordTab {
                         .selected(active.is_some() || properties)
                         .child(icon(
                             active.map_or("table", TableTool::icon),
-                            ui::TOOL_ICON_SIZE,
+                            ::ui::TOOL_ICON_SIZE,
                         ))
                 }),
             },
@@ -325,7 +325,7 @@ impl WordTab {
                         }
                         tab.toggle_table_tool(
                             tool,
-                            ui::compact_workspace(f32::from(w.viewport_size().width)),
+                            crate::ui::compact_workspace(f32::from(w.viewport_size().width)),
                         );
                         w.focus(&editor.focus, cx);
                         cx.notify();
@@ -344,7 +344,7 @@ impl WordTab {
                     if tab.inspector && tab.panel == DocsPanel::TableFormat {
                         tab.inspector = false;
                     } else {
-                        tab.show_table_panel(ui::compact_workspace(f32::from(
+                        tab.show_table_panel(crate::ui::compact_workspace(f32::from(
                             w.viewport_size().width,
                         )));
                     }

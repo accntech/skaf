@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Path, Style, StyleKind};
+use document::{Path, Style, StyleKind};
 
 #[test]
 fn paper_margins_units_and_decimal_separator_follow_active_region() {
@@ -25,7 +25,7 @@ fn paper_margins_units_and_decimal_separator_follow_active_region() {
         }
         assert_eq!(serde_json::to_value(&e.prefs).unwrap()["region"], tag);
     }
-    e.system_region = skaf_docs_geom::Region::from_tag("ja-JP");
+    e.system_region = ::units::Region::from_tag("ja-JP");
     assert_eq!(e.region().territory, "US");
     let auto = run(&mut e, "file.options", json!({"region":"auto"}));
     assert_eq!(auto["regionFromSystem"], true);

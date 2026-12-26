@@ -1,7 +1,7 @@
 //! Share character insertion across typing and paste without conflating their
 //! paragraph-break, spacing, symbol-font or carried-format rules.
 use super::{CmdError, Session, controls, new_revision, para, paste, text};
-use skaf_docs_model::{CharProps, Paragraph, Pos, RevisionKind, StoryRef, props::NumRef};
+use document::{CharProps, Paragraph, Pos, RevisionKind, StoryRef, props::NumRef};
 use std::borrow::Cow;
 
 #[derive(Default, Clone, Copy, Debug)]
@@ -120,7 +120,7 @@ fn write(editor: &mut Session, input: &str, source: Source<'_>) -> Result<Insert
     face.fmt_change = None;
     face.ins = (editor.doc.settings.track_changes && !input.is_empty()).then(|| prior.unwrap_or_else(|| new_revision(editor, RevisionKind::Insert)));
     face.rtl = None;
-    if !input.is_empty() && input.chars().all(skaf_docs_model::bidi::attaches_to_previous) {
+    if !input.is_empty() && input.chars().all(document::bidi::attaches_to_previous) {
         face.rtl = editor.caret_props().rtl;
     }
     let permit_split = !typing || !controls::refuses_paragraph(editor);
@@ -137,7 +137,7 @@ fn write(editor: &mut Session, input: &str, source: Source<'_>) -> Result<Insert
         }
         let detect = auto_direction(editor, &cursor);
         cursor = editor.doc.insert_text(&cursor, &buffer, &face)?;
-        if detect && editor.doc.para_at(&cursor).is_some_and(|line| skaf_docs_model::bidi::first_strong_is_rtl(&line.text)) {
+        if detect && editor.doc.para_at(&cursor).is_some_and(|line| document::bidi::first_strong_is_rtl(&line.text)) {
             let line = editor.doc.para_mut(cursor.story, &cursor.path)?;
             line.props.bidi = Some(true);
             line.touch();

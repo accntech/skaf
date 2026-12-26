@@ -6,11 +6,11 @@ use crate::cmd::{
     insert,
     table_formula::{FormulaBookmarks, evaluate_field_with_bookmarks},
 };
-use skaf_docs_layout::{
+use layout::{
     DocLayout,
     fields::{field_name, field_number, format_switch},
 };
-use skaf_docs_model::{CoreProps, Document, InlineObject, Paragraph, Path, Pos, StoryRef};
+use document::{CoreProps, Document, InlineObject, Paragraph, Path, Pos, StoryRef};
 use std::collections::HashMap;
 
 mod captions;

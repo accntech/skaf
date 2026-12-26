@@ -272,10 +272,10 @@ impl Inspector {
             .gap(px(8.))
             .child(self.number_row(Property::Radius, cx))
             .child(
-                ui::inspector::strip(c).children([(false, "Round"), (true, "Squircle")].map(
+                ::ui::inspector::strip(c).children([(false, "Round"), (true, "Squircle")].map(
                     |(squircle, label)| {
                         let on = self.current.corners.squircle == squircle;
-                        ui::inspector::panel_control(
+                        ::ui::inspector::panel_control(
                             ("corner-type", squircle as usize),
                             label,
                             on,

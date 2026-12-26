@@ -1,6 +1,6 @@
 use super::*;
-use skaf_docs_formats::{with_shared_conversion_error as fail, with_shared_conversion_error_after as fail_at};
-use skaf_docs_model::{InlineObject, Paragraph, PartKind, para::GroupChild, para_block};
+use document::{InlineObject, Paragraph, PartKind, para::GroupChild, para_block};
+use formats::{with_shared_conversion_error as fail, with_shared_conversion_error_after as fail_at};
 
 #[test]
 fn a_brush_can_be_spent_or_cancelled_without_losing_reusable_formatting() {
@@ -103,7 +103,7 @@ fn recursively_grouped_text_is_live_and_pastes_as_a_new_story() {
     let mut e = draft("Plan");
     let id: u32 = serde_json::from_value(run(&mut e, "insert.textBox", json!({"text":"Label"}))["story"].clone()).unwrap();
     let unused = e.doc.add_part(PartKind::TextBox, vec![para_block(Paragraph::new())]);
-    let body = e.doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(0)).unwrap();
+    let body = e.doc.para_mut(StoryRef::Body, &document::Path::top(0)).unwrap();
     let mut holder = body.objects.pop().unwrap();
     for width in [90., 110., 140.] {
         let child = GroupChild { obj: holder, x: 3., y: 2. };

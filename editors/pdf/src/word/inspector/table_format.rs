@@ -1,11 +1,11 @@
 //! Contextual table tools. Opening the inspector must leave the cell caret intact.
 use super::*;
+use ::ui::surface::SurfaceExt as _;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use skaf_docs::doc::{
     StyleKind,
     props::{BorderStyle, Rgb, TableLookOption},
 };
-use ui::surface::SurfaceExt as _;
 
 pub(in crate::word) mod layout;
 
@@ -198,7 +198,7 @@ fn section(
 }
 
 fn selection_outline(c: Colors) -> impl IntoElement {
-    ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg)
+    ::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg)
 }
 
 fn style_sample(header: Option<Rgb>, band: Option<Rgb>) -> Div {
@@ -283,7 +283,7 @@ impl Editor {
         })
         .collect::<Vec<_>>();
         let look = |key, label, checked| {
-            ui::Checkbox::new(
+            ::ui::Checkbox::new(
                 key,
                 label,
                 checked,

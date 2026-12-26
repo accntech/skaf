@@ -20,7 +20,7 @@ impl Track {
         self,
         p: &ResolvedPara,
         tab: &WordTab,
-        c: ui::Colors,
+        c: ::ui::Colors,
     ) -> impl Iterator<Item = Div> + use<> {
         let settings = &tab.session.doc.settings;
         let interval = if settings.default_tab > 1. {
@@ -149,7 +149,7 @@ pub(super) fn glyph(align: TabAlign, ink: Rgba) -> Div {
         })
 }
 
-pub(super) fn selector(tab: &WordTab, c: ui::Colors, cx: &Context<Editor>) -> Stateful<Div> {
+pub(super) fn selector(tab: &WordTab, c: ::ui::Colors, cx: &Context<Editor>) -> Stateful<Div> {
     let kind = tab.tab_kind;
     div()
         .id("word-tab-selector")
@@ -172,7 +172,7 @@ pub(super) fn selector(tab: &WordTab, c: ui::Colors, cx: &Context<Editor>) -> St
             d.cursor_pointer()
                 .hover(|d| d.bg(c.hover))
                 .tooltip(move |_, cx| {
-                    ui::tooltip(
+                    ::ui::tooltip(
                         format!(
                             "{} · Click to change type, then click the ruler to add a stop",
                             label(kind)

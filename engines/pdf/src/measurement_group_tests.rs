@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::measure::{Kind, NewMeasurement, Scale, groups::GroupEdit};
 use crate::{DocId, Edit, Session};
+use annot::{NewAnnotation, Shape, Style, rect_quad};
 use craft_pdf::cos::{Document, Object};
-use skaf_annot::{NewAnnotation, Shape, Style, rect_quad};
 
 const AUTHOR: &str = "Zorblax Measurer";
 

@@ -1,7 +1,7 @@
 //! The comment list and its summary.
 
+use annot::AnnotError;
 use craft_pdf::cos::{Dict, Document, ObjRef, Object};
-use skaf_annot::AnnotError;
 
 pub(crate) mod ink;
 pub(crate) mod rectangle;
@@ -12,7 +12,7 @@ const LOCKED: i64 = 1 << 7;
 const NOTE_ICON: &[u8] = b"POXNoteIcon";
 
 fn annotations(doc: &Document, page: usize) -> Option<(ObjRef, std::sync::Arc<Object>)> {
-    let page = *skaf_annot::page_refs(doc).ok()?.get(page)?;
+    let page = *annot::page_refs(doc).ok()?.get(page)?;
     let annots = doc.resolve(doc.get(page).as_dict()?.get(b"Annots")?);
     Some((page, annots))
 }
@@ -103,8 +103,8 @@ pub(crate) fn style_annotation(
     doc: &mut Document,
     page: usize,
     index: usize,
-    change: skaf_annot::StyleChange,
-    meta: &skaf_annot::Meta,
+    change: annot::StyleChange,
+    meta: &annot::Meta,
 ) -> Result<(), AnnotError> {
     if let Some(width) = change.width
         && let Some(entry) = note_entry(doc, page, index)
@@ -112,17 +112,17 @@ pub(crate) fn style_annotation(
     {
         crate::note_icons::validate_width(dict, width)?;
     }
-    restyle_note(doc, page, index, change.width.is_some(), |doc| skaf_annot::set_style(doc, page, index, change, meta))
+    restyle_note(doc, page, index, change.width.is_some(), |doc| annot::set_style(doc, page, index, change, meta))
 }
 
-pub(crate) fn resize_annotation(doc: &mut Document, page: usize, index: usize, rect: [f64; 4], meta: &skaf_annot::Meta) -> Result<(), AnnotError> {
+pub(crate) fn resize_annotation(doc: &mut Document, page: usize, index: usize, rect: [f64; 4], meta: &annot::Meta) -> Result<(), AnnotError> {
     let missing = || AnnotError::NoSuchAnnotation { page, index };
     let (page_ref, annots) = annotations(doc, page).ok_or_else(missing)?;
     let list = annots.as_array().ok_or_else(missing)?;
     let entry = list.get(index).ok_or_else(missing)?;
     let resolved = doc.resolve(entry);
     let Some(dict) = resolved.as_dict().filter(|d| note(d)) else {
-        skaf_annot::set_rect(doc, page, index, rect, meta)?;
+        annot::set_rect(doc, page, index, rect, meta)?;
         return rectangle::apply(doc, page, index);
     };
     let [x, y, r, t] = rect;
@@ -151,13 +151,13 @@ pub(crate) fn resize_annotation(doc: &mut Document, page: usize, index: usize, r
         update(&mut dict);
         let reference = doc.add(Object::Dict(dict));
         list[index] = Object::Ref(reference);
-        skaf_annot::set_annots(doc, page_ref, list)?;
+        annot::set_annots(doc, page_ref, list)?;
         reference
     };
     if !has_normal {
         crate::note_icons::appearance(doc, reference)?;
         if !doc.get(reference).as_dict().is_some_and(|d| note_has_appearance(doc, d)) {
-            skaf_annot::set_appearance(doc, reference)?;
+            annot::set_appearance(doc, reference)?;
             // Imported icon names outside the picker can still use Skaf's native appearance.
             doc.update_dict(reference, |d| put_note_rect(d, rect))?;
         }
@@ -182,8 +182,8 @@ fn tiled_icon(doc: &Document, entry: &Object) -> Option<ObjRef> {
     source.windows(tile.len()).any(|w| w == tile).then_some(reference)
 }
 
-pub(crate) fn move_annotation(doc: &mut Document, page: usize, index: usize, dx: f64, dy: f64, meta: &skaf_annot::Meta) -> Result<(), AnnotError> {
-    skaf_annot::move_annotation(doc, page, index, dx, dy, meta)?;
+pub(crate) fn move_annotation(doc: &mut Document, page: usize, index: usize, dx: f64, dy: f64, meta: &annot::Meta) -> Result<(), AnnotError> {
+    annot::move_annotation(doc, page, index, dx, dy, meta)?;
     if let Some(reference) = annotations(doc, page).and_then(|(_, list)| tiled_icon(doc, list.as_array()?.get(index)?)) {
         crate::note_icons::appearance(doc, reference)?;
     }
@@ -210,7 +210,7 @@ pub(crate) fn transform_note(
     rect: [f64; 4],
     angle: f64,
     aspect: f64,
-    meta: &skaf_annot::Meta,
+    meta: &annot::Meta,
 ) -> Result<(), AnnotError> {
     if !angle.is_finite() || angle.abs() > 360. || !(0.0001..=10000.).contains(&aspect) || editable_symbol(doc, page, index).is_none() {
         return Err(AnnotError::Invalid("Select a supported Skaf note icon.".into()));
@@ -239,7 +239,7 @@ impl crate::Document {
             .iter()
             .filter(|a| a.subtype == "Text" && a.parent.is_none() && only_page.is_none_or(|p| p == a.page))
             .filter_map(|a| {
-                let refs = pages.get_or_init(|| skaf_annot::page_refs(doc).unwrap_or_default());
+                let refs = pages.get_or_init(|| annot::page_refs(doc).unwrap_or_default());
                 let page = doc.get(*refs.get(a.page)?);
                 let annots = doc.resolve(page.as_dict()?.get(b"Annots")?);
                 tiled_icon(doc, annots.as_array()?.get(a.index)?)
@@ -268,7 +268,7 @@ impl crate::Document {
         let cos = &editor.cos;
         let pages = std::cell::OnceCell::new();
         for a in self.info.annotations.iter().filter(|a| a.subtype == "Text" && a.parent.is_none()) {
-            let refs = pages.get_or_init(|| skaf_annot::page_refs(cos).unwrap_or_default());
+            let refs = pages.get_or_init(|| annot::page_refs(cos).unwrap_or_default());
             let Some(page) = refs.get(a.page) else { continue };
             let Some(annots) = cos.get(*page).as_dict().and_then(|d| d.get(b"Annots")).map(|v| cos.resolve(v)) else { continue };
             let Some(entry) = annots.as_array().and_then(|items| items.get(a.index)) else { continue };
@@ -289,12 +289,12 @@ pub(crate) fn note_printable(doc: &Document, page: usize, index: usize) -> Optio
     Some(flags(doc, dict) & PRINT != 0)
 }
 
-pub(crate) fn add_annotation(doc: &mut Document, new: &crate::NewAnnotation, meta: &skaf_annot::Meta, printable: bool) -> Result<(), AnnotError> {
+pub(crate) fn add_annotation(doc: &mut Document, new: &crate::NewAnnotation, meta: &annot::Meta, printable: bool) -> Result<(), AnnotError> {
     let is_note = matches!(new.shape, crate::Shape::Note { .. });
     if printable && !is_note {
         return Err(AnnotError::Invalid("only sticky notes have this print setting".into()));
     }
-    let index = skaf_annot::add_annotation(doc, new, meta)?;
+    let index = annot::add_annotation(doc, new, meta)?;
     if matches!(new.shape, crate::Shape::TextMarkup { kind: crate::Markup::Underline, .. }) {
         underline::apply(doc, new.page, index, Some(new.style.width))?;
     }
@@ -335,18 +335,18 @@ pub(crate) fn add_annotation(doc: &mut Document, new: &crate::NewAnnotation, met
     Ok(())
 }
 
-pub(crate) fn set_fill(doc: &mut Document, page: usize, index: usize, fill: Option<[f64; 3]>, meta: &skaf_annot::Meta) -> Result<(), AnnotError> {
+pub(crate) fn set_fill(doc: &mut Document, page: usize, index: usize, fill: Option<[f64; 3]>, meta: &annot::Meta) -> Result<(), AnnotError> {
     let missing = || AnnotError::NoSuchAnnotation { page, index };
     let (_, entries) = annotations(doc, page).ok_or_else(missing)?;
     let entry = doc.resolve(entries.as_array().and_then(|a| a.get(index)).ok_or_else(missing)?);
     let Some(dict) = entry.as_dict().filter(|d| note(d)) else {
-        skaf_annot::set_fill(doc, page, index, fill, meta)?;
+        annot::set_fill(doc, page, index, fill, meta)?;
         return rectangle::apply(doc, page, index);
     };
     let background = crate::note_icons::background(dict, fill)?;
     // Skaf's fill setter excludes Text notes. Its metadata setter still checks
     // the lock, promotes inline annotations and stamps the modification date.
-    skaf_annot::set_info(doc, page, index, None, None, None, meta)?;
+    annot::set_info(doc, page, index, None, None, None, meta)?;
     let (_, entries) = annotations(doc, page).ok_or_else(missing)?;
     let reference = entries.as_array().and_then(|a| a.get(index)).and_then(Object::as_ref).ok_or_else(missing)?;
     doc.update_dict(reference, |d| {
@@ -375,7 +375,7 @@ pub(crate) fn set_note_printable(doc: &mut Document, page: usize, index: usize, 
             let mut dict = dict.clone();
             set_flags(&mut dict);
             list[index] = Object::Dict(dict);
-            skaf_annot::set_annots(doc, page_ref, list)?;
+            annot::set_annots(doc, page_ref, list)?;
         }
     }
     Ok(())
@@ -392,10 +392,10 @@ mod resize_tests {
         let bytes = session.create_blank(220., 240., 1).unwrap();
         let mut cos = Document::open(bytes).unwrap();
         let shape = Shape::Note { at: [20., 100.], icon: NoteIcon::Help };
-        let index = skaf_annot::add_annotation(
+        let index = annot::add_annotation(
             &mut cos,
             &NewAnnotation { page: 0, style: Style::default_for(&shape), shape, contents: "Imported".into(), author: "Ada".into() },
-            &skaf_annot::Meta::default(),
+            &annot::Meta::default(),
         )
         .unwrap();
         let (_, annots) = annotations(&cos, 0).unwrap();
@@ -507,15 +507,15 @@ mod resize_tests {
 }
 
 /// The comment list, read from the object graph (as `inspect` lists comments).
-pub(crate) fn comment_list(doc: &craft_pdf::cos::Document) -> Vec<skaf_render::Annotation> {
-    let mut list: Vec<skaf_render::Annotation> = skaf_annot::summaries(doc)
+pub(crate) fn comment_list(doc: &craft_pdf::cos::Document) -> Vec<render::Annotation> {
+    let mut list: Vec<render::Annotation> = annot::summaries(doc)
         .into_iter()
-        .map(|s| skaf_render::Annotation {
+        .map(|s| render::Annotation {
             page: s.page,
             subtype: s.subtype,
             author: s.author,
             contents: s.contents,
-            modified: s.modified.as_deref().map(skaf_render::pretty_date),
+            modified: s.modified.as_deref().map(render::pretty_date),
             modified_pdf: s.modified,
             name: s.name,
             in_reply_to: s.in_reply_to,
@@ -532,11 +532,11 @@ pub(crate) fn comment_list(doc: &craft_pdf::cos::Document) -> Vec<skaf_render::A
             no_rotate: s.no_rotate,
             points: s.points,
             text_box: s.text_box,
-            popup: s.popup.map(|p| skaf_render::Popup { rect: p.rect, open: p.open }),
+            popup: s.popup.map(|p| render::Popup { rect: p.rect, open: p.open }),
         })
         .collect();
-    skaf_render::link_replies(&mut list);
-    skaf_render::fill_group_text(&mut list);
+    render::link_replies(&mut list);
+    render::fill_group_text(&mut list);
     list
 }
 
@@ -590,7 +590,7 @@ pub fn comment_type_name(subtype: &str) -> &str {
 }
 
 /// [`comment_type_name`], telling replaced text, callouts, clouds and typewriter text apart by `/IT`.
-pub fn comment_kind(a: &skaf_render::Annotation) -> &str {
+pub fn comment_kind(a: &render::Annotation) -> &str {
     match a.intent.as_deref() {
         Some("StrikeOutTextEdit" | "Replace") => "Replace Text",
         Some("FreehandHighlight") if a.subtype == "Ink" => "Freehand Highlight",
@@ -604,11 +604,11 @@ pub fn comment_kind(a: &skaf_render::Annotation) -> &str {
 /// The text of a comment summary: one block per comment (replies indented under it), with a
 /// "Page N" heading when sorted by page. Checkmarks and status replies are left out, as are
 /// pop-ups; the number is the comment's position on its page.
-pub fn comment_summary(name: &str, all: &[skaf_render::Annotation], sort: SummarySort) -> String {
+pub fn comment_summary(name: &str, all: &[render::Annotation], sort: SummarySort) -> String {
     use std::fmt::Write;
-    let top: Vec<&skaf_render::Annotation> = all.iter().filter(|a| a.is_comment()).collect();
+    let top: Vec<&render::Annotation> = all.iter().filter(|a| a.is_comment()).collect();
     // Each reply under the annotation its `/IRT` points at, in document order, gathered once.
-    type Children<'a> = std::collections::HashMap<(usize, usize), Vec<&'a skaf_render::Annotation>>;
+    type Children<'a> = std::collections::HashMap<(usize, usize), Vec<&'a render::Annotation>>;
     let mut children = Children::new();
     for r in all.iter().filter(|r| r.state.is_none()) {
         if let Some(parent) = r.parent {
@@ -620,7 +620,7 @@ pub fn comment_summary(name: &str, all: &[skaf_render::Annotation], sort: Summar
     // A group subordinate (`/RT /Group`, ISO 32000-2 §12.5.6.2) is part of the comment, not a
     // reply: it is not written, and replies to it are written at its level, as the comment's.
     // `depth` bounds the walk; `level` is the indent.
-    fn write_replies(out: &mut String, children: &Children<'_>, parent: &skaf_render::Annotation, depth: usize, level: usize) {
+    fn write_replies(out: &mut String, children: &Children<'_>, parent: &render::Annotation, depth: usize, level: usize) {
         use std::fmt::Write;
         if depth > 64 {
             return;
@@ -639,7 +639,7 @@ pub fn comment_summary(name: &str, all: &[skaf_render::Annotation], sort: Summar
             write_replies(out, children, r, depth + 1, level + 1);
         }
     }
-    let mut numbered: Vec<(usize, &skaf_render::Annotation)> = Vec::new();
+    let mut numbered: Vec<(usize, &render::Annotation)> = Vec::new();
     let mut last = usize::MAX;
     let mut n = 0;
     for a in &top {

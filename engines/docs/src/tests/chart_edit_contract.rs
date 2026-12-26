@@ -1,9 +1,9 @@
 use super::*;
+use document::chart::{ChartAxis, ChartSpec, ChartType, LegendPos, value_axis};
+use document::graphic::{Embedded, Graphic, GraphicKind};
+use document::para::OBJ;
+use document::{Document, InlineObject, Path, Rgb};
 use serde_json::Value;
-use skaf_docs_model::chart::{ChartAxis, ChartSpec, ChartType, LegendPos, value_axis};
-use skaf_docs_model::graphic::{Embedded, Graphic, GraphicKind};
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::{Document, InlineObject, Path, Rgb};
 
 fn graphic(alt: &str, spec: Graphic) -> InlineObject {
     InlineObject::Graphic { w: 202., h: 102., alt: alt.to_owned(), float: Default::default(), graphic: Arc::new(spec) }
@@ -32,7 +32,7 @@ fn insert(edit: &mut Session, kind: &str) -> Value {
     run(edit, "insert.chart", json!({"type":kind}))
 }
 fn editable_docx(doc: &Document) -> Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap()
+    docx::read(&docx::write(doc).unwrap()).unwrap()
 }
 fn selected_graphic(edit: &mut Session, offset: usize) {
     select(edit, (0, offset), (0, offset + OBJ.len_utf8()));
@@ -75,10 +75,10 @@ fn inserting_a_chart_saves_editable_data_and_can_load_examples_or_open_the_picke
     let original = chart(&edit);
     assert_eq!(original.series[0].values, [Some(9.5), None, Some(31.)]);
     assert!(crate::cmd::chart::selected_chart(&edit).is_some());
-    let bytes = skaf_docs_docx::write(&edit.doc).unwrap();
-    let mut zip = skaf_docs_archive::Archive::open(&bytes, skaf_docs_archive::Limits::new(512, 8 << 20)).unwrap();
+    let bytes = docx::write(&edit.doc).unwrap();
+    let mut zip = archive::Archive::open(&bytes, archive::Limits::new(512, 8 << 20)).unwrap();
     assert!(zip.read("word/charts/chart1.xml", 1 << 20).unwrap().is_some());
-    assert_eq!(find(&skaf_docs_docx::read(&bytes).unwrap()), Some(original));
+    assert_eq!(find(&docx::read(&bytes).unwrap()), Some(original));
 
     let mut edit = s();
     run(&mut edit, "insert.chart", json!({}));
@@ -120,7 +120,7 @@ fn editable_chart_and_regular_picture_keep_their_appearance_and_order_in_rich_te
         ole: None,
     };
     source.insert_object(&Pos::body(3, "Picture control".len()), control, &Default::default()).unwrap();
-    let opened = crate::io::open_bytes("source.docx", &skaf_docs_docx::write(&source).unwrap()).unwrap();
+    let opened = crate::io::open_bytes("source.docx", &docx::write(&source).unwrap()).unwrap();
     for suffix in ["html", "xhtml", "rtf"] {
         let name = format!("export.{suffix}");
         let copy = crate::io::save_bytes(&name, &opened).unwrap();
@@ -150,7 +150,7 @@ fn editable_chart_and_regular_picture_keep_their_appearance_and_order_in_rich_te
         assert_eq!(pixels(&decoded.media[*image_data]), pixels(&png));
     }
     let file = crate::io::save_bytes("resaved.docx", &opened).unwrap();
-    let saved = skaf_docs_docx::read(&file).unwrap();
+    let saved = docx::read(&file).unwrap();
     assert!(matches!(&saved.body[1].as_para().unwrap().objects[0],InlineObject::Graphic{graphic,..} if graphic.chart.is_some()));
 }
 
@@ -253,7 +253,7 @@ fn axis_transitions_restore_particular_axis_settings_after_round_chart_modes() {
 
 #[test]
 fn chart_data_limits_cap_text_points_and_total_cell_count() {
-    use skaf_docs_model::chart::{MAX_CELLS, MAX_POINTS, MAX_SERIES, MAX_TEXT};
+    use document::chart::{MAX_CELLS, MAX_POINTS, MAX_SERIES, MAX_TEXT};
     let mut edit = s();
     let points: Vec<_> = (0..5200).map(|i| if i % 2 == 0 { json!("NaN") } else { json!(9e306) }).collect();
     let rows: Vec<_> = (0..320).map(|i| json!({"name":"r".repeat(11000),"values":points,"x":i})).collect();

@@ -147,7 +147,7 @@ fn setup_input(
     let input = cx.new(|cx| {
         let input = InputState::new(w, cx).default_value(value);
         if digits_only {
-            input.validate(|text, _| ui::digits_only(text))
+            input.validate(|text, _| crate::ui::digits_only(text))
         } else {
             input
         }
@@ -260,7 +260,7 @@ impl Editor {
             .child(mode)
             .when(selected == SplitMode::Count, |s| {
                 let label = "Pages per file";
-                let input = ui::NumberControl::new(&setup.count, label, "")
+                let input = ::ui::NumberControl::new(&setup.count, label, "")
                     .range(1., setup.pages.saturating_sub(1) as f64, 1.)
                     .fallback(1.)
                     .height(px(32.))
@@ -270,7 +270,7 @@ impl Editor {
             })
             .when(selected == SplitMode::Size, |s| {
                 let label = "File size";
-                let input = ui::NumberControl::new(&setup.size, label, "MiB")
+                let input = ::ui::NumberControl::new(&setup.size, label, "MiB")
                     .range(0.5 / BYTES_PER_MIB, usize::MAX as f64 / BYTES_PER_MIB, 1.)
                     .fallback(10.)
                     .height(px(32.))
@@ -331,7 +331,7 @@ impl Editor {
                     .h(px(42.))
                     .px(px(7.))
                     .gap(px(4.))
-                    .child(ui::btn(
+                    .child(crate::ui::btn(
                         "close-split",
                         "chevron-left",
                         "Back to Organize pages",
@@ -345,7 +345,7 @@ impl Editor {
                             .child("Split PDF"),
                     ),
             )
-            .child(skaf_ui::smooth_scroll(
+            .child(::ui::smooth_scroll(
                 col()
                     .id("split-panel")
                     .flex_1()
@@ -381,7 +381,7 @@ impl Editor {
                             .child(status),
                     )
                     .child(
-                        ui::action_button(
+                        ::ui::action_button(
                             "split-continue",
                             if manual { "Continue" } else { "Split" },
                             cx.listener(move |this, _, w, cx| {

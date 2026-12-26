@@ -1,5 +1,5 @@
 [package]
-name = "skaf-annot"
+name = "annot"
 description = "Annotations (comments): builders, appearance streams and edits, ISO 32000-2 §12.5"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-skaf-fonts.workspace = true
+fonts.workspace = true
 # The usable-quad rule `/QuadPoints` readers share.
-skaf-geom.workspace = true
-skaf-model.workspace = true
+geom.workspace = true
+model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

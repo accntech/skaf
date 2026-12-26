@@ -1,8 +1,8 @@
 use super::*;
+use crate::ui::{btn, button, control, rule};
+use ::ui::surface::SurfaceExt as _;
 use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
 use skaf_pdf_engine::{Markup, Shape, Style};
-use ui::surface::SurfaceExt as _;
-use ui::{btn, button, control, rule};
 
 mod focus;
 mod organizer;

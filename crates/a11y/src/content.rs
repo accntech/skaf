@@ -5,7 +5,7 @@ use craft_pdf::cos::{
     DecodeBudget, Dict, Document, ObjRef, Object,
     content::{Op, ops},
 };
-use skaf_model::Page;
+use model::Page;
 use std::{
     collections::{BTreeMap, BTreeSet, HashSet},
     sync::Arc,

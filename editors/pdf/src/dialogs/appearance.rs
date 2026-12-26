@@ -1,8 +1,8 @@
 //! Each color editor keeps incomplete values local until they are valid.
 use super::*;
+use ::ui::color::parse_hex;
+use ::ui::theme::ThemeValues;
 use gpui_component::slider::{Slider, SliderState};
-use skaf_ui::color::parse_hex;
-use skaf_ui::theme::ThemeValues;
 
 pub(super) struct Setup {
     mode: ThemeMode,
@@ -54,7 +54,7 @@ impl Setup {
         let themes = [prefs.themes.light, prefs.themes.dark];
         let selector = row().gap(px(4.)).children(ThemeMode::ALL.map(|mode| {
             let (label, symbol) = mode.presentation();
-            ui::action_button(
+            ::ui::action_button(
                 SharedString::from(format!("theme-mode-{label}")),
                 label,
                 cx.listener(move |editor, _, w, cx| {
@@ -224,7 +224,7 @@ impl Card {
             .child(spacer())
             .children(actions.map(|(action, symbol, label)| {
                 let id = format!("{name}-{label}");
-                ui::action_button(
+                ::ui::action_button(
                     SharedString::from(id),
                     format!("{name}, {label}"),
                     cx.listener(move |editor, _, w, cx| {
@@ -288,7 +288,7 @@ impl Card {
                         c.line,
                     ))
                     .child(
-                        ui::field(input, value.is_none(), |i| {
+                        ::ui::field(input, value.is_none(), |i| {
                             i.aria_label(format!("{name} {label}"))
                         })
                         .w(px(110.))

@@ -16,16 +16,16 @@ workspace = true
 test-support = []
 
 [dependencies]
-skaf-docs-geom = { workspace = true, features = ["image"] }
-skaf-docs-model.workspace = true
-skaf-docs-fonts.workspace = true
-skaf-docs-layout.workspace = true
-skaf-docs-render.workspace = true
-skaf-docs-proof.workspace = true
-skaf-docs-docx.workspace = true
-skaf-docs-docbin.workspace = true
-skaf-docs-pdf.workspace = true
-skaf-docs-formats.workspace = true
+units = { workspace = true, features = ["image"] }
+document.workspace = true
+font-store.workspace = true
+layout.workspace = true
+page-render.workspace = true
+proof.workspace = true
+docx.workspace = true
+docbin.workspace = true
+pdf-export.workspace = true
+formats.workspace = true
 serde.workspace = true
 serde_json = { version = "1", features = ["float_roundtrip", "unbounded_depth"] }
 thiserror.workspace = true
@@ -69,9 +69,9 @@ winapi-util = "0.1.11"
 
 [dev-dependencies]
 tempfile = "3"
-skaf-docs-model = { workspace = true, features = ["test-support"] }
-skaf-docs-formats = { workspace = true, features = ["test-support"] }
+document = { workspace = true, features = ["test-support"] }
+formats = { workspace = true, features = ["test-support"] }
 encoding_rs = "0.8"
 cfb = "0.15"
-skaf-docs-fonts = { workspace = true, features = ["test-support"] }
-skaf-docs-archive = { path = "../../crates/docs-archive" }
+font-store = { workspace = true, features = ["test-support"] }
+archive = { path = "../../crates/archive" }

@@ -1,5 +1,5 @@
 use super::{cmd, json, run, s, text};
-use skaf_docs_model::{Document, Pos, StoryRef};
+use document::{Document, Pos, StoryRef};
 
 #[test]
 fn legacy_word_extension_load_rejects_non_documents() {
@@ -38,11 +38,8 @@ fn protected_ooxml_recovers_document_content_and_metadata_regardless_of_word_suf
     let secret = "Shared agenda";
     let mut source = Document::from_text("Discussion notes from the board");
     source.core.title = "Board briefing".into();
-    let content = skaf_docs_docx::write(&source).unwrap();
-    let packages = [
-        skaf_docs_docx::encrypt_standard_for_tests(&content, secret, 128).unwrap(),
-        skaf_docs_docx::encrypt_with_spin_count(&content, secret, 9).unwrap(),
-    ];
+    let content = docx::write(&source).unwrap();
+    let packages = [docx::encrypt_standard_for_tests(&content, secret, 128).unwrap(), docx::encrypt_with_spin_count(&content, secret, 9).unwrap()];
     for (variant, package) in packages.iter().enumerate() {
         for name in ["board.doc", "board.docx", "board.dot", "board-copy"] {
             for (password, category) in
@@ -203,7 +200,7 @@ fn resetting_direct_styles_leaves_the_heading_style_effective() {
     assert_eq!(text(&editor), "Quarterly review—");
 }
 
-use skaf_docs_proof as proof;
+use proof;
 use std::path::Path;
 
 fn dictionary_guard() -> std::sync::MutexGuard<'static, ()> {

@@ -3,13 +3,13 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde_json::Value;
-use skaf_docs_geom::Rect;
-use skaf_docs_layout::{DocLayout, Placed};
+use units::Rect;
+use layout::{DocLayout, Placed};
 #[cfg(test)]
-use skaf_docs_model::Cell;
-use skaf_docs_model::props::{Align, HeightRule, VMerge};
-use skaf_docs_model::table::MAX_COLS;
-use skaf_docs_model::{Document, Path, StoryRef, Table};
+use document::Cell;
+use document::props::{Align, HeightRule, VMerge};
+use document::table::MAX_COLS;
+use document::{Document, Path, StoryRef, Table};
 
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
@@ -840,7 +840,7 @@ fn move_start_edge(table: &mut Table, points: f32, first_changed: bool) -> bool 
 
 /// Read the source edges or calculate the dragged edges from their widths.
 /// This visits a row without allocating another copy of its geometry.
-fn row_boundaries<'a>(row: &'a skaf_docs_model::table::Row, coordinates: &'a [f32], changed: Option<&'a [f32]>) -> impl Iterator<Item = f32> + 'a {
+fn row_boundaries<'a>(row: &'a document::table::Row, coordinates: &'a [f32], changed: Option<&'a [f32]>) -> impl Iterator<Item = f32> + 'a {
     let start = coordinates.first().copied().unwrap_or_default();
     let original = move |line: usize| coordinates.get(line).or_else(|| coordinates.last()).copied().unwrap_or(start) - start;
     let mut column = row.first_grid();
@@ -983,7 +983,7 @@ fn measured_heights(layout: &DocLayout, doc: &Document, page: usize, target: &Re
 
 pub(crate) fn touch(session: &mut Session, target: &ResizeTarget) -> Result<(), CmdError> {
     fn invalidate(table: &mut Table, limit: usize) {
-        use skaf_docs_model::Block;
+        use document::Block;
         if limit == 0 {
             return;
         }
@@ -998,7 +998,7 @@ pub(crate) fn touch(session: &mut Session, target: &ResizeTarget) -> Result<(), 
     }
 
     let table = session.doc.table_mut(target.story, &target.table)?;
-    invalidate(table, skaf_docs_model::table::MAX_TABLE_DEPTH + 1);
+    invalidate(table, document::table::MAX_TABLE_DEPTH + 1);
     session.touch();
     Ok(())
 }

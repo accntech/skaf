@@ -1,5 +1,5 @@
 [package]
-name = "skaf-render"
+name = "render"
 description = "Page rendering (bootstrap: hayro) and document inspection for Skaf"
 version.workspace = true
 edition.workspace = true
@@ -10,11 +10,11 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-skaf-fonts.workspace = true
+fonts.workspace = true
 # The usable-quad rule `/QuadPoints` readers share.
-skaf-geom.workspace = true
+geom.workspace = true
 craft-pdf = { workspace = true, features = ["raster"] }
-# Picks the face of an installed font collection (the version skaf-fonts already uses).
+# Picks the face of an installed font collection (the version fonts already uses).
 skrifa = "0.50"
 lopdf.workspace = true
 kurbo.workspace = true
@@ -29,7 +29,7 @@ bytemuck = { version = "1" }
 # already in the tree (skaf-pdf-engine checks document links with it).
 url = "2.5"
 # Tells combining marks (bidi class NSM: general categories Mn and Me) in extracted text; the
-# version skaf-fonts already uses.
+# version fonts already uses.
 unicode-bidi = "0.3"
 
 # lopdf (bootstrap) draws random bytes for encryption; on the web they come from the browser.
@@ -42,6 +42,6 @@ hayro.workspace = true
 hayro-syntax.workspace = true
 # The content crate's parser, compared operator by operator against hayro's in
 # `tests/content_differential.rs` (L3 may depend on L2).
-skaf-testkit.workspace = true
+testkit.workspace = true
 # Builds the decompression-bomb streams in the raster tests.
 flate2.workspace = true

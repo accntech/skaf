@@ -7,7 +7,7 @@ use crate::{
     as_html::{allowed, language_tag},
     layout::{Item, body_size, items, reading_order},
 };
-use skaf_docs_reader_model::{
+use document_reader::{
     self as wm, CharProps, Document, InlineObject, ParaProps, Paragraph, PartKind, Rgb, SectionProps, Style, StyleSheet, TextColor,
 };
 use std::sync::Arc;

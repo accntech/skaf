@@ -342,7 +342,7 @@ impl CustomSize {
                     .enumerate()
                     .map(|(i, label)| {
                         let id = ["word-layout-width", "word-layout-height"][i];
-                        let value = ui::NumberControl::new(&self.inputs[i], label, unit)
+                        let value = ::ui::NumberControl::new(&self.inputs[i], label, unit)
                             .invalid(error.as_ref().is_some_and(|(field, _)| *field == Some(i)))
                             .range(
                                 (MIN_PAGE_SIDE / tab.session.units().pt_per_unit()) as f64,

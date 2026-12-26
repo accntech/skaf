@@ -240,8 +240,8 @@ pub fn source_inventory() -> Result<Value> {
             "skaf-engine",
             "skaf-pdf-engine",
             "skaf_pdf_engine",
-            "skaf-automation",
-            "skaf-platform",
+            "automation",
+            "platform",
         ] {
             if contents.contains(marker) {
                 findings.push(format!("{relative} contains {marker}"));
@@ -319,8 +319,8 @@ pub fn dependency_check(target: &str) -> Result<Value> {
             "skaf-engine",
             "skaf-pdf-engine",
             "skaf_pdf_engine",
-            "skaf-automation",
-            "skaf-platform",
+            "automation",
+            "platform",
         ]
         .iter()
         .any(|m| lower.contains(m))

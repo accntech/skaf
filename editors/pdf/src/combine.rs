@@ -508,8 +508,8 @@ fn combine_button(
     glyph: &'static str,
     cx: &Context<Editor>,
     callback: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
-) -> ui::Button {
-    ui::action_button(
+) -> ::ui::Button {
+    ::ui::action_button(
         id,
         label,
         cx.listener(move |editor, _, w, cx| {
@@ -532,7 +532,7 @@ fn combine_icon(
     glyph: &'static str,
     cx: &Context<Editor>,
     callback: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
-) -> ui::Button {
+) -> ::ui::Button {
     items::item_action(0, id, label, glyph, cx, callback).size(px(30.))
 }
 

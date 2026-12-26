@@ -4,11 +4,11 @@ use crate::Protection;
 pub(super) fn import_data(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(), EditError> {
     // An XFA form takes XFA data files (XDP, datasets, or a data document) as its data;
     // XFDF, FDF, Acrobat's XML and tables go the usual way.
-    let text = (skaf_xfa::read_packets(doc).ok().flatten().is_some()).then(|| decode_data_file(bytes)).flatten();
+    let text = (::xfa::read_packets(doc).ok().flatten().is_some()).then(|| decode_data_file(bytes)).flatten();
     match text {
         Some(Ok(text)) if is_xfa_data_file(&text) => {
             let expect_root = cx.xfa.as_ref().and_then(|t| t.root.common.name.to_owned());
-            let r = skaf_xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
+            let r = ::xfa::import_data(doc, &text, expect_root.as_deref(), cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
             cx.xfa_datasets = r.stream.or(cx.xfa_datasets);
             cx.xfa_out.errors.extend(r.warnings);
             cx.xfa_out.console.push(format!("Imported XFA data: {} node(s)", r.nodes));
@@ -20,13 +20,13 @@ pub(super) fn import_data(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, 
             // as a PDF when it is not a data file. A file the PDF reader cannot open keeps
             // the data importer's error.
             let mut data = doc.clone();
-            match skaf_xfdf::import(&mut data, bytes) {
+            match xfdf::import(&mut data, bytes) {
                 Ok(report) => {
                     // The importer hands back what the form refused. When that is all the
                     // file gave, nothing was imported: say so, and leave the document
                     // (and its Undo and Redo) as it was.
                     if report.fields == 0 && report.comments == 0 && !report.rejected.is_empty() {
-                        return Err(skaf_xfdf::DataError::Refused(listed_names(&report.rejected)).into());
+                        return Err(xfdf::DataError::Refused(listed_names(&report.rejected)).into());
                     }
                     note_skipped(&mut data, &report);
                     note_actions_dropped(&mut data, &report);
@@ -49,9 +49,9 @@ pub(super) fn flatten(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, comm
     // An XFA form's fields baked into the pages: the XFA goes too, or Adobe's viewers
     // would lay the form out again from its template over the baked pages. A dynamic
     // form that was never laid out keeps its XFA: without it only placeholders remain.
-    let shape = (fields).then(|| skaf_xfa::xfa_shape(doc)).flatten();
-    let n = skaf_model::pages(doc).len();
-    skaf_edit::flatten(doc, &(0..n).collect::<Vec<_>>(), comments, fields)?;
+    let shape = (fields).then(|| ::xfa::xfa_shape(doc)).flatten();
+    let n = model::pages(doc).len();
+    ::edit::flatten(doc, &(0..n).collect::<Vec<_>>(), comments, fields)?;
     match shape {
         Some(shape) if shape.strippable() => strip_xfa(doc, cx)?,
         Some(_) => cx.xfa_removed.push("The XFA was kept: this dynamic form was not laid out, so its fields were not baked in".into()),
@@ -61,7 +61,7 @@ pub(super) fn flatten(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, comm
 }
 
 pub(super) fn xfa_to_static(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx) -> Result<(), EditError> {
-    let Some(shape) = skaf_xfa::xfa_shape(doc) else {
+    let Some(shape) = ::xfa::xfa_shape(doc) else {
         return Err(EditError::Invalid("this document is not an XFA form".into()));
     };
     if !shape.strippable() {

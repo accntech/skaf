@@ -203,7 +203,7 @@ fn extra_notices(name: &str, directory: &Path) -> &'static [&'static str] {
         "craft-prc" => &["../../licenses/prc-rs/LICENSE.txt"],
         // The local parser delegates predefined maps to official Hayro,
         // which has its own entry and asset license in the distribution.
-        "hayro-cmap" if directory.ends_with("vendor/skaf-cmap-compat") => &[],
+        "hayro-cmap" if directory.ends_with("vendor/compat/cmap") => &[],
         "hayro-cmap" | "hayro-jpeg2000" => &["assets/LICENSE.txt"],
         "hayro-interpret" => &["assets/LICENSE_FOXIT", "assets/CGATS_LICENSE.txt"],
         "regex-syntax" => &["src/unicode_tables/LICENSE-UNICODE"],
@@ -464,9 +464,9 @@ fn docs_notices(root: &Path, notices: &mut Notices) -> Result<()> {
     notices.add(
         "Skaf Docs layout, numbering and symbol data",
         [
-            "crates/docs-model/LICENSE-ADOBE-SYMBOL",
-            "crates/docs-model/LICENSE-UNICODE",
-            "crates/docs-layout/LICENSE-UNICODE",
+            "crates/document/LICENSE-ADOBE-SYMBOL",
+            "crates/document/LICENSE-UNICODE",
+            "crates/layout/LICENSE-UNICODE",
         ]
         .map(|file| root.join(file)),
     )
@@ -594,13 +594,13 @@ mod tests {
         notices.write(&mut output)?;
         let text = String::from_utf8(output)?;
         for path in [
-            "crates/docs-model/LICENSE-ADOBE-SYMBOL",
-            "crates/docs-model/LICENSE-UNICODE",
-            "crates/docs-layout/LICENSE-UNICODE",
-            "crates/docs-xml/compat/LICENSE",
+            "crates/document/LICENSE-ADOBE-SYMBOL",
+            "crates/document/LICENSE-UNICODE",
+            "crates/layout/LICENSE-UNICODE",
+            "vendor/compat/xml/LICENSE",
         ] {
             let license = normalized_text(&root.join(path))?;
-            if path.ends_with("/compat/LICENSE") {
+            if path.ends_with("vendor/compat/xml/LICENSE") {
                 assert_eq!(license, normalized_text(&root.join("LICENSE"))?);
             } else {
                 assert!(text.contains(license.trim()), "{path}");
@@ -615,7 +615,7 @@ mod tests {
             extra_notices("hayro-cmap", Path::new("/checkout/hayro-cmap")),
             &["assets/LICENSE.txt"]
         );
-        assert!(extra_notices("hayro-cmap", Path::new("/skaf/vendor/skaf-cmap-compat")).is_empty());
+        assert!(extra_notices("hayro-cmap", Path::new("/skaf/vendor/compat/cmap")).is_empty());
     }
 
     #[test]
@@ -656,7 +656,7 @@ mod tests {
             "engine v1.0.0 (/workspace/with spaces)\n\
              icu_data v1.0.0 (https://example.com/icu?tag=v1#abcdef01) (*)\n\
              icu_data v1.0.0\n\
-             lopdf v1.0.0 (/workspace/with spaces/vendor/lopdf)\n",
+             lopdf v1.0.0 (/workspace/with spaces/vendor/forks/lopdf)\n",
         )?;
         assert_eq!(
             selected

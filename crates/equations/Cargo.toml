@@ -1,0 +1,15 @@
+[package]
+name = "equations"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+description = "Skaf Docs equation interchange for Office, MathML and LaTeX"
+
+[lints]
+workspace = true
+
+[dependencies]
+roxmltree = "0.21"
+document = { version = "0.1.0", path = "../document" }
+xml-tree = { version = "0.1.0", path = "../xml-tree" }

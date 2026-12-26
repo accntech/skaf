@@ -1,8 +1,8 @@
 use super::super::ink_on;
 use crate::Session;
-use skaf_docs_geom::Rect;
-use skaf_docs_layout::{DocLayout, Page, Placed};
-use skaf_docs_model::{
+use units::Rect;
+use layout::{DocLayout, Page, Placed};
+use document::{
     Block, Document, InlineObject, Paragraph, PartKind, Path, Pos, Rgb, StoryRef, Table,
     freeform::{Freeform, InkTool},
     para::{Float, OBJ, ShapeKind, Wrap},
@@ -49,7 +49,7 @@ fn page(entries: impl IntoIterator<Item = Pos>) -> DocLayout {
 }
 fn paragraph(text: String, objects: Vec<InlineObject>) -> Paragraph {
     let mut para = Paragraph::new();
-    para.runs = vec![skaf_docs_model::Run::new(text.len(), Default::default())];
+    para.runs = vec![document::Run::new(text.len(), Default::default())];
     para.text = text;
     para.objects = objects;
     para
@@ -99,7 +99,7 @@ fn lookup_cost_depends_on_the_scanned_prefix() {
                 let index = if reversed { n - i - 1 } else { i };
                 Pos::body(0, index * OBJ.len_utf8())
             }));
-            let steps = skaf_docs_model::work::count(|| assert_eq!(ink_on(&session, &layout, 0).len(), n));
+            let steps = document::work::count(|| assert_eq!(ink_on(&session, &layout, 0).len(), n));
             assert!(steps > 0 && steps <= 2 * prefix.len() as u64, "{steps} steps for {n} markers");
         }
     }

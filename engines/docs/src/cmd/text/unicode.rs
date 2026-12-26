@@ -1,6 +1,6 @@
 //! Insert literal symbols and convert selections between hexadecimal and Unicode.
 use super::{CmdError, CmdResult, Pos, Selection, Session, Value, autoformat, p, sel_result, type_page_break, type_text};
-use skaf_docs_model::{
+use document::{
     encoding::{OEM_CODE_PAGES, SINGLE_BYTE_CODE_PAGES, alt_code_char, windows_code_pages},
     para::OBJ,
 };

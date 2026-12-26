@@ -83,7 +83,7 @@ impl CallerResources<'_> {
 
 /// Every page-tree node with a /Resources of its own, and the pages that draw through it (the
 /// nearest such node above a page, or the page itself). Cycles are cut as in
-/// `skaf_model::pages`. The flag is false when a node was reached twice (listed under two
+/// `model::pages`. The flag is false when a node was reached twice (listed under two
 /// parents, or in a cycle) or the walk stopped early: a page may then draw through a holder it
 /// isn't listed under.
 pub(crate) fn resource_holders(doc: &Document, verify_parents: bool) -> (Vec<(ObjRef, Vec<ObjRef>)>, bool) {
@@ -143,7 +143,7 @@ pub(crate) fn unlink_undrawn(doc: &mut Document) -> Result<usize, RedactError> {
     if !complete {
         return Ok(0);
     }
-    let page_numbers = skaf_model::pages(doc).into_iter().enumerate().map(|(index, page)| (page.obj, index)).collect();
+    let page_numbers = model::pages(doc).into_iter().enumerate().map(|(index, page)| (page.obj, index)).collect();
     let mut removed = 0;
     for (holder, pages) in holders {
         let value = doc.get(holder);
@@ -326,7 +326,7 @@ pub(crate) fn unlink_doomed(doc: &mut Document, doomed: &[ObjRef], retired_prope
     }
     let doomed: HashSet<ObjRef> = doomed.iter().copied().collect();
     let (holders, _) = resource_holders(doc, false);
-    let index: HashMap<ObjRef, usize> = skaf_model::pages(doc).iter().enumerate().map(|(i, p)| (p.obj, i)).collect();
+    let index: HashMap<ObjRef, usize> = model::pages(doc).iter().enumerate().map(|(i, p)| (p.obj, i)).collect();
     let holder_nodes: Vec<ObjRef> = holders.iter().map(|(node, _)| *node).collect();
     for (node, users) in holders {
         let Some(mut res) = doc.get(node).as_dict().and_then(|d| d.get(b"Resources")).and_then(|r| doc.resolve(r).as_dict().cloned()) else {

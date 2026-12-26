@@ -1,7 +1,7 @@
 //! Object-command availability based on the active drawing and selected range.
 use super::select::{any_target, current_drawing, first_drawing, selected_marker};
 use super::{GraphicKind, InlineObject, Session, StoryRef};
-use skaf_docs_model::PartKind;
+use document::PartKind;
 
 const NO_PICTURE: &str = "select a picture first";
 const NO_OBJECT: &str = "Select the picture or shape before using this command.";

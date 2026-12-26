@@ -27,7 +27,7 @@ fn panel_form(doc: &mut Document, content: &str, matrix: [i64; 6]) {
     dict.set(b"BBox".to_vec(), Object::Array([0, 0, 600, 800].map(Object::Int).to_vec()));
     dict.set(b"Matrix".to_vec(), Object::Array(matrix.map(Object::Int).to_vec()));
     let form = doc.add(Object::Stream(Stream::from_raw(dict, content.as_bytes().to_vec())));
-    let page = skaf_model::pages(doc)[0].obj;
+    let page = model::pages(doc)[0].obj;
     doc.update_dict(page, |page| {
         let mut resources = page.get(b"Resources").and_then(Object::as_dict).cloned().unwrap();
         let mut xobjects = Dict::new();

@@ -2,10 +2,10 @@
 //! The command set covers field insertion, previews, merged output, envelopes and labels.
 
 use serde_json::{Value, json};
-use skaf_docs_model::para::InlineObject;
-use skaf_docs_model::props::CharProps;
-use skaf_docs_model::section::{SectionProps, SectionStart};
-use skaf_docs_model::{Block, Blocks, Document, Paragraph, Part, PartKind, StoryRef, para_block};
+use document::para::InlineObject;
+use document::props::CharProps;
+use document::section::{SectionProps, SectionStart};
+use document::{Block, Blocks, Document, Paragraph, Part, PartKind, StoryRef, para_block};
 
 use super::references::{field_arg, quoted};
 use super::{delete_selection, sel_result};

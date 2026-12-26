@@ -1,6 +1,6 @@
 //! Presentation shared by the Combine grid and list.
 use super::{CARD_WIDTH, DRAG_SOURCE_OPACITY, FileLogo, Pages, SourceFailure, SourceStatus};
-use crate::{Colors, col, icon, row, ui};
+use crate::{Colors, col, icon, row};
 use gpui::{prelude::*, *};
 use std::{cell::Cell, rc::Rc, sync::Arc};
 
@@ -23,7 +23,7 @@ impl Tile<'_> {
     pub(super) fn render(
         self,
         c: Colors,
-        select: ui::Control,
+        select: ::ui::Control,
         actions: Option<Div>,
     ) -> Stateful<Div> {
         let Self {
@@ -111,7 +111,7 @@ impl Tile<'_> {
         row()
             .id(focus_id.clone())
             .debug_selector(|| focus_id.to_string())
-            .tooltip(move |_, cx| ui::tooltip(description.clone(), cx))
+            .tooltip(move |_, cx| ::ui::tooltip(description.clone(), cx))
             .relative()
             .when(list, |card| card.w_full())
             .when(!list, |card| card.w(px(CARD_WIDTH)).flex_none())

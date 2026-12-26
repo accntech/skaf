@@ -1,9 +1,9 @@
 //! Draw chart depth as vector faces in the same coordinate space as the plot.
 //! Chart typography, data scaling, gap handling and legends come from the shared chart renderer.
 
-use skaf_docs_model::chart::{ChartSpec, ChartType};
-use skaf_docs_model::graphic::{GraphicItem, PathSeg};
-use skaf_docs_model::props::Rgb;
+use document::chart::{ChartSpec, ChartType};
+use document::graphic::{GraphicItem, PathSeg};
+use document::props::Rgb;
 
 type Point = [f32; 2];
 
@@ -12,7 +12,7 @@ pub(super) fn items(spec: &ChartSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
         return Vec::new();
     }
     if spec.kind == ChartType::Pie {
-        return pie(skaf_docs_docx::chart_items(spec, theme, w, h), h);
+        return pie(docx::chart_items(spec, theme, w, h), h);
     }
     let d = (w.min(h) * 0.05).min(16.0);
     let depth = [d, -d * 0.66];
@@ -24,7 +24,7 @@ pub(super) fn items(spec: &ChartSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<Grap
         }
         tagged
     });
-    let mut flat = skaf_docs_docx::chart_items(tagged_lines.as_ref().unwrap_or(spec), theme, w - depth[0], h + depth[1]);
+    let mut flat = docx::chart_items(tagged_lines.as_ref().unwrap_or(spec), theme, w - depth[0], h + depth[1]);
     if let Some(GraphicItem::Shape { rect, .. }) = flat.first_mut() {
         *rect = [0.0, 0.0, w, h];
     }
@@ -299,7 +299,7 @@ mod tests {
         for kind in ChartType::THREE_D {
             let spec = ChartSpec::sample(kind);
             let faces = |items: Vec<GraphicItem>| items.into_iter().filter(|item| matches!(item, GraphicItem::Path { fill: Some(_), .. })).count();
-            let flat = faces(skaf_docs_docx::chart_items(&spec, &[], 400.0, 250.0));
+            let flat = faces(docx::chart_items(&spec, &[], 400.0, 250.0));
             let dimensional = faces(items(&spec, &[], 400.0, 250.0));
             assert!(dimensional > flat, "{kind:?} draws {dimensional} filled faces versus {flat} flat faces");
         }

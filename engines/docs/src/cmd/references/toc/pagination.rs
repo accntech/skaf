@@ -3,7 +3,7 @@ use super::{
     CharProps, CmdError, FieldCode, Paragraph, Path, Pos, Session, StoryRef, TabAlign, TabLeader, TabStop, clear_field, field, level_range, outline,
     top,
 };
-use skaf_docs_model::{Document, InlineObject, ParaProps, SectionProps, para::OBJ, para_block};
+use document::{Document, InlineObject, ParaProps, SectionProps, para::OBJ, para_block};
 use std::collections::HashSet;
 
 #[derive(Default)]
@@ -67,13 +67,13 @@ pub(super) fn usable(tab: &TabStop) -> bool {
 fn after_number(doc: &Document, props: &ParaProps, number: &str, limit: f32) -> Option<TabStop> {
     let resolved = doc.styles.resolve_para(props);
     let font = doc.styles.resolve_char(props.style.as_deref(), &CharProps::default());
-    let face = skaf_docs_fonts::word::resolve(&font.font, font.bold, font.italic).face;
-    let no_kern = [skaf_docs_fonts::feature_value(b"kern", 0)];
+    let face = font_store::word::resolve(&font.font, font.bold, font.italic).face;
+    let no_kern = [font_store::feature_value(b"kern", 0)];
     let shaping = if font.kerned() { &[][..] } else { &no_kern[..] };
     let units = font.size / face.upem.max(1.) as f32 * font.scale / 100.;
-    let glyphs = skaf_docs_fonts::shape(&face, number, shaping, |ch| ch);
+    let glyphs = font_store::shape(&face, number, shaping, |ch| ch);
     let advance = glyphs.iter().map(|g| g.x_advance as f32 * units).sum::<f32>();
-    let gap = font.spacing * skaf_docs_model::cluster::cluster_starts(number).len() as f32;
+    let gap = font.spacing * document::cluster::cluster_starts(number).len() as f32;
     let x = resolved.indent_left + resolved.indent_first + advance + gap;
     let between = |v: f32| v > x && v < limit;
     if resolved.indent_first < 0. && between(resolved.indent_left) || resolved.tabs.iter().any(|tab| usable(tab) && between(tab.pos)) {

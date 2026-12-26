@@ -1,4 +1,4 @@
-use skaf_docs_model::{
+use document::{
     Path, Pos, StoryRef,
     control::{ControlKind, ControlRange},
     props::CharProps,

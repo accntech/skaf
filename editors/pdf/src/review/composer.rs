@@ -420,7 +420,7 @@ impl Editor {
                 })
                 .squircle_frame(px(12.), c.bg, border)
                 .shadow_md()
-                .p(px(ui::FIELD_GUTTER))
+                .p(px(::ui::FIELD_GUTTER))
                 .cursor(CursorStyle::Arrow)
                 .occlude()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -488,7 +488,7 @@ impl Editor {
                         ),
                 )
                 .when_some(draft.error.clone(), |s, error| {
-                    s.child(skaf_ui::smooth_scroll(
+                    s.child(::ui::smooth_scroll(
                         div()
                             .id("comment-error")
                             .max_h(px(38.))

@@ -2,7 +2,7 @@
 use super::{Scope, after, fmt_revisions, position};
 use crate::Session;
 use serde_json::Value;
-use skaf_docs_model::{Block, CharProps, Document, Paragraph, Path, Pos, StoryRef};
+use document::{Block, CharProps, Document, Paragraph, Path, Pos, StoryRef};
 use std::collections::HashSet;
 
 #[derive(Clone, Copy, PartialEq, Eq)]

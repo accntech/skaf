@@ -285,7 +285,7 @@ impl Editor {
             || prefs.canvas_color != self.prefs.canvas_color;
         prefs.persist()?;
         if theme_changed {
-            self.colors = ui::appearance::apply(&mut prefs, w, cx);
+            self.colors = crate::ui::appearance::apply(&mut prefs, w, cx);
         }
         setup.draft = prefs.clone();
         setup.reset_styles = false;

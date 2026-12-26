@@ -5,7 +5,7 @@ use gpui::{
     AppContext as _, Context, InteractiveElement as _, IntoElement, Modifiers, ParentElement as _,
     Render, TestAppContext, VisualTestContext, Window, px, size,
 };
-use skaf_ui::{Colors, Root, action_button, col, inspector, palette, theme};
+use ui::{Colors, Root, action_button, col, inspector, palette, theme};
 
 #[derive(Default)]
 struct Formatting {
@@ -36,7 +36,7 @@ impl Render for Formatting {
 
 #[gpui::test]
 fn inspector_and_button_update_the_host_view(cx: &mut TestAppContext) {
-    cx.update(skaf_ui::init);
+    cx.update(ui::init);
     let mut host = None;
     let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
         theme::set_theme(Colors::new(true), w, cx);
@@ -61,7 +61,7 @@ fn inspector_and_button_update_the_host_view(cx: &mut TestAppContext) {
 fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) {
     use gpui::{Entity, Styled as _};
     use gpui_component::input::InputEvent;
-    use skaf_ui::{InputState, NumberControl};
+    use ui::{InputState, NumberControl};
 
     struct Percent {
         input: Entity<InputState>,
@@ -77,7 +77,7 @@ fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) 
         }
     }
 
-    cx.update(skaf_ui::init);
+    cx.update(ui::init);
     let mut host = None;
     let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
         theme::set_theme(Colors::new(false), w, cx);
@@ -130,7 +130,7 @@ fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) 
 fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAppContext) {
     use gpui::{Styled as _, div};
     use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
-    use skaf_ui::Button;
+    use ui::Button;
 
     struct Choices;
 
@@ -148,7 +148,7 @@ fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAp
                             .debug_selector(move || format!("{id}-value"))
                             .child("Pie"),
                     )
-                    .child(skaf_ui::icon("chevron-down", 12.))
+                    .child(ui::icon("chevron-down", 12.))
                     .choice_menu(|menu, _, _| {
                         menu.item(PopupMenuItem::new("3D Stacked Column").on_click(|_, _, _| {}))
                             .item(
@@ -170,7 +170,7 @@ fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAp
         }
     }
 
-    cx.update(skaf_ui::init);
+    cx.update(ui::init);
     let window = cx.open_window(size(px(360.), px(260.)), |w, cx| {
         theme::set_theme(Colors::new(true), w, cx);
         w.activate_window();

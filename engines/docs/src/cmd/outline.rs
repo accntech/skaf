@@ -9,11 +9,11 @@ use std::{
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use skaf_docs_layout::{
+use layout::{
     ViewMode,
     outline::{self, BODY, OutlineView},
 };
-use skaf_docs_model::{Document, Pos, StoryRef};
+use document::{Document, Pos, StoryRef};
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

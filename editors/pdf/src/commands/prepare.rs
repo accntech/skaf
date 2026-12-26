@@ -41,9 +41,9 @@ impl Editor {
             return Ok(None);
         }
         let width = f32::from(window.viewport_size().width);
-        let compact = ui::compact_workspace(width);
+        let compact = crate::ui::compact_workspace(width);
         if compact
-            && (!self.grid || ui::compact_organizer(width))
+            && (!self.grid || crate::ui::compact_organizer(width))
             && matches!(cmd, ToggleLeft)
             && !self.combine_open()
         {

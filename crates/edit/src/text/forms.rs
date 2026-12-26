@@ -235,7 +235,7 @@ fn repair_fonts(doc: &mut Document, page: usize) -> Result<usize, EditError> {
         if visited > 64 {
             return Err(invalid("too many legacy Thai font maps to repair safely; the page was left unchanged"));
         }
-        let Some(codes) = skaf_fonts::pdf::recovered_thai_map(doc, &font) else { continue };
+        let Some(codes) = fonts::pdf::recovered_thai_map(doc, &font) else { continue };
         let Some(mapping) = font.get(b"ToUnicode").map(|r| doc.resolve(r)) else { continue };
         let Object::Stream(stream) = &*mapping else { continue };
         let mut data = DecodeBudget::new(1 << 20, 0).decode_strict(doc, stream)?;

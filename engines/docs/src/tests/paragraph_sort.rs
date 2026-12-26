@@ -2,11 +2,11 @@
 //! directions of the editing history, including after a refused operation.
 use super::{run, text};
 use crate::Session;
-use serde_json::json;
-use skaf_docs_model::{
+use document::{
     Document, Path, Pos, StoryRef,
     section::{SectionProps, SectionStart},
 };
+use serde_json::json;
 
 fn select(editor: &mut Session, lo: Pos, hi: Pos, backwards: bool) {
     let (a, b) = if backwards { (hi, lo) } else { (lo, hi) };

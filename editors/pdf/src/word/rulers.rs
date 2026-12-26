@@ -450,7 +450,7 @@ fn ticks(
     visible: Range<Pixels>,
     text: Range<Pixels>,
     unit_px: f32,
-    c: ui::Colors,
+    c: ::ui::Colors,
 ) -> impl Iterator<Item = Div> {
     let horizontal = matches!(axis, Axis::Horizontal { .. });
     let every = (19. / unit_px).ceil().max(1.) as i32;
@@ -574,7 +574,7 @@ fn indent_marker(first: bool, fill: Rgba, outline: Rgba) -> impl IntoElement {
     .h(px(8.))
 }
 
-fn surface(c: ui::Colors) -> Rgba {
+fn surface(c: ::ui::Colors) -> Rgba {
     if c.dark { c.footer } else { c.soft }
 }
 
@@ -583,7 +583,7 @@ fn ruler_handle(
     index: usize,
     section: usize,
     tab: &WordTab,
-    c: ui::Colors,
+    c: ::ui::Colors,
     cx: &Context<Editor>,
 ) -> Stateful<Div> {
     let current = index == tab.view.page;
@@ -679,7 +679,7 @@ fn ruler_handle(
                 CursorStyle::ResizeUpDown
             })
             .tooltip(move |_, cx| {
-                ui::tooltip(
+                ::ui::tooltip(
                     format!(
                         "{} · {}{}",
                         handle.label(),
@@ -742,7 +742,7 @@ fn ruler_handle(
         })
 }
 
-fn guide_color(c: ui::Colors) -> Rgba {
+fn guide_color(c: ::ui::Colors) -> Rgba {
     // The paper stays white even when the surrounding workspace is dark.
     // Tone down light accents so the line is visible across both surfaces.
     if c.dark {
@@ -756,7 +756,7 @@ fn column_marker(
     column: table::RulerColumn,
     index: usize,
     zoom: f32,
-    c: ui::Colors,
+    c: ::ui::Colors,
     cx: &Context<Editor>,
 ) -> Stateful<Div> {
     let line = column.line;
@@ -780,7 +780,7 @@ fn column_marker(
         .flex()
         .items_center()
         .justify_center()
-        .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
+        .tooltip(move |_, cx| ::ui::tooltip(label.clone(), cx))
         .child(
             div()
                 .absolute()
@@ -818,7 +818,7 @@ fn horizontal(
     mut columns: Vec<table::RulerColumn>,
     tab: &WordTab,
     layout: &DocLayout,
-    c: ui::Colors,
+    c: ::ui::Colors,
     cx: &Context<Editor>,
 ) -> impl IntoElement {
     let index = tab.view.page;
@@ -993,7 +993,7 @@ pub(super) fn frame(
     layout: &DocLayout,
     viewport: Size<Pixels>,
     columns: Vec<table::RulerColumn>,
-    c: ui::Colors,
+    c: ::ui::Colors,
     cx: &Context<Editor>,
 ) -> Div {
     let zoom = tab.stack.scale;
@@ -1262,7 +1262,7 @@ mod tests {
         let blue = super::guide_color(dark);
         assert!(blue.b > blue.r);
         assert_ne!(blue, neutral);
-        let mut theme = skaf_ui::theme::ThemeValues::base(true);
+        let mut theme = ::ui::theme::ThemeValues::base(true);
         theme.accent = theme.background;
         let custom = theme.colors(true);
         assert_ne!(super::guide_color(custom), custom.bg);

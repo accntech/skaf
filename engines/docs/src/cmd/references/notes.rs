@@ -2,7 +2,7 @@
 use super::{
     CharProps, CmdError, CmdResult, InlineObject, NoteKind, Paragraph, PartKind, Pos, Selection, Session, StoryRef, Value, json, p, para_block,
 };
-use skaf_docs_model::{
+use document::{
     Block, Document, SectionProps,
     section::{MAX_NOTE_START, NotePos, NoteProps, NoteRestart, NumFormat},
 };

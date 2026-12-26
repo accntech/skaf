@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 const PASSWORD_FORMATS: &str = "only Word documents (.docx, .docm, .dotx, .dotm) and OpenDocument text files (.odt, .ott)";
 fn secret(value: &str) -> Result<Password, CmdError> {
-    skaf_docs_docx::check_password(value).map_err(|e| CmdError::Params(e.to_string()))?;
+    docx::check_password(value).map_err(|e| CmdError::Params(e.to_string()))?;
     Ok(Password::new(value))
 }
 pub(super) fn password(s: &mut Session, v: &Value) -> CmdResult {
@@ -131,7 +131,7 @@ impl Destination {
                 #[cfg(not(target_arch = "wasm32"))]
                 if ext == "xml" {
                     options.word2003 =
-                        io::read_file_head(&name, 65536).is_ok_and(|bytes| skaf_docs_docx::sniff_xml(&bytes) == skaf_docs_docx::XmlKind::WordMl2003);
+                        io::read_file_head(&name, 65536).is_ok_and(|bytes| docx::sniff_xml(&bytes) == docx::XmlKind::WordMl2003);
                 }
             }
             Value::String(format) if ext == "xml" && matches!(format.as_str(), FORMAT_FLAT_OPC | FORMAT_WORD_2003) => {
@@ -268,7 +268,7 @@ pub(super) fn check(s: &mut Session, v: &Value) -> CmdResult {
         return Err(missing(index));
     }
     let page = crate::io_ext::page_image_options(&options);
-    Ok(crate::strict::strict_report(&s.doc, &layout, &page.display, Some(index..=index), skaf_docs_layout::StrictOutput::Png).to_json())
+    Ok(crate::strict::strict_report(&s.doc, &layout, &page.display, Some(index..=index), layout::StrictOutput::Png).to_json())
 }
 pub(super) fn png(s: &mut Session, v: &Value) -> CmdResult {
     let Some(file) = p::str(v, "path") else { return ask(s, "exportPng") };
@@ -281,13 +281,13 @@ pub(super) fn png(s: &mut Session, v: &Value) -> CmdResult {
     }
     let render = crate::io_ext::page_image_options(&options);
     if options.strict {
-        let checks = crate::strict::strict_report(&s.doc, &layout, &render.display, Some(index..=index), skaf_docs_layout::StrictOutput::Png);
+        let checks = crate::strict::strict_report(&s.doc, &layout, &render.display, Some(index..=index), layout::StrictOutput::Png);
         if !checks.passed() {
             return Err(CmdError::Failed(checks.refusal()));
         }
     }
     let scale = p::f32(v, "scale").unwrap_or(2.).clamp(0.1, 8.);
-    let bitmap = skaf_docs_render::render_page(&s.doc, page, scale, &render);
+    let bitmap = page_render::render_page(&s.doc, page, scale, &render);
     let (width, height) = (bitmap.width(), bitmap.height());
     let data = bitmap.into_png();
     io::write_file(file, &data).map_err(CmdError::Failed)?;

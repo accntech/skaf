@@ -190,13 +190,13 @@ fn build_focused(snapshot: &Path, target: &Path, project: &Path, sources: &Path)
     run_checked(
         Command::new("rustc")
             .args(compiler_flags)
-            .args(["--crate-name", "skaf_compare", "--crate-type", "rlib"])
+            .args(["--crate-name", "compare", "--crate-type", "rlib"])
             .arg(snapshot.join("crates/compare/src/lib.rs"))
             .arg("-o")
             .arg(&library)
             .current_dir(snapshot),
     )?;
-    let mut external = OsString::from("skaf_compare=");
+    let mut external = OsString::from("compare=");
     external.push(library);
     run_checked(
         Command::new("rustc")
@@ -215,7 +215,7 @@ fn build_focused(snapshot: &Path, target: &Path, project: &Path, sources: &Path)
         project,
         &sources.join("ocr.rs"),
         "ocr-benchmark",
-        "skaf-ocr",
+        "ocr",
         "crates/ocr",
     )?;
     fs::copy(binary, project.join("binarize"))?;

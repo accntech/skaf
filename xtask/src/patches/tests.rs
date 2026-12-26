@@ -284,8 +284,8 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
                 matches!(
                     name,
                     "skaf-docs-engine"
-                        | "skaf-docs-formats"
-                        | "skaf-docs-pdf"
+                        | "formats"
+                        | "pdf-export"
                         | "craft-doc-binary"
                         | "craft-odf"
                         | "craft-docx"

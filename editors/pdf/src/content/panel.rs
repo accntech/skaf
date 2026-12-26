@@ -92,7 +92,7 @@ impl Editor {
             |id: &'static str,
              label: &'static str,
              press: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
-                ui::inspector::panel_control(id, label, false, color, cx, press)
+                ::ui::inspector::panel_control(id, label, false, color, cx, press)
                     .w_full()
                     .h(px(32.))
                     .surface(color.bg, Some(color.line))
@@ -118,7 +118,7 @@ impl Editor {
                             .gap(px(6.))
                             .child(line("This lock applies in Skaf.".into()))
                             .child(
-                                ui::labeled(
+                                crate::ui::labeled(
                                     "unlock-content",
                                     "lock-open",
                                     "Unlock",
@@ -229,7 +229,7 @@ impl Editor {
                     .when(
                         fields > 0 && draft.preview.ready() && draft.drag.is_none(),
                         |p| {
-                            p.child(ui::overlap_action(
+                            p.child(crate::ui::overlap_action(
                                 "apply-overlapping-picture",
                                 cx.listener(|editor, _, w, cx| {
                                     cx.stop_propagation();
@@ -301,14 +301,14 @@ impl Editor {
 
     fn text_mode_controls(&self, cx: &Context<Self>) -> Div {
         let color = self.colors();
-        ui::inspector::strip(color).children(
+        ::ui::inspector::strip(color).children(
             [
                 ("text-mode-edit", "Edit text", TextMode::Edit),
                 ("text-mode-drag", "Drag text", TextMode::Drag),
             ]
             .map(|(id, label, mode)| {
                 let selected = self.content.text_mode == mode;
-                ui::inspector::panel_control(id, label, selected, color, cx, move |e, w, cx| {
+                ::ui::inspector::panel_control(id, label, selected, color, cx, move |e, w, cx| {
                     e.set_text_mode(mode, w, cx);
                 })
                 .without_pressed_fill()
@@ -363,7 +363,7 @@ impl Editor {
                         .text_color(color.danger)
                         .child("This edit may cover nearby content. Shorten the text, resize the box, or move it."),
                 )
-                .child(ui::overlap_action(
+                .child(crate::ui::overlap_action(
                     "apply-overlapping-text-draft",
                     cx.listener(|editor, _, w, cx| {
                         cx.stop_propagation();

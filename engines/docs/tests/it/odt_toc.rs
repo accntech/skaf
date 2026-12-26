@@ -1,7 +1,7 @@
 use super::odt_objects::{fixture, roundtrip, xml};
+use document::{Pos, para::OBJ};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{Pos, para::OBJ};
 
 fn contents(title: bool, styles: Option<&str>) -> Session {
     let title = if title {

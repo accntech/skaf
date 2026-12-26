@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Block, CharProps, Document, InlineObject, Paragraph, Table, fill::Fill, table::MAX_TABLE_DEPTH};
+use document::{Block, CharProps, Document, InlineObject, Paragraph, Table, fill::Fill, table::MAX_TABLE_DEPTH};
 
 fn native_save(doc: &Document, ext: &str) -> Document {
     let name = format!("migration.{ext}");

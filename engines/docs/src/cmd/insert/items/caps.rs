@@ -1,6 +1,6 @@
 use crate::{CmdError, CmdResult, Session, p};
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     props::{CharProps, ParaProps},
     resolve::MAX_DROP_CAP_DISTANCE,
 };

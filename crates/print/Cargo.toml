@@ -1,5 +1,5 @@
 [package]
-name = "skaf-print"
+name = "print"
 description = "Printing: page selection, sizing (fit, actual, shrink, custom), multiple pages per sheet, booklets, posters, comments & forms; print-ready PDF and the system spooler"
 version.workspace = true
 edition.workspace = true
@@ -14,13 +14,13 @@ craft-pdf.workspace = true
 craft-cms.workspace = true
 craft-print.workspace = true
 log.workspace = true
-skaf-model.workspace = true
+model.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 winprint = { version = "0.2.1", git = "https://github.com/storytold/winprint.rs", rev = "953f1ae5e4316d864585b89f69fbf0fab57db7c5", default-features = false }
 
 [dev-dependencies]
-skaf-render.workspace = true
+render.workspace = true
 # Reads the renamed programs back with a parser that isn't ours.
 skrifa = "0.50"

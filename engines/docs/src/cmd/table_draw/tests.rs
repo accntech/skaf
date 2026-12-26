@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use skaf_docs_model::Document;
+use document::Document;
 
 struct Sheet(Session);
 impl Sheet {
@@ -153,8 +153,8 @@ fn split_inside_either_half_of_a_merged_cell_preserves_its_content() {
         let expected = if r == 0 { [VMerge::None, VMerge::Restart, VMerge::Continue] } else { [VMerge::Restart, VMerge::Continue, VMerge::None] };
         assert_eq!([page.mode(0, 0), page.mode(1, 0), page.mode(2, 0)], expected);
         assert_eq!(page.table().rows[0].cells[0].blocks[0].as_para().unwrap().plain_text(), "Note");
-        let bytes = skaf_docs_docx::write(&page.0.doc).unwrap();
-        let back = skaf_docs_docx::read(&bytes).unwrap();
+        let bytes = docx::write(&page.0.doc).unwrap();
+        let back = docx::read(&bytes).unwrap();
         let reopened = back.body[0].as_table().unwrap();
         for (row, want) in reopened.rows.iter().zip(expected) {
             assert_eq!(row.cells[0].props.vmerge, want);

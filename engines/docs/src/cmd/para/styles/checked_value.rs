@@ -78,7 +78,7 @@ fn check_text_fill(fill: &Value, address: &str, depth: usize) -> Decoded<()> {
         for (i, value) in stops.iter().enumerate() {
             let position = format!("{address}.stops[{i}]");
             let wrapper = Checked::nested(value, position.clone(), depth + 1)?;
-            skaf_docs_model::wordart::GradStop::deserialize(wrapper).map_err(|error| located(&position, error))?;
+            document::wordart::GradStop::deserialize(wrapper).map_err(|error| located(&position, error))?;
         }
     }
     Ok(())

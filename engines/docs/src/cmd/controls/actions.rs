@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Pos,
     control::{ContentControl, ControlKind, ControlLock, ControlRange, ListItem},
 };

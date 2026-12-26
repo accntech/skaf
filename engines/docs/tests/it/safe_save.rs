@@ -1,7 +1,7 @@
 //! Exercise the public save commands against files and directories owned by each test.
+use document::{Document, StoryRef};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{Document, StoryRef};
 use std::{
     collections::BTreeSet,
     ffi::OsString,

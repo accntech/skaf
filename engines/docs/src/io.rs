@@ -1,10 +1,10 @@
 //! Skaf Docs file formats. All filesystem operations live behind the platform
 //! adapter. Byte imports also work in the browser and cannot fetch local files.
-use skaf_docs_docx as word;
-use skaf_docs_formats as formats;
-use skaf_docs_geom::Region;
-use skaf_docs_model::{Block, Document, InlineObject, SectionProps};
+use document::{Block, Document, InlineObject, SectionProps};
+use docx as word;
+use formats;
 use std::{borrow::Cow, fmt, path::Path, sync::Arc};
+use units::Region;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod language_packs;
@@ -108,8 +108,8 @@ pub struct ExportOptions {
     pub comments: bool,
     pub word2003: bool,
     pub flatten_radio_controls: bool,
-    pub numeral: skaf_docs_layout::NumeralMode,
-    pub revisions: skaf_docs_layout::display::MarkupOptions,
+    pub numeral: layout::NumeralMode,
+    pub revisions: layout::display::MarkupOptions,
     pub strict: bool,
 }
 
@@ -194,14 +194,14 @@ fn prepare(mut doc: Document) -> Document {
     crate::cmd::references::refresh_date_fields(&mut doc);
     let imports = font_payloads(word::embedded_fonts(&doc), 256 * 1024 * 1024);
     if !imports.is_empty() {
-        let handle = skaf_docs_fonts::FontDb::global().register_embedded_fonts(imports);
+        let handle = font_store::FontDb::global().register_embedded_fonts(imports);
         doc.retain_embedded_fonts(handle);
     }
     doc
 }
 
 fn font_payloads(fonts: Vec<word::EmbeddedFont>, mut allowance: usize) -> Vec<(Vec<u8>, String)> {
-    use skaf_docs_fonts as fonts;
+    use font_store as fonts;
     let mut accepted = Vec::new();
     for word::EmbeddedFont { data, name, .. } in fonts {
         if allowance == 0 {
@@ -340,7 +340,7 @@ impl Import<'_> {
         Ok((doc, true))
     }
     fn legacy(&self) -> Opened {
-        use skaf_docs_docbin::{self as binary, DocbinError};
+        use docbin::{self as binary, DocbinError};
         let book = binary::read_with_password(self.input, self.key).map_err(|e| match e {
             DocbinError::WrongPassword => word::WRONG_PASSWORD.to_owned(),
             DocbinError::PasswordRequired => word::PASSWORD_REQUIRED.to_owned(),
@@ -415,7 +415,7 @@ pub(crate) fn text_width(doc: &Document) -> f32 {
 }
 fn image_scale(image: &InlineObject, limit: f32) -> Option<f32> {
     match image {
-        InlineObject::Image { float, w, .. } if float.wrap == skaf_docs_model::para::Wrap::Inline && w.is_finite() && *w > limit => Some(limit / w),
+        InlineObject::Image { float, w, .. } if float.wrap == document::para::Wrap::Inline && w.is_finite() && *w > limit => Some(limit / w),
         _ => None,
     }
 }
@@ -566,7 +566,7 @@ mod tests {
             ("other.html", "TEXT/HTML; Charset = 'utf-8'", b"<p>Parcel</p>".as_slice()),
         ] {
             let imported = import_part(&word::AltChunk { part, content_type, bytes }).unwrap();
-            assert_eq!(imported.plain_text(skaf_docs_model::StoryRef::Body).trim(), "Parcel", "{part}");
+            assert_eq!(imported.plain_text(document::StoryRef::Body).trim(), "Parcel", "{part}");
         }
         assert!(import_part(&word::AltChunk { part: "invalid.xml", content_type: "application/xml", bytes: b"<misc/>" }).is_none());
     }
@@ -577,7 +577,7 @@ mod tests {
         let body = br"{\rtf1\ansi Note}";
         for label in ["draft.doc", "draft.docx", "draft", "sample.weird"] {
             let doc = open_bytes(label, body).unwrap();
-            assert_eq!(doc.plain_text(skaf_docs_model::StoryRef::Body).trim(), "Note");
+            assert_eq!(doc.plain_text(document::StoryRef::Body).trim(), "Note");
         }
     }
 

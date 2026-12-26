@@ -44,7 +44,7 @@ impl Editor {
         );
         let can_undo = doc.is_some_and(|d| d.can_undo().is_some());
         let can_redo = doc.is_some_and(|d| d.can_redo().is_some());
-        skaf_ui::chrome::toolbar(false, c)
+        ::ui::chrome::toolbar(false, c)
             .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
             .child(
                 btn(
@@ -118,7 +118,7 @@ impl Editor {
         } else {
             ("panel-left", "Pages and bookmarks", Command::ToggleLeft)
         };
-        skaf_ui::chrome::toolbar(true, c)
+        ::ui::chrome::toolbar(true, c)
             .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
             .child(
                 action(

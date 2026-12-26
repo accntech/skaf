@@ -223,7 +223,7 @@ fn dialogs_dim_the_workspace_without_a_snapshot() -> anyhow::Result<()> {
     let capture = std::env::var("SKAF_TEST_GPU").as_deref() == Ok("1");
     let mut cx = gpui::HeadlessAppContext::with_platform(
         gpui_platform::current_text_system(),
-        std::sync::Arc::new(skaf_ui::SolarIcons),
+        std::sync::Arc::new(::ui::SolarIcons),
         move || {
             if capture {
                 gpui_platform::current_headless_renderer()

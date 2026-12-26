@@ -1,8 +1,8 @@
 //! Viewer state and print-production actions that share renderer invalidation and preflight reports.
 use crate::{Args, Automation, Result, ToolError, failed, json::summary};
+use render::ReadingColors;
 use serde_json::{Value, json};
 use skaf_pdf_engine::{Edit, Hairlines};
-use skaf_render::ReadingColors;
 
 impl Automation {
     pub(crate) fn layer_set(&mut self, a: &Args) -> Result<Value> {

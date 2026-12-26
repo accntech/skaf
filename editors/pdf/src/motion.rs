@@ -2,7 +2,7 @@ use gpui::{App, Pixels, Point, Window};
 use gpui_base::{Easing, Transition};
 use std::time::{Duration, Instant};
 
-pub use skaf_ui::motion::{dialog, ease_out, enter, overlay, tween};
+pub use ::ui::motion::{dialog, ease_out, enter, overlay, tween};
 
 pub(crate) fn page_zoom(
     id: impl Into<gpui_base::TransitionId>,

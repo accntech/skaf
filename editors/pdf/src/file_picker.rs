@@ -12,8 +12,8 @@ pub(crate) enum FileTypes {
     Office(OfficeKind),
 }
 
-pub(crate) fn open_format(format: skaf_ui::home::Format) -> (&'static str, FileTypes) {
-    use skaf_ui::home::Format;
+pub(crate) fn open_format(format: ::ui::home::Format) -> (&'static str, FileTypes) {
+    use ::ui::home::Format;
     match format {
         Format::Pdf => ("Open PDF", FileTypes::Pdfs),
         Format::Docs => ("Open Word document", FileTypes::Office(OfficeKind::Docs)),

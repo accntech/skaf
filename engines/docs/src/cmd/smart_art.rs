@@ -5,7 +5,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     graphic::{Graphic, GraphicKind},
     para::{Float, InlineObject},
     props::Rgb,
@@ -48,7 +48,7 @@ pub fn specs() -> Vec<CommandSpec> {
     ].into()
 }
 
-fn current_diagram(editor: &Session) -> Option<(skaf_docs_model::Pos, f32, f32, Arc<Graphic>)> {
+fn current_diagram(editor: &Session) -> Option<(document::Pos, f32, f32, Arc<Graphic>)> {
     let (position, InlineObject::Graphic { w, h, graphic, .. }) = selected(editor)? else { return None };
     Some((position, w, h, graphic))
 }
@@ -76,7 +76,7 @@ pub fn smart_art_graphic(mut spec: SmartArtSpec, theme: &[Rgb], w: f32, h: f32) 
 
 fn render_smart_art(spec: Arc<SmartArtSpec>, theme: &[Rgb], w: f32, h: f32) -> Graphic {
     Graphic {
-        items: skaf_docs_docx::smart_art_items(&spec, theme, w, h),
+        items: docx::smart_art_items(&spec, theme, w, h),
         kind: GraphicKind::Diagram,
         w,
         h,

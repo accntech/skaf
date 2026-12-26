@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
@@ -353,7 +353,7 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
 fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContext) {
     use crate::{FileFormat, Form, preferences::Startup};
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     for (startup, format, query) in [
@@ -417,11 +417,11 @@ fn capture_home() -> anyhow::Result<()> {
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
-            std::sync::Arc::new(skaf_ui::SolarIcons),
+            std::sync::Arc::new(::ui::SolarIcons),
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {
-            skaf_ui::init(cx);
+            ::ui::init(cx);
             cx.set_reduce_motion(true);
         });
         let window = cx.open_window(size(px(width), px(height)), |w, cx| {

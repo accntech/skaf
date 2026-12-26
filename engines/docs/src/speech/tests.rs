@@ -267,7 +267,7 @@ fn run_and_complex_script_hints_must_fit_the_spoken_text() {
         let items = sentences(&doc, &Pos::body(0, 0), None, true);
         assert_eq!(items[0].lang.as_deref(), Some("ru"));
         assert_eq!(items[1].lang.as_deref(), Some(label));
-        for run in &mut doc.para_mut(skaf_docs_model::StoryRef::Body, &skaf_docs_model::Path::top(1)).unwrap().runs {
+        for run in &mut doc.para_mut(document::StoryRef::Body, &document::Path::top(1)).unwrap().runs {
             run.props.lang = Some("ru-RU".into());
         }
     }

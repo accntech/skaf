@@ -1,11 +1,11 @@
 //! Display-space annotation commands for Skaf. Convert geometry once at the boundary.
 use std::collections::HashMap;
 
+use render::{Annotation, PageInfo};
 use serde_json::{Value, json};
 use skaf_pdf_engine::{
     BorderShape, Edit, LineEnding, Markup, NewAnnotation, NoteIcon, ReviewState, Rgb, Shape, StampGroup, StampKind, Style, SummarySort,
 };
-use skaf_render::{Annotation, PageInfo};
 
 use crate::{Args, Automation, Content, DEFAULT_DPI, MAX_DPI, Result, ToolError, encode_png, failed};
 
@@ -190,11 +190,11 @@ impl Automation {
         let doc = self.doc(a)?;
         let only = a.opt_int("page")?.map(ordinal).transpose()?;
         let entries = &doc.info.annotations;
-        let review = skaf_render::ReviewStates::new(entries);
-        let roots = skaf_render::thread_tops(entries);
+        let review = render::ReviewStates::new(entries);
+        let roots = render::thread_tops(entries);
         let mut children: HashMap<Key, Vec<&Annotation>> = HashMap::new();
         let mut groups: HashMap<Key, Vec<Value>> = HashMap::new();
-        for (item, leader) in entries.iter().zip(skaf_render::group_primaries(entries)) {
+        for (item, leader) in entries.iter().zip(render::group_primaries(entries)) {
             if item.subtype == "Popup" {
                 continue;
             }

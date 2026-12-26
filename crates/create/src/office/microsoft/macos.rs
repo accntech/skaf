@@ -321,9 +321,9 @@ fn collect_excel(output: &Path, error: &impl Fn(String) -> CreateError) -> Resul
         let bytes = read_pdf(&sibling_export(output, &format!(".{index}.pdf")), error)?;
         let sheet_error = |reason| error(format!("couldn't collect sheet {index}: {reason}"));
         let document = Document::open(Arc::new(bytes)).map_err(|err| sheet_error(err.to_string()))?;
-        let pages = skaf_organize::page_count(&document).map_err(|err| sheet_error(err.to_string()))?;
+        let pages = organize::page_count(&document).map_err(|err| sheet_error(err.to_string()))?;
         let selected: Vec<_> = (0..pages).collect();
-        imported += skaf_organize::import_pages(&mut result, &document, &selected, imported).map_err(|err| sheet_error(err.to_string()))?.len();
+        imported += organize::import_pages(&mut result, &document, &selected, imported).map_err(|err| sheet_error(err.to_string()))?.len();
     }
     let pdf = write_full(&result, &SaveOptions::default()).map_err(|err| error(format!("couldn't assemble the exported sheets: {err}")))?;
     if pdf.len() as u64 > OUTPUT_LIMIT {
@@ -397,7 +397,7 @@ fn collecting_excel_sheets_preserves_page_sizes_and_order() -> Result<(), Box<dy
     fs::write(sibling_export(&output, ".sheets"), "2")?;
     let result = collect_excel(&output, &CreateError::Office)?;
     let document = Document::open(Arc::new(result))?;
-    let pages = skaf_organize::page_boxes(&document)?;
+    let pages = organize::page_boxes(&document)?;
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0][0], [0.0, 0.0, 612.0, 792.0]);
     assert_eq!(pages[1][0], [0.0, 0.0, 842.0, 595.0]);

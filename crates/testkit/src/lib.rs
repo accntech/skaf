@@ -1,7 +1,7 @@
 //! Dependency-free PDF writers for synthetic test fixtures.
 //!
 //! ```
-//! use skaf_testkit::Pdf;
+//! use testkit::Pdf;
 //! let bytes = Pdf::new()
 //!     .obj("<< /Type /Catalog /Pages 2 0 R >>")
 //!     .obj("<< /Type /Pages /Kids [3 0 R] /Count 1 >>")
@@ -83,7 +83,7 @@ impl Pdf {
     /// Number assigned to the next object. Useful when constructing a forward reference.
     ///
     /// ```
-    /// use skaf_testkit::Pdf;
+    /// use testkit::Pdf;
     /// let pdf = Pdf::new().obj("<< /Type /Catalog /Pages 2 0 R >>");
     /// assert_eq!(pdf.next_obj(), 2);
     /// ```

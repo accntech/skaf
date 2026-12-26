@@ -1,12 +1,12 @@
 //! Command coverage for editable decorative text and shape connections.
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document, Paragraph, Pos, StoryRef,
     connector::{ConnEnd, ShapeExtra, ends},
     para::{Anchor, Float, InlineObject, OBJ, ShapeKind, Wrap},
     para_block,
     wordart::{MAX_ADJ_VALUE, MAX_OUTLINE, TextEffects, TextFill},
 };
+use serde_json::{Value, json};
 
 use crate::Session;
 
@@ -207,9 +207,9 @@ fn wordart_can_be_inserted_drawn_exported_and_restyled() {
     assert!(matches!(effects(&editor, story).unwrap().fill, Some(TextFill::Gradient { .. })));
 
     let layout = editor.layout();
-    let display = skaf_docs_layout::display::page_display(&editor.doc, &layout.pages[0], &Default::default());
-    assert!(display.iter().any(|item| matches!(item, skaf_docs_layout::display::Draw::Art { .. })));
-    assert!(skaf_docs_pdf::export(&editor.doc, &Default::default()).unwrap().starts_with(b"%PDF"));
+    let display = layout::display::page_display(&editor.doc, &layout.pages[0], &Default::default());
+    assert!(display.iter().any(|item| matches!(item, layout::display::Draw::Art { .. })));
+    assert!(pdf_export::export(&editor.doc, &Default::default()).unwrap().starts_with(b"%PDF"));
 
     command(&mut editor, "format.textEffects", json!({"outline": {"color":"C00000","width":1e9}, "glow": 5}));
     let appearance = effects(&editor, story).unwrap();

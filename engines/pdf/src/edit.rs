@@ -104,7 +104,7 @@ pub enum Edit {
         pages: Option<Vec<usize>>,
         at: usize,
         /// How a form field whose name the document already uses is kept separate.
-        field_conflicts: skaf_organize::FieldConflicts,
+        field_conflicts: organize::FieldConflicts,
     },
     /// Add a bookmark to `page` as child `index` of the bookmark at `parent` (`[]` = top level).
     /// It goes to the user-space point (`left`, `top`) of the page at the reader's zoom, and
@@ -150,11 +150,11 @@ pub enum Edit {
     },
     /// Write `bookmarks` as children of `parent` from child `index` on, or with `replace` in
     /// place of the whole outline (`parent` must then be `[]`). A bookmark whose page this
-    /// document lacks is kept without a destination (see [`skaf_organize::import_outline`]).
+    /// document lacks is kept without a destination (see [`organize::import_outline`]).
     ImportBookmarks {
         parent: Vec<usize>,
         index: usize,
-        bookmarks: Vec<skaf_organize::OutlineNode>,
+        bookmarks: Vec<organize::OutlineNode>,
         replace: bool,
     },
     /// Bookmarks for the tagged headings (H, H1–H6), nested by level under a new first
@@ -169,7 +169,7 @@ pub enum Edit {
     NumberPages {
         from: usize,
         to: usize,
-        style: skaf_organize::LabelStyle,
+        style: organize::LabelStyle,
         prefix: String,
         first: u32,
     },
@@ -220,7 +220,7 @@ pub enum Edit {
         rect: [f64; 4],
         model: Arc<Vec<u8>>,
         poster: Option<MarkFile>,
-        activation: skaf_annot::Activation3d,
+        activation: annot::Activation3d,
         name: String,
     },
     /// Delete the comment at `index` in the page's `/Annots`, with its pop-up and replies.
@@ -361,7 +361,7 @@ pub enum Edit {
         opacity: Option<f64>,
         width: Option<f64>,
         /// Line or polyline: two endings. Callout: one. `None` leaves `/LE` unchanged.
-        endings: Option<Vec<skaf_annot::LineEnding>>,
+        endings: Option<Vec<annot::LineEnding>>,
     },
     /// Set the background of a sticky note or fill of a shape or text box. `None` removes it.
     FillAnnotation {
@@ -511,7 +511,7 @@ pub enum Edit {
     /// Print production ▸ Convert colours: every colour on the pages in grayscale, RGB or CMYK.
     ConvertColours {
         pages: Vec<usize>,
-        settings: skaf_edit::ConvertColours,
+        settings: edit::ConvertColours,
     },
     /// Print production ▸ Convert spots to process: the named spot inks (every spot ink when
     /// `inks` is empty) become the CMYK their tint transforms give, across the whole document.
@@ -579,7 +579,7 @@ pub enum Edit {
     /// Standards ▸ Save as PDF/A: fix what can be fixed for `level` (metadata, output intent,
     /// forbidden actions, annotation flags, …).
     ConvertPdfA {
-        level: skaf_preflight::Level,
+        level: preflight::Level,
     },
     /// Remove what identifies the document as meeting `standard` (PDF/A or PDF/X).
     RemoveStandardId {
@@ -588,7 +588,7 @@ pub enum Edit {
     /// What a script (button or console) changed in form fields: values, appearance colours,
     /// read-only, required and visibility.
     ApplyScriptChanges {
-        changes: Vec<skaf_forms::FieldChange>,
+        changes: Vec<forms::FieldChange>,
     },
     /// An XFA form's scripted event (a button's `click`, say) on the object at `som`: what the
     /// script changes (values, rows, visibility) is applied and the form laid out again.
@@ -600,7 +600,7 @@ pub enum Edit {
     /// image (from [`ocr::OcrJob::run`](crate::ocr::OcrJob::run)).
     AddOcrText {
         page: usize,
-        words: Vec<skaf_ocr::PlacedWord>,
+        words: Vec<ocr::PlacedWord>,
     },
     /// Scan & OCR ▸ Enhance ▸ Scanned document: put the scan images
     /// [`ScanCleanJob::run`](crate::scan_clean::ScanCleanJob::run) cleaned in place of the old
@@ -670,7 +670,7 @@ pub enum Edit {
         block: usize,
         text: String,
         /// Formatting changes (font, size, colour, alignment); default keeps the paragraph's.
-        style: skaf_edit::BlockStyle,
+        style: edit::BlockStyle,
     },
     /// A paragraph edit with an explicit editable frame and optional rotation.
     FramedText(crate::FramedText),

@@ -3,13 +3,13 @@ use super::*;
 fn make(title: &str, footer: &str, reverse: bool) -> Document {
     let mut doc = Document::from_text("Chapter");
     let block = |value: &str| vec![para_block(Paragraph::with_text(value, Default::default()))];
-    let mut items = [(skaf_docs_model::PartKind::Header, title), (skaf_docs_model::PartKind::Footer, footer)];
+    let mut items = [(document::PartKind::Header, title), (document::PartKind::Footer, footer)];
     if reverse {
         items.reverse()
     }
     for (kind, text) in items {
         let id = doc.add_part(kind, block(text));
-        if kind == skaf_docs_model::PartKind::Header {
+        if kind == document::PartKind::Header {
             doc.last_section.headers.default = Some(id)
         } else {
             doc.last_section.footers.default = Some(id)

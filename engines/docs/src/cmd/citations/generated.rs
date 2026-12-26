@@ -14,7 +14,7 @@ use super::{
     Value, delete_selection, heading_letter, p, sel_result, sort_key,
 };
 use crate::cmd::references::{field_words_with_offsets, page_at, page_formats, page_text};
-use skaf_docs_model::{para::OBJ, para_block};
+use document::{para::OBJ, para_block};
 
 pub(super) const ENTRY_STYLE: &str = "ListEntry";
 const MAX_WRAPPED: usize = 10_000;
@@ -221,12 +221,12 @@ fn unwrap_list(session: &mut Session, first: usize, instruction: String, start: 
 
 fn ensure_entry_style(doc: &mut Document) {
     if doc.styles.get(ENTRY_STYLE).is_none() {
-        Arc::make_mut(&mut doc.styles).upsert(skaf_docs_model::Style {
+        Arc::make_mut(&mut doc.styles).upsert(document::Style {
             id: ENTRY_STYLE.to_owned(),
             name: "List Entry".to_owned(),
-            kind: skaf_docs_model::StyleKind::Paragraph,
+            kind: document::StyleKind::Paragraph,
             based_on: Some("Normal".into()),
-            para: skaf_docs_model::ParaProps { space_after: Some(4.0), ..Default::default() },
+            para: document::ParaProps { space_after: Some(4.0), ..Default::default() },
             hidden: true,
             ..Default::default()
         });
@@ -495,7 +495,7 @@ mod tests {
     }
 
     fn supply_citation(session: &mut Session) {
-        session.doc.sources.push(skaf_docs_model::Source {
+        session.doc.sources.push(document::Source {
             tag: "estuary2007".into(),
             kind: "book".into(),
             title: CREDIT.into(),

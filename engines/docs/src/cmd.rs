@@ -1,8 +1,8 @@
 //! Command families, public editing helpers and parameter conversions.
 use crate::{CmdError, CmdResult, Registry, Session};
+use document::{CharProps, Document, Paragraph, Path, Pos, StoryRef};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_docs_model::{CharProps, Document, Paragraph, Path, Pos, StoryRef};
 
 mod calendar;
 mod input;
@@ -118,7 +118,7 @@ pub fn default_lang(editor: &Session) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         InlineObject,
         connector::ShapeExtra,
         para::{Float, ShapeKind},

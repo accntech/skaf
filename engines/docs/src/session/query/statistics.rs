@@ -1,6 +1,6 @@
 //! Text used by the status bar, clipboard, and selection statistics.
 use super::super::Session;
-use skaf_docs_model::{Pos, StoryRef};
+use document::{Pos, StoryRef};
 
 impl Session {
     pub fn word_count(&self) -> usize {
@@ -39,7 +39,7 @@ impl Session {
                 && start.path == end.path
                 && let Some(para) = self.doc.para_at(start)
                 && let Some(text) = para.text.get(start.off..end.off)
-                && !text.contains(skaf_docs_model::para::OBJ)
+                && !text.contains(document::para::OBJ)
                 && (!shown
                     || !para
                         .run_ranges()

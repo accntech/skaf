@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{InlineObject, Path, Table};
+use document::{InlineObject, Path, Table};
 
 fn table(e: &Session) -> &Table {
     e.doc.body.iter().find_map(|b| b.as_table()).unwrap()

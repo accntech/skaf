@@ -4,8 +4,8 @@ use super::locale::system_locale;
 use super::snapshot_types::{LayoutEntry, ViewKey};
 use super::view::DRAFT_WIDTH;
 use super::{DocLayout, Document, LayoutOptions, Session, StoryRef, Value};
-use skaf_docs_layout::{HideDeleted, LayoutCache, ProofOptions, TypingWord, ViewMode};
-use skaf_docs_model::Pos;
+use document::Pos;
+use layout::{HideDeleted, LayoutCache, ProofOptions, TypingWord, ViewMode};
 use std::sync::Arc;
 
 pub(super) struct TextLayoutEdit {
@@ -122,7 +122,7 @@ impl Session {
         let mut options = self.viewport(paper);
         self.revision_display(&mut options);
         let view = self.screen_key(paper, &options);
-        let revision = (self.rev, skaf_docs_proof::dictionary_generation());
+        let revision = (self.rev, proof::dictionary_generation());
         for i in 0..self.layout.len() {
             if let Some(entry) = &self.layout[i]
                 && entry.matches(&view, revision, typing)
@@ -154,12 +154,12 @@ impl Session {
             } else if refreshed.is_none()
                 && let Some(change) = &refresh
                 && change.can_refresh(&entry, &view, revision.1)
-                && skaf_docs_layout::refresh_body_paragraph(&self.doc, &mut self.cache, &options, &mut entry.pages, change.index)
+                && layout::refresh_body_paragraph(&self.doc, &mut self.cache, &options, &mut entry.pages, change.index)
             {
                 refreshed = Some(entry.pages);
             }
         }
-        let pages = refreshed.unwrap_or_else(|| Arc::new(skaf_docs_layout::layout(&self.doc, &mut self.cache, &options)));
+        let pages = refreshed.unwrap_or_else(|| Arc::new(layout::layout(&self.doc, &mut self.cache, &options)));
         self.layout = [Some(LayoutEntry { view, typing, revision, pages: pages.clone() }), alternate];
         pages
     }
@@ -327,7 +327,7 @@ impl Session {
         };
         self.resolve_fields(&mut options);
         let mut scratch = LayoutCache::new();
-        skaf_docs_layout::layout(doc, &mut scratch, &options).into()
+        layout::layout(doc, &mut scratch, &options).into()
     }
 
     /// Picture insertion respects both the paper column and the usable line
@@ -356,7 +356,7 @@ impl Session {
                 }
             }
             let mut span = 0.0_f32;
-            for hit in skaf_docs_layout::hit::page_lines(page, pos.story) {
+            for hit in layout::hit::page_lines(page, pos.story) {
                 if *hit.source.path == pos.path {
                     let width = hit.right - hit.left;
                     if width.is_finite() {
@@ -375,7 +375,7 @@ impl Session {
     /// A language change applies to future documents and to a pristine blank
     /// window. It must never add undo history or mark a file as edited.
     pub fn set_editing_language(&mut self, tag: Option<&str>) {
-        use skaf_docs_proof::lang::normalize_tag;
+        use proof::lang::normalize_tag;
         let language = self.prefs.default_language.as_deref().and_then(normalize_tag).or_else(|| tag.and_then(normalize_tag));
         if language == self.editing_lang {
             return;

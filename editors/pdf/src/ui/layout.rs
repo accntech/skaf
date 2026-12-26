@@ -1,5 +1,5 @@
 use super::*;
-use skaf_ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
+use ::ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
 
 impl Editor {
     pub(crate) fn compact_drawer(

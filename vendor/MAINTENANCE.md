@@ -62,8 +62,8 @@ The [local codec adapter](../crates/text-codecs/compat) satisfies the
 selects the adapter directly from the workspace. When updating either importer,
 check for new API calls beyond `transfer::base64` and `detect::decode`.
 
-[Skaf Docs proofing](../crates/docs-proof) is a workspace crate. Follow the
-[English data instructions](../crates/docs-proof/README.md#english-data) to
+[Skaf Docs proofing](../crates/proof) is a workspace crate. Follow the
+[English data instructions](../crates/proof/README.md#english-data) to
 rebuild the indexes with `cargo xtask generate english`. Check both local
 and embedded language data builds when changing file formats.
 
@@ -74,12 +74,13 @@ resolves them from workspace paths.
 
 | Local package | Format and compatibility checks |
 |---|---|
-| [TIFF](skaf-tiff-compat) | Classic TIFF and BigTIFF directories, strips, tiles, nested Exif and camera metadata. See [TIFF 6.0](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf) and the [BigTIFF format](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html). The published TIFF library encodes RGBA16 samples. |
-| [DDS](skaf-dds-compat) | [Classic and DX10 containers](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide), mipmaps and [BC1 through BC5](https://learn.microsoft.com/en-us/windows/win32/direct3d11/texture-block-compression-in-direct3d-11). Check exact pixels for lossless encoding and decoded error bounds for compressed textures. |
-| [PostScript scanner](skaf-postscript-compat) and [CMap](skaf-cmap-compat) | [PDF character maps](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=301) with mixed code widths, Unicode ranges and inherited maps. Official Hayro provides the embedded Adobe resources under their own licenses. |
-| [JPEG](skaf-jpeg-compat) | Skaf owns the header reader, restart-indexed band reconstruction, coefficient remux and low-memory encoder. The Apache-licensed OxiArc JPEG 0.4.2 decoder handles multi-scan, progressive, arithmetic and 12-bit frames. Its local patch uses input slices and bounds intermediate planes and scan work. The upstream archive has SHA-256 `ced146f375e36f693f120ad867f554b29ad826cf72b42a509c7d653de830a219`. Compare sparse seeks, damaged intervals, colour channels, reduced samples and encoded coefficients. |
-| [PDF stream codecs](skaf-stream-codecs-compat) | ASCII filters, predictors and bounded LZW, fax and [JBIG2](https://www.itu.int/rec/T-REC-T.88-200002-S/en). Verify per-stream output and work limits and exact pixels when JBIG2 shares symbols between pages. Decoding JBIG2 still uses bounded Hayro. |
-| [Print color management](skaf-cms-compat) | ICC parsing and transforms use Moxcms. The adapter handles rendering intent, media white, black-point compensation and bounded transform caching. Compare output with actual matrix and LUT profiles. |
+| [TIFF](compat/tiff) | Classic TIFF and BigTIFF directories, strips, tiles, nested Exif and camera metadata. See [TIFF 6.0](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf) and the [BigTIFF format](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html). The published TIFF library encodes RGBA16 samples. |
+| [DDS](compat/dds) | [Classic and DX10 containers](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide), mipmaps and [BC1 through BC5](https://learn.microsoft.com/en-us/windows/win32/direct3d11/texture-block-compression-in-direct3d-11). Check exact pixels for lossless encoding and decoded error bounds for compressed textures. |
+| [PostScript scanner](compat/postscript) and [CMap](compat/cmap) | [PDF character maps](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=301) with mixed code widths, Unicode ranges and inherited maps. Official Hayro provides the embedded Adobe resources under their own licenses. |
+| [JPEG](compat/jpeg) | Skaf owns the header reader, restart-indexed band reconstruction, coefficient remux and low-memory encoder. The Apache-licensed OxiArc JPEG 0.4.2 decoder handles multi-scan, progressive, arithmetic and 12-bit frames. Its local patch uses input slices and bounds intermediate planes and scan work. The upstream archive has SHA-256 `ced146f375e36f693f120ad867f554b29ad826cf72b42a509c7d653de830a219`. Compare sparse seeks, damaged intervals, colour channels, reduced samples and encoded coefficients. |
+| [PDF stream codecs](compat/stream-codecs) | ASCII filters, predictors and bounded LZW, fax and [JBIG2](https://www.itu.int/rec/T-REC-T.88-200002-S/en). Verify per-stream output and work limits and exact pixels when JBIG2 shares symbols between pages. Decoding JBIG2 still uses bounded Hayro. |
+| [Print color management](compat/cms) | ICC parsing and transforms use Moxcms. The adapter handles rendering intent, media white, black-point compensation and bounded transform caching. Compare output with actual matrix and LUT profiles. |
+| [XML](compat/xml) | Re-exports `xml-tree` under the `craft-xml` package name for pinned PDF crates. |
 
 ## Linux accessibility
 
@@ -117,8 +118,8 @@ as Craft. The AVIF and accessibility dependencies no longer use PR commits.
 | [fontdb](https://github.com/RazrFalcon/fontdb/commit/aaf5220300454ce30d07fb88d9722927521b7799) | The upstream parser migration still declares 0.23, as required by Cosmic Text 0.19.0. Use a registry release when the renderer accepts a Cosmic Text release with fontdb 0.24 or later. Verify right-to-left text and color glyphs on Linux. |
 | [fmt-derive](https://github.com/danielschemmel/fmt-derive/commit/5d7457b49112f3096dc62592b0e48e5809a6f261) | Switch once a compatible crates.io release includes the `manyhow` migration for WinPrint. The pin also supplies fmt-derive-proc. |
 
-The separate [PKCS#7](craft-pkcs7/PATCH.md), [lopdf](lopdf/PATCH.md),
-`vello_common` and `vello_cpu` source overrides predate these changes.
+The separate [PKCS#7](forks/craft-pkcs7/PATCH.md), [lopdf](forks/lopdf/PATCH.md),
+`forks/vello_common` and `forks/vello_cpu` source overrides predate these changes.
 Preserve their signature, parser and rendering fixes when updating them.
 
 ## Checking upstreams

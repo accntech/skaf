@@ -1,8 +1,8 @@
 use super::*;
-use skaf_docs_model::para::{NoteKind, ShapeKind};
-use skaf_docs_model::props::{Align, NumChange, PropChange, Rgb};
-use skaf_docs_model::table::{Cell, Row, Table};
-use skaf_docs_model::{PartKind, Path, Revision};
+use document::para::{NoteKind, ShapeKind};
+use document::props::{Align, NumChange, PropChange, Rgb};
+use document::table::{Cell, Row, Table};
+use document::{PartKind, Path, Revision};
 
 mod combine;
 mod formatting;

@@ -2,7 +2,7 @@
 //! selection and input state. Switching windows moves that state without
 //! cloning a document or its undo history.
 use super::{ColumnBlock, MathEdit, Selection, Session, TypedWord, ViewState, Widened, next_math_session};
-use skaf_docs_model::{Document, Pos, StoryRef, props::CharProps};
+use document::{Document, Pos, StoryRef, props::CharProps};
 use std::mem;
 
 #[derive(Default)]

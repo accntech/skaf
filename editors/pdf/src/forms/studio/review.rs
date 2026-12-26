@@ -1,10 +1,10 @@
 //! A proposal remains a draft until the user approves its complete batch of PDF edits.
 use super::*;
+use crate::ui::{button, inspector, labeled, spacer, surface::SurfaceExt as _};
 use gpui_component::live_region::LiveRegion;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use panel::note;
 use suggestions::{Suggestion, suggestion_rows};
-use ui::{button, inspector, labeled, spacer, surface::SurfaceExt as _};
 
 impl Studio {
     pub(super) fn suggestion(&self, index: usize) -> Option<Suggestion<'_>> {
@@ -33,7 +33,7 @@ impl Editor {
             _ => choice.label(),
         };
         let editor = cx.weak_entity();
-        let picker = ui::action_button(
+        let picker = ::ui::action_button(
             "studio-type",
             format!("Field type, {}", label(kind)),
             |_, _, cx| cx.stop_propagation(),
@@ -321,7 +321,7 @@ impl Editor {
                         .flex_none()
                         .px(px(4.))
                         .when(active, |s| {
-                            s.squircle(ui::surface::CONTROL, c.tint.opacity(0.65))
+                            s.squircle(::ui::surface::CONTROL, c.tint.opacity(0.65))
                         })
                         .child(check)
                         .child(reveal)

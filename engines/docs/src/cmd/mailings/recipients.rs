@@ -13,7 +13,7 @@ pub struct CsvLimits<Count = usize> {
     max_bytes: Count,
 }
 
-const MAX_RECORDS: usize = skaf_docs_formats::sheet::MAX_ROWS;
+const MAX_RECORDS: usize = formats::sheet::MAX_ROWS;
 
 impl<Count: Copy> CsvLimits<Count> {
     pub const fn new(max_fields: Count, max_cells: Count, max_bytes: Count) -> Self {
@@ -23,7 +23,7 @@ impl<Count: Copy> CsvLimits<Count> {
 
 impl CsvLimits {
     /// Apply the same output size bounds to a list regardless of input format.
-    const LIST: Self = Self::new(skaf_docs_formats::sheet::MAX_COLS, 2_000_000, 64 * 1024 * 1024);
+    const LIST: Self = Self::new(formats::sheet::MAX_COLS, 2_000_000, 64 * 1024 * 1024);
 
     fn permits_table(self, rows: usize, columns: usize) -> bool {
         rows.checked_mul(columns).is_some_and(|size| size <= self.max_cells)
@@ -45,7 +45,7 @@ pub const MAX_FIELDS: usize = CsvLimits::LIST.max_fields;
 pub const MAX_CELLS: usize = CsvLimits::LIST.max_cells;
 pub const MAX_TEXT_BYTES: usize = CsvLimits::LIST.max_bytes;
 const DELIMITED_EXTENSIONS: [&str; 3] = ["csv", "tsv", "txt"];
-const SHEET_EXTENSIONS: &[&str] = skaf_docs_formats::sheet::EXTENSIONS;
+const SHEET_EXTENSIONS: &[&str] = formats::sheet::EXTENSIONS;
 pub const RECIPIENT_EXTENSIONS: &[&str] = &{
     let mut formats = [""; DELIMITED_EXTENSIONS.len() + SHEET_EXTENSIONS.len()];
     let mut index = 0;
@@ -334,7 +334,7 @@ impl RecipientTable {
         let mut rows = rows.into_iter();
         let headers = if has_headers {
             let first = rows.next().unwrap_or_default();
-            skaf_docs_formats::sheet::field_names(&first[..first.len().min(MAX_FIELDS)])
+            formats::sheet::field_names(&first[..first.len().min(MAX_FIELDS)])
         } else {
             (1..=width).map(|column| format!("Column {column}")).collect::<Vec<_>>()
         };
@@ -400,7 +400,7 @@ pub(super) fn recipients(s: &mut Session, v: &Value) -> CmdResult {
     } else {
         let bytes = source_bytes(v)?;
         let spreadsheet_name = p::str(v, "path").is_some_and(is_spreadsheet_name);
-        if skaf_docs_formats::sheet::detect(&bytes).is_some() || (spreadsheet_name && !skaf_docs_formats::txt::is_text(&bytes)) {
+        if formats::sheet::detect(&bytes).is_some() || (spreadsheet_name && !formats::txt::is_text(&bytes)) {
             match workbook(&bytes, v.get("sheet"))? {
                 WorkbookSelection::Choose(names) => return Ok(json!({"sheets": names, "chooseSheet": true})),
                 WorkbookSelection::Open { chosen, rows } => (RecipientTable::rows(rows, headers)?, chosen),
@@ -438,13 +438,13 @@ fn source_bytes(params: &Value) -> Result<Vec<u8>, CmdError> {
 }
 
 pub fn is_spreadsheet_name(name: &str) -> bool {
-    Path::new(name).extension().and_then(std::ffi::OsStr::to_str).is_some_and(skaf_docs_formats::sheet::is_extension)
+    Path::new(name).extension().and_then(std::ffi::OsStr::to_str).is_some_and(formats::sheet::is_extension)
 }
 
 fn decode(bytes: &[u8], params: &Value) -> Result<String, CmdError> {
     match p::str(params, "encoding").unwrap_or_default().trim() {
         "" => Ok(crate::io::decode_text(bytes)),
-        label => skaf_docs_formats::txt::decode_as(bytes, label).ok_or_else(|| CmdError::Params(format!("The encoding `{label}` is not supported."))),
+        label => formats::txt::decode_as(bytes, label).ok_or_else(|| CmdError::Params(format!("The encoding `{label}` is not supported."))),
     }
 }
 
@@ -468,7 +468,7 @@ enum WorkbookSelection {
 }
 
 fn workbook(bytes: &[u8], sheet: Option<&Value>) -> Result<WorkbookSelection, CmdError> {
-    use skaf_docs_formats::sheet::{Pick, read_rows, sheet_names};
+    use formats::sheet::{Pick, read_rows, sheet_names};
     let pick = match sheet {
         Some(Value::String(name)) => Pick::Name(name),
         None | Some(Value::Null) => {

@@ -1,0 +1,10 @@
+[package]
+name = "craft-xml"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Dependency name used by the pinned Office document adapters"
+
+[dependencies]
+xml-tree = { path = "../../../crates/xml-tree" }

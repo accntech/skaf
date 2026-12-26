@@ -1,5 +1,5 @@
 use super::*;
-use skaf_ui::choice;
+use ::ui::choice;
 
 impl Editor {
     fn inline_choice_rows(
@@ -173,7 +173,7 @@ impl Editor {
                 overlays.push(
                     field_view
                         .track_focus(&active.focus)
-                        .child(skaf_ui::smooth_scroll_with(
+                        .child(::ui::smooth_scroll_with(
                             self.inline_choice_rows(options, font, row_height, cx)
                                 .h_full(),
                             &options.scroll,
@@ -291,7 +291,7 @@ impl Editor {
                     .overflow_hidden()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, eat_press)
-                    .child(skaf_ui::smooth_scroll_with(
+                    .child(::ui::smooth_scroll_with(
                         self.inline_choice_rows(options, px(13.), choice::ROW_HEIGHT, cx)
                             .h_full(),
                         &options.scroll,

@@ -5,14 +5,14 @@ use std::{
     sync::{Arc, LazyLock},
 };
 
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Document, PARA_WALK_DEPTH, Paragraph, PartKind, Path, Pos, StoryRef,
     fill::Fill,
     para::{COLUMN_BREAK, InlineObject, OBJ, PAGE_BREAK, ShapeKind},
     props::{Rgb, TextColor, VMerge},
     table::{Cell, Table},
 };
+use serde_json::{Value, json};
 
 const MAX_ISSUES: usize = 500;
 const EMPTY_PARAGRAPHS: usize = 3;
@@ -118,7 +118,7 @@ pub fn check(doc: &Document) -> Vec<Value> {
 }
 
 fn find_boxes(root: &InlineObject, fills: &mut HashMap<u32, Option<Rgb>>) -> Vec<u32> {
-    let mut pending = Vec::<std::slice::Iter<'_, skaf_docs_model::para::GroupChild>>::new();
+    let mut pending = Vec::<std::slice::Iter<'_, document::para::GroupChild>>::new();
     let mut active = Some(root);
     let mut stories = Vec::new();
     loop {
@@ -140,7 +140,7 @@ fn find_boxes(root: &InlineObject, fills: &mut HashMap<u32, Option<Rgb>>) -> Vec
             InlineObject::Group { children, .. } => pending.push(children.iter()),
             InlineObject::Shape { story: Some(id), kind, fill, effects, freeform, .. } => {
                 let solid = match fill {
-                    Some(Fill::Flat(skaf_docs_model::wordart::ColorOpacity { color, transparency: 0.0 }))
+                    Some(Fill::Flat(document::wordart::ColorOpacity { color, transparency: 0.0 }))
                         if effects.soft_edge.is_none() && freeform.is_none() && matches!(kind, ShapeKind::TextBox | ShapeKind::Rectangle) =>
                     {
                         Some(*color)
@@ -629,7 +629,7 @@ fn visual_sequence(doc: &Document, report: &mut Report) {
 mod tests {
     use super::*;
     use crate::Session;
-    use skaf_docs_model::{
+    use document::{
         CharProps, Revision, RevisionKind,
         numbering::ListKind,
         para::{AltText, Float, NoteKind},
@@ -1063,8 +1063,8 @@ mod tests {
             [sheet.default_chr.lang, sheet.default_chr.lang_bidi, sheet.default_chr.lang_ea] = tags.map(|tag| tag.map(str::to_owned));
             sheet.get_mut("Normal").unwrap().chr.lang = normal.map(str::to_owned);
             paragraph(&mut doc, 0).format(0, 6, &|props| props.lang = Some("pt-PT".into())).unwrap();
-            let data = skaf_docs_docx::write(&doc).unwrap();
-            let mut session = Session::new(skaf_docs_docx::read(&data).unwrap());
+            let data = docx::write(&doc).unwrap();
+            let mut session = Session::new(docx::read(&data).unwrap());
             let before = (Arc::clone(&session.doc.styles), Arc::clone(&session.doc.body[0]));
             let report = findings(&mut session);
             let language = report.iter().find(|entry| entry["rule"] == "documentLanguage");

@@ -1,6 +1,6 @@
 use super::*;
+use document::{CharProps, Document, InlineObject, Path};
 use serde_json::Value;
-use skaf_docs_model::{CharProps, Document, InlineObject, Path};
 
 fn call(edit: &mut Session, command: &str) -> Value {
     run(edit, command, json!({}))
@@ -192,12 +192,12 @@ fn a_separate_end_paragraph_preserves_one_toc_control_across_refreshes() {
         styled("Heading1", &run_text("Plans")),
         styled("Heading2", &run_text("Deadlines"))
     );
-    let mut edit = Session::new(skaf_docs_docx::read(&docx_with_styles(&body, "")).unwrap());
+    let mut edit = Session::new(docx::read(&docx_with_styles(&body, "")).unwrap());
     let mut count = None;
     for _ in 0..3 {
         call(&mut edit, "references.updateToc");
-        let bytes = skaf_docs_docx::write(&edit.doc).unwrap();
-        let mut archive = skaf_docs_archive::Archive::open(&bytes, skaf_docs_archive::Limits::new(512, 8 << 20)).unwrap();
+        let bytes = docx::write(&edit.doc).unwrap();
+        let mut archive = archive::Archive::open(&bytes, archive::Limits::new(512, 8 << 20)).unwrap();
         let xml = String::from_utf8(archive.read("word/document.xml", 1 << 20).unwrap().unwrap()).unwrap();
         assert_eq!(xml.matches("<w:sdt>").count(), 1);
         let (before, control) = xml.split_once("<w:sdt>").unwrap();
@@ -208,7 +208,7 @@ fn a_separate_end_paragraph_preserves_one_toc_control_across_refreshes() {
             assert!(inside.contains(&format!(r#"<w:pStyle w:val="{entry}"/>"#)));
         }
         assert!(after.contains(">Plans<"));
-        edit = Session::new(skaf_docs_docx::read(&bytes).unwrap());
+        edit = Session::new(docx::read(&bytes).unwrap());
         assert!(count.is_none_or(|v| v == edit.doc.body.len()));
         count = Some(edit.doc.body.len());
     }
@@ -267,12 +267,12 @@ fn imported_toc(title_style: &str, second: u32, columns: bool, localized: bool) 
         toc
     };
     let body = format!("{control}{}{}{}", styled(&ids[3], &run_text("Overview")), styled(&ids[4], &run_text("Checklist")), sect(1, false));
-    let mut edit = Session::new(skaf_docs_docx::read(&docx_with_styles(&body, &styles)).unwrap());
+    let mut edit = Session::new(docx::read(&docx_with_styles(&body, &styles)).unwrap());
     call(&mut edit, "references.updateToc");
     edit
 }
 
-fn contents_entries(edit: &Session) -> Vec<(usize, &skaf_docs_model::Paragraph)> {
+fn contents_entries(edit: &Session) -> Vec<(usize, &document::Paragraph)> {
     edit.doc
         .body
         .iter()
@@ -318,7 +318,7 @@ fn refreshing_localized_tocs_keeps_styles_columns_and_tab_stops() {
         assert_eq!(labels, [("TOC1", "Overview\t2".to_owned()), ("TOC2", "Checklist\t2".to_owned())]);
         assert_eq!(edit.doc.styles.get("TOC2").unwrap().para.indent_left, Some(13.));
         for (_, item) in &entries {
-            let edge = item.props.tabs.as_ref().unwrap().iter().find(|t| t.appearance.align == skaf_docs_model::props::TabAlign::Right).unwrap();
+            let edge = item.props.tabs.as_ref().unwrap().iter().find(|t| t.appearance.align == document::props::TabAlign::Right).unwrap();
             assert!((edge.pos - 196.).abs() < 1.0, "right tab: {}", edge.pos);
         }
         assert!(edit.doc.body[entries[0].0 - 1].as_para().unwrap().section.is_some());
@@ -410,8 +410,8 @@ fn surround(edit: &mut Session, index: usize, instruction: &str, dirty: bool) {
     place(edit, index, 0, start(instruction, dirty));
 }
 fn main_xml(edit: &Session) -> String {
-    let docx = skaf_docs_docx::write(&edit.doc).unwrap();
-    let mut archive = skaf_docs_archive::Archive::open(&docx, skaf_docs_archive::Limits::new(512, 8 << 20)).unwrap();
+    let docx = docx::write(&edit.doc).unwrap();
+    let mut archive = archive::Archive::open(&docx, archive::Limits::new(512, 8 << 20)).unwrap();
     String::from_utf8(archive.read("word/document.xml", 1 << 20).unwrap().unwrap()).unwrap()
 }
 
@@ -492,8 +492,8 @@ fn imported_toc_stays_dirty_through_a_save_then_refresh_clears_it_until_undo() {
     assert!(text(&edit).contains("Index pending"));
 }
 
-use skaf_docs_model::props::{NumRef, TabAlign, TabLeader, TabStop};
-use skaf_docs_model::{ListKind, Paragraph};
+use document::props::{NumRef, TabAlign, TabLeader, TabStop};
+use document::{ListKind, Paragraph};
 
 fn entries(edit: &Session) -> impl Iterator<Item = (usize, &Paragraph)> {
     edit.doc.body.iter().enumerate().filter_map(|(i, b)| {
@@ -517,7 +517,7 @@ fn toc_edge(edit: &Session) -> f32 {
 fn number_headings(edit: &mut Session) {
     let num = Arc::make_mut(&mut edit.doc.numbering).add_list(ListKind::Numbered);
     for p in edit.doc.body.iter_mut().map(Arc::make_mut).filter_map(|b| match b {
-        skaf_docs_model::Block::Text(p) => Some(p),
+        document::Block::Text(p) => Some(p),
         _ => None,
     }) {
         let level = match p.props.style.as_deref() {
@@ -638,12 +638,12 @@ fn toc_page_numbers_are_saved_as_bookmark_references_and_used_by_print_layout() 
         .unwrap();
     point(&mut edit, before_heading, 0);
     call(&mut edit, "text.pageBreak");
-    let values = |layout: &skaf_docs_layout::DocLayout| {
+    let values = |layout: &layout::DocLayout| {
         layout.pages[0]
             .items
             .iter()
             .filter_map(|line| match line {
-                skaf_docs_layout::Placed::Lines { para, .. } => Some(&para.shown),
+                layout::Placed::Lines { para, .. } => Some(&para.shown),
                 _ => None,
             })
             .flatten()
@@ -657,10 +657,10 @@ fn toc_page_numbers_are_saved_as_bookmark_references_and_used_by_print_layout() 
     assert!(text(&edit).contains("Scope\t2"));
     let settings = Default::default();
     let image = crate::io_ext::render_png(&edit.doc, 0, 1., &settings).unwrap();
-    assert!(image == skaf_docs_render::render_page(&edit.doc, &printed.pages[0], 1., &Default::default()).to_png());
+    assert!(image == page_render::render_page(&edit.doc, &printed.pages[0], 1., &Default::default()).to_png());
 }
 
-fn numbered(configure: impl FnOnce(&mut skaf_docs_model::StyleSheet)) -> Session {
+fn numbered(configure: impl FnOnce(&mut document::StyleSheet)) -> Session {
     let mut edit = Session::new(Document::from_text(
         "Design\nConstraints\nImplementation\nReview\nChanges\nRelease\nOperations\nMetrics\nSustainment\nForecast\nSummary",
     ));
@@ -678,7 +678,7 @@ fn toc_paragraphs(edit: &mut Session) -> impl Iterator<Item = &mut Paragraph> {
         .body
         .iter_mut()
         .filter_map(|b| match Arc::make_mut(b) {
-            skaf_docs_model::Block::Text(p) => Some(p),
+            document::Block::Text(p) => Some(p),
             _ => None,
         })
         .filter(|p| p.props.style.as_deref().is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading"))
@@ -696,7 +696,7 @@ fn numbered_entries_retain_list_separators_and_a_level_two_page_leader() {
 
     let mut edit = numbered(|_| {});
     for p in edit.doc.body.iter_mut().filter_map(|b| match Arc::make_mut(b) {
-        skaf_docs_model::Block::Text(p) => Some(p),
+        document::Block::Text(p) => Some(p),
         _ => None,
     }) {
         if p.props.style.as_deref().is_some_and(|st| st.starts_with("TOC") && st != "TOCHeading") {

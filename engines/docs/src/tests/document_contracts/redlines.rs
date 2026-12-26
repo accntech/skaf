@@ -1,6 +1,6 @@
 use super::*;
-use skaf_docs_archive::{Archive, Compression, Limits, Writer};
-use skaf_docs_model::RevisionKind;
+use archive::{Archive, Compression, Limits, Writer};
+use document::RevisionKind;
 
 pub(super) fn package(parts: &[(&str, &str)]) -> Vec<u8> {
     let mut file = Writer::new();
@@ -44,12 +44,12 @@ fn field_separator_and_end_surround_deleted_result_after_docx_save() {
         </Relationships>"#;
     let main = format!(r#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>{body}</w:body></w:document>"#);
     let bytes = package(&[("_rels/.rels", root), ("word/document.xml", &main)]);
-    let d = skaf_docs_docx::read(&bytes).unwrap();
+    let d = docx::read(&bytes).unwrap();
     let kinds = d.revisions.iter().map(|r| r.kind).collect::<Vec<_>>();
     assert_eq!(kinds, [RevisionKind::Delete, RevisionKind::Insert]);
     let visible = |doc: &Document| doc.body.iter().filter_map(|b| b.as_para()).map(|p| p.text.replace('\u{fffc}', "")).collect::<Vec<_>>();
     assert_eq!(visible(&d)[0], "$21.00$27.00");
-    let saved = extract(&skaf_docs_docx::write(&d).unwrap(), "word/document.xml");
+    let saved = extract(&docx::write(&d).unwrap(), "word/document.xml");
     let result = saved.split_once("fldCharType=\"separate\"").unwrap().1.split_once("fldCharType=\"end\"").unwrap().0;
     assert!(result.contains("<w:del ") && result.contains("delText") && result.contains('$'));
     for (operation, lines) in [("review.acceptAll", ["$27.00", "nine"]), ("review.rejectAll", ["$21.00", "9"])] {
@@ -100,7 +100,7 @@ fn deleted_paragraphs_and_nested_edits_survive_odt_conversion() {
         }
         let bytes = odt(&format!("<text:tracked-changes>{ledger}</text:tracked-changes><text:p>{current}</text:p>"));
         let original = crate::io::open_bytes("draft.odt", &bytes).unwrap();
-        let saved = skaf_docs_formats::odt::export(&original).unwrap();
+        let saved = formats::odt::export(&original).unwrap();
         for doc in [original, crate::io::open_bytes("back.odt", &saved).unwrap()] {
             for (command, expected) in [("review.rejectAll", Some(rejected)), ("review.acceptAll", accepted)] {
                 let Some(expected) = expected else { continue };

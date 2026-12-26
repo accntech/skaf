@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
-pub use skaf_render as render;
+pub use render;
 pub mod input;
 mod viewer;
 
@@ -95,6 +95,7 @@ mod xfa_form;
 
 use std::sync::Arc;
 
+pub use ::edit::strip_subset_tag;
 pub use links::{
     MAX_REMOTE_DOCUMENT_BYTES, RemoteDocumentPathError, RemotePathRefusal, read_remote_document, remote_document_path_is_absolute,
     resolve_remote_document_path,
@@ -104,78 +105,77 @@ pub use mark_picture::{MAX_MARK_PICTURE_SIDE, MarkPicture, mark_picture};
 pub use rich_copy::RichCopy;
 pub use signature_image::{ImageSignaturePreview, SignatureImage};
 pub use signature_scan::{PhotoRect, ScanError, SignaturePhoto, Turn};
-pub use skaf_edit::strip_subset_tag;
 pub use stamp_preview::{CommentLayer, StampPreview};
 pub use text_preview::{TextEditPreview, UnmarkedPages};
 
-pub use skaf_organize::{
+pub use organize::{
     BoxSpec, FieldConflicts, MAX_IMPORT_BOOKMARKS, OutlineNode, OutlineTree, PageBox, SplitBy, Transition, TransitionSpec, mime_for_name,
     split_ranges, unmapped as outline_unmapped, view_arity as outline_view_arity,
 };
 
-pub use skaf_organize::LabelStyle;
-pub use skaf_organize::Standard;
-pub use skaf_organize::check_custom_key;
-pub use skaf_organize::view::{InitialView, Layout as InitialLayout, Magnification, Navigation};
+pub use organize::LabelStyle;
+pub use organize::Standard;
+pub use organize::check_custom_key;
+pub use organize::view::{InitialView, Layout as InitialLayout, Magnification, Navigation};
 
-pub use craft_pdf::cos::{Algorithm, civil_from_days};
-pub use skaf_create::{
-    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, OfficeKind, OfficeMerge, SourceKind, TEXT_EXTENSIONS,
-    decode_text, source_kind,
-};
-pub use skaf_edit::added::{
+pub use ::edit::added::{
     CHAR_SPACING_LIMIT as ADDED_CHAR_SPACING_LIMIT, paste_place as added_paste_place, paste_rect as added_paste_rect, text_rect as added_text_rect,
     text_width as added_text_width,
 };
-pub use skaf_edit::paragraph_align;
-pub use skaf_edit::{
+pub use ::edit::paragraph_align;
+pub use ::edit::{
     Added, AddedImage, AddedText, Align as TextAlign, Background, ColourTarget, ColoursConverted, Content as AddedContent, ConvertColours,
     Family as FontFamily, Hairlines, HairlinesFixed, HeaderFooter, HeaderFooterMark, Ink as TextInk, InkRenamed, MarkKind, PrinterMarks, SpotRefusal,
     SpotsConverted, Watermark, ink_rename_refusal, spot_selection_refusal,
 };
-pub use skaf_forms::{
+pub use ::forms::{
     BorderStyle, CalculatedField, CalculationIssue, CalculationOrder, CheckStyle, Field as FormField, FieldAction, FieldChange, FieldFont,
     FieldKind as FormFieldKind, FieldProps, FieldValue, Look as FieldLook, LookPatch as FieldLookPatch, NewField, TabOrder, Trigger as FieldTrigger,
     Widget as FormWidget, af as form_scripts, appearance as form_appearance, appearance::auto_text_size_by as field_auto_text_size_by,
     appearance::comb_auto_text_size as field_comb_auto_text_size, calculations_changed as form_calculations_changed, flags as field_flags,
 };
+pub use craft_pdf::cos::{Algorithm, civil_from_days};
+pub use create::{
+    CONVERTIBLE, CreateError, IMAGE_EXTENSIONS, ImagePage, ImageResolution, OFFICE_EXTENSIONS, OfficeKind, OfficeMerge, SourceKind, TEXT_EXTENSIONS,
+    decode_text, source_kind,
+};
 
-pub use skaf_a11y as a11y;
-pub use skaf_edit::{Backdrop, BlockKey, BlockStyle, PageImage, RangeStyle, TextBlock, TextLine, block_overlapping, first_undrawable};
-pub use skaf_measure as measure;
-pub use skaf_xfa::Report as XfaLayout;
+pub use ::edit::{Backdrop, BlockKey, BlockStyle, PageImage, RangeStyle, TextBlock, TextLine, block_overlapping, first_undrawable};
+pub use ::xfa::Report as XfaLayout;
+pub use a11y;
+pub use measure;
 
+pub use ::edit::{EditableObject, MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget};
 pub use object_clip::{ObjectClip, ObjectClipboard};
-pub use skaf_edit::{EditableObject, MAX_MOVE_OBJECTS, ObjectKind, ObjectTarget};
 
-pub use skaf_fonts::{MAX_SIGNATURE_CHARS, ScriptOutline, script_missing, script_outline, undrawable_message};
+pub use fonts::{MAX_SIGNATURE_CHARS, ScriptOutline, script_missing, script_outline, undrawable_message};
 
+pub use ::forms::detect;
 /// Comment geometry helpers (text-box line breaking) for frontends.
-pub use skaf_annot::appearance as annot_text;
-pub use skaf_annot::links::{Highlight as LinkHighlight, LinkAction, LinkItem, LinkStyle, LinkZoom};
-pub use skaf_annot::{
+pub use annot::appearance as annot_text;
+pub use annot::links::{Highlight as LinkHighlight, LinkAction, LinkItem, LinkStyle, LinkZoom};
+pub use annot::{
     Activation3d, AppearanceCache, AttachIcon, BorderShape, CALLOUT_KNEE_LINE, DEFAULT_NOTE_STROKE_WIDTH, FillMark, LineEnding, Markup, NOTE_SIZE,
     NewAnnotation, NoteIcon, OverlayFont, OverlayLook, Props as CommentProps, ReviewState, Rgb, Shape, Side as CalloutSide, StampGroup, StampKind,
     Style, callout_attach, callout_knee, callout_side, rect_quad,
 };
-pub use skaf_annot::{MAX_MODEL_BYTES as MAX_3D_MODEL_BYTES, ModelFormat as Model3dFormat};
-pub use skaf_forms::detect;
-pub use skaf_optimize as optimize;
-pub use skaf_preflight as pdfa;
-pub use skaf_print as print;
-pub use skaf_redact::Elsewhere as RedactionElsewhere;
-pub use skaf_redact::codes::{CODE_SETS as REDACTION_CODE_SETS, CodeSet as RedactionCodeSet};
-pub use skaf_redact::patterns::{
+pub use annot::{MAX_MODEL_BYTES as MAX_3D_MODEL_BYTES, ModelFormat as Model3dFormat};
+pub use optimize;
+pub use preflight as pdfa;
+pub use print;
+pub use redact::Elsewhere as RedactionElsewhere;
+pub use redact::codes::{CODE_SETS as REDACTION_CODE_SETS, CodeSet as RedactionCodeSet};
+pub use redact::patterns::{
     MAX_WORDS as REDACT_MAX_WORDS, PATTERNS as REDACT_PATTERNS, Pattern as RedactPattern, find as find_pattern, word_list as redact_word_list,
 };
-pub use skaf_redact::redacted_file_name;
-pub use skaf_redact::sanitize::{HIDDEN, Hidden};
-pub use skaf_redact::user_regex::{UserRegex as RedactRegex, VALIDATORS as REDACT_VALIDATORS, Validator as RedactValidator};
-pub use skaf_redact::{Claim as RedactionClaim, Identification as RedactionIdentification};
-pub use skaf_sign as sign;
-pub use skaf_sign::{SignOptions, SignatureInfo, Status as SignatureStatus, StatusCaptions, TrustStore};
-pub use skaf_xfdf::Format as DataFormat;
-pub use skaf_xfdf::{Outline as CommentOutline, comment_count, comment_outlines, comment_pages, comments_bounds, is_xfdf_comments};
+pub use redact::redacted_file_name;
+pub use redact::sanitize::{HIDDEN, Hidden};
+pub use redact::user_regex::{UserRegex as RedactRegex, VALIDATORS as REDACT_VALIDATORS, Validator as RedactValidator};
+pub use redact::{Claim as RedactionClaim, Identification as RedactionIdentification};
+pub use sign;
+pub use sign::{SignOptions, SignatureInfo, Status as SignatureStatus, StatusCaptions, TrustStore};
+pub use xfdf::Format as DataFormat;
+pub use xfdf::{Outline as CommentOutline, comment_count, comment_outlines, comment_pages, comments_bounds, is_xfdf_comments};
 
 use bookmarks::outline_rows;
 pub use bookmarks::{BookmarkPage, BookmarkRow};
@@ -213,17 +213,17 @@ use xfa_form::{
 mod clock;
 mod doc_state;
 
-pub use skaf_edit::ArrangeOrder;
+pub use ::edit::ArrangeOrder;
 
 use clock::{local_utc_offset, parse_ymd};
 pub use doc_state::{DocId, ImageEdit, OptimizeReport, RecoverySnapshot, SplitPart, guard, merge_data_files, merge_data_files_with_columns};
 use doc_state::{LOW_RESOLUTION_PRINT_DPI, editor_signatures, renderer_password, signatures_of, writable};
 
 /// The configuration of the pool that draws the viewer: the document's own, plus installed CJK
-/// fonts for fonts a PDF does not embed (`skaf_render::RenderConfig::system_fonts`). Exports,
+/// fonts for fonts a PDF does not embed (`render::RenderConfig::system_fonts`). Exports,
 /// printing, OCR and automation use the document configuration itself, so nothing drawn with an
 /// installed font is saved or printed (licences.md; docs/development.md "Fonts and attribution").
-fn display_config(config: &skaf_render::RenderConfig) -> skaf_render::RenderConfig {
+fn display_config(config: &render::RenderConfig) -> render::RenderConfig {
     config.clone().on_screen()
 }
 

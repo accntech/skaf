@@ -42,7 +42,7 @@ impl Controls<'_> {
                     .gap(px(8.))
                     .child(self.label("Copies"))
                     .child(
-                        ui::NumberControl::new(&s.fields.copies, "Copies", "")
+                        ::ui::NumberControl::new(&s.fields.copies, "Copies", "")
                             .invalid(copies.is_err())
                             .height(self.target())
                             .digits_only()
@@ -59,7 +59,7 @@ impl Controls<'_> {
                             }))
                             .build()
                             .flex_1()
-                            .m(px(-ui::FIELD_GUTTER)),
+                            .m(px(-::ui::FIELD_GUTTER)),
                     ),
             );
             if let Err(err) = copies {
@@ -90,7 +90,7 @@ impl Controls<'_> {
             if pdf::spool::HAS_PRINTER_PREFERENCES {
                 let name = printer.name.clone();
                 block = block.child(
-                    ui::action_button(
+                    ::ui::action_button(
                         "printer-properties",
                         "Printer properties",
                         self.cx.listener(move |e, _, _, cx| {

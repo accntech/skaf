@@ -1,6 +1,6 @@
 //! Reference command contracts. Check the model, page layout and serialized fields independently.
 use super::*;
-use skaf_docs_model::{
+use document::{
     Document,
     para::OBJ,
     props::{LineSpacing, NumRef},
@@ -68,12 +68,12 @@ fn in_header(app: &mut Session, codes: &[&str]) -> Vec<String> {
     results(&app.doc, part)
 }
 fn reopen(doc: &Document) -> Document {
-    let bytes = skaf_docs_docx::write(doc).unwrap();
-    skaf_docs_docx::read(&bytes).unwrap()
+    let bytes = docx::write(doc).unwrap();
+    docx::read(&bytes).unwrap()
 }
 fn picture(app: &mut Session, width: f64) {
     let img = image::RgbaImage::from_pixel(4, 4, image::Rgba([80, 90, 10, 255]));
-    let data = skaf_docs_geom::picture::encode_format(&img.into(), image::ImageFormat::Png).unwrap();
+    let data = units::picture::encode_format(&img.into(), image::ImageFormat::Png).unwrap();
     send(app, "insert.picture", json!({"width":width,"data":crate::cmd::insert::base64_encode(&data)}));
     let (mut end, _) = crate::cmd::objects::selected(app).unwrap();
     let start = end.clone();
@@ -134,7 +134,7 @@ fn page(app: &mut Session, n: usize) -> usize {
         .pages
         .iter()
         .position(|pg| {
-            pg.items.iter().any(|item| matches!(item,skaf_docs_layout::Placed::Lines{story:StoryRef::Body,path,..} if *path==Path::top(n)))
+            pg.items.iter().any(|item| matches!(item,layout::Placed::Lines{story:StoryRef::Body,path,..} if *path==Path::top(n)))
         })
         .unwrap()
 }
@@ -168,7 +168,7 @@ fn inline_figure_moves_if_only_one_line_will_fit() {
             .iter()
             .flat_map(|pg| &pg.items)
             .find_map(|placed| {
-                if let skaf_docs_layout::Placed::Lines { story: StoryRef::Body, para, path, y, .. } = placed
+                if let layout::Placed::Lines { story: StoryRef::Body, para, path, y, .. } = placed
                     && *path == Path::top(i)
                 {
                     Some((*y, para.height, para.rp.space_after))
@@ -193,7 +193,7 @@ fn manual_and_style_breaks_stay_on_the_image() {
         app.sel = Selection::caret(Pos::body(1, 0));
         picture(&mut app, 30.);
         if via_style {
-            let mut rule = skaf_docs_model::Style { id: "Top".into(), name: "Top".into(), based_on: Some("Normal".into()), ..Default::default() };
+            let mut rule = document::Style { id: "Top".into(), name: "Top".into(), based_on: Some("Normal".into()), ..Default::default() };
             rule.para.page_break_before = Some(true);
             Arc::make_mut(&mut app.doc.styles).styles.push(rule);
             modify(&mut app.doc, 1).props.style = Some("Top".into());
@@ -208,7 +208,7 @@ fn manual_and_style_breaks_stay_on_the_image() {
 #[test]
 fn continuation_and_caption_do_not_count_as_new_list_items() {
     let mut app = edit("Frame\nEnd");
-    let num = Arc::make_mut(&mut app.doc.numbering).add_list(skaf_docs_model::ListKind::Numbered);
+    let num = Arc::make_mut(&mut app.doc.numbering).add_list(document::ListKind::Numbered);
     for i in 0..2 {
         modify(&mut app.doc, i).props.numbering = Some(NumRef::new(num, 0));
     }
@@ -416,11 +416,11 @@ fn shape_captions_keep_the_original_container() {
     assert_eq!(at(&body.doc, 1).plain_text(), "Figure 1");
 }
 
-fn shown(items: &[skaf_docs_layout::Placed]) -> Vec<String> {
+fn shown(items: &[layout::Placed]) -> Vec<String> {
     items
         .iter()
         .filter_map(|item| match item {
-            skaf_docs_layout::Placed::Lines { para, .. } => Some(para),
+            layout::Placed::Lines { para, .. } => Some(para),
             _ => None,
         })
         .flat_map(|p| p.shown.iter().map(|s| s.1.clone()))
@@ -460,7 +460,7 @@ fn running_heads_and_body_look_up_local_style_values() {
     simple(&mut app, "caret.docStart");
     field(&mut app, r#"STYLEREF "Heading 1" \p"#, "");
     field(&mut app, r#"STYLEREF "AbsentStyle""#, "");
-    assert_eq!(results(&app.doc, StoryRef::Body), ["below", skaf_docs_layout::styleref::NO_TEXT, "Delta", "above"]);
+    assert_eq!(results(&app.doc, StoryRef::Body), ["below", layout::styleref::NO_TEXT, "Delta", "above"]);
 }
 
 #[test]
@@ -677,7 +677,7 @@ fn output_refresh_is_lazy_and_does_not_dirty_the_editor() {
         append(p, object(name, value, lock));
     }
     app.touch();
-    let flatten = |l: &skaf_docs_layout::DocLayout| l.pages.iter().flat_map(|page| shown(&page.items)).collect::<Vec<_>>();
+    let flatten = |l: &layout::DocLayout| l.pages.iter().flat_map(|page| shown(&page.items)).collect::<Vec<_>>();
     let cache = ["6", "old", "target", "800", "5"];
     assert_eq!(flatten(&app.export_layout()), ["1", "Chapter", "Horizon", "800", "5"]);
     assert_eq!(flatten(&app.layout()), cache);
@@ -742,8 +742,8 @@ fn current_and_ancestor_labels_follow_number_placeholders() {
     for (template, current, full) in [("%0:%2.", "%0:1", "1%0:1"), ("%1:%2.", "1:1", "1:1"), ("(%2).", "(1)", "1(1)")] {
         let mut app = edit("Root\nLeaf\nCross reference ");
         let db = Arc::make_mut(&mut app.doc.numbering);
-        let num = db.add_list(skaf_docs_model::ListKind::Numbered);
-        db.nums[0].level_overrides.push((1, skaf_docs_model::numbering::Level { text: template.into(), ..Default::default() }));
+        let num = db.add_list(document::ListKind::Numbered);
+        db.nums[0].level_overrides.push((1, document::numbering::Level { text: template.into(), ..Default::default() }));
         for i in [0, 1] {
             modify(&mut app.doc, i).props.numbering = Some(NumRef::new(num, i as u8));
         }
@@ -832,8 +832,8 @@ mod import {
     use super::*;
     const NS: &str = r#"xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
     fn archive(body: String, extras: Vec<(&str, String)>) -> Document {
-        let mut package = skaf_docs_archive::Writer::new();
-        let mut write = |key: &str, s: String| package.add(key, s.as_bytes(), skaf_docs_archive::Compression::Deflated).unwrap();
+        let mut package = archive::Writer::new();
+        let mut write = |key: &str, s: String| package.add(key, s.as_bytes(), archive::Compression::Deflated).unwrap();
         let relation = |id: &str, kind: &str, target: &str| {
             format!(
                 r#"<Relationship Target="{target}" Id="{id}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}"/>"#

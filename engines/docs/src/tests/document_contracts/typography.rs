@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     CharProps, Style, StyleKind,
     props::EmphasisMark,
     styles::{TablePart, TableStyleParts},
@@ -34,7 +34,7 @@ fn drop_cap_constraints_and_invalid_paragraphs() {
     assert_eq!(cap(&e), initial);
     run(&mut e, id, json!({"lines":90,"distance":1e28,"font":" "}));
     assert_eq!(cap(&e).drop_cap, Some(10));
-    assert_eq!(cap(&e).drop_cap_distance, Some(skaf_docs_model::resolve::MAX_DROP_CAP_DISTANCE));
+    assert_eq!(cap(&e).drop_cap_distance, Some(document::resolve::MAX_DROP_CAP_DISTANCE));
     run(&mut e, id, json!({"position":"bad","distance":-5,"lines":-10}));
     assert_eq!(cap(&e).drop_cap, Some(1));
     assert!(cap(&e).drop_cap_distance.is_none());
@@ -176,7 +176,7 @@ fn scaling_materializes_defaults_and_visits_style_regions_and_complex_script() {
 
 #[test]
 fn emphasis_can_be_rendered_and_cleared() {
-    use skaf_docs_layout::display::{Draw, page_display};
+    use layout::display::{Draw, page_display};
     let mut e = draft("文章強調");
     action(&mut e, "select.all");
     let id = "format.emphasisMark";
@@ -184,7 +184,7 @@ fn emphasis_can_be_rendered_and_cleared() {
     assert_eq!(action(&mut e, "format.state")["emphasisMark"], "circle");
     let layout = e.layout();
     let marks = page_display(&e.doc, &layout.pages[0], &Default::default());
-    let count = marks.iter().filter(|d| matches!(d, Draw::Shape { fill: None, kind: skaf_docs_model::para::ShapeKind::Ellipse, .. })).count();
+    let count = marks.iter().filter(|d| matches!(d, Draw::Shape { fill: None, kind: document::para::ShapeKind::Ellipse, .. })).count();
     assert_eq!(count, 4);
     run(&mut e, id, json!({"mark":"none"}));
     assert_eq!(e.doc.body[0].as_para().unwrap().props_of_char(0).emphasis, Some(EmphasisMark::None));

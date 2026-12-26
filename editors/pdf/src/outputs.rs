@@ -470,7 +470,7 @@ fn input_field(label: &'static str, state: &Entity<InputState>, colors: Colors) 
     labeled_input(
         label,
         colors,
-        ui::field(state, false, |input| input.aria_label(label)),
+        ::ui::field(state, false, |input| input.aria_label(label)),
     )
 }
 
@@ -483,7 +483,7 @@ fn labeled_input(label: &'static str, colors: Colors, field: Div) -> Div {
                 .text_color(colors.fg)
                 .child(label),
         )
-        .child(field.m(px(-ui::FIELD_GUTTER)).mt(px(-4.)))
+        .child(field.m(px(-::ui::FIELD_GUTTER)).mt(px(-4.)))
 }
 
 fn output_button(
@@ -493,10 +493,10 @@ fn output_button(
     colors: Colors,
     cx: &Context<Editor>,
     action: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + Clone + 'static,
-) -> ui::Control {
+) -> ::ui::Control {
     let label = label.into();
     let pointer_action = action.clone();
-    ui::control(id, label.clone(), colors)
+    ::ui::control(id, label.clone(), colors)
         .surface(colors.footer, Some(colors.line))
         .h(px(32.))
         .px(px(8.))

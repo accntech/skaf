@@ -39,7 +39,7 @@ fn by_page(s: &mut Session) -> Vec<(Option<u32>, Option<u32>)> {
 }
 
 fn saved(s: &Session) -> Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(&s.doc).unwrap()).unwrap()
+    docx::read(&docx::write(&s.doc).unwrap()).unwrap()
 }
 
 fn next_section(s: &mut Session) {
@@ -234,7 +234,7 @@ fn saving_while_editing_an_empty_header_excludes_it_from_the_file() {
     let mut s = two_pages();
     enter(&mut s, false, Some(0));
     invoke(&mut s, "file.save", json!({"path":destination}));
-    let contents = skaf_docs_docx::read(&std::fs::read(&destination).unwrap()).unwrap();
+    let contents = docx::read(&std::fs::read(&destination).unwrap()).unwrap();
     assert!(contents.parts.values().all(|part| part.kind != PartKind::Header));
     assert_eq!(many(&s), 1);
     close(&mut s);
@@ -284,8 +284,8 @@ fn moving_between_story_pages_does_not_replace_the_initial_caret() {
 
 #[test]
 fn page_removal_isolates_linked_sections_and_recalculates_borders() {
-    use skaf_docs_layout::Placed;
-    use skaf_docs_model::props::{Border, Borders};
+    use layout::Placed;
+    use document::props::{Border, Borders};
 
     let edges = |s: &mut Session, index: usize| {
         let layout = s.layout();

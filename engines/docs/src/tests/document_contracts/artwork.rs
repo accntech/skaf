@@ -1,17 +1,17 @@
 use super::*;
 use cmd::smart_art::selected_smart_art as diagram;
-use skaf_docs_model::{
+use document::{
     InlineObject,
     smart_art::{MAX_ITEMS, MAX_LEVEL, MAX_TEXT, SmartArtLayout},
 };
 
 pub(super) fn png(w: u32, h: u32) -> Vec<u8> {
     let data = image::RgbaImage::from_pixel(w, h, image::Rgba([32, 130, 91, 255]));
-    skaf_docs_geom::picture::encode_format(&image::DynamicImage::ImageRgba8(data), image::ImageFormat::Png).unwrap()
+    ::units::picture::encode_format(&image::DynamicImage::ImageRgba8(data), image::ImageFormat::Png).unwrap()
 }
 
 fn reopen(data: &[u8]) -> Session {
-    let mut e = Session::new(skaf_docs_docx::read(data).unwrap());
+    let mut e = Session::new(docx::read(data).unwrap());
     for (i, b) in e.doc.body.iter().enumerate() {
         let Some(line) = b.as_para() else { continue };
         for start in line.object_offsets() {
@@ -26,15 +26,15 @@ fn reopen(data: &[u8]) -> Session {
 
 #[test]
 fn editable_diagrams_use_a_complete_package_and_decline_foreign_graphics() {
-    use skaf_docs_archive::{Archive, Compression, Limits, Writer};
+    use archive::{Archive, Compression, Limits, Writer};
     let mut e = s();
     run(&mut e, "insert.smartArt", json!({"layout":"hierarchy","items":["Team","\tDesign",{"level":1,"text":"Research"}],"colors":"colorful"}));
     let snapshot = diagram(&e).unwrap();
     assert_eq!(snapshot.design.layout, SmartArtLayout::Hierarchy);
-    let mut copy = reopen(&skaf_docs_docx::write(&e.doc).unwrap());
+    let mut copy = reopen(&docx::write(&e.doc).unwrap());
     assert_eq!(diagram(&copy).unwrap(), snapshot);
     run(&mut copy, "smartArt.layout", json!({"layout":"venn"}));
-    let updated = skaf_docs_docx::write(&copy.doc).unwrap();
+    let updated = docx::write(&copy.doc).unwrap();
     assert_eq!(diagram(&reopen(&updated)).unwrap().design.layout, SmartArtLayout::Venn);
     let mut source = Archive::open(&updated, Limits::new(1024, 64 << 20)).unwrap();
     for part in ["quickStyle", "colors", "layout", "drawing", "data"] {

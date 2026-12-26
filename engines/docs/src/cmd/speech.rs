@@ -4,7 +4,7 @@ use crate::{
     speech::{self, State},
 };
 use serde_json::Value;
-use skaf_docs_model::{Document, InlineObject, Pos, para::OBJ};
+use document::{Document, InlineObject, Pos, para::OBJ};
 
 pub fn specs() -> Vec<CommandSpec> {
     let action = |id, title, handler| CommandSpec::new(id, title, "Review › Speech", handler).pure();
@@ -156,7 +156,7 @@ fn jump(s: &mut Session, _: &Value) -> CmdResult {
 mod tests {
     use super::*;
     use serde_json::json;
-    use skaf_docs_model::{CharProps, Paragraph, StoryRef, para_block};
+    use document::{CharProps, Paragraph, StoryRef, para_block};
 
     fn field(p: &mut Paragraph, code: &str) {
         p.push_object(InlineObject::FieldStart { instr: code.into(), dirty: false, locked: false }, &CharProps::default());
@@ -255,7 +255,7 @@ mod tests {
         command(&mut s, "caret.pastCitation");
         assert_eq!(&s.doc.para_at(&s.sel.drag.end).unwrap().text[s.sel.drag.end.off..], ".");
         command(&mut s, "caret.pastCitation");
-        assert_eq!(s.sel.drag.end.path, skaf_docs_model::Path::top(3));
+        assert_eq!(s.sel.drag.end.path, document::Path::top(3));
         assert!(s.run("caret.pastCitation", &Value::Null).is_err());
     }
 

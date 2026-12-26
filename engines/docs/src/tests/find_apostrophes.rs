@@ -90,7 +90,7 @@ fn straight_replacements_consider_context_and_undo_as_one_action() {
 
 #[test]
 fn adjacent_replacements_use_the_preceding_output() {
-    use skaf_docs_model::Pos;
+    use document::Pos;
     change(&mut loaded("zz"), "z", "'\"", 2, "‘“‘“");
     let mut selected = loaded("zz");
     run(&mut selected, "select.range", json!({"anchor":Pos::body(0,1),"focus":Pos::body(0,2)}));

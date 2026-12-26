@@ -3,7 +3,7 @@ use super::{
     error::{Result, ToolError},
     json,
 };
-use skaf_render::{AttachmentSource, DocInfo, PageInfo};
+use render::{AttachmentSource, DocInfo, PageInfo};
 use std::collections::{BTreeSet, HashMap};
 const MAX_STYLE_LEVELS: usize = 9;
 const MAX_BOOKMARK_POSITION: f64 = 1_000_000.;
@@ -159,8 +159,8 @@ pub(crate) fn document_attachment_keys(doc: &Document) -> Vec<String> {
 fn page1(n: usize) -> usize {
     n.saturating_add(1)
 }
-pub(crate) fn destination(view: &skaf_render::DestView, p: &PageInfo) -> Option<Value> {
-    use skaf_render::DestView::*;
+pub(crate) fn destination(view: &render::DestView, p: &PageInfo) -> Option<Value> {
+    use render::DestView::*;
     let (kind, left, top) = match view {
         Top => return None,
         Fit => return Some(json!({"fit":"Fit"})),
@@ -260,8 +260,8 @@ fn pages(d: &Document, selected: &BTreeSet<usize>) -> Value {
         })
         .collect()
 }
-fn remote(d: &skaf_render::RemoteDestination) -> Value {
-    use skaf_render::RemoteDestination::*;
+fn remote(d: &render::RemoteDestination) -> Value {
+    use render::RemoteDestination::*;
     match d {
         Named(name) => json!({"kind":"named","name":name}),
         Page { page, view } => json!({"kind":"page","view":format!("{view:?}"),"page":page1(*page)}),
@@ -269,8 +269,8 @@ fn remote(d: &skaf_render::RemoteDestination) -> Value {
     }
 }
 type LayerNames<'a> = HashMap<(u32, u16), &'a str>;
-fn target(names: &LayerNames<'_>, target: &skaf_render::LinkTarget) -> Value {
-    use skaf_render::{LayerOp, LinkTarget::*};
+fn target(names: &LayerNames<'_>, target: &render::LinkTarget) -> Value {
+    use render::{LayerOp, LinkTarget::*};
     match target {
         Uri(uri) => json!({"uri":uri}),
         Page(p, _) => json!({"page":page1(*p)}),
@@ -305,7 +305,7 @@ fn target(names: &LayerNames<'_>, target: &skaf_render::LinkTarget) -> Value {
         }
     }
 }
-fn outline(names: &LayerNames<'_>, items: &[skaf_render::OutlineItem]) -> Value {
+fn outline(names: &LayerNames<'_>, items: &[render::OutlineItem]) -> Value {
     items
         .iter()
         .map(|row| {
@@ -317,7 +317,7 @@ fn outline(names: &LayerNames<'_>, items: &[skaf_render::OutlineItem]) -> Value 
         .collect()
 }
 pub(crate) fn info(d: &Document, selected: &BTreeSet<usize>) -> Value {
-    use skaf_render::{LayerItem, Xfa};
+    use render::{LayerItem, Xfa};
     let v = &d.info;
     let layers: LayerNames<'_> = v.layers.iter().map(|l| (l.id, l.name.as_str())).collect();
     let mut out = json!({

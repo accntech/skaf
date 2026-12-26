@@ -1,7 +1,7 @@
 use super::*;
+use crate::ui::{button, inspector, labeled};
 use panel::{note, property_block};
 use skaf_pdf_engine::FieldLookPatch;
-use ui::{button, inspector, labeled};
 
 impl Measure {
     pub(super) fn title(self) -> &'static str {

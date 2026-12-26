@@ -1,0 +1,23 @@
+[package]
+name = "page-render"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+description = "Skaf Docs rasteriser: pages and thumbnails from the layout display list (vello_cpu), PNG/JPEG export"
+
+[lints]
+workspace = true
+
+[dependencies]
+units = { workspace = true, features = ["image"] }
+document.workspace = true
+font-store.workspace = true
+layout.workspace = true
+metafile = { path = "../metafile" }
+vello_cpu = "0.2"
+image = { version = "0.25", default-features = false }
+log.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+vello_cpu = { version = "0.2", features = ["multithreading"] }

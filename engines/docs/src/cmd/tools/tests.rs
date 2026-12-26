@@ -3,7 +3,7 @@
 use super::compare::{Op, collapse_noise_matches, lcs_ops, token_borrowing_stats};
 use crate::{CmdError, Selection, Session};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, CharProps, Document, InlineObject, Paragraph, Pos, RevisionKind, StoryRef, para_block};
+use document::{Block, CharProps, Document, InlineObject, Paragraph, Pos, RevisionKind, StoryRef, para_block};
 use std::sync::Arc;
 mod compare_stage0;
 mod compare_tracked_deletions;

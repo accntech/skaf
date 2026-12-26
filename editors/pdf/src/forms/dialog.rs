@@ -1,5 +1,5 @@
 use super::*;
-use skaf_ui::choice;
+use ::ui::choice;
 
 impl Editor {
     pub(crate) fn form_rows(&self, cx: &Context<Self>) -> Div {
@@ -306,12 +306,12 @@ impl Editor {
                                 .debug_selector(|| "field-combo-menu".into())
                                 .min_h_0()
                                 .w_full()
-                                .child(skaf_ui::smooth_scroll_with(list, &options.scroll)),
+                                .child(::ui::smooth_scroll_with(list, &options.scroll)),
                         )
                     },
                 ));
             } else {
-                body = body.child(skaf_ui::smooth_scroll_with(list, &options.scroll));
+                body = body.child(::ui::smooth_scroll_with(list, &options.scroll));
             }
         }
         let previous = self.next_eligible_field(Some(index), true).is_some();

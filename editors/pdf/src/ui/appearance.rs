@@ -1,6 +1,6 @@
 //! The native appearance and the editor palette must change together.
 use super::*;
-use skaf_ui::theme::set_theme;
+use ::ui::theme::set_theme;
 
 pub(crate) fn apply(prefs: &mut Preferences, window: &mut Window, cx: &mut App) -> Colors {
     if prefs.follow_system {

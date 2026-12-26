@@ -8,7 +8,7 @@ mod select;
 mod structure;
 
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Block, Document, Paragraph, Path, Pos, RevisionKind, StoryRef, Table,
     props::{HeightRule, Rgb},
 };
@@ -150,7 +150,7 @@ fn style(session: &mut Session, request: &Value) -> CmdResult {
 fn look(session: &mut Session, request: &Value) -> CmdResult {
     with_table(session, |table| {
         let style = &mut table.props.look;
-        for (parameter, flag) in skaf_docs_model::props::TableLookOption::SETTINGS {
+        for (parameter, flag) in document::props::TableLookOption::SETTINGS {
             if let Some(active) = p::bool(request, parameter) {
                 style.set(flag, active);
             }
@@ -239,7 +239,7 @@ fn alt_text(session: &mut Session, request: &Value) -> CmdResult {
     with_table(session, |table| {
         for (value, destination) in [(title, &mut table.props.caption), (text, &mut table.props.description)] {
             if let Some(value) = value {
-                *destination = (!value.trim().is_empty()).then(|| skaf_docs_model::para::cap_alt(value));
+                *destination = (!value.trim().is_empty()).then(|| document::para::cap_alt(value));
             }
         }
     })

@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Document, Path};
+use document::{Document, Path};
 
 #[test]
 fn save_and_restore_versions_are_atomic_when_the_restore_is_refused() {
@@ -55,11 +55,11 @@ fn the_typing_word_stays_free_of_spelling_marks_in_the_preview() {
     edit.view.proofing = true;
     run(&mut edit, "caret.docEnd", json!({}));
     run(&mut edit, "text.insert", json!({"text":" qzzx"}));
-    let marks = |layout: &skaf_docs_layout::DocLayout, doc: &Document| {
+    let marks = |layout: &layout::DocLayout, doc: &Document| {
         let source = doc.para_at(&Pos::body(0, 0)).unwrap();
         let mut marks = Vec::new();
         for item in &layout.pages[0].items {
-            if let skaf_docs_layout::Placed::Lines { path, para, .. } = item
+            if let layout::Placed::Lines { path, para, .. } = item
                 && *path == Path::top(0)
             {
                 marks.extend(para.issues.iter().filter(|(_, _, grammar)| !*grammar).map(|&(a, b, _)| source.text[a..b].to_owned()));

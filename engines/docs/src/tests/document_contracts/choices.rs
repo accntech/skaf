@@ -1,6 +1,6 @@
 use super::redlines::odt;
 use super::*;
-use skaf_docs_model::ControlKind;
+use document::ControlKind;
 use std::collections::BTreeSet;
 
 fn form(prefix: &str) -> Vec<u8> {
@@ -67,7 +67,7 @@ fn last_pair(e: &mut Session) {
 fn choose(e: &mut Session, name: &str) {
     let item = e.doc.control_ranges(StoryRef::Body).into_iter().find(|r| r.control.title == name).unwrap();
     let mut right = item.markers.end;
-    right.off += skaf_docs_model::para::OBJ.len_utf8();
+    right.off += document::para::OBJ.len_utf8();
     run(e, "select.range", json!({"anchor":item.markers.start,"focus":right}));
 }
 #[test]

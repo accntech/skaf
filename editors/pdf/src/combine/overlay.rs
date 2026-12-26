@@ -1,6 +1,6 @@
 //! Combine overlay presentation. Workspace owns focus, selection and preview lifetime.
 use super::{Overlay, PreviewKey, SourceStatus, Workspace, combine_button, combine_icon};
-use crate::{Colors, Editor, col, icon, motion, row, ui};
+use crate::{Colors, Editor, col, icon, motion, row};
 use gpui::{prelude::*, *};
 use gpui_component::FocusTrapElement as _;
 
@@ -13,7 +13,7 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
-        use ui::surface::SurfaceExt as _;
+        use ::ui::surface::SurfaceExt as _;
 
         let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
             editor.dismiss_combine_overlay(w, cx);
@@ -41,7 +41,7 @@ impl Editor {
             .justify_center()
             .occlude()
             .opacity(progress)
-            .when(!source_menu, |s| s.child(ui::dialog_backdrop(c)))
+            .when(!source_menu, |s| s.child(::ui::dialog_backdrop(c)))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |editor, _, w, cx| close(editor, w, cx)),
@@ -53,10 +53,11 @@ impl Editor {
                         card.relative().top(px((1. - progress) * 12.))
                     })
                     .max_h(relative(0.95))
-                    .when(source_menu && !ui::compact_workspace(width), |card| {
-                        card.absolute().left(px(144.)).top(px(48.))
-                    })
-                    .when(source_menu && ui::compact_workspace(width), |card| {
+                    .when(
+                        source_menu && !crate::ui::compact_workspace(width),
+                        |card| card.absolute().left(px(144.)).top(px(48.)),
+                    )
+                    .when(source_menu && crate::ui::compact_workspace(width), |card| {
                         card.absolute().top(px(44.))
                     })
                     .when(matches!(overlay, Overlay::Preview(_)), |card| {
@@ -154,7 +155,7 @@ impl Editor {
             // Combine can open from Home without an active PDF tab.
             let state = window.use_keyed_state((id, ws.id as usize), cx, |_, _| true);
             let expanded = *state.read(cx);
-            let header = ui::action_button(
+            let header = ::ui::action_button(
                 id,
                 title,
                 cx.listener(move |_, _, _, cx| {
@@ -162,7 +163,7 @@ impl Editor {
                     cx.notify();
                 }),
             );
-            ui::property_section(header, title, expanded, body.px(px(6.)).pb(px(8.)))
+            crate::ui::property_section(header, title, expanded, body.px(px(6.)).pb(px(8.)))
                 .border_b_1()
                 .border_color(c.line)
         };
@@ -171,7 +172,7 @@ impl Editor {
         col()
             .w(px(440_f32.min(max_width)))
             .child(overlay_heading("Combine options", cx))
-            .child(skaf_ui::smooth_scroll(
+            .child(::ui::smooth_scroll(
                 col()
                     .id("combine-option-fields")
                     .min_h_0()
@@ -202,7 +203,7 @@ impl Editor {
         col()
             .w(px(470_f32.min(max_width)))
             .child(overlay_heading("Add open files", cx))
-            .child(skaf_ui::smooth_scroll(
+            .child(::ui::smooth_scroll(
                 col()
                     .id("combine-open-documents")
                     .min_h_0()
@@ -219,7 +220,7 @@ impl Editor {
                                 let id = doc.id;
                                 let checked = ws.open_selection.contains(&id);
                                 let name = doc.display_name();
-                                ui::action_button(
+                                ::ui::action_button(
                                     ("combine-open-doc", id.0),
                                     name.clone(),
                                     cx.listener(move |editor, _, _, cx| {
@@ -403,7 +404,7 @@ fn overlay_footer(c: Colors) -> Div {
         .gap(px(8.))
         .px(px(16.))
         .relative()
-        .child(ui::surface::footer(c.footer))
+        .child(::ui::surface::footer(c.footer))
         .border_t_1()
         .border_color(c.line)
 }
@@ -419,7 +420,7 @@ fn option_row(
 ) -> Div {
     col()
         .child(
-            ui::Checkbox::new(
+            ::ui::Checkbox::new(
                 id,
                 label,
                 checked,

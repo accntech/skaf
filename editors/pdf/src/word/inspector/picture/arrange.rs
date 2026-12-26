@@ -478,7 +478,7 @@ pub(super) fn arrange(
         } else {
             selection_label
         };
-        let glyph = icon(symbol, ui::TOOL_ICON_SIZE);
+        let glyph = icon(symbol, ::ui::TOOL_ICON_SIZE);
         let glyph = if vertical {
             glyph.rotate(gpui::radians(std::f32::consts::FRAC_PI_2))
         } else {

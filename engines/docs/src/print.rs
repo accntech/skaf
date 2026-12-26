@@ -1,10 +1,10 @@
 //! Logical pages, sheet placement and PDF printing. Keep requested ranges
 //! compressed until parity, copy count and the output limit have been checked.
 use crate::{CmdError, Session, p};
+use layout::DocLayout;
+pub use pdf_export::imposition::{Imposition, Sheet};
+use pdf_export::{PdfOptions, export_layout};
 use serde_json::{Value, json};
-use skaf_docs_layout::DocLayout;
-pub use skaf_docs_pdf::imposition::{Imposition, Sheet};
-use skaf_docs_pdf::{PdfOptions, export_layout};
 use std::ops::Range;
 
 pub const MAX_PRINT_PAGES: usize = 5000;
@@ -170,10 +170,10 @@ pub fn paper(v: &Value) -> Result<Option<(&'static str, f32, f32)>, CmdError> {
     if ["", "document", "none"].iter().any(|s| name.eq_ignore_ascii_case(s)) {
         return Ok(None);
     }
-    if let Some(size) = skaf_docs_geom::paper_by_name(name) {
+    if let Some(size) = units::paper_by_name(name) {
         return Ok(Some(size));
     }
-    let choices = skaf_docs_geom::PAPER_SIZES.iter().map(|entry| entry.0).collect::<Vec<_>>().join(", ");
+    let choices = units::PAPER_SIZES.iter().map(|entry| entry.0).collect::<Vec<_>>().join(", ");
     let excerpt: String = name.chars().take(40).collect();
     Err(CmdError::Params(format!("unknown paper `{excerpt}`; use none or one of {choices}")))
 }
@@ -215,8 +215,8 @@ fn dimensions(v: &Value, mode: Imposition, layout: &DocLayout, job: &Job) -> Res
 fn validate(v: &Value) -> Result<(), CmdError> {
     if v.is_object() { Ok(()) } else { Err(CmdError::Params("Supply print settings as an object".into())) }
 }
-impl From<skaf_docs_pdf::PdfError> for CmdError {
-    fn from(error: skaf_docs_pdf::PdfError) -> Self {
+impl From<pdf_export::PdfError> for CmdError {
+    fn from(error: pdf_export::PdfError) -> Self {
         Self::Failed(error.to_string())
     }
 }
@@ -231,7 +231,7 @@ pub fn sheets(v: &Value, layout: &DocLayout, current: (usize, usize)) -> Result<
 impl Session {
     pub fn current_pages(&self, layout: &DocLayout) -> (usize, usize) {
         let (start, end) = self.sel.ordered();
-        let page = |p: &skaf_docs_model::Pos| layout.caret_on(p, self.page_hint).map(|hit| hit.page);
+        let page = |p: &document::Pos| layout.caret_on(p, self.page_hint).map(|hit| hit.page);
         let left = page(&start).unwrap_or_default();
         (left, page(&end).unwrap_or(left).max(left))
     }
@@ -361,7 +361,7 @@ mod tests {
 
     #[test]
     fn printer_output_omits_annotations_and_export_preserves_them() {
-        let mut session = Session::new(skaf_docs_model::Document::new());
+        let mut session = Session::new(document::Document::new());
         session.run("insert.link", &json!({"url":"https://example.org/guide","text":"Guide"})).unwrap();
         let check = |pdf: &[u8]| {
             let raw = String::from_utf8_lossy(pdf);
@@ -428,7 +428,7 @@ mod tests {
 
     #[test]
     fn previews_show_one_set_of_sheets_and_export_counts_copies() {
-        let doc = skaf_docs_model::Document::from_text("I\x0cII\x0cIII\x0cIV\x0cV");
+        let doc = document::Document::from_text("I\x0cII\x0cIII\x0cIV\x0cV");
         let session = Session::new(doc);
         let snapshot = || (session.dirty, session.rev(), session.sel.clone(), serde_json::to_value(&session.doc).unwrap());
         let initial = snapshot();

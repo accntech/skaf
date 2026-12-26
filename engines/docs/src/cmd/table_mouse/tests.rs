@@ -1,7 +1,7 @@
 //! Mouse hit targets, table selections, and edit behavior at the command boundary.
 use super::*;
 use serde_json::json;
-use skaf_docs_model::{
+use document::{
     Block, Paragraph,
     props::{Align, TableFloat},
 };

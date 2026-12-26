@@ -73,7 +73,7 @@ impl Editor {
             })
             .collect();
         let editor = cx.weak_entity();
-        ui::action_button(
+        ::ui::action_button(
             "studio-switch-field",
             format!("Switch field, {} · {position} of {count}", field.name),
             |_, _, cx| cx.stop_propagation(),

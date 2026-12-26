@@ -143,7 +143,7 @@ pub(crate) struct DataEditor {
     series: usize,
     inputs: Vec<(Cell, Entity<InputState>)>,
     error: Option<Cell>,
-    pub(crate) dialog: skaf_ui::dialog::Draggable,
+    pub(crate) dialog: ::ui::dialog::Draggable,
     preview: Option<(
         std::sync::Weak<skaf_docs::layout::DocLayout>,
         Rc<WordPreview>,
@@ -444,7 +444,7 @@ impl DataEditor {
             let numeric = matches!(slot, Cell::Value(..))
                 || (self.grid.scatter && matches!(slot, Cell::Category(_)));
             let field = div().min_w_0().children(state.map(|state| {
-                let entry = skaf_ui::grid_field(state, self.error == Some(slot), |input| {
+                let entry = ::ui::grid_field(state, self.error == Some(slot), |input| {
                     let mut input = input
                         .aria_label(title)
                         .text_size(px(13.))

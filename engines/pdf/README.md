@@ -5,7 +5,7 @@ The [desktop launcher](../../src), [PDF editor](../../editors/pdf) and
 The [standalone CLI](../../cli) builds independently. The [backend crates](../../crates)
 in the desktop workspace share the parser, codecs and font support from the pinned `craft-libs`
 revision. The [workspace manifest](../../Cargo.toml) also selects local patches for
-`lopdf`, `vello_common` and `vello_cpu` under `vendor/`. Use
+`lopdf`, `vello_common` and `vello_cpu` under `vendor/forks/`. Use
 `cargo tree --locked --workspace -i skaf-pdf-engine` to inspect the dependency graph.
 See the [source and license notice](NOTICE.md).
 
@@ -103,7 +103,7 @@ to check screenshot pixels as well.
 
 ### Dependency audit on 17 December 2026
 
-The [local PKCS#7 patch](../../vendor/craft-pkcs7/PATCH.md) uses stable `rsa` 0.10.0.
+The [local PKCS#7 patch](../../vendor/forks/craft-pkcs7/PATCH.md) uses stable `rsa` 0.10.0.
 The signing crate no longer adds its own unused release-candidate dependency.
 The native [signing code](../../crates/sign/src/keys.rs) still uses AWS-LC for
 private-key operations. Running `cargo audit` with the 16 December advisory

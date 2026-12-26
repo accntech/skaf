@@ -11,9 +11,9 @@ use regex::Regex;
 use serde::Deserialize;
 
 const READERS: &[(&str, &str)] = &[
-    ("skaf-docs-reader-model", "crates/docs-model/reader"),
-    ("skaf-docs-docbin", "crates/docs-docbin"),
-    ("skaf-docs-docx", "crates/docs-docx"),
+    ("document-reader", "crates/document/reader"),
+    ("docbin", "crates/docbin"),
+    ("docx", "crates/docx"),
 ];
 
 fn cargo(root: &Path, subcommand: &str) -> Command {
@@ -117,18 +117,60 @@ pub fn check(root: &Path) -> Result<()> {
             .with_context(|| format!("Could not read {}", lockfile.display()))?,
     )?;
     let mut host_readers = READERS.to_vec();
-    host_readers.push(("skaf-docs-pdf", "crates/docs-pdf"));
+    host_readers.push(("pdf-export", "crates/pdf-export"));
     let host = [
         "-p",
         "skaf-docs",
         "-p",
-        "skaf-docs-*",
+        "skaf-docs-engine",
         "-p",
-        "skaf-export",
+        "archive",
         "-p",
-        "skaf-code-pages",
+        "compound",
         "-p",
-        "skaf-text-codecs",
+        "docbin",
+        "-p",
+        "document",
+        "-p",
+        "docx",
+        "-p",
+        "drawing",
+        "-p",
+        "equations",
+        "-p",
+        "flow",
+        "-p",
+        "font-store",
+        "-p",
+        "formats",
+        "-p",
+        "layout",
+        "-p",
+        "metafile",
+        "-p",
+        "odf",
+        "-p",
+        "office",
+        "-p",
+        "opc",
+        "-p",
+        "page-render",
+        "-p",
+        "pdf-export",
+        "-p",
+        "proof",
+        "-p",
+        "rtf",
+        "-p",
+        "units",
+        "-p",
+        "xml-tree",
+        "-p",
+        "export",
+        "-p",
+        "code-pages",
+        "-p",
+        "text-codecs",
     ];
     verify_sources(
         root,
@@ -157,24 +199,24 @@ pub fn check(root: &Path) -> Result<()> {
     let mut export_readers: Vec<_> = READERS
         .iter()
         .copied()
-        .filter(|(name, _)| *name != "skaf-docs-docbin")
+        .filter(|(name, _)| *name != "docbin")
         .collect();
     export_readers.extend([
-        ("skaf-docs-archive", "crates/docs-archive"),
-        ("skaf-docs-xml", "crates/docs-xml"),
+        ("archive", "crates/archive"),
+        ("xml-tree", "crates/xml-tree"),
     ]);
     verify_sources(
         root,
-        &tree(root, &["-p", "skaf-export"], "normal,dev")?,
-        "skaf-export",
+        &tree(root, &["-p", "export"], "normal,dev")?,
+        "export",
         &export_readers,
     )?;
-    println!("skaf-export uses local document converters");
+    println!("export uses local document converters");
 
     for selection in [
-        &["-p", "skaf-export", "--lib"][..],
-        &["-p", "skaf-docs-docbin", "-p", "skaf-docs-docx", "--lib"],
-        &["-p", "skaf-docs-docx", "--test", "it"],
+        &["-p", "export", "--lib"][..],
+        &["-p", "docbin", "-p", "docx", "--lib"],
+        &["-p", "docx", "--test", "it"],
     ] {
         run(cargo(root, "test").args(selection))?;
     }
@@ -200,12 +242,12 @@ fn check_corpora(root: &Path) -> Result<()> {
     for (variable, selection, names) in [
         (
             "SKAF_DOCBIN_CORPUS",
-            &["-p", "skaf-docs-docbin", "--lib"][..],
+            &["-p", "docbin", "--lib"][..],
             &["tests::native_build_opens_the_supported_poi_corpus"][..],
         ),
         (
             "SKAF_DOCBIN_EXTENDED_CORPUS",
-            &["-p", "skaf-docs-docbin", "--test", "import"],
+            &["-p", "docbin", "--test", "import"],
             &["binary_documents_and_damaged_inputs"],
         ),
         (
@@ -257,8 +299,8 @@ mod tests {
     #[test]
     fn requires_the_exact_local_codec_path() {
         let root = Path::new("workspace with spaces");
-        let packages = [("skaf-docs-archive", "crates/docs-archive")];
-        let local = "skaf-docs-archive v0.1.0";
+        let packages = [("archive", "crates/archive")];
+        let local = "archive v0.1.0";
         let expected = root.join(packages[0].1);
         let line = format!("{local} ({})", expected.display());
         verify_sources(root, &line, "export", &packages).unwrap();
@@ -306,7 +348,7 @@ mod tests {
 
     #[test]
     fn rejects_retired_codecs_even_if_only_in_the_lockfile() {
-        verify_lockfile("[[package]]\nname = 'skaf-docs-docx'\n").unwrap();
+        verify_lockfile("[[package]]\nname = 'docx'\n").unwrap();
         for retired in ["craft-doc-binary", "craft-docx"] {
             let lock = format!("[[package]]\nname = \"{retired}\"\n");
             assert!(verify_lockfile(&lock).is_err(), "{retired}");

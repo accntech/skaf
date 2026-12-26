@@ -1,6 +1,6 @@
 //! Translate the editor's search language into a bounded regex and parse
 //! replacement templates separately. A cursor always points at a UTF-8 boundary.
-use skaf_docs_model::encoding::cp1252;
+use document::encoding::cp1252;
 use std::str::Chars;
 
 pub const MAX_PATTERN: usize = 1024;

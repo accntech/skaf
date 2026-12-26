@@ -3,7 +3,7 @@ use serde::{
     de::{IgnoredAny, MapAccess, SeqAccess, Visitor},
 };
 use serde_json::{Value, json};
-use skaf_docs_model::{Rgb, freeform::InkTool};
+use document::{Rgb, freeform::InkTool};
 
 use crate::{CmdError, CmdResult, Session, p};
 

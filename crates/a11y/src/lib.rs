@@ -581,7 +581,7 @@ pub fn check(doc: &Document, options: &Options) -> Report {
     let page_based = |r: &Rule| matches!(r.category(), C::Document | C::Forms | C::PageContent);
     let needs_pages = options.rules.iter().any(|r| active(r) && page_based(r));
     let needs_tree = options.rules.iter().any(|r| active(r) && !page_based(r));
-    let pages = if needs_pages || needs_tree { skaf_model::pages(doc) } else { Vec::new() };
+    let pages = if needs_pages || needs_tree { model::pages(doc) } else { Vec::new() };
     let selected = match options.pages.as_deref() {
         None => (0..pages.len()).collect::<Vec<_>>(),
         Some(list) => list.iter().copied().filter(|&n| n < pages.len()).collect(),

@@ -1,6 +1,6 @@
 //! Redaction (architecture §11.2, execution plan M8.5–M8.7). Layer L4.
 //!
-//! Content is marked for redaction with Redact annotations (§12.5.6.23); `skaf-annot`
+//! Content is marked for redaction with Redact annotations (§12.5.6.23); `annot`
 //! creates them. [`apply`] then removes everything under the marks, for good:
 //! - text glyphs (the rest of each line keeps its position), inline images, and paths that the
 //!   marks cover; images and vectors partly under a mark lose the covered part;
@@ -148,9 +148,9 @@ pub enum RedactError {
     #[error("the document can't be redacted safely: {0}; the operation was refused")]
     Refused(String),
     #[error(transparent)]
-    Edit(#[from] skaf_edit::EditError),
+    Edit(#[from] edit::EditError),
     #[error(transparent)]
-    Form(#[from] skaf_forms::FormError),
+    Form(#[from] forms::FormError),
     #[error(transparent)]
     Cos(#[from] craft_pdf::cos::CosError),
 }
@@ -210,16 +210,16 @@ pub struct Mark {
     pub fill: Option<Rgb>,
     pub overlay: String,
     /// How the overlay text is drawn (`/DA`, `/Q`, `/Repeat`).
-    pub look: skaf_annot::OverlayLook,
+    pub look: annot::OverlayLook,
 }
 
 /// The overlay look of a Redact annotation: font, size and colour from `/DA`, alignment from
 /// `/Q`, repetition from `/Repeat`.
-fn overlay_look(doc: &Document, d: &Dict) -> skaf_annot::OverlayLook {
-    let mut look = skaf_annot::OverlayLook {
+fn overlay_look(doc: &Document, d: &Dict) -> annot::OverlayLook {
+    let mut look = annot::OverlayLook {
         align: d.int(b"Q").unwrap_or(1).clamp(0, 2) as u8,
         repeat: matches!(d.get(b"Repeat"), Some(Object::Bool(true))),
-        ..skaf_annot::OverlayLook::default()
+        ..annot::OverlayLook::default()
     };
     if let Some(da) = d.get(b"DA") {
         read_value(doc, da, |value| {
@@ -239,7 +239,7 @@ fn overlay_look(doc: &Document, d: &Dict) -> skaf_annot::OverlayLook {
                         }
                     }
                     ("Tf", [_, Some(font), Some(size)]) => {
-                        look.font = skaf_annot::OverlayFont::from_resource(font.trim_start_matches('/'));
+                        look.font = annot::OverlayFont::from_resource(font.trim_start_matches('/'));
                         look.size = size.parse::<f64>().unwrap_or(0.0).max(0.0);
                     }
                     _ => {}
@@ -310,7 +310,7 @@ fn quad_points(doc: &Document, d: &Dict) -> Vec<[f64; 8]> {
     d.get(b"QuadPoints").map_or_else(Vec::new, |value| {
         read_value(doc, value, |value| {
             let Some(array) = value.as_array() else { return Vec::new() };
-            skaf_geom::quad_points::usable_quads(array.iter().map(|number| read_value(doc, number, Object::as_f64)))
+            geom::quad_points::usable_quads(array.iter().map(|number| read_value(doc, number, Object::as_f64)))
         })
     })
 }
@@ -408,7 +408,7 @@ fn named_popup(doc: &Document, d: &Dict) -> Option<ObjRef> {
 /// Every annotation the pages list. Compared before and after a removal, what is no longer listed
 /// leaves the structure tree too ([`tags::drop_object_refs`]).
 pub(crate) fn listed_annotations(doc: &Document) -> HashSet<ObjRef> {
-    skaf_model::pages(doc).iter().flat_map(|p| annots_of(doc, &p.dict)).filter_map(|a| a.as_ref()).collect()
+    model::pages(doc).iter().flat_map(|p| annots_of(doc, &p.dict)).filter_map(|a| a.as_ref()).collect()
 }
 
 /// Every redaction mark in the document, page by page.
@@ -419,10 +419,10 @@ pub fn marks(doc: &Document) -> Vec<Mark> {
 /// [`marks`], and the 0-based page of each Redact annotation that has no readable area, which
 /// [`apply`] refuses rather than skipping.
 pub(crate) fn marks_checked(doc: &Document) -> (Vec<Mark>, Vec<usize>) {
-    collect_marks(doc, &skaf_model::pages(doc))
+    collect_marks(doc, &model::pages(doc))
 }
 
-fn collect_marks(doc: &Document, pages: &[skaf_model::Page]) -> (Vec<Mark>, Vec<usize>) {
+fn collect_marks(doc: &Document, pages: &[model::Page]) -> (Vec<Mark>, Vec<usize>) {
     let mut marks = Vec::new();
     let mut unreadable = Vec::new();
     for (index, page) in pages.iter().enumerate() {
@@ -538,7 +538,7 @@ struct ResourcePin {
 }
 
 fn localize_resources(doc: &mut Document, selected: &[usize]) -> Result<(), craft_pdf::cos::CosError> {
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let selected: HashSet<_> = selected.iter().copied().collect();
     let mut pins = HashMap::<ObjRef, ResourcePin>::new();
     let mut pending = Vec::new();
@@ -642,7 +642,7 @@ fn apply_to(doc: &mut Document, pages: Option<&[usize]>) -> Result<Report, Redac
 
 /// [`apply_to`], its images decoded within `images`.
 fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::cos::ImageBudget) -> Result<Report, RedactError> {
-    let source_pages = skaf_model::pages(doc);
+    let source_pages = model::pages(doc);
     let (marks, unreadable) = collect_marks(doc, &source_pages);
     let requested = pages.map(|pages| pages.iter().copied().collect::<HashSet<_>>());
     let selected = |page: usize| requested.as_ref().is_none_or(|pages| pages.contains(&page));
@@ -655,9 +655,9 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
         return Err(RedactError::NothingToApply);
     }
     for mark in &chosen {
-        if let Some(character) = skaf_fonts::first_undrawable(&mark.overlay) {
+        if let Some(character) = fonts::first_undrawable(&mark.overlay) {
             let target = format!("the overlay text of a redaction mark on page {}", mark.page + 1);
-            let reason = skaf_fonts::undrawable_message(&target, character);
+            let reason = fonts::undrawable_message(&target, character);
             return Err(RedactError::Undrawable(format!(
                 "{reason}; change or clear that mark's overlay text, then apply again (nothing was redacted)"
             )));
@@ -677,7 +677,7 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
     drop(source_pages);
 
     localize_resources(doc, &selected_pages)?;
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let widget_owner = field_widgets(doc);
     let listed_before = listed_annotations(doc);
     let mut run = Applying {
@@ -709,15 +709,15 @@ fn apply_within(doc: &mut Document, pages: Option<&[usize]>, images: craft_pdf::
     let after = listed_annotations(doc);
     let gone = listed_before.difference(&after).copied().collect();
     run.report.tags += tags::drop_object_refs(doc, &gone)?;
-    if skaf_xfa::xfa_shape(doc).is_some() {
-        let stripped = skaf_xfa::strip(doc).map_err(|error| skaf_edit::EditError::Invalid(error.to_string()))?;
+    if xfa::xfa_shape(doc).is_some() {
+        let stripped = xfa::strip(doc).map_err(|error| edit::EditError::Invalid(error.to_string()))?;
         run.report.xfa_removed = !stripped.packets.is_empty();
     }
 
     let mut verify = Vec::with_capacity(plans.len());
     for plan in plans {
         if !plan.overlay.is_empty() {
-            run.report.overlays.push(skaf_edit::stamp_redaction(doc, plan.page, "Redaction", plan.overlay)?);
+            run.report.overlays.push(edit::stamp_redaction(doc, plan.page, "Redaction", plan.overlay)?);
         }
         verify.push((plan.page, plan.rects));
     }
@@ -752,7 +752,7 @@ impl<'a> PagePlan<'a> {
 
 fn field_widgets(doc: &Document) -> HashMap<ObjRef, ObjRef> {
     let mut owner = HashMap::new();
-    for field in skaf_forms::fields(doc) {
+    for field in forms::fields(doc) {
         for widget in field.widgets {
             owner.entry(widget.obj).or_insert(field.obj);
         }
@@ -774,7 +774,7 @@ fn remove_related_elsewhere(doc: &mut Document, run: &mut Applying) -> Result<()
         reply: Option<ObjRef>,
     }
 
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let mut annotations = Vec::with_capacity(pages.len());
     let mut slots = Vec::new();
     let mut followers: HashMap<ObjRef, Vec<usize>> = HashMap::new();
@@ -848,13 +848,13 @@ fn remove_field_copies(doc: &mut Document, run: &mut Applying) -> Result<(), Red
     }
     let doomed: HashSet<_> = run.doomed_fields.iter().copied().collect();
     for &reference in &run.doomed_fields {
-        match skaf_forms::delete_field_object(doc, reference) {
+        match forms::delete_field_object(doc, reference) {
             Ok(()) => run.report.fields += 1,
-            Err(skaf_forms::FormError::NoSuchField(_)) => {}
+            Err(forms::FormError::NoSuchField(_)) => {}
             Err(error) => return Err(error.into()),
         }
     }
-    for page in skaf_model::pages(doc) {
+    for page in model::pages(doc) {
         let mut annotations = annots_of(doc, &page.dict);
         let before = annotations.len();
         annotations.retain(|entry| !matches!(entry, Object::Dict(dict) if dict.reference(b"Parent").is_some_and(|owner| doomed.contains(&owner))));
@@ -873,7 +873,7 @@ fn verify_applied_pages(
     run: &Applying,
     shared_patterns: bool,
 ) -> Result<(), RedactError> {
-    let finished = skaf_model::pages(doc);
+    let finished = model::pages(doc);
     let overlays: HashSet<_> = run.report.overlays.iter().copied().collect();
     let mut residue = 0usize;
     for (index, rects) in selected {
@@ -980,19 +980,13 @@ impl Applying {
 
 /// Whether a stream's `/PCHeaderFooter` entry `v` records the same header and footer as one of
 /// the entries taken off redacted streams (`raw`, and those of them that decode, `decoded`).
-fn same_settings(doc: &Document, raw: &[Object], decoded: &[skaf_edit::HeaderFooter], v: &Object) -> bool {
+fn same_settings(doc: &Document, raw: &[Object], decoded: &[edit::HeaderFooter], v: &Object) -> bool {
     let value = doc.resolve(v);
-    raw.iter().any(|r| *doc.resolve(r) == *value) || skaf_edit::recorded_header_footer(doc, v).is_some_and(|hf| decoded.contains(&hf))
+    raw.iter().any(|r| *doc.resolve(r) == *value) || edit::recorded_header_footer(doc, v).is_some_and(|hf| decoded.contains(&hf))
 }
 
 /// Step 1 for one page: rewrites its content so nothing readable stays under a mark, and cleans the tags it no longer shows.
-fn redact_page_content(
-    doc: &mut Document,
-    applying: &mut Applying,
-    pi: usize,
-    page: &skaf_model::Page,
-    rects: &[[f64; 4]],
-) -> Result<(), RedactError> {
+fn redact_page_content(doc: &mut Document, applying: &mut Applying, pi: usize, page: &model::Page, rects: &[[f64; 4]]) -> Result<(), RedactError> {
     let Applying { report, doomed_xobjects, retired_properties, removed_text, removed_cut, removed_room, images, pruned_patterns, .. } = applying;
     use craft_pdf::cos::content::{Matrix, Pieces};
     let mut budget = craft_pdf::cos::DecodeBudget::page();
@@ -1075,7 +1069,7 @@ fn strip_matching_headers(doc: &mut Document, streams: &mut [Object], removed: &
     if removed.is_empty() {
         return;
     }
-    let decoded = removed.iter().filter_map(|value| skaf_edit::recorded_header_footer(doc, value)).collect::<Vec<_>>();
+    let decoded = removed.iter().filter_map(|value| edit::recorded_header_footer(doc, value)).collect::<Vec<_>>();
     for reference in streams {
         let Some(mut copy) = read_value(doc, reference, |value| match value {
             Object::Stream(stream) if stream.dict.get(b"PCHeaderFooter").is_some_and(|value| same_settings(doc, removed, &decoded, value)) => {
@@ -1095,7 +1089,7 @@ fn remove_page_annotations(
     doc: &mut Document,
     applying: &mut Applying,
     pi: usize,
-    page: &skaf_model::Page,
+    page: &model::Page,
     rects: &[[f64; 4]],
     page_marks: &[&Mark],
 ) -> Result<(), RedactError> {
@@ -1212,16 +1206,16 @@ pub fn clear_marks(doc: &mut Document, pages: Option<&[usize]>) -> Result<usize,
     if targets.is_empty() {
         return Err(RedactError::NothingToApply);
     }
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let listed: Vec<_> = pages.iter().flat_map(|page| annots_of(doc, &page.dict)).collect();
-    let doomed = skaf_annot::with_replies_and_popups(doc, &listed, targets.iter().copied());
+    let doomed = annot::with_replies_and_popups(doc, &listed, targets.iter().copied());
     for page in pages {
         // Shared indirect annotation arrays can change as an earlier page is cleaned.
         let entries = annots_of(doc, &page.dict);
-        let kept = entries.iter().filter(|entry| !skaf_annot::goes_with(doc, entry, &doomed)).cloned().collect();
-        let kept = skaf_annot::release_members(doc, kept, &doomed)?;
+        let kept = entries.iter().filter(|entry| !annot::goes_with(doc, entry, &doomed)).cloned().collect();
+        let kept = annot::release_members(doc, kept, &doomed)?;
         if kept != entries {
-            skaf_annot::set_annots(doc, page.obj, kept)?;
+            annot::set_annots(doc, page.obj, kept)?;
         }
     }
     Ok(targets.len())

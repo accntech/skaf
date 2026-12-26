@@ -1,7 +1,7 @@
+use document::{CharProps, Document, Path, Pos, StoryRef};
+use layout::outline;
 use serde_json::{Value, json};
 use skaf_docs_engine::{Selection, Session};
-use skaf_docs_layout::outline;
-use skaf_docs_model::{CharProps, Document, Path, Pos, StoryRef};
 
 const BODY: &str = "A mixed style paragraph.";
 const HEADING: &str = "An indexable title";
@@ -10,7 +10,7 @@ fn command(session: &mut Session, name: &str, input: &Value) {
     session.run(name, input).unwrap_or_else(|error| panic!("{name} failed: {error}"));
 }
 
-fn paragraph(doc: &mut Document, index: usize) -> &mut skaf_docs_model::Paragraph {
+fn paragraph(doc: &mut Document, index: usize) -> &mut document::Paragraph {
     doc.para_mut(StoryRef::Body, &Path::top(index)).expect("fixture paragraph")
 }
 
@@ -55,7 +55,7 @@ fn merging_an_empty_heading_retains_the_other_paragraph_and_its_history() {
             assert_eq!(survivor.props, expected.props);
             assert_eq!(survivor.mark, expected.mark);
             assert_eq!(serde_json::to_value(&survivor.runs).unwrap(), serde_json::to_value(&expected.runs).unwrap());
-            let resolved = |p: &skaf_docs_model::Paragraph| {
+            let resolved = |p: &document::Paragraph| {
                 let c = session.doc.styles.resolve_char(p.props.style.as_deref(), p.props_of_char(0));
                 (c.font, c.size, c.bold, c.italic)
             };
@@ -77,8 +77,8 @@ fn the_body_survives_docx_but_appears_only_once_after_adding_a_toc() {
     let mut session = editing_session();
     command(&mut session, "text.delete", &json!({}));
     outline_after_merge(&session.doc);
-    let package = skaf_docs_docx::write(&session.doc).expect("save DOCX");
-    let restored = skaf_docs_docx::read(&package).expect("open saved DOCX");
+    let package = docx::write(&session.doc).expect("save DOCX");
+    let restored = docx::read(&package).expect("open saved DOCX");
     outline_after_merge(&restored);
     let first = restored.para_at(&Pos::body(0, 0)).expect("body");
     assert!(first.props.style.is_none());

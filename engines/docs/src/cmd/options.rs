@@ -6,8 +6,8 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use skaf_docs_geom::{Region, Unit};
-use skaf_docs_layout::display::FormattingMarks;
+use units::{Region, Unit};
+use layout::display::FormattingMarks;
 
 use crate::{CmdError, CmdResult, CommandSpec, Prefs, Session, p};
 
@@ -229,10 +229,10 @@ fn options(session: &mut Session, request: &Value) -> CmdResult {
         session.prefs.custom_dictionary = setting;
     }
     for word in &add {
-        skaf_docs_proof::add_word(word);
+        proof::add_word(word);
     }
     for word in &remove {
-        skaf_docs_proof::remove_word(word);
+        proof::remove_word(word);
     }
     if !add.is_empty() || !remove.is_empty() {
         session.persist_user_dictionary(&remove_owned);
@@ -252,7 +252,7 @@ fn options(session: &mut Session, request: &Value) -> CmdResult {
 pub fn current(session: &Session) -> Value {
     let preferences = &session.prefs;
     let active_region = session.region();
-    let dictionaries: Vec<_> = skaf_docs_proof::installed_dictionaries()
+    let dictionaries: Vec<_> = proof::installed_dictionaries()
         .into_iter()
         .map(|(language, path)| json!({"language": language.tag(), "file": path.as_deref().map(Path::to_string_lossy)}))
         .collect();
@@ -270,7 +270,7 @@ pub fn current(session: &Session) -> Value {
         "regionFromSystem": preferences.region.is_none(),
         "marks": preferences.marks,
         "checkSpelling": session.view.proofing,
-        "dictionary": skaf_docs_proof::user_dictionary(),
+        "dictionary": proof::user_dictionary(),
         "customDictionary": preferences.custom_dictionary,
         "dictionariesFolder": preferences.dictionaries_folder,
         "userTemplatesFolder": preferences.user_templates_folder,
@@ -315,7 +315,7 @@ impl Dictionary {
         if self.path != session.user_dict_path {
             crate::custom_dict::clear_user_dictionary();
             for word in self.words {
-                skaf_docs_proof::add_word(&word);
+                proof::add_word(&word);
             }
             session.user_dict_path = self.path;
         }
@@ -400,7 +400,7 @@ fn select_path(request: &Value, name: &str, location: Location) -> Result<Option
 pub fn use_dictionaries_folder(folder: Option<&str>) {
     let path = folder.map(std::path::Path::new);
     let folder = path.map(std::path::Path::to_path_buf);
-    skaf_docs_proof::set_dictionaries_folder(folder);
+    proof::set_dictionaries_folder(folder);
 }
 
 #[cfg(test)]

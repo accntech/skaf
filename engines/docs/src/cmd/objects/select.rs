@@ -1,6 +1,6 @@
 //! Resolve object markers for selection, formatting and the selection pane.
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, Spin, StoryRef, Value, Wrap, json, p};
-use skaf_docs_model::{Path, para::OBJ};
+use document::{Path, para::OBJ};
 use std::collections::HashSet;
 
 const MARKER: usize = OBJ.len_utf8();
@@ -113,7 +113,7 @@ pub(super) fn obj_size(object: &InlineObject) -> (f32, f32) {
 
 pub(super) fn alt_text(editor: &mut Session, args: &Value) -> CmdResult {
     let label = p::str(args, "text");
-    let title = p::str(args, "title").map(skaf_docs_model::para::cap_alt);
+    let title = p::str(args, "title").map(document::para::cap_alt);
     let decorative = p::bool(args, "decorative");
     if matches!((label, &title, decorative), (None, None, None)) {
         return Err(CmdError::Params("Include any of `text`, `title` and `decorative`.".into()));
@@ -332,7 +332,7 @@ pub(super) fn object_ref(editor: &Session, value: &Value) -> Result<Pos, CmdErro
 }
 
 pub(super) fn shown_members(group: &InlineObject, [x, y, w, h]: [f32; 4]) -> Vec<([f32; 4], Spin, &InlineObject)> {
-    let [x, y, w, h] = [x, y, w, h].map(skaf_docs_geom::finite);
+    let [x, y, w, h] = [x, y, w, h].map(units::finite);
     let spin = |item: &InlineObject| item.frame().map(|(_, _, geometry)| geometry.spin()).unwrap_or_default();
     let parent = spin(group);
     let center = (x + w * 0.5, y + h * 0.5);

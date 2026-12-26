@@ -1,7 +1,7 @@
 //! Preview the same PDF edit that Apply uses, on an isolated snapshot.
 use super::*;
-use ui::btn;
-use ui::surface::SurfaceExt as _;
+use crate::ui::btn;
+use ::ui::surface::SurfaceExt as _;
 
 pub(super) struct Stamp {
     range: Entity<InputState>,
@@ -16,7 +16,7 @@ pub(super) struct Stamp {
 }
 
 fn stamp_image(width: u32, height: u32, pixels: Vec<u8>) -> Result<Arc<RenderImage>, String> {
-    ui::raster(width, height, pixels).map_err(|_| "Couldn’t render this page.".into())
+    ::ui::raster(width, height, pixels).map_err(|_| "Couldn’t render this page.".into())
 }
 
 const NUMBER_FORMATS: [&str; 4] = ["1", "Page 1", "1 of n", "Page 1 of n"];
@@ -267,7 +267,7 @@ impl Editor {
                 .w_full()
                 .gap(px(3.))
                 .children(values.iter().copied().enumerate().map(|(i, label)| {
-                    ui::action_button(
+                    ::ui::action_button(
                         (id, i),
                         label,
                         cx.listener(move |this, _, _, cx| {
@@ -309,11 +309,11 @@ impl Editor {
             |label, choices: Div| col().gap(px(4.)).child(field_label(label)).child(choices);
         let details = d.input.as_ref().map(|input| {
             if water {
-                ui::field(input, d.error.is_some(), |field| {
-                    ui::input_height(field.aria_label("Watermark text"), px(32.))
+                ::ui::field(input, d.error.is_some(), |field| {
+                    ::ui::input_height(field.aria_label("Watermark text"), px(32.))
                 })
             } else {
-                ui::NumberControl::new(input, "Starting number", "")
+                ::ui::NumberControl::new(input, "Starting number", "")
                     .invalid(d.error.is_some())
                     .height(px(32.))
                     .range(1., 1_000_000., 1.)
@@ -325,7 +325,7 @@ impl Editor {
         let text = col()
             .gap(px(4.))
             .child(field_label(if water { "Text" } else { "Starting number" }))
-            .children(details.map(|details| details.m(px(-ui::FIELD_GUTTER))))
+            .children(details.map(|details| details.m(px(-::ui::FIELD_GUTTER))))
             .when(!water, |body| {
                 body.child(choice_row(
                     "Format",
@@ -384,13 +384,13 @@ impl Editor {
         let pages = col()
             .gap(px(4.))
             .child(
-                ui::field(&stamp.range, false, |input| {
-                    ui::input_height(
+                ::ui::field(&stamp.range, false, |input| {
+                    ::ui::input_height(
                         input.aria_label("Pages, for example All or 1, 3-5"),
                         px(32.),
                     )
                 })
-                .m(px(-ui::FIELD_GUTTER)),
+                .m(px(-::ui::FIELD_GUTTER)),
             )
             .child(
                 div()
@@ -456,7 +456,7 @@ impl Editor {
                     .justify_center()
                     .h(px(146.))
                     .w_full()
-                    .squircle_frame(ui::surface::CONTROL, c.canvas, c.line)
+                    .squircle_frame(::ui::surface::CONTROL, c.canvas, c.line)
                     .when_some(
                         stamp.image.clone().filter(|_| stamp.problem.is_none()),
                         |s, image| {

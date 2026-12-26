@@ -1,7 +1,7 @@
 //! Rollback records for editing and the per-document layout cache.
 use crate::doc_state::{ColumnBlock, FindState, Selection};
-use skaf_docs_layout::{DocLayout, HideDeleted, NumeralMode, TypingWord, ViewMode, outline::OutlineView};
-use skaf_docs_model::{Document, Pos, props::CharProps};
+use document::{Document, Pos, props::CharProps};
+use layout::{DocLayout, HideDeleted, NumeralMode, TypingWord, ViewMode, outline::OutlineView};
 use std::sync::Arc;
 
 use crate::session::EditHistory;
@@ -56,7 +56,7 @@ pub(super) struct ViewKey {
     pub deleted: (bool, HideDeleted, bool),
     pub shown: (bool, bool),
     pub proofing: bool,
-    pub proof: skaf_docs_layout::ProofOptions,
+    pub proof: layout::ProofOptions,
 }
 
 #[derive(Clone)]

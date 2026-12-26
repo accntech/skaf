@@ -22,11 +22,11 @@ fn is_added_text(doc: &Document, stream: &craft_pdf::cos::Stream) -> bool {
 }
 
 pub(super) fn rewrite(doc: &mut Document, page: usize, block: usize, text: &str, style: &BlockStyle) -> Result<(), EditError> {
-    let page_reference = skaf_model::pages(doc).get(page).map(|page| page.obj);
+    let page_reference = model::pages(doc).get(page).map(|page| page.obj);
     let original = page_reference.map(|page| content_refs(doc, page)).unwrap_or_default();
     let has_added_text =
         original.iter().any(|&reference| matches!(doc.get(reference).as_ref(), Object::Stream(stream) if is_added_text(doc, stream)));
-    skaf_edit::rewrite_block(doc, page, block, Some(text), style)?;
+    edit::rewrite_block(doc, page, block, Some(text), style)?;
     if let Some(page_reference) = page_reference.filter(|_| has_added_text) {
         let original: HashSet<_> = original.into_iter().collect();
         // AddedText describes one face and color, so it cannot describe a rich paragraph. When
@@ -61,9 +61,9 @@ mod tests {
         let mut cos = Document::open(blank).unwrap();
         for (text, y) in [("Original text", 350.), ("Untouched item", 145.)] {
             let text = AddedText { text: text.into(), rect: [30., y - 20., 250., y], ..Default::default() };
-            skaf_edit::add_content(&mut cos, 0, &AddedContent::Text(text)).unwrap();
+            edit::add_content(&mut cos, 0, &AddedContent::Text(text)).unwrap();
         }
-        let pages = skaf_model::pages(&cos);
+        let pages = model::pages(&cos);
         let contents = pages[0].dict.get(b"Contents").unwrap().clone();
         let resources = pages[0].dict.get(b"Resources").unwrap().clone();
         cos.update_dict(pages[1].obj, |page| {

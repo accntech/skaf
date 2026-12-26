@@ -280,7 +280,7 @@ impl Controls<'_> {
             .ml(px(-6.))
             .mr(px(-12.))
             .when(!self.compact, |v| v.flex_none().w(px(344.)).h_full())
-            .child(skaf_ui::smooth_scroll_with(fields, &s.scroll))
+            .child(::ui::smooth_scroll_with(fields, &s.scroll))
             .child(settings_fades(&s.scroll, self.c.bg))
             .child(scrollbar(&s.scroll))
     }

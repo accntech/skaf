@@ -139,7 +139,7 @@ fn focus_chrome_slides_both_ways_and_reverses_in_place(cx: &mut TestAppContext) 
         view.update(|w, _| {
             let height = full.height - strip_top;
             [
-                size(full.width, px(skaf_ui::chrome::TOOLBAR_HEIGHT)),
+                size(full.width, px(::ui::chrome::TOOLBAR_HEIGHT)),
                 size(normal.left(), height),
                 size(full.width - normal.right(), height),
             ]

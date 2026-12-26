@@ -1,8 +1,8 @@
 //! Convert external text, apply destination paragraph formatting, and preserve
 //! emphasis only if the source run actually draws it.
 use super::{Arc, CharProps, Cow, Document, Fragment, InlineObject, Paragraph, Session, StyleSheet, each_para, html_fragment};
-use skaf_docs_layout::fields::{FieldCtx, field_name, field_text};
-use skaf_docs_model::{
+use layout::fields::{FieldCtx, field_name, field_text};
+use document::{
     para::{OBJ, Wrap},
     props::Underline,
     resolve::ResolvedChar,
@@ -26,7 +26,7 @@ pub(super) fn body(html: &str) -> Option<&str> {
 fn margins(mut html: &str) -> [f32; 2] {
     let mut points = [36., 36.];
     let length = |value: &str, default: f32| {
-        skaf_docs_formats::html::css_len_pt(&value.trim().to_ascii_lowercase()).map(|pt| pt.clamp(0., 1584.)).unwrap_or(default)
+        formats::html::css_len_pt(&value.trim().to_ascii_lowercase()).map(|pt| pt.clamp(0., 1584.)).unwrap_or(default)
     };
     while let Some(start) = find_tag(html, "<style") {
         let Some((_, tail)) = html[start..].split_once('>') else { break };
@@ -57,7 +57,7 @@ fn margins(mut html: &str) -> [f32; 2] {
     points
 }
 pub(super) fn read_html(html: &str, plain: Option<&str>) -> Result<Document, String> {
-    use skaf_docs_formats::html::{import, keep_text_breaks};
+    use formats::html::{import, keep_text_breaks};
     let raw = keep_text_breaks(html_fragment(html), plain.unwrap_or(""));
     let mut result = import(&raw)?;
     let mut insets = None;
@@ -84,7 +84,7 @@ pub(super) fn detach(p: &mut Paragraph) {
     }
 }
 fn normalize_face(props: &mut CharProps) {
-    use skaf_docs_fonts::word::resolve;
+    use font_store::word::resolve;
     let Some(font) = props.font.as_deref() else { return };
     let suffix = |name: &str| font.get(font.len().saturating_sub(name.len())..).is_some_and(|end| end.eq_ignore_ascii_case(name));
     let slanted =
@@ -172,7 +172,7 @@ fn emphasis(props: &CharProps, base: &CharProps, raw: &str, objects: &[InlineObj
     // separately to avoid joining all field results into one temporary buffer.
     let mut seen = [false; 2];
     let mut inspect = |text: &str| {
-        for c in text.chars().filter(|&c| skaf_docs_layout::para::draws_something(c)) {
+        for c in text.chars().filter(|&c| layout::para::draws_something(c)) {
             seen[usize::from(glyph.uses_complex(c))] = true;
             if seen == [true, true] {
                 return true;

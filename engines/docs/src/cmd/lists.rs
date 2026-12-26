@@ -3,7 +3,7 @@
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     numbering::{Level, LevelSuffix, ListKind, levels_for},
     props::{Align, NumRef, ParaProps, Rgb, TextColor},
     section::NumFormat,
@@ -416,8 +416,8 @@ fn preset(session: &mut Session, args: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_layout::Placed;
-    use skaf_docs_model::{Document, Path, Pos, StoryRef};
+    use layout::Placed;
+    use document::{Document, Path, Pos, StoryRef};
 
     fn run(session: &mut Session, id: &str, input: Value) -> Value {
         session.run(id, &input).unwrap()
@@ -445,8 +445,8 @@ mod tests {
     }
 
     fn round_trip(doc: &Document) -> Session {
-        let data = skaf_docs_docx::write(doc).unwrap();
-        Session::new(skaf_docs_docx::read(&data).unwrap())
+        let data = docx::write(doc).unwrap();
+        Session::new(docx::read(&data).unwrap())
     }
 
     fn assert_headings(session: &mut Session, expected: &[(Option<&str>, &str)]) {

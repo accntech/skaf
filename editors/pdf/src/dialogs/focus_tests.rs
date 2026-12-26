@@ -7,7 +7,7 @@ fn assert_ring(cx: &mut VisualTestContext, name: &str, color: Hsla) {
     cx.update(|window, cx| {
         window.draw(cx).clear(cx);
         let width = px(3.).scale(window.scale_factor());
-        let mut rings = ui::test_support::painted(window).filter(|(paint, curves)| {
+        let mut rings = crate::ui::test_support::painted(window).filter(|(paint, curves)| {
             paint.color.as_solid().is_some_and(|c| c.alpha(1.) == color)
                 && has_band(paint, curves, width)
         });
@@ -58,7 +58,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
     let editor = editor.unwrap();
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     for dark in [false, true] {
-        let colors = ui::Colors::new(dark);
+        let colors = ::ui::Colors::new(dark);
         let ring = colors.ring.into();
         for (width, height) in [(780., 530.), (1300., 848.)] {
             cx.simulate_resize(size(px(width), px(height)));
@@ -164,8 +164,8 @@ fn tab_from_command_search_outlines_a_command_row(cx: &mut TestAppContext) {
     cx.update(|w, cx| {
         w.draw(cx).clear(cx);
         let scale = w.scale_factor();
-        let color = ui::Colors::new(false).ring.into();
-        assert!(ui::test_support::painted(w).any(|(paint, curves)| {
+        let color = ::ui::Colors::new(false).ring.into();
+        assert!(crate::ui::test_support::painted(w).any(|(paint, curves)| {
             paint.bounds.size.height == px(36.).scale(scale)
                 && paint.color.as_solid() == Some(color)
                 && has_band(&paint, &curves, px(1.).scale(scale))

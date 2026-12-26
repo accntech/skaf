@@ -310,7 +310,7 @@ impl PathCollector {
 /// Decode each listed piece once per occurrence and consume the content operator stream.
 pub(crate) fn shapes_within(doc: &Document, page: usize, budget: &mut DecodeBudget) -> Shapes {
     let mut result = Shapes::default();
-    let Some(page) = skaf_model::pages(doc).into_iter().nth(page) else { return result };
+    let Some(page) = model::pages(doc).into_iter().nth(page) else { return result };
     let Some(contents) = page.dict.get(b"Contents") else { return result };
     let resolved = doc.resolve(contents);
     let pieces: Vec<_> = match resolved.as_ref() {

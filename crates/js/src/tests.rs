@@ -740,7 +740,7 @@ fn ordinary_nesting_still_runs() {
 /// hide the brackets that follow it from the nesting guard. The old scan read `'` as the start
 /// of a string, so every `(` after `/'/` on the line was skipped; boa's unbounded recursive
 /// parser then overflowed the script thread's stack (the console's `js_run` path, on the
-/// `skaf-js` thread) and aborted the app. With that scan, 200 brackets fail this assertion
+/// `js` thread) and aborted the app. With that scan, 200 brackets fail this assertion
 /// cleanly (boa reports a SyntaxError) and 64,000, the issue's file, overflow the stack.
 #[test]
 fn a_quote_in_a_regex_cannot_hide_nesting_from_the_guard() {

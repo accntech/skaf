@@ -15,7 +15,7 @@ pub enum Content {
 fn invalid(v: impl Into<String>) -> ToolError {
     ToolError::InvalidArgs(v.into())
 }
-fn view_transform_to_user(p: &skaf_render::PageInfo, [a, b, c, d, e, f]: [f64; 6]) -> Result<[f64; 6]> {
+fn view_transform_to_user(p: &render::PageInfo, [a, b, c, d, e, f]: [f64; 6]) -> Result<[f64; 6]> {
     let det = a * d - b * c;
     if ![a, b, c, d, e, f, det].iter().all(|v| v.is_finite()) || det.abs() < 1e-9 {
         return Err(invalid("transform needs a finite matrix that keeps an area (a·d − b·c must not be 0)"));
@@ -487,7 +487,7 @@ impl Automation {
             _ => return Err(invalid("provide exactly one of key or name")),
         };
         let mut matches = self.doc(a)?.info.attachments.iter().filter_map(|file| {
-            let skaf_render::AttachmentSource::Document { key } = &file.source else { return None };
+            let render::AttachmentSource::Document { key } = &file.source else { return None };
             (if by_name { file.name == query } else { key == query }).then_some(key)
         });
         let key = matches
@@ -596,7 +596,7 @@ impl Automation {
         Ok(result)
     }
     fn number_pages(&mut self, a: &Args) -> Result<Value> {
-        use skaf_organize::LabelStyle::*;
+        use organize::LabelStyle::*;
         let max = self.doc(a)?.info.pages.len();
         let check = |k| {
             usize::try_from(a.int(k)?)

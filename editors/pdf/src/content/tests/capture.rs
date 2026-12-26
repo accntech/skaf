@@ -59,11 +59,11 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
         for (name, command) in views {
             let mut cx = gpui::HeadlessAppContext::with_platform(
                 gpui_platform::current_text_system(),
-                Arc::new(skaf_ui::SolarIcons),
+                Arc::new(::ui::SolarIcons),
                 gpui_platform::current_headless_renderer,
             );
             cx.update(|cx| {
-                skaf_ui::init(cx);
+                ::ui::init(cx);
                 cx.set_reduce_motion(true);
             });
             let window = cx.open_window(size(px(width), px(height)), |w, cx| {

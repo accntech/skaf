@@ -206,7 +206,7 @@ fn target(
         let tip = SharedString::from(url.clone());
         control = control
             .cursor_pointer()
-            .tooltip(move |_, cx| ui::tooltip(tip.clone(), cx))
+            .tooltip(move |_, cx| ::ui::tooltip(tip.clone(), cx))
             .on_click(cx.listener(move |editor, event: &ClickEvent, _, cx| {
                 // Mouse-down and motion still belong to the paper for caret placement and selection.
                 if let ClickEvent::Mouse(click) = event

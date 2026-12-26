@@ -1,6 +1,6 @@
 use super::*;
 use crate::math_gallery;
-use skaf_docs_model::{
+use document::{
     Document, Path, Pos, StoryRef,
     math::{ColJc, MNode},
     props::{Rgb, TextColor},
@@ -89,14 +89,14 @@ fn native_round_trip(editor: &Session) {
 }
 
 fn word_round_trip(editor: &Session) -> Session {
-    let encoded = skaf_docs_docx::write(&editor.doc).unwrap();
-    Session::new(skaf_docs_docx::read(&encoded).unwrap())
+    let encoded = docx::write(&editor.doc).unwrap();
+    Session::new(docx::read(&encoded).unwrap())
 }
 
 fn word_xml(editor: &Session) -> String {
-    let encoded = skaf_docs_docx::write(&editor.doc).unwrap();
-    let limits = skaf_docs_archive::Limits::new(100, 16 << 20);
-    let mut package = skaf_docs_archive::Archive::open(&encoded, limits).unwrap();
+    let encoded = docx::write(&editor.doc).unwrap();
+    let limits = archive::Limits::new(100, 16 << 20);
+    let mut package = archive::Archive::open(&encoded, limits).unwrap();
     let text = package.read("word/document.xml", 2 << 20).unwrap().unwrap();
     String::from_utf8(text).unwrap()
 }
@@ -403,7 +403,7 @@ fn numbering_conversion_latex_and_display_actions_remain_available() {
     assert!(!at_caret(&editor).unwrap().0);
     command(&mut editor, "equation.justify", json!({"jc":"right"}));
     let value = require(&editor, &active_at(&editor)).unwrap();
-    assert_eq!(value.math.jc, skaf_docs_model::math::MathJc::Right);
+    assert_eq!(value.math.jc, document::math::MathJc::Right);
     assert!(value.display);
     command(&mut editor, "equation.set", json!({"latex":"\\frac{u}{v}"}));
     assert_eq!(linear(&editor), "u/v");
@@ -445,7 +445,7 @@ fn clearing_numbers_keeps_all_array_rows_through_save_and_undo() {
 }
 
 fn imported(body: &str) -> Session {
-    let mut archive = skaf_docs_archive::Writer::new();
+    let mut archive = archive::Writer::new();
     let content = concat!(
         r#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">"#,
         r#"<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>"#,
@@ -464,9 +464,9 @@ fn imported(body: &str) -> Session {
         body
     );
     for (name, xml) in [("[Content_Types].xml", content), ("_rels/.rels", relationship), ("word/document.xml", &document)] {
-        archive.add(name, xml.as_bytes(), skaf_docs_archive::Compression::Deflated).unwrap();
+        archive.add(name, xml.as_bytes(), archive::Compression::Deflated).unwrap();
     }
-    let mut editor = Session::new(skaf_docs_docx::read(&archive.finish().unwrap()).unwrap());
+    let mut editor = Session::new(docx::read(&archive.finish().unwrap()).unwrap());
     invoke(&mut editor, "equation.edit");
     editor
 }

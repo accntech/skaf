@@ -18,7 +18,7 @@ fn main() {
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))
         .map(PathBuf::from)
         .collect::<Vec<_>>();
-    let app = gpui_platform::application().with_assets(skaf_ui::SolarIcons);
+    let app = gpui_platform::application().with_assets(ui::SolarIcons);
     let (send, receive) = async_channel::unbounded::<Vec<PathBuf>>();
     app.on_open_urls(move |urls| {
         let paths = urls
@@ -30,7 +30,7 @@ fn main() {
         }
     });
     app.run(move |cx| {
-        skaf_ui::init(cx);
+        ui::init(cx);
         let bounds = Bounds::centered(None, size(px(1300.), px(848.)), cx);
         let window = skaf_pdf::open_window(
             cx,

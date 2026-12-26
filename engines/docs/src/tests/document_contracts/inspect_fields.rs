@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Block, CharProps, InlineObject as Item, Paragraph, Table, para_block};
+use document::{Block, CharProps, InlineObject as Item, Paragraph, Table, para_block};
 
 fn header() -> (Session, u32) {
     let mut e = s();
@@ -115,7 +115,7 @@ fn display_preferences_persist_outside_the_file() {
     use cmd::view::{PaperColor, TextSmoothing};
     let mut e = draft("A window setting");
     let snapshot = serde_json::to_vec(&e.doc).unwrap();
-    let saved = skaf_docs_docx::write(&e.doc).unwrap();
+    let saved = docx::write(&e.doc).unwrap();
     e.dirty = false;
     for (key, choices) in [("paperColor", &["green", "cream", "gray", "document"][..]), ("textSmoothing", &["subpixel", "system", "grayscale"][..])] {
         let id = format!("view.{key}");
@@ -136,7 +136,7 @@ fn display_preferences_persist_outside_the_file() {
             }
             assert!(!e.dirty);
             assert_eq!(serde_json::to_vec(&e.doc).unwrap(), snapshot);
-            assert_eq!(skaf_docs_docx::write(&e.doc).unwrap(), saved);
+            assert_eq!(docx::write(&e.doc).unwrap(), saved);
         }
     }
     for data in [json!({"countNotes":false}), json!({"paperColor":"later","textSmoothing":"later","countNotes":false})] {

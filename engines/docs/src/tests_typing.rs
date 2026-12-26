@@ -1,8 +1,8 @@
 //! Supplemental input tests for legacy code pages, rich paste, and imported numbering.
 
 use crate::Session;
+use document::{Document, ListKind, Paragraph, Path, Pos, StoryRef, Style, props::NumRef};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, ListKind, Paragraph, Path, Pos, StoryRef, Style, props::NumRef};
 use std::sync::Arc;
 
 fn new_editor() -> Session {
@@ -62,14 +62,14 @@ fn track(editor: &mut Session) {
     command(editor, "review.trackChanges", json!({"value":true}));
 }
 
-fn formatting(editor: &Session) -> Vec<(String, skaf_docs_model::props::ParaProps)> {
+fn formatting(editor: &Session) -> Vec<(String, document::props::ParaProps)> {
     paragraphs(editor).map(|p| (p.text.clone(), p.props.clone())).collect()
 }
 
 #[test]
 fn alt_codes_respect_byte_tables_decimal_unicode_and_invalid_inputs() {
     use crate::cmd::text::oem_code_page;
-    use skaf_docs_model::encoding::{alt_code_char, windows_code_pages};
+    use document::encoding::{alt_code_char, windows_code_pages};
     for (code, expected) in [
         ("0233", 'é'),
         ("0128", '€'),
@@ -136,7 +136,7 @@ fn alt_codes_respect_byte_tables_decimal_unicode_and_invalid_inputs() {
 #[test]
 fn rich_paste_retains_imported_character_formatting_and_is_undoable() {
     let html = "<h2>Schedule</h2><h2>Milestones</h2>";
-    let imported = skaf_docs_formats::html::import(html).unwrap();
+    let imported = formats::html::import(html).unwrap();
     let first = imported.body[0].as_para().unwrap();
     let inherited = imported.styles.resolve_char(first.props.style.as_deref(), first.props_of_char(0));
     for (action, parameters) in [("edit.paste", json!({"html":html})), ("edit.pasteSpecial", json!({"as":"html","html":html}))] {
@@ -177,7 +177,7 @@ fn an_imported_style_numbered_list_outdents_cancel_and_undo() {
     for (index, id) in ["Fruits", "Fruits", "Varieties", "Varieties", "Varieties"].into_iter().enumerate() {
         draft.para_mut(StoryRef::Body, &Path::top(index)).unwrap().props.style = Some(id.into());
     }
-    let bytes = skaf_docs_docx::write(&draft).unwrap();
+    let bytes = docx::write(&draft).unwrap();
     let loaded = crate::io::open_bytes("styled.docx", &bytes).unwrap();
     let mut editor = Session::new(loaded);
     assert!(paragraphs(&editor).all(|p| p.props.numbering.is_none()));

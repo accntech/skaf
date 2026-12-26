@@ -24,7 +24,7 @@ impl Editor {
             .text_size(px(12.))
             .child(label)
         });
-        let scope = ui::tabs::segmented(
+        let scope = ::ui::tabs::segmented(
             (
                 "pdf-comments-scope",
                 self.active.map_or(0, |id| id.0 as usize),
@@ -89,7 +89,7 @@ impl Editor {
                         ),
                     )
                     .child(
-                        ui::labeled(
+                        crate::ui::labeled(
                             "add-note",
                             "plus",
                             "Add note",
@@ -245,7 +245,7 @@ impl Editor {
                     .size(px(24.))
                     .justify_center()
                     .squircle(
-                        ui::surface::CONTROL,
+                        ::ui::surface::CONTROL,
                         c.bg.blend(color.alpha(if self.prefs.dark { 0.24 } else { 0.14 })),
                     )
                     .child(icon(symbol, 15.).text_color(
@@ -312,7 +312,7 @@ impl Editor {
                                     .id("byline")
                                     .truncate()
                                     .child(name.clone())
-                                    .tooltip(move |_, cx| ui::tooltip(name.clone(), cx)),
+                                    .tooltip(move |_, cx| ::ui::tooltip(name.clone(), cx)),
                             )
                         }))
                         .when(can_annotate && !a.fill_sign, |r| {
@@ -339,7 +339,7 @@ impl Editor {
                 s.border_l_2().border_color(c.line).pl(px(4.))
             })
             .child(
-                ui::active(
+                ::ui::active(
                     bind(
                         format!("comment-{}-{}", a.page, a.index),
                         description,

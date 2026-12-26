@@ -3,6 +3,16 @@
 version = 4
 
 [[package]]
+name = "a11y"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "fonts",
+ "model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "accesskit"
 version = "0.25.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -194,6 +204,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4b46cbb362ab8752921c97e041f5e366ee6297bd428a31275b9fcf1e380f7299"
 
 [[package]]
+name = "annot"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "fonts",
+ "geom",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "annotate-snippets"
 version = "0.12.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -273,6 +295,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "84a22b5d51209f6de83d37a0b33d320acb8da88823e42a94c075140708f032a5"
 dependencies = [
  "rustversion",
+]
+
+[[package]]
+name = "archive"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+ "memchr",
+ "thiserror 2.0.21",
+ "zip",
 ]
 
 [[package]]
@@ -505,10 +537,36 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
+name = "audit"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "edit",
+ "model",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
+
+[[package]]
+name = "automation"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "craft-prc",
+ "organize",
+ "prc-render",
+ "render",
+ "serde_json",
+ "sha2 0.11.3",
+ "skaf-docs-engine",
+ "skaf-pdf-engine",
+ "tempfile",
+]
 
 [[package]]
 name = "av-scenechange"
@@ -1220,6 +1278,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
 
 [[package]]
+name = "code-pages"
+version = "0.1.0"
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1250,6 +1312,18 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
+
+[[package]]
+name = "compare"
+version = "0.1.0"
+
+[[package]]
+name = "compound"
+version = "0.1.0"
+dependencies = [
+ "cfb",
+ "uuid",
+]
 
 [[package]]
 name = "concurrent-queue"
@@ -1525,9 +1599,9 @@ dependencies = [
 name = "craft-jpeg"
 version = "0.1.0"
 dependencies = [
+ "jpeg-bands",
+ "jpeg-remux",
  "oxiarc-jpeg",
- "skaf-jpeg-bands",
- "skaf-jpeg-remux",
 ]
 
 [[package]]
@@ -1664,7 +1738,7 @@ dependencies = [
 name = "craft-xml"
 version = "0.1.0"
 dependencies = [
- "skaf-docs-xml",
+ "xml-tree",
 ]
 
 [[package]]
@@ -1674,6 +1748,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fd9ae8fcb3ea71b0b26338b4ffb13006bb175de8fd07921089a906ce7e5e6945"
 dependencies = [
  "cfg-if",
+]
+
+[[package]]
+name = "create"
+version = "0.1.0"
+dependencies = [
+ "craft-image-codecs",
+ "craft-jpeg",
+ "craft-pdf",
+ "craft-tiff",
+ "encoding_rs",
+ "fonts",
+ "hayro-ccitt 0.6.0",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "image",
+ "model",
+ "organize",
+ "rustix",
+ "skaf-docs",
+ "skaf-sheets",
+ "skaf-slides",
+ "thiserror 2.0.21",
+ "xfa",
 ]
 
 [[package]]
@@ -2060,6 +2157,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "docbin"
+version = "0.1.0"
+dependencies = [
+ "cfb",
+ "compound",
+ "document",
+ "document-reader",
+ "docx",
+ "flate2",
+ "log",
+ "office",
+ "serde_json",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "document"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "code-pages",
+ "compound",
+ "log",
+ "proptest",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "units",
+]
+
+[[package]]
 name = "document-features"
 version = "0.2.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2069,10 +2197,60 @@ dependencies = [
 ]
 
 [[package]]
+name = "document-reader"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "code-pages",
+ "compound",
+ "document",
+ "equations",
+ "log",
+ "proptest",
+ "serde",
+ "serde_json",
+ "unicode-segmentation",
+ "units",
+]
+
+[[package]]
+name = "docx"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "base64 0.23.1",
+ "cfb",
+ "document",
+ "document-reader",
+ "drawing",
+ "equations",
+ "image",
+ "log",
+ "office",
+ "opc",
+ "proptest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-bidi",
+ "units",
+ "xml-tree",
+ "zeroize",
+]
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "75b325c5dbd37f80359721ad39aca5a29fb04c89279657cffdda8736d0c0b9d2"
+
+[[package]]
+name = "drawing"
+version = "0.1.0"
+dependencies = [
+ "document",
+ "xml-tree",
+]
 
 [[package]]
 name = "dunce"
@@ -2162,6 +2340,24 @@ dependencies = [
  "sha2 0.11.3",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "edit"
+version = "0.1.0"
+dependencies = [
+ "annot",
+ "craft-pdf",
+ "fonts",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "icu_segmenter 2.4.0",
+ "kurbo",
+ "model",
+ "proptest",
+ "render",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "unicode-bidi",
 ]
 
 [[package]]
@@ -2308,6 +2504,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "equations"
+version = "0.1.0"
+dependencies = [
+ "document",
+ "roxmltree",
+ "xml-tree",
+]
+
+[[package]]
 name = "equator"
 version = "0.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2379,6 +2584,21 @@ checksum = "8be9f3dfaaffdae2972880079a491a1a8bb7cbed0b8dd7a347f668b4150a3b93"
 dependencies = [
  "event-listener",
  "pin-project-lite",
+]
+
+[[package]]
+name = "export"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "base64 0.23.1",
+ "document",
+ "document-reader",
+ "docx",
+ "flate2",
+ "image",
+ "rtf",
+ "xml-tree",
 ]
 
 [[package]]
@@ -2559,6 +2779,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8ce81f49ae8a0482e4c55ea62ebbd7e5a686af544c00b9d090bba3ff9be97b3d"
 
 [[package]]
+name = "flow"
+version = "0.1.0"
+dependencies = [
+ "document-reader",
+ "image",
+ "log",
+]
+
+[[package]]
 name = "fluent-uri"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2609,6 +2838,22 @@ name = "foldhash"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "77ce24cb58228fbb8aa041425bb1050850ac19177686ea6e0f41a70416f56fdb"
+
+[[package]]
+name = "font-store"
+version = "0.1.0"
+dependencies = [
+ "brotli-decompressor 5.0.3",
+ "harfrust 0.15.0",
+ "kurbo",
+ "log",
+ "skrifa 0.47.0",
+ "tempfile",
+ "unicode-bidi",
+ "unicode-properties",
+ "unicode-script",
+ "wuff",
+]
 
 [[package]]
 name = "font-types"
@@ -2663,6 +2908,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "fonts"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "harfrust 0.16.2",
+ "skrifa 0.50.0",
+ "unicode-bidi",
+]
+
+[[package]]
 name = "foreign-types"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2696,6 +2951,46 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "afa489199eaffb1211795df1c6236ce1ad0d41a6fa45250add73e3b02420f06e"
 dependencies = [
  "percent-encoding",
+]
+
+[[package]]
+name = "formats"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "cfb",
+ "chardetng",
+ "chrono",
+ "document",
+ "document-reader",
+ "docx",
+ "encoding_rs",
+ "equations",
+ "flow",
+ "image",
+ "log",
+ "markdown",
+ "markup5ever",
+ "odf",
+ "proptest",
+ "quick-xml 0.42.0",
+ "rtf",
+ "text-codecs",
+ "unicode-normalization",
+ "units",
+ "zip",
+]
+
+[[package]]
+name = "forms"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "fonts",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "model",
+ "proptest",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -2852,6 +3147,10 @@ dependencies = [
  "typenum",
  "version_check",
 ]
+
+[[package]]
+name = "geom"
+version = "0.1.0"
 
 [[package]]
 name = "gethostname"
@@ -4563,10 +4862,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "jpeg-bands"
+version = "0.1.0"
+dependencies = [
+ "jpeg-remux",
+]
+
+[[package]]
 name = "jpeg-encoder"
 version = "0.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a0370574b86f7eca156b9f298392b5e69a23f8c86f3f865add60bbc2e79467a6"
+
+[[package]]
+name = "jpeg-remux"
+version = "0.1.0"
+
+[[package]]
+name = "js"
+version = "0.1.0"
+dependencies = [
+ "boa_engine",
+ "time",
+]
 
 [[package]]
 name = "js-sys"
@@ -4679,6 +4997,26 @@ dependencies = [
  "polycool",
  "serde",
  "smallvec",
+]
+
+[[package]]
+name = "layout"
+version = "0.1.0"
+dependencies = [
+ "document",
+ "font-store",
+ "image",
+ "js-sys",
+ "kurbo",
+ "log",
+ "metafile",
+ "proof",
+ "serde",
+ "serde_json",
+ "unicode-bidi",
+ "unicode-linebreak",
+ "unicode-segmentation",
+ "units",
 ]
 
 [[package]]
@@ -4990,6 +5328,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "measure"
+version = "0.1.0"
+dependencies = [
+ "annot",
+ "craft-pdf",
+ "model",
+ "serde",
+ "testkit",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5020,6 +5370,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "488016bfae457b036d996092f6cb448677611ce4449e970ceaf42695203f218a"
 dependencies = [
  "autocfg",
+]
+
+[[package]]
+name = "metafile"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "image",
+ "kurbo",
+ "units",
 ]
 
 [[package]]
@@ -5068,6 +5428,13 @@ dependencies = [
  "log",
  "wasi",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "model"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
 ]
 
 [[package]]
@@ -5801,6 +6168,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "ocr"
+version = "0.1.0"
+dependencies = [
+ "fonts",
+ "ocrs",
+ "png",
+ "rten",
+ "rten-imageproc",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "ocrs"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5813,6 +6195,51 @@ dependencies = [
  "rten-tensor",
  "thiserror 2.0.21",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "odf"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "archive",
+ "base64 0.23.1",
+ "cbc",
+ "document",
+ "document-reader",
+ "equations",
+ "flate2",
+ "flow",
+ "getrandom 0.3.4",
+ "image",
+ "metafile",
+ "pbkdf2",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+ "xml-tree",
+ "zeroize",
+]
+
+[[package]]
+name = "office"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "base64 0.23.1",
+ "cbc",
+ "compound",
+ "ecb",
+ "getrandom 0.3.4",
+ "hmac",
+ "md-5",
+ "quick-xml 0.42.0",
+ "rc4",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "subtle",
+ "thiserror 2.0.21",
+ "zeroize",
 ]
 
 [[package]]
@@ -5872,6 +6299,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d6790f58c7ff633d8771f42965289203411a5e5c68388703c06e14f24770b41e"
 
 [[package]]
+name = "opc"
+version = "0.1.0"
+dependencies = [
+ "archive",
+ "log",
+ "thiserror 2.0.21",
+ "xml-tree",
+]
+
+[[package]]
 name = "open"
 version = "5.4.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5882,10 +6319,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "optimize"
+version = "0.1.0"
+dependencies = [
+ "annot",
+ "craft-image-codecs",
+ "craft-jpeg",
+ "craft-pdf",
+ "image",
+ "model",
+ "proptest",
+ "thiserror 2.0.21",
+ "thread-priority",
+]
+
+[[package]]
 name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "oracle"
+version = "0.1.0"
 
 [[package]]
 name = "ordered-channel"
@@ -5913,6 +6369,17 @@ checksum = "9aa2b01e1d916879f73a53d01d1d6cee68adbb31d6d9177a8cfce093cced1d50"
 dependencies = [
  "futures-core",
  "pin-project-lite",
+]
+
+[[package]]
+name = "organize"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "model",
+ "oracle",
+ "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -5971,6 +6438,20 @@ dependencies = [
  "primefield",
  "primeorder",
  "sha2 0.11.3",
+]
+
+[[package]]
+name = "page-render"
+version = "0.1.0"
+dependencies = [
+ "document",
+ "font-store",
+ "image",
+ "layout",
+ "log",
+ "metafile",
+ "units",
+ "vello_cpu 0.2.0",
 ]
 
 [[package]]
@@ -6051,6 +6532,29 @@ checksum = "112d82ceb8c5bf524d9af484d4e4970c9fd5a0cc15ba14ad93dccd28873b0629"
 dependencies = [
  "digest 0.11.3",
  "hmac",
+]
+
+[[package]]
+name = "pdf-export"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "document",
+ "flate2",
+ "font-store",
+ "hayro-cmap 0.1.0 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
+ "hayro-interpret 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
+ "hayro-syntax 0.7.2 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
+ "image",
+ "js-sys",
+ "krilla",
+ "kurbo",
+ "layout",
+ "log",
+ "metafile",
+ "thiserror 2.0.21",
+ "units",
+ "write-fonts",
 ]
 
 [[package]]
@@ -6331,6 +6835,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "platform"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "futures-lite",
+ "zbus",
+]
+
+[[package]]
 name = "plotters"
 version = "0.3.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6473,10 +6986,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "prc-render"
+version = "0.1.0"
+dependencies = [
+ "craft-prc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "precomputed-hash"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "925383efa346730478fb4838dbe9137d2a47675ad789c546d150a6e1dd4ab31c"
+
+[[package]]
+name = "preflight"
+version = "0.1.0"
+dependencies = [
+ "craft-pdf",
+ "craft-xml",
+ "flate2",
+ "model",
+]
 
 [[package]]
 name = "presser"
@@ -6509,6 +7040,21 @@ dependencies = [
  "primefield",
  "serdect",
  "wnaf",
+]
+
+[[package]]
+name = "print"
+version = "0.1.0"
+dependencies = [
+ "craft-cms",
+ "craft-pdf",
+ "craft-print",
+ "log",
+ "model",
+ "render",
+ "skrifa 0.50.0",
+ "thiserror 2.0.21",
+ "winprint",
 ]
 
 [[package]]
@@ -6557,6 +7103,18 @@ checksum = "4488a4a36b9a4ba6b9334a32a39971f77c1436ec82c38707bce707699cc3bbcb"
 dependencies = [
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "proof"
+version = "0.1.0"
+dependencies = [
+ "encoding_rs",
+ "miniz_oxide 0.9.1",
+ "rustix",
+ "tempfile",
+ "toml 1.2.3+spec-1.1.0",
+ "unicode-normalization",
 ]
 
 [[package]]
@@ -6922,6 +7480,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "redact"
+version = "0.1.0"
+dependencies = [
+ "aho-corasick",
+ "annot",
+ "craft-pdf",
+ "craft-xml",
+ "edit",
+ "fonts",
+ "forms",
+ "geom",
+ "model",
+ "regex-automata",
+ "regex-syntax",
+ "render",
+ "sha2 0.11.3",
+ "testkit",
+ "thiserror 2.0.21",
+ "unicode-normalization",
+ "xfa",
+]
+
+[[package]]
 name = "redox_syscall"
 version = "0.5.18"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6996,6 +7577,30 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32eef8b209c3c1c15dbad02c1f30f9539f00dc7253e0cbcdaae442a50a09d7c1"
 dependencies = [
  "memchr",
+]
+
+[[package]]
+name = "render"
+version = "0.1.0"
+dependencies = [
+ "bytemuck",
+ "craft-pdf",
+ "flate2",
+ "fonts",
+ "geom",
+ "getrandom 0.4.4",
+ "hayro",
+ "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
+ "kurbo",
+ "log",
+ "lopdf",
+ "quick-xml 0.42.0",
+ "serde",
+ "skrifa 0.50.0",
+ "testkit",
+ "thiserror 2.0.21",
+ "unicode-bidi",
+ "url",
 ]
 
 [[package]]
@@ -7273,6 +7878,19 @@ checksum = "37594106d3db45458fabb6f62c2b23b8591b2d3dc733cf7b3aded16c1626d802"
 dependencies = [
  "rten-base",
  "rten-simd",
+]
+
+[[package]]
+name = "rtf"
+version = "0.1.0"
+dependencies = [
+ "code-pages",
+ "document-reader",
+ "encoding_rs",
+ "flow",
+ "image",
+ "log",
+ "metafile",
 ]
 
 [[package]]
@@ -7789,6 +8407,39 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
 
 [[package]]
+name = "sign"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "annot",
+ "aws-lc-rs",
+ "base64 0.23.1",
+ "cbc",
+ "craft-pdf",
+ "craft-pkcs7",
+ "des",
+ "ecdsa",
+ "fonts",
+ "getrandom 0.4.4",
+ "hmac",
+ "model",
+ "p256",
+ "p384",
+ "pbkdf2",
+ "rc2",
+ "ripemd",
+ "rustls-cng",
+ "security-framework",
+ "sha1 0.11.0",
+ "sha2 0.11.3",
+ "sha3",
+ "testkit",
+ "thiserror 2.0.21",
+ "time",
+ "zeroize",
+]
+
+[[package]]
 name = "signal-hook-registry"
 version = "1.4.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7861,87 +8512,8 @@ dependencies = [
  "gpui_platform",
  "skaf-pdf",
  "skaf-pdf-engine",
- "skaf-ui",
+ "ui",
  "url",
-]
-
-[[package]]
-name = "skaf-a11y"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "skaf-fonts",
- "skaf-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-annot"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "skaf-fonts",
- "skaf-geom",
- "skaf-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-audit"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "skaf-edit",
- "skaf-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-automation"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "craft-prc",
- "serde_json",
- "sha2 0.11.3",
- "skaf-docs-engine",
- "skaf-organize",
- "skaf-pdf-engine",
- "skaf-prc-render",
- "skaf-render",
- "tempfile",
-]
-
-[[package]]
-name = "skaf-code-pages"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-compare"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-create"
-version = "0.1.0"
-dependencies = [
- "craft-image-codecs",
- "craft-jpeg",
- "craft-pdf",
- "craft-tiff",
- "encoding_rs",
- "hayro-ccitt 0.6.0",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "image",
- "rustix",
- "skaf-docs",
- "skaf-fonts",
- "skaf-model",
- "skaf-organize",
- "skaf-sheets",
- "skaf-slides",
- "skaf-xfa",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -7949,15 +8521,15 @@ name = "skaf-docs"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "compound",
  "crc32fast",
+ "font-store",
  "image",
  "lopdf",
  "roxmltree",
  "serde",
  "serde_json",
- "skaf-docs-compound",
  "skaf-docs-engine",
- "skaf-docs-fonts",
  "skrifa 0.50.0",
  "tempfile",
  "xmlparser",
@@ -7965,85 +8537,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "skaf-docs-archive"
-version = "0.1.0"
-dependencies = [
- "flate2",
- "memchr",
- "thiserror 2.0.21",
- "zip",
-]
-
-[[package]]
-name = "skaf-docs-compound"
-version = "0.1.0"
-dependencies = [
- "cfb",
- "uuid",
-]
-
-[[package]]
-name = "skaf-docs-docbin"
-version = "0.1.0"
-dependencies = [
- "cfb",
- "flate2",
- "log",
- "serde_json",
- "skaf-docs-compound",
- "skaf-docs-docx",
- "skaf-docs-model",
- "skaf-docs-office",
- "skaf-docs-reader-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-docs-docx"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "cfb",
- "image",
- "log",
- "proptest",
- "serde",
- "serde_json",
- "skaf-docs-archive",
- "skaf-docs-drawing",
- "skaf-docs-equations",
- "skaf-docs-geom",
- "skaf-docs-model",
- "skaf-docs-office",
- "skaf-docs-opc",
- "skaf-docs-reader-model",
- "skaf-docs-xml",
- "thiserror 2.0.21",
- "unicode-bidi",
- "zeroize",
-]
-
-[[package]]
-name = "skaf-docs-drawing"
-version = "0.1.0"
-dependencies = [
- "skaf-docs-model",
- "skaf-docs-xml",
-]
-
-[[package]]
 name = "skaf-docs-engine"
 version = "0.1.0"
 dependencies = [
+ "archive",
  "base64 0.22.1",
  "cfb",
  "chrono",
+ "docbin",
+ "document",
+ "docx",
  "encoding_rs",
+ "font-store",
+ "formats",
  "getrandom 0.3.4",
  "image",
  "js-sys",
+ "layout",
  "libc",
  "log",
+ "page-render",
+ "pdf-export",
+ "proof",
  "regex",
  "regex-automata",
  "rustix",
@@ -8051,427 +8566,14 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "skaf-docs-archive",
- "skaf-docs-docbin",
- "skaf-docs-docx",
- "skaf-docs-fonts",
- "skaf-docs-formats",
- "skaf-docs-geom",
- "skaf-docs-layout",
- "skaf-docs-model",
- "skaf-docs-pdf",
- "skaf-docs-proof",
- "skaf-docs-render",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
+ "units",
  "ureq",
  "winapi-util",
  "winsafe",
  "zeroize",
-]
-
-[[package]]
-name = "skaf-docs-equations"
-version = "0.1.0"
-dependencies = [
- "roxmltree",
- "skaf-docs-model",
- "skaf-docs-xml",
-]
-
-[[package]]
-name = "skaf-docs-flow"
-version = "0.1.0"
-dependencies = [
- "image",
- "log",
- "skaf-docs-reader-model",
-]
-
-[[package]]
-name = "skaf-docs-fonts"
-version = "0.1.0"
-dependencies = [
- "brotli-decompressor 5.0.3",
- "harfrust 0.15.0",
- "kurbo",
- "log",
- "skrifa 0.47.0",
- "tempfile",
- "unicode-bidi",
- "unicode-properties",
- "unicode-script",
- "wuff",
-]
-
-[[package]]
-name = "skaf-docs-formats"
-version = "0.1.0"
-dependencies = [
- "cfb",
- "chardetng",
- "chrono",
- "encoding_rs",
- "image",
- "log",
- "markdown",
- "markup5ever",
- "proptest",
- "quick-xml 0.42.0",
- "skaf-docs-archive",
- "skaf-docs-docx",
- "skaf-docs-equations",
- "skaf-docs-flow",
- "skaf-docs-geom",
- "skaf-docs-model",
- "skaf-docs-odf",
- "skaf-docs-reader-model",
- "skaf-docs-rtf",
- "skaf-text-codecs",
- "unicode-normalization",
- "zip",
-]
-
-[[package]]
-name = "skaf-docs-geom"
-version = "0.1.0"
-dependencies = [
- "image",
- "jpeg-encoder",
- "serde",
- "tiff",
- "zune-core",
- "zune-jpeg",
-]
-
-[[package]]
-name = "skaf-docs-layout"
-version = "0.1.0"
-dependencies = [
- "image",
- "js-sys",
- "kurbo",
- "log",
- "serde",
- "serde_json",
- "skaf-docs-fonts",
- "skaf-docs-geom",
- "skaf-docs-metafile",
- "skaf-docs-model",
- "skaf-docs-proof",
- "unicode-bidi",
- "unicode-linebreak",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "skaf-docs-metafile"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "image",
- "kurbo",
- "skaf-docs-geom",
-]
-
-[[package]]
-name = "skaf-docs-model"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "log",
- "proptest",
- "serde",
- "serde_json",
- "skaf-code-pages",
- "skaf-docs-compound",
- "skaf-docs-geom",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "skaf-docs-odf"
-version = "0.1.0"
-dependencies = [
- "aes",
- "base64 0.23.1",
- "cbc",
- "flate2",
- "getrandom 0.3.4",
- "image",
- "pbkdf2",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "skaf-docs-archive",
- "skaf-docs-equations",
- "skaf-docs-flow",
- "skaf-docs-metafile",
- "skaf-docs-model",
- "skaf-docs-reader-model",
- "skaf-docs-xml",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "skaf-docs-office"
-version = "0.1.0"
-dependencies = [
- "aes",
- "base64 0.23.1",
- "cbc",
- "ecb",
- "getrandom 0.3.4",
- "hmac",
- "md-5",
- "quick-xml 0.42.0",
- "rc4",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "skaf-docs-compound",
- "subtle",
- "thiserror 2.0.21",
- "zeroize",
-]
-
-[[package]]
-name = "skaf-docs-opc"
-version = "0.1.0"
-dependencies = [
- "log",
- "skaf-docs-archive",
- "skaf-docs-xml",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-docs-pdf"
-version = "0.1.0"
-dependencies = [
- "chrono",
- "flate2",
- "hayro-cmap 0.1.0 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
- "hayro-interpret 0.7.0 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
- "hayro-syntax 0.7.2 (git+https://github.com/LaurenzV/hayro?rev=34834627c0b4afa9c83c9b64d4d978b127030c77)",
- "image",
- "js-sys",
- "krilla",
- "kurbo",
- "log",
- "skaf-docs-fonts",
- "skaf-docs-geom",
- "skaf-docs-layout",
- "skaf-docs-metafile",
- "skaf-docs-model",
- "thiserror 2.0.21",
- "write-fonts",
-]
-
-[[package]]
-name = "skaf-docs-proof"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "miniz_oxide 0.9.1",
- "rustix",
- "tempfile",
- "toml 1.2.3+spec-1.1.0",
- "unicode-normalization",
-]
-
-[[package]]
-name = "skaf-docs-reader-model"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "log",
- "proptest",
- "serde",
- "serde_json",
- "skaf-code-pages",
- "skaf-docs-compound",
- "skaf-docs-equations",
- "skaf-docs-geom",
- "skaf-docs-model",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "skaf-docs-render"
-version = "0.1.0"
-dependencies = [
- "image",
- "log",
- "skaf-docs-fonts",
- "skaf-docs-geom",
- "skaf-docs-layout",
- "skaf-docs-metafile",
- "skaf-docs-model",
- "vello_cpu 0.2.0",
-]
-
-[[package]]
-name = "skaf-docs-rtf"
-version = "0.1.0"
-dependencies = [
- "encoding_rs",
- "image",
- "log",
- "skaf-code-pages",
- "skaf-docs-flow",
- "skaf-docs-metafile",
- "skaf-docs-reader-model",
-]
-
-[[package]]
-name = "skaf-docs-xml"
-version = "0.1.0"
-dependencies = [
- "quick-xml 0.41.0",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-edit"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "icu_segmenter 2.4.0",
- "kurbo",
- "proptest",
- "sha2 0.11.3",
- "skaf-annot",
- "skaf-fonts",
- "skaf-model",
- "skaf-render",
- "thiserror 2.0.21",
- "unicode-bidi",
-]
-
-[[package]]
-name = "skaf-export"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "flate2",
- "image",
- "skaf-docs-archive",
- "skaf-docs-docx",
- "skaf-docs-model",
- "skaf-docs-reader-model",
- "skaf-docs-rtf",
- "skaf-docs-xml",
-]
-
-[[package]]
-name = "skaf-fonts"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "harfrust 0.16.2",
- "skrifa 0.50.0",
- "unicode-bidi",
-]
-
-[[package]]
-name = "skaf-forms"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "proptest",
- "skaf-fonts",
- "skaf-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-geom"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-jpeg-bands"
-version = "0.1.0"
-dependencies = [
- "skaf-jpeg-remux",
-]
-
-[[package]]
-name = "skaf-jpeg-remux"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-js"
-version = "0.1.0"
-dependencies = [
- "boa_engine",
- "time",
-]
-
-[[package]]
-name = "skaf-measure"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "serde",
- "skaf-annot",
- "skaf-model",
- "skaf-testkit",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-model"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
-]
-
-[[package]]
-name = "skaf-ocr"
-version = "0.1.0"
-dependencies = [
- "ocrs",
- "png",
- "rten",
- "rten-imageproc",
- "serde_json",
- "sha2 0.11.3",
- "skaf-fonts",
- "tempfile",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-optimize"
-version = "0.1.0"
-dependencies = [
- "craft-image-codecs",
- "craft-jpeg",
- "craft-pdf",
- "image",
- "proptest",
- "skaf-annot",
- "skaf-model",
- "thiserror 2.0.21",
- "thread-priority",
-]
-
-[[package]]
-name = "skaf-oracle"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-organize"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "skaf-model",
- "skaf-oracle",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -8496,8 +8598,8 @@ dependencies = [
  "serde_json",
  "skaf-docs",
  "skaf-pdf-engine",
- "skaf-ui",
  "tempfile",
+ "ui",
  "unicode-segmentation",
 ]
 
@@ -8505,134 +8607,45 @@ dependencies = [
 name = "skaf-pdf-engine"
 version = "0.1.0"
 dependencies = [
+ "a11y",
+ "annot",
+ "audit",
+ "compare",
  "craft-cms",
  "craft-image-codecs",
  "craft-pdf",
  "craft-tiff",
+ "create",
+ "edit",
+ "export",
+ "fonts",
+ "forms",
+ "geom",
  "getrandom 0.4.4",
  "icu_properties 2.4.0",
  "idna",
  "image",
+ "js",
+ "measure",
+ "model",
+ "ocr",
+ "optimize",
+ "organize",
+ "preflight",
+ "print",
  "quick-xml 0.42.0",
+ "redact",
+ "render",
  "rustix",
- "skaf-a11y",
- "skaf-annot",
- "skaf-audit",
- "skaf-compare",
- "skaf-create",
- "skaf-edit",
- "skaf-export",
- "skaf-fonts",
- "skaf-forms",
- "skaf-geom",
- "skaf-js",
- "skaf-measure",
- "skaf-model",
- "skaf-ocr",
- "skaf-optimize",
- "skaf-organize",
- "skaf-preflight",
- "skaf-print",
- "skaf-redact",
- "skaf-render",
- "skaf-sign",
- "skaf-testkit",
- "skaf-xfa",
- "skaf-xfdf",
+ "sign",
  "tempfile",
+ "testkit",
  "thiserror 2.0.21",
  "time",
  "unicode-segmentation",
  "url",
-]
-
-[[package]]
-name = "skaf-platform"
-version = "0.1.0"
-dependencies = [
- "async-channel",
- "futures-lite",
- "zbus",
-]
-
-[[package]]
-name = "skaf-prc-render"
-version = "0.1.0"
-dependencies = [
- "craft-prc",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-preflight"
-version = "0.1.0"
-dependencies = [
- "craft-pdf",
- "craft-xml",
- "flate2",
- "skaf-model",
-]
-
-[[package]]
-name = "skaf-print"
-version = "0.1.0"
-dependencies = [
- "craft-cms",
- "craft-pdf",
- "craft-print",
- "log",
- "skaf-model",
- "skaf-render",
- "skrifa 0.50.0",
- "thiserror 2.0.21",
- "winprint",
-]
-
-[[package]]
-name = "skaf-redact"
-version = "0.1.0"
-dependencies = [
- "aho-corasick",
- "craft-pdf",
- "craft-xml",
- "regex-automata",
- "regex-syntax",
- "sha2 0.11.3",
- "skaf-annot",
- "skaf-edit",
- "skaf-fonts",
- "skaf-forms",
- "skaf-geom",
- "skaf-model",
- "skaf-render",
- "skaf-testkit",
- "skaf-xfa",
- "thiserror 2.0.21",
- "unicode-normalization",
-]
-
-[[package]]
-name = "skaf-render"
-version = "0.1.0"
-dependencies = [
- "bytemuck",
- "craft-pdf",
- "flate2",
- "getrandom 0.4.4",
- "hayro",
- "hayro-syntax 0.7.2 (git+https://github.com/storytold/craft-libs?rev=90f476e863c557a9016366d374eb111b09e04a29)",
- "kurbo",
- "log",
- "lopdf",
- "quick-xml 0.42.0",
- "serde",
- "skaf-fonts",
- "skaf-geom",
- "skaf-testkit",
- "skrifa 0.50.0",
- "thiserror 2.0.21",
- "unicode-bidi",
- "url",
+ "xfa",
+ "xfdf",
 ]
 
 [[package]]
@@ -8640,95 +8653,8 @@ name = "skaf-sheets"
 version = "0.1.0"
 
 [[package]]
-name = "skaf-sign"
-version = "0.1.0"
-dependencies = [
- "aes",
- "aws-lc-rs",
- "base64 0.23.1",
- "cbc",
- "craft-pdf",
- "craft-pkcs7",
- "des",
- "ecdsa",
- "getrandom 0.4.4",
- "hmac",
- "p256",
- "p384",
- "pbkdf2",
- "rc2",
- "ripemd",
- "rustls-cng",
- "security-framework",
- "sha1 0.11.0",
- "sha2 0.11.3",
- "sha3",
- "skaf-annot",
- "skaf-fonts",
- "skaf-model",
- "skaf-testkit",
- "thiserror 2.0.21",
- "time",
- "zeroize",
-]
-
-[[package]]
 name = "skaf-slides"
 version = "0.1.0"
-
-[[package]]
-name = "skaf-testkit"
-version = "0.1.0"
-
-[[package]]
-name = "skaf-text-codecs"
-version = "0.1.0"
-dependencies = [
- "chardetng",
- "encoding_rs",
-]
-
-[[package]]
-name = "skaf-ui"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "gpui",
- "gpui-base",
- "gpui-component",
- "gpui_platform",
- "image",
- "rust-embed",
- "serde",
-]
-
-[[package]]
-name = "skaf-xfa"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "craft-image-codecs",
- "craft-pdf",
- "quick-xml 0.42.0",
- "sha2 0.11.3",
- "skaf-fonts",
- "skaf-model",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "skaf-xfdf"
-version = "0.1.0"
-dependencies = [
- "base64 0.23.1",
- "craft-pdf",
- "craft-xml",
- "proptest",
- "skaf-annot",
- "skaf-forms",
- "skaf-model",
- "thiserror 2.0.21",
-]
 
 [[package]]
 name = "skrifa"
@@ -9174,6 +9100,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "testkit"
+version = "0.1.0"
+
+[[package]]
+name = "text-codecs"
+version = "0.1.0"
+dependencies = [
+ "chardetng",
+ "encoding_rs",
+]
+
+[[package]]
 name = "thin-vec"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9580,6 +9518,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ui"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "gpui",
+ "gpui-base",
+ "gpui-component",
+ "gpui_platform",
+ "image",
+ "rust-embed",
+ "serde",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9659,6 +9611,18 @@ name = "unicode-xid"
 version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ebc1c04c71510c7f702b52b7c350734c9ff1295c464a03335b00bb84fc54f853"
+
+[[package]]
+name = "units"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "jpeg-encoder",
+ "serde",
+ "tiff",
+ "zune-core",
+ "zune-jpeg",
+]
 
 [[package]]
 name = "untrusted"
@@ -10795,6 +10759,34 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "083a6e8d274c0502e7dc9b37f9bc26fdaf666efc9002c38815ea50d19a179aac"
 
 [[package]]
+name = "xfa"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "craft-image-codecs",
+ "craft-pdf",
+ "fonts",
+ "model",
+ "quick-xml 0.42.0",
+ "sha2 0.11.3",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "xfdf"
+version = "0.1.0"
+dependencies = [
+ "annot",
+ "base64 0.23.1",
+ "craft-pdf",
+ "craft-xml",
+ "forms",
+ "model",
+ "proptest",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "xim-ctext"
 version = "0.3.0"
 source = "git+https://github.com/zed-industries/xim-rs.git?rev=16f35a2c881b815a2b6cdfd6687988e84f8447d8#16f35a2c881b815a2b6cdfd6687988e84f8447d8"
@@ -10838,6 +10830,14 @@ name = "xml-rs"
 version = "0.8.29"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
+
+[[package]]
+name = "xml-tree"
+version = "0.1.0"
+dependencies = [
+ "quick-xml 0.41.0",
+ "thiserror 2.0.21",
+]
 
 [[package]]
 name = "xml5ever"

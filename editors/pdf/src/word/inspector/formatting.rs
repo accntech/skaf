@@ -15,7 +15,7 @@ pub(super) fn word_choice_button(
         .gap(px(8.))
         .justify_between()
         .child(div().min_w_0().truncate().child(current))
-        .child(ui::icon("chevron-down", 13.))
+        .child(::ui::icon("chevron-down", 13.))
 }
 
 pub(in crate::word) use crate::ui::property_section;
@@ -25,7 +25,7 @@ impl Editor {
         &self,
         tab: &WordTab,
         layout: &skaf_docs::layout::DocLayout,
-        c: ui::Colors,
+        c: ::ui::Colors,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -101,7 +101,7 @@ impl Editor {
             cx,
         );
         let toggle = |key: &'static str, label, symbol, command, selected| {
-            ui::btn(key, symbol, label, Command::Word(Action::Run(command)), cx)
+            crate::ui::btn(key, symbol, label, Command::Word(Action::Run(command)), cx)
                 .enabled(tab.command_enabled(command))
                 .reveal_on_focus(&tab.inspector_scroll)
                 .selected(selected)
@@ -173,7 +173,7 @@ impl Editor {
             .reveal_on_focus(&tab.inspector_scroll)
             .enabled(tab.command_enabled("para.align"))
             .when(active == align, |b| {
-                b.child(ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg))
+                b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
             })
         });
         let direction = self.word_choice(
@@ -198,7 +198,7 @@ impl Editor {
                 row()
                     .gap(px(4.))
                     .children(alignment.map(|button| button.flex_1()))
-                    .child(ui::rule(c))
+                    .child(::ui::rule(c))
                     .child(spacing),
             )
             .child(
@@ -224,7 +224,7 @@ impl Editor {
                 ),
             ]
             .map(|(label, command, checked)| {
-                ui::Checkbox::new(
+                ::ui::Checkbox::new(
                     command,
                     label,
                     checked,
@@ -239,7 +239,7 @@ impl Editor {
             }),
         );
         let actions = col().child(
-            ui::button(
+            crate::ui::button(
                 "word-format-clear",
                 "Clear formatting",
                 Command::Word(Action::Run("format.clear")),
@@ -250,7 +250,7 @@ impl Editor {
             .outline()
             .h(px(32.))
             .gap(px(6.))
-            .child(ui::icon("clear-formatting", 16.))
+            .child(::ui::icon("clear-formatting", 16.))
             .child("Clear formatting"),
         );
         crate::ui::section_list()
@@ -266,7 +266,7 @@ impl Editor {
         &self,
         tab: &WordTab,
         layout: &skaf_docs::layout::DocLayout,
-        c: ui::Colors,
+        c: ::ui::Colors,
         cx: &Context<Self>,
     ) -> Div {
         let property = |label: &'static str, value: String| {

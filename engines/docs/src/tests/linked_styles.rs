@@ -1,10 +1,10 @@
 use super::{para_style, run};
 use crate::Session;
-use serde_json::json;
-use skaf_docs_model::{
+use document::{
     Document, Pos,
     styles::{Style, StyleKind},
 };
+use serde_json::json;
 use std::{ops::Range, sync::Arc};
 
 const PARA: &str = "EditorialExtract";

@@ -4,7 +4,7 @@ use anyhow::{Context, Result};
 use encoding_rs::{Encoding, MACINTOSH};
 use oem_cp::code_table::DECODING_TABLE_CP_MAP;
 
-// The importer and keyboard tables in skaf-code-pages address rows by position.
+// The importer and keyboard tables in code-pages address rows by position.
 const PAGES: [u16; 26] = [
     874, 1250, 1251, 1252, 1253, 1254, 1255, 1256, 1257, 1258, 10000, 437, 737, 850, 852, 857, 866,
     720, 775, 855, 860, 861, 863, 864, 865, 869,

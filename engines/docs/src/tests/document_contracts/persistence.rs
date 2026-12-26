@@ -62,7 +62,7 @@ mod disk {
             let home = tempfile::tempdir().unwrap();
             let path = home.path().join("agenda.docx");
             let mut e = s();
-            std::fs::write(&path, skaf_docs_docx::write(&Document::from_text("Agenda")).unwrap()).unwrap();
+            std::fs::write(&path, docx::write(&Document::from_text("Agenda")).unwrap()).unwrap();
             run(&mut e, "file.open", json!({"path":path}));
             outside(&path, b"other edit");
             let actual = if rename {
@@ -117,7 +117,7 @@ mod disk {
         }
         let after = package(file_stamp(&file).unwrap()).unwrap();
         assert_eq!(file_stamp(&file), Some(after));
-        assert_eq!(skaf_docs_docx::read(&fs::read(&file).unwrap()).unwrap().plain_text(StoryRef::Body), "approved");
+        assert_eq!(docx::read(&fs::read(&file).unwrap()).unwrap().plain_text(StoryRef::Body), "approved");
         let final_stamp = plain(after).unwrap();
         assert_eq!(file_stamp(&file), Some(final_stamp));
         assert_eq!(fs::read_to_string(&file).unwrap(), "notes");
@@ -152,7 +152,7 @@ fn normal_table_aliases_are_reserved_even_with_case_and_spacing_changes() {
     run(&mut e, "styles.modify", json!({"style":"Audit","name":"  "}));
     let user = e.doc.styles.find("Audit").unwrap();
     assert_eq!(user.name, "Audit");
-    assert_eq!(user.kind, skaf_docs_model::styles::StyleKind::Table);
+    assert_eq!(user.kind, document::styles::StyleKind::Table);
 }
 
 #[test]
@@ -189,7 +189,7 @@ fn html_clipboard_moves_picture_bytes_to_a_fresh_session() {
         .filter_map(|p| p.as_para())
         .flat_map(|p| &p.objects)
         .find_map(|o| match o {
-            skaf_docs_model::InlineObject::Image { media, .. } => Some(media),
+            document::InlineObject::Image { media, .. } => Some(media),
             _ => None,
         })
         .unwrap();

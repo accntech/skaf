@@ -1,11 +1,11 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_layout::Placed;
-use skaf_docs_model::{
+use document::{
     Document, Rgb, StyleKind, TextColor,
     props::{Align, BorderStyle, Underline, VAlign},
     styles::TablePart,
 };
+use layout::Placed;
+use serde_json::Value;
 
 fn table(edit: &mut Session, rows: usize, cols: usize, flags: Value, text: &str) {
     run(edit, "insert.table", json!({"rows":rows,"cols":cols}));
@@ -18,11 +18,11 @@ fn drawing_fills(edit: &mut Session, colors: &[(Rgb, usize)]) {
         assert_eq!(page.items.iter().filter(|draw| matches!(draw,Placed::Fill {color,..} if color==ink)).count(), *count, "{ink:?}");
     }
 }
-fn first_table(doc: &Document) -> &skaf_docs_model::Table {
+fn first_table(doc: &Document) -> &document::Table {
     doc.body.iter().find_map(|b| b.as_table()).unwrap()
 }
 fn docx(edit: &Session) -> Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap()
+    docx::read(&docx::write(&edit.doc).unwrap()).unwrap()
 }
 fn apply_region(edit: &mut Session, name: &str, args: Value) {
     let mut args = args;

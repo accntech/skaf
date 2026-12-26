@@ -9,8 +9,8 @@ fn props(edit: &mut Session, custom: Value) -> Value {
 fn property(name: &str, value: Value) -> Value {
     json!({(name):value})
 }
-fn reopen_docx(edit: &Session) -> skaf_docs_model::Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap()
+fn reopen_docx(edit: &Session) -> document::Document {
+    docx::read(&docx::write(&edit.doc).unwrap()).unwrap()
 }
 fn command(edit: &mut Session, id: &str) -> Value {
     run(edit, id, json!({}))
@@ -60,12 +60,7 @@ fn custom_properties_follow_case_insensitive_lookup_and_case_sensitive_names_on_
 fn legacy_custom_names_can_be_removed_and_linked_updates_are_bounded_and_atomic() {
     let mut edit = s();
     let long = "p".repeat(crate::cmd::file::MAX_CUSTOM_NAME + 1);
-    edit.doc.custom_props.push(skaf_docs_model::CustomProp {
-        name: long.clone(),
-        value: "<entry/>".into(),
-        kind: "raw".into(),
-        ..Default::default()
-    });
+    edit.doc.custom_props.push(document::CustomProp { name: long.clone(), value: "<entry/>".into(), kind: "raw".into(), ..Default::default() });
     props(&mut edit, property(&long, Value::Null));
     assert!(edit.doc.custom_props.is_empty());
     assert!(edit.run("file.properties", &json!({"custom":property(&long,json!("new"))})).is_err());
@@ -260,12 +255,12 @@ fn save_failure_preserves_dirty_state_and_file_metadata() {
 
 #[test]
 fn flat_opc_and_word_2003_xml_save_and_open_as_word_documents() {
-    use skaf_docs_docx::XmlKind;
+    use docx::XmlKind;
     let message = "Editorial record for the archive";
     let mut edit = s();
     write_text(&mut edit, message);
     let flat = crate::io::save_bytes("record.xml", &edit.doc).unwrap();
-    assert_eq!(skaf_docs_docx::sniff_xml(&flat), XmlKind::FlatOpc);
+    assert_eq!(docx::sniff_xml(&flat), XmlKind::FlatOpc);
     assert_eq!(crate::io::open_bytes("read.XML", &flat).unwrap().body, reopen_docx(&edit).body);
     let error = crate::io::open_bytes("feed.xml", b"<feed><entry/></feed>").unwrap_err();
     assert!(error.contains("not a Word XML document"));
@@ -274,7 +269,7 @@ fn flat_opc_and_word_2003_xml_save_and_open_as_word_documents() {
         let home = scratch_dir("legacy-wordml");
         let path = home.join("record.xml");
         let utf8 = path.to_string_lossy();
-        let kind = || skaf_docs_docx::sniff_xml(&fs::read(&path).unwrap());
+        let kind = || docx::sniff_xml(&fs::read(&path).unwrap());
         run(&mut edit, "file.saveAs", json!({"path":utf8,"format":"wordml2003"}));
         assert_eq!(kind(), XmlKind::WordMl2003);
         assert!(file_text(&path).contains(message));

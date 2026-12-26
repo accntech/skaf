@@ -70,7 +70,7 @@ impl Editor {
         .min_h_0()
         .w_full()
         .py(px(12.));
-        skaf_ui::smooth_scroll_with(items, &ws.scroll.0.borrow().base_handle)
+        ::ui::smooth_scroll_with(items, &ws.scroll.0.borrow().base_handle)
     }
 
     fn combine_item(
@@ -107,7 +107,7 @@ impl Editor {
         let pickup_image = art.clone();
         let preview_bounds = Rc::new(Cell::<Option<Bounds<Pixels>>>::default());
         let measured_bounds = preview_bounds.clone();
-        let select = ui::control(format!("select-{focus_id}"), label, c)
+        let select = ::ui::control(format!("select-{focus_id}"), label, c)
             .on_click(cx.listener(move |editor, event: &ClickEvent, w, cx| {
                 let Some(ws) = editor
                     .combine_workspace(workspace)
@@ -384,10 +384,10 @@ pub(super) fn item_action(
     glyph: &'static str,
     cx: &Context<Editor>,
     callback: impl Fn(&mut Editor, &mut Window, &mut Context<Editor>) + 'static,
-) -> ui::Button {
+) -> ::ui::Button {
     let label = label.into();
     let tip = label.clone();
-    ui::action_button(
+    ::ui::action_button(
         (id, index),
         label,
         cx.listener(move |editor, _, w, cx| {

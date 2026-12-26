@@ -120,12 +120,12 @@ impl WordTab {
                             .flex_1()
                             .h(px(32.))
                             .child(
-                                icon(symbol, ui::TOOL_ICON_SIZE)
+                                icon(symbol, ::ui::TOOL_ICON_SIZE)
                                     .rotate(gpui::radians(std::f32::consts::FRAC_PI_2)),
                             )
                             .when(selected, |button| {
-                                button.child(ui::surface::outline(
-                                    ui::surface::CONTROL,
+                                button.child(::ui::surface::outline(
+                                    ::ui::surface::CONTROL,
                                     px(1.),
                                     c.fg,
                                 ))
@@ -157,7 +157,10 @@ impl WordTab {
         Some(body)
     }
 
-    pub(in crate::word) fn shape_points_action(&self, cx: &Context<Editor>) -> Option<ui::Button> {
+    pub(in crate::word) fn shape_points_action(
+        &self,
+        cx: &Context<Editor>,
+    ) -> Option<::ui::Button> {
         if !self.command_enabled(skaf_docs::placement::points::MOVE) {
             return None;
         }

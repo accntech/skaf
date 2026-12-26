@@ -3,7 +3,7 @@
 use super::{find_pattern, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec as Spec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Pos, StoryRef,
     edit::Fragment,
     props::{CharProps, ParaProps},
@@ -137,7 +137,7 @@ impl ClipItem {
         let mut spacing = false;
         let mut width = 0;
         for ch in self.text.chars() {
-            if ch.is_whitespace() || ch == skaf_docs_model::para::OBJ {
+            if ch.is_whitespace() || ch == document::para::OBJ {
                 spacing = width != 0;
                 continue;
             }
@@ -208,7 +208,7 @@ impl ClipHistory {
                 .enumerate()
                 .map(|(index, item)| {
                     let (chars, objects) =
-                        item.text.chars().fold((0usize, 0usize), |(n, o), ch| (n + 1, o + usize::from(ch == skaf_docs_model::para::OBJ)));
+                        item.text.chars().fold((0usize, 0usize), |(n, o), ch| (n + 1, o + usize::from(ch == document::para::OBJ)));
                     json!({"preview":item.preview(),"objects":objects,"index":index,"chars":chars})
                 })
                 .collect(),
@@ -225,7 +225,7 @@ impl ClipHistory {
 
 /// Complete both exports before replacing any representation of the current clipboard.
 pub(crate) fn copy_result(s: &mut Session, mut fragment: Fragment, text: String) -> CmdResult {
-    use skaf_docs_formats::{html, mathml, rtf};
+    use formats::{html, mathml, rtf};
     let document = s.document_id();
     fragment.source = Some(document);
     let mut content = fragment.to_document();
@@ -642,7 +642,7 @@ fn goto(s: &mut Session, args: &Value) -> CmdResult {
         let index = p::page_index(number).min(pages.len().saturating_sub(1));
         if let Some(pos) = pages.get(index).and_then(|sheet| {
             sheet.items.iter().find_map(|item| {
-                let skaf_docs_layout::Placed::Lines { story: StoryRef::Body, path, para, l0, .. } = item else { return None };
+                let layout::Placed::Lines { story: StoryRef::Body, path, para, l0, .. } = item else { return None };
                 Some(Pos::new(StoryRef::Body, path.clone(), para.lines.get(*l0)?.start))
             })
         }) {

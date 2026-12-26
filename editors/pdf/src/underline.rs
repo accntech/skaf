@@ -1,8 +1,8 @@
 //! Line samples shared by the Docs and PDF underline pickers and PDF drag preview.
 use super::*;
+use crate::ui::flyout;
 use gpui_component::Side;
 use skaf_pdf_engine::UnderlineStyle as Style;
-use ui::flyout;
 
 fn label(style: Style) -> &'static str {
     match style {
@@ -51,14 +51,14 @@ pub(super) fn picker(
     let (id, trigger) = match trigger {
         Trigger::Inspector => {
             let id = "markup-underline-style";
-            let button = ui::Button::new(id, "Underline style")
+            let button = ::ui::Button::new(id, "Underline style")
                 .outline()
                 .tip("Underline style")
                 .h(px(32.))
                 .w(px(64.))
                 .gap(px(8.))
                 .child(underlined_u(current, 22.))
-                .child(ui::icon("chevron-down", 13.));
+                .child(::ui::icon("chevron-down", 13.));
             (id, flyout::Trigger::Dropdown(Box::new(button)))
         }
         Trigger::Tool {

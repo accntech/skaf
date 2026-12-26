@@ -186,7 +186,7 @@ pub(super) fn publish(root: &Path, locale: &str, replacement: Option<(&Path, Val
     let prior = recovery.path().join(locale);
     if old {
         // A locale-shaped directory alone does not establish ownership.
-        skaf_docs_proof::packs::validate_directory(&dest, locale)?;
+        proof::packs::validate_directory(&dest, locale)?;
         // Never discard a user's unrelated files during an update or removal.
         for item in fs::read_dir(&dest).map_err(error)? {
             let item = item.map_err(error)?;

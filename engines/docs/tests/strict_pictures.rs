@@ -2,10 +2,10 @@
 
 use std::ops::RangeInclusive;
 
-use skaf_docs_archive::{Compression, Writer};
-use skaf_docs_layout::display::DisplayOptions;
-use skaf_docs_layout::{LayoutCache, LayoutOptions, StrictOutput, layout, media_check, undecodable_pictures};
-use skaf_docs_model::{Document, MissingPictureReason};
+use archive::{Compression, Writer};
+use document::{Document, MissingPictureReason};
+use layout::display::DisplayOptions;
+use layout::{LayoutCache, LayoutOptions, StrictOutput, layout, media_check, undecodable_pictures};
 
 const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
 const DRAWING: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -18,7 +18,7 @@ const BODY_MEDIA: &str = "word/media/body-preview.png";
 
 fn square(color: [u8; 4]) -> Vec<u8> {
     let pixels = image::RgbaImage::from_pixel(6, 8, image::Rgba(color));
-    skaf_docs_geom::picture::encode_png(&pixels.into()).expect("fixture PNG")
+    units::picture::encode_png(&pixels.into()).expect("fixture PNG")
 }
 
 fn drawing(id: &str) -> String {
@@ -80,7 +80,7 @@ fn open(header: &[u8], body: &[u8]) -> Document {
     ] {
         archive.add(path, content, Compression::Deflated).expect("package part");
     }
-    skaf_docs_docx::read(&archive.finish().expect("DOCX archive")).expect("read package")
+    docx::read(&archive.finish().expect("DOCX archive")).expect("read package")
 }
 
 fn missing(doc: &Document, pages: Option<RangeInclusive<usize>>) -> Vec<(String, String, MissingPictureReason)> {

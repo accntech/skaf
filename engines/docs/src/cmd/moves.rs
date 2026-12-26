@@ -1,6 +1,6 @@
 //! Link the deletion and insertion made by a tracked cut and paste.
 use crate::{CmdError, Selection, Session};
-use skaf_docs_model::{CharProps, Document, Path, Pos, Revision, RevisionKind, StoryRef, edit::Fragment, walk::each_para};
+use document::{CharProps, Document, Path, Pos, Revision, RevisionKind, StoryRef, edit::Fragment, walk::each_para};
 use std::{collections::BTreeSet, ops::Range};
 
 #[derive(Debug, Clone)]
@@ -19,7 +19,7 @@ pub fn move_sized(input: &str) -> bool {
 }
 
 // Check revision membership without allocating every paragraph path.
-fn marked(blocks: &skaf_docs_model::Blocks, test: impl Fn(u32) -> bool) -> bool {
+fn marked(blocks: &document::Blocks, test: impl Fn(u32) -> bool) -> bool {
     blocks.iter().any(|block| {
         let mut seen = false;
         each_para(block, 0, &mut |p| {
@@ -243,8 +243,8 @@ mod tests {
     fn linked_marks_and_text_survive_docx() {
         let s = relocate(true, false);
         verify_pair(&s.doc);
-        let bytes = skaf_docs_docx::write(&s.doc).unwrap();
-        verify_pair(&skaf_docs_docx::read(&bytes).unwrap());
+        let bytes = docx::write(&s.doc).unwrap();
+        verify_pair(&docx::read(&bytes).unwrap());
     }
 
     #[test]

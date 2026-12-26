@@ -6,8 +6,8 @@ mod snapshot;
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_docx::PasswordCheck;
-use skaf_docs_model::Document;
+use docx::PasswordCheck;
+use document::Document;
 use std::{collections::HashSet, sync::Arc};
 
 pub(crate) use policy::{Facts, check_before, check_user_name, check_version_restore, greyed_out};
@@ -141,7 +141,7 @@ fn restrict(editor: &mut Session, args: &Value) -> CmdResult {
             let hash = if password.is_empty() {
                 Vec::new()
             } else {
-                skaf_docs_docx::protection_hash(password, skaf_docs_docx::DEFAULT_SPIN_COUNT).map_err(|error| CmdError::Params(error.to_string()))?
+                docx::protection_hash(password, docx::DEFAULT_SPIN_COUNT).map_err(|error| CmdError::Params(error.to_string()))?
             };
             let settings = &mut editor.doc.settings;
             settings.protect_hash = hash;
@@ -174,7 +174,7 @@ fn locked_styles<'a>(args: &'a Value, doc: &Document) -> Result<Option<Vec<&'a s
 fn remove_password(editor: &mut Session, password: &str) -> Result<(), CmdError> {
     let settings = &mut editor.doc.settings;
     if settings.protection.is_some() {
-        let outcome = skaf_docs_docx::check_protection_password(&settings.protect_hash, password);
+        let outcome = docx::check_protection_password(&settings.protect_hash, password);
         let refusal = match outcome {
             PasswordCheck::NoPassword | PasswordCheck::Correct => None,
             PasswordCheck::Incorrect if password.is_empty() => {

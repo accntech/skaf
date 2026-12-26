@@ -1,6 +1,6 @@
 //! Format decorative text at the caret, in a selection, or throughout a text box.
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Paragraph, PartKind, Pos, StoryRef,
     connector::ShapeExtra,
     effects::{Glow, Shadow},
@@ -125,7 +125,7 @@ fn fill_value(input: &Value) -> Result<Option<TextFill>, CmdError> {
         return if id == "none" {
             Ok(Some(TextFill::None))
         } else {
-            Ok(Some(TextFill::Flat(skaf_docs_model::wordart::ColorOpacity { color: Rgb::parse(id).ok_or_else(invalid)?, transparency: 0. })))
+            Ok(Some(TextFill::Flat(document::wordart::ColorOpacity { color: Rgb::parse(id).ok_or_else(invalid)?, transparency: 0. })))
         };
     }
     if !input.is_object() {
@@ -139,7 +139,7 @@ fn fill_value(input: &Value) -> Result<Option<TextFill>, CmdError> {
         return Ok(Some(TextFill::Gradient { stops, angle: p::f32(input, "angle").unwrap_or(90.) }));
     }
     let color = p::str(input, "color").and_then(Rgb::parse).ok_or_else(invalid)?;
-    Ok(Some(TextFill::Flat(skaf_docs_model::wordart::ColorOpacity { color, transparency: p::f32(input, "transparency").unwrap_or(0.) })))
+    Ok(Some(TextFill::Flat(document::wordart::ColorOpacity { color, transparency: p::f32(input, "transparency").unwrap_or(0.) })))
 }
 
 fn outline_value(input: &Value) -> Result<Option<TextOutline>, CmdError> {
@@ -291,9 +291,9 @@ fn transform(editor: &mut Session, args: &Value) -> CmdResult {
 fn frame(editor: &Session, text: &str, font_size: f32, warp: Option<&TextWarp>) -> (f32, f32) {
     let office = &editor.doc.settings;
     let family = editor.doc.styles.default_chr.font.as_deref().unwrap_or(&office.minor_font);
-    let font = skaf_docs_fonts::word::resolve(family, true, false).face;
+    let font = font_store::word::resolve(family, true, false).face;
     let points = font_size / font.upem.max(1.) as f32;
-    let line_width = skaf_docs_fonts::shape(&font, text, &[], |ch| ch).into_iter().map(|glyph| glyph.x_advance as f32 * points).sum::<f32>();
+    let line_width = font_store::shape(&font, text, &[], |ch| ch).into_iter().map(|glyph| glyph.x_advance as f32 * points).sum::<f32>();
     let section = editor.doc.body.iter().find_map(|block| block.as_para()?.section.as_deref()).unwrap_or(&editor.doc.last_section);
     let width = (line_width + 24.).clamp(72., section.text_width().max(72.));
     let line_height = font_size * 1.35 + 7.2;

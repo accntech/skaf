@@ -185,7 +185,7 @@ impl Editor {
                                 .debug_selector(move || format!("split-divider-{after}"))
                                 .size_full()
                                 .aria_selected(marked)
-                                .tooltip(move |_, cx| ui::tooltip(label.clone(), cx))
+                                .tooltip(move |_, cx| ::ui::tooltip(label.clone(), cx))
                                 .child(divider())
                                 .on_click(toggle)
                                 .on_key_down(cx.listener(

@@ -1,0 +1,13 @@
+[package]
+name = "jpeg-bands"
+version = "0.1.0"
+license = "MIT"
+edition = "2024"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+jpeg-remux = { version = "0.1.0", path = "../remux" }
+

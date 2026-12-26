@@ -60,7 +60,7 @@ pub struct InkList {
     pub dropped: usize,
     /// False when a walk stopped at a limit (its allowance, its depth, [`MAX_ALTERNATES`] for one
     /// ink, [`MAX_COLORANTS`] for one space, or [`MAX_NAME_LEN`] for a name), so an ink, a page or an alternate may be missing. It covers the pages
-    /// [`skaf_model::pages`] yields; a reference to a missing object counts as null.
+    /// [`model::pages`] yields; a reference to a missing object counts as null.
     pub complete: bool,
 }
 
@@ -80,7 +80,7 @@ struct Plates<'a> {
     complete: bool,
 }
 
-pub fn inks(doc: &Document, pages: &[skaf_model::Page]) -> InkList {
+pub fn inks(doc: &Document, pages: &[model::Page]) -> InkList {
     let mut plates = Plates {
         document: doc,
         numbered_pages: pages.iter().map(|page| page.obj).collect(),
@@ -337,7 +337,7 @@ mod tests {
 
     fn list(objs: &[&str]) -> InkList {
         let doc = build(&objs.iter().map(|o| (*o).to_owned()).collect::<Vec<_>>());
-        inks(&doc, &skaf_model::pages(&doc))
+        inks(&doc, &model::pages(&doc))
     }
 
     #[test]
@@ -467,7 +467,7 @@ endstream",
         objs.extend((0..links).map(|i| format!("[{} 0 R]", i + 5)));
         objs.push("[/Separation /Deep /DeviceGray << /FunctionType 2 /Domain [0 1] /C0 [0] /C1 [1] /N 1 >>]".to_owned());
         let doc = build(&objs);
-        let found = inks(&doc, &skaf_model::pages(&doc));
+        let found = inks(&doc, &model::pages(&doc));
         assert!(!found.complete, "the page walk stopped before the end of the chain");
         let beside = found.inks.iter().find(|i| i.name == "Beside").map(|i| i.pages.clone());
         assert_eq!(beside, Some(vec![0]), "the rest of the page is still read past the limit");

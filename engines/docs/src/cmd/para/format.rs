@@ -1,7 +1,7 @@
 //! Paragraph commands that change alignment, indents, and spacing.
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document, Path, StoryRef,
     props::{Align, LineSpacing, ParaProps},
     resolve::ResolvedPara,

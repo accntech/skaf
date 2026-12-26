@@ -4,10 +4,10 @@ use std::mem;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use document::math_edit::MathPos;
+use document::props::CharProps;
+use document::{Document, Path, Pos, StoryRef, Table};
 use serde::{Deserialize, Serialize};
-use skaf_docs_model::math_edit::MathPos;
-use skaf_docs_model::props::CharProps;
-use skaf_docs_model::{Document, Path, Pos, StoryRef, Table};
 
 /// The start stays fixed while the user moves the end, including backwards.
 /// Only ordered_refs should be used to obtain a range for indexing.
@@ -174,7 +174,7 @@ pub(super) struct TypedWord {
 /// A word in progress must have a letter or digit before the insertion point.
 pub(super) fn typed_range(text: &str, caret: usize) -> Option<std::ops::Range<usize>> {
     let (before, after) = text.split_at_checked(caret)?;
-    let boundary = |c| !matches!(c, '-' | '’') && !skaf_docs_model::bidi::is_word_char(c);
+    let boundary = |c| !matches!(c, '-' | '’') && !document::bidi::is_word_char(c);
     let mut start = caret;
     let mut eligible = false;
     for (offset, ch) in before.char_indices().rev() {

@@ -293,7 +293,7 @@ impl SizeFields {
                     .gap(px(5.))
                     .child(div().text_size(px(12.)).text_color(c.muted).child(label))
                     .child(
-                        ui::NumberControl::new(input, label, "pt")
+                        ::ui::NumberControl::new(input, label, "pt")
                             .invalid(invalid)
                             .range(
                                 self.frame.minimum[axis],

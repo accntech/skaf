@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::para::OBJ;
+use document::para::OBJ;
 
 fn inspect(edit: &mut Session) -> serde_json::Value {
     run(edit, "document.inspect", json!({}))
@@ -20,7 +20,7 @@ fn inspection_includes_sample_tables_and_reports_current_paragraph_style() {
 
 #[test]
 fn inspector_offsets_allow_selection_between_bookmarks_or_after_a_visible_field() {
-    let mut edit = Session::new(skaf_docs_model::Document::from_text("Start clause end"));
+    let mut edit = Session::new(document::Document::from_text("Start clause end"));
     run(&mut edit, "select.text", json!({"text":"clause"}));
     run(&mut edit, "insert.bookmark", json!({"name":"clause_bookmark"}));
     let result = inspect(&mut edit);
@@ -35,7 +35,7 @@ fn inspector_offsets_allow_selection_between_bookmarks_or_after_a_visible_field(
     assert_eq!(edit.selected_text(), "clause");
     assert!(row["len"].as_u64().unwrap() > "Start clause end".len() as u64);
 
-    let mut edit = Session::new(skaf_docs_model::Document::from_text("Results"));
+    let mut edit = Session::new(document::Document::from_text("Results"));
     run(&mut edit, "references.caption", json!({"label":"Table","text":"résumé"}));
     let result = inspect(&mut edit);
     let (index, caption) = result["blocks"].as_array().unwrap().iter().enumerate().find(|(_, row)| row["style"] == "Caption").unwrap();
@@ -53,7 +53,7 @@ fn inspector_offsets_allow_selection_between_bookmarks_or_after_a_visible_field(
 #[test]
 fn caret_moves_by_visual_lines_words_and_document_boundary() {
     let line = "data table";
-    let mut edit = Session::new(skaf_docs_model::Document::from_text(&format!("contents\n{line}")));
+    let mut edit = Session::new(document::Document::from_text(&format!("contents\n{line}")));
     run(&mut edit, "caret.down", json!({}));
     assert_eq!(edit.sel.drag.end.path.last(), 1);
     run(&mut edit, "caret.end", json!({}));
@@ -70,7 +70,7 @@ fn caret_moves_by_visual_lines_words_and_document_boundary() {
 
 #[test]
 fn text_selection_does_not_truncate_occurrence_numbers() {
-    let mut edit = Session::new(skaf_docs_model::Document::from_text("index index"));
+    let mut edit = Session::new(document::Document::from_text("index index"));
     run(&mut edit, "select.text", json!({"text":"index","occurrence":2}));
     let previous = (edit.sel.clone(), edit.undo_depth());
     for count in [1u64 << 32, 2u64 << 32].map(|n| n + 1) {

@@ -1,6 +1,6 @@
 //! Selection removal and revision handling shared by typing and commands.
 use super::{CmdError, Session, canvas, controls, local_offset_secs, now_iso, text};
-use skaf_docs_model::{Paragraph, PartKind, Path, Pos, Revision, RevisionKind, StoryRef};
+use document::{Paragraph, PartKind, Path, Pos, Revision, RevisionKind, StoryRef};
 use std::collections::{BTreeSet, HashSet};
 use std::ops::Range;
 

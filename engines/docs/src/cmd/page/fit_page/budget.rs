@@ -1,5 +1,5 @@
 //! Saved files may contain location maps or only unkeyed lists of values.
-use skaf_docs_model::{FitState, props::LineSpacing};
+use document::{FitState, props::LineSpacing};
 use std::collections::BTreeMap;
 
 pub(super) const EPS: f32 = 0.0001;

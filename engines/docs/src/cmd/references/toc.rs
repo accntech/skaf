@@ -1,6 +1,6 @@
 //! Create and refresh a contents field and its generated body paragraphs.
 use super::{CmdError, CmdResult, FieldCode, Selection, Session, TabAlign, TabLeader, TabStop, Value, delete_selection, p, sel_result};
-use skaf_docs_model::{Block, CharProps, FieldRange, InlineObject, Paragraph, Path, Pos, StoryRef, para::OBJ};
+use document::{Block, CharProps, FieldRange, InlineObject, Paragraph, Path, Pos, StoryRef, para::OBJ};
 use std::fmt::Write;
 mod outline;
 mod pagination;
@@ -350,7 +350,7 @@ pub fn update_toc(editor: &mut Session) -> Result<(), CmdError> {
 mod tests {
     use super::*;
     use serde_json::json;
-    use skaf_docs_model::{Document, para_block};
+    use document::{Document, para_block};
 
     fn region() -> Session {
         let mut doc = Document::new();
@@ -388,7 +388,7 @@ mod tests {
     fn bookmarked_toc_reopens_with_the_same_scope() {
         let mut e = region();
         e.run("references.toc", &json!({"bookmark":"PartA","pageNumbers":false,"hyperlinks":false})).unwrap();
-        let bytes = skaf_docs_docx::write(&e.doc).unwrap();
+        let bytes = docx::write(&e.doc).unwrap();
         let mut reopened = Session::new(crate::io::open_bytes("scoped.docx", &bytes).unwrap());
         update_toc(&mut reopened).unwrap();
         let (head, last) = toc_range(&reopened).unwrap();

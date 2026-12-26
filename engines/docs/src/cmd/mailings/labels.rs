@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
-use skaf_docs_model::props::{Align, Borders, CharProps, HeightRule, VAlign};
-use skaf_docs_model::{Block, Blocks, Document, Paragraph, Pos, Table, para_block};
+use document::props::{Align, Borders, CharProps, HeightRule, VAlign};
+use document::{Block, Blocks, Document, Paragraph, Pos, Table, para_block};
 
 use super::merge::Recipients;
 use super::{CmdError, CmdResult, SectionProps, Selection, Session, Value, json, p};
@@ -256,7 +256,7 @@ impl Sheet {
     /// Fill the final cell directly so no page template or placeholder
     /// paragraph is allocated for each populated address.
     fn table(&self, mut content: impl FnMut() -> Result<Blocks, CmdError>) -> Result<Table, CmdError> {
-        use skaf_docs_model::table::{Cell, Row};
+        use document::table::{Cell, Row};
         let mut table = Table { grid: self.across.sizes.clone(), rows: Vec::with_capacity(self.down.sizes.len()), ..Default::default() };
         table.props.fixed = true;
         table.props.style = None;

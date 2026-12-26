@@ -136,7 +136,7 @@ fn legacy_assignments_win_over_removals_while_bad_fields_are_ignored() {
 
 #[test]
 fn customize_keyboard_commands_return_changes_without_opening_the_dialog() {
-    let mut session = Session::new(skaf_docs_model::Document::new());
+    let mut session = Session::new(document::Document::new());
     let output = session
         .run("tools.customizeKeyboard", &json!({"assign":{"command":"format.italic","key":"Mod+B"},"key":"Mod+B","command":"format.italic"}))
         .unwrap();

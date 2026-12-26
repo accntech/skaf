@@ -1,6 +1,6 @@
 use super::*;
-use skaf_docs_model::props::PropChange;
-use skaf_docs_model::{Path, Revision};
+use document::props::PropChange;
+use document::{Path, Revision};
 
 const BODY: StoryRef = StoryRef::Body;
 
@@ -177,7 +177,7 @@ fn wrapped_fields_report_the_scope_limit_and_preserve_default_behavior() {
 
 #[test]
 fn an_ignored_field_in_a_matched_cell_does_not_mark_the_table_changed() {
-    use skaf_docs_model::table::{Cell, Row, Table};
+    use document::table::{Cell, Row, Table};
 
     let table_document = |code, value| {
         let mut doc = document_with_field(code, value);

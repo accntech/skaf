@@ -1,6 +1,6 @@
 use super::{CmdError, CmdResult, Session, Value, p, sel_result};
 use crate::Selection;
-use skaf_docs_model::{
+use document::{
     Block, CharProps, Document, InlineObject, Paragraph, Path, Pos, StoryRef,
     para::{OBJ, Wrap},
     props::NumRef,

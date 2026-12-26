@@ -1,6 +1,6 @@
 use std::borrow::Cow;
 
-use skaf_docs_model::{
+use document::{
     InlineObject, Pos, StoryRef,
     math::{Arg, MNode, Math, parse_linear, to_linear},
     math_edit::{self as me, MathPos},
@@ -8,7 +8,7 @@ use skaf_docs_model::{
 
 use crate::{CmdError, ImeEditOutcome, Session};
 
-pub(super) const MARKER: usize = skaf_docs_model::para::OBJ.len_utf8();
+pub(super) const MARKER: usize = document::para::OBJ.len_utf8();
 
 pub(super) struct Source<'a> {
     pub linear: &'a str,
@@ -158,7 +158,7 @@ pub(super) fn validate_depth(previous: &[MNode], nodes: &[MNode], position: &Pos
     const AVAILABLE: usize = 127 - 8;
     const TABLE_CONTAINERS: usize = 6;
     let table_overhead = position.path.depth().saturating_mul(TABLE_CONTAINERS);
-    let allowed = (skaf_docs_model::math::MAX_DEPTH / 2).min(AVAILABLE.saturating_sub(table_overhead) / 2);
+    let allowed = (document::math::MAX_DEPTH / 2).min(AVAILABLE.saturating_sub(table_overhead) / 2);
     let next = cost(nodes);
     if next > allowed && next >= cost(previous) {
         return Err(CmdError::Params("The equation exceeds the nesting limit.".into()));

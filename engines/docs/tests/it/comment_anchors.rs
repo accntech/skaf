@@ -1,7 +1,7 @@
 //! Hand-built Word packages with interleaved point and range comments.
+use document::{InlineObject, Path, Pos, StoryRef};
 use serde_json::{Value, json};
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{InlineObject, Path, Pos, StoryRef};
 
 enum Annotation {
     Point,
@@ -10,7 +10,7 @@ enum Annotation {
 use Annotation::{Point, Range};
 
 fn fixture(order: &[(u32, Annotation)]) -> Session {
-    use skaf_docs_archive::{Compression, Writer};
+    use archive::{Compression, Writer};
     use std::fmt::Write;
     let ns = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     let relationships = |kind: &str, target: &str| {

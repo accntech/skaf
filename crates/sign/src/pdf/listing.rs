@@ -538,7 +538,7 @@ struct WidgetPages {
 impl WidgetPages {
     fn read(doc: &Document) -> Self {
         let mut indices = Self::default();
-        for (index, reference) in skaf_annot::page_refs(doc).unwrap_or_default().into_iter().enumerate() {
+        for (index, reference) in annot::page_refs(doc).unwrap_or_default().into_iter().enumerate() {
             indices.pages.insert(reference, index);
             let object = doc.get(reference);
             let Some(entries) = object.as_dict().and_then(|dict| dict.get(b"Annots")) else { continue };
@@ -689,7 +689,7 @@ fn unread_fields() -> SignatureInfo {
 }
 
 /// A widget's `/MK /R` as a quarter turn (0, 90, 180 or 270); missing, malformed or not a
-/// multiple of 90 counts as 0, as `skaf-forms` reads it for the fields it draws.
+/// multiple of 90 counts as 0, as `forms` reads it for the fields it draws.
 pub(super) fn mk_rotation(doc: &Document, widget: &Dict) -> i64 {
     let rotation = widget.get(b"MK").and_then(|value| {
         resolved(doc, value, |appearance| {

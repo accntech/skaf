@@ -35,6 +35,8 @@ mod word;
 mod workspace;
 use workspace::{Tabs, View, Zoom};
 
+use ::ui::{Colors, col, icon, row};
+use ::ui::{color, home::Format as FileFormat};
 use anyhow::{Context as _, Result, anyhow, ensure};
 use commands::{ClosePlan, Command, Pick};
 use dialogs::{Dialog, Form, SettingsSection};
@@ -50,7 +52,6 @@ use preview::Preview;
 use skaf_pdf_engine::build_info::APP_NAME;
 use skaf_pdf_engine::render::PageText;
 use skaf_pdf_engine::{DocId, Document, Edit, Session};
-use skaf_ui::{color, home::Format as FileFormat};
 use std::{
     cell::Cell,
     collections::{BTreeSet, HashMap},
@@ -63,7 +64,6 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use ui::{Colors, col, icon, row};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 enum Tool {
@@ -96,7 +96,7 @@ struct Editor {
     words: word::Words,
     home_return: Option<navigation::OpenDocument>,
     tabs: Tabs,
-    document_strip: ui::documents::DocumentStrip,
+    document_strip: crate::ui::documents::DocumentStrip,
     prefs: Preferences,
     reading_history_save: Option<Task<()>>,
     quit_tabs: Option<Vec<(DocId, Option<PathBuf>)>>,
@@ -176,10 +176,10 @@ impl Editor {
         let left = prefs.reading.show_sidebar;
         let panel = prefs.reading.show_tools.then_some(Panel::Tools);
         let markup = markup::Markup::from_preferences(&prefs.editing);
-        let colors = ui::appearance::apply(&mut prefs, window, cx);
+        let colors = crate::ui::appearance::apply(&mut prefs, window, cx);
         cx.observe_window_appearance(window, |editor, window, cx| {
             if editor.prefs.follow_system {
-                editor.colors = ui::appearance::sync_system(&mut editor.prefs, window, cx);
+                editor.colors = crate::ui::appearance::sync_system(&mut editor.prefs, window, cx);
                 cx.notify();
             }
         })
@@ -187,8 +187,8 @@ impl Editor {
         Self::install_input_keys(window, cx);
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let page_input =
-            cx.new(|cx| InputState::new(window, cx).validate(|text, _| ui::digits_only(text)));
+        let page_input = cx
+            .new(|cx| InputState::new(window, cx).validate(|text, _| crate::ui::digits_only(text)));
         cx.subscribe_in(&page_input, window, Self::page_input_event)
             .detach();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find in document"));
@@ -461,9 +461,9 @@ actions!(
     ]
 );
 
-pub use skaf_ui::SolarIcons;
+pub use ::ui::SolarIcons;
 
-/// Open the editor after the launcher has called [`skaf_ui::init`].
+/// Open the editor after the launcher has called [`::ui::init`].
 /// Continue accepting files from the desktop after startup.
 pub fn open_window(
     cx: &mut App,

@@ -1,7 +1,7 @@
 //! Evaluate core properties and local bookmark references.
 use super::{FieldCode, InlineObject, NumFormat, Pos};
-use skaf_docs_layout::fields;
-use skaf_docs_model::{CoreProps, Document, Paragraph, Path, StoryRef};
+use layout::fields;
+use document::{CoreProps, Document, Paragraph, Path, StoryRef};
 
 enum Summary {
     Title,
@@ -173,7 +173,7 @@ mod tests {
         for key in ["finish", "other", "finish"] {
             assert!(line.insert_object(line.len(), InlineObject::BookmarkEnd { name: key.to_owned() }, &Default::default()).is_ok());
         }
-        assert_eq!(closing_offset(&line, 0, "finish"), Some(2 * skaf_docs_model::para::OBJ.len_utf8()));
+        assert_eq!(closing_offset(&line, 0, "finish"), Some(2 * document::para::OBJ.len_utf8()));
         assert_eq!(closing_offset(&line, 0, "missing"), None);
     }
 }

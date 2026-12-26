@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{BuildingBlock, PartKind, StoryRef, Table};
+use document::{BuildingBlock, PartKind, StoryRef, Table};
 
 fn run(app: &mut Session, cmd: &str, values: Value) -> Value {
     app.run(cmd, &values).unwrap_or_else(|err| panic!("{cmd}: {err}"))
@@ -69,7 +69,7 @@ fn spreadsheet_keeps_typed_cells_and_the_header() {
 #[test]
 fn invalid_cell_grids_and_oversized_csv_fail_before_edits() {
     use crate::cmd::insert::MAX_TABLE_ROWS;
-    use skaf_docs_model::table::MAX_COLS;
+    use document::table::MAX_COLS;
     let mut s = editor("intact");
     let initial = s.doc.clone();
     let depth = s.undo_depth();

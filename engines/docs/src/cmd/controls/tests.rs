@@ -1,7 +1,7 @@
 use std::{collections::HashSet, sync::Arc};
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document, Path, Pos, StoryRef,
     control::{ControlKind, ControlRange},
     props::{Rgb, TextColor},
@@ -170,8 +170,8 @@ fn editing_a_placeholder_keeps_undo_and_round_trip_behavior() {
         command(&mut editor, "edit.undo", json!({}));
     }
     assert_eq!(body(&editor), "City: Os");
-    let saved = skaf_docs_docx::write(&editor.doc).unwrap();
-    let opened = skaf_docs_docx::read(&saved).unwrap();
+    let saved = docx::write(&editor.doc).unwrap();
+    let opened = docx::read(&saved).unwrap();
     assert_eq!(opened.control_ranges(BODY)[0].control.tag, "city");
 }
 
@@ -261,8 +261,8 @@ fn form_controls_reopen_with_values_and_consistent_repeating_ids() {
     editor.doc.control_mut(&start).unwrap().id = Some(1_000_004);
     command(&mut editor, "developer.repeatingSection", json!({}));
 
-    let bytes = skaf_docs_docx::write(&editor.doc).unwrap();
-    let restored = skaf_docs_docx::read(&bytes).unwrap();
+    let bytes = docx::write(&editor.doc).unwrap();
+    let restored = docx::read(&bytes).unwrap();
     assert_eq!(restored.plain_text(BODY), body(&editor));
     let mut ids = HashSet::new();
     let kinds: HashSet<_> = restored

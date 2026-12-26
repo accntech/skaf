@@ -1,7 +1,7 @@
 //! Alignment should always consume the complete input, even if only the
 //! first window fits the remaining work budget.
 use super::*;
-use skaf_docs_model::{Path, Revision, StoryRef};
+use document::{Path, Revision, StoryRef};
 fn replay<T: Eq + std::fmt::Debug>(a: &[T], b: &[T], funds: &mut u64) -> Vec<Op> {
     let script = lcs_ops(a, b, funds);
     let mut i = 0;
@@ -307,7 +307,7 @@ fn separately_formatted_tabs_keep_their_own_style_when_whitespace_is_ignored() {
         let _ = row(d).format(0, 4, &|c| c.bold = Some(true));
         let _ = row(d).format(4, 5, &|c| c.italic = Some(true));
     }
-    let _ = row(&mut new).format(3, 4, &|c| c.underline = Some(skaf_docs_model::props::Underline::Single));
+    let _ = row(&mut new).format(3, 4, &|c| c.underline = Some(document::props::Underline::Single));
     let mut app = formatted(old, &new);
     app.run("review.rejectAll", &json!({})).unwrap();
     let p = first(&app);

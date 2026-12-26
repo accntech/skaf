@@ -4,8 +4,8 @@ use super::arrange::{MAX_OFFSET, move_object, unalign};
 use super::availability::{FROZEN, INK_GROUP, holds_ink, movable_story};
 use super::select::{min_size, object_ref, object_selection, picked_objects, select_object, selected, shown_members};
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Session, Spin, StoryRef, Value, Wrap, json, sel_result};
-use skaf_docs_geom::Rect;
-use skaf_docs_model::{
+use units::Rect;
+use document::{
     CharProps,
     para::{GroupChild, MAX_GROUP_CHILDREN, OBJ, RelSize},
 };
@@ -175,7 +175,7 @@ impl GroupSizing {
         };
         let options = editor.view_layout_options();
         let scale = |share: RelSize, width| {
-            let base = skaf_docs_layout::share_base_on(&editor.doc, page, section, &options, share.from, width);
+            let base = layout::share_base_on(&editor.doc, page, section, &options, share.from, width);
             (share, base)
         };
         Self {

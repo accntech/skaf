@@ -321,7 +321,7 @@ impl Preview {
             {
                 continue;
             } else {
-                skaf_ui::raster_bgra(out.width, out.height, out.bgra).map_err(|err| err.to_string())
+                ::ui::raster_bgra(out.width, out.height, out.bgra).map_err(|err| err.to_string())
             };
             let image = match raster {
                 Ok(image) => image,

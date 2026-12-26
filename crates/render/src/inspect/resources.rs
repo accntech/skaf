@@ -227,12 +227,8 @@ impl<'a> Inspector<'a> {
                 };
                 let flags = desc.and_then(|d| self.item(d, b"Flags")).and_then(|v| u32::try_from(v.as_i64().ok()?).ok()).unwrap_or_default();
                 let ordering = cid.and_then(|d| self.child(d, b"CIDSystemInfo")).and_then(|d| self.text(d, b"Ordering"));
-                let choice = skaf_fonts::fallback::substitute(&skaf_fonts::fallback::Request {
-                    base_font: &name,
-                    flags,
-                    embedded,
-                    ordering: ordering.as_deref(),
-                });
+                let choice =
+                    fonts::fallback::substitute(&fonts::fallback::Request { base_font: &name, flags, embedded, ordering: ordering.as_deref() });
                 let substitution = if choice.why.is_faithful() { None } else { Some(choice.why.note().to_string()) };
                 out.push(FontInfo { name, kind, encoding, embedded, subset, substitute: choice.face_name(), substitution });
             }

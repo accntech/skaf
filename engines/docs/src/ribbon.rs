@@ -433,8 +433,8 @@ impl<'de> Deserialize<'de> for RibbonLayout {
 
 #[cfg(test)]
 mod tests {
+    use document::Document;
     use serde_json::json;
-    use skaf_docs_model::Document;
 
     use super::*;
 

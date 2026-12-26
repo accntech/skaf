@@ -7,8 +7,8 @@
 //! as a screen profile, not accepted as a press condition.
 
 use craft_pdf::cos::Document;
-use skaf_edit::PageImage;
-use skaf_preflight::{Issue, Level};
+use edit::PageImage;
+use preflight::{Issue, Level};
 
 use crate::Document as OpenDocument;
 
@@ -168,21 +168,21 @@ impl OpenDocument {
 impl OpenDocument {
     /// The inks the document names and the pages whose resources name each. `None` when there
     /// is no object graph to read. Reads the file and does not edit it.
-    pub fn inks(&self) -> Option<skaf_preflight::InkList> {
+    pub fn inks(&self) -> Option<preflight::InkList> {
         let doc = &self.editor.as_ref()?.cos;
-        Some(skaf_preflight::inks(doc, &skaf_model::pages(doc)))
+        Some(preflight::inks(doc, &model::pages(doc)))
     }
 }
 
 fn inspect(doc: &Document) -> PrintReadiness {
-    let declared = skaf_preflight::declared(doc);
-    let pdfa_issues = skaf_preflight::verify(doc, Level::A2b);
+    let declared = preflight::declared(doc);
+    let pdfa_issues = preflight::verify(doc, Level::A2b);
     let fonts_not_embedded = pdfa_issues
         .iter()
         .filter(|issue| issue.pattern.contains("isn't embedded") || issue.pattern == "A font isn't embedded")
         .map(|issue| issue.value.clone().unwrap_or_else(|| "unnamed font".into()))
         .collect();
-    let model_pages = skaf_model::pages(doc);
+    let model_pages = model::pages(doc);
     let pages = page_reports(doc, &model_pages);
     let (images, resolution_unknown) = image_reports(doc, &model_pages);
     let overprint = overprint::overprint_use(doc, &model_pages);
@@ -323,8 +323,8 @@ fn overprint_finding(overprint: &Overprint) -> Option<Finding> {
     })
 }
 
-fn page_reports(doc: &Document, pages: &[skaf_model::Page]) -> Vec<PageBoxes> {
-    let boxes = skaf_organize::page_boxes(doc).unwrap_or_default();
+fn page_reports(doc: &Document, pages: &[model::Page]) -> Vec<PageBoxes> {
+    let boxes = organize::page_boxes(doc).unwrap_or_default();
     pages
         .iter()
         .enumerate()
@@ -350,13 +350,13 @@ fn page_reports(doc: &Document, pages: &[skaf_model::Page]) -> Vec<PageBoxes> {
 }
 
 /// The images drawn on each page, and how many placements had no measurable resolution.
-fn image_reports(doc: &Document, pages: &[skaf_model::Page]) -> (Vec<DrawnImage>, usize) {
+fn image_reports(doc: &Document, pages: &[model::Page]) -> (Vec<DrawnImage>, usize) {
     let mut out = Vec::new();
     let mut unknown = 0usize;
     let mut seen = std::collections::HashSet::new();
     for (i, page) in pages.iter().enumerate() {
         let page_no = (i + 1) as u32;
-        if let Ok(placed) = skaf_edit::page_images(doc, i) {
+        if let Ok(placed) = edit::page_images(doc, i) {
             for mut image in placed {
                 // Both resolution and dimensions are measured in physical page units.
                 image.matrix = image.matrix.map(|v| v * page.user_unit(doc));
@@ -377,7 +377,7 @@ fn image_reports(doc: &Document, pages: &[skaf_model::Page]) -> (Vec<DrawnImage>
         }
         // Images drawn inside a form XObject are not listed above. Their resolution is the
         // lowest-ppi use on this page, which is what the optimizer already measures.
-        for (object, image) in skaf_optimize::image_measurements(doc, &[page.obj]) {
+        for (object, image) in optimize::image_measurements(doc, &[page.obj]) {
             unknown = unknown.saturating_add(image.unmeasurable);
             // Every measurable direct use is already listed. Deduplicate by its origin,
             // not PPI: the two walkers can round composed transforms differently. A selected
@@ -616,7 +616,7 @@ mod tests {
             assert_eq!(report.images.len(), 1);
             assert!((report.images[0].ppi - 0.8).abs() < 1e-9);
             assert_eq!(report.resolution_unknown, 1);
-            assert_eq!(skaf_optimize::effective_resolutions(&doc, &[p])[&img], 0.0);
+            assert_eq!(optimize::effective_resolutions(&doc, &[p])[&img], 0.0);
         }
     }
 

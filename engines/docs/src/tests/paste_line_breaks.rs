@@ -1,7 +1,7 @@
 use crate::Session;
+use document::{Document, StoryRef};
+use formats::html::keep_text_breaks;
 use serde_json::{Value, json};
-use skaf_docs_formats::html::keep_text_breaks;
-use skaf_docs_model::{Document, StoryRef};
 
 struct Example<'a> {
     html: &'a str,

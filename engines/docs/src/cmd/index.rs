@@ -6,8 +6,8 @@ use cmd::{
     references::{self, FieldCode},
 };
 use serde_json::{Value, json};
-use skaf_docs_layout::{DocLayout, Placed, ViewMode, para::ClKind};
-use skaf_docs_model::{
+use layout::{DocLayout, Placed, ViewMode, para::ClKind};
+use document::{
     InlineObject, Paragraph, Path, Pos, StoryRef,
     collate::{SortKey, heading_letter, sort_key},
     para::OBJ,
@@ -502,7 +502,7 @@ pub fn rebuild_from(s: &mut Session, i: usize, selected: Option<TabLeader>, inst
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{Document, PartKind};
+    use document::{Document, PartKind};
     fn example() -> Session {
         Session::new(Document::from_text("River bank\nriver\nRiver path\nEstuary"))
     }

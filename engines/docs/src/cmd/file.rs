@@ -3,7 +3,7 @@
 use crate::{CmdError, CmdResult, CommandSpec, Session, cmd, io, p};
 use cmd::md_source::{self, FileText};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, StoryRef};
+use document::{Document, StoryRef};
 use std::path::Path;
 
 mod output;
@@ -123,7 +123,7 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
         } else {
             s.set_document(file.doc);
         }
-        let zoom = s.doc.settings.zoom.or_else(|| s.view.fit.is_empty().then_some(skaf_docs_model::Zoom::Fixed(100)));
+        let zoom = s.doc.settings.zoom.or_else(|| s.view.fit.is_empty().then_some(document::Zoom::Fixed(100)));
         if let Some(settings) = zoom {
             cmd::view::restore_zoom(s, settings);
         }

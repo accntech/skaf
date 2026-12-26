@@ -733,7 +733,7 @@ impl Editor {
         });
         if drawing {
             let [properties, _, layers] = triggers;
-            return ui::tabs::weighted_segmented(
+            return ::ui::tabs::weighted_segmented(
                 ("word-drawing-tabs", document),
                 tab.drawing_title(),
                 usize::from(tab.picture.view == PictureView::Layers),
@@ -745,7 +745,7 @@ impl Editor {
             .mx(px(14.))
             .mb(px(6.));
         }
-        ui::tabs::weighted_segmented(
+        ::ui::tabs::weighted_segmented(
             ("word-picture-tabs", document),
             tab.drawing_title(),
             tab.picture.view as usize,
@@ -915,7 +915,7 @@ impl Editor {
                         Alt => "",
                     };
                     let input_state = input.clone();
-                    ui::NumberControl::new(input, label, unit)
+                    ::ui::NumberControl::new(input, label, unit)
                         .invalid(invalid)
                         .enabled(enabled)
                         .height(px(32.))
@@ -1259,7 +1259,7 @@ impl Editor {
                     })
                     .child(
                         div().px(px(6.)).child(
-                            ui::Checkbox::new(
+                            ::ui::Checkbox::new(
                                 "word-picture-decorative",
                                 "Mark as decorative",
                                 decorative,

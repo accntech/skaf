@@ -1,12 +1,12 @@
 //! Search the installed families without changing the Word selection until confirmation.
 use super::*;
+use ::ui::choice;
 use gpui_base::actions::{Confirm, SelectDown, SelectUp};
 use gpui_component::{ActiveTheme as _, menu::MenuSurfaces, popover::Popover, scroll::Scrollbar};
 use nucleo_matcher::{
     Matcher, Utf32String,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
 };
-use skaf_ui::choice;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 const INSET: Pixels = choice::INSET;
@@ -175,7 +175,7 @@ impl FontPicker {
     }
 
     fn option(&self, ix: usize, w: &mut Window, cx: &Context<Self>) -> Stateful<Div> {
-        let c = ui::palette(cx);
+        let c = ::ui::palette(cx);
         let matched = &self.list.matches[ix];
         let name = self.list.families[matched.index].name.clone();
         let current = name.eq_ignore_ascii_case(&self.list.current);
@@ -233,7 +233,7 @@ impl FontPicker {
             .text_size(px(13.))
             .text_color(c.fg)
             .child(
-                ui::surface::face(fill, outline)
+                ::ui::surface::face(fill, outline)
                     .inset_0()
                     .when(ix == self.active, |s| {
                         s.debug_selector(|| "word-font-active".into())
@@ -264,10 +264,10 @@ impl FontPicker {
 
 impl Render for FontPicker {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let c = ui::palette(cx);
+        let c = ::ui::palette(cx);
         let count = self.list.matches.len();
-        let field = ui::field(&self.query, false, |input| {
-            ui::input_height(input, SEARCH_HEIGHT)
+        let field = ::ui::field(&self.query, false, |input| {
+            ::ui::input_height(input, SEARCH_HEIGHT)
                 .aria_label("Search fonts")
                 .prefix(icon("search", 16.).text_color(c.muted))
                 .cleanable(true)
@@ -276,7 +276,7 @@ impl Render for FontPicker {
             - toolbar::BACK_HEIGHT
             - INSET * 2.
             - SEARCH_HEIGHT
-            - px(2. * ui::FIELD_GUTTER);
+            - px(2. * ::ui::FIELD_GUTTER);
         // Center the current family with a whole number of rows on either side.
         let capacity = available.min(w.viewport_size().height * 0.55) / ROW_HEIGHT;
         let rows = 1. + 2. * ((capacity - 1.) / 2.).floor().clamp(0., 5.);
@@ -335,7 +335,7 @@ impl Render for FontPicker {
                             .role(Role::ListBox)
                             .aria_label("Font family")
                             .h(ROW_HEIGHT * rows.min(count as f32))
-                            .child(skaf_ui::smooth_scroll_with(items, scroll))
+                            .child(::ui::smooth_scroll_with(items, scroll))
                             .child(scrollbar),
                     )
                 },
@@ -387,7 +387,7 @@ pub(super) fn new_picker(
     cx.new(|cx| FontPicker::new(fonts, panel, w, cx))
 }
 
-pub(super) fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div {
+pub(super) fn panel(picker: &Picker, back: Option<::ui::Button>, cx: &App) -> Div {
     let header = row()
         .h(toolbar::BACK_HEIGHT)
         .gap(px(4.))
@@ -395,7 +395,7 @@ pub(super) fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div 
         .children(back)
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
-        .text_color(ui::palette(cx).fg)
+        .text_color(::ui::palette(cx).fg)
         .child("Font family");
     toolbar::picker_panel(col().child(header).child(picker.clone()), INSET, None, cx)
 }
@@ -403,7 +403,7 @@ pub(super) fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div 
 pub(super) fn in_menu(
     popup: Popover,
     picker: &Picker,
-    back: ui::Button,
+    back: ::ui::Button,
     cx: &Context<Editor>,
 ) -> Popover {
     popup
@@ -429,7 +429,7 @@ pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<
 }
 
 pub(super) fn popover(
-    trigger: ui::Button,
+    trigger: ::ui::Button,
     tab: &WordTab,
     current: String,
     in_panel: bool,

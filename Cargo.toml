@@ -19,7 +19,7 @@ url = "2"
 env_logger = { version = "0.11", default-features = false, optional = true }
 skaf-pdf-engine.workspace = true
 skaf-pdf.workspace = true
-skaf-ui.workspace = true
+ui.workspace = true
 
 [profile.dev]
 debug = 0
@@ -31,10 +31,10 @@ opt-level = 1
 
 # Preserve the small stack frames used by bounded PDF object traversal and
 # FormCalc evaluation now that both crates are local workspace members.
-[profile.dev.package.skaf-organize]
+[profile.dev.package.organize]
 opt-level = 1
 
-[profile.dev.package.skaf-js]
+[profile.dev.package.js]
 opt-level = 1
 
 # The combined Docs and PDF desktop binary also needs smaller unwind tables.
@@ -43,37 +43,37 @@ opt-level = 1
 
 # Preserve the former dependency optimization level for the local Docs crates
 # to keep the desktop binary's unwind tables small.
-[profile.dev.package.skaf-docs-docbin]
+[profile.dev.package.docbin]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-docx]
+[profile.dev.package.docx]
 opt-level = 1
 
 [profile.dev.package.skaf-docs-engine]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-fonts]
+[profile.dev.package.font-store]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-formats]
+[profile.dev.package.formats]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-geom]
+[profile.dev.package.units]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-layout]
+[profile.dev.package.layout]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-model]
+[profile.dev.package.document]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-pdf]
+[profile.dev.package.pdf-export]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-proof]
+[profile.dev.package.proof]
 opt-level = 1
 
-[profile.dev.package.skaf-docs-render]
+[profile.dev.package.page-render]
 opt-level = 1
 
 [profile.dev.package.hayro]
@@ -85,11 +85,11 @@ hayro = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557
 hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-hayro-cmap = { path = "vendor/skaf-cmap-compat" }
-hayro-postscript = { path = "vendor/skaf-postscript-compat" }
-lopdf = { path = "vendor/lopdf" }
-vello_common = { path = "vendor/vello_common" }
-vello_cpu = { path = "vendor/vello_cpu" }
+hayro-cmap = { path = "vendor/compat/cmap" }
+hayro-postscript = { path = "vendor/compat/postscript" }
+lopdf = { path = "vendor/forks/lopdf" }
+vello_common = { path = "vendor/forks/vello_common" }
+vello_cpu = { path = "vendor/forks/vello_cpu" }
 
 # Keep GPUI and its platform crates together. See vendor/MAINTENANCE.md.
 gpui = { git = "https://github.com/zed-industries/gpui", rev = "5c1b0816df924172b8130752ab0aec4a1bfc09a2" }
@@ -104,17 +104,17 @@ nexaccess-atspi-proxies = { path = "vendor/.prepared/nexaccess-atspi-proxies" }
 accesskit_unix = { path = "vendor/.prepared/accesskit_unix" }
 
 [patch."https://github.com/storytold/craft-libs"]
-craft-stream-codecs = { path = "vendor/skaf-stream-codecs-compat" }
-craft-dds = { path = "vendor/skaf-dds-compat" }
-craft-jpeg = { path = "vendor/skaf-jpeg-compat" }
-craft-tiff = { path = "vendor/skaf-tiff-compat" }
-craft-host = { path = "vendor/skaf-print-jobs" }
-craft-plist = { path = "vendor/skaf-cups-plist" }
-craft-color = { path = "vendor/skaf-color-compat" }
-craft-color-transform = { path = "vendor/skaf-color-transform-compat" }
+craft-stream-codecs = { path = "vendor/compat/stream-codecs" }
+craft-dds = { path = "vendor/compat/dds" }
+craft-jpeg = { path = "vendor/compat/jpeg" }
+craft-tiff = { path = "vendor/compat/tiff" }
+craft-host = { path = "vendor/compat/print-jobs" }
+craft-plist = { path = "vendor/compat/cups-plist" }
+craft-color = { path = "vendor/compat/color" }
+craft-color-transform = { path = "vendor/compat/color-transform" }
 craft-metadata = { path = "vendor/.prepared/craft-metadata" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
-craft-xml = { path = "crates/docs-xml/compat" }
+craft-xml = { path = "vendor/compat/xml" }
 
 [workspace]
 members = ["engines/*", "crates/*", "editors/*"]
@@ -145,58 +145,58 @@ gpui-component = "1.0.0"
 gpui-base = { version = "1.0.0", default-features = false }
 gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", "x11", "wayland"] }
 async-channel = "2"
-skaf-ui = { path = "crates/ui" }
+ui = { path = "crates/ui" }
 skaf-pdf = { path = "editors/pdf" }
 skaf-docs = { path = "editors/docs" }
 skaf-sheets = { path = "editors/sheets" }
 skaf-slides = { path = "editors/slides" }
-skaf-docs-model = { path = "crates/docs-model" }
-skaf-docs-reader-model = { path = "crates/docs-model/reader" }
-skaf-docs-proof = { path = "crates/docs-proof" }
-skaf-docs-docbin = { path = "crates/docs-docbin" }
-skaf-docs-docx = { path = "crates/docs-docx" }
+document = { path = "crates/document" }
+document-reader = { path = "crates/document/reader" }
+proof = { path = "crates/proof" }
+docbin = { path = "crates/docbin" }
+docx = { path = "crates/docx" }
 skaf-docs-engine = { path = "engines/docs" }
-skaf-docs-fonts = { path = "crates/docs-fonts" }
-skaf-docs-formats = { path = "crates/docs-formats", default-features = false }
-skaf-docs-geom = { path = "crates/docs-geom" }
-skaf-docs-layout = { path = "crates/docs-layout" }
-skaf-docs-pdf = { path = "crates/docs-pdf" }
-skaf-docs-render = { path = "crates/docs-render" }
+font-store = { path = "crates/font-store" }
+formats = { path = "crates/formats", default-features = false }
+units = { path = "crates/units" }
+layout = { path = "crates/layout" }
+pdf-export = { path = "crates/pdf-export" }
+page-render = { path = "crates/page-render" }
 skaf-pdf-engine = { path = "engines/pdf" }
-skaf-a11y = { path = "crates/a11y" }
-skaf-annot = { path = "crates/annot" }
-skaf-audit = { path = "crates/audit" }
-skaf-compare = { path = "crates/compare" }
-skaf-create = { path = "crates/create" }
-skaf-edit = { path = "crates/edit" }
-skaf-export = { path = "crates/export" }
-skaf-fonts = { path = "crates/fonts" }
-skaf-forms = { path = "crates/forms" }
-skaf-geom = { path = "crates/geom" }
-skaf-js = { path = "crates/js" }
-skaf-measure = { path = "crates/measure" }
-skaf-model = { path = "crates/model" }
-skaf-ocr = { path = "crates/ocr" }
-skaf-optimize = { path = "crates/optimize" }
-skaf-oracle = { path = "crates/oracle" }
-skaf-organize = { path = "crates/organize" }
-skaf-prc-render = { path = "crates/prc-render" }
-skaf-preflight = { path = "crates/preflight" }
-skaf-print = { path = "crates/print" }
-skaf-redact = { path = "crates/redact" }
-skaf-render = { path = "crates/render" }
-skaf-sign = { path = "crates/sign" }
-skaf-testkit = { path = "crates/testkit" }
-skaf-xfa = { path = "crates/xfa" }
-skaf-xfdf = { path = "crates/xfdf" }
+a11y = { path = "crates/a11y" }
+annot = { path = "crates/annot" }
+audit = { path = "crates/audit" }
+compare = { path = "crates/compare" }
+create = { path = "crates/create" }
+edit = { path = "crates/edit" }
+export = { path = "crates/export" }
+fonts = { path = "crates/fonts" }
+forms = { path = "crates/forms" }
+geom = { path = "crates/geom" }
+js = { path = "crates/js" }
+measure = { path = "crates/measure" }
+model = { path = "crates/model" }
+ocr = { path = "crates/ocr" }
+optimize = { path = "crates/optimize" }
+oracle = { path = "crates/oracle" }
+organize = { path = "crates/organize" }
+prc-render = { path = "crates/prc-render" }
+preflight = { path = "crates/preflight" }
+print = { path = "crates/print" }
+redact = { path = "crates/redact" }
+render = { path = "crates/render" }
+sign = { path = "crates/sign" }
+testkit = { path = "crates/testkit" }
+xfa = { path = "crates/xfa" }
+xfdf = { path = "crates/xfdf" }
 
 craft-print = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-cms = { path = "vendor/skaf-cms-compat" }
+craft-cms = { path = "vendor/compat/cms" }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29", features = ["cos", "crypt", "filters", "fonts", "content"] }
 craft-xml = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-tiff = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-jpeg = { path = "vendor/skaf-jpeg-compat" }
+craft-jpeg = { path = "vendor/compat/jpeg" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro = "0.7.1"
 hayro-syntax = "0.7.2"

@@ -564,7 +564,7 @@ fn forbidden_annotations_leave_their_page_together() {
     let mut doc = build(&refs, "");
     let r = convert(&mut doc, Level::A2b).unwrap();
     assert!(r.fixed.iter().any(|f| f.starts_with(&format!("{n}: removed multimedia"))), "{:?}", r.fixed);
-    let left = skaf_model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().map(Vec::len));
+    let left = model::pages(&doc)[0].dict.get(b"Annots").and_then(|a| doc.resolve(a).as_array().map(Vec::len));
     assert_eq!(left, Some(1));
 }
 
@@ -2366,7 +2366,7 @@ fn pages_sharing_a_form_read_it_once() {
     }
     let objs: Vec<&str> = objs.iter().map(String::as_str).collect();
     let doc = build(&objs, "");
-    let list = skaf_model::pages(&doc);
+    let list = model::pages(&doc);
     let mut shared = transparency::Shared::default();
     let reads: Vec<usize> = list.iter().map(|p| transparency::page_reads(&doc, &p.dict, &mut shared)).collect();
     assert!(reads.first().is_some_and(|&n| n > 200), "the first page reads the chain: {reads:?}");

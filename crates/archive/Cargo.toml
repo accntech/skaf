@@ -1,0 +1,19 @@
+[package]
+name = "archive"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Bounded ZIP package access for Skaf document formats"
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+memchr = "2"
+thiserror = "2"
+zip = { version = "9.9.0", default-features = false, features = ["deflate-flate2"] }

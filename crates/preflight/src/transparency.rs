@@ -391,7 +391,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Group << /S /Transparency /CS [/CalRGB << /WhitePoint [0.9505 1 1.089] >>] >> /Resources << /ExtGState << /G0 << /SMask << /Type /Mask /S /Luminosity /G 4 0 R >> >> >> >> >>",
             "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Resources << /ExtGState << /G1 << /BM /MaskCustom >> >> >> /Length 0 >>\nstream\n\nendstream",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         let painting = page_painting(&doc, &page.dict, &mut Shared::default());
         assert!(painting.transparency);
         assert_eq!(painting.unknown_blend_modes, ["MaskCustom"]);
@@ -409,7 +409,7 @@ mod tests {
             "<< /Type /XObject /Subtype 5 0 R /Width 1 /Height 1 /SMaskInData 1 /Length 0 >>\nstream\n\nendstream",
             "/Image",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         assert!(page_painting(&doc, &page.dict, &mut Shared::default()).transparency);
 
         // Indirect `/Transparency` group kind `/S` on a form XObject.
@@ -420,7 +420,7 @@ mod tests {
             "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S 5 0 R >> /Length 0 >>\nstream\n\nendstream",
             "/Transparency",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         assert!(page_painting(&doc, &page.dict, &mut Shared::default()).transparency);
 
         // Indirect `/Type3` subtype on a font with translucent resources and an unknown blend mode.
@@ -431,7 +431,7 @@ mod tests {
             "<< /Type /Font /Subtype 5 0 R /Resources << /ExtGState << /G << /ca 0.5 /BM /T3Mode >> >> >> >>",
             "/Type3",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         let painting = page_painting(&doc, &page.dict, &mut Shared::default());
         assert!(painting.transparency);
         assert_eq!(painting.unknown_blend_modes, ["T3Mode"]);
@@ -455,7 +455,7 @@ mod tests {
             ),
             "/DeviceRGB",
         ]);
-        let pages = skaf_model::pages(&doc);
+        let pages = model::pages(&doc);
         assert!(page_names_blending_space(&doc, &pages[0].dict));
         assert!(page_names_blending_space(&doc, &pages[1].dict));
         assert!(!page_names_blending_space(&doc, &pages[2].dict));
@@ -470,7 +470,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Fm 4 0 R >> >> >>",
             "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency >> /Length 0 >>\nstream\n\nendstream",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         assert!(page_painting(&doc, &page.dict, &mut Shared::default()).transparency);
         assert!(!crate::page_uses_transparency(&doc, &page.dict));
 
@@ -481,7 +481,7 @@ mod tests {
             "<< /Type /Page /Parent 2 0 R /Resources << /XObject << /Fm 4 0 R >> >> >>",
             "<< /Type /XObject /Subtype /Form /BBox [0 0 10 10] /Group << /S /Transparency >> /Resources << /ExtGState << /G << /ca 0.5 >> >> >> /Length 0 >>\nstream\n\nendstream",
         ]);
-        let page = &skaf_model::pages(&doc)[0];
+        let page = &model::pages(&doc)[0];
         assert!(crate::page_uses_transparency(&doc, &page.dict));
     }
 }

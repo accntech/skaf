@@ -4,7 +4,7 @@ use super::paths::{child, read_input, unused, write_atomic};
 use super::{Arc, Automation, CombineSource, Edit, Path, PathBuf, Value, json};
 
 use super::printing::bad;
-use skaf_organize::{FieldConflicts, SplitBy};
+use organize::{FieldConflicts, SplitBy};
 use skaf_pdf_engine::{BoxSpec, ImagePage, ImageResolution, PageBox, SourceKind, Transition, TransitionSpec};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};

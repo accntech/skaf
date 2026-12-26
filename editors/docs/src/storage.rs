@@ -191,7 +191,7 @@ fn sensitive_package(bytes: &[u8]) -> Result<(bool, bool, bool)> {
 }
 
 fn sensitive_compound_file(bytes: &[u8]) -> Result<bool> {
-    let file = skaf_docs_compound::CompoundFile::open(bytes)?;
+    let file = compound::CompoundFile::open(bytes)?;
     Ok(file.walk().iter().any(|&id| {
         file.entry(id).is_some_and(|entry| {
             ["Macros", "VBA", "\u{5}DigitalSignature", "_VBA_PROJECT_CUR"]
@@ -277,7 +277,7 @@ impl Storage {
         );
         let (sensitive, write_protection, strict) = if bytes.starts_with(b"PK\x03\x04") {
             sensitive_package(bytes).context("Invalid Word package.")?
-        } else if skaf_docs_compound::sniff(bytes) {
+        } else if compound::sniff(bytes) {
             (sensitive_compound_file(bytes)?, false, false)
         } else if package(ext) {
             anyhow::bail!("Invalid Word package.");

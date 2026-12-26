@@ -1,7 +1,7 @@
 //! Exercise the command boundary with valid, missing and malformed comment IDs.
+use document::{Document, InlineObject, Path, StoryRef};
 use serde_json::{Value, json};
 use skaf_docs_engine::{CmdError, Session};
-use skaf_docs_model::{Document, InlineObject, Path, StoryRef};
 
 fn make_session(near: bool) -> Session {
     let mut app = Session::new(Document::from_text("Agenda for revision"));
@@ -20,9 +20,9 @@ fn make_session(near: bool) -> Session {
 }
 
 fn compare_saved(expected: &Document) {
-    let mut file = skaf_docs_docx::write(expected).unwrap();
+    let mut file = docx::write(expected).unwrap();
     for pass in 0..2 {
-        let saved = skaf_docs_docx::read(&file).unwrap();
+        let saved = docx::read(&file).unwrap();
         assert_eq!(saved.plain_text(StoryRef::Body), expected.plain_text(StoryRef::Body));
         assert_eq!(saved.comments.len(), expected.comments.len());
         for (source, copy) in expected.comments.values().zip(saved.comments.values()) {
@@ -34,7 +34,7 @@ fn compare_saved(expected: &Document) {
             assert_eq!(saved.plain_text(StoryRef::part(copy.part)), expected.plain_text(StoryRef::part(source.part)));
         }
         if pass == 0 {
-            file = skaf_docs_docx::write(&saved).unwrap()
+            file = docx::write(&saved).unwrap()
         }
     }
 }

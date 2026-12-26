@@ -22,7 +22,7 @@ fn capture_form_studio() -> anyhow::Result<()> {
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
-            std::sync::Arc::new(skaf_ui::SolarIcons),
+            std::sync::Arc::new(::ui::SolarIcons),
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {

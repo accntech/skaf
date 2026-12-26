@@ -1,7 +1,7 @@
 //! Three-column presets remain editable in the section's header or footer.
+use document::{Document, Path, Pos, StoryRef, props::Align};
 use serde_json::json;
 use skaf_docs_engine::Session;
-use skaf_docs_model::{Document, Path, Pos, StoryRef, props::Align};
 
 const BODY: &str = "Body text";
 const COLUMNS: [(&str, Align); 3] = [("Left text", Align::Left), ("Middle text", Align::Center), ("Right text", Align::Right)];
@@ -106,8 +106,8 @@ fn three_columns_are_borderless_cells_with_the_story_style_and_section_width() {
             preset.check_cells(&session.doc, width, true);
             let mut restored = session.doc;
             for _ in 0..2 {
-                let archive = skaf_docs_docx::write(&restored).expect("save the three aligned cells");
-                restored = skaf_docs_docx::read(&archive).expect("reopen a three-column story");
+                let archive = docx::write(&restored).expect("save the three aligned cells");
+                restored = docx::read(&archive).expect("reopen a three-column story");
                 preset.check_cells(&restored, width, true);
             }
         }

@@ -1,7 +1,7 @@
 //! Minimal PresentationML package with one shared blank layout.
 use super::{Zip, emu, image_mime};
-use skaf_docs_xml::{DECL, esc};
 use std::fmt::Write;
+use xml_tree::{DECL, esc};
 pub(super) const NS: &str = r#"xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships""#;
 pub(super) const TREE: &str = r#"<p:spTree><p:nvGrpSpPr><p:cNvPr id="1" name=""/><p:cNvGrpSpPr/><p:nvPr/></p:nvGrpSpPr><p:grpSpPr/>"#;
 const OFFICE: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relationships";

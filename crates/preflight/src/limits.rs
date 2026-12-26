@@ -86,15 +86,10 @@ fn resolve<T>(doc: &Document, object: &Object, read: impl FnOnce(&Object) -> T) 
 
 #[cfg(test)]
 fn exceeded(doc: &Document, objects: &[(ObjRef, Arc<Object>)], content: &HashSet<ObjRef>) -> Exceeded {
-    exceeded_on_pages(doc, objects, content, &skaf_model::pages(doc))
+    exceeded_on_pages(doc, objects, content, &model::pages(doc))
 }
 
-pub(crate) fn exceeded_on_pages(
-    doc: &Document,
-    objects: &[(ObjRef, Arc<Object>)],
-    content: &HashSet<ObjRef>,
-    pages: &[skaf_model::Page],
-) -> Exceeded {
+pub(crate) fn exceeded_on_pages(doc: &Document, objects: &[(ObjRef, Arc<Object>)], content: &HashSet<ObjRef>, pages: &[model::Page]) -> Exceeded {
     let mut found = Exceeded::default();
     found.inspect(Visit::Dictionary(doc.trailer()));
     for (_, object) in objects {

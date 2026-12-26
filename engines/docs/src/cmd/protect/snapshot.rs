@@ -1,7 +1,7 @@
 //! A transaction compares a view of the frozen text and structures. Entries
 //! borrow their data from the two documents held by the transaction.
 use super::{Mode, regions};
-use skaf_docs_model::{
+use document::{
     Block, Blocks, Document, InlineObject, PARA_WALK_DEPTH, Paragraph, SectionProps, StoryRef, Table,
     control::{ContentControl, ControlKind, ControlWrap, control_events, pair_events},
     para::OBJ,
@@ -105,7 +105,7 @@ enum Token<'a> {
     ControlEnd,
     Mark(&'a ParaProps, &'a CharProps),
     Section(&'a SectionProps),
-    Table(&'a skaf_docs_model::props::TableProps, &'a [f32], &'a ControlWrap),
+    Table(&'a document::props::TableProps, &'a [f32], &'a ControlWrap),
     Row(&'a RowProps, &'a ControlWrap),
     Cell(&'a CellProps, &'a ControlWrap),
     EndContainer,

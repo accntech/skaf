@@ -127,7 +127,7 @@ impl Automation {
         let replies = answers(a)?;
         let doc = self.doc(a)?;
         let id = doc.id;
-        if !doc.info.links.iter().any(|it| (it.page, it.index) == (page, index) && matches!(it.target, skaf_render::LinkTarget::JavaScript(_))) {
+        if !doc.info.links.iter().any(|it| (it.page, it.index) == (page, index) && matches!(it.target, render::LinkTarget::JavaScript(_))) {
             return Err(failed(format!("page {} has no JavaScript link {} (see link_list)", page + 1, index + 1)));
         }
         self.session.with_own_js_output(id, |api| api.run_link_javascript(id, page, index, &replies)).map(|r| outcome(r, false)).map_err(failed)

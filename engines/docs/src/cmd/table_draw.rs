@@ -3,9 +3,9 @@
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::Value;
-use skaf_docs_geom::Rect;
-use skaf_docs_layout::{DocLayout, Placed};
-use skaf_docs_model::{
+use units::Rect;
+use layout::{DocLayout, Placed};
+use document::{
     Block, Cell, Path, Pos, Row, StoryRef, Table,
     props::{HeightRule, VMerge},
     table::{MAX_COLS, MAX_ROWS},
@@ -315,7 +315,7 @@ fn rows(
     let actual = source.rows.get(r).ok_or_else(|| fail(MISS))?;
     let exact = actual.props.height_rule == HeightRule::Exact;
     let padding =
-        if exact { (0..actual.cells.len()).map(|cell| skaf_docs_layout::cell_margins(&s.doc, source, r, cell)[2]).fold(0f32, f32::max) } else { 0. };
+        if exact { (0..actual.cells.len()).map(|cell| layout::cell_margins(&s.doc, source, r, cell)[2]).fold(0f32, f32::max) } else { 0. };
     let table = s.doc.table_mut(story, path)?;
     let upper = &mut table.rows[r];
     let mut lower = Row { props: upper.props.clone(), cells: Vec::with_capacity(upper.cells.len()), boundary: Default::default() };

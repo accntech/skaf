@@ -3,7 +3,7 @@
 use std::{cmp::Ordering, ops::RangeInclusive, sync::Arc};
 
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Block, Document, InlineObject, Paragraph, Path, Pos, StoryRef,
     collate::{SortKey, sort_key},
     props::ParaProps,

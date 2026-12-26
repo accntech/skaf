@@ -8,7 +8,7 @@
 //! Helvetica, as before. Symbol and ZapfDingbats are not text faces for this purpose.
 
 use craft_pdf::cos::{Dict, Document, Object};
-use skaf_fonts::{Std14, Std14Match as Match};
+use fonts::{Std14, Std14Match as Match};
 
 use crate::Rgb;
 use crate::appearance::parse_da;

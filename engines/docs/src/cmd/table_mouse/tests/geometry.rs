@@ -223,7 +223,7 @@ fn double_click_fitting_preserves_neighbor_widths_and_moves_the_edges() {
             type_word(&mut s, "AB");
         }
         let before = [0, 1, 2].map(|i| box_at(&mut s, 0, i));
-        let measures = skaf_docs_layout::measure_table_columns(&s.doc, grid(&s));
+        let measures = layout::measure_table_columns(&s.doc, grid(&s));
         let a = before[0];
         fit(&mut s, a, if rtl { a.x } else { a.right() });
         let after = [0, 1, 2].map(|i| box_at(&mut s, 0, i));
@@ -268,7 +268,7 @@ fn fitting_nested_columns_stops_at_the_host_cells_physical_padding() {
         assert!(right.right() < host.right() - 40.);
         fit(&mut s, left, left.right());
         let filled = bounds(&mut s, &inner, 0, 1);
-        let padding = if rtl { 2. } else { skaf_docs_layout::cell_margins(&s.doc, grid(&s), 0, 0)[3] };
+        let padding = if rtl { 2. } else { layout::cell_margins(&s.doc, grid(&s), 0, 0)[3] };
         close_number(filled.right(), host.right() - padding);
         close_number(filled.w, right.w);
         assert!(bounds(&mut s, &inner, 0, 0).w > left.w + 40.);

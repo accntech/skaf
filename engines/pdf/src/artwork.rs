@@ -5,7 +5,7 @@ use std::ops::Range;
 
 use craft_pdf::cos::content::{Matrix, Op, Pieces, serialize_ops};
 use craft_pdf::cos::{DecodeBudget, Document as Cos, ObjRef, Object, Stream};
-use skaf_edit::EditError;
+use edit::EditError;
 
 use crate::{Document, guard};
 
@@ -221,7 +221,7 @@ fn unsupported(reason: &str) -> EditError {
 }
 
 pub(crate) fn page_streams(doc: &Cos, page: usize) -> Result<PageStreams, EditError> {
-    let page = skaf_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))?;
+    let page = model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))?;
     let refs = page.dict.get(b"Contents").map_or_else(Vec::new, |value| match doc.resolve(value).as_ref() {
         Object::Array(many) => many.clone(),
         _ => vec![value.clone()],
@@ -383,7 +383,7 @@ pub(crate) fn move_artwork(doc: &mut Cos, page: usize, index: usize, to: Rect) -
     }
     let content = page_streams(doc, page)?;
     let target = content.target(index)?;
-    let transform = Matrix(skaf_edit::rect_to_rect(target.artwork.rect, to));
+    let transform = Matrix(edit::rect_to_rect(target.artwork.rect, to));
     if transform == Matrix::IDENTITY {
         return Ok(());
     }
@@ -478,8 +478,8 @@ impl Document {
 mod tests {
     use std::sync::Arc;
 
-    use skaf_render::{PageRenderer, RenderRequest, RenderedPage};
-    use skaf_testkit::Pdf;
+    use render::{PageRenderer, RenderRequest, RenderedPage};
+    use testkit::Pdf;
 
     use crate::{ComponentTarget, ContentTarget, DocId, Edit, ImageEdit, Session, VectorArtwork};
 

@@ -7,10 +7,10 @@ use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
 
-use skaf_docs_model::locale_number;
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::section::NumFormat;
-use skaf_docs_model::{Cell, Document, InlineObject, Path, Pos, StoryRef, Table};
+use document::locale_number;
+use document::para::OBJ;
+use document::section::NumFormat;
+use document::{Cell, Document, InlineObject, Path, Pos, StoryRef, Table};
 
 pub use self::picture::format_picture;
 use self::program::{Address, Direction, Rectangle};
@@ -149,7 +149,7 @@ pub(crate) fn evaluate_field_with_bookmarks(
 }
 
 fn apply_switches(switches: &str, number: f64, rendered: String) -> String {
-    use skaf_docs_layout::fields;
+    use layout::fields;
     let mut unquoted = String::new();
     for unquoted_span in switches.split('"').step_by(2) {
         if !unquoted.is_empty() {

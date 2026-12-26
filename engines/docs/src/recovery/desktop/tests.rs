@@ -1,8 +1,8 @@
 //! Exercises disk ownership, crash recovery, and the document-level protocol.
 use super::*;
 use crate::Session;
+use document::StoryRef;
 use serde_json::json;
-use skaf_docs_model::StoryRef;
 use tempfile::TempDir;
 
 mod registrations;
@@ -103,7 +103,7 @@ fn equation_limits_round_trip_without_losing_a_leaf() {
 
 #[test]
 fn native_depth_is_checked_after_the_snapshot_envelope() {
-    use skaf_docs_model::{Block, Paragraph, table::Table};
+    use document::{Block, Paragraph, table::Table};
     let home = Sandbox::create();
     let mut doc = Document::from_text("last cell");
     for _ in 0..24 {

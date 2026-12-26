@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     PartKind,
     para::{GroupChild, OBJ},
     props::{Align, Rgb},
@@ -13,7 +13,7 @@ const UPDATE: Rgb = Rgb(212, 97, 24);
 
 fn bitmap(Rgb(r, g, b): Rgb) -> Vec<u8> {
     let rgba = image::RgbaImage::from_pixel(16, 12, image::Rgba([r, g, b, 255]));
-    skaf_docs_geom::picture::encode_format(&rgba.into(), image::ImageFormat::Png).unwrap()
+    units::picture::encode_format(&rgba.into(), image::ImageFormat::Png).unwrap()
 }
 
 fn drawing(key: String) -> InlineObject {
@@ -42,7 +42,7 @@ fn front(doc: &Document) -> &Paragraph {
 }
 
 fn round_trip(doc: &Document) -> Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap()
+    docx::read(&docx::write(doc).unwrap()).unwrap()
 }
 
 fn compare(base: &Document, next: &Document, show: &str, formatting: bool, ext: &str) -> (Session, Value) {

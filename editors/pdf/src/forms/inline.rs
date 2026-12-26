@@ -51,7 +51,7 @@ impl FieldInput {
                 .aria_label(label)
                 .h(height)
                 .px(if combo {
-                    skaf_ui::choice::TRIGGER_PADDING
+                    ::ui::choice::TRIGGER_PADDING
                 } else {
                     px(3.)
                 })

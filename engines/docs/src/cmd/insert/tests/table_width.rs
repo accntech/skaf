@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_layout::ViewMode;
+use layout::ViewMode;
 
 fn insert(s: &mut Session, rows: u32, cols: u32, expected: f32) {
     invoke(s, "insert.table", json!({"rows":rows,"cols":cols}));

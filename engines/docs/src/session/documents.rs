@@ -4,11 +4,11 @@ use std::collections::HashMap;
 use std::path::{Path as FsPath, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use document::props::CharProps;
+use document::{Document, Pos, StoryRef};
+use layout::LayoutCache;
 use serde::Serialize;
 use serde_json::json;
-use skaf_docs_layout::LayoutCache;
-use skaf_docs_model::props::CharProps;
-use skaf_docs_model::{Document, Pos, StoryRef};
 
 use super::{ColumnBlock, FindState, LayoutSlots, MathEdit, Selection, Session, TypedWord, ViewState, Widened, doc_bib_style};
 use crate::CmdError;

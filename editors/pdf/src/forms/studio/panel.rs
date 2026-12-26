@@ -1,11 +1,11 @@
 mod inventory;
 use super::*;
+use crate::ui::{button, inspector, labeled};
 use Command::Studio as Run;
 use gpui_component::{
     live_region::LiveRegion,
     menu::{DropdownMenu as _, PopupMenuItem},
 };
-use ui::{button, inspector, labeled};
 
 impl Kind {
     pub(super) const ALL: [Kind; 8] = [

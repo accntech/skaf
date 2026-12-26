@@ -1,9 +1,9 @@
 //! End-to-end strict export contract. Each case owns a temporary directory,
 //! including when a command is expected to fail before opening the output.
+use document::{Document, MissingPicture, MissingPictureReason, PagePicture, Watermark};
+use font_store::{FontDb, word};
 use serde_json::{Value, json};
 use skaf_docs_engine::{CmdError, Session};
-use skaf_docs_fonts::{FontDb, word};
-use skaf_docs_model::{Document, MissingPicture, MissingPictureReason, PagePicture, Watermark};
 use std::{
     fs,
     path::Path,
@@ -154,7 +154,7 @@ fn background(text: &str, width: Option<u32>) -> Session {
         || b"unrecognized data".to_vec(),
         |w| {
             let pixels = image::RgbaImage::from_pixel(w, 8, image::Rgba([3, 90, 189, 255]));
-            skaf_docs_geom::picture::encode_format(&image::DynamicImage::ImageRgba8(pixels), image::ImageFormat::Png).unwrap()
+            units::picture::encode_format(&image::DynamicImage::ImageRgba8(pixels), image::ImageFormat::Png).unwrap()
         },
     );
     let media = "backdrop.png".to_string();
@@ -214,7 +214,7 @@ fn watermark_text_no_font_can_draw_is_refused_and_latin_passes() {
 }
 #[test]
 fn wordart_text_effects_keep_their_glyphs_in_the_check() {
-    use skaf_docs_model::{CharProps, Paragraph, para_block};
+    use document::{CharProps, Paragraph, para_block};
     let effects = CharProps { outline: Some(true), shadow: Some(true), ..Default::default() };
     let mut doc = Document::new();
     doc.body = std::iter::once(para_block(Paragraph::with_text(&format!("A{}X", absent(1)), effects))).collect();

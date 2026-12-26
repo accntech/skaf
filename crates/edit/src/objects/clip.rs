@@ -292,7 +292,7 @@ pub fn paste_objects(doc: &mut Document, page: usize, copied: &CopiedObjects, of
         return Err(EditError::Invalid("the paste position is out of range".into()));
     }
     let page_index = page;
-    let page = skaf_model::pages(doc).into_iter().nth(page_index).ok_or(EditError::NoSuchPage(page_index))?;
+    let page = model::pages(doc).into_iter().nth(page_index).ok_or(EditError::NoSuchPage(page_index))?;
     crate::check_on_top(doc, &page)?;
 
     let mut resources = resolved_dict(doc, &page.dict, b"Resources");

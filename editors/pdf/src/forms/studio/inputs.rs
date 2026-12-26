@@ -280,7 +280,7 @@ impl Editor {
         let mut control = col()
             .min_w_0()
             .flex_1()
-            .child(panel::heading(label, c).ml(px(ui::FIELD_GUTTER)));
+            .child(panel::heading(label, c).ml(px(::ui::FIELD_GUTTER)));
         if let Some(inputs) = &self.studio.inputs {
             let field = &inputs.fields[index];
             let input = if let Property::Measure(measure) = PROPERTIES[index] {
@@ -289,14 +289,14 @@ impl Editor {
                 } else {
                     0.
                 };
-                ui::NumberControl::new(&field.input, label, "pt")
+                ::ui::NumberControl::new(&field.input, label, "pt")
                     .invalid(field.error.is_some())
                     .range(min, f64::MAX, 0.1)
                     .fallback(field.committed.parse().unwrap_or(min))
                     .build()
             } else {
-                ui::field(&field.input, field.error.is_some(), |input| {
-                    ui::input_height(input.aria_label(label), px(32.))
+                ::ui::field(&field.input, field.error.is_some(), |input| {
+                    ::ui::input_height(input.aria_label(label), px(32.))
                 })
             }
             .id(id)
@@ -314,7 +314,7 @@ impl Editor {
                 editor.studio_property_key(index, "shift-tab", w, cx);
             }));
             control = control
-                .child(ui::reveal_focused(
+                .child(::ui::reveal_focused(
                     input,
                     ("studio-property-focus", index),
                     &self.studio.scroll,
@@ -323,7 +323,7 @@ impl Editor {
                 .when_some(field.error.clone(), |control, error| {
                     control.child(
                         panel::note(error, c)
-                            .mx(px(ui::FIELD_GUTTER))
+                            .mx(px(::ui::FIELD_GUTTER))
                             .text_color(c.danger),
                     )
                 });

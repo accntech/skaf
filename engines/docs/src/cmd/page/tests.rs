@@ -4,7 +4,7 @@ use super::{
 };
 use crate::{Selection, Session, layout::Placed};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document, InlineObject, Pos, StoryRef,
     props::TextDirection,
     section::{self, LineNumberRestart, NumFormat},
@@ -279,8 +279,8 @@ fn continuous_break_keeps_selection_and_survives_docx_reopen() {
     let mut file = page("Foreword\nDetail");
     file.sel = Selection::caret(Pos::body(0, "Foreword".len()));
     layout_break(&mut file, "continuous");
-    let bytes = skaf_docs_docx::write(&file.doc).unwrap();
-    let restored = skaf_docs_docx::read(&bytes).unwrap();
+    let bytes = docx::write(&file.doc).unwrap();
+    let restored = docx::read(&bytes).unwrap();
     assert_eq!(restored.sections().len(), 2);
     assert_eq!(restored.last_section.start, SectionStart::Continuous);
     let mut reopened = Session::new(restored);
@@ -504,8 +504,8 @@ fn paper_size_applies_to_document_and_preserves_each_orientation_and_code_when_p
     let sizes = |file: &Session| file.doc.sections().into_iter().map(|(_, s)| (s.page_w, s.page_h, s.landscape)).collect::<Vec<_>>();
     assert_eq!(sizes(&file), [(612., 936., false), (936., 612., true)]);
     assert_eq!(file.doc.last_section.paper_code, None);
-    let saved = skaf_docs_docx::write(&file.doc).unwrap();
-    let reopened = Session::new(skaf_docs_docx::read(&saved).unwrap());
+    let saved = docx::write(&file.doc).unwrap();
+    let reopened = Session::new(docx::read(&saved).unwrap());
     assert_eq!(sizes(&reopened), sizes(&file));
     assert_eq!(reopened.doc.last_section.paper_code, None);
 
@@ -571,7 +571,7 @@ fn active_page_controls_section_edits_with_a_shared_header_or_footer() {
         command(&mut file, "layout.orientation", json!({"value":"landscape"}));
         command(&mut file, "layout.size", json!({"name":"A5"}));
         let sections = file.doc.sections();
-        let a5 = skaf_docs_geom::PAPER_SIZES.iter().find(|(name, _, _)| *name == "A5").unwrap();
+        let a5 = units::PAPER_SIZES.iter().find(|(name, _, _)| *name == "A5").unwrap();
         let landscape = (a5.1.max(a5.2), a5.1.min(a5.2));
         for (i, (_, props)) in sections.iter().enumerate() {
             assert_eq!(props.landscape, expect_landscape[i]);

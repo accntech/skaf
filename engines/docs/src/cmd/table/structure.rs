@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use serde_json::Value;
-use skaf_docs_model::{Block, Paragraph, Path, Pos, Table};
+use document::{Block, Paragraph, Path, Pos, Table};
 
 use super::{
     cells::{cell, selected_cells},
@@ -289,7 +289,7 @@ pub(super) fn split_table(session: &mut Session, _: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use skaf_docs_model::{Document, StoryRef};
+    use document::{Document, StoryRef};
 
     use super::*;
 

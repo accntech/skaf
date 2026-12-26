@@ -1,8 +1,8 @@
 //! Exercise cross-reference fields through the DOCX reader, editor history
 //! and writer. Each example uses its own numbering definitions.
+use document::{InlineObject, PartKind, Path, StoryRef, numbering::Level, section::NumFormat};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{InlineObject, PartKind, Path, StoryRef, numbering::Level, section::NumFormat};
 use std::fmt::Write;
 
 const NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -38,9 +38,9 @@ fn open(rows: &str) -> Session {
         ("word/_rels/document.xml.rels", link("numbering", "numbering.xml")),
         ("_rels/.rels", link("officeDocument", "word/document.xml")),
     ];
-    let mut package = skaf_docs_archive::Writer::new();
+    let mut package = archive::Writer::new();
     for (path, xml) in parts {
-        package.add(path, xml.as_bytes(), skaf_docs_archive::Compression::Deflated).unwrap();
+        package.add(path, xml.as_bytes(), archive::Compression::Deflated).unwrap();
     }
     Session::new(io::open_bytes("numbered.docx", &package.finish().unwrap()).unwrap())
 }
@@ -230,7 +230,7 @@ fn changes_are_undoable_and_survive_docx_output() {
         s.run(command, &json!({})).unwrap();
         assert_eq!(values(&s, StoryRef::Body)[0].1, want);
     }
-    let bytes = skaf_docs_docx::write(&s.doc).unwrap();
+    let bytes = docx::write(&s.doc).unwrap();
     let reopened = Session::new(io::open_bytes("saved.docx", &bytes).unwrap());
     assert_eq!(values(&s, StoryRef::Body), values(&reopened, StoryRef::Body));
 }

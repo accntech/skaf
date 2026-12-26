@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Path, Revision, StoryRef, Table};
+use document::{Path, Revision, StoryRef, Table};
 
 fn get(doc: &Document, n: usize) -> &Paragraph {
     doc.body[n].as_para().unwrap()
@@ -194,7 +194,7 @@ fn incoming_foreign_marks_are_resolved_before_new_stamps() {
         } else {
             line(&mut second, 1).mark.del = Some(0);
         }
-        let roundtrip = skaf_docs_docx::read(&skaf_docs_docx::write(&second).unwrap()).unwrap();
+        let roundtrip = docx::read(&docx::write(&second).unwrap()).unwrap();
         let middle = |doc: &Document| match &*doc.body[1] {
             Block::Grid(t) => t.rows[0].cells[0].blocks[0].as_para().unwrap().clone(),
             Block::Text(p) => p.clone(),

@@ -1,6 +1,6 @@
 //! Structured queries and metadata updates for file automation.
 use super::{CmdError, CmdResult, Document, MAX_CUSTOM_NAME, MAX_CUSTOM_VALUE, Session, StoryRef, Value, cmd, json, p};
-use skaf_docs_model::{Block, Blocks, InlineObject, Paragraph, para::OBJ};
+use document::{Block, Blocks, InlineObject, Paragraph, para::OBJ};
 
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -89,7 +89,7 @@ pub(super) fn info(s: &mut Session, _: &Value) -> CmdResult {
 struct Fields(Vec<Value>);
 impl Fields {
     fn push(&mut self, code: &str, value: &str, cut: bool) {
-        let name = skaf_docs_layout::fields::field_name(code);
+        let name = layout::fields::field_name(code);
         let depends = ["PAGE", "STYLEREF", "PAGEREF", "SECTION", "NUMPAGES", "SECTIONPAGES"].contains(&name.as_str());
         let mut entry = json!({"perPage":depends,"result":value,"code":code.trim()});
         if cut {
@@ -269,7 +269,7 @@ pub(super) fn paragraph(s: &mut Session, args: &Value) -> CmdResult {
         vec![0]
     };
     let story = cmd::story_param(s, args);
-    let para = s.doc.para(story, &skaf_docs_model::Path(route)).ok_or_else(|| CmdError::Params("The chosen position has no paragraph.".into()))?;
+    let para = s.doc.para(story, &document::Path(route)).ok_or_else(|| CmdError::Params("The chosen position has no paragraph.".into()))?;
     let mut output = json!({"resolved":s.doc.styles.resolve_para(&para.props),"paragraph":para});
     let mut changes = vec![];
     for (span, style) in para.run_ranges() {
@@ -295,7 +295,7 @@ pub(super) fn layout(s: &mut Session, _: &Value) -> CmdResult {
     let mut result = json!({"ms":model.ms,"caret":caret});
     result["pages"]=model.pages.iter().map(|page|{
         let count:usize=page.items.iter().filter_map(|placed|match placed{
-            skaf_docs_layout::Placed::Lines{l0,l1,..}=>Some(l1.saturating_sub(*l0)),
+            layout::Placed::Lines{l0,l1,..}=>Some(l1.saturating_sub(*l0)),
             _=>None
         }).sum();
         json!({"header":page.header_story,"footer":page.footer_story,"lines":count,"number":page.number,"section":page.section,"firstBlock":page.first_block,"w":page.w,"h":page.h})

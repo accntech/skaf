@@ -1,6 +1,6 @@
 //! Compare table cells in grid order, retaining destination revision records when possible.
 use super::*;
-use skaf_docs_model::{
+use document::{
     props::{CellProps, ParaProps, PropChange, RowProps, TableProps, VMerge},
     section::SectionProps,
     table::{MAX_TABLE_DEPTH, Row, Table},
@@ -154,10 +154,10 @@ pub(super) fn preserve_base_fmt<T: Clone + PartialEq>(
     if snapshot(base) == snapshot(new) { Some(saved.clone()) } else { None }
 }
 
-fn push_run_segment(runs: &mut Vec<skaf_docs_model::para::Run>, len: usize, props: &CharProps) {
+fn push_run_segment(runs: &mut Vec<document::para::Run>, len: usize, props: &CharProps) {
     match runs.last_mut().filter(|run| run.props == *props) {
         Some(run) => run.len = run.len.saturating_add(len),
-        None => runs.push(skaf_docs_model::para::Run::new(len, props.clone())),
+        None => runs.push(document::para::Run::new(len, props.clone())),
     }
 }
 
@@ -166,7 +166,7 @@ fn import_runs(
     new: &Paragraph,
     translation: Option<&[usize]>,
     mut apply: impl FnMut(&CharProps, &CharProps) -> Option<CharProps>,
-) -> Option<Vec<skaf_docs_model::para::Run>> {
+) -> Option<Vec<document::para::Run>> {
     let mut offsets = old
         .runs
         .iter()

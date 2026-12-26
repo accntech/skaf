@@ -155,7 +155,7 @@ impl LocalStore {
 
 impl Backend for LocalStore {
     fn has_locale(&self, locale: &str) -> bool {
-        skaf_docs_proof::packs::has_locale(locale)
+        proof::packs::has_locale(locale)
     }
     fn packs_dir(&self) -> Option<PathBuf> {
         Some(files::directory(&self.root))

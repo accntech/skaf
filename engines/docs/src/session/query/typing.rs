@@ -1,5 +1,5 @@
 //! Character formatting at a caret or selection, including transient input state.
-use skaf_docs_model::{Path, StoryRef, props::CharProps};
+use document::{Path, StoryRef, props::CharProps};
 
 use super::super::{Selection, Session};
 

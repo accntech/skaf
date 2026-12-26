@@ -1,6 +1,6 @@
 use super::*;
+use document::{Block, Paragraph, PartKind};
 use serde_json::Value;
-use skaf_docs_model::{Block, Paragraph, PartKind};
 
 fn apply(edit: &mut Session, name: &str, args: Value) -> Value {
     run(edit, name, args)

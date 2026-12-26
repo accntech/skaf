@@ -1,10 +1,10 @@
 //! Completing a form applies the control's formatting to its new value.
+use document::{CharProps, Document, StoryRef};
 use serde_json::{Value, json};
 use skaf_docs_engine::{
     Session,
     io::{open_bytes, save_bytes},
 };
-use skaf_docs_model::{CharProps, Document, StoryRef};
 
 const NAME: &str = "formatting.docx";
 const WORD_NS: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -53,14 +53,14 @@ fn fixture(choices: &[Choice]) -> Vec<u8> {
     let styles = format!(
         r#"<w:styles xmlns:w="{WORD_NS}"><w:style w:styleId="PlaceholderText" w:type="character"><w:name w:val="Placeholder Text"/><w:rPr><w:color w:val="808080"/></w:rPr></w:style></w:styles>"#
     );
-    let mut package = skaf_docs_archive::Writer::new();
+    let mut package = archive::Writer::new();
     for (name, value) in [
         ("word/document.xml", main),
         ("word/styles.xml", styles),
         ("word/_rels/document.xml.rels", relations("styles", "styles.xml")),
         ("_rels/.rels", relations("officeDocument", "word/document.xml")),
     ] {
-        package.add(name, value.as_bytes(), skaf_docs_archive::Compression::Deflated).unwrap();
+        package.add(name, value.as_bytes(), archive::Compression::Deflated).unwrap();
     }
     package.finish().unwrap()
 }

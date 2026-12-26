@@ -192,7 +192,7 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
     use skaf_pdf_engine::UnderlineStyle;
     use skaf_pdf_engine::render::{PageRenderer, RenderRequest, RequestKind};
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut entity = None;

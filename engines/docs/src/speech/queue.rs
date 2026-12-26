@@ -1,6 +1,6 @@
 //! Convert visible document content to a bounded queue while retaining source positions.
 use super::{Document, Pos, Utterance, speech_language};
-use skaf_docs_model::{
+use document::{
     InlineObject,
     para::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK},
 };

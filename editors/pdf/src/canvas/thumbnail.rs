@@ -2,7 +2,7 @@
 use super::{
     DRAG_SOURCE_OPACITY, GRID_COL, GRID_ROW, THUMB, THUMB_LABEL_GAP, THUMB_LABEL_HEIGHT, page_drag,
 };
-use crate::{Colors, col, motion, row, ui};
+use crate::{Colors, col, motion, row};
 use gpui::{prelude::*, *};
 use std::sync::Arc;
 
@@ -34,7 +34,7 @@ impl Thumbnail {
         let grid = self.grid;
         let on = self.selected;
         let (focus, hover, opacity) = window.with_element_namespace((id, n), |w| {
-            let focus = ui::surface::focus_handle("focus".into(), w, cx).tab_stop(true);
+            let focus = ::ui::surface::focus_handle("focus".into(), w, cx).tab_stop(true);
             let hover = w.use_state(cx, |_, _| false);
             let target = if *hover.read(cx) && !cx.has_active_drag() {
                 1.
@@ -101,13 +101,16 @@ impl Thumbnail {
             .border_2()
             .p(px(2.))
             .child(
-                ui::surface::face(c.tint.opacity(opacity).into(), transparent_black()).inset(inset),
+                ::ui::surface::face(c.tint.opacity(opacity).into(), transparent_black())
+                    .inset(inset),
             )
             .when(focused, |s| {
-                s.child(ui::surface::outline(ui::surface::CONTROL, px(2.), c.muted).inset(inset))
+                s.child(
+                    ::ui::surface::outline(::ui::surface::CONTROL, px(2.), c.muted).inset(inset),
+                )
             })
             .when(on, |s| {
-                s.child(ui::surface::outline(px(5.), px(2.), c.accent))
+                s.child(::ui::surface::outline(px(5.), px(2.), c.accent))
             })
             .child(page_drag::paper(paper_size, preview).shadow_sm());
         let body = col()

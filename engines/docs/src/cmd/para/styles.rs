@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use skaf_docs_model::{CharProps, Paragraph, Style, StyleKind, StyleSheet, props::ParaProps};
+use document::{CharProps, Paragraph, Style, StyleKind, StyleSheet, props::ParaProps};
 
 use crate::{
     CmdError, CmdResult, Session,

@@ -2,9 +2,7 @@
 
 use std::{collections::HashMap, fmt::Write, ops::Range, sync::Arc};
 
-use serde::Serialize;
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Document, Paragraph, Path, Revision, RevisionKind, StoryRef,
     para::Run,
     props::{CellProps, CharProps, NumRef, ParaProps, PropChange, RowProps, TableProps, VMerge},
@@ -12,6 +10,8 @@ use skaf_docs_model::{
     styles::{Style, StyleSheet},
     table::{Cell, Row, Table},
 };
+use serde::Serialize;
+use serde_json::{Value, json};
 
 use crate::{CmdError, Session};
 

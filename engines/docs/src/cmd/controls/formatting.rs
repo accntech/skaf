@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use skaf_docs_model::{
+use document::{
     Document,
     control::ControlRange,
     props::{CharProps, Rgb, TextColor},

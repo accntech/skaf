@@ -1,5 +1,6 @@
 //! Insert and edit Word charts through the document session.
 use super::*;
+use ::ui::{Button, action_button, field, input_height};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use serde_json::{Value, json};
 use skaf_docs::doc::{
@@ -7,7 +8,6 @@ use skaf_docs::doc::{
     graphic::{Graphic, GraphicKind},
     para::InlineObject,
 };
-use skaf_ui::{Button, action_button, field, input_height};
 
 pub(super) mod data;
 mod previews;
@@ -433,7 +433,7 @@ impl Editor {
         let labels_target = target.clone();
         let legend_target = target.clone();
         let restore_legend = selection.legend_position.id();
-        let legend = skaf_ui::Checkbox::new(
+        let legend = ::ui::Checkbox::new(
             "word-chart-show-legend",
             "Legend",
             model.legend.is_some(),
@@ -446,7 +446,7 @@ impl Editor {
         )
         .enabled(tab.command_enabled("chart.legend"))
         .h(px(32.));
-        let labels = skaf_ui::Checkbox::new(
+        let labels = ::ui::Checkbox::new(
             "word-chart-data-labels",
             "Data labels",
             model.data_labels,
@@ -647,11 +647,7 @@ fn palettes(
                 .h(px(32.))
                 .p(px(4.))
                 .when(active, |button| {
-                    button.child(skaf_ui::surface::outline(
-                        skaf_ui::surface::CONTROL,
-                        px(1.),
-                        c.fg,
-                    ))
+                    button.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
                 })
                 .child(
                     row()
@@ -757,7 +753,7 @@ fn choice(current: Choice, enabled: bool, target: &ChartTarget, cx: &Context<Edi
             .collect(),
         ),
     };
-    let c = skaf_ui::palette(cx);
+    let c = ::ui::palette(cx);
     let weak = cx.weak_entity();
     let target = target.clone();
     div()

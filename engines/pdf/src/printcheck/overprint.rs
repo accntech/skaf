@@ -16,7 +16,7 @@ use std::sync::Arc;
 
 use craft_pdf::cos::content::{Op, Pieces};
 use craft_pdf::cos::{DecodeBudget, Dict, Document, ObjRef, Object};
-use skaf_model::Page;
+use model::Page;
 
 mod held;
 mod type3;

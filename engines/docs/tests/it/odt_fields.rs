@@ -1,7 +1,7 @@
 use super::odt_objects::{fixture, roundtrip, xml};
+use document::{InlineObject, StoryRef};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{InlineObject, StoryRef};
 
 fn load(body: &str) -> Session {
     Session::new(io::open_bytes("lab.odt", &fixture(body, "", &[])).expect("read fields"))

@@ -1,7 +1,7 @@
 //! Compare the dominant faces of adjacent source rows.
 use super::TextLine;
 fn family(line: &TextLine) -> String {
-    let mut name = skaf_fonts::embedding::face_key(&line.base_font);
+    let mut name = fonts::embedding::face_key(&line.base_font);
     const ENDINGS: [&str; 16] = [
         "bolditalic",
         "boldoblique",

@@ -1,8 +1,8 @@
 //! A single writer owns each recovery record. Discovery borrows a record
 //! lock only while checking it. Loading or saving keeps it for the session.
 use super::RecoveryInfo;
+use document::Document;
 use serde::{Deserialize, Serialize};
-use skaf_docs_model::Document;
 use std::{
     collections::BTreeMap,
     fs::{self, File},

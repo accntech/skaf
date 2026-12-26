@@ -1,8 +1,8 @@
 // Synthetic Czech dictionary for proofing and dictionary-folder tests.
 
+use document::props::BorderStyle;
+use document::{Pos, StoryRef};
 use serde_json::json;
-use skaf_docs_model::props::BorderStyle;
-use skaf_docs_model::{Pos, StoryRef};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -74,7 +74,7 @@ fn s() -> Session {
 }
 
 fn editor(initial: &str) -> Session {
-    let document = skaf_docs_model::Document::from_text(initial);
+    let document = document::Document::from_text(initial);
     Session::new(document)
 }
 
@@ -89,7 +89,7 @@ pub(crate) fn text(editor: &Session) -> String {
     body_text(&editor.doc)
 }
 
-fn body_text(document: &skaf_docs_model::Document) -> String {
+fn body_text(document: &document::Document) -> String {
     document.plain_text(StoryRef::Body)
 }
 
@@ -102,7 +102,7 @@ fn bold_at(edit: &Session, row: usize, offset: usize) -> bool {
 }
 
 fn table_from(input: &str) -> Session {
-    let mut edit = Session::new(skaf_docs_model::Document::from_text(input));
+    let mut edit = Session::new(document::Document::from_text(input));
     edit.set_selection(crate::Selection::new(edit.doc.start_of(StoryRef::Body), edit.doc.end_of(StoryRef::Body)));
     run(&mut edit, "table.fromText", json!({}));
     edit
@@ -142,7 +142,7 @@ fn style_xml(id: &str, label: &str, paragraph: &str, characters: &str) -> String
 }
 
 fn docx_with_styles(body: &str, styles: &str) -> Vec<u8> {
-    use skaf_docs_archive::{Compression, Writer};
+    use archive::{Compression, Writer};
     const SCHEMA: &str = "http://schemas.openxmlformats.org";
     let relationships = |kind: &str, target: &str| {
         format!(
@@ -183,7 +183,7 @@ fn scratch_dir(label: &str) -> std::path::PathBuf {
 pub(crate) fn tiny_png() -> Vec<u8> {
     let pixel = image::Rgba([200, 30, 30, 255]);
     let image = image::DynamicImage::ImageRgba8(image::ImageBuffer::from_pixel(2, 2, pixel));
-    skaf_docs_geom::picture::encode_format(&image, image::ImageFormat::Png).unwrap()
+    units::picture::encode_format(&image, image::ImageFormat::Png).unwrap()
 }
 
 fn para_style(edit: &Session, row: usize) -> Option<String> {
@@ -193,7 +193,7 @@ fn para_style(edit: &Session, row: usize) -> Option<String> {
 
 fn column_doc() -> Session {
     let rows = ["abcdef"; 3];
-    Session::new(skaf_docs_model::Document::from_text(&rows.join("\n")))
+    Session::new(document::Document::from_text(&rows.join("\n")))
 }
 
 fn block(edit: &mut Session) {

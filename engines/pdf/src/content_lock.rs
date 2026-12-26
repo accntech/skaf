@@ -1,6 +1,6 @@
 //! Skaf page-content locks follow the object in user space as inventory indexes change.
 use craft_pdf::cos::{Document as Cos, ObjRef, Object};
-use skaf_model::page_at;
+use model::page_at;
 
 use crate::{ComponentTarget, Document, Edit, EditError, ObjectKind, ObjectTarget};
 
@@ -26,8 +26,8 @@ impl ContentTarget {
 
     fn rect(self, doc: &Cos, page: usize) -> Result<Rect, EditError> {
         let rect = match self {
-            Self::Text(index) => skaf_edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
-            Self::Image(index) => skaf_edit::page_images(doc, page)?.get(index).map(|i| i.rect),
+            Self::Text(index) => edit::text_blocks(doc, page)?.get(index).map(|b| b.rect),
+            Self::Image(index) => edit::page_images(doc, page)?.get(index).map(|i| i.rect),
             Self::Vector(index) => crate::artwork::vector_artwork(doc, page)?.into_iter().find(|v| v.index == index).map(|v| v.rect),
         };
         rect.filter(|r| r.iter().all(|n| n.is_finite() && n.abs() <= 1e9))
@@ -82,7 +82,7 @@ impl Document {
 }
 
 pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool) -> Result<(), EditError> {
-    let (reference, mut entries) = page_locks(doc, page).ok_or(skaf_edit::EditError::NoSuchPage(page))?;
+    let (reference, mut entries) = page_locks(doc, page).ok_or(edit::EditError::NoSuchPage(page))?;
     let entry = Entry::new(target.kind(), target.rect(doc, page)?);
     if entries.contains(&entry) == lock {
         return Ok(());
@@ -99,7 +99,7 @@ pub(crate) fn set(doc: &mut Cos, page: usize, target: ContentTarget, lock: bool)
             d.set(KEY.to_vec(), Object::Array(entries.into_iter().map(Entry::object).collect()));
         }
     })
-    .map_err(skaf_edit::EditError::from)?;
+    .map_err(edit::EditError::from)?;
     Ok(())
 }
 
@@ -118,7 +118,7 @@ pub(crate) fn check(doc: &Cos, edit: &Edit) -> Result<(), EditError> {
             if !entries.iter().any(|entry| entry.kind == 0) {
                 return Ok(());
             }
-            let matches = skaf_edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
+            let matches = edit::text_blocks(doc, *page)?.iter().any(|b| b.lines.contains(line) && entries.contains(&Entry::new(0, b.rect)));
             return if matches { Err(refuse()) } else { Ok(()) };
         }
         Edit::MoveObjects { page, objects, .. } | Edit::DeleteObjects { page, objects } => return check_objects(doc, *page, objects),
@@ -154,7 +154,7 @@ fn check_objects(doc: &Cos, page: usize, targets: &[ObjectTarget]) -> Result<(),
     if entries.is_empty() {
         return Ok(());
     }
-    let inventory = skaf_edit::editable_objects(doc, page)?;
+    let inventory = edit::editable_objects(doc, page)?;
     let contains = |outer: [i64; 4], inner: [i64; 4]| outer[0] <= inner[0] && outer[1] <= inner[1] && outer[2] >= inner[2] && outer[3] >= inner[3];
     for item in inventory.into_iter().filter(|item| targets.contains(&item.target)) {
         let kind = match item.target.kind {
@@ -184,8 +184,8 @@ pub(crate) fn text_lock_test(doc: &Cos, page: usize) -> impl Fn(Rect) -> bool + 
 mod tests {
     use super::*;
     use crate::{ImageEdit, Session};
-    use skaf_testkit::Pdf;
     use std::sync::Arc;
+    use testkit::Pdf;
 
     #[test]
     fn page_locks_use_the_skaf_key() {

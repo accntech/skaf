@@ -4,7 +4,7 @@ use std::{
     sync::Arc,
 };
 
-use skaf_docs_model::{
+use document::{
     Document, Paragraph, Pos,
     graphic::{Embedded, EmbeddedRef},
     para::OBJ,
@@ -96,8 +96,8 @@ fn missing_destination_opens_a_dialog_for_the_current_package() {
 
 #[test]
 fn imported_docx_package_stays_available_after_opening() {
-    let data = skaf_docs_docx::write(&workbook()).unwrap();
-    let editor = edit(skaf_docs_docx::read(&data).unwrap());
+    let data = docx::write(&workbook()).unwrap();
+    let editor = edit(docx::read(&data).unwrap());
     let attachment = embedded_file(&editor).unwrap();
     assert_eq!(attachment.bytes.as_slice(), WORKBOOK);
     assert!(Arc::ptr_eq(&attachment.bytes, &editor.doc.passthrough[&attachment.part]));

@@ -1,10 +1,10 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     CharProps, Document, RevisionKind, Style, StyleKind,
     props::{Align, NumRef},
     styles::TableStyleParts,
 };
+use serde_json::Value;
 
 fn editor(source: &str) -> Session {
     Session::new(Document::from_text(source))

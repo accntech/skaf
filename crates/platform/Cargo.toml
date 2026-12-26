@@ -1,5 +1,5 @@
 [package]
-name = "skaf-platform"
+name = "platform"
 description = "Operating-system services shared by the Skaf desktop app and automation tools"
 version.workspace = true
 edition.workspace = true

@@ -113,7 +113,7 @@ pub trait Backend: Send + Sync {
     fn network_on(&self) -> bool;
     fn packs_dir(&self) -> Option<PathBuf>;
     fn installed(&self) -> Vec<Installed> {
-        skaf_docs_proof::packs::installed()
+        proof::packs::installed()
             .into_iter()
             .map(|entry| Installed { locale: entry.locale, credit: PackCredit { name: entry.name, licence: entry.licence }, path: entry.path })
             .collect()
@@ -218,10 +218,10 @@ impl Profile {
         if !std::ptr::eq(self, active.as_ref()) {
             return Err("The active language profile changed".into());
         }
-        if skaf_docs_proof::packs::packs_dir() == dir {
-            skaf_docs_proof::packs::reload();
+        if proof::packs::packs_dir() == dir {
+            proof::packs::reload();
         } else {
-            skaf_docs_proof::packs::set_packs_dir(dir);
+            proof::packs::set_packs_dir(dir);
         }
         Ok(())
     }
@@ -253,7 +253,7 @@ pub fn set_backend(backend: Option<Arc<dyn Backend>>) {
     let root = next.service.as_ref().and_then(|s| s.packs_dir());
     let previous = {
         let mut guard = CURRENT.write().unwrap_or_else(PoisonError::into_inner);
-        skaf_docs_proof::packs::set_packs_dir(root);
+        proof::packs::set_packs_dir(root);
         let previous = std::mem::replace(&mut *guard, next);
         GENERATION.fetch_add(1, Ordering::AcqRel);
         previous
@@ -331,8 +331,8 @@ pub fn remove(locale: &str) -> Result<(), String> {
 
 pub const SCOWL_TITLE: &str = "English spelling dictionaries (SCOWL)";
 pub fn licence_texts() -> Vec<(String, String)> {
-    let mut all = skaf_docs_proof::packs::licence_texts();
-    if let Some(text) = skaf_docs_proof::scowl::notice() {
+    let mut all = proof::packs::licence_texts();
+    if let Some(text) = proof::scowl::notice() {
         all.insert(usize::min(2, all.len()), (SCOWL_TITLE.to_owned(), text.to_owned()));
     }
     all
@@ -347,7 +347,7 @@ mod checks {
         let entries = licence_texts();
         let mut matches = entries.iter().filter(|entry| entry.0 == SCOWL_TITLE);
         let shown = matches.next().map(|entry| entry.1.as_str());
-        assert_eq!(shown, skaf_docs_proof::scowl::notice());
+        assert_eq!(shown, proof::scowl::notice());
         assert!(matches.next().is_none());
         if let Some(terms) = shown {
             assert!(terms.to_ascii_lowercase().contains("ispell"));
@@ -362,7 +362,7 @@ mod checks {
             allowed.extend(["pt", "de", "it", "ru", "pl"].map(String::from));
         }
         allowed.insert("en".into());
-        let locales = skaf_docs_proof::packs::embedded_locales();
+        let locales = proof::packs::embedded_locales();
         assert!(locales.contains(&"en-us"));
         for locale in locales {
             let base = locale.split_once('-').map_or(*locale, |(base, _)| base);

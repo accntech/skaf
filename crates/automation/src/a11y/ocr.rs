@@ -52,7 +52,7 @@ fn pages_json(pages: &[OcrPage], allow_copy: bool) -> Value {
     data["pages"] = Value::Array(results);
     data
 }
-fn word_box(word: &PlacedWord, page: &skaf_render::PageInfo) -> [f32; 4] {
+fn word_box(word: &PlacedWord, page: &render::PageInfo) -> [f32; 4] {
     let view = |[x, y]: [f64; 2]| page.user_to_view(x as f32, y as f32);
     let sum = |a: [f64; 2], b: [f64; 2]| [a[0] + b[0], a[1] + b[1]];
     let [mut x, mut y] = view(word.origin);
@@ -67,7 +67,7 @@ fn word_box(word: &PlacedWord, page: &skaf_render::PageInfo) -> [f32; 4] {
     }
     [x, y, right - x, bottom - y]
 }
-fn review_json(found: &[OcrPage], info: &[skaf_render::PageInfo]) -> Result<Value> {
+fn review_json(found: &[OcrPage], info: &[render::PageInfo]) -> Result<Value> {
     let mut output = Vec::with_capacity(found.len());
     let (mut total, mut suspects) = (0usize, 0usize);
     let tenths = |n: f32| (10. * n).round() / 10.;

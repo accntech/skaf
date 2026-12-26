@@ -1,13 +1,13 @@
 //! Acrobat JavaScript in documents: field scripts run during form edits ([`JsRunner`], wired
-//! into `forms` through its [`skaf_forms::Scripts`] hook), and button actions and console
+//! into `forms` through its [`forms::Scripts`] hook), and button actions and console
 //! input run on request ([`Session::run_javascript`]). What scripts ask of the viewer (alerts,
 //! printing, navigation, links) is kept for the front end in [`JsOutput`].
 //!
 //! Preferences ▸ JavaScript ▸ Enable Acrobat JavaScript is [`Session::set_javascript`]; with it
 //! off, scripts don't run and AF calls keep working natively.
 
-use skaf_forms::{Field, FieldChange, FieldEvent, FieldKind, FieldProps, ScriptResult, Scripts};
-pub use skaf_js::{Limits, Message, MessageButtons, MessageIcon, Outcome, Panel, Request};
+use forms::{Field, FieldChange, FieldEvent, FieldKind, FieldProps, ScriptResult, Scripts};
+pub use js::{Limits, Message, MessageButtons, MessageIcon, Outcome, Panel, Request};
 
 use crate::{DocId, Edit, EditError, Session};
 
@@ -18,17 +18,17 @@ const MAX_TEMPLATE_PAGES: usize = 100;
 /// Whether a script run for `target` may add or show pages from templates (#1429): only a push
 /// button's may, as for field scripts (`JsOutput`), and a document-level script with no target;
 /// a target naming another field is refused that (CodeRabbit on #5332).
-fn may_change_pages(target: Option<&str>, fields: &[skaf_forms::Field]) -> bool {
-    target.is_none_or(|t| fields.iter().any(|f| f.name == t && f.kind == skaf_forms::FieldKind::PushButton))
+fn may_change_pages(target: Option<&str>, fields: &[forms::Field]) -> bool {
+    target.is_none_or(|t| fields.iter().any(|f| f.name == t && f.kind == forms::FieldKind::PushButton))
 }
 
 /// Reset writeback does two full passes (preview and commit); reject amplification before either.
-const MAX_SCRIPT_RESETS: usize = skaf_js::MAX_RESET_CALLS;
+const MAX_SCRIPT_RESETS: usize = js::MAX_RESET_CALLS;
 const MAX_SCRIPT_RESET_SELECTORS: usize = 4096;
 const MAX_SCRIPT_RESET_WORK: usize = 1 << 24;
 
 /// Bound request count, selector storage/scans and estimated form/calculation visits before cloning a PDF.
-fn validate_reset_work(fields: &[Field], states: &[skaf_js::FieldState], requests: &[Request]) -> Result<(), EditError> {
+fn validate_reset_work(fields: &[Field], states: &[js::FieldState], requests: &[Request]) -> Result<(), EditError> {
     let invalid = || EditError::Invalid("script reset work limit exceeded; use fewer reset calls or combine field selections".into());
     let (mut resets, mut selectors, mut bytes) = (0usize, 0usize, 0usize);
     for request in requests {
@@ -47,7 +47,7 @@ fn validate_reset_work(fields: &[Field], states: &[skaf_js::FieldState], request
     let count = fields.len().max(states.len());
     let (mut calculations, mut references, mut source_bytes) = (0usize, 0usize, 0usize);
     for field in fields {
-        use skaf_forms::af::Calculate;
+        use forms::af::Calculate;
         if field.actions.calculate != Calculate::None || field.actions.scripts.calculate.is_some() {
             calculations = calculations.saturating_add(1);
         }
@@ -118,7 +118,7 @@ pub struct JsOutput {
 }
 
 /// Console lines one output keeps, from every script an edit runs together (a form's
-/// calculations, say): each run's own cap ([`skaf_js::xfa::MAX_CONSOLE`]) would otherwise
+/// calculations, say): each run's own cap ([`js::xfa::MAX_CONSOLE`]) would otherwise
 /// be multiplied by the number of fields a document declares.
 pub const MAX_CONSOLE_LINES: usize = 10_000;
 /// Bytes of console text one output keeps, for the same reason.
@@ -268,8 +268,8 @@ impl Session {
     }
 }
 
-fn kind(k: FieldKind) -> skaf_js::FieldType {
-    use skaf_js::FieldType as T;
+fn kind(k: FieldKind) -> js::FieldType {
+    use js::FieldType as T;
     match k {
         FieldKind::Text => T::Text,
         FieldKind::CheckBox => T::CheckBox,
@@ -285,13 +285,13 @@ fn kind(k: FieldKind) -> skaf_js::FieldType {
 fn display(doc: &craft_pdf::cos::Document, f: &Field) -> i32 {
     let flags = f.widgets.first().and_then(|w| doc.get(w.obj).as_dict().and_then(|d| d.int(b"F"))).unwrap_or(4);
     if flags & 2 != 0 {
-        skaf_js::DISPLAY_HIDDEN
+        js::DISPLAY_HIDDEN
     } else if flags & 32 != 0 {
-        skaf_js::DISPLAY_NO_VIEW
+        js::DISPLAY_NO_VIEW
     } else if flags & 4 == 0 {
-        skaf_js::DISPLAY_NO_PRINT
+        js::DISPLAY_NO_PRINT
     } else {
-        skaf_js::DISPLAY_VISIBLE
+        js::DISPLAY_VISIBLE
     }
 }
 
@@ -312,15 +312,15 @@ fn validate_script_target(target: Option<&str>, identity: Option<u64>, fields: &
 
 /// Snapshot a current form field using page geometry already read once for this runner.
 /// Values/appearances come from `doc` and `f`, never from the cached calculation plan.
-pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &skaf_js::DocInfo) -> skaf_js::FieldState {
-    let mut s = skaf_js::FieldState::new(f.name.clone(), kind(f.kind), f.value.clone());
+pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &js::DocInfo) -> js::FieldState {
+    let mut s = js::FieldState::new(f.name.clone(), kind(f.kind), f.value.clone());
     s.object_id = Some(field_object_id(f.obj));
     s.default = f.default.clone();
-    s.default_known = skaf_forms::default_value_known(doc, f);
+    s.default_known = forms::default_value_known(doc, f);
     s.readonly = f.read_only();
-    s.required = f.has(skaf_forms::flags::REQUIRED);
+    s.required = f.has(forms::flags::REQUIRED);
     s.display = display(doc, f);
-    let look = skaf_forms::look(doc, f);
+    let look = forms::look(doc, f);
     s.text_color = Some(std::iter::once("RGB".to_string()).chain(look.text.map(|v| v.to_string())).collect());
     s.char_limit = f.max_len;
     s.options = match f.kind {
@@ -331,11 +331,11 @@ pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &skaf_js
     s.caption_mixed = f.widgets.iter().any(|w| w.caption != s.caption);
     s.line_width = look.width;
     s.border_style = match look.style {
-        skaf_forms::BorderStyle::Solid => "solid",
-        skaf_forms::BorderStyle::Dashed => "dashed",
-        skaf_forms::BorderStyle::Beveled => "beveled",
-        skaf_forms::BorderStyle::Inset => "inset",
-        skaf_forms::BorderStyle::Underline => "underline",
+        forms::BorderStyle::Solid => "solid",
+        forms::BorderStyle::Dashed => "dashed",
+        forms::BorderStyle::Beveled => "beveled",
+        forms::BorderStyle::Inset => "inset",
+        forms::BorderStyle::Underline => "underline",
     }
     .into();
     s.stroke_color = Some(
@@ -361,7 +361,7 @@ pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &skaf_js
         let page = w.page.unwrap_or(0);
         s.page_rotation = geometry.page_rotations.get(page).copied().unwrap_or(0);
         s.page_crop = geometry.page_boxes.get(page).map_or([0.0; 4], |boxes| boxes[1]);
-        s.rect = Some(skaf_js::rotate_rect(w.rect, s.page_crop, s.page_rotation));
+        s.rect = Some(js::rotate_rect(w.rect, s.page_crop, s.page_rotation));
         s.icon = doc
             .get(w.obj)
             .as_dict()
@@ -383,7 +383,7 @@ pub fn field_state(doc: &craft_pdf::cos::Document, f: &Field, geometry: &skaf_js
 }
 
 /// The changes a script made, against the fields as they were.
-fn changes(before: &[skaf_js::FieldState], after: &[skaf_js::FieldState], formatted: &std::collections::BTreeSet<String>) -> Vec<FieldChange> {
+fn changes(before: &[js::FieldState], after: &[js::FieldState], formatted: &std::collections::BTreeSet<String>) -> Vec<FieldChange> {
     if after.is_empty() {
         return Vec::new();
     }
@@ -412,7 +412,7 @@ fn changes(before: &[skaf_js::FieldState], after: &[skaf_js::FieldState], format
                 read_only: (a.readonly != b.readonly).then_some(a.readonly),
                 required: (a.required != b.required).then_some(a.required),
                 display: (a.display != b.display).then_some(a.display),
-                rect: (a.rect != b.rect).then(|| a.rect.map(|r| skaf_js::unrotate_rect(r, b.page_crop, b.page_rotation))).flatten(),
+                rect: (a.rect != b.rect).then(|| a.rect.map(|r| js::unrotate_rect(r, b.page_crop, b.page_rotation))).flatten(),
                 stroke_color: a.stroke_color.as_deref().filter(|_| a.stroke_color != b.stroke_color).map(<[_]>::to_vec),
                 text_size: (a.text_size != b.text_size).then_some(a.text_size),
                 line_width: (a.line_width != b.line_width).then_some(a.line_width),
@@ -447,7 +447,7 @@ fn changes(before: &[skaf_js::FieldState], after: &[skaf_js::FieldState], format
 }
 
 /// Runs field scripts with the document's object model and keeps what they print or ask for.
-pub type Runtime = std::sync::Arc<std::sync::Mutex<skaf_js::session::ScriptSession>>;
+pub type Runtime = std::sync::Arc<std::sync::Mutex<js::session::ScriptSession>>;
 
 /// Invalidate pending results while retaining the document's native worker reservation.
 pub(crate) fn replace_runtime(runtime: &mut Runtime) {
@@ -459,7 +459,7 @@ pub(crate) fn replace_runtime(runtime: &mut Runtime) {
 
 pub struct JsRunner {
     pub runtime: Runtime,
-    pub doc: skaf_js::DocInfo,
+    pub doc: js::DocInfo,
     pub doc_scripts: Vec<String>,
     pub output: JsOutput,
     pub(crate) refused: Option<String>,
@@ -470,10 +470,10 @@ pub struct JsRunner {
     calculations: Option<Vec<(usize, String)>>,
     // Cache at most 4,096 field identities in the current edit. Entries only survive value-only
     // callbacks. Appearance and structural edits clear them before the next snapshot.
-    snapshot_fields: std::collections::HashMap<craft_pdf::cos::ObjRef, skaf_js::FieldState>,
+    snapshot_fields: std::collections::HashMap<craft_pdf::cos::ObjRef, js::FieldState>,
     // The last callback's snapshot. A calculation chain changes one or two values per callback,
     // so the next callback patches those entries instead of rebuilding every field.
-    last_snapshot: Option<std::sync::Arc<Vec<skaf_js::FieldState>>>,
+    last_snapshot: Option<std::sync::Arc<Vec<js::FieldState>>>,
 }
 
 impl JsRunner {
@@ -482,16 +482,16 @@ impl JsRunner {
         self.last_snapshot = None;
     }
 
-    fn callback_fields(&mut self, doc: &craft_pdf::cos::Document, fields: &[Field]) -> std::sync::Arc<Vec<skaf_js::FieldState>> {
+    fn callback_fields(&mut self, doc: &craft_pdf::cos::Document, fields: &[Field]) -> std::sync::Arc<Vec<js::FieldState>> {
         if let Some(snapshot) = self.last_snapshot.as_mut()
             && snapshot.len() == fields.len()
             && snapshot.iter().zip(fields).all(|(state, field)| state.object_id == Some(field_object_id(field.obj)))
         {
-            let stale = |state: &skaf_js::FieldState, field: &Field| {
+            let stale = |state: &js::FieldState, field: &Field| {
                 state.name != field.name
                     || state.value != field.value
                     || state.readonly != field.read_only()
-                    || state.required != field.has(skaf_forms::flags::REQUIRED)
+                    || state.required != field.has(forms::flags::REQUIRED)
             };
             if snapshot.iter().zip(fields).any(|(state, field)| stale(state, field)) {
                 for (state, field) in std::sync::Arc::make_mut(snapshot).iter_mut().zip(fields) {
@@ -499,7 +499,7 @@ impl JsRunner {
                         state.name.clone_from(&field.name);
                         state.value.clone_from(&field.value);
                         state.readonly = field.read_only();
-                        state.required = field.has(skaf_forms::flags::REQUIRED);
+                        state.required = field.has(forms::flags::REQUIRED);
                     }
                 }
             }
@@ -523,7 +523,7 @@ impl JsRunner {
                 state.name.clone_from(&field.name);
                 state.value.clone_from(&field.value);
                 state.readonly = field.read_only();
-                state.required = field.has(skaf_forms::flags::REQUIRED);
+                state.required = field.has(forms::flags::REQUIRED);
                 state
             })
             .collect();
@@ -560,21 +560,21 @@ impl JsRunner {
     /// an XFA form) and its document-level scripts, read once. `highlight`: whether the viewer
     /// highlights form fields (`app.runtimeHighlight`).
     pub fn new(cos: &craft_pdf::cos::Document, file_name: &str, highlight: bool) -> JsRunner {
-        let xfa = skaf_xfa::xfa_shape(cos).is_some();
+        let xfa = xfa::xfa_shape(cos).is_some();
         #[cfg(test)]
         SNAPSHOT_WORK.with(|c| {
             let (g, p) = c.get();
             c.set((g + 1, p));
         });
-        let pages = skaf_model::pages(cos);
+        let pages = model::pages(cos);
         // The page templates a script can show or add a page from (#1429).
-        let templates = skaf_organize::templates(cos).into_iter().map(|t| (t.name, t.hidden)).collect();
-        let doc = skaf_js::DocInfo {
+        let templates = organize::templates(cos).into_iter().map(|t| (t.name, t.hidden)).collect();
+        let doc = js::DocInfo {
             file_name: file_name.to_string(),
             num_pages: pages.len(),
             page: 0,
             info: info(cos),
-            page_boxes: skaf_organize::page_boxes(cos).unwrap_or_default(),
+            page_boxes: organize::page_boxes(cos).unwrap_or_default(),
             page_rotations: pages.iter().map(|page| page.rotation(cos)).collect(),
             xfa,
             templates,
@@ -588,8 +588,8 @@ impl JsRunner {
         // Keep them in the file and in Document JavaScripts, but do not initialize an
         // AcroForm context with them: a viewer-compatibility alert would be misleading.
         // Packets alone are not enough: static XFA and an unlaid-out shell keep their scripts.
-        let xfa_active = xfa && skaf_xfa::existing_layout(cos).is_some();
-        let doc_scripts = if xfa_active { Vec::new() } else { skaf_forms::document_scripts(cos) };
+        let xfa_active = xfa && xfa::existing_layout(cos).is_some();
+        let doc_scripts = if xfa_active { Vec::new() } else { forms::document_scripts(cos) };
         JsRunner {
             doc,
             doc_scripts,
@@ -619,15 +619,15 @@ pub(crate) fn calculation_scripts(cos: &craft_pdf::cos::Document, fields: &[Fiel
         c.set((g, p + 1));
     });
     let by_object: std::collections::HashMap<_, _> = fields.iter().enumerate().map(|(i, f)| (f.obj, (i, f))).collect();
-    skaf_forms::calculation_order(cos, fields)
+    forms::calculation_order(cos, fields)
         .fields
         .iter()
         .filter_map(|ordered| {
             let (index, field) = by_object.get(&ordered.obj)?;
             let script = field.actions.scripts.calculate.clone().or_else(|| {
-                let source = skaf_forms::af::calculate_js(&field.actions.calculate)?;
+                let source = forms::af::calculate_js(&field.actions.calculate)?;
                 Some(match &field.actions.calculate {
-                    skaf_forms::af::Calculate::Simple { .. } => format!("event.value = {source}"),
+                    forms::af::Calculate::Simple { .. } => format!("event.value = {source}"),
                     _ => source,
                 })
             })?;
@@ -681,10 +681,10 @@ impl Scripts for JsRunner {
             return unchanged();
         }
         let states = self.callback_fields(doc, fields);
-        let mut ev = skaf_js::Event::field(event.name(), &target.name, value);
+        let mut ev = js::Event::field(event.name(), &target.name, value);
         ev.target_id = Some((u64::from(target.obj.num) << 16) | u64::from(target.obj.generation));
         let calculations = self.calculations.get_or_insert_with(|| calculation_scripts(doc, fields)).clone();
-        let job = skaf_js::session::Job {
+        let job = js::session::Job {
             script: script.into(),
             event: ev,
             doc: self.doc.clone(),
@@ -764,16 +764,16 @@ impl Scripts for JsRunner {
             return None;
         }
         let states = self.callback_fields(doc, fields);
-        let mut ev = skaf_js::Event::field(event.name(), &target.name, value);
+        let mut ev = js::Event::field(event.name(), &target.name, value);
         ev.target_id = Some(field_object_id(target.obj));
         let calculations = self.calculations.get_or_insert_with(|| calculation_scripts(doc, fields));
         #[cfg(target_arch = "wasm32")]
-        let o = skaf_js::with_english_printd(true, || {
-            skaf_js::run_shared_calculations(script, &ev, &self.doc, states, &self.doc_scripts, calculations, Limits::default())
+        let o = js::with_english_printd(true, || {
+            js::run_shared_calculations(script, &ev, &self.doc, states, &self.doc_scripts, calculations, Limits::default())
         });
         #[cfg(not(target_arch = "wasm32"))]
         let o = {
-            let job = skaf_js::session::Job {
+            let job = js::session::Job {
                 script: script.into(),
                 event: ev,
                 doc: self.doc.clone(),
@@ -805,18 +805,18 @@ impl Scripts for JsRunner {
 
 /// A document-level JavaScript: its name and source.
 pub fn document_scripts(cos: &craft_pdf::cos::Document) -> Vec<(String, String)> {
-    skaf_forms::document_scripts_named(cos)
+    forms::document_scripts_named(cos)
 }
 
 impl crate::Document {
     /// Field Properties ▸ Actions: field `name`'s action per trigger.
-    pub fn field_actions(&self, name: &str) -> Vec<(skaf_forms::Trigger, skaf_forms::FieldAction)> {
-        self.editor.as_ref().and_then(|e| skaf_forms::field_actions(&e.cos, name).ok()).unwrap_or_default()
+    pub fn field_actions(&self, name: &str) -> Vec<(forms::Trigger, forms::FieldAction)> {
+        self.editor.as_ref().and_then(|e| forms::field_actions(&e.cos, name).ok()).unwrap_or_default()
     }
 
     /// Field Properties ▸ Actions: how many actions are chained after each trigger's first one.
-    pub fn field_action_chains(&self, name: &str) -> Vec<(skaf_forms::Trigger, usize)> {
-        self.editor.as_ref().and_then(|e| skaf_forms::field_action_chains(&e.cos, name).ok()).unwrap_or_default()
+    pub fn field_action_chains(&self, name: &str) -> Vec<(forms::Trigger, usize)> {
+        self.editor.as_ref().and_then(|e| forms::field_action_chains(&e.cos, name).ok()).unwrap_or_default()
     }
 
     /// Document JavaScripts (name, source), in name order.
@@ -862,11 +862,11 @@ impl DocumentScriptEvent {
     }
 
     /// Where the catalog keeps this event's actions.
-    fn trigger(self) -> skaf_forms::DocumentTrigger {
+    fn trigger(self) -> forms::DocumentTrigger {
         match self {
-            Self::CatalogOpen => skaf_forms::DocumentTrigger::Open,
-            Self::WillSave => skaf_forms::DocumentTrigger::WillSave,
-            Self::WillPrint => skaf_forms::DocumentTrigger::WillPrint,
+            Self::CatalogOpen => forms::DocumentTrigger::Open,
+            Self::WillSave => forms::DocumentTrigger::WillSave,
+            Self::WillPrint => forms::DocumentTrigger::WillPrint,
         }
     }
 }
@@ -938,11 +938,11 @@ impl Session {
             return Ok(false);
         }
         let doc = self.doc_mut(id)?;
-        let Some(tpl) = doc.xfa_template.clone().filter(|t| skaf_xfa::has_focus_scripts(t)) else {
+        let Some(tpl) = doc.xfa_template.clone().filter(|t| xfa::has_focus_scripts(t)) else {
             // An AcroForm widget's own On Focus / On Blur JavaScript (#269).
             let trigger = match focus {
-                FieldFocus::Enter => skaf_forms::Trigger::OnFocus,
-                FieldFocus::Exit => skaf_forms::Trigger::OnBlur,
+                FieldFocus::Enter => forms::Trigger::OnFocus,
+                FieldFocus::Exit => forms::Trigger::OnBlur,
             };
             return self.field_trigger_target(id, name, target, widget, trigger);
         };
@@ -983,7 +983,7 @@ impl Session {
     /// print, open Save As or show a panel; Mouse Down and Mouse Up come from a click and may.
     /// Nothing runs on an XFA form (its own events run instead), with JavaScript off, or for a
     /// widget with no JavaScript for the trigger.
-    pub fn field_trigger(&mut self, id: DocId, name: &str, widget: usize, trigger: skaf_forms::Trigger) -> Result<bool, EditError> {
+    pub fn field_trigger(&mut self, id: DocId, name: &str, widget: usize, trigger: forms::Trigger) -> Result<bool, EditError> {
         self.field_trigger_target(id, name, None, widget, trigger)
     }
 
@@ -995,9 +995,9 @@ impl Session {
         name: &str,
         target: Option<u64>,
         widget: usize,
-        trigger: skaf_forms::Trigger,
+        trigger: forms::Trigger,
     ) -> Result<bool, EditError> {
-        use skaf_forms::Trigger;
+        use forms::Trigger;
         if !self.javascript_enabled {
             return Ok(false);
         }
@@ -1012,7 +1012,7 @@ impl Session {
             .find(|f| f.name == name && target.is_none_or(|t| field_object_id(f.obj) == t))
             .ok_or_else(|| EditError::Invalid(format!("there is no field named {name:?}")))?;
         let Some(w) = field.widgets.get(widget) else { return Ok(false) };
-        let scripts = skaf_forms::widget_scripts(cos, w.obj, trigger);
+        let scripts = forms::widget_scripts(cos, w.obj, trigger);
         if scripts.is_empty() {
             return Ok(false);
         }
@@ -1129,7 +1129,7 @@ impl Session {
         }
         let Some(doc) = self.get(id).filter(|d| d.info.xfa.is_none()) else { return };
         let has_document_scripts = !doc.document_scripts().is_empty();
-        let opens = doc.editor.as_ref().map(|e| skaf_forms::document_action_scripts(&e.cos, skaf_forms::DocumentTrigger::Open)).unwrap_or_default();
+        let opens = doc.editor.as_ref().map(|e| forms::document_action_scripts(&e.cos, forms::DocumentTrigger::Open)).unwrap_or_default();
         if !has_document_scripts && opens.is_empty() {
             return;
         }
@@ -1159,7 +1159,7 @@ impl Session {
             return JsOutput::default();
         }
         let Some(doc) = self.get(id).filter(|d| d.info.xfa.is_none()) else { return JsOutput::default() };
-        let scripts = doc.editor.as_ref().map(|e| skaf_forms::document_action_scripts(&e.cos, event.trigger())).unwrap_or_default();
+        let scripts = doc.editor.as_ref().map(|e| forms::document_action_scripts(&e.cos, event.trigger())).unwrap_or_default();
         self.run_actions(id, event, &scripts)
     }
 
@@ -1213,16 +1213,16 @@ impl Session {
         runner.doc.zoom = doc.js_zoom;
         runner.doc.page = doc.js_page;
         runner.doc.layers = crate::live_scripts::js_layers(&doc.info);
-        let fields = skaf_forms::fields(&cos);
+        let fields = forms::fields(&cos);
         let states = std::sync::Arc::new(fields.iter().map(|f| crate::live_scripts::live_state(doc, &cos, f, &runner.doc)).collect::<Vec<_>>());
         let event = match target {
-            Some(t) => skaf_js::Event { will_commit: false, target_id, ..skaf_js::Event::field(event_name.unwrap_or("Mouse Up"), t, "") },
-            None => skaf_js::Event::doc(event_name.unwrap_or("Console")),
+            Some(t) => js::Event { will_commit: false, target_id, ..js::Event::field(event_name.unwrap_or("Mouse Up"), t, "") },
+            None => js::Event::doc(event_name.unwrap_or("Console")),
         };
         let calculations = calculation_scripts(&cos, &fields);
         let runtime = doc.js_runtime.clone();
         let o = runtime.lock().map_err(|_| EditError::Invalid("document script runtime is unavailable".into()))?.run(
-            skaf_js::session::Job {
+            js::session::Job {
                 script: script.into(),
                 event,
                 doc: runner.doc,
@@ -1297,7 +1297,7 @@ impl Session {
     pub(crate) fn apply_script_outcome(
         &mut self,
         id: DocId,
-        states: &[skaf_js::FieldState],
+        states: &[js::FieldState],
         mut o: Outcome,
         opening: bool,
         may_change_pages: bool,
@@ -1372,7 +1372,7 @@ impl Session {
                 .then(|| states.iter().filter(|field| reset_name_matches(&field.name, &names)).map(|field| field.name.clone()).collect::<Vec<_>>());
             if let Some(doc) = reset_document.as_mut() {
                 // The preview includes dependent calculation writes as well as direct resets.
-                let (reset, recalculated) = skaf_forms::reset_with_counts(doc, names.as_deref())?;
+                let (reset, recalculated) = forms::reset_with_counts(doc, names.as_deref())?;
                 if !opening || reset != 0 || recalculated != 0 {
                     edits.push(Edit::ResetForm { names });
                 }
@@ -1380,7 +1380,7 @@ impl Session {
         }
         if let Some(doc) = reset_document {
             let mut values = std::collections::HashMap::new();
-            for field in skaf_forms::fields(&doc) {
+            for field in forms::fields(&doc) {
                 values.entry((u64::from(field.obj.num) << 16) | u64::from(field.obj.generation)).or_insert(field.value);
             }
             for field in baseline.to_mut() {
@@ -1415,13 +1415,13 @@ impl Session {
 
 /// A page's words for form-field detection, in user space (underscore runs split from the
 /// text around them).
-fn detection_words(text: &skaf_render::PageText, info: &skaf_render::PageInfo) -> Vec<skaf_forms::detect::Word> {
-    page_words(text, info).into_iter().map(|(text, rect)| skaf_forms::detect::Word { text, rect }).collect()
+fn detection_words(text: &render::PageText, info: &render::PageInfo) -> Vec<forms::detect::Word> {
+    page_words(text, info).into_iter().map(|(text, rect)| forms::detect::Word { text, rect }).collect()
 }
 
 /// A page's words in reading order, in user space ([x0, y0, x1, y1]); runs of underscores are
 /// words of their own.
-pub(crate) fn page_words(text: &skaf_render::PageText, info: &skaf_render::PageInfo) -> Vec<(String, [f64; 4])> {
+pub(crate) fn page_words(text: &render::PageText, info: &render::PageInfo) -> Vec<(String, [f64; 4])> {
     words_with(text, |x, y| info.view_to_user(x, y))
         .into_iter()
         .map(|(text, r)| (text, [f64::from(r[0]), f64::from(r[1]), f64::from(r[2]), f64::from(r[3])]))
@@ -1436,7 +1436,7 @@ thread_local! {
 
 /// A page's words in reading order, their boxes mapped from view space by `map` (and ordered
 /// again, so that [x0, y0, x1, y1] holds whatever way `map` turns them).
-pub(crate) fn words_with(text: &skaf_render::PageText, map: impl Fn(f32, f32) -> [f32; 2]) -> Vec<(String, [f32; 4])> {
+pub(crate) fn words_with(text: &render::PageText, map: impl Fn(f32, f32) -> [f32; 2]) -> Vec<(String, [f32; 4])> {
     let mut words: Vec<(String, [f32; 4])> = Vec::new();
     let mut last_line = u32::MAX;
     // A space glyph ends the word before it.
@@ -1483,23 +1483,23 @@ impl Session {
     /// Prepare a form ▸ automatic field detection: the fields `pages` (0-based; empty = all)
     /// seem to ask for, named from their labels, as (page, candidate). Scanned pages (a picture
     /// and no drawn shapes) are read from their pixels, see [`crate::scan_fields`].
-    pub fn detect_fields(&self, id: DocId, pages: &[usize]) -> Vec<(usize, skaf_forms::detect::Candidate)> {
+    pub fn detect_fields(&self, id: DocId, pages: &[usize]) -> Vec<(usize, forms::detect::Candidate)> {
         self.detect_fields_turned(id, pages).into_iter().map(|(page, c, _)| (page, c)).collect()
     }
 
     /// [`Self::detect_fields`], with how far each field turns (`/MK /R`) to read upright.
-    fn detect_fields_turned(&self, id: DocId, pages: &[usize]) -> Vec<(usize, skaf_forms::detect::Candidate, i64)> {
+    fn detect_fields_turned(&self, id: DocId, pages: &[usize]) -> Vec<(usize, forms::detect::Candidate, i64)> {
         let Some(doc) = self.get(id) else { return Vec::new() };
         let Some(cos) = doc.editor.as_ref().map(|e| &e.cos) else { return Vec::new() };
-        let config = skaf_render::RenderConfig { password: doc.password.as_deref().map(std::sync::Arc::from), ..Default::default() };
-        let mut r = skaf_render::PageRenderer::new(doc.bytes.clone(), config);
+        let config = render::RenderConfig { password: doc.password.as_deref().map(std::sync::Arc::from), ..Default::default() };
+        let mut r = render::PageRenderer::new(doc.bytes.clone(), config);
         let mut taken: Vec<String> = doc.form.iter().map(|f| f.name.clone()).collect();
         let all = doc.info.pages.len();
         let list: Vec<usize> = if pages.is_empty() { (0..all).collect() } else { pages.iter().copied().filter(|p| *p < all).collect() };
         let mut out = Vec::new();
         for page in list {
             let Some(info) = doc.info.pages.get(page) else { continue };
-            let shapes = skaf_forms::detect::page_shapes(cos, page);
+            let shapes = forms::detect::page_shapes(cos, page);
             let existing: Vec<[f64; 4]> = doc.form.iter().flat_map(|f| f.widgets.iter()).filter(|w| w.page == Some(page)).map(|w| w.rect).collect();
             let (found, turn) =
                 if shapes.boxes.is_empty() && shapes.rules.is_empty() && shapes.circles.is_empty() && crate::scan_fields::is_scan(doc, page, info) {
@@ -1508,9 +1508,9 @@ impl Session {
                     let own = crate::ocr::own_text(&mut r, page).ok();
                     self.detect_on_scan(id, &mut r, page, own.as_ref(), &existing, &taken)
                 } else {
-                    let res = r.render(skaf_render::RenderRequest { page, kind: skaf_render::RequestKind::Text, scale: 1.0, ..Default::default() });
+                    let res = r.render(render::RenderRequest { page, kind: render::RequestKind::Text, scale: 1.0, ..Default::default() });
                     let words = res.text.map(|t| detection_words(&t, info)).unwrap_or_default();
-                    (skaf_forms::detect::detect(&words, &shapes, &existing, &taken), 0)
+                    (forms::detect::detect(&words, &shapes, &existing, &taken), 0)
                 };
             for c in found {
                 taken.push(c.name.clone());
@@ -1558,23 +1558,21 @@ impl Session {
     }
 }
 
-fn detected_field_edits(found: Vec<(usize, skaf_forms::detect::Candidate, i64)>) -> Vec<Edit> {
+fn detected_field_edits(found: Vec<(usize, forms::detect::Candidate, i64)>) -> Vec<Edit> {
     let mut edits = Vec::with_capacity(found.len().saturating_mul(2));
     let mut widget_counts = std::collections::HashMap::<String, usize>::new();
     for (page, c, turn) in found {
         let tall = if turn % 180 == 0 { c.rect[3] - c.rect[1] } else { c.rect[2] - c.rect[0] };
         let kind = match c.kind {
-            skaf_forms::detect::Kind::Text => skaf_forms::NewField::Text { multiline: tall > 30.0 },
-            skaf_forms::detect::Kind::CheckBox => skaf_forms::NewField::CheckBox,
-            skaf_forms::detect::Kind::Signature => skaf_forms::NewField::Signature,
-            skaf_forms::detect::Kind::Radio { export } => skaf_forms::NewField::Radio { group: Some(c.name.clone()), export },
-            skaf_forms::detect::Kind::Comb { cells } => skaf_forms::NewField::Comb { cells },
+            forms::detect::Kind::Text => forms::NewField::Text { multiline: tall > 30.0 },
+            forms::detect::Kind::CheckBox => forms::NewField::CheckBox,
+            forms::detect::Kind::Signature => forms::NewField::Signature,
+            forms::detect::Kind::Radio { export } => forms::NewField::Radio { group: Some(c.name.clone()), export },
+            forms::detect::Kind::Comb { cells } => forms::NewField::Comb { cells },
         };
         // The page already draws the original field, so keep it visible under the widget.
-        let mut props = FieldProps {
-            appearance: Some(skaf_forms::LookPatch { border: Some(None), fill: Some(None), ..Default::default() }),
-            ..Default::default()
-        };
+        let mut props =
+            FieldProps { appearance: Some(forms::LookPatch { border: Some(None), fill: Some(None), ..Default::default() }), ..Default::default() };
         if turn != 0 {
             // A turned field keeps its place: the rectangle is already the one on the page.
             let index = widget_counts.entry(c.name.clone()).or_default();
@@ -1598,7 +1596,7 @@ mod review_tests {
     fn a_click_returns_its_alert_when_the_waiting_output_is_full() {
         let mut s = Session::new();
         s.set_javascript(true);
-        let pdf = skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template());
+        let pdf = xfa::fixtures::shell(&xfa::fixtures::scripted_template());
         let id = s.open("xfa.pdf", None, std::sync::Arc::new(pdf), None).unwrap();
         s.take_js_output(id);
         s.docs.iter_mut().find(|d| d.id == id).unwrap().js_output.alert(vec![Message::plain("waiting"); MAX_ALERTS]);
@@ -1613,7 +1611,7 @@ mod review_tests {
     #[test]
     fn output_limits_count_only_the_operations_own_output() {
         let mut s = Session::new();
-        let pdf = skaf_xfa::fixtures::shell(&skaf_xfa::fixtures::scripted_template());
+        let pdf = xfa::fixtures::shell(&xfa::fixtures::scripted_template());
         let id = s.open("xfa.pdf", None, std::sync::Arc::new(pdf), None).unwrap();
         s.take_js_output(id);
         fn output(s: &mut Session, id: DocId) -> &mut JsOutput {
@@ -1669,7 +1667,7 @@ mod review_tests {
     #[test]
     fn a_long_underscore_run_is_read_in_one_pass() {
         let n = 10_000;
-        let glyph = |i: usize, t: &str| skaf_render::TextGlyph {
+        let glyph = |i: usize, t: &str| render::TextGlyph {
             text: t.into(),
             rect: [i as f32, 0.0, i as f32 + 1.0, 10.0],
             quad: [[0.0; 2]; 4],
@@ -1678,7 +1676,7 @@ mod review_tests {
         let mut glyphs: Vec<_> = (0..n).map(|i| glyph(i, "_")).collect();
         glyphs.push(glyph(n, "x"));
         // Built by hand, not read from a page the renderer cut short, so the text is complete.
-        let text = skaf_render::PageText { line_of: vec![0; glyphs.len()], space_before: vec![false; glyphs.len()], glyphs, truncated: false };
+        let text = render::PageText { line_of: vec![0; glyphs.len()], space_before: vec![false; glyphs.len()], glyphs, truncated: false };
         UNDERSCORE_CHARS_READ.with(|c| c.set(0));
         let words = words_with(&text, |x, y| [x, y]);
         assert_eq!(words.iter().map(|(w, _)| w.len()).collect::<Vec<_>>(), [n, 1]);
@@ -1714,22 +1712,22 @@ mod review_tests {
 
     #[test]
     fn duplicate_field_names_diff_against_first_original() {
-        let first = skaf_js::FieldState::new("duplicate", skaf_js::FieldType::Text, vec!["first".into()]);
+        let first = js::FieldState::new("duplicate", js::FieldType::Text, vec!["first".into()]);
         let mut second = first.clone();
         second.value = vec!["second".into()];
-        second.display = skaf_js::DISPLAY_HIDDEN;
+        second.display = js::DISPLAY_HIDDEN;
         let before = vec![first.clone(), second.clone()];
         let formatted = std::collections::BTreeSet::new();
         assert!(changes(&before, std::slice::from_ref(&first), &formatted).is_empty());
         let actual = changes(&before, std::slice::from_ref(&second), &formatted);
         assert_eq!(
             actual,
-            vec![FieldChange { name: "duplicate".into(), value: Some(second.value), display: Some(skaf_js::DISPLAY_HIDDEN), ..Default::default() }]
+            vec![FieldChange { name: "duplicate".into(), value: Some(second.value), display: Some(js::DISPLAY_HIDDEN), ..Default::default() }]
         );
-        let outcome = skaf_js::run_shared(
+        let outcome = js::run_shared(
             "event.value = getField('duplicate').value; getField('duplicate').value = 'updated';",
-            &skaf_js::Event::field("Calculate", "duplicate", ""),
-            &skaf_js::DocInfo::default(),
+            &js::Event::field("Calculate", "duplicate", ""),
+            &js::DocInfo::default(),
             std::sync::Arc::new(before.clone()),
             &[],
             Limits::default(),
@@ -1755,14 +1753,14 @@ mod caption_tests {
     #[test]
     /// A setter matching widget zero still updates other widgets whose normal captions differ.
     fn setting_the_first_widgets_caption_still_emits_a_field_wide_change() {
-        let mut button = skaf_js::FieldState::new("go", skaf_js::FieldType::Button, vec![]);
+        let mut button = js::FieldState::new("go", js::FieldType::Button, vec![]);
         button.caption = Some("First".into());
         button.caption_mixed = true;
         let before = vec![button];
-        let outcome = skaf_js::run(
+        let outcome = js::run(
             "getField('go').buttonSetCaption('First');",
-            &skaf_js::Event::field("Mouse Up", "go", ""),
-            &skaf_js::DocInfo { file_name: "buttons.pdf".into(), num_pages: 1, page: 0, info: vec![], xfa: false, ..Default::default() },
+            &js::Event::field("Mouse Up", "go", ""),
+            &js::DocInfo { file_name: "buttons.pdf".into(), num_pages: 1, page: 0, info: vec![], xfa: false, ..Default::default() },
             &before,
             &[],
             Limits::default(),
@@ -1815,7 +1813,7 @@ impl Session {
     /// A read-only document takes none of a link's field changes or resets, but its other
     /// requests (go to a page, say) still apply: the changes are dropped and, if there were any,
     /// the outcome says why, as an edit there would (#2081).
-    fn keep_read_only_link_requests(&self, id: DocId, states: &[skaf_js::FieldState], o: &mut Outcome) {
+    fn keep_read_only_link_requests(&self, id: DocId, states: &[js::FieldState], o: &mut Outcome) {
         let Some(doc) = self.get(id).filter(|d| d.editor.is_none()) else { return };
         let resets = o.requests.iter().any(|r| matches!(r, Request::Reset(_)));
         let edited = resets || !changes(states, &o.changed, &o.formatted).is_empty();
@@ -1830,13 +1828,13 @@ impl Session {
     /// The job for link `index` (its raw annotation index) on page `page` (both 0-based) when
     /// its action is JavaScript: event "Link"/"Mouse Up" with the document as its target, on
     /// the link's page.
-    fn link_job(&self, id: DocId, page: usize, index: usize) -> Result<(skaf_js::session::Job, std::sync::Arc<Vec<skaf_js::FieldState>>), EditError> {
+    fn link_job(&self, id: DocId, page: usize, index: usize) -> Result<(js::session::Job, std::sync::Arc<Vec<js::FieldState>>), EditError> {
         if !self.javascript_enabled {
             return Err(EditError::Invalid("JavaScript is turned off (Preferences ▸ JavaScript)".into()));
         }
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let link = doc.info.links.iter().find(|l| l.page == page && l.index == index).ok_or_else(|| EditError::Invalid("link not found".into()))?;
-        let skaf_render::LinkTarget::JavaScript(script) = &link.target else {
+        let render::LinkTarget::JavaScript(script) = &link.target else {
             return Err(EditError::Invalid("the link has no JavaScript action".into()));
         };
         // A read-only document's links run too (#2081): a script that changes a field then fails
@@ -1853,11 +1851,11 @@ impl Session {
         // As a button's script: the document's layers, and the fields as page actions and timers
         // show them (#169).
         runner.doc.layers = crate::live_scripts::js_layers(&doc.info);
-        let fields = skaf_forms::fields(cos);
+        let fields = forms::fields(cos);
         let states = std::sync::Arc::new(fields.iter().map(|f| crate::live_scripts::live_state(doc, cos, f, &runner.doc)).collect::<Vec<_>>());
-        let job = skaf_js::session::Job {
+        let job = js::session::Job {
             script: script.clone(),
-            event: skaf_js::Event { kind: "Link".into(), ..skaf_js::Event::doc("Mouse Up") },
+            event: js::Event { kind: "Link".into(), ..js::Event::doc("Mouse Up") },
             doc: runner.doc,
             fields: states.clone(),
             doc_scripts: runner.doc_scripts,
@@ -1914,10 +1912,10 @@ pub struct PendingScript {
     link: bool,
     generation: u64,
     runtime: Runtime,
-    states: std::sync::Arc<Vec<skaf_js::FieldState>>,
+    states: std::sync::Arc<Vec<js::FieldState>>,
     /// Whether the script may add or show pages from templates ([`may_change_pages`]).
     may_change_pages: bool,
-    pub receiver: std::sync::mpsc::Receiver<skaf_js::interaction::InteractiveEvent>,
+    pub receiver: std::sync::mpsc::Receiver<js::interaction::InteractiveEvent>,
     /// An XFA button click: its edit, filled in by its worker before it completes.
     xfa: Option<XfaClick>,
 }
@@ -1952,7 +1950,7 @@ impl Session {
         }
         let doc = self.get(id).ok_or(EditError::NoDocument)?;
         let cos = &doc.editor.as_ref().ok_or_else(|| EditError::ReadOnly(doc.read_only_reason.clone().unwrap_or_default()))?.cos;
-        let fields = skaf_forms::fields(cos);
+        let fields = forms::fields(cos);
         validate_script_target(target, target_id, &fields)?;
         if let Some(som) = xfa_click_som(doc, cos, target, target_id) {
             return self.start_xfa_click(id, som);
@@ -1962,12 +1960,10 @@ impl Session {
         runner.doc.page = doc.js_page;
         runner.doc.layers = crate::live_scripts::js_layers(&doc.info);
         let states = std::sync::Arc::new(fields.iter().map(|f| crate::live_scripts::live_state(doc, cos, f, &runner.doc)).collect::<Vec<_>>());
-        let job = skaf_js::session::Job {
+        let job = js::session::Job {
             script: script.into(),
-            event: target.map_or_else(
-                || skaf_js::Event::doc("Console"),
-                |t| skaf_js::Event { will_commit: false, target_id, ..skaf_js::Event::field("Mouse Up", t, "") },
-            ),
+            event: target
+                .map_or_else(|| js::Event::doc("Console"), |t| js::Event { will_commit: false, target_id, ..js::Event::field("Mouse Up", t, "") }),
             doc: runner.doc,
             fields: states.clone(),
             doc_scripts: runner.doc_scripts,
@@ -2120,7 +2116,7 @@ impl Session {
         result
     }
 }
-pub use skaf_js::interaction::{InteractiveEvent, MenuItem, Prompt};
+pub use js::interaction::{InteractiveEvent, MenuItem, Prompt};
 impl Session {
     /// Supply current viewer state for script getters, clamping invalid zoom to the supported range.
     pub fn set_javascript_view(&mut self, id: DocId, zoom: f64, highlight: bool, page: usize) {
@@ -2276,7 +2272,7 @@ mod snapshot_review_tests {
         }
 
         let cos = &session.get(id).unwrap().editor.as_ref().unwrap().cos;
-        let mut fields = skaf_forms::fields(cos);
+        let mut fields = forms::fields(cos);
         fields[1].name = fields[0].name.clone();
         let mut runner = JsRunner::new(cos, "cache.pdf", false);
         let initial = runner.callback_fields(cos, &fields);
@@ -2306,7 +2302,7 @@ mod snapshot_review_tests {
             session.apply(id, Edit::AddField { page: 0, rect, kind: crate::NewField::Text { multiline: false }, name: Some(name.into()) }).unwrap();
         }
         let cos = &session.get(id).unwrap().editor.as_ref().unwrap().cos;
-        let mut fields = skaf_forms::fields(cos);
+        let mut fields = forms::fields(cos);
         let mut runner = JsRunner::new(cos, "patch.pdf", false);
         let first = runner.callback_fields(cos, &fields);
         let first_ptr = std::sync::Arc::as_ptr(&first);
@@ -2350,7 +2346,7 @@ mod snapshot_review_tests {
                 .unwrap();
         }
         let cos = &session.get(id).unwrap().editor.as_ref().unwrap().cos;
-        let mut fields = skaf_forms::fields(cos);
+        let mut fields = forms::fields(cos);
         fields[1].actions.scripts.calculate = Some("event.value=Number(getField('f0').value)+1;".into());
         SNAPSHOT_WORK.with(|c| c.set((0, 0)));
         let mut runner = JsRunner::new(cos, "synthetic.pdf", false);
@@ -2369,8 +2365,8 @@ mod snapshot_review_tests {
 #[cfg(test)]
 mod reset_budget_review_tests {
     use super::*;
-    fn state(name: String) -> skaf_js::FieldState {
-        skaf_js::FieldState::new(name, skaf_js::FieldType::Text, Vec::new())
+    fn state(name: String) -> js::FieldState {
+        js::FieldState::new(name, js::FieldType::Text, Vec::new())
     }
     #[test]
     fn reset_budget_accepts_one_selected_field_in_a_large_form() {
@@ -2406,7 +2402,7 @@ mod widget_budget_review_tests {
     use super::*;
     #[test]
     fn reset_budget_charges_all_widgets() {
-        let widget = skaf_forms::Widget {
+        let widget = forms::Widget {
             obj: craft_pdf::cos::ObjRef { num: 1, generation: 0 },
             page: None,
             rect: [0.0; 4],
@@ -2455,13 +2451,13 @@ mod icon_mixed_review_tests {
     #[test]
     fn mixed_icons_emit_only_after_an_explicit_setter() {
         for icon in [None, Some(7)] {
-            let mut before = skaf_js::FieldState::new("go", skaf_js::FieldType::Button, vec![]);
+            let mut before = js::FieldState::new("go", js::FieldType::Button, vec![]);
             before.icon = icon;
             before.icon_mixed = true;
             let fields = vec![before.clone()];
             let script =
                 if icon.is_some() { "getField('go').buttonSetIcon(getField('go').buttonGetIcon());" } else { "getField('go').buttonSetIcon(null);" };
-            let out = skaf_js::run(script, &skaf_js::Event::doc("Test"), &skaf_js::DocInfo::default(), &fields, &[], skaf_js::Limits::default());
+            let out = js::run(script, &js::Event::doc("Test"), &js::DocInfo::default(), &fields, &[], js::Limits::default());
             assert_eq!(out.error, None);
             assert_eq!(changes(&[before.clone()], &out.changed, &out.formatted)[0].icon, Some(icon));
             assert!(changes(&[before.clone()], &[before], &Default::default()).is_empty());

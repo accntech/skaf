@@ -77,7 +77,7 @@ impl Editor {
                 | Panel::Files
                 | Panel::Properties
         ) {
-            inner = inner.gap(px(ui::SECTION_GAP));
+            inner = inner.gap(px(crate::ui::SECTION_GAP));
         }
         inner = match p {
             Panel::Tools => self.inspector_tools(inner, doc, c, cx),
@@ -111,7 +111,7 @@ impl Editor {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(skaf_ui::smooth_scroll_with(
+                .child(::ui::smooth_scroll_with(
                     inner.track_scroll(&self.tools_scroll),
                     &self.tools_scroll,
                 ))
@@ -124,9 +124,9 @@ impl Editor {
         } else if p == Panel::Search {
             self.animate_search_results(inner, has_matches)
         } else if p == Panel::Studio {
-            skaf_ui::smooth_scroll_with(inner, &self.studio.scroll).into_any_element()
+            ::ui::smooth_scroll_with(inner, &self.studio.scroll).into_any_element()
         } else {
-            skaf_ui::smooth_scroll(inner).into_any_element()
+            ::ui::smooth_scroll(inner).into_any_element()
         };
         col()
             .bg(c.bg)
@@ -189,7 +189,7 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Div {
         let (header, expanded) = self.pdf_group_header(id, title, cx);
-        ui::property_section(header, title, expanded, body.px(px(6.))).text_size(px(13.))
+        crate::ui::property_section(header, title, expanded, body.px(px(6.))).text_size(px(13.))
     }
 
     fn pdf_group_header(
@@ -197,13 +197,13 @@ impl Editor {
         id: &'static str,
         title: &'static str,
         cx: &Context<Self>,
-    ) -> (ui::Button, bool) {
+    ) -> (::ui::Button, bool) {
         let active = self.active;
         let expanded = !active
             .as_ref()
             .and_then(|doc| self.tabs.get(doc))
             .is_some_and(|view| view.collapsed_groups.contains(id));
-        let header = ui::action_button(
+        let header = ::ui::action_button(
             id,
             title,
             cx.listener(move |editor, _, _, cx| {
@@ -555,7 +555,7 @@ impl Editor {
                         .truncate()
                         .child(value.clone())
                         .id(key)
-                        .tooltip(move |_, cx| ui::tooltip(value.clone(), cx)),
+                        .tooltip(move |_, cx| ::ui::tooltip(value.clone(), cx)),
                 )
         };
         let file = col()

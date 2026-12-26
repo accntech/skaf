@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn signature_package_keeps_copyright_and_falls_back_to_full_notice_on_changes() {
-        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/craft-pkcs7/NOTICE");
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../vendor/forks/craft-pkcs7/NOTICE");
         let full = super::super::normalized_text(&file).unwrap();
         let scope = Components::from_graph(["craft-pkcs7"].into_iter(), false);
         let actual = scope.distribution_text(&file, full.clone());

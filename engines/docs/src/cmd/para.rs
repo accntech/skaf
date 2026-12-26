@@ -10,7 +10,7 @@ mod tools;
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     numbering::ListKind,
     props::{Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabLeader, TabStop},
     styles::{Style, StyleKind},

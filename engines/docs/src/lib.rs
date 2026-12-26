@@ -11,11 +11,11 @@ pub mod p;
 pub use commands::{CmdError, CmdResult, CommandSpec, Registry};
 
 // Public model, geometry and presentation interfaces.
-pub use skaf_docs_geom::{PAPER_SIZES, Region, paper_name, parse_measure};
-pub use skaf_docs_layout as layout;
-pub use skaf_docs_model as doc;
-pub use skaf_docs_proof as proof;
-pub use skaf_docs_render as render;
+pub use document as doc;
+pub use layout;
+pub use page_render as render;
+pub use proof;
+pub use units::{PAPER_SIZES, Region, paper_name, parse_measure};
 
 pub mod catalog;
 pub mod cmd;

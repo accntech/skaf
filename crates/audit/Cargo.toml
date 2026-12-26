@@ -1,5 +1,5 @@
 [package]
-name = "skaf-audit"
+name = "audit"
 description = "Verification tooling: audit documents for faux redactions (opaque covers over extractable text)"
 version.workspace = true
 edition.workspace = true
@@ -12,8 +12,8 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-skaf-edit.workspace = true
-skaf-model.workspace = true
+edit.workspace = true
+model.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]

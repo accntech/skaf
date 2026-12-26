@@ -2,7 +2,7 @@
 use super::format::fmt;
 use super::{Border, BorderStyle, Borders, CmdError, CmdResult, Rgb, Session, TabAlign, TabLeader, TabStop, Value, p, sel_result};
 use serde::Deserialize;
-use skaf_docs_model::props::TAB_POS_EPS;
+use document::props::TAB_POS_EPS;
 
 const STOP_LIMIT: usize = 64;
 const MAX_POINTS: f32 = 1584.0;

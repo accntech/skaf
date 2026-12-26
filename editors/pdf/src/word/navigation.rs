@@ -1,10 +1,10 @@
 //! Page and heading navigation in the shared desktop workspace.
 use super::*;
 use crate::canvas::{THUMB, Thumbnail};
+use crate::ui::{btn, button, rule};
 use gpui_base::Positioner;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use skaf_docs::{doc::StoryRef, layout::DocLayout};
-use ui::{btn, button, rule};
 
 const HEADER: f32 = 92.;
 const FOOTER: f32 = 36.;
@@ -121,7 +121,7 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
             };
             let title = format!("{label} {}", h.title);
             line = line.child(
-                ui::action_button(
+                ::ui::action_button(
                     ("word-fold", i),
                     title.clone(),
                     cx.listener(move |editor, _, _, cx| {
@@ -140,7 +140,7 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
                 .tip(title)
                 .size(px(24.))
                 .reveal_on_focus(&scroll)
-                .child(ui::icon(
+                .child(::ui::icon(
                     if h.folded {
                         "chevron-right"
                     } else {
@@ -212,7 +212,7 @@ pub(super) fn rail(
     .map(|(id, label, outline)| {
         button(id, label, Command::Word(Action::Outline(outline)), cx).child(label)
     });
-    let top = ui::tabs::segmented(
+    let top = ::ui::tabs::segmented(
         ("word-navigator-tabs", id.0),
         "Document navigation",
         usize::from(tab.outline),
@@ -228,7 +228,7 @@ pub(super) fn rail(
         let page = tab.view.page;
         let summary = row()
             .child(format!("Page {} of {count}", (page + 1).min(count)))
-            .child(ui::spacer())
+            .child(::ui::spacer())
             .child(
                 btn(
                     "word-nav-prev",
@@ -267,7 +267,7 @@ pub(super) fn rail(
                     moving: false,
                 }
                 .button("word-page", c, preview, w, cx);
-                ui::reveal_focused(
+                ::ui::reveal_focused(
                     button.element,
                     ("word-page", i),
                     &tab.nav_scroll,
@@ -291,7 +291,7 @@ pub(super) fn rail(
         .min_h_0()
         .overflow_y_scroll()
         .track_scroll(&tab.nav_scroll)
-        .child(ui::tabs::reveal((label, id.0), list));
+        .child(::ui::tabs::reveal((label, id.0), list));
     col()
         .h_full()
         .flex_none()
@@ -320,7 +320,7 @@ pub(super) fn rail(
                 .relative()
                 .min_h_0()
                 .flex_1()
-                .child(skaf_ui::smooth_scroll_with(viewport, &tab.nav_scroll))
+                .child(::ui::smooth_scroll_with(viewport, &tab.nav_scroll))
                 .child(
                     Scrollbar::vertical(&tab.nav_scroll)
                         .viewport_from_layout()
@@ -337,8 +337,11 @@ pub(super) fn rail(
                 .text_color(c.muted)
                 .child(format!("{words} {unit}"))
                 .when(tab.live.is_some(), |s| {
-                    s.child(ui::spacer())
-                        .child(if tab.session.dirty { "Syncing" } else { "Live" })
+                    s.child(::ui::spacer()).child(if tab.session.dirty {
+                        "Syncing"
+                    } else {
+                        "Live"
+                    })
                 }),
         )
 }
@@ -356,7 +359,7 @@ pub(super) fn page_bar(
     let digits = count.to_string().len().max(2);
     let width = f32::from(viewport.size.width) - 22. - 16. * (digits - 2) as f32;
     let compact = width < 536.;
-    let target = px(if compact { ui::TOUCH_TARGET } else { 32. });
+    let target = px(if compact { ::ui::TOUCH_TARGET } else { 32. });
     let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, false, opacity, cx);
     let step_from = tab
         .page_input
@@ -365,7 +368,7 @@ pub(super) fn page_bar(
         .trim()
         .parse::<usize>()
         .unwrap_or(page + 1);
-    let jump = ui::NumberControl::new(&tab.page_input, format!("Page number, 1 to {count}"), "")
+    let jump = ::ui::NumberControl::new(&tab.page_input, format!("Page number, 1 to {count}"), "")
         .step_enabled(step_from < count, step_from > 1)
         .height(px(26.))
         .digits_only()
@@ -395,10 +398,10 @@ pub(super) fn page_bar(
         .build()
         .id("word-jump")
         .debug_selector(|| "word-jump".into())
-        .w(px(36. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
+        .w(px(36. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
         .mx(px(-2.))
         .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-        .tooltip(|_, cx| ui::tooltip("Go to page", cx));
+        .tooltip(|_, cx| ::ui::tooltip("Go to page", cx));
     positioner.child(
         bar.child(
             btn(

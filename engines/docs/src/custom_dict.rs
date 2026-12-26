@@ -1,6 +1,6 @@
 //! User dictionary files retain their text encoding and the spelling of each existing entry.
 
-use skaf_docs_proof as proof;
+use proof;
 use std::{
     collections::HashSet,
     path::Path,

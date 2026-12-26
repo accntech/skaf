@@ -1,7 +1,7 @@
 //! Verify edit receipts and undo boundaries through the command interface.
 use crate::Session;
+use document::{Document, StoryRef};
 use serde_json::json;
-use skaf_docs_model::{Document, StoryRef};
 
 fn command(editor: &mut Session, id: &str) {
     editor.run(id, &json!({})).unwrap();

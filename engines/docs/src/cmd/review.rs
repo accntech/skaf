@@ -2,7 +2,7 @@
 use super::{fmt_revisions, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Pos, StoryRef};
+use document::{Pos, StoryRef};
 mod changes;
 mod comments;
 mod proofing;
@@ -52,14 +52,14 @@ fn word_action<const SAVE: bool>(s: &mut Session, args: &Value) -> CmdResult {
         return Err(CmdError::Params("no word".into()));
     }
     if SAVE {
-        if skaf_docs_proof::custom_word(word).is_none() {
-            let max = skaf_docs_proof::MAX_CUSTOM_WORD_CHARS;
+        if proof::custom_word(word).is_none() {
+            let max = proof::MAX_CUSTOM_WORD_CHARS;
             return Err(CmdError::Params(format!("a single word of at most {max} characters")));
         }
-        skaf_docs_proof::add_word(word);
+        proof::add_word(word);
         s.persist_user_dictionary(&[]);
     } else if !word.trim().is_empty() {
-        skaf_docs_proof::ignore_word(word);
+        proof::ignore_word(word);
     }
     let result = json!({"added":word});
     s.relayout();

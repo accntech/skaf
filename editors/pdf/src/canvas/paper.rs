@@ -307,7 +307,7 @@ impl Editor {
             .min_h_0()
             .relative()
             .bg(c.canvas)
-            .child(skaf_ui::smooth_scroll_with(
+            .child(::ui::smooth_scroll_with(
                 self.scroll_viewport(cx)
                     .when(stage_height <= viewport.size.height + px(0.5), |s| {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {

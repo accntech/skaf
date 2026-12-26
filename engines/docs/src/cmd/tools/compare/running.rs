@@ -14,7 +14,7 @@ pub(super) fn pair_running(base: &Document, incoming: &mut Document) -> Option<V
     let mut breaks = Vec::new();
     for (ordinal, ((_, a), (index, b))) in old.into_iter().zip(&new).enumerate() {
         for (kind, local, foreign) in
-            [(skaf_docs_model::PartKind::Header, a.headers, b.headers), (skaf_docs_model::PartKind::Footer, a.footers, b.footers)]
+            [(document::PartKind::Header, a.headers, b.headers), (document::PartKind::Footer, a.footers, b.footers)]
         {
             for slot in [(local.default, foreign.default), (local.first, foreign.first), (local.even, foreign.even)] {
                 match slot {

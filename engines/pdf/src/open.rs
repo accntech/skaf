@@ -3,7 +3,7 @@
 use std::sync::{Arc, OnceLock};
 
 use craft_pdf::cos::{SaveOptions, write_incremental};
-use skaf_render::{DocInfo, OpenError, RenderConfig, inspect};
+use render::{DocInfo, OpenError, RenderConfig, inspect};
 
 use crate::history::{AsOpened, Editor, Keys, TextBlocksCache};
 use crate::{
@@ -174,7 +174,7 @@ impl Session {
             _ => None,
         };
         let (bytes, info, cos, xfa) = match (info.xfa, cos) {
-            (Some(skaf_render::Xfa::Dynamic), Ok(Ok(cos))) if skaf_xfa::existing_layout(&cos).is_none() => {
+            (Some(render::Xfa::Dynamic), Ok(Ok(cos))) if ::xfa::existing_layout(&cos).is_none() => {
                 let mut work = cos.clone();
                 let laid_out = guard(|| xfa_layout(&mut work))
                     .unwrap_or_else(|m| Err(format!("laying it out failed unexpectedly ({m})")))
@@ -191,7 +191,7 @@ impl Session {
             // A static XFA form, or a dynamic one laid out earlier: its datasets may hold values
             // filled in by another viewer since; give the fields those values.
             (Some(_), Ok(Ok(cos))) => {
-                let report = skaf_xfa::existing_layout(&cos);
+                let report = ::xfa::existing_layout(&cos);
                 let mut work = cos.clone();
                 let synced =
                     guard(|| xfa_values_from_datasets(&mut work)).unwrap_or_else(|m| Err(format!("reading its data failed unexpectedly ({m})")));
@@ -289,10 +289,10 @@ impl Session {
         // (#1656). Kept only when the reader then shows the same pages, and never on a signed
         // document, where writing the repair could rewrite the file under its signatures.
         let (bytes, info, cos) = match cos {
-            Ok(Ok(cos)) if !info.pages.is_empty() && skaf_organize::page_count(&cos).unwrap_or(0) == 0 => {
+            Ok(Ok(cos)) if !info.pages.is_empty() && organize::page_count(&cos).unwrap_or(0) == 0 => {
                 let mut work = cos.clone();
-                let signed = || skaf_sign::pdf::list(&cos, &bytes, &context.trust).iter().any(|s| s.signed);
-                let rebuilt = match skaf_organize::recover_page_tree(&mut work) {
+                let signed = || sign::pdf::list(&cos, &bytes, &context.trust).iter().any(|s| s.signed);
+                let rebuilt = match organize::recover_page_tree(&mut work) {
                     Ok(n) if n > 0 && !signed() => rebase(&work).ok().filter(|(_, i, _)| same_pages(&i.pages, &info.pages)),
                     _ => None,
                 };
@@ -343,7 +343,7 @@ impl Session {
                         redo: Vec::new(),
                         keys,
                         appearances: AppearanceCache::default(),
-                        field_appearances: skaf_forms::FieldAppearanceCache::default(),
+                        field_appearances: ::forms::FieldAppearanceCache::default(),
                         text_blocks: TextBlocksCache::default(),
                         as_opened,
                     }),
@@ -353,7 +353,7 @@ impl Session {
             Ok(Err(e)) => (None, Some(e.to_string())),
             Err(_) => (None, Some("the document structure could not be read for editing".into())),
         };
-        let sig_cache = Arc::new(skaf_sign::DigestCache::default());
+        let sig_cache = Arc::new(sign::DigestCache::default());
         let mut signatures = editor.as_ref().map(|e| editor_signatures(e, &bytes, &context.trust, &sig_cache)).unwrap_or_default();
         // Only a signed file needs keeping as it was read.
         if !signatures.iter().any(|s| s.signed)
@@ -376,7 +376,7 @@ impl Session {
         let (form, adopted) = editor
             .as_ref()
             .map(|e| {
-                let mut fields = skaf_forms::fields_with_adopted(&e.cos);
+                let mut fields = ::forms::fields_with_adopted(&e.cos);
                 xfa::mark_script_buttons(&e.cos, &mut fields.items);
                 (fields.items, fields.adopted_page_fields)
             })

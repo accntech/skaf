@@ -222,7 +222,7 @@ fn analyze(doc: &Document) -> Result<Book, AutoTagError> {
     if d.contains(b"AcroForm") {
         return Err(reject(0, "form fields need their own tags; this text-only action cannot tag them"));
     }
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     if pages.len() > MAX_PAGES {
         return Err(TooManyPages);
     }

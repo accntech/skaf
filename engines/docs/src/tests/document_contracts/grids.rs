@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{ContentControl, InlineObject, Path, Table, props::VMerge};
+use document::{ContentControl, InlineObject, Path, Table, props::VMerge};
 
 fn prepared(data: &str) -> Session {
     let mut e = s();
@@ -176,7 +176,7 @@ fn width_policy_separates_requested_size_from_rendered_size() {
         .items
         .iter()
         .map(|obj| match obj {
-            skaf_docs_layout::Placed::Cell { row: 0, rect, .. } => rect.w,
+            layout::Placed::Cell { row: 0, rect, .. } => rect.w,
             _ => 0.,
         })
         .sum();
@@ -336,7 +336,7 @@ fn converting_rows_repairs_neighbor_merges_and_keeps_only_one_float() {
         assert_eq!(editor.doc.body[i + 1].as_para().unwrap().text, value);
     }
     let mut e = convert(data, json!({}));
-    let float = skaf_docs_model::props::TableFloat { x: 54., y: 91., overlap: true, ..Default::default() };
+    let float = document::props::TableFloat { x: 54., y: 91., overlap: true, ..Default::default() };
     change(&mut e).props.float = Some(float);
     area(&mut e, 1, 0, 1, 1);
     action(&mut e, "table.toText");

@@ -1,10 +1,10 @@
 //! `model_render`: a page's 3D model (ISO 32000-2 §13.6) drawn to a PNG, without a viewer.
 
 use craft_prc::PrcFile;
+use prc_render::nav::{Axis, NamedView, Orbit, Upright, reach};
+use prc_render::{Bounds, Camera, RenderOptions, WorldMesh, assemble, render};
 use serde_json::Value;
 use skaf_pdf_engine::model3d::Model3dKind;
-use skaf_prc_render::nav::{Axis, NamedView, Orbit, Upright, reach};
-use skaf_prc_render::{Bounds, Camera, RenderOptions, WorldMesh, assemble, render};
 
 use super::Automation;
 use super::dispatch::Content;

@@ -1,6 +1,6 @@
 mod overlay;
 use super::*;
-use ui::surface::{CONTROL, SurfaceExt};
+use ::ui::surface::{CONTROL, SurfaceExt};
 
 use super::placement::{
     self, Drag, GRIP_HIT_RADIUS, Operation, Pos, Rect, contains, grip_centers, overlaps, pick_grip,
@@ -246,7 +246,7 @@ impl Editor {
     ) -> bool {
         let key = ev.keystroke.key.as_str();
         if key == "escape" {
-            let compact = ui::compact_workspace(f32::from(w.viewport_size().width));
+            let compact = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
             if compact && (self.compact_inspector_open || self.compact_navigation_open) {
                 self.close_compact_drawers(w, cx);
                 return true;

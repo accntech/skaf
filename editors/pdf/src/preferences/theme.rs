@@ -1,7 +1,7 @@
 use super::Preferences;
 #[cfg(test)]
-use skaf_ui::theme::ThemeValues;
-pub(crate) use skaf_ui::theme::{ThemeMode, Themes};
+use ::ui::theme::ThemeValues;
+pub(crate) use ::ui::theme::{ThemeMode, Themes};
 
 impl Preferences {
     pub(crate) fn theme_mode(&self) -> ThemeMode {

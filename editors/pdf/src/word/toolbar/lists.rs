@@ -1,14 +1,14 @@
 //! List tools share their galleries between the command bar and More formatting.
 use super::*;
+use ::ui::{
+    Button, action_button, field,
+    surface::{self, SurfaceExt as _},
+};
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use skaf_docs::doc::{
     numbering::{Counters, Level, ListKind, NumberingIndex, levels_for},
     props::NumRef,
     section::NumFormat,
-};
-use skaf_ui::{
-    Button, action_button, field,
-    surface::{self, SurfaceExt as _},
 };
 
 mod define;

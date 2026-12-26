@@ -4,7 +4,7 @@ use gpui::Entity;
 
 fn workspace(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;

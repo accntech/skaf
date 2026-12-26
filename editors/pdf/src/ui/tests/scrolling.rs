@@ -562,10 +562,10 @@ fn nested_scrolls_route_wheel_steps_to_the_list_under_the_pointer(cx: &mut TestA
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&self.outer)
-                .child(skaf_ui::smooth_scroll_with(inner, &self.inner))
-                .child(skaf_ui::smooth_scroll_with(tabs, &self.tabs))
+                .child(::ui::smooth_scroll_with(inner, &self.inner))
+                .child(::ui::smooth_scroll_with(tabs, &self.tabs))
                 .child(div().h(px(1000.)));
-            skaf_ui::smooth_scroll_with(outer, &self.outer)
+            ::ui::smooth_scroll_with(outer, &self.outer)
         }
     }
 

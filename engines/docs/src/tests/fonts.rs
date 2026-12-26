@@ -3,9 +3,9 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use document::props::ThemeFont;
+use document::{CharProps, Document, Paragraph, Part, PartKind, Path as DocPath, Pos, StoryRef, para_block};
 use serde_json::{Value, json};
-use skaf_docs_model::props::ThemeFont;
-use skaf_docs_model::{CharProps, Document, Paragraph, Part, PartKind, Path as DocPath, Pos, StoryRef, para_block};
 
 use crate::Session;
 use crate::cmd::font::{self, MissingFont};
@@ -67,7 +67,7 @@ fn format_state_resolves_theme_fonts_then_compares_the_selected_runs() {
     for theme in [false, true] {
         let mut subject = doc.clone();
         if theme {
-            subject.passthrough.insert(skaf_docs_model::interop::THEME_FONTS.into(), Arc::new(b"minor\tface\tea\tFixture CJK\n".to_vec()));
+            subject.passthrough.insert(document::interop::THEME_FONTS.into(), Arc::new(b"minor\tface\tea\tFixture CJK\n".to_vec()));
         }
         let mut session = Session::new(subject);
         for (start, stop, fallback) in [(0, limit[0], "Fixture Latin"), (limit[0], limit[1], "Second Latin")] {
@@ -196,8 +196,8 @@ fn relation(kind: &str, target: &str) -> String {
 }
 
 fn docx_font(family: &str, data: Option<(&[u8], bool, bool)>, sample: &str) -> Vec<u8> {
-    let mut zip = skaf_docs_archive::Writer::new();
-    let mut write = |name: &str, bytes: &[u8]| zip.add(name, bytes, skaf_docs_archive::Compression::Deflated).unwrap();
+    let mut zip = archive::Writer::new();
+    let mut write = |name: &str, bytes: &[u8]| zip.add(name, bytes, archive::Compression::Deflated).unwrap();
     write("[Content_Types].xml", br#"<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="ttf" ContentType="application/x-font-ttf"/><Default Extension="odttf" ContentType="application/vnd.openxmlformats-officedocument.obfuscatedFont"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/><Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/></Types>"#);
     write("_rels/.rels", relation("officeDocument", "word/document.xml").as_bytes());
     write("word/_rels/document.xml.rels", relation("fontTable", "fontTable.xml").as_bytes());
@@ -312,14 +312,14 @@ fn metric_compatibility_reflects_the_body_face_even_with_emoji_fallback() {
     assert!(!tally.iter().find(|item| item.font == GONE).unwrap().metric_compatible);
     let arial = tally.iter().find(|item| item.font == "Arial");
     let replaced = font::shown_as(&Document::new(), "Arial");
-    assert_eq!(arial.map(|item| item.metric_compatible), replaced.as_ref().map(|family| skaf_docs_fonts::word::metric_compatible("Arial", family)));
+    assert_eq!(arial.map(|item| item.metric_compatible), replaced.as_ref().map(|family| font_store::word::metric_compatible("Arial", family)));
 }
 
 #[test]
 fn roman_font_hints_are_reported_with_the_resolved_cambria_face() {
     let mut doc = body([text("Letters", GONE)]);
     doc.settings.roman_fonts.push(GONE.into());
-    let selected = skaf_docs_fonts::word::resolve("Cambria", false, false).face.get().family.clone();
+    let selected = font_store::word::resolve("Cambria", false, false).face.get().family.clone();
     let tally = missing(doc.clone());
     assert_eq!(names(&tally), [GONE]);
     assert_eq!(tally[0].shown_as, [selected.as_str()]);
@@ -359,7 +359,7 @@ fn intentional_symbols_are_excluded_even_in_a_complex_script_slot() {
     assert!(tally.is_empty());
     let mut session = Session::new(body([text("\u{F0FC}", "Wingdings")]));
     bare(&mut session, "select.all");
-    if skaf_docs_fonts::word::resolve("Wingdings", false, false).substituted {
+    if font_store::word::resolve("Wingdings", false, false).substituted {
         assert!(bare(&mut session, "format.state")["fontShownAs"].is_string());
     }
     assert_eq!(bare(&mut session, "font.missing")["missing"], json!([]));
@@ -388,7 +388,7 @@ fn defaults_choose_bundled_inter_with_real_bold_and_italic_faces() {
     assert!(missing(doc).is_empty());
     for bold in [false, true] {
         for italic in [false, true] {
-            let loaded = skaf_docs_fonts::word::resolve("Inter", bold, italic);
+            let loaded = font_store::word::resolve("Inter", bold, italic);
             assert!(!loaded.substituted && !loaded.synth_bold && !loaded.synth_italic);
             let font = loaded.face.get();
             assert_eq!(font.family, "Inter");
@@ -399,7 +399,7 @@ fn defaults_choose_bundled_inter_with_real_bold_and_italic_faces() {
 
 #[test]
 fn published_download_metadata_is_exposed_for_known_missing_families() {
-    let installed = skaf_docs_fonts::FontDb::global().has_family("Aptos");
+    let installed = font_store::FontDb::global().has_family("Aptos");
     let doc = body([text("Licensed publishing", "Aptos"), text("Unknown fixture", GONE)]);
     let tally = missing(doc.clone());
     assert!(tally.iter().find(|item| item.font == GONE).unwrap().download.is_none());
@@ -438,7 +438,7 @@ fn long_and_padded_names_obey_reporting_limits_and_key_identity() {
     let arial = missing(body([text("Visible", "Arial ")]));
     if let Some(found) = arial.iter().find(|item| item.font == "Arial") {
         let drawn = found.shown_as.first().unwrap();
-        assert_eq!(found.metric_compatible, skaf_docs_fonts::word::metric_compatible("Arial", drawn));
+        assert_eq!(found.metric_compatible, font_store::word::metric_compatible("Arial", drawn));
     }
     assert!(missing(body([text("Text", " "), text("More", "\t")])).is_empty());
 }
@@ -447,7 +447,7 @@ fn long_and_padded_names_obey_reporting_limits_and_key_identity() {
 fn font_report_caps_distinct_substitutions() {
     let doc = body((0..3000).map(|index| text("x", &format!("Fixture missing face {index}"))));
     let tally = missing(doc);
-    assert!((1..=skaf_docs_layout::MAX_SUBSTITUTED).contains(&tally.len()));
+    assert!((1..=layout::MAX_SUBSTITUTED).contains(&tally.len()));
     let unique: std::collections::HashSet<_> = tally.iter().map(|entry| entry.font.as_str()).collect();
     assert_eq!(unique.len(), tally.len());
 }
@@ -456,7 +456,7 @@ fn font_report_caps_distinct_substitutions() {
 fn invisible_characters_do_not_count_as_typeset() {
     for (sample, expect) in [("a日€😀", true), (" \t\u{FFFC}\u{00AD}\u{200B}\u{FE0F}\u{3164}\u{FFF0}\u{1BCA0}\u{E0041}", false)] {
         for glyph in sample.chars() {
-            assert_eq!(skaf_docs_layout::para::draws_something(glyph), expect, "U+{:04X}", glyph as u32);
+            assert_eq!(layout::para::draws_something(glyph), expect, "U+{:04X}", glyph as u32);
         }
     }
 }
@@ -475,12 +475,12 @@ fn an_east_asian_slot_reports_the_same_fallback_as_layout() {
 
 #[test]
 fn semicolon_fallback_lists_retain_candidate_order_and_docx_value() {
-    let db = skaf_docs_fonts::FontDb::global();
+    let db = font_store::FontDb::global();
     let office = "Liberation Sans;Arial";
     let document = body([text("Letters", office)]);
     let installed = db.has_family("Liberation Sans") || db.has_family("Arial");
     let bytes = crate::io::save_bytes("fallback.docx", &document).unwrap();
-    let loaded = skaf_docs_docx::read(&bytes).unwrap();
+    let loaded = docx::read(&bytes).unwrap();
     assert_eq!(loaded.body[0].as_para().unwrap().runs[0].props.font.as_deref(), Some(office));
     if installed {
         assert!(missing(document).is_empty());
@@ -507,12 +507,12 @@ fn embedding_lifetime_follows_documents_and_their_last_snapshot() {
     let source = fixture_face(MONO_FILE, MONO, name);
     let blob = docx_font(name, Some((&source, false, false)), "Retained");
     let open = || crate::io::open_bytes("retained.docx", &blob).unwrap();
-    let db = skaf_docs_fonts::FontDb::global();
+    let db = font_store::FontDb::global();
     assert!(!db.has_family(name));
     let a = open();
     let b = open();
     let undo = a.clone();
-    let face = skaf_docs_fonts::word::resolve(name, false, false).face;
+    let face = font_store::word::resolve(name, false, false).face;
     assert_eq!(face.family, name);
     for document in [a, b] {
         drop(document);
@@ -521,5 +521,5 @@ fn embedding_lifetime_follows_documents_and_their_last_snapshot() {
     drop(undo);
     assert!(!db.has_family(name));
     assert_ne!(face.glyph_for('A'), 0);
-    assert_ne!(skaf_docs_fonts::word::resolve(name, false, false).face.id(), face.id());
+    assert_ne!(font_store::word::resolve(name, false, false).face.id(), face.id());
 }

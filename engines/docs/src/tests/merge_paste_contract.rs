@@ -1,8 +1,7 @@
 //! Behavioral coverage for the conversion from incoming style and revision data
 //! to destination runs. Exercise both the fragment helper and command entry points.
 use super::*;
-use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     CharProps, Document, InlineObject, Paragraph, PartKind, Path, Revision, RevisionKind,
     edit::Fragment,
     para::OBJ,
@@ -10,6 +9,7 @@ use skaf_docs_model::{
     resolve::ResolvedChar,
     styles::{Style, StyleKind},
 };
+use serde_json::Value;
 
 const OUT: &str = "Receiver: ";
 
@@ -203,7 +203,7 @@ fn fields_and_plain_runs_retain_the_emphasis_they_display() {
         let copied = if text.is_empty() {
             edit.set_selection(crate::Selection::caret(Pos::body(0, start)));
             run(&mut edit, "insert.field", json!({"instr":r#"DATE \@ "yyyy-MM-dd""#,"result":"2012-11-08"}));
-            assert!(matches!(&row(&edit,0).objects[0],InlineObject::Field{result,..} if result.chars().any(skaf_docs_layout::para::draws_something)));
+            assert!(matches!(&row(&edit,0).objects[0],InlineObject::Field{result,..} if result.chars().any(layout::para::draws_something)));
             OBJ.to_string()
         } else {
             text.to_owned()

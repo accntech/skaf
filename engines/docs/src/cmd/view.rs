@@ -4,8 +4,8 @@ use std::fmt::Write;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use skaf_docs_layout::{NumeralMode, ViewMode};
-use skaf_docs_model::{Zoom, ZoomFit, props::Rgb};
+use layout::{NumeralMode, ViewMode};
+use document::{Zoom, ZoomFit, props::Rgb};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -582,7 +582,7 @@ fn request_window(session: &mut Session, raw: &Value) -> Result<(), CmdError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::Document;
+    use document::Document;
 
     #[test]
     fn undrained_window_requests_stay_bounded() {

@@ -1,7 +1,7 @@
 //! Plan a grid paste before adopting any clipboard media. A false result
 //! lets the general paste command handle nested or non-rectangular content.
 use crate::{CmdError, Selection, Session};
-use skaf_docs_model::{
+use document::{
     Block, Cell, InlineObject, Path, Pos, Row, StoryRef,
     edit::Fragment,
     para::Wrap,

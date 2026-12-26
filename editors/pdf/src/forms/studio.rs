@@ -349,7 +349,7 @@ impl Editor {
                 }) = self.studio.suggestions.get(index)
                 {
                     self.studio_reveal_suggestion(name.clone(), true);
-                    if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+                    if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
                         self.close_compact_drawers(w, cx);
                     }
                 }

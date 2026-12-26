@@ -200,7 +200,7 @@ impl Editor {
             page: hit.page,
             drag: None,
         });
-        if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+        if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.inspector = false;
         }
         w.focus(&self.focus, cx);

@@ -5,8 +5,8 @@ mod depth;
 use crate::cmd::{delete_selection, objects::selected, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-pub use skaf_docs_docx::chart_xml;
-use skaf_docs_model::{
+pub use docx::chart_xml;
+use document::{
     InlineObject, Rgb,
     chart::{self, ChartSeries, ChartSpec, ChartType, LegendPos, MAX_CELLS, MAX_POINTS, MAX_SERIES},
     graphic::{Graphic, GraphicKind},
@@ -35,7 +35,7 @@ pub fn specs() -> Vec<CommandSpec> {
     std::iter::once(add).chain(modify.map(|item| item.when(disabled))).collect()
 }
 
-fn target(session: &Session) -> Option<(skaf_docs_model::Pos, Arc<Graphic>, f32, f32)> {
+fn target(session: &Session) -> Option<(document::Pos, Arc<Graphic>, f32, f32)> {
     let (point, InlineObject::Graphic { graphic, w, h, .. }) = selected(session)? else { return None };
     Some((point, graphic, w, h))
 }
@@ -51,7 +51,7 @@ fn disabled(session: &Session) -> Option<&'static str> {
 
 pub fn chart_graphic(mut data: ChartSpec, palette: &[Rgb], w: f32, h: f32) -> Graphic {
     data.sanitize();
-    let render = if data.three_d { depth::items } else { skaf_docs_docx::chart_items };
+    let render = if data.three_d { depth::items } else { docx::chart_items };
     let items = render(&data, palette, w, h);
     Graphic { items, chart: Some(Arc::new(data)), w, h, kind: GraphicKind::Chart, source: None, smart_art: None }
 }

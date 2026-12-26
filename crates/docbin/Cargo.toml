@@ -1,0 +1,25 @@
+[package]
+name = "docbin"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+description = "Skaf Docs reader for the Word 97-2003 binary file format (.doc, [MS-DOC])"
+
+[lints]
+workspace = true
+
+[dependencies]
+document-reader.workspace = true
+document.workspace = true
+docx.workspace = true
+compound = { version = "0.1.0", path = "../compound" }
+office = { version = "0.1.0", path = "../office" }
+flate2.workspace = true
+thiserror.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+document = { workspace = true, features = ["test-support"] }
+cfb = "0.15"
+serde_json.workspace = true

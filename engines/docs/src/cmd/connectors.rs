@@ -3,12 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use serde_json::{Value, json};
-use skaf_docs_geom::{Rect, Spin};
-use skaf_docs_layout::{
+use units::{Rect, Spin};
+use layout::{
     DocLayout, Placed,
     hit::{ObjectHit, ObjectIndex},
 };
-use skaf_docs_model::{
+use document::{
     Document, Path, Pos, StoryRef,
     connector::{ConnEnd, Frame, ends, nearest_site, route, site_point},
     para::{Anchor, InlineObject, ShapeKind, Wrap},
@@ -116,7 +116,7 @@ fn reroute_groups(doc: &mut Document, groups: Vec<Pos>) -> bool {
     for anchor in groups {
         let Ok(paragraph) = doc.para_mut(anchor.story, &anchor.path) else { continue };
         let Some(group) = paragraph.object_at_mut(anchor.off) else { continue };
-        if skaf_docs_model::connector::reroute_group(group) {
+        if document::connector::reroute_group(group) {
             paragraph.touch();
             changed = true;
         }
@@ -353,7 +353,7 @@ fn connect(editor: &mut Session, args: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         Paragraph,
         connector::ShapeExtra,
         para::{Float, GroupChild, OBJ},
@@ -406,13 +406,13 @@ mod tests {
         let mut short = paged_graph(32);
         let mut long = paged_graph(256);
         let before = long.layout();
-        let work = |session: &mut Session| skaf_docs_model::work::count(|| assert!(reroute(session)));
+        let work = |session: &mut Session| document::work::count(|| assert!(reroute(session)));
         let lower = work(&mut short);
         let upper = work(&mut long);
         assert!(lower > 0 && upper > lower);
         assert!(upper <= lower * 12, "{lower} to {upper}");
         let offset = OBJ.len_utf8() * 2;
-        let unindexed = skaf_docs_model::work::count(|| {
+        let unindexed = document::work::count(|| {
             for page in (0..before.pages.len()).rev() {
                 let marker = Pos::body(page, offset);
                 assert_eq!(before.object(&marker, 0).unwrap().page, page);

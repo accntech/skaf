@@ -2,7 +2,7 @@
 //!
 //! ```no_run
 //! # fn main() {
-//! let qpdf = skaf_oracle::or_skip!(skaf_oracle::qpdf());
+//! let qpdf = oracle::or_skip!(oracle::qpdf());
 //! let result = qpdf.command().arg("--check").arg("sample.pdf").status();
 //! # let _ = result;
 //! # }

@@ -8,7 +8,7 @@ mod permissions;
 mod selection;
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Pos,
     control::{ControlRange, ListItem, MAX_CONTROL_TEXT, MAX_LIST_ITEMS},
     para::OBJ,

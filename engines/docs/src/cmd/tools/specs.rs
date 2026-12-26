@@ -2,7 +2,7 @@
 use super::{actions as act, autocorrect, compare, inspect};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, cmd, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, CharProps, InlineObject, Paragraph, StoryRef, para_block};
+use document::{Block, CharProps, InlineObject, Paragraph, StoryRef, para_block};
 use std::sync::Arc;
 
 fn replay(s: &mut Session, _: &Value) -> CmdResult {
@@ -112,7 +112,7 @@ fn signature(s: &mut Session, v: &Value) -> CmdResult {
         .filter(|line| !line.is_empty())
         .map(|line| Block::Text(Paragraph::with_text(line, CharProps::default()).styled("NoSpacing")))
         .collect();
-    let snippet = skaf_docs_model::edit::Fragment::new(blocks, Default::default(), Default::default());
+    let snippet = document::edit::Fragment::new(blocks, Default::default(), Default::default());
     let at = cmd::delete_selection(s)?;
     s.sel = Selection::caret(s.doc.insert_fragment(&at, &snippet)?);
     cmd::sel_result(s)
@@ -197,7 +197,7 @@ fn restart(s: &mut Session, v: &Value) -> CmdResult {
     while let Some(path) = current {
         let Some(key) = s.doc.para(focus.story, &path).and_then(|item| item.props.numbering).filter(|n| n.num() == selected.num()) else { break };
         let paragraph = s.doc.para_mut(focus.story, &path)?;
-        paragraph.props.numbering = Some(skaf_docs_model::props::NumRef::new(id, key.level()));
+        paragraph.props.numbering = Some(document::props::NumRef::new(id, key.level()));
         paragraph.touch();
         current = s.doc.next_para(focus.story, &path);
     }
@@ -208,17 +208,17 @@ fn start_number(v: &Value, key: &str) -> u32 {
 }
 fn define(s: &mut Session, v: &Value) -> CmdResult {
     let data = Arc::make_mut(&mut s.doc.numbering);
-    let num = data.try_add_list(skaf_docs_model::ListKind::Numbered)?;
+    let num = data.try_add_list(document::ListKind::Numbered)?;
     if let Some(base) = data.abstract_of(num).map(|abs| abs.id)
         && let Some(level) = data.abstracts.iter_mut().find(|a| a.id == base).and_then(|a| a.levels.first_mut())
     {
         level.start = start_number(v, "start");
         level.text = p::str(v, "text").unwrap_or("%1.").into();
-        level.format = skaf_docs_model::section::NumFormat::from_ooxml(p::str(v, "format").unwrap_or("decimal"));
+        level.format = document::section::NumFormat::from_ooxml(p::str(v, "format").unwrap_or("decimal"));
     }
     cmd::para::fmt(s, &|props| {
         props.style = Some("ListParagraph".into());
-        props.numbering = Some(skaf_docs_model::props::NumRef::new(num, 0));
+        props.numbering = Some(document::props::NumRef::new(num, 0));
     })
 }
 fn markup(s: &mut Session, v: &Value) -> CmdResult {
@@ -308,9 +308,9 @@ pub fn specs() -> Vec<CommandSpec> {
         read("file.autosave", "Save automatically", ACCESS, |s, v| toggle(&mut s.autosave, v)),
         read("file.compatibility", "Check file compatibility", INFO, compatibility),
         read("file.share", "Share document", "File", share),
-        C::new("insert.quickParts", "Insert reusable content", GROUP, |s, v| act::quick_parts(s, v, skaf_docs_model::QUICK_PARTS_GALLERY))
+        C::new("insert.quickParts", "Insert reusable content", GROUP, |s, v| act::quick_parts(s, v, document::QUICK_PARTS_GALLERY))
             .params(PARTS),
-        C::new("insert.autoText", "Insert saved text", PART_MENU, |s, v| act::quick_parts(s, v, skaf_docs_model::AUTO_TEXT_GALLERY))
+        C::new("insert.autoText", "Insert saved text", PART_MENU, |s, v| act::quick_parts(s, v, document::AUTO_TEXT_GALLERY))
             .params(PARTS)
             .key(cmd::non_mac("Alt+F3")),
         C::new("insert.docProperty", "Insert document metadata", PART_MENU, property)

@@ -2,12 +2,12 @@
 mod examples;
 mod menu;
 
-pub use examples::{BUILT_INS, SYMBOL_SETS};
-pub use menu::STRUCTURES;
-use skaf_docs_model::{
+use document::{
     math::{Arg, LimLoc, parse_linear},
     math_edit::set_limits,
 };
+pub use examples::{BUILT_INS, SYMBOL_SETS};
+pub use menu::STRUCTURES;
 use std::{
     collections::HashMap,
     sync::{LazyLock, OnceLock},

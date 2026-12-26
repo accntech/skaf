@@ -1,9 +1,9 @@
 //! Missing content diagnostics for print and raster exports.
 use crate::io::ExportOptions;
+use document::{Document, MAX_MISSING_PICTURES, MissingPicture, MissingPictureReason};
+use layout::{DocLayout, LayoutCache, StrictOutput, display::DisplayOptions};
+use pdf_export::PdfOptions;
 use serde_json::{Value, json};
-use skaf_docs_layout::{DocLayout, LayoutCache, StrictOutput, display::DisplayOptions};
-use skaf_docs_model::{Document, MAX_MISSING_PICTURES, MissingPicture, MissingPictureReason};
-use skaf_docs_pdf::PdfOptions;
 use std::{collections::HashSet, fmt::Write, ops::RangeInclusive};
 
 pub const SCHEMA: u32 = 1;
@@ -165,10 +165,10 @@ pub fn strict_report(
     let mut fonts = lay.missing_glyphs(doc, display, pages.clone());
     let includes_page = !lay.pages.is_empty() && pages.as_ref().is_none_or(|span| !span.is_empty() && *span.start() < lay.pages.len());
     if let Some(mark) = doc.settings.watermark.as_ref().filter(|_| includes_page) {
-        let cap = if matches!(output, StrictOutput::Pdf) { skaf_docs_pdf::WATERMARK_MAX_CHARS } else { usize::MAX };
-        fonts.merge(skaf_docs_layout::missing_watermark_glyphs(mark, cap));
+        let cap = if matches!(output, StrictOutput::Pdf) { pdf_export::WATERMARK_MAX_CHARS } else { usize::MAX };
+        fonts.merge(layout::missing_watermark_glyphs(mark, cap));
     }
-    let (failed, cut, decoded_total) = skaf_docs_layout::undecodable_pictures(doc, lay, pages, display, output);
+    let (failed, cut, decoded_total) = layout::undecodable_pictures(doc, lay, pages, display, output);
     let imported = &doc.missing_pictures;
     let mut report = StrictReport {
         glyphs: fonts.chars,
@@ -194,7 +194,7 @@ pub fn strict_report(
 }
 
 pub(crate) fn png_display() -> DisplayOptions {
-    DisplayOptions { dim_header: false, ..skaf_docs_render::RenderOptions::default().display }
+    DisplayOptions { dim_header: false, ..page_render::RenderOptions::default().display }
 }
 pub(crate) fn pdf_options(settings: &ExportOptions) -> PdfOptions {
     PdfOptions {
@@ -209,7 +209,7 @@ pub(crate) fn pdf_options(settings: &ExportOptions) -> PdfOptions {
 
 pub(crate) fn pdf_layout(doc: &Document, options: &PdfOptions) -> DocLayout {
     let layout = options.layout_options();
-    skaf_docs_layout::layout(doc, &mut LayoutCache::new(), &layout)
+    layout::layout(doc, &mut LayoutCache::new(), &layout)
 }
 fn inspect_pages(doc: &Document, pages: &DocLayout, options: &PdfOptions) -> StrictReport {
     strict_report(doc, pages, &options.display_options(), None, StrictOutput::Pdf)
@@ -222,7 +222,7 @@ pub(crate) fn pdf_report(doc: &Document, settings: &ExportOptions) -> StrictRepo
 pub(crate) fn export_pdf(doc: &Document, settings: &ExportOptions, inspect: impl FnOnce(&DocLayout)) -> Result<Vec<u8>, String> {
     let options = pdf_options(settings);
     if !settings.strict {
-        let (data, pages) = skaf_docs_pdf::export_and_layout(doc, &options).map_err(|err| err.to_string())?;
+        let (data, pages) = pdf_export::export_and_layout(doc, &options).map_err(|err| err.to_string())?;
         inspect(&pages);
         return Ok(data);
     }
@@ -231,7 +231,7 @@ pub(crate) fn export_pdf(doc: &Document, settings: &ExportOptions, inspect: impl
     if !problems.passed() {
         return Err(problems.refusal());
     }
-    let data = skaf_docs_pdf::export_layout(doc, &pages, &options).map_err(|err| err.to_string())?;
+    let data = pdf_export::export_layout(doc, &pages, &options).map_err(|err| err.to_string())?;
     inspect(&pages);
     Ok(data)
 }

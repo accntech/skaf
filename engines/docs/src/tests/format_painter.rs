@@ -1,7 +1,7 @@
 use super::{run, s};
 use crate::{Selection, Session};
+use document::{Pos, StoryRef, props::Align};
 use serde_json::json;
-use skaf_docs_model::{Pos, StoryRef, props::Align};
 
 const SOURCE: &str = "Recipe notes for sourdough.";
 const TARGET: &str = "Record the first proof.";

@@ -2,7 +2,7 @@
 //! original run boundaries. A word borrows from its paragraph unless a
 //! field supplies display text inside that word.
 use super::*;
-use skaf_docs_model::Part;
+use document::Part;
 type Stories = BTreeMap<u32, Part>;
 
 struct Token<'a> {
@@ -329,7 +329,7 @@ fn character_mode(a: &Paragraph, b: &Paragraph, ctx: &mut DiffCtx) -> bool {
                 return None;
             }
             if !ch.is_whitespace() {
-                balance += if skaf_docs_fonts::is_cjk(ch) { 1 } else { -1 };
+                balance += if font_store::is_cjk(ch) { 1 } else { -1 };
             }
         }
         Some(balance > 0)

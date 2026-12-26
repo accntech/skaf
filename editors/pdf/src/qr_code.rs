@@ -1,8 +1,8 @@
 use super::*;
+use ::ui::surface::SurfaceExt as _;
 use image::{GrayImage, Luma};
 use qrcodegen::{QrCode, QrCodeEcc, QrSegment};
 use std::io::Cursor;
-use ui::surface::SurfaceExt as _;
 
 pub(super) struct Preview {
     code: QrCode,

@@ -1,12 +1,12 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_geom::Rect;
-use skaf_docs_layout::Placed;
-use skaf_docs_model::{
+use document::{
     Document, Paragraph, PartKind, Path, Table,
     para::{Anchor, FloatAlign},
     props::{Align, HeightRule, TableFloat, VAlign},
 };
+use layout::Placed;
+use serde_json::Value;
+use units::Rect;
 
 fn act(edit: &mut Session, id: &str) -> Value {
     run(edit, id, json!({}))
@@ -235,8 +235,7 @@ fn wrapping_aliases_validate_inputs_and_allow_only_top_level_body_floats() {
     }
     for header in [false, true] {
         if header {
-            let id =
-                edit.doc.add_part(PartKind::Header, vec![Arc::new(skaf_docs_model::Block::Text(Paragraph::with_text("Head", Default::default())))]);
+            let id = edit.doc.add_part(PartKind::Header, vec![Arc::new(document::Block::Text(Paragraph::with_text("Head", Default::default())))]);
             edit.doc.last_section.headers.default = Some(id);
             edit.set_selection(crate::Selection::caret(edit.doc.start_of(StoryRef::part(id))));
         }
@@ -300,7 +299,7 @@ fn wrapping_round_trips_default_anchors_and_stays_cleared_when_inline() {
     let mut edit = s();
     grid(&mut edit, 2, 2);
     wrap(&mut edit, "around");
-    let package = |doc: &Document| skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap();
+    let package = |doc: &Document| docx::read(&docx::write(doc).unwrap()).unwrap();
     let mut opened = Session::new(package(&edit.doc));
     let position = opened.doc.body.iter().position(|b| b.as_table().is_some()).unwrap();
     let floats = first(&opened).props.float.unwrap();

@@ -1,5 +1,5 @@
 [package]
-name = "skaf-geom"
+name = "geom"
 description = "Geometry primitives for Skaf (points, rects, page transforms)"
 version.workspace = true
 edition.workspace = true

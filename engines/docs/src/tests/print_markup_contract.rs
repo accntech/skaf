@@ -1,6 +1,6 @@
 use super::*;
+use document::{Document, Rgb};
 use serde_json::Value;
-use skaf_docs_model::{Document, Rgb};
 
 fn options(edit: &Session, args: &Value) -> crate::io::ExportOptions {
     cmd::file::export_options(edit, args)

@@ -16,8 +16,8 @@ use std::rc::Rc;
 
 use craft_pdf::cos::content::{Matrix, Op, Pieces, parse, serialize_ops};
 use craft_pdf::cos::{DecodeBudget, Dict, Document, Object, PdfString, Stream};
-use skaf_fonts::pdf::Metrics;
-use skaf_fonts::{EmbeddedFace, GlyphError, japanese_glyph_from};
+use fonts::pdf::Metrics;
+use fonts::{EmbeddedFace, GlyphError, japanese_glyph_from};
 
 use crate::EditError;
 
@@ -95,7 +95,7 @@ pub struct TextLine {
     pub bold: bool,
     pub italic: bool,
     /// Italic from the font's name or italic angle, not the descriptor's flag alone
-    /// ([`skaf_fonts::pdf::Metrics::slanted`]): what reading counts as an italic face.
+    /// ([`fonts::pdf::Metrics::slanted`]): what reading counts as an italic face.
     slanted: bool,
     /// The current fill colour as RGB.
     pub color: [f64; 3],

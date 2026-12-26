@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::Document;
+use document::Document;
 fn editor(source: &str) -> Session {
     Session::new(Document::from_text(source))
 }

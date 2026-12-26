@@ -347,7 +347,7 @@ fn walk_pages(doc: &Document, pages: &[ObjRef], reporting: bool, tick: &mut dyn 
         let scope = resource_owner(doc, reference)
             .map(|(owner, resources)| walk.scope(owner, resources))
             .unwrap_or_else(|| DrawingResources { xobjects: Arc::new(Dict::new()), defaults: false });
-        let page = skaf_model::Page { obj: reference, dict: dictionary.clone() };
+        let page = model::Page { obj: reference, dict: dictionary.clone() };
         let unit = page.user_unit(doc);
         walk.content(&data, &scope, Matrix([unit, 0.0, 0.0, unit, 0.0, 0.0]), false, &mut budget);
     }

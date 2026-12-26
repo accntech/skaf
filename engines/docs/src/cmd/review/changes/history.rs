@@ -1,5 +1,5 @@
 //! Revision indices appear in live formatting and in saved property records.
-use skaf_docs_model::{
+use document::{
     Block, BuildingBlock, Cell, CharProps, Document, InlineObject, NoteSeparators, ParaProps, Paragraph, Part, Row, Table,
     control::ControlWrap,
     numbering::{AbstractNum, Level, Num, Numbering},
@@ -227,8 +227,8 @@ macro_rules! fields {
     };
 }
 
-fields!(skaf_docs_model::para::Run => props);
-fields!(skaf_docs_model::control::ContentControl => run_props);
+fields!(document::para::Run => props);
+fields!(document::control::ContentControl => run_props);
 fields!(ControlWrap => open);
 fields!(PartFormat => chr);
 fields!(TableStyleParts => header_chr, band_chr, first_col_chr, total_chr, last_col_chr, col_band_chr, regions, region_paragraphs);

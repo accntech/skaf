@@ -5,11 +5,11 @@ use crate::{
     layout::{Item, items},
     zip::Zip,
 };
-use skaf_docs_xml::{DECL, push_esc};
 use std::{
     collections::{BTreeSet, HashMap},
     fmt::Write,
 };
+use xml_tree::{DECL, push_esc};
 mod package;
 use package::{NS, Relationships, TREE};
 

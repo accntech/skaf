@@ -1,0 +1,19 @@
+[package]
+name = "opc"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Read and write Open Packaging Conventions document containers"
+
+[lints]
+workspace = true
+
+[features]
+test-support = ["archive/test-support"]
+
+[dependencies]
+archive = { path = "../archive" }
+xml-tree = { path = "../xml-tree" }
+thiserror = "2"
+log = "0.4"

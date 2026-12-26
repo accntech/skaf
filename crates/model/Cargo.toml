@@ -1,5 +1,5 @@
 [package]
-name = "skaf-model"
+name = "model"
 description = "Typed views over the PDF object graph (page tree with inherited attributes, page geometry)"
 version.workspace = true
 edition.workspace = true

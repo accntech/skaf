@@ -158,13 +158,13 @@ impl Editor {
             .overflow_y_scroll()
             .gap(px(12.))
             .mt(px(20.))
-            .pb(px(ui::FIELD_GUTTER))
-            .mb(px(-ui::FIELD_GUTTER))
-            .px(px(ui::FIELD_GUTTER))
-            .mx(px(-ui::FIELD_GUTTER));
+            .pb(px(::ui::FIELD_GUTTER))
+            .mb(px(-::ui::FIELD_GUTTER))
+            .px(px(::ui::FIELD_GUTTER))
+            .mx(px(-::ui::FIELD_GUTTER));
         if state.busy {
             return Some((
-                skaf_ui::smooth_scroll_with(
+                ::ui::smooth_scroll_with(
                     fields.child(LiveRegion::new("export-status", "Saving files…")),
                     &export.scroll,
                 ),
@@ -176,7 +176,7 @@ impl Editor {
         if export.saves_pdf() {
             let Some(doc) = form.document.and_then(|(id, _)| self.session.get(id)) else {
                 return Some((
-                    skaf_ui::smooth_scroll_with(
+                    ::ui::smooth_scroll_with(
                         fields.child("The source PDF was closed."),
                         &export.scroll,
                     ),
@@ -192,7 +192,7 @@ impl Editor {
             let summary =
                 dialogs::document_summary(doc.name.clone().into(), pages.into(), self.colors());
             return Some((
-                skaf_ui::smooth_scroll_with(fields.child(summary), &export.scroll),
+                ::ui::smooth_scroll_with(fields.child(summary), &export.scroll),
                 export.action(),
                 !state.choosing_folder,
             ));
@@ -207,7 +207,7 @@ impl Editor {
             export.action()
         };
         Some((
-            skaf_ui::smooth_scroll_with(fields.child(preview), &export.scroll),
+            ::ui::smooth_scroll_with(fields.child(preview), &export.scroll),
             action,
             enabled,
         ))
@@ -218,8 +218,8 @@ impl Editor {
         label: SharedString,
         choice: Choice,
         cx: &Context<Self>,
-    ) -> ui::Button {
-        ui::action_button(
+    ) -> ::ui::Button {
+        ::ui::action_button(
             id,
             label,
             cx.listener(move |this, _, w, cx| this.change_export(choice, w, cx)),
@@ -358,7 +358,7 @@ impl Editor {
             ));
             if export.dpi.is_none() {
                 let label = "Custom resolution";
-                let input = ui::NumberControl::new(&export.custom_dpi, label, "dpi")
+                let input = ::ui::NumberControl::new(&export.custom_dpi, label, "dpi")
                     .range(
                         f64::from(*IMAGE_DPI.start()),
                         f64::from(*IMAGE_DPI.end()),
@@ -460,7 +460,7 @@ impl Editor {
                         .when(count > 100, |s| {
                             s.child(format!("{} more files", count - 100))
                         });
-                    preview = preview.child(skaf_ui::smooth_scroll(files));
+                    preview = preview.child(::ui::smooth_scroll(files));
                 }
             }
             Err(error) => {

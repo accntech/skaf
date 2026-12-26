@@ -3,7 +3,7 @@
 //! and comments whenever the current model still represents that source.
 use crate::{CmdError, CmdResult, CommandSpec, Session, doc_state::Selection, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Pos, StoryRef};
+use document::{Document, Pos, StoryRef};
 use std::{cell::RefCell, sync::Arc};
 
 const TEXT: &str = "view.markdownSourceText";
@@ -99,7 +99,7 @@ pub(crate) fn text_to_save(s: &Session, path: &std::path::Path, markup: bool) ->
 }
 
 fn read(current: &Document, raw: &str) -> Result<(Document, Arc<[usize]>), CmdError> {
-    let (mut parsed, positions) = skaf_docs_formats::markdown::import_on_with_lines(raw, &current.last_section)
+    let (mut parsed, positions) = formats::markdown::import_on_with_lines(raw, &current.last_section)
         .map_err(|err| CmdError::Failed(format!("the Markdown cannot be read: {err}")))?;
     parsed.settings.clone_from(&current.settings);
     parsed.core.clone_from(&current.core);
@@ -120,7 +120,7 @@ impl MdSource {
         let (snapshot, loss) = if let Some(known) = s.md_file.matching(s)? {
             (known, false)
         } else {
-            let raw = skaf_docs_formats::markdown::export(&s.doc)
+            let raw = formats::markdown::export(&s.doc)
                 .map_err(|err| CmdError::Failed(format!("the document cannot be written as Markdown: {err}")))?;
             if raw.len() > MAX_SOURCE_BYTES {
                 return Err(CmdError::Failed(SIZE_ERROR.into()));
@@ -415,17 +415,17 @@ mod tests {
         let mut b = Notebook::load(EXAMPLE, false);
         b.editor.md_file = FileText::default();
         for skip in 0..3 {
-            let err = skaf_docs_formats::with_shared_conversion_error_after(skip, "offline", || b.editor.run(TOGGLE, &json!({}))).unwrap_err();
+            let err = formats::with_shared_conversion_error_after(skip, "offline", || b.editor.run(TOGGLE, &json!({}))).unwrap_err();
             assert!(err.to_string().contains("offline"));
             assert!(b.editor.md_source.is_none());
         }
         b.toggle();
         let body = b.editor.doc.clone();
         b.amend("New observations\n");
-        skaf_docs_formats::with_shared_conversion_error("offline", || apply(&mut b.editor));
+        formats::with_shared_conversion_error("offline", || apply(&mut b.editor));
         assert!(b.editor.status.contains("offline"));
         for key in ["file.save", TOGGLE] {
-            assert!(skaf_docs_formats::with_shared_conversion_error("offline", || b.editor.run(key, &json!({}))).is_err());
+            assert!(formats::with_shared_conversion_error("offline", || b.editor.run(key, &json!({}))).is_err());
             assert!(b.editor.md_source.as_ref().unwrap().is_pending());
             assert!(body.same_content(&b.editor.doc));
             assert_eq!(b.contents(), EXAMPLE);
@@ -499,7 +499,7 @@ mod tests {
         s.run(TEXT, &json!({"text":"Weather"})).unwrap();
         s.run("view.webLayout", &json!({})).unwrap();
         assert!(s.md_source.is_none());
-        assert_eq!(s.view.mode, skaf_docs_layout::ViewMode::Web);
+        assert_eq!(s.view.mode, layout::ViewMode::Web);
         assert!(s.doc.plain_text(StoryRef::Body).contains("Weather"));
     }
 

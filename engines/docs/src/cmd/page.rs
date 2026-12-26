@@ -4,7 +4,7 @@ use std::ops::RangeInclusive;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     InlineObject, PartKind, Pos, StoryRef,
     props::{TextDirection, TextVert},
     section::{
@@ -143,14 +143,14 @@ fn hyphenation(session: &mut Session, args: &Value) -> CmdResult {
 }
 
 fn manual_hyphenation(session: &mut Session, args: &Value) -> CmdResult {
-    use skaf_docs_layout::{LineEnd, Placed};
+    use layout::{LineEnd, Placed};
     let begin = if let Some(input) = args.get("from").filter(|input| !input.is_null()) {
         super::parse_pos(input).ok_or_else(|| CmdError::Params("Provide a valid `from` value.".into()))?
     } else {
         session.sel.ordered().0
     };
     let layout = session.layout();
-    let limit = skaf_docs_proof::hyphen::Limits::default();
+    let limit = proof::hyphen::Limits::default();
     let allow_caps = session.doc.settings.hyphenate_caps;
     let mut next = None;
     for placed in layout.pages.iter().flat_map(|page| &page.items) {
@@ -171,7 +171,7 @@ fn manual_hyphenation(session: &mut Session, args: &Value) -> CmdResult {
             if tail.starts_with('\u{ad}') || word.chars().count() < limit.min_word || (!allow_caps && word.chars().all(char::is_uppercase)) {
                 continue;
             }
-            let splits = skaf_docs_proof::hyphen::hyphen_points(word, &limit);
+            let splits = proof::hyphen::hyphen_points(word, &limit);
             let Some(origin) = para.x_of(index, row.start) else { continue };
             let first = word.chars().next().map_or(0, char::len_utf8);
             let hyphen = para.x_of(index, row.start + first).map_or(6.0, |x| (x - origin) * 0.6);
@@ -632,7 +632,7 @@ fn margins(session: &mut Session, args: &Value) -> CmdResult {
 
 fn size(session: &mut Session, args: &Value) -> CmdResult {
     let raw = if let Some(name) = p::str(args, "name") {
-        let (_, width, height) = skaf_docs_geom::paper_by_name(name).ok_or_else(|| CmdError::Params(format!("unknown paper `{name:.80}`")))?;
+        let (_, width, height) = units::paper_by_name(name).ok_or_else(|| CmdError::Params(format!("unknown paper `{name:.80}`")))?;
         (width, height)
     } else {
         (p::req_f32(args, "width")?, p::req_f32(args, "height")?)

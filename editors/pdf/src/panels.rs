@@ -1,8 +1,8 @@
 mod inspector;
 use super::*;
+use crate::ui::{active, bind, btn, button, control, labeled, spacer};
 use Command::*;
 use gpui_component::{Sizable as _, live_region::LiveRegion, spinner::Spinner};
-use ui::{active, bind, btn, button, control, labeled, spacer};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
@@ -212,7 +212,7 @@ fn heading(title: &str, c: Colors) -> Div {
 }
 
 impl Editor {
-    fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ui::Button {
+    fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ::ui::Button {
         let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid);
         let tip = match cmd {
             Mode(Tool::Box) => review::RECTANGLE_TOOLTIP,
@@ -260,7 +260,7 @@ impl Editor {
         let c = self.colors();
         let document = self.active.map_or(0, |id| id.0 as usize);
         let triggers = [("Pages", false), ("Bookmarks", true)].map(|(label, bookmarks)| {
-            ui::action_button(
+            ::ui::action_button(
                 label,
                 label,
                 cx.listener(move |this, _, _, cx| {
@@ -271,7 +271,7 @@ impl Editor {
             )
             .child(label)
         });
-        let top = ui::tabs::segmented(
+        let top = ::ui::tabs::segmented(
             ("pdf-navigator-tabs", document),
             "PDF navigation",
             usize::from(self.bookmarks),
@@ -413,7 +413,7 @@ impl Editor {
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .child(skaf_ui::smooth_scroll_with(
+                .child(::ui::smooth_scroll_with(
                     inner.debug_selector(|| "find-results".into()),
                     &self.search_scroll,
                 ))
@@ -428,7 +428,7 @@ impl Editor {
                 )
                 .into_any_element()
         } else {
-            skaf_ui::smooth_scroll_with(inner, &self.search_scroll).into_any_element()
+            ::ui::smooth_scroll_with(inner, &self.search_scroll).into_any_element()
         }
     }
 
@@ -454,8 +454,8 @@ impl Editor {
             .mx(px(9.))
             .gap(px(3.))
             .mb(px(4.))
-            .child(ui::field(&self.search, false, |input| {
-                ui::input_height(
+            .child(::ui::field(&self.search, false, |input| {
+                ::ui::input_height(
                     input.aria_label("Find in document").cleanable(true),
                     px(32.),
                 )

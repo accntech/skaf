@@ -1,8 +1,8 @@
 //! Generated references use the page labels from print pagination.
 
+use document::para::InlineObject;
+use document::{CharProps, Document, Pos, StoryRef};
 use serde_json::{Value, json};
-use skaf_docs_model::para::InlineObject;
-use skaf_docs_model::{CharProps, Document, Pos, StoryRef};
 
 use crate::Session;
 

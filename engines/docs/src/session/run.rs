@@ -6,7 +6,7 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
 };
 
-use skaf_docs_model::{Document, Pos, StoryRef, para::OBJ, props::CharProps};
+use document::{Document, Pos, StoryRef, para::OBJ, props::CharProps};
 
 use super::ime_state::ImeCaretState;
 use super::snapshot_types::RunSnapshot;
@@ -99,7 +99,7 @@ struct PreviousCommand {
     move_source: Option<crate::cmd::moves::PendingMove>,
     default_language: Option<String>,
     notified_ime: bool,
-    blocks: Option<BTreeMap<String, skaf_docs_model::edit::Fragment>>,
+    blocks: Option<BTreeMap<String, document::edit::Fragment>>,
 }
 
 impl PreviousCommand {

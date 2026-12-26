@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use document::styles::{Style, StyleKind};
+use document::{CharProps, Document, Paragraph, Path, Pos, StoryRef};
 use serde_json::{Value, json};
-use skaf_docs_model::styles::{Style, StyleKind};
-use skaf_docs_model::{CharProps, Document, Paragraph, Path, Pos, StoryRef};
 
 use crate::Session;
 

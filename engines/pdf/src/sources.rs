@@ -19,13 +19,13 @@ pub struct Combined {
 /// DOC and DOCX in process. Other formats require desktop LibreOffice. Keep conversion
 /// off the frame thread.
 pub fn office_to_pdf(name: &str, bytes: &Arc<Vec<u8>>) -> Result<Arc<Vec<u8>>, EditError> {
-    office_to_pdf_with(name, bytes, skaf_create::office_to_pdf)
+    office_to_pdf_with(name, bytes, create::office_to_pdf)
 }
 
 pub(crate) fn office_to_pdf_with(
     name: &str,
     bytes: &[u8],
-    convert: fn(&str, &[u8]) -> Result<Vec<u8>, skaf_create::CreateError>,
+    convert: fn(&str, &[u8]) -> Result<Vec<u8>, create::CreateError>,
 ) -> Result<Arc<Vec<u8>>, EditError> {
     let pdf = Arc::new(convert(name, bytes)?);
     open_source(name, &pdf)?;
@@ -57,8 +57,8 @@ pub(crate) fn open_source_into(name: &str, bytes: &Arc<Vec<u8>>, dest: &craft_pd
 
 /// Import the comments of `src` onto the pages of `doc` with the same numbers.
 pub(crate) fn import_pdf_comments(doc: &mut craft_pdf::cos::Document, src: &craft_pdf::cos::Document) -> Result<(), EditError> {
-    if skaf_organize::import_comments(doc, src)? == 0 {
-        return Err(skaf_xfdf::DataError::NothingImported.into());
+    if organize::import_comments(doc, src)? == 0 {
+        return Err(xfdf::DataError::NothingImported.into());
     }
     Ok(())
 }
@@ -128,5 +128,5 @@ pub fn mark_source_check(bytes: &Arc<Vec<u8>>) -> Result<(), SourceProblem> {
 /// its permissions allow; `None` when it can't be read.
 pub fn source_page_count(bytes: &Arc<Vec<u8>>, password: Option<&str>) -> Option<usize> {
     let doc = std::panic::catch_unwind(|| craft_pdf::cos::Document::open_with_password(bytes.clone(), password)).ok()?.ok()?;
-    skaf_organize::page_count(&doc).ok()
+    organize::page_count(&doc).ok()
 }

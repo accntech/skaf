@@ -13,16 +13,16 @@ impl Editor {
         };
         let entry = |panel, id: &'static str, symbol: &'static str, color| {
             let title = panel_title(panel);
-            ui::button(id, title, Command::Word(Action::Panel(panel)), cx)
+            crate::ui::button(id, title, Command::Word(Action::Panel(panel)), cx)
                 .reveal_on_focus(&tab.inspector_scroll)
                 .w_full()
                 .h(px(32.))
                 .px(px(4.))
                 .gap(px(5.))
                 .justify_start()
-                .child(ui::icon(symbol, 16.).text_color(tint(color)))
+                .child(::ui::icon(symbol, 16.).text_color(tint(color)))
                 .child(div().flex_1().min_w_0().truncate().child(title))
-                .child(ui::icon("chevron-right", 13.).text_color(c.muted))
+                .child(::ui::icon("chevron-right", 13.).text_color(c.muted))
         };
         let insert = |button: Button, symbol: &str, label: &'static str| {
             button
@@ -34,20 +34,20 @@ impl Editor {
                 .gap(px(5.))
                 .justify_start()
                 .text_size(px(12.))
-                .child(ui::icon(symbol, 15.).text_color(tint(0x8654de)))
+                .child(::ui::icon(symbol, 15.).text_color(tint(0x8654de)))
                 .child(div().truncate().min_w_0().child(label))
         };
         let open = |panel, id: &'static str, symbol| {
             let title = panel_title(panel);
             insert(
-                ui::button(id, title, Command::Word(Action::Panel(panel)), cx),
+                crate::ui::button(id, title, Command::Word(Action::Panel(panel)), cx),
                 symbol,
                 title,
             )
         };
         let run = |id: &'static str, label, symbol, action, command| {
             insert(
-                ui::button(id, label, Command::Word(action), cx)
+                crate::ui::button(id, label, Command::Word(action), cx)
                     .enabled(tab.command_enabled(command)),
                 symbol,
                 label,
@@ -233,7 +233,7 @@ impl Editor {
 
     pub(super) fn word_find_options(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
         let option = |id, label, key: &'static str, checked| {
-            ui::Checkbox::new(
+            ::ui::Checkbox::new(
                 id,
                 label,
                 checked,
@@ -288,7 +288,7 @@ impl Editor {
             .proof
             .as_ref()
             .filter(|(rev, sel, _)| *rev == session.rev() && sel == &session.sel);
-        let check = ui::button(
+        let check = crate::ui::button(
             "word-proof-check",
             "Check spelling and grammar",
             Command::Word(Action::Run("review.spelling")),
@@ -312,7 +312,7 @@ impl Editor {
                         .px(px(6.))
                         .h(px(36.))
                         .gap(px(6.))
-                        .child(ui::icon("circle-check", 16.))
+                        .child(::ui::icon("circle-check", 16.))
                         .child("No issues found"),
                 );
             } else {
@@ -388,7 +388,7 @@ impl Editor {
                         .outline()
                         .justify_between()
                         .child(div().min_w_0().truncate().child(label))
-                        .child(ui::icon("arrow-right", 14.)),
+                        .child(::ui::icon("arrow-right", 14.)),
                     );
                 }
                 if empty {
@@ -470,7 +470,7 @@ impl Editor {
                         .px(px(6.))
                         .gap(px(6.))
                         .justify_start()
-                        .child(ui::icon("plus", 15.))
+                        .child(::ui::icon("plus", 15.))
                         .child(div().min_w_0().truncate().child(name.clone()))
                     }));
                 panel.child(tab.property_group("word-merge-fields", "Insert field", fields, cx))
@@ -499,12 +499,15 @@ impl Editor {
         if let Some(live) = &tab.live {
             let shared = body
                 .child(
-                    row().gap(px(6.)).child(ui::icon("folder-open", 16.)).child(
-                        div()
-                            .truncate()
-                            .min_w_0()
-                            .child(document::name(&live.folder)),
-                    ),
+                    row()
+                        .gap(px(6.))
+                        .child(::ui::icon("folder-open", 16.))
+                        .child(
+                            div()
+                                .truncate()
+                                .min_w_0()
+                                .child(document::name(&live.folder)),
+                        ),
                 )
                 .child(description(
                     "Changes sync to Working.docx. Saving a separate copy ends live editing.",

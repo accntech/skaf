@@ -5,11 +5,11 @@ use std::ops::Range;
 use std::sync::{Arc, PoisonError};
 
 use serde_json::{Value, json};
-use skaf_docs_model::eq::{self, EncloseShape, EncloseStyle, Enclosure};
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::props::{Border, CharProps, EmphasisMark, Highlight, Rgb, TextColor, Underline, VertAlign};
-use skaf_docs_model::resolve::ResolvedChar;
-use skaf_docs_model::{Document, InlineObject, Paragraph, PartKind, Pos, RevisionKind, StoryRef};
+use document::eq::{self, EncloseShape, EncloseStyle, Enclosure};
+use document::para::OBJ;
+use document::props::{Border, CharProps, EmphasisMark, Highlight, Rgb, TextColor, Underline, VertAlign};
+use document::resolve::ResolvedChar;
+use document::{Document, InlineObject, Paragraph, PartKind, Pos, RevisionKind, StoryRef};
 
 use super::sel_result;
 use super::tools::{is_turkic, lower_char, upper_char};
@@ -255,7 +255,7 @@ fn format_text(editor: &mut Session, scope: TextScope, transform: &dyn Fn(&mut C
     sel_result(editor)
 }
 
-fn span(start: &Pos, end: &Pos, path: &skaf_docs_model::Path, length: usize) -> Range<usize> {
+fn span(start: &Pos, end: &Pos, path: &document::Path, length: usize) -> Range<usize> {
     let lower = if path == &start.path { start.off } else { 0 };
     let upper = if path == &end.path { end.off } else { length };
     lower..upper
@@ -403,7 +403,7 @@ fn font(editor: &mut Session, args: &Value) -> CmdResult {
     }
     let east_asian = explicit_east_asian.or_else(|| {
         family.filter(|family| {
-            let rendered = skaf_docs_fonts::word::resolve(family, false, false);
+            let rendered = font_store::word::resolve(family, false, false);
             !rendered.substituted && rendered.face.is_east_asian()
         })
     });
@@ -602,7 +602,7 @@ fn visible_runs(paragraph: &Paragraph, selected: Range<usize>) -> impl Iterator<
     })
 }
 
-fn cycle_case(document: &Document, start: &Pos, end: &Pos, paths: &[skaf_docs_model::Path]) -> CaseMode {
+fn cycle_case(document: &Document, start: &Pos, end: &Pos, paths: &[document::Path]) -> CaseMode {
     let (mut upper, mut lower) = (false, false);
     for path in paths {
         let Some(para) = document.para(start.story, path) else {
@@ -858,7 +858,7 @@ impl StateCache {
 
 /// Return the ribbon state shared by calls for the same editor inputs.
 pub fn cached_state(editor: &Session) -> Arc<Value> {
-    let generation = skaf_docs_fonts::FontDb::global().generation();
+    let generation = font_store::FontDb::global().generation();
     let hit = |entry: &StateCache| entry.matches(editor, generation);
     {
         let cache = editor.format_state.lock().unwrap_or_else(PoisonError::into_inner);
@@ -934,7 +934,7 @@ fn compute_state(editor: &Session) -> Value {
     let mut switches = [true; 11];
     sample(editor, |run| {
         let east = if let Some(slot) = run.font_ea_theme {
-            let named = themes.entry(slot).or_insert_with(|| skaf_docs_layout::para::east_asian_font(&editor.doc, &run).map(str::to_owned));
+            let named = themes.entry(slot).or_insert_with(|| layout::para::east_asian_font(&editor.doc, &run).map(str::to_owned));
             named_eastern |= named.is_some();
             named.clone().or_else(|| Some(run.font.clone()))
         } else {

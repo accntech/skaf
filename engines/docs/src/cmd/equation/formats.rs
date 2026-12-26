@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     StoryRef,
     math::{Arg, MNode, MRun, Math, MathJc, has_number_mark, parse_linear, to_linear},
     math_edit::{self as me, MathPos},
@@ -53,7 +53,7 @@ fn representation(math: &mut Math, show_linear: bool, latex: bool) {
 pub(super) fn convert(editor: &mut Session, request: &Value) -> CmdResult {
     let linear = p::str(request, "to").is_some_and(|form| form.eq_ignore_ascii_case("linear"));
     let latex = editor.math_latex;
-    let convert = |editor: &mut Session, position: &skaf_docs_model::Pos| {
+    let convert = |editor: &mut Session, position: &document::Pos| {
         storage::edit(editor, position, |math, _| {
             representation(math, linear, latex);
             Ok(root_end(&math.nodes))

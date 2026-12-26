@@ -1,6 +1,6 @@
 //! User defaults saved in Normal.dotx. The parts property identifies the settings
 //! that should override a new document's built-in formatting and regional paper size.
-use skaf_docs_model::{Block, CharProps, Document, SectionProps, Settings, StyleSheet, interop::LEGACY_NORMAL_PARTS};
+use document::{Block, CharProps, Document, SectionProps, Settings, StyleSheet, interop::LEGACY_NORMAL_PARTS};
 use std::sync::{Arc, RwLock};
 
 pub const MAX_TEMPLATE_BYTES: usize = 8 * 1024 * 1024;
@@ -161,10 +161,10 @@ fn omit_languages(styles: &mut StyleSheet) {
 /// Read user defaults with the same bounded package reader as a regular DOCX.
 pub fn parse(bytes: &[u8]) -> Result<Document, String> {
     check_size(bytes, false)?;
-    if skaf_docs_docx::is_encrypted(bytes) {
+    if docx::is_encrypted(bytes) {
         return Err("it is encrypted".to_owned());
     }
-    let mut settings = skaf_docs_docx::read(bytes).map_err(|error| error.to_string())?;
+    let mut settings = docx::read(bytes).map_err(|error| error.to_string())?;
     if stores_language(&settings.styles) {
         omit_languages(Arc::make_mut(&mut settings.styles));
     }
@@ -317,7 +317,7 @@ mod tests {
         }
         let data = to_bytes(&source).expect("save defaults");
         assert_eq!(FILE_NAME, "Normal.dotx");
-        let mut zip = skaf_docs_archive::Archive::open(&data, skaf_docs_archive::Limits::new(2048, 64 << 20)).expect("package");
+        let mut zip = archive::Archive::open(&data, archive::Limits::new(2048, 64 << 20)).expect("package");
         let raw = zip.read("[Content_Types].xml", 1 << 20).expect("read content types").expect("content types");
         let types = std::str::from_utf8(&raw).expect("XML");
         assert!(types.contains("wordprocessingml.template.main+xml"));

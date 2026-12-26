@@ -1,6 +1,6 @@
 use super::odt_objects::{fixture, part, xml};
+use document::Document;
 use skaf_docs_engine::io;
-use skaf_docs_model::Document;
 
 /// DOCX section records in body order, including the final body-level record.
 pub(super) fn check_sections(doc: &Document, restart: [bool; 4], rule: bool) -> Vec<String> {

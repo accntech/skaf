@@ -130,7 +130,7 @@ impl Fields {
             let field = cx.new(|cx| {
                 InputState::new(w, cx)
                     .default_value(value)
-                    .validate(|text, _| ui::digits_only(text))
+                    .validate(|text, _| crate::ui::digits_only(text))
             });
             cx.subscribe_in(&field, w, |editor, field, event: &InputEvent, w, cx| {
                 if matches!(event, InputEvent::PressEnter { .. })
@@ -405,7 +405,7 @@ impl Editor {
                 .px(px(7.))
                 .child(icon(symbol, 16.))
                 .child(label)
-                .child(ui::spacer())
+                .child(::ui::spacer())
                 .child(icon("chevron-down", 12.))
                 .dropdown_menu(move |menu, _, _| {
                     let mut menu = menu.accessibility_label(label);
@@ -440,7 +440,7 @@ impl Editor {
             col()
                 .flex_1()
                 .min_w_0()
-                .px(px(ui::FIELD_GUTTER))
+                .px(px(::ui::FIELD_GUTTER))
                 .gap(px(5.))
         };
         let unit = match session.units().suffix().trim() {
@@ -463,13 +463,13 @@ impl Editor {
                         3 => "Indent",
                         _ => setting.label,
                     })
-                    .px(px(ui::FIELD_GUTTER))
+                    .px(px(::ui::FIELD_GUTTER))
                     .mb(px(-2.)),
                 )
                 .debug_selector(move || format!("word-table-measure-{index}"))
                 .child({
                     let state_for_step = state.clone();
-                    ui::NumberControl::new(state, setting.label, unit)
+                    ::ui::NumberControl::new(state, setting.label, unit)
                         .invalid(invalid)
                         .enabled(tab.command_enabled(setting.command))
                         .height(px(32.))
@@ -856,7 +856,7 @@ impl Editor {
                         div()
                             .flex_1()
                             .min_w_0()
-                            .ml(px(-ui::FIELD_GUTTER))
+                            .ml(px(-::ui::FIELD_GUTTER))
                             .child(field(&fields.formula, false, |input| {
                                 input_height(input, px(32.))
                                     .aria_label("Formula")
@@ -900,7 +900,7 @@ impl Editor {
                             .child(label),
                     )
                     .child(
-                        ui::NumberControl::new(state, label, "")
+                        ::ui::NumberControl::new(state, label, "")
                             .enabled(enabled)
                             .height(px(32.))
                             .digits_only()
@@ -950,7 +950,7 @@ fn alignment_group(c: Colors) -> Div {
     row()
         .p(px(2.))
         .gap(px(2.))
-        .squircle(ui::surface::CONTROL + px(2.), c.hover)
+        .squircle(::ui::surface::CONTROL + px(2.), c.hover)
 }
 
 fn vertical_icon(position: VAlign, c: Colors) -> Div {

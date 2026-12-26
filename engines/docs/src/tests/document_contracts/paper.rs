@@ -1,6 +1,6 @@
 use super::redlines::extract;
 use super::*;
-use skaf_docs_model::{
+use document::{
     CharProps, InlineObject, Paragraph, PartKind,
     fill::{Fill, GradientKind, PathShape},
     para_block,
@@ -25,7 +25,7 @@ fn imported_text_uses_regional_paper_but_existing_sections_win() {
     std::fs::write(&file, TABLE).unwrap();
     for (locale, size) in [("it-IT", (595.28, 841.89)), ("en-US", (612., 792.))] {
         let mut e = s();
-        e.system_region = skaf_docs_geom::Region::from_tag(locale);
+        e.system_region = ::units::Region::from_tag(locale);
         run(&mut e, "file.open", json!({"path":file}));
         let paper = |e: &Session| (e.doc.last_section.page_w, e.doc.last_section.page_h);
         assert_eq!(paper(&e), size);
@@ -51,7 +51,7 @@ fn imported_text_uses_regional_paper_but_existing_sections_win() {
 fn html_header_and_numeric_alignment_stay_local_to_the_cell() {
     let mut e = s();
     upload(&mut e, "input.html", TABLE.as_bytes());
-    let xml = extract(&skaf_docs_docx::write(&e.doc).unwrap(), "word/document.xml");
+    let xml = extract(&docx::write(&e.doc).unwrap(), "word/document.xml");
     for (fragment, bold, right) in
         [("Inventory", true, false), ("Amount", true, false), ("3478", false, true), ("172", false, true), ("Folders", false, false)]
     {
@@ -152,10 +152,7 @@ fn fills_apply_to_all_selected_shapes_and_slider_edits_merge() {
     e.merge_undo_since(mark);
     assert_eq!(e.undo_mark(), mark + 1);
     run(&mut e, fill, json!({"color":"223344"}));
-    assert_eq!(
-        paints(&e),
-        vec![Some(Fill::Flat(skaf_docs_model::wordart::ColorOpacity { color: skaf_docs_model::Rgb(34, 51, 68), transparency: 35. })); 2]
-    );
+    assert_eq!(paints(&e), vec![Some(Fill::Flat(document::wordart::ColorOpacity { color: document::Rgb(34, 51, 68), transparency: 35. })); 2]);
     run(
         &mut e,
         fill,

@@ -243,7 +243,7 @@ impl Editor {
                 .overflow_x_scroll()
                 .track_scroll(handle)
                 .children(tabs.into_iter().enumerate().map(render));
-            skaf_ui::smooth_scroll_with(lane, handle)
+            ::ui::smooth_scroll_with(lane, handle)
                 .when_some(reveal.filter(|i| *i < pins), |lane, i| {
                     lane.reveal_horizontal_item(i, px(0.))
                 })
@@ -257,7 +257,7 @@ impl Editor {
             .overflow_x_scroll()
             .track_scroll(scroll)
             .children((pins..).zip(regular).map(render));
-        let strip = skaf_ui::smooth_scroll_with(strip, scroll)
+        let strip = ::ui::smooth_scroll_with(strip, scroll)
             .when_some(reveal.and_then(|i| i.checked_sub(pins)), |strip, index| {
                 strip.reveal_horizontal_item(index, px(FADE_WIDTH))
             });

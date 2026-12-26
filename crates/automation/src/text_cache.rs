@@ -1,8 +1,8 @@
 //! One recency queue for all sessions. Keep version identity once per document.
-use skaf_pdf_engine::DocId;
-use skaf_render::PageText;
+use render::PageText;
 #[cfg(test)]
-use skaf_render::TextGlyph;
+use render::TextGlyph;
+use skaf_pdf_engine::DocId;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Weak};
 const BYTE_BUDGET: usize = 64 << 20;

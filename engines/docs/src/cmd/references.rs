@@ -24,8 +24,8 @@ use super::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
 #[cfg(test)]
-use skaf_docs_model::Block;
-use skaf_docs_model::{
+use document::Block;
+use document::{
     Paragraph, PartKind, Path, Pos, StoryRef,
     numbering::{Counters, LevelSuffix},
     para::{InlineObject, NoteKind},

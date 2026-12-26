@@ -1,9 +1,9 @@
 use super::*;
-use gpui_component::{Sizable as _, Size};
-use ui::{
+use ::ui::{
     NumberControl,
     inspector::{color_swatch, hex_prefix, palette_swatch, panel_control},
 };
+use gpui_component::{Sizable as _, Size};
 
 const COLORS: [(u32, &str); 6] = [
     (0x171717, "Black"),
@@ -95,7 +95,7 @@ impl Inspector {
             .child(
                 div()
                     .min_w_0()
-                    .text_color(ui::palette(cx).muted)
+                    .text_color(::ui::palette(cx).muted)
                     .child(label),
             )
             .child(control)
@@ -111,14 +111,14 @@ impl Inspector {
         }
     }
 
-    pub(super) fn ink_picker(&self, c: Colors, cx: &Context<Editor>) -> ui::Control {
+    pub(super) fn ink_picker(&self, c: Colors, cx: &Context<Editor>) -> ::ui::Control {
         let color = self.current.style.color;
         let kind = match self.tool {
             Tool::Note => "Icon color",
             Tool::Highlight => "Highlight color",
             _ => "Stroke color",
         };
-        ui::inspector::color_picker(
+        ::ui::inspector::color_picker(
             "markup-color",
             format!("{kind} {}", hex_value(color)),
             color_number(color),
@@ -129,7 +129,7 @@ impl Inspector {
         )
     }
 
-    pub(super) fn fill_picker(&self, c: Colors, cx: &Context<Editor>) -> ui::Control {
+    pub(super) fn fill_picker(&self, c: Colors, cx: &Context<Editor>) -> ::ui::Control {
         let open = self.open_colors == Some(Property::Fill);
         let fill = self.current.style.fill;
         let label = match (self.tool, fill) {
@@ -212,7 +212,7 @@ impl Inspector {
             .w_full()
             .border_1()
             .border_color(c.line)
-            .rounded(ui::surface::CONTROL)
+            .rounded(::ui::surface::CONTROL)
             .child(
                 col()
                     .gap(px(4.))
@@ -285,7 +285,7 @@ impl Inspector {
         let fill = prop == Property::Fill;
         let field = &self.fields[&prop];
         let value = field.read(cx).value();
-        let preview = skaf_ui::color::parse_hex(&value).map(rgb);
+        let preview = ::ui::color::parse_hex(&value).map(rgb);
         let invalid = prop
             .parse(&value, &mut self.current.clone(), tool)
             .is_none();
@@ -293,7 +293,7 @@ impl Inspector {
             .w_full()
             .gap(px(6.))
             .child(
-                ui::field(field, invalid, |input| {
+                ::ui::field(field, invalid, |input| {
                     input
                         .with_size(Size::Small)
                         .aria_label(match (tool, fill) {

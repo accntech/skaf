@@ -128,8 +128,8 @@ pub(super) fn open_path_with_region(path: &Path, key: Option<&str>, region: Opti
     }
     let images = LocalImages::new(path.parent().unwrap_or(Path::new(".")));
     let page = super::page_defaults(region);
-    let decoded = skaf_docs_formats::html::decode(&input);
-    let mut book = skaf_docs_formats::html::import_on(&decoded, &|src| images.load(src), &page)?;
+    let decoded = formats::html::decode(&input);
+    let mut book = formats::html::import_on(&decoded, &|src| images.load(src), &page)?;
     super::fit_pictures(&mut book);
     Ok((super::prepare(book), false))
 }
@@ -155,7 +155,7 @@ impl LocalImages {
         if raw.is_empty() || raw.starts_with("//") {
             return None;
         }
-        let decoded = String::from_utf8(skaf_docs_formats::model::percent_decode(raw)).ok()?;
+        let decoded = String::from_utf8(formats::model::percent_decode(raw)).ok()?;
         let path = Path::new(&decoded);
         if path.has_root() || decoded.split('/').next()?.contains(':') || (cfg!(windows) && decoded.contains(':')) {
             return None;
@@ -268,7 +268,7 @@ pub fn package_title(path: &Path, max_file: u64, max_part: u64) -> Option<String
     if info.len() > max_file {
         return None;
     }
-    skaf_docs_docx::package_title(io::BufReader::new(input), max_part)
+    docx::package_title(io::BufReader::new(input), max_part)
 }
 
 pub(crate) fn read_app_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, String> {

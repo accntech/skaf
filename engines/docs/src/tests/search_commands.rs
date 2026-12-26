@@ -1,6 +1,6 @@
 use super::*;
+use document::Document;
 use serde_json::Value;
-use skaf_docs_model::Document;
 
 fn editor(input: &str) -> Session {
     let mut page = s();

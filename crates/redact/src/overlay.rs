@@ -2,8 +2,8 @@
 
 use std::io::{Cursor, Write};
 
-use skaf_annot::OverlayFont;
-use skaf_fonts::{Std14, literal, win_ansi};
+use annot::OverlayFont;
+use fonts::{Std14, literal, win_ansi};
 
 use super::{Mark, RedactError};
 

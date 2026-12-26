@@ -1,8 +1,8 @@
 //! Measure caret placement before and after saving two leading tab stops.
-use skaf_docs_archive::{Compression, Writer};
-use skaf_docs_docx::{read, write};
-use skaf_docs_layout::{LayoutCache, LayoutOptions, layout};
-use skaf_docs_model::{Document, Pos};
+use archive::{Compression, Writer};
+use document::{Document, Pos};
+use docx::{read, write};
+use layout::{LayoutCache, LayoutOptions, layout};
 
 type Stops = [(&'static str, u16); 2];
 const EDGE: Stops = [("center", 5018), ("left", 8625)];

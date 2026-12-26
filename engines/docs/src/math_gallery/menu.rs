@@ -1,6 +1,6 @@
 //! Assembly of equation starter forms from editable slots and operators.
 use super::{Gallery, Recipe, Section, Template};
-use skaf_docs_model::math::LimLoc::{SubSup, UndOvr};
+use document::math::LimLoc::{SubSup, UndOvr};
 
 macro_rules! form {
     ($id:literal, $label:expr, $linear:expr $(, $limits:expr)?) => {

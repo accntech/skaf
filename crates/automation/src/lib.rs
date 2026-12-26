@@ -30,11 +30,11 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 use serde_json::{Value, json};
 use skaf_pdf_engine::{BlockKey, CombineSource, DocId, Document, Edit, Session, TextBlock, block_overlapping, commands};
-use skaf_render::{PageRenderer, PageText, RenderConfig, RenderRequest, RequestKind};
 
-pub use skaf_render::Pixels;
+pub use render::Pixels;
 pub use tools::{ToolDef, tools};
 
 use text_cache::TextCache;

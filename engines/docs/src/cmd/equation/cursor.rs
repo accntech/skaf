@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Pos,
     math::Math,
     math_edit::{self as me, MathPos},
@@ -38,7 +38,7 @@ impl Motion {
         }
     }
 
-    fn destination(self, nodes: &skaf_docs_model::math::Arg, position: &MathPos) -> Option<MathPos> {
+    fn destination(self, nodes: &document::math::Arg, position: &MathPos) -> Option<MathPos> {
         match self {
             Self::Left => me::move_left(nodes, position),
             Self::Right => me::move_right(nodes, position),
@@ -109,7 +109,7 @@ pub(super) fn delete(editor: &mut Session, _: &Value) -> CmdResult {
     delete_one(editor, me::delete_forward)
 }
 
-type Erase = fn(&mut skaf_docs_model::math::Arg, &MathPos) -> MathPos;
+type Erase = fn(&mut document::math::Arg, &MathPos) -> MathPos;
 
 fn delete_one(editor: &mut Session, erase: Erase) -> CmdResult {
     let editing = active(editor)?;

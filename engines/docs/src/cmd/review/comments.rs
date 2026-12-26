@@ -2,7 +2,7 @@
 use super::super::{now_iso, pos_json, sel_result};
 use crate::{CmdError, CmdResult, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Comment, Document, InlineObject, Paragraph, PartKind, Pos, StoryRef, para_block};
+use document::{Comment, Document, InlineObject, Paragraph, PartKind, Pos, StoryRef, para_block};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 type Id = u32;
@@ -32,7 +32,7 @@ pub(super) fn comments_change(session: &Session) -> Option<&'static str> {
 
 fn create(session: &mut Session, parent: Option<Id>, text: &str) -> Result<(Id, u32), CmdError> {
     let ids = session.doc.comments.keys().copied();
-    let id = skaf_docs_model::free_id(ids.clone().next_back(), ids, 0).ok_or_else(|| CmdError::Failed("All comment IDs are in use.".into()))?;
+    let id = document::free_id(ids.clone().next_back(), ids, 0).ok_or_else(|| CmdError::Failed("All comment IDs are in use.".into()))?;
     let content = Paragraph::with_text(text, Default::default());
     let part = session.doc.try_add_part(PartKind::Comment, vec![para_block(content)])?;
     let date = now_iso();
@@ -211,7 +211,7 @@ pub(in crate::cmd) fn remove_anchors(doc: &mut Document, discard: impl Fn(Id) ->
     for story in std::iter::once(StoryRef::Body).chain(parts.into_iter().map(StoryRef::part)) {
         doc.visit_paragraphs(story, |path, line| {
             if line.objects.iter().any(matches) {
-                affected.push(skaf_docs_model::Path(path.to_vec()));
+                affected.push(document::Path(path.to_vec()));
             }
         });
         for path in affected.drain(..) {

@@ -1,5 +1,5 @@
 [package]
-name = "skaf-measure"
+name = "measure"
 description = "Calibrated 2D PDF measurements, viewports and snapping"
 version.workspace = true
 edition.workspace = true
@@ -11,10 +11,10 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-skaf-model.workspace = true
-skaf-annot.workspace = true
+model.workspace = true
+annot.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
-skaf-testkit.workspace = true
+testkit.workspace = true

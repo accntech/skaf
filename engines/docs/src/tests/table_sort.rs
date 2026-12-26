@@ -1,7 +1,7 @@
 use super::{run, table_from, table_texts};
 use crate::Session;
+use document::{Path, StoryRef, Table, props::VMerge};
 use serde_json::json;
-use skaf_docs_model::{Path, StoryRef, Table, props::VMerge};
 
 fn grid(session: &mut Session) -> &mut Table {
     session.doc.table_mut(StoryRef::Body, &Path::top(0)).expect("fixture table")
@@ -82,7 +82,7 @@ fn table_sort_keeps_horizontal_and_nested_merges() {
 
     let mut details = table_from("Shipping label\nPacking slip");
     join_first_column(&mut details);
-    grid(&mut details).rows[1].cells[0].blocks = vec![skaf_docs_model::para_block(skaf_docs_model::Paragraph::new())];
+    grid(&mut details).rows[1].cells[0].blocks = vec![document::para_block(document::Paragraph::new())];
     let detail_block = details.doc.body[0].clone();
 
     let mut manifest = table_from("Seville\nBilbao");

@@ -66,7 +66,7 @@ fn index(n: i64) -> Option<usize> {
 fn request(page: usize, kind: RequestKind, scale: f32) -> RenderRequest {
     RenderRequest { page, kind, scale, tag: 0, preview: false, tile: None }
 }
-fn checked(out: skaf_render::RenderedPage, page: usize) -> Result<skaf_render::RenderedPage> {
+fn checked(out: render::RenderedPage, page: usize) -> Result<render::RenderedPage> {
     match &out.error {
         Some(err) => Err(failed(format!("page {} could not be rendered: {err}", page + 1))),
         None => Ok(out),
@@ -147,7 +147,7 @@ impl Automation {
         };
         rendered_content(&checked(out, p)?, p)
     }
-    pub fn render_pixels(&mut self, doc: u64, page: usize, scale: f32) -> Result<(u32, u32, skaf_render::Pixels)> {
+    pub fn render_pixels(&mut self, doc: u64, page: usize, scale: f32) -> Result<(u32, u32, render::Pixels)> {
         let max = MAX_DPI / 72.;
         if !(0. < scale && scale <= max as f32) {
             return Err(invalid(format!("scale must be between 0 and {max}")));
@@ -477,7 +477,7 @@ pub(crate) fn encode_png(width: u32, height: u32, rgba: &[u8]) -> Result<Vec<u8>
     let encoded = skaf_pdf_engine::export::encode_png(width, height, rgba);
     encoded.map_err(failed)
 }
-pub(crate) fn rendered_content(page: &skaf_render::RenderedPage, index: usize) -> Result<Vec<Content>> {
+pub(crate) fn rendered_content(page: &render::RenderedPage, index: usize) -> Result<Vec<Content>> {
     let (width, height) = (page.width, page.height);
     let data = encode_png(width, height, &page.rgba)?;
     let mut result = vec![Content::Png { width, height, data }];
@@ -487,8 +487,8 @@ pub(crate) fn rendered_content(page: &skaf_render::RenderedPage, index: usize) -
     }
     Ok(result)
 }
-fn render_warning_text(warning: skaf_render::RenderWarning) -> &'static str {
-    use skaf_render::RenderWarning::*;
+fn render_warning_text(warning: render::RenderWarning) -> &'static str {
+    use render::RenderWarning::*;
     match warning {
         ContentTruncated => "content past the page's safety budget, or a picture whose JBIG2 mask is past a decoder limit, was skipped",
         ColourFallback => "a colour that could not be computed was painted in a fallback colour",

@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use serde_json::Map;
-use skaf_docs_model::{Block, Blocks, BuildingBlock, CharProps, edit::Fragment, table::MAX_COLS};
+use document::{Block, Blocks, BuildingBlock, CharProps, edit::Fragment, table::MAX_COLS};
 
 use crate::cmd::{delete_selection, sel_result};
 use crate::{CmdError, CmdResult, Selection, Session, p};
@@ -14,11 +14,11 @@ use crate::{
     keymap::{AssignError, Binding, Chord, registry_keymap},
 };
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Pos, StoryRef};
+use document::{Document, Pos, StoryRef};
 use std::sync::Arc;
 
 fn language_tag(raw: &str) -> Result<String, CmdError> {
-    skaf_docs_proof::lang::normalize_tag(raw)
+    proof::lang::normalize_tag(raw)
         .ok_or_else(|| CmdError::Params(format!("`lang` must be a language tag such as pl-PL or en-US, not {raw:?}")))
 }
 
@@ -94,7 +94,7 @@ fn format_all_stories(s: &mut Session, change: &dyn Fn(&mut CharProps)) -> CmdRe
     let tracking = s.doc.settings.track_changes && s.prefs.markup.track_formatting;
     if !tracking {
         for entry in &mut s.doc.glossary {
-            format_glossary(&mut entry.blocks, skaf_docs_model::PARA_WALK_DEPTH, change);
+            format_glossary(&mut entry.blocks, document::PARA_WALK_DEPTH, change);
         }
     }
     if let Some(pending) = &mut s.pending {

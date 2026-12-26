@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{InlineObject, PartKind, para::NoteKind};
+use document::{InlineObject, PartKind, para::NoteKind};
 
 fn add(e: &mut Session, kind: &str, word: &str) -> u32 {
     let result = run(e, kind, json!({"text":word,"mark":"*"}));
@@ -35,7 +35,7 @@ fn note_overrides_are_scoped_and_conversion_updates_both_ends() {
     assert_eq!(run(&mut e, convert, json!({"to":"endnote"}))["converted"], 2);
     for id in [first, second] {
         assert_eq!(e.doc.parts[&id].kind, PartKind::Endnote);
-        let p = e.doc.para(StoryRef::part(id), &skaf_docs_model::Path::top(0)).unwrap();
+        let p = e.doc.para(StoryRef::part(id), &document::Path::top(0)).unwrap();
         assert_eq!(p.props.style.as_deref(), Some("EndnoteText"));
         assert!(matches!(&p.objects[0],InlineObject::NoteRef{custom,kind:NoteKind::Endnote,..} if custom=="*"));
     }

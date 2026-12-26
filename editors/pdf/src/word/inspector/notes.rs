@@ -1,4 +1,5 @@
 use super::*;
+use ::ui::surface::SurfaceExt as _;
 use gpui_base::ElementExt as _;
 use skaf_docs::{
     doc::{
@@ -8,7 +9,6 @@ use skaf_docs::{
     },
     layout::DocLayout,
 };
-use ui::surface::SurfaceExt as _;
 
 #[derive(Default)]
 pub(crate) struct NoteSettings {
@@ -103,7 +103,7 @@ impl Editor {
         &self,
         tab: &WordTab,
         layout: &DocLayout,
-        c: ui::Colors,
+        c: ::ui::Colors,
         cx: &Context<Self>,
     ) -> Div {
         let doc = &tab.session.doc;
@@ -178,7 +178,7 @@ impl Editor {
             .px(px(8.))
             .when(selected, |entry| {
                 entry.child(div().absolute().inset(px(1.)).squircle_frame(
-                    ui::surface::CONTROL,
+                    ::ui::surface::CONTROL,
                     c.bg.blend(accent.alpha(0.16)),
                     c.bg.blend(accent.alpha(0.35)),
                 ))
@@ -231,7 +231,7 @@ impl Editor {
                     .gap(px(8.))
                     .justify_start()
                     .text_color(accent)
-                    .child(ui::icon("arrow-left", 16.))
+                    .child(::ui::icon("arrow-left", 16.))
                     .child("Back to reference"),
                 )
             });
@@ -282,7 +282,7 @@ impl Editor {
         id: &'static str,
         label: &'static str,
         position: &'static str,
-        c: ui::Colors,
+        c: ::ui::Colors,
         cx: &Context<Self>,
     ) -> Button {
         action_button(
@@ -301,7 +301,7 @@ impl Editor {
         .px(px(8.))
         .gap(px(8.))
         .justify_start()
-        .child(ui::icon("plus", 16.))
+        .child(::ui::icon("plus", 16.))
         .child(
             col()
                 .min_w_0()
@@ -327,7 +327,7 @@ impl Editor {
         tab: &WordTab,
         options: NoteOptions,
         in_body: bool,
-        c: ui::Colors,
+        c: ::ui::Colors,
         cx: &Context<Self>,
     ) -> Div {
         let settings = &tab.note_settings;

@@ -52,7 +52,7 @@ pub fn table_layer(
                     }
                 });
                 if hovered && w.is_window_active() && !cx.has_active_drag() {
-                    let side = px(ui::TOOL_ICON_SIZE);
+                    let side = px(::ui::TOOL_ICON_SIZE);
                     let bounds = Bounds::new(
                         w.mouse_position() + point(px(12.), px(8.)),
                         size(side, side),
@@ -209,7 +209,7 @@ mod mac {
             (glyph, "")
         };
         let path = format!("icons/{icon}.svg");
-        let bytes = skaf_ui::SolarIcons.load(&path).ok()??;
+        let bytes = ::ui::SolarIcons.load(&path).ok()??;
         let svg = std::str::from_utf8(&bytes).ok()?;
         let (root, body) = svg.split_once('>')?;
         let body = body.trim().strip_suffix("</svg>")?;
@@ -232,7 +232,7 @@ mod mac {
         let svg = cursor_svg(glyph)?;
         let data = NSData::with_bytes(svg.as_bytes());
         let image = NSImage::initWithData(NSImage::alloc(), &data)?;
-        let size = f64::from(ui::TOOL_ICON_SIZE);
+        let size = f64::from(::ui::TOOL_ICON_SIZE);
         image.setSize(NSSize::new(size, size));
         let scale = size / 24.;
         let point = NSPoint::new(f64::from(x) * scale, f64::from(y) * scale);

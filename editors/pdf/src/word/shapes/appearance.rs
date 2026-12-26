@@ -1,11 +1,11 @@
 //! Compact fill, outline and effect controls for the selected shape.
 use super::*;
+use ::ui::surface::SurfaceExt as _;
 use gpui_component::{
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::{Popover, PopoverState},
 };
 use skaf_docs::doc::{fill::Fill, props::Rgb};
-use skaf_ui::surface::SurfaceExt as _;
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const CONTROL_WIDTH: Pixels = px(180.);
@@ -176,7 +176,7 @@ fn swatch(background: Background) -> Div {
         .squircle_frame(px(3.), background, rgba(0x80808055))
 }
 
-fn color_button(paint: Paint, fill: Option<&Fill>, c: Colors) -> ui::Button {
+fn color_button(paint: Paint, fill: Option<&Fill>, c: Colors) -> ::ui::Button {
     let (preview, label) = match fill {
         Some(fill @ Fill::Gradient(g)) => {
             let color = |stop: &skaf_docs::doc::wordart::GradStop| font_color::ink(stop.ink.color);
@@ -198,7 +198,7 @@ fn color_button(paint: Paint, fill: Option<&Fill>, c: Colors) -> ui::Button {
         None => (None, "None".into()),
     };
     let access = format!("{} color, {label}", paint.label());
-    ui::Button::new(paint.trigger(), access)
+    ::ui::Button::new(paint.trigger(), access)
         .outline()
         .h(px(32.))
         .px(px(7.))
@@ -350,14 +350,14 @@ fn palette(
                         .gap(px(4.))
                         .pr(px(4.))
                         .child(
-                            ui::field(&field, invalid, |input| {
-                                ui::input_height(
+                            ::ui::field(&field, invalid, |input| {
+                                ::ui::input_height(
                                     input
                                         .aria_label(format!(
                                             "{} color in hexadecimal",
                                             paint.label()
                                         ))
-                                        .prefix(ui::inspector::hex_prefix(
+                                        .prefix(::ui::inspector::hex_prefix(
                                             candidate.map(font_color::ink),
                                             c,
                                         )),
@@ -453,7 +453,7 @@ fn outline_presets(
     cx: &Context<Editor>,
 ) -> impl IntoElement {
     let editor = cx.weak_entity();
-    ui::Button::new("word-shape-outline-presets", "Outline weight presets")
+    ::ui::Button::new("word-shape-outline-presets", "Outline weight presets")
         .tool_icon("chevron-down", "Outline weight presets")
         .size(PRESET_WIDTH)
         .enabled(enabled)
@@ -535,7 +535,7 @@ impl WordTab {
             .or_else(|| stroke.map(Fill::solid));
         let toggle = |id, label, key: &'static str, active, default_value: serde_json::Value| {
             let target = target.clone();
-            ui::Checkbox::new(
+            ::ui::Checkbox::new(
                 id,
                 label,
                 active,

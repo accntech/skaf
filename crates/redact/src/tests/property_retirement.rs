@@ -5,7 +5,7 @@ const DESCRIPTION: &[u8] = b"<< /ActualText (LEAK_ACTUAL) /Alt (LEAK_ALT) /E (LE
 const PUBLIC: &[u8] = b"<< /ActualText (PUBLIC_ACTUAL) /Alt (PUBLIC_ALT) /E (PUBLIC_EXPANSION) /T (PUBLIC_TITLE) >>";
 
 fn resources(doc: &Document, page: usize) -> Dict {
-    let page = skaf_model::pages(doc).swap_remove(page);
+    let page = model::pages(doc).swap_remove(page);
     doc.resolve(page.dict.get(b"Resources").unwrap()).as_dict().unwrap().clone()
 }
 

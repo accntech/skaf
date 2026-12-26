@@ -1,7 +1,7 @@
 use crate::{CmdError, CmdResult, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_layout::display::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, InsertMark, MarkupOptions};
-use skaf_docs_model::Rgb;
+use layout::display::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, InsertMark, MarkupOptions};
+use document::Rgb;
 
 fn decode<T>(args: &Value, name: &str, convert: impl FnOnce(&str) -> Option<T>, error: &'static str) -> Result<Option<T>, CmdError> {
     p::str(args, name).map(|raw| convert(raw).ok_or_else(|| CmdError::Params(error.into()))).transpose()

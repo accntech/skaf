@@ -7,11 +7,11 @@ mod choice_tests;
 mod choices;
 use choices::{ChoiceKind, ChoiceState};
 mod fields;
+use crate::ui::{bind, control};
 use fields::{
     FieldSection, Target, display_values, editable, field_details, field_label, field_pages,
     field_rows_by_page, number_repeated_labels, shared_answer, targets,
 };
-use ui::{bind, control};
 
 mod inline;
 pub(crate) mod studio;

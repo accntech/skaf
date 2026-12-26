@@ -2,8 +2,8 @@
 //! Selection uses the opening marker. Unlinking a range keeps its contents.
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_layout::fields::{FieldCtx, field_text};
-use skaf_docs_model::{
+use layout::fields::{FieldCtx, field_text};
+use document::{
     Pos, StoryRef,
     para::{InlineObject, OBJ},
 };
@@ -352,7 +352,7 @@ fn unlink(s: &mut Session, _: &Value) -> CmdResult {
 mod tests {
     use super::*;
     use crate::keymap::{Chord, registry_keymap};
-    use skaf_docs_model::{Document, Path};
+    use document::{Document, Path};
 
     fn run(app: &mut Session, cmd: &str) -> Value {
         app.run(cmd, &json!({})).unwrap()
@@ -386,7 +386,7 @@ mod tests {
     fn rendered(app: &mut Session) -> String {
         let mut text = String::new();
         for item in app.layout().pages.iter().flat_map(|page| &page.items) {
-            if let skaf_docs_layout::Placed::Lines { para, .. } = item {
+            if let layout::Placed::Lines { para, .. } = item {
                 text.extend(para.shown.iter().map(|(_, chunk, _)| chunk.as_str()));
             }
         }

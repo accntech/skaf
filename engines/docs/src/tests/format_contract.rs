@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     CharProps, Paragraph, Path,
     para::OBJ,
     props::{Border, Underline},
@@ -237,7 +237,7 @@ fn border_toggle_and_explicit_state_survive_docx_round_trip() {
         let row = line(&page, 0);
         assert_eq!(row.props_of_char(5).border, border);
         assert_eq!(row.props_of_char(0).border, None);
-        let rebuilt = skaf_docs_docx::read(&skaf_docs_docx::write(&page.doc).unwrap()).unwrap();
+        let rebuilt = docx::read(&docx::write(&page.doc).unwrap()).unwrap();
         assert_eq!(rebuilt.para_at(&Pos::body(0, 0)).unwrap().props_of_char(5).border.is_some(), border.is_some());
     }
 }

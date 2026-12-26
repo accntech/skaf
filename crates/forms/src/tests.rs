@@ -943,7 +943,7 @@ fn a_text_field_says_what_fits_it_as_its_appearance_draws_it() {
         let f = field(&all, name);
         appearance::text_box(&doc, f, &f.widgets[0])
     };
-    let helv = |s: &str, size: f64| skaf_fonts::helvetica_width(s, size);
+    let helv = |s: &str, size: f64| fonts::helvetica_width(s, size);
     // Single line at 12 pt: as wide as the 96 pt inside, and no wider.
     let fits_12: String = std::iter::repeat_n('W', (96.0 / helv("W", 12.0)) as usize).collect();
     assert!(tb("one").fits(&fits_12) && !tb("one").fits(&format!("{fits_12}W")), "{}", fits_12.len());
@@ -1241,7 +1241,7 @@ fn existing_field_font_encoding_keeps_italian_punctuation_visible() {
     assert_eq!(f.value, [value], "the stored value and the drawn text must agree");
     let (font, lines) = appearance_text(&doc, &f.widgets[0], b"Helv");
     assert_eq!(font, original_font, "keep the existing field's font and encoding");
-    let metrics = skaf_fonts::pdf::Metrics::from_dict(&doc, font.as_dict().unwrap());
+    let metrics = fonts::pdf::Metrics::from_dict(&doc, font.as_dict().unwrap());
     let shown = lines.concat();
     assert_eq!(metrics.decode(&shown), value, "decode the appearance with its actual font");
     assert_eq!(shown, b"Citt\xe0 Sant\x90Angelo \x84 qualit\xe0");
@@ -1272,7 +1272,7 @@ fn unavailable_glyph_uses_an_appearance_font_without_changing_the_source_font() 
     let font = font.as_dict().unwrap();
     assert_eq!(font.name(b"BaseFont"), Some(&b"Helvetica"[..]));
     assert_eq!(font.name(b"Encoding"), Some(&b"WinAnsiEncoding"[..]));
-    let metrics = skaf_fonts::pdf::Metrics::from_dict(&doc, font);
+    let metrics = fonts::pdf::Metrics::from_dict(&doc, font);
     let shown = lines.concat();
     assert_eq!(metrics.decode(&shown), value);
     assert_eq!(shown, b"Citt\xe0 Sant\x92Angelo \x97 qualit\xe0");
@@ -1301,7 +1301,7 @@ fn multiline_wrapping_keeps_encodable_text_without_requiring_ascii_space() {
     let (font, lines) = appearance_text(&doc, &f.widgets[0], b"Helv");
     assert_eq!(font, original_font);
     assert!(lines.len() >= 3 && lines.iter().all(|line| !line.is_empty()));
-    let metrics = skaf_fonts::pdf::Metrics::from_dict(&doc, font.as_dict().unwrap());
+    let metrics = fonts::pdf::Metrics::from_dict(&doc, font.as_dict().unwrap());
     assert_eq!(metrics.decode(&lines.concat()), value.replace('\n', ""));
 }
 
@@ -1458,7 +1458,7 @@ fn text_a_field_font_cannot_hold_is_kept_marked_and_redrawn_elsewhere() {
         let w = &field(&all, name).widgets[0];
         let n = doc.get(w.obj).as_dict().unwrap().get(b"AP").unwrap().as_dict().unwrap().reference(b"N").unwrap();
         let Object::Stream(s) = &*doc.get(n) else { panic!() };
-        let mark = doc.get(w.obj).as_dict().and_then(skaf_fonts::undrawn_mark);
+        let mark = doc.get(w.obj).as_dict().and_then(fonts::undrawn_mark);
         (String::from_utf8_lossy(&s.decoded().unwrap()).into_owned(), mark)
     };
     // A WinAnsi field: the Chinese value is kept and marked; Helvetica draws `?` for it.
@@ -1512,7 +1512,7 @@ fn thai_a_field_font_cannot_hold_is_drawn_from_the_thai_face() {
     ];
     let mut doc = document(&objs);
     let thai = "ชื่อ: บุญฤทธิ์ น้ำฎู";
-    if skaf_fonts::document_thai_font().is_none() {
+    if fonts::document_thai_font().is_none() {
         let err = set_value(&mut doc, "name", &FieldValue::Text(thai.into())).unwrap_err();
         assert!(matches!(&err, FormError::Invalid(m) if m.contains("Thai") && m.contains("CRAFT_FONTS_DIR")), "{err}");
         assert_eq!(field(&fields(&doc), "name").value, ["Ada"]);
@@ -1524,7 +1524,7 @@ fn thai_a_field_font_cannot_hold_is_drawn_from_the_thai_face() {
     set_value(&mut doc, "note", &FieldValue::Text(format!("น้ำฎู {thai}\nปั้น ฎู"))).unwrap();
     let doc = reopen(&doc);
     assert!(undrawn_fields(&doc).is_empty() && !need_appearances(&doc));
-    let (lo, hi) = (skaf_fonts::shaped_text::thai_reach("ฎู").unwrap()[0], skaf_fonts::shaped_text::thai_reach("น้ำ").unwrap()[1]);
+    let (lo, hi) = (fonts::shaped_text::thai_reach("ฎู").unwrap()[0], fonts::shaped_text::thai_reach("น้ำ").unwrap()[1]);
     for (name, height) in [("name", 20.0), ("big", 40.0), ("note", 100.0)] {
         let all = fields(&doc);
         let w = &field(&all, name).widgets[0];
@@ -1587,7 +1587,7 @@ fn greek_a_field_font_cannot_hold_is_drawn_from_the_bundled_face() {
         let all = fields(&doc);
         let w = &field(&all, name).widgets[0];
         let wd = doc.get(w.obj).as_dict().unwrap().clone();
-        assert_eq!(skaf_fonts::undrawn_mark(&wd), None, "{name}");
+        assert_eq!(fonts::undrawn_mark(&wd), None, "{name}");
         assert!(wd.get(b"DA").and_then(|o| o.as_string()).is_some_and(|s| s.to_text().starts_with("/Helv ")), "the /DA is kept");
         let n = wd.get(b"AP").unwrap().as_dict().unwrap().reference(b"N").unwrap();
         let Object::Stream(s) = &*doc.get(n) else { panic!() };
@@ -1615,7 +1615,7 @@ fn greek_a_field_font_cannot_hold_is_drawn_from_the_bundled_face() {
     // Text WinAnsi holds: Helvetica alone, with the bytes it always had.
     let (ap, fonts) = drawn("western");
     assert_eq!(fonts.iter().map(|(k, _)| k.clone()).collect::<Vec<_>>(), [b"Helv".to_vec()]);
-    let shown = [skaf_fonts::literal(&skaf_fonts::win_ansi(western)), b" Tj".to_vec()].concat();
+    let shown = [fonts::literal(&fonts::win_ansi(western)), b" Tj".to_vec()].concat();
     assert!(has(&ap, &shown), "{}", String::from_utf8_lossy(&ap));
     // A character the bundled face lacks is still drawn as `?` and reported, beside drawn Greek.
     let mut doc = doc;
@@ -3826,7 +3826,7 @@ fn detection_makes_a_row_of_touching_cells_one_comb_field() {
 #[test]
 fn page_shapes_reads_boxes_and_rules() {
     let mut doc = fixture();
-    let page = skaf_model::pages(&doc)[0].obj;
+    let page = model::pages(&doc)[0].obj;
     let s = doc.add(craft_pdf::cos::Object::Stream(craft_pdf::cos::Stream::flate(
         Default::default(),
         b"q 2 0 0 2 0 0 cm 10 10 6 6 re S 20 50 m 120 50 l S 0 0 m 5 5 l S 30 300 100 0.5 re f Q",
@@ -3842,7 +3842,7 @@ fn page_shapes_preserves_content_piece_boundaries() {
     use crate::detect::{Candidate, Kind, Shapes, detect, page_shapes};
     let read = |pieces: &[&[u8]]| {
         let mut doc = one_page();
-        let page = skaf_model::pages(&doc)[0].obj;
+        let page = model::pages(&doc)[0].obj;
         let contents =
             pieces.iter().map(|bytes| Object::Ref(doc.add(Object::Stream(craft_pdf::cos::Stream::flate(Default::default(), bytes))))).collect();
         doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).unwrap();
@@ -4583,7 +4583,7 @@ fn invalid_appearance_patches_are_refused_before_anything_is_written() {
 fn page_shapes_preserves_closed_path_rectangle_height() {
     let shapes = |content: &[u8]| {
         let mut doc = fixture();
-        let page = skaf_model::pages(&doc)[0].obj;
+        let page = model::pages(&doc)[0].obj;
         let stream = doc.add(Object::Stream(craft_pdf::cos::Stream::flate(Default::default(), content)));
         doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(stream))).unwrap();
         crate::detect::page_shapes(&doc, 0)
@@ -4598,7 +4598,7 @@ fn page_shapes_preserves_closed_path_rectangle_height() {
 
 fn detection_test_shapes(content: &[u8]) -> crate::detect::Shapes {
     let mut doc = fixture();
-    let page = skaf_model::pages(&doc)[0].obj;
+    let page = model::pages(&doc)[0].obj;
     let stream = doc.add(Object::Stream(craft_pdf::cos::Stream::flate(Default::default(), content)));
     doc.update_dict(page, |d| d.set(b"Contents".to_vec(), Object::Ref(stream))).unwrap();
     crate::detect::page_shapes(&doc, 0)
@@ -4699,7 +4699,7 @@ fn zero_max_len_is_unlimited_and_overrides_inherited_limit() {
 #[test]
 fn auto_text_size_fits_single_and_multiline_text() {
     use crate::appearance::auto_text_size;
-    use skaf_fonts::{helvetica_width, wrap_with};
+    use fonts::{helvetica_width, wrap_with};
     let long = "Weekly progress and diligence: CoBank refi, IL and Redwood Falls";
     // Single line: the height's size for short text, shrunk to the width for long text.
     assert_eq!(auto_text_size("Hi", 94.0, 8.0, false, helvetica_width), 8.0 / 1.15);

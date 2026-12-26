@@ -1,5 +1,5 @@
 //! Map byte positions from the page layout to the corresponding drawing objects.
-use skaf_docs_model::{Document, InlineObject, Path, StoryRef, para::OBJ};
+use document::{Document, InlineObject, Path, StoryRef, para::OBJ};
 use std::collections::HashMap;
 
 pub(super) struct PageObjects<'doc> {
@@ -20,7 +20,7 @@ impl<'doc> PageObjects<'doc> {
             return None;
         }
         if let [only] = para.objects.as_slice() {
-            skaf_docs_model::work::steps(offset.saturating_add(OBJ.len_utf8()));
+            document::work::steps(offset.saturating_add(OBJ.len_utf8()));
             return (!para.text[..offset].contains(OBJ)).then_some(only);
         }
         let key = std::ptr::from_ref(para).addr();
@@ -39,7 +39,7 @@ impl<'doc> PageObjects<'doc> {
         }
         // The requested byte is a known marker. Only scan the gap before it.
         let gap = para.text.get(start..offset)?;
-        skaf_docs_model::work::steps(gap.len() + OBJ.len_utf8());
+        document::work::steps(gap.len() + OBJ.len_utf8());
         hits.extend(gap.match_indices(OBJ).take(slots).map(|(relative, _)| start + relative));
         let object = para.objects.get(hits.len())?;
         hits.push(offset);

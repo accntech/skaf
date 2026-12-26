@@ -1,11 +1,11 @@
 use super::*;
 use crate::Session;
-use serde_json::json;
-use skaf_docs_model::{
+use document::{
     Block, Document, InlineObject,
     math::{MNode, to_linear},
     math_edit,
 };
+use serde_json::json;
 use std::collections::HashSet;
 
 fn validate(id: &str, nodes: &[MNode], source: &str) {

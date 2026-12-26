@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use super::{CharProps, CmdError, CmdResult, Document, InlineObject, Paragraph, Pos, Selection, Session, StoryRef, Value, delete_selection, json, p};
 use crate::cmd::references::{bookmark_text, page_label};
-use skaf_docs_model::para::OBJ;
+use document::para::OBJ;
 
 const MARK_BYTES: usize = OBJ.len_utf8();
 

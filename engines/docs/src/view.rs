@@ -4,8 +4,8 @@ use crate::{
     cmd::{draw::DrawState, outline::OutlineState, view::ReadPageColor},
     prefs::Prefs,
 };
+use layout::{NumeralMode, ViewMode};
 use serde::{Deserialize, Serialize};
-use skaf_docs_layout::{NumeralMode, ViewMode};
 
 pub(super) const DRAFT_WIDTH: f32 = 800.;
 

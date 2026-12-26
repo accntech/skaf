@@ -8,7 +8,7 @@ use super::{
     Content, Dict, Document, EditError, GlyphError, GlyphOutline, Object, PdfString, ShapedScript, align_code, literal, matrix_number, n,
     shaped_glyph, win_ansi,
 };
-use skaf_fonts::shaped_text::{self, ShapedFonts};
+use fonts::shaped_text::{self, ShapedFonts};
 
 fn standard_font(t: &AddedText) -> Dict {
     let mut font = crate::place::standard_font(t.family.base_font(t.bold, t.italic));
@@ -36,7 +36,7 @@ fn font_name(doc: &Document, t: &AddedText, taken: &Dict) -> String {
 }
 
 #[cfg(test)]
-pub(super) use skaf_fonts::shaped_text::GLYPHS_PER_FONT;
+pub(super) use fonts::shaped_text::GLYPHS_PER_FONT;
 
 /// A line of a shaped-text item after layout: its text, whether its paragraph runs right to left,
 /// its paragraph, its pieces in drawing order and its width at the item's size.
@@ -96,7 +96,7 @@ pub(super) fn draw_laid_shaped(
             ShapedScript::Arabic => arabic_error(e, &c.text),
             ShapedScript::Hebrew => hebrew_error(e, &c.text),
             ShapedScript::Thai => thai_error(e, &c.text),
-            ShapedScript::Latin => EditError::Invalid(skaf_fonts::shaped_text::latin_message(e, &c.text)),
+            ShapedScript::Latin => EditError::Invalid(fonts::shaped_text::latin_message(e, &c.text)),
         })?;
     // A run the shaped layout leaves as a `Piece::Latin` but that WinAnsi cannot encode (Greek or
     // Cyrillic) is drawn with the bundled Inter face, embedded, so it is not silently lost to
@@ -180,8 +180,8 @@ fn wrap_measured(t: &AddedText, mut measure: impl FnMut(&str) -> Result<f64, Edi
 /// Shape complex text with the selected PDF font program. The output CIDs map to
 /// shaped glyphs. ActualText keeps each line in logical Unicode order for copying.
 fn draw_selected_shaped(doc: &mut Document, t: &AddedText, taken: &Dict, font: &Dict, mut out: Vec<u8>) -> Result<DrawnItem, EditError> {
-    use skaf_fonts::source_shaping::{ShapedRun, shape};
-    let bytes = skaf_fonts::pdf::embedded_sfnt(doc, font)
+    use fonts::source_shaping::{ShapedRun, shape};
+    let bytes = fonts::pdf::embedded_sfnt(doc, font)
         .ok_or_else(|| EditError::Invalid("the selected PDF font has no embedded font program for shaping; choose an installed font".into()))?;
     let measure = |run: &ShapedRun| run.advance * t.size + t.char_spacing * run.glyphs.iter().filter(|glyph| !glyph.text.is_empty()).count() as f64;
     let mut word_width = std::collections::HashMap::<String, f64>::new();
@@ -204,7 +204,7 @@ fn draw_selected_shaped(doc: &mut Document, t: &AddedText, taken: &Dict, font: &
     }
     let family = font.name(b"BaseFont").and_then(|name| std::str::from_utf8(name).ok()).unwrap_or("Selected");
     let mut fonts = Dict::new();
-    let embedded = skaf_fonts::embedding::embed_mapping(doc, &mut fonts, &bytes, family, &mappings).map_err(EditError::Invalid)?;
+    let embedded = fonts::embedding::embed_mapping(doc, &mut fonts, &bytes, family, &mappings).map_err(EditError::Invalid)?;
     let program = fonts.remove(embedded.as_bytes()).ok_or_else(|| EditError::Invalid("missing shaped font".into()))?;
     let resource = crate::text::unique_font_name(taken, "PCArSource");
     let resources = make_resources(b"Font", [(resource.as_bytes().to_vec(), program)].into_iter().collect());
@@ -250,14 +250,14 @@ pub(super) struct DrawnItem {
 /// face draws: the text is set in the embedded face, as `doc_create` does. Arabic, Hebrew and
 /// Thai go to their own shaped face (or are drawn as `?` when it's missing), not the Inter face.
 fn needs_inter_face(t: &AddedText) -> bool {
-    t.text.chars().any(|c| !matches!(c, '\n' | '\r') && !skaf_fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
+    t.text.chars().any(|c| !matches!(c, '\n' | '\r') && !fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
 }
 
 /// Whether a run the shaped layout leaves as a `Piece::Latin` must be drawn with the bundled Inter
 /// face instead of WinAnsi: it holds a character WinAnsi cannot encode that the shaped face does
 /// not shape (Greek or Cyrillic). WinAnsi-encodable and shaped-script runs stay on WinAnsi.
 fn piece_needs_inter_face(s: &str) -> bool {
-    s.chars().any(|c| !matches!(c, '\n' | '\r') && !skaf_fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
+    s.chars().any(|c| !matches!(c, '\n' | '\r') && !fonts::win_ansi_encodable(c) && !is_arabic(c) && !is_hebrew(c) && !is_thai(c))
 }
 
 /// Copy the page's own `PCFull*` fonts into `fonts` before the bundled face is embedded. `embed`
@@ -280,36 +280,31 @@ fn draw_inter_face(doc: &mut Document, t: &AddedText, taken: &Dict, out: Vec<u8>
     draw_encoded(t, &name, &metrics, fonts, out, true)
 }
 
-fn inter_resources(
-    doc: &mut Document,
-    t: &AddedText,
-    taken: &Dict,
-    fonts: &mut Dict,
-) -> Result<Option<(String, skaf_fonts::pdf::Metrics)>, EditError> {
-    let Some(face) = skaf_fonts::document_latin_fonts(t.bold).into_iter().next() else { return Ok(None) };
+fn inter_resources(doc: &mut Document, t: &AddedText, taken: &Dict, fonts: &mut Dict) -> Result<Option<(String, fonts::pdf::Metrics)>, EditError> {
+    let Some(face) = fonts::document_latin_fonts(t.bold).into_iter().next() else { return Ok(None) };
     seed_full_fonts(fonts, taken);
-    let name = skaf_fonts::embedding::embed(doc, fonts, face.bytes, face.family).map_err(EditError::Invalid)?;
+    let name = fonts::embedding::embed(doc, fonts, face.bytes, face.family).map_err(EditError::Invalid)?;
     let font = fonts.reference(name.as_bytes()).ok_or_else(|| EditError::Invalid("the bundled face could not be added".into()))?;
     let dict = doc.get(font);
     let dict = dict.as_dict().ok_or_else(|| EditError::Invalid("the bundled face could not be read".into()))?;
-    Ok(Some((name, skaf_fonts::pdf::Metrics::from_dict(doc, dict))))
+    Ok(Some((name, fonts::pdf::Metrics::from_dict(doc, dict))))
 }
 
-fn encode_face(metrics: &skaf_fonts::pdf::Metrics, text: &str, soft_hyphen: bool) -> Option<Vec<u8>> {
+fn encode_face(metrics: &fonts::pdf::Metrics, text: &str, soft_hyphen: bool) -> Option<Vec<u8>> {
     if soft_hyphen && text.contains('\u{ad}') {
         return metrics.encode(&text.replace('\u{ad}', "-"));
     }
     metrics.encode(text)
 }
 
-fn encoded_width(metrics: &skaf_fonts::pdf::Metrics, bytes: &[u8], size: f64) -> f64 {
+fn encoded_width(metrics: &fonts::pdf::Metrics, bytes: &[u8], size: f64) -> f64 {
     metrics.codes(bytes).into_iter().map(|(code, _)| metrics.width(code) * size).sum()
 }
 
 fn draw_encoded(
     t: &AddedText,
     name: &str,
-    metrics: &skaf_fonts::pdf::Metrics,
+    metrics: &fonts::pdf::Metrics,
     fonts: Dict,
     mut out: Vec<u8>,
     inter: bool,
@@ -419,17 +414,17 @@ fn draw_text(doc: &mut Document, t: &AddedText, taken: &Dict, mut out: Vec<u8>, 
         let entry = taken.get(name.as_bytes()).ok_or_else(|| EditError::Invalid(format!("font resource /{name} not found on page")))?;
         let object = doc.resolve(entry);
         let font = object.as_dict().ok_or_else(|| EditError::Invalid(format!("font resource /{name} is not a dictionary")))?;
-        if skaf_fonts::source_shaping::required(&t.text) {
+        if fonts::source_shaping::required(&t.text) {
             return draw_selected_shaped(doc, t, taken, font, out);
         }
-        let metrics = skaf_fonts::pdf::Metrics::from_dict(doc, font);
+        let metrics = fonts::pdf::Metrics::from_dict(doc, font);
         return draw_encoded(t, name, &metrics, [(name.as_bytes().to_vec(), entry.clone())].into_iter().collect(), out, false);
     }
 
     let can_shape = |test: fn(char) -> bool, bundled: bool| (!existing || bundled) && t.text.chars().any(test);
     let shaped = t.text.chars().any(is_thai)
-        || can_shape(is_arabic, skaf_fonts::document_arabic_font().is_some())
-        || can_shape(is_hebrew, skaf_fonts::document_hebrew_font(false).is_some());
+        || can_shape(is_arabic, fonts::document_arabic_font().is_some())
+        || can_shape(is_hebrew, fonts::document_hebrew_font(false).is_some());
     if !shaped && needs_inter_face(t) {
         return draw_inter_face(doc, t, taken, out);
     }
@@ -523,7 +518,7 @@ pub(super) fn params(c: &Content, rect: Option<[f64; 4]>) -> Dict {
 pub(crate) fn thai_glyph_resources(
     doc: &mut Document,
     fonts: &mut Dict,
-    shaped: &skaf_fonts::source_shaping::ShapedRun,
+    shaped: &fonts::source_shaping::ShapedRun,
 ) -> Result<Vec<(String, Vec<u8>)>, EditError> {
     use std::collections::{HashMap, hash_map::Entry};
     const SCRIPT: ShapedScript = ShapedScript::Thai;
@@ -543,7 +538,7 @@ pub(crate) fn thai_glyph_resources(
         };
         glyph_order.push(*indices.entry((id, glyph.text.as_str())).or_insert_with(|| {
             let index = unique.len();
-            unique.push(skaf_fonts::ShapedCluster { script: SCRIPT, glyphs: vec![(id, [0.0; 2])], advance: entry.width, text: glyph.text.clone() });
+            unique.push(fonts::ShapedCluster { script: SCRIPT, glyphs: vec![(id, [0.0; 2])], advance: entry.width, text: glyph.text.clone() });
             index
         }));
     }

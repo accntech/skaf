@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
-use skaf_docs_model::{
+use document::{
     Path as DocPath,
     para::{OBJ, PAGE_BREAK, Run},
 };
@@ -123,7 +123,7 @@ impl<'a> Recipients<'a> {
 
     fn field(&self, row: usize, name: &str, instr: &str) -> (String, bool) {
         use crate::cmd::table_formula::{format_picture, merge_field_picture, parse_number};
-        use skaf_docs_layout::fields::apply_case_switch;
+        use layout::fields::apply_case_switch;
         let source = self.get(row, self.columns.find(name));
         let picture = merge_field_picture(instr);
         let formatted = picture.as_ref().and_then(|(picture, _)| {

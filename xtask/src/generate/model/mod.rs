@@ -30,7 +30,7 @@ pub(super) enum Model {
 
 impl Model {
     pub(super) fn run(self, root: &Path, check: bool) -> Result<()> {
-        let source = root.join("crates/docs-model/src");
+        let source = root.join("crates/document/src");
         match self {
             Self::CjkSymbols { specification } => {
                 let document = fs::read_to_string(&specification)
@@ -45,7 +45,7 @@ impl Model {
             }
             Self::MathKeywords { unicode_math_pdf } => {
                 let layout = pdf_layout(&unicode_math_pdf, math::DIGEST, math::SOURCE)?;
-                let policy_path = root.join("crates/docs-model/tools/math-keywords.txt");
+                let policy_path = root.join("crates/document/tools/math-keywords.txt");
                 let policy = fs::read_to_string(&policy_path)
                     .with_context(|| format!("Read {}", policy_path.display()))?;
                 let (keywords, functions) = math::generate(&layout, &policy)?;

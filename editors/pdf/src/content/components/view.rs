@@ -53,7 +53,7 @@ impl Editor {
                     .items_center()
                     .justify_center()
                     .cursor(cursor)
-                    .child(skaf_ui::move_handle(drag.is_some_and(|drag| drag.started)))
+                    .child(::ui::move_handle(drag.is_some_and(|drag| drag.started)))
                     .into_any_element(),
             );
         }
@@ -82,7 +82,7 @@ impl Editor {
             .gap(px(6.))
             .when(count > 0, |p| {
                 p.child(
-                    ui::labeled(
+                    crate::ui::labeled(
                         "delete-selected-components",
                         "trash",
                         "Delete selected",
@@ -94,7 +94,7 @@ impl Editor {
                 )
             })
             .child(
-                ui::labeled(
+                crate::ui::labeled(
                     "exit-component-selection",
                     "mouse-pointer-2",
                     "Back to Select",

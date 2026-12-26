@@ -31,7 +31,7 @@ pub(super) fn paint_fields_first(cos: &mut CosDocument, page: ObjRef, covered: &
         }
     }
     fields.extend(rest);
-    skaf_annot::set_annots(cos, page, fields).ok()
+    annot::set_annots(cos, page, fields).ok()
 }
 
 impl Document {
@@ -77,7 +77,7 @@ impl Document {
             for reference in tiled {
                 crate::note_icons::appearance(&mut copy, reference).ok()?;
             }
-            let pages = skaf_annot::page_refs(&copy).ok()?;
+            let pages = annot::page_refs(&copy).ok()?;
             for (p, fields) in affected {
                 paint_fields_first(&mut copy, *pages.get(p)?, &fields)?;
             }
@@ -148,7 +148,7 @@ mod tests {
             false,
         )
         .unwrap();
-        let page = doc.get(skaf_annot::page_refs(&doc).unwrap()[0]);
+        let page = doc.get(annot::page_refs(&doc).unwrap()[0]);
         let annots = doc.resolve(page.as_dict().unwrap().get(b"Annots").unwrap());
         let reference = annots.as_array().unwrap()[0].as_ref().unwrap();
         let obj = doc.get(reference);

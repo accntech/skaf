@@ -3,8 +3,8 @@
 use std::ops::Range;
 
 use serde_json::Value;
-use skaf_docs_layout::{DocLayout, HideDeleted, ViewMode, VisualStep};
-use skaf_docs_model::{
+use layout::{DocLayout, HideDeleted, ViewMode, VisualStep};
+use document::{
     InlineObject, Paragraph, Path, Pos, StoryRef,
     math_edit::MathPos,
     para::{NBSP, OBJ},
@@ -210,7 +210,7 @@ fn across_words(session: &mut Session, layout: &DocLayout, start: &Pos, side: Si
         return super::sel_result(session);
     }
     let hidden = session.layout_hides_deleted(start.story);
-    let mixed = rtl || session.doc.para_at(start).is_some_and(|para| skaf_docs_model::bidi::has_rtl(&para.text));
+    let mixed = rtl || session.doc.para_at(start).is_some_and(|para| document::bidi::has_rtl(&para.text));
     let target = if mixed {
         visual_position(session, layout, start, side, hidden)
     } else {
@@ -237,7 +237,7 @@ fn visual_position(session: &Session, layout: &DocLayout, from: &Pos, side: Side
     let ordinary = |start, side| grapheme(session, start, exposed_edge(session, start, side, hidden), side);
     match layout.visual_step(from, side.backwards(), session.page_hint) {
         Some(VisualStep::Position(target)) => target,
-        Some(VisualStep::Boundary(skaf_docs_layout::hit::VisualBoundary { bytes, last_line, right_to_left: rtl })) => {
+        Some(VisualStep::Boundary(layout::hit::VisualBoundary { bytes, last_line, right_to_left: rtl })) => {
             let std::ops::Range { start, end: stop } = bytes;
             if side.backwards() != rtl {
                 ordinary(&at_offset(from, start), Side::Before)
@@ -330,7 +330,7 @@ fn exposed_edge(session: &Session, pos: &Pos, side: Side, hidden: HideDeleted) -
 }
 
 fn visible_word(para: &Paragraph, offset: usize, side: Side, hides: impl Fn(Option<u32>) -> bool) -> Option<usize> {
-    use skaf_docs_model::bidi::is_word_char;
+    use document::bidi::is_word_char;
     let at = para.clamp(offset);
     let pieces = run_cursor(para, at, side)?.filter(|(_, revision)| !hides(*revision)).filter_map(|(range, _)| {
         let selected = if side.backwards() { range.start..range.end.min(at) } else { range.start.max(at)..range.end };

@@ -1,6 +1,6 @@
 //! Fit editable primitives to a stylus trace in page coordinates.
 //! All tolerances are in points or relative to the measured stroke.
-use skaf_docs_model::freeform::MAX_POINTS;
+use document::freeform::MAX_POINTS;
 use std::borrow::Cow;
 
 type Pt = [f32; 2];

@@ -3903,7 +3903,7 @@ fn extract_still_prunes_separate_resources_when_many_pages_share_a_type3_font() 
 // It skips where pdftoppm is absent and fails where SKAF_ORACLES_REQUIRED is set.
 #[test]
 fn extract_type3_shared_xobjects_matches_poppler_pixels() {
-    let pdftoppm = skaf_oracle::or_skip!(skaf_oracle::pdftoppm());
+    let pdftoppm = oracle::or_skip!(oracle::pdftoppm());
     let dir = std::env::temp_dir().join(format!("skaf-type3-extract-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let fixtures = [

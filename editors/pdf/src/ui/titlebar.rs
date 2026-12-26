@@ -1,5 +1,5 @@
 use super::*;
-use skaf_ui::chrome::{self, DocumentTab};
+use ::ui::chrome::{self, DocumentTab};
 
 impl Editor {
     fn theme_button(&self, cx: &Context<Self>) -> Button {
@@ -89,7 +89,7 @@ impl Editor {
                     id.with_menu(tab.render(select, action, compact, colors), cx)
                 };
                 bar.when(!tabs.is_empty(), |bar| {
-                    bar.child(skaf_ui::smooth_scroll(
+                    bar.child(::ui::smooth_scroll(
                         row()
                             .id("combine-pinned-tabs")
                             .min_w_0()
@@ -99,7 +99,7 @@ impl Editor {
                             .children(tabs.into_iter().map(render)),
                     ))
                 })
-                .child(skaf_ui::smooth_scroll(
+                .child(::ui::smooth_scroll(
                     chrome::tab_strip(compact)
                         .debug_selector(|| "titlebar-tabs".into())
                         .children(regular.into_iter().map(render))

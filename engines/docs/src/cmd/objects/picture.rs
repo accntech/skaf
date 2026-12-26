@@ -1,8 +1,8 @@
 use super::availability::{has_picture, is_shape_or_canvas};
 use super::select::{edit_obj, first_selected, obj_size, select_object, target_objects, with_obj};
 use super::{CmdError, CmdResult, InlineObject, Pos, Rgb, Session, Value, Wrap, json, p};
-use skaf_docs_model::para::Float;
-use skaf_docs_model::picfx::PicFx;
+use document::para::Float;
+use document::picfx::PicFx;
 use std::ops::Range;
 
 /// Change crop and display dimensions in a single editor transaction.
@@ -65,7 +65,7 @@ pub fn crop_frame_offset(position: &mut Float, displacement: [f32; 2], change: [
 /// Uncropped media bounds in points, calculated at 96 dpi for raster sources.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OriginalSize {
-    pub extent: skaf_docs_geom::Point,
+    pub extent: units::Point,
     /// Physical samples are known for bitmap sources only.
     pub pixels: Option<(u32, u32)>,
 }
@@ -81,12 +81,12 @@ pub fn original_size(editor: &Session, media: &str) -> Option<OriginalSize> {
     const POINTS_PER_PIXEL: f32 = 72. / 96.;
     let assets = &editor.doc.media;
     let source = editor.originals.get(media).and_then(|base| assets.get(base)).or_else(|| assets.get(media))?;
-    match skaf_docs_render::image_size(source) {
+    match page_render::image_size(source) {
         Some((w, h)) => {
-            let extent = skaf_docs_geom::Point::new(w as f32 * POINTS_PER_PIXEL, h as f32 * POINTS_PER_PIXEL);
+            let extent = units::Point::new(w as f32 * POINTS_PER_PIXEL, h as f32 * POINTS_PER_PIXEL);
             Some(OriginalSize { extent, pixels: Some((w, h)) })
         }
-        None => skaf_docs_render::metafile_size(source).map(|(w, h, _)| OriginalSize { extent: skaf_docs_geom::Point::new(w, h), pixels: None }),
+        None => page_render::metafile_size(source).map(|(w, h, _)| OriginalSize { extent: units::Point::new(w, h), pixels: None }),
     }
 }
 
@@ -341,7 +341,7 @@ pub(super) fn adjust_media(
 ) -> CmdResult {
     // End the lifetime of both pixel buffers before mutating the media collection.
     let encoded = {
-        use skaf_docs_geom::{MAX_DECODED_BYTES, picture};
+        use units::{MAX_DECODED_BYTES, picture};
         let Some(bytes) = editor.doc.media.get(source) else { return Err(CmdError::Failed("The picture has no image data.".into())) };
         let pixels = match picture::decode(bytes, MAX_DECODED_BYTES) {
             Ok(image) => image,
@@ -385,7 +385,7 @@ impl From<CanvasLimit> for CmdError {
 
 /// Budget room for the original picture while allocating the new canvas.
 fn canvas(width: u32, height: u32, fill: [u8; 4]) -> Result<image::RgbaImage, CmdError> {
-    use skaf_docs_geom::{MAX_DECODED_BYTES, rgba_bytes};
+    use units::{MAX_DECODED_BYTES, rgba_bytes};
     let length = rgba_bytes(width, height)
         .filter(|bytes| (1..=MAX_DECODED_BYTES / 2).contains(bytes))
         .and_then(|bytes| usize::try_from(bytes).ok())
@@ -479,7 +479,7 @@ fn draw_look(editor: &mut Session, look: PictureLook, crop: [f32; 4]) -> CmdResu
                     None => Ok(styled),
                 }
             };
-            if skaf_docs_layout::crop_sides(crop) == [0.; 4] { apply_style(image) } else { style_crop(image, crop, apply_style) }
+            if layout::crop_sides(crop) == [0.; 4] { apply_style(image) } else { style_crop(image, crop, apply_style) }
         },
     )?;
     let result_key =
@@ -505,7 +505,7 @@ fn style_crop(
     if source.width() == 0 || source.height() == 0 {
         return Err(CmdError::Failed("picture has no pixels".into()));
     }
-    let fractions = skaf_docs_layout::crop_window(crop);
+    let fractions = layout::crop_window(crop);
     let [left, top, horizontal, vertical] = fractions;
     let window = |full: u32, low: f64, extent: f64| {
         let start = (f64::from(full) * low).floor() as u32;
@@ -519,7 +519,7 @@ fn style_crop(
     let painted = paint(source.crop_imm(x.start, y.start, x.end - x.start, y.end - y.start))?;
     let expanded =
         (dims.0.max((f64::from(painted.width()) / horizontal).ceil() as u32), dims.1.max((f64::from(painted.height()) / vertical).ceil() as u32));
-    let output_size = if skaf_docs_geom::decode_fits(expanded.0, expanded.1, skaf_docs_geom::MAX_DECODED_BYTES) { expanded } else { dims };
+    let output_size = if units::decode_fits(expanded.0, expanded.1, units::MAX_DECODED_BYTES) { expanded } else { dims };
     let mut output =
         if output_size == dims { source.into_rgba8() } else { source.resize_exact(output_size.0, output_size.1, FilterType::Triangle).into_rgba8() };
     let (x, y) = bounds(output_size);
@@ -928,8 +928,8 @@ pub(super) fn change_picture(editor: &mut Session, args: &Value) -> CmdResult {
         (None, Some(path)) => crate::io::read_file(path).map_err(CmdError::Failed)?,
         (None, None) => return Err(CmdError::Params("Supply the file via `path` or `data`.".into())),
     };
-    let (pixels_wide, pixels_high) = skaf_docs_geom::picture::probe(&data).map(|probe| (probe.width, probe.height)).map_err(|error| match error {
-        skaf_docs_geom::picture::Refusal::Unsupported(reason) => CmdError::Failed(reason.into()),
+    let (pixels_wide, pixels_high) = units::picture::probe(&data).map(|probe| (probe.width, probe.height)).map_err(|error| match error {
+        units::picture::Refusal::Unsupported(reason) => CmdError::Failed(reason.into()),
         _ => CmdError::Failed("Choose an image in a supported format.".into()),
     })?;
     let extension = crate::cmd::insert::image_ext(&data);

@@ -2,8 +2,8 @@
 //! range of editable text. Positions still address the original paragraphs.
 use super::{run, text};
 use crate::Session;
+use document::{Document, Pos, StoryRef};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Pos, StoryRef};
 
 fn editor(value: &str) -> Session {
     let mut session = super::s();
@@ -87,7 +87,7 @@ fn captured_breaks_keep_their_kind_and_the_list_survives_undo() {
 
 #[test]
 fn cells_sections_and_story_transitions_split_the_search_space() {
-    use skaf_docs_model::{Block, PartKind, Path, Table};
+    use document::{Block, PartKind, Path, Table};
     let mut model = Document::from_text("west\neast\nsouth");
     model.para_mut(StoryRef::Body, &Path::top(0)).unwrap().section = Some(Default::default());
     let band = model.add_part(PartKind::Header, Document::from_text("north\nstar").body);

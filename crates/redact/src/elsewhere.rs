@@ -64,7 +64,7 @@ pub(crate) fn find(doc: &Document, removed: &[String], complete: bool) -> Elsewh
         return Elsewhere::default();
     }
     let check = Check { doc, search };
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let owners = doc.root().into_iter().chain(pages.iter().map(|page| page.obj)).collect();
     Elsewhere {
         bookmarks: check.bookmarks(),
@@ -115,7 +115,7 @@ impl Check<'_> {
         })
     }
 
-    fn attachments(&self, pages: &[skaf_model::Page]) -> usize {
+    fn attachments(&self, pages: &[model::Page]) -> usize {
         let tree = self
             .catalog_entry(b"Names")
             .and_then(|names| crate::read_value(self.doc, &names, |names| names.as_dict()?.get(b"EmbeddedFiles").cloned()));
@@ -172,7 +172,7 @@ impl Check<'_> {
         count
     }
 
-    fn comments(&self, pages: &[skaf_model::Page]) -> usize {
+    fn comments(&self, pages: &[model::Page]) -> usize {
         let mut visited = HashSet::new();
         pages
             .iter()

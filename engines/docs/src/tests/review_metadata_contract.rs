@@ -1,6 +1,6 @@
 use super::*;
+use document::{Document, ParaProps};
 use serde_json::Value;
-use skaf_docs_model::{Document, ParaProps};
 
 fn editor(value: &str) -> Session {
     Session::new(Document::from_text(value))
@@ -58,7 +58,7 @@ fn privacy_removes_identity_and_dates_only_from_the_export() {
     run(&mut edit, "select.text", json!({"text":"more"}));
     run(&mut edit, "review.newComment", json!({"text":"Expanded"}));
     assert_eq!(act(&mut edit, "file.privacy"), json!({"removePersonalInfo":false,"removeDateTime":false}));
-    let reopen = |doc: &Document| skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap();
+    let reopen = |doc: &Document| docx::read(&docx::write(doc).unwrap()).unwrap();
     let raw = reopen(&edit.doc);
     assert!(!raw.comments.is_empty() && raw.comments.values().all(|c| c.author == "Jun Avery" && !c.date.is_empty()));
     let args = json!({"removePersonalInfo":true,"removeDateTime":true});

@@ -138,6 +138,6 @@ fn thumbnails(bytes: &[u8]) -> Option<Thumbnails> {
         let pixels = image::load_from_memory_with_format(&bytes?, image::ImageFormat::Png)
             .ok()?
             .into_rgba8();
-        ui::raster(width, height, pixels.into_raw()).ok()
+        ::ui::raster(width, height, pixels.into_raw()).ok()
     }))
 }

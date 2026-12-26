@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     Block, BuildingBlock, CharProps, Comment, ContentControl, ControlKind, InlineObject, ParaProps, PartKind, Revision, RevisionKind, Table,
     para::{NoteKind, RubyAlign, Run, ShapeKind},
     para_block,

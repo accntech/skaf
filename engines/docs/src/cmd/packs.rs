@@ -120,7 +120,7 @@ mod tests {
         fn claim() -> Self {
             let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
             let prior_callback = packs::exchange_background(None);
-            let prior_directory = skaf_docs_proof::packs::packs_dir();
+            let prior_directory = proof::packs::packs_dir();
             let prior_backend = packs::backend();
             Self { prior_backend, prior_callback, prior_directory, _exclusive: lock }
         }
@@ -130,7 +130,7 @@ mod tests {
         fn drop(&mut self) {
             drop(packs::exchange_background(None));
             packs::set_backend(self.prior_backend.take());
-            skaf_docs_proof::packs::set_packs_dir(self.prior_directory.take());
+            proof::packs::set_packs_dir(self.prior_directory.take());
             drop(packs::exchange_background(self.prior_callback.take()));
         }
     }
@@ -185,7 +185,7 @@ mod tests {
         let _scope = ProofTestScope::claim();
         let remote = Arc::new(TestStore { data, release: None });
         packs::set_backend(Some(remote.clone()));
-        test(&mut Session::new(skaf_docs_model::Document::new()), &remote.data)
+        test(&mut Session::new(document::Document::new()), &remote.data)
     }
 
     fn wait_for_finish(before: u64) {
@@ -263,7 +263,7 @@ mod tests {
         packs::set_background(Some(Arc::new(move || {
             let _ = wake.send(());
         })));
-        let mut editor = Session::new(skaf_docs_model::Document::new());
+        let mut editor = Session::new(document::Document::new());
         let data = json!({"locale":"pl"});
         let baseline = packs::finished();
         assert_eq!(editor.run("proof.installPack", &data).unwrap()["started"], true);
@@ -352,7 +352,7 @@ mod tests {
         use crate::packs::{LanguageRow, Proofing};
 
         fn tagged_document(passages: &[(&str, &str)]) -> Session {
-            use skaf_docs_model::{CharProps, Document, Paragraph, para_block};
+            use document::{CharProps, Document, Paragraph, para_block};
             let mut document = Document::new();
             document.body = passages
                 .iter()
@@ -557,7 +557,7 @@ mod tests {
     fn a_session_without_pack_storage_lists_nothing_and_refuses_pack_jobs() {
         let _scope = ProofTestScope::claim();
         packs::set_backend(None);
-        let mut session = Session::new(skaf_docs_model::Document::new());
+        let mut session = Session::new(document::Document::new());
         let response = session.run("proof.packs", &json!({})).unwrap();
         assert_eq!((response["available"].as_bool(), response["packs"].as_array().map(Vec::len)), (Some(false), Some(0)));
         for (cmd, args) in [("proof.packs", json!({"refresh": true})), ("proof.installPack", json!({"locale": "nl"}))] {
@@ -609,12 +609,12 @@ mod tests {
         ] {
             std::fs::write(locale_dir.join(name), content).unwrap();
         }
-        skaf_docs_proof::packs::set_packs_dir(Some(temp.path().to_owned()));
+        proof::packs::set_packs_dir(Some(temp.path().to_owned()));
 
         let first_run = "tiltas rytaz tiltasrytas ";
         let text = format!("{first_run}typography beautifull");
-        let position = |byte| skaf_docs_model::Pos::body(0, byte);
-        let mut doc = skaf_docs_model::Document::from_text(&text);
+        let position = |byte| document::Pos::body(0, byte);
+        let mut doc = document::Document::from_text(&text);
         for (start, end, tag) in [(0, first_run.len(), "lt-LT"), (first_run.len(), text.len(), "en-US")] {
             doc.format_range(&position(start), &position(end), &|props| props.lang = Some(tag.into())).unwrap();
         }
@@ -633,7 +633,7 @@ mod tests {
 
         let split = text.find("tiltasrytas").unwrap() + "tiltas".len();
         let has_split = session.layout().pages.iter().flat_map(|page| &page.items).any(|item| {
-            let skaf_docs_layout::Placed::Lines { para, .. } = item else { return false };
+            let layout::Placed::Lines { para, .. } = item else { return false };
             para.hyph_after.iter().any(|&cluster| para.clusters.get(cluster as usize).is_some_and(|run| run.end == split))
         });
         assert!(has_split, "the installed pattern finds the tiltas-rytas boundary at byte {split}");
@@ -672,7 +672,7 @@ mod tests {
 
     #[test]
     fn regional_spelling_identity_preserves_shared_hyphenation_and_grammar() {
-        use skaf_docs_proof::{ProofLang, check_grammar_in, hyphen};
+        use proof::{ProofLang, check_grammar_in, hyphen};
 
         let variants = [
             ("de-CH", "de-ch", ProofLang::De, ["Rechtschreibung", "Silbentrennung"]),
@@ -685,7 +685,7 @@ mod tests {
             for word in words {
                 let standard = hyphen::word_breaks_in(word, shared).0;
                 assert_eq!(hyphen::word_breaks_in(word, dialect).0, standard, "{word}");
-                if shared == ProofLang::De && skaf_docs_proof::packs::embedded_locales().contains(&"de") {
+                if shared == ProofLang::De && proof::packs::embedded_locales().contains(&"de") {
                     assert!(!standard.is_empty(), "{word}");
                 }
             }
@@ -742,7 +742,7 @@ mod tests {
         with_uncached(indexed_locale("kl", "Kalaallisut"), |session, backend| {
             session.run("document.setText", &json!({"text":"Good afternoon\nAluu\ntlhIngan Hol"})).unwrap();
             for (index, tag) in [(1, "kl-GL"), (2, "tlh")] {
-                assert!(skaf_docs_proof::missing_dictionary(Some(tag)).is_some());
+                assert!(proof::missing_dictionary(Some(tag)).is_some());
                 session.run("caret.set", &json!({"pos":{"block":index,"off":0}})).unwrap();
                 session.run("select.paragraph", &json!({})).unwrap();
                 session.run("review.language", &json!({"lang":tag})).unwrap();

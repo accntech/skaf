@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use skaf_render::{Layer, LayerOp};
+use render::{Layer, LayerOp};
 
 use crate::Document;
 

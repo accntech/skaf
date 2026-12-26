@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_layout::Placed;
+use layout::Placed;
 
 fn outline() -> Session {
     let mut e = Session::new(Document::from_text("News\nA\nWeather\nB\nSport\nC"));
@@ -118,7 +118,7 @@ fn inserting_before_eight_thousand_folded_sections_preserves_identity() {
     }
     let mut d = Document::from_text(source.trim_end());
     for block in (0..16000).step_by(2) {
-        d.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(block)).unwrap().props.style = Some("Heading1".into());
+        d.para_mut(StoryRef::Body, &document::Path::top(block)).unwrap().props.style = Some("Heading1".into());
     }
     let mut e = Session::new(d);
     action(&mut e, "view.outline");

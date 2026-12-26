@@ -1,10 +1,10 @@
 //! Styled underline annotations reuse the PDF engine's text quad geometry,
 //! stroke color, and opacity. The saved appearance paints the chosen pattern.
+use annot::{AnnotError, Markup, Meta, NewAnnotation, Shape, StyleChange};
 use craft_pdf::cos::{
     Dict, Document, ObjRef, Object, Stream,
     content::{Op, ops, write_op},
 };
-use skaf_annot::{AnnotError, Markup, Meta, NewAnnotation, Shape, StyleChange};
 
 const STYLE_KEY: &[u8] = b"POXUnderlineStyle";
 
@@ -94,7 +94,7 @@ pub(crate) fn add(doc: &mut Document, annotation: &NewAnnotation, style: Underli
     if !matches!(annotation.shape, Shape::TextMarkup { kind: Markup::Underline, .. }) {
         return Err(AnnotError::Invalid("this stroke style requires an underline".into()));
     }
-    let index = skaf_annot::add_annotation(doc, annotation, meta)?;
+    let index = annot::add_annotation(doc, annotation, meta)?;
     write_style(doc, annotation.page, index, style)?;
     apply(doc, annotation.page, index, Some(annotation.style.width))
 }
@@ -105,7 +105,7 @@ pub(crate) fn set(doc: &mut Document, page: usize, index: usize, style: Underlin
         return Err(AnnotError::Invalid("this stroke style requires an underline".into()));
     }
     // This validates the lock, promotes inline annotations, and regenerates the native path.
-    skaf_annot::set_style(doc, page, index, StyleChange { color: None, opacity: None, width: None, endings: None }, meta)?;
+    annot::set_style(doc, page, index, StyleChange { color: None, opacity: None, width: None, endings: None }, meta)?;
     write_style(doc, page, index, style)?;
     apply(doc, page, index, None)
 }
@@ -122,7 +122,7 @@ fn write_style(doc: &mut Document, page: usize, index: usize, style: UnderlineSt
 /// Padding covers the strokes at any angle to the page.
 fn stroke_bounds(doc: &Document, dict: &Dict, padding: f64) -> Option<Object> {
     let points = doc.resolve(dict.get(b"QuadPoints")?);
-    let quads = skaf_geom::quad_points::usable_quads(points.as_array()?.iter().map(|p| doc.resolve(p).as_f64()));
+    let quads = geom::quad_points::usable_quads(points.as_array()?.iter().map(|p| doc.resolve(p).as_f64()));
     let [x, y, ..] = *quads.first()?;
     let mut bounds = [x, y, x, y];
     for &[x, y] in quads.as_flattened().as_chunks::<2>().0 {

@@ -116,7 +116,7 @@ impl Editor {
                     });
                 fields = fields.child(output_section(
                     "Preview",
-                    col().child(skaf_ui::smooth_scroll(files)),
+                    col().child(::ui::smooth_scroll(files)),
                     colors,
                 ));
             }
@@ -141,7 +141,7 @@ impl Editor {
                 },
             ));
         }
-        skaf_ui::smooth_scroll(fields)
+        ::ui::smooth_scroll(fields)
     }
 
     pub(super) fn output_destination(
@@ -227,8 +227,8 @@ fn output_input(label: &'static str, state: &Entity<InputState>, colors: Colors)
     labeled_input(
         label,
         colors,
-        ui::field(state, false, |input| {
-            ui::input_height(input.aria_label(label), px(32.))
+        ::ui::field(state, false, |input| {
+            ::ui::input_height(input.aria_label(label), px(32.))
         }),
     )
 }

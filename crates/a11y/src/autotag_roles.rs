@@ -4,9 +4,9 @@ use craft_pdf::cos::{
     Dict, Document, ObjRef, Object,
     content::{Matrix, Op},
 };
+use fonts::pdf::Metrics;
 #[cfg(test)]
 use heading_levels::MAX_CHARS;
-use skaf_fonts::pdf::Metrics;
 use std::{collections::HashMap, rc::Rc};
 pub(crate) const MAX_KEPT_CHARS: usize = 256;
 pub(crate) const HEADING_SIZE_RATIO: f64 = 1.15;

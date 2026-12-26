@@ -15,12 +15,12 @@ pub mod preprocess;
 pub mod tesseract;
 mod tiles;
 pub use confidence::{ConfidenceBand, band_for, is_suspect, low_confidence};
+pub use fonts::{TextPlan, helvetica_width};
 pub use merge::{MergeStrategy, StrategyOutcome, mean_confidence, recognize_with_strategy, rover_merge};
 pub use ocrs::{
     ALPHABET, DETECTION_MODEL, DETECTION_MODEL_SHA256, LANGUAGES, MODEL_PAIRS, Models, Ocr, OcrsRecognizer, RECOGNITION_MODEL,
     RECOGNITION_MODEL_SHA256,
 };
-pub use skaf_fonts::{TextPlan, helvetica_width};
 use std::fmt::Write as _;
 pub const MAX_SIDE: u32 = 10_000;
 pub const MAX_PIXELS: u32 = 64_000_000;
@@ -255,7 +255,7 @@ fn emit(words: &[PlacedWord], plan: &TextPlan, offset: usize, visible: bool) -> 
                 remaining = rest;
                 (font.name.as_str(), part.iter().map(|pair| pair.1).collect::<Vec<u8>>())
             } else {
-                ("PCHelv", skaf_fonts::win_ansi(&word.text))
+                ("PCHelv", fonts::win_ansi(&word.text))
             };
             let matrix = [
                 dx / horiz,
@@ -280,7 +280,7 @@ fn emit(words: &[PlacedWord], plan: &TextPlan, offset: usize, visible: bool) -> 
                 data.push(b' ')
             }
             data.extend_from_slice(b"Tm ");
-            data.extend(skaf_fonts::literal(&bytes));
+            data.extend(fonts::literal(&bytes));
             data.extend_from_slice(b" Tj\n");
             if remaining.is_empty() || !embedded {
                 break;
@@ -442,7 +442,7 @@ mod tests {
     /// alphabet (Chinese, for example) needs a text layer in another font first.
     #[test]
     fn the_model_alphabet_fits_the_text_layer_font() {
-        assert_eq!(skaf_fonts::first_undrawable(ALPHABET), None);
+        assert_eq!(fonts::first_undrawable(ALPHABET), None);
     }
 
     /// `with_confidence` is clamped to the documented 0–100 scale: negatives (and −inf) are 0,
@@ -591,7 +591,7 @@ mod tests {
     /// planned word must not inherit its font.
     #[test]
     fn helvetica_is_restored_after_a_planned_word() {
-        if skaf_fonts::CRAFT_FONTS.is_empty() {
+        if fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -625,14 +625,14 @@ mod tests {
     /// same exact box fit as the Helvetica words (the matrix x-axis spans across / advance).
     #[test]
     fn planned_words_draw_in_their_font_with_the_same_exact_fit() {
-        if skaf_fonts::CRAFT_FONTS.is_empty() {
+        if fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
         let w =
             PlacedWord { text: "日本".into(), origin: [10.0, 20.0], across: [60.0, 0.0], up: [0.0, 9.3], confidence: None, source: "ocrs".into() };
         let mut plan = TextPlan::for_words(["日本"]);
-        // The names the registrar (skaf_edit::add_type3_fonts) fills in — this crate
+        // The names the registrar (edit::add_type3_fonts) fills in — this crate
         // cannot reach it, so the test sets them where it reads them.
         for (i, font) in plan.fonts.iter_mut().enumerate() {
             font.name = format!("PCOcr{i}");
@@ -643,7 +643,7 @@ mod tests {
         let s = String::from_utf8(text_layer(std::slice::from_ref(&w), &plan)).unwrap();
         assert!(s.contains("/PCOcr0 1 Tf"), "{s}");
         assert!(s.contains(&format!("{} 0 0 10 10 22.1 Tm ", num(60.0 / total))), "{s}");
-        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&skaf_fonts::literal(&codes)))), "{s}");
+        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&fonts::literal(&codes)))), "{s}");
         // The visible layer: size from the box height, Tz from the Type3's own advance.
         let v = String::from_utf8(visible_text_layer(std::slice::from_ref(&w), &plan)).unwrap();
         let size = 9.3 / BOX_EM;
@@ -666,7 +666,7 @@ mod tests {
     /// by the plan.
     #[test]
     fn substitutions_are_written_as_the_font_s_question_mark() {
-        if skaf_fonts::CRAFT_FONTS.is_empty() {
+        if fonts::CRAFT_FONTS.is_empty() {
             eprintln!("skipping: built without craft-fonts (set CRAFT_FONTS_DIR to run it)");
             return;
         }
@@ -686,7 +686,7 @@ mod tests {
         assert_eq!(plan.encoding(0).len(), 3, "it still gets an encoding: the font's ?");
         let codes: Vec<u8> = plan.encoding(0).iter().map(|&(_, c)| c).collect();
         let s = String::from_utf8(text_layer(&[w], &plan)).unwrap();
-        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&skaf_fonts::literal(&codes)))), "{s}");
+        assert!(s.contains(&format!("Tm {} Tj\n", String::from_utf8_lossy(&fonts::literal(&codes)))), "{s}");
     }
 
     #[test]

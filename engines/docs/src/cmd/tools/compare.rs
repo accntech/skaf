@@ -2,7 +2,7 @@
 //! use the same alignment, with different policies for existing deletions.
 use crate::{CmdError, CmdResult, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, CharProps, Document, InlineObject, Paragraph, RevisionKind, StoryRef, para::OBJ, para_block};
+use document::{Block, CharProps, Document, InlineObject, Paragraph, RevisionKind, StoryRef, para::OBJ, para_block};
 use std::{borrow::Cow, collections::BTreeMap, sync::Arc};
 
 macro_rules! inputs {
@@ -187,7 +187,7 @@ fn run(session: &mut Session, args: &Value, action: Action) -> CmdResult {
         remap_block_media(block, &mut |key| adopt_media_key(doc, &mut media, &mut aliases, key));
     };
     // A floating text box and its referenced story must move together.
-    let mut incoming = if !paired_boxes && other.parts.values().any(|part| matches!(part.kind, skaf_docs_model::PartKind::TextBox)) {
+    let mut incoming = if !paired_boxes && other.parts.values().any(|part| matches!(part.kind, document::PartKind::TextBox)) {
         let mut packet = other.body_fragment();
         let attached = packet.parts.values_mut().flat_map(|part| part.blocks.iter_mut().map(Arc::make_mut));
         packet.blocks.iter_mut().chain(attached).for_each(prepare);

@@ -1,7 +1,7 @@
 //! Edit a reading above one contiguous string of base characters.
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     InlineObject, Pos,
     para::{OBJ, RubyAlign, ruby_offset, ruby_raise},
 };
@@ -182,7 +182,7 @@ fn insert(s: &mut Session, request: Request) -> Result<Selection, CmdError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{Document, StoryRef};
+    use document::{Document, StoryRef};
 
     fn select(text: &str, word: &str) -> Session {
         let mut session = Session::new(Document::from_text(text));

@@ -1,6 +1,6 @@
 //! Canvas alignment uses displayed page coordinates in PDF points.
 use crate::content::handles::{BoxFrame, Control};
-use crate::{Command, Editor, icon, ui};
+use crate::{Command, Editor, icon};
 use gpui::{
     Anchor, Bounds, Context, IntoElement, Pixels, Rgba, Window, fill, point, prelude::*, px, rgba,
     size,
@@ -289,10 +289,10 @@ impl Editor {
         } else {
             "Canvas alignment, snapping off"
         };
-        ui::action_button("canvas-alignment", label, |_, _, cx| cx.stop_propagation())
+        ::ui::action_button("canvas-alignment", label, |_, _, cx| cx.stop_propagation())
             .size(target)
             .tip("Canvas alignment")
-            .child(icon("magnet", ui::TOOL_ICON_SIZE))
+            .child(icon("magnet", ::ui::TOOL_ICON_SIZE))
             .selected(settings.grid || settings.snap_grid || settings.snap_page)
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
                 let item = |name: &'static str, change, selected| {

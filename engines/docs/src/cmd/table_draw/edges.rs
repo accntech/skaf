@@ -1,8 +1,8 @@
 use super::{
     CmdError, CmdResult, ERASER_REACH, Path, Session, Slot, StoryRef, Table, VMerge, Value, boundary, continuation, fail, finish, p, page, tiles,
 };
-use skaf_docs_layout::DocLayout;
-use skaf_docs_model::{
+use layout::DocLayout;
+use document::{
     Paragraph, para_block,
     props::{Border, BorderStyle},
     table::MAX_COLS,

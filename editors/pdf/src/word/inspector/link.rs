@@ -123,7 +123,7 @@ impl LinkInputs {
                             px(32.),
                         )
                     })
-                    .mx(px(-ui::FIELD_GUTTER))
+                    .mx(px(-::ui::FIELD_GUTTER))
                     .debug_selector(move || id.into()),
                 )
         };
@@ -162,7 +162,7 @@ impl LinkInputs {
                 row()
                     .gap(px(6.))
                     .text_color(c.muted)
-                    .child(ui::icon("link-2", 14.))
+                    .child(::ui::icon("link-2", 14.))
                     .child(hint.flex_1().min_w_0().truncate().child(host.to_owned())),
             );
         } else if self.selection.is_collapsed() && self.label.read(cx).value().is_empty() {
@@ -215,7 +215,7 @@ impl Editor {
         let rev = tab.session.rev();
         self.run_word("insert.link", params, w, cx);
         if self.word().is_some_and(|t| t.session.rev() != rev) {
-            let action = if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+            let action = if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
                 Action::ClosePanel
             } else {
                 Action::Panel(Tools)

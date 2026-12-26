@@ -1,0 +1,313 @@
+//! Editable drawing payloads read from model records and synthetic OOXML packages.
+use document::{
+    Document, InlineObject, Paragraph, PartKind, Rgb, TextBody,
+    fill::Fill,
+    para::{Anchor, CanvasStyle, Float, GroupChild, ShapeKind, Wrap},
+    para_block,
+};
+use opc::{PackageOut, RelsOut};
+
+const MAIN: &str = "word/document.xml";
+const IMG: &str = "word/media/tile.png";
+const DML: &str = "http://schemas.openxmlformats.org/drawingml/2006/";
+const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
+const SHAPE: &str = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+const OUTER: (f32, f32) = (144., 66.);
+const INNER: (f32, f32) = (21., 12.);
+const POSITION: (f32, f32) = (36., 54.);
+const BORDER: Rgb = Rgb(0x34, 0x36, 0x7B);
+const PAPER: Rgb = Rgb(0xFC, 0xE7, 0xAC);
+
+fn pixels() -> Vec<u8> {
+    let tile = image::RgbImage::from_fn(7, 4, |x, y| image::Rgb([23 * x as u8, 31 * y as u8, 151]));
+    units::picture::encode_format(&image::DynamicImage::ImageRgb8(tile), image::ImageFormat::Png).unwrap()
+}
+
+fn plane(media: String) -> InlineObject {
+    InlineObject::Image {
+        media,
+        w: INNER.0,
+        h: INNER.1,
+        alt: "Grid swatch".into(),
+        float: Float::default(),
+        crop: [0.; 4],
+        fx: Default::default(),
+        ole: None,
+    }
+}
+
+fn one(document: &Document) -> &InlineObject {
+    let [object] = document.body[0].as_para().unwrap().objects.as_slice() else { panic!("expected one drawing") };
+    object
+}
+
+fn add(document: &mut Document, object: InlineObject) {
+    let mut p = Paragraph::new();
+    p.push_object(object, &Default::default());
+    document.body = vec![para_block(p)];
+}
+
+fn cycle(document: &Document) -> Document {
+    let saved = docx::write(document).expect("save drawings");
+    docx::read(&saved).expect("read saved drawings")
+}
+
+#[test]
+fn compound_line_round_trips_as_an_editable_drawing() {
+    use document::connector::{LineCompound, ShapeExtra};
+
+    for compound in [LineCompound::Double, LineCompound::ThickThin, LineCompound::ThinThick, LineCompound::Triple] {
+        let mut doc = Document::new();
+        add(
+            &mut doc,
+            InlineObject::Shape {
+                kind: ShapeKind::Line,
+                w: 40.,
+                h: 8.,
+                float: Default::default(),
+                fill: None,
+                stroke: Some(BORDER),
+                stroke_width: 5.,
+                story: None,
+                freeform: None,
+                effects: Default::default(),
+                extra: ShapeExtra { compound, ..Default::default() },
+            },
+        );
+        let reopened = cycle(&doc);
+        assert!(matches!(one(&reopened), InlineObject::Shape { kind: ShapeKind::Line, extra, .. } if extra.compound == compound));
+    }
+}
+
+#[test]
+fn custom_drawing_preserves_cubic_controls_and_subpaths() {
+    use document::{freeform::Freeform, graphic::PathSeg};
+    use std::sync::Arc;
+
+    let mut doc = Document::new();
+    let segments = [
+        PathSeg::Move(0., 0.),
+        PathSeg::Cubic(0., 30., 40., 30., 40., 0.),
+        PathSeg::Close,
+        PathSeg::Move(10., 10.),
+        PathSeg::Line(30., 10.),
+        PathSeg::Line(20., 20.),
+        PathSeg::Close,
+    ];
+    let exact = Freeform::curve(40., 30., segments.to_vec()).unwrap();
+    add(
+        &mut doc,
+        InlineObject::Shape {
+            kind: ShapeKind::Freeform,
+            w: 40.,
+            h: 30.,
+            float: Default::default(),
+            fill: Some(Fill::solid(PAPER)),
+            stroke: None,
+            stroke_width: 1.,
+            story: None,
+            freeform: Some(Arc::new(exact)),
+            effects: Default::default(),
+            extra: Default::default(),
+        },
+    );
+    let copy = cycle(&doc);
+    let InlineObject::Shape { kind: ShapeKind::Freeform, freeform: Some(form), .. } = one(&copy) else { panic!("editable curve expected") };
+    assert_eq!(form.curves.as_deref().unwrap().as_slice(), segments);
+}
+
+#[derive(Clone, Copy)]
+enum Payload {
+    NestedPicture,
+    ShapeFill,
+    Frame,
+}
+
+impl Payload {
+    fn contents(self, picture_id: &str) -> String {
+        match self {
+            Self::NestedPicture => format!(
+                r#"<wps:txbx><w:txbxContent><w:p><w:r><w:drawing><wp:inline><wp:extent cx="266700" cy="152400"/><wp:docPr id="7" name="Tile"/><a:graphic><a:graphicData uri="{DML}picture"><pic:pic><pic:blipFill><a:blip r:embed="{picture_id}"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r><w:r><w:t>Legend</w:t></w:r></w:p></w:txbxContent></wps:txbx><wps:bodyPr tIns="0" rIns="0" bIns="0" lIns="0"><a:spAutoFit/></wps:bodyPr>"#
+            ),
+            _ => "<wps:bodyPr/>".to_owned(),
+        }
+    }
+
+    fn format(self, picture_id: &str) -> String {
+        match self {
+            Self::ShapeFill => format!(r#"<a:blipFill><a:blip r:embed="{picture_id}"/><a:stretch><a:fillRect/></a:stretch></a:blipFill>"#),
+            _ => format!(
+                r#"<a:solidFill><a:srgbClr val="{}"/></a:solidFill><a:ln w="25400"><a:solidFill><a:srgbClr val="{}"/></a:solidFill></a:ln>"#,
+                PAPER.hex(),
+                BORDER.hex()
+            ),
+        }
+    }
+
+    fn xml(self, picture_id: &str) -> String {
+        let (kind, guide) = if matches!(self, Self::Frame) { ("frame", r#"<a:gd name="adj1" fmla="val 15000"/>"#) } else { ("rect", "") };
+        let mark = if matches!(self, Self::NestedPicture) { r#" txBox="1""# } else { "" };
+        format!(
+            concat!(
+                r#"<w:document xmlns:w="{word}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+                r#"xmlns:a="{dml}main" xmlns:wp="{dml}wordprocessingDrawing" xmlns:pic="{dml}picture" xmlns:wps="{shape}">"#,
+                r#"<w:body><w:p><w:r><w:t>Diagram caption</w:t></w:r><w:r><w:drawing><wp:anchor behindDoc="0" distL="0">"#,
+                r#"<wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>457200</wp:posOffset></wp:positionH>"#,
+                r#"<wp:positionV relativeFrom="page"><wp:posOffset>685800</wp:posOffset></wp:positionV>"#,
+                r#"<wp:extent cx="1828800" cy="838200"/><wp:wrapNone/><wp:docPr id="1" name="Caption box"/>"#,
+                r#"<a:graphic><a:graphicData uri="{shape}"><wps:wsp><wps:cNvSpPr{mark}/><wps:spPr>"#,
+                r#"<a:xfrm><a:off x="0" y="0"/><a:ext cx="1828800" cy="838200"/></a:xfrm>"#,
+                r#"<a:prstGeom prst="{kind}"><a:avLst>{guide}</a:avLst></a:prstGeom>{properties}</wps:spPr>"#,
+                r#"{contents}</wps:wsp></a:graphicData></a:graphic></wp:anchor></w:drawing></w:r></w:p></w:body></w:document>"#,
+            ),
+            word = WORD,
+            dml = DML,
+            shape = SHAPE,
+            properties = self.format(picture_id),
+            contents = self.contents(picture_id),
+            kind = kind,
+            guide = guide,
+            mark = mark,
+        )
+    }
+}
+
+fn packaged(payload: Payload, image: &[u8]) -> Document {
+    let mut parts = PackageOut::default();
+    let mut relationships = RelsOut::default();
+    let picture = relationships.add("image", "media/tile.png", false);
+    parts.rels(MAIN, &relationships);
+    let mut roots = RelsOut::default();
+    roots.add("officeDocument", MAIN, false);
+    parts.rels("", &roots);
+    parts.xml_part(MAIN, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", payload.xml(&picture).into_bytes());
+    parts.binary(IMG, "image/png", image.to_vec());
+    docx::read(&parts.finish().unwrap()).expect("load hand-built document")
+}
+
+fn attached_picture(document: &Document, drawing: &InlineObject, size: (f32, f32), bytes: &[u8]) {
+    let InlineObject::Image { media, w, h, crop, .. } = drawing else { panic!("expected picture, found {drawing:?}") };
+    assert_eq!((*w, *h), size);
+    assert_eq!(*crop, [0.; 4]);
+    assert_eq!(document.media[media].as_slice(), bytes);
+}
+
+fn inside_box(document: &Document, bytes: &[u8]) {
+    let InlineObject::Shape { kind, w, h, stroke, stroke_width, fill, float, story: Some(id), .. } = one(document) else {
+        panic!("the shape discarded its text story");
+    };
+    assert_eq!((*kind, (*w, *h), *stroke, *stroke_width), (ShapeKind::TextBox, OUTER, Some(BORDER), 2.));
+    assert_eq!(*fill, Some(Fill::solid(PAPER)));
+    assert_eq!(float.wrap, Wrap::InFrontOfText);
+    assert_eq!((float.h_rel, float.v_rel), (Anchor::Page, Anchor::Page));
+    assert_eq!((float.x, float.y), POSITION);
+    assert_eq!(document.parts.len(), 1);
+    assert_eq!(document.media.len(), 1);
+    let content = &document.parts[id];
+    assert_eq!((content.kind, content.body.auto_fit, content.body.inset), (PartKind::TextBox, true, Some([0; 4])));
+    let p = content.blocks[0].as_para().unwrap();
+    assert_eq!(p.text, "\u{fffc}Legend");
+    let [tile] = p.objects.as_slice() else { panic!("inner picture disappeared") };
+    attached_picture(document, tile, INNER, bytes);
+    assert_eq!(tile.frame().unwrap().2.wrap, Wrap::Inline);
+}
+
+#[test]
+fn model_nested_picture_roundtrip() {
+    let mut document = Document::new();
+    let bytes = pixels();
+    let tile = plane(document.add_media(bytes.clone(), "png"));
+    let mut legend = Paragraph::new();
+    legend.push_object(tile, &Default::default());
+    legend.push_text("Legend", &Default::default());
+    let part = document.add_part(PartKind::TextBox, vec![para_block(legend)]);
+    document.parts.get_mut(&part).unwrap().body = TextBody { auto_fit: true, inset: Some([0; 4]), ..Default::default() };
+    let drawing = InlineObject::Shape {
+        kind: ShapeKind::TextBox,
+        w: OUTER.0,
+        h: OUTER.1,
+        fill: Some(Fill::solid(PAPER)),
+        stroke: Some(BORDER),
+        stroke_width: 2.,
+        float: Float { x: POSITION.0, y: POSITION.1, h_rel: Anchor::Page, v_rel: Anchor::Page, wrap: Wrap::InFrontOfText, ..Default::default() },
+        story: Some(part),
+        freeform: None,
+        effects: Default::default(),
+        extra: Default::default(),
+    };
+    add(&mut document, drawing);
+    for _ in 0..2 {
+        inside_box(&document, &bytes);
+        document = cycle(&document);
+    }
+    inside_box(&document, &bytes);
+}
+
+#[test]
+fn original_inline_xml_keeps_box() {
+    let bytes = pixels();
+    let input = packaged(Payload::NestedPicture, &bytes);
+    for document in [&input, &cycle(&input)] {
+        assert!(document.body[0].as_para().unwrap().plain_text().contains("Diagram caption"));
+        inside_box(document, &bytes);
+    }
+}
+
+#[test]
+fn picture_group_canvas_keep_kind() {
+    for containers in [None, Some(false), Some(true)] {
+        let mut original = Document::new();
+        let bytes = pixels();
+        let picture = plane(original.add_media(bytes.clone(), "png"));
+        let drawing = if let Some(canvas) = containers {
+            InlineObject::Group {
+                w: 64.,
+                h: 30.,
+                ch_w: 64.,
+                ch_h: 30.,
+                float: Default::default(),
+                children: vec![GroupChild { x: 8., y: 2., obj: picture }],
+                canvas: canvas.then(CanvasStyle::default),
+            }
+        } else {
+            picture
+        };
+        add(&mut original, drawing);
+        let document = cycle(&original);
+        let payload = match (containers, one(&document)) {
+            (Some(expected), InlineObject::Group { canvas, children, w, h, .. }) => {
+                assert_eq!((*w, *h, canvas.is_some()), (64., 30., expected));
+                let [member] = children.as_slice() else { panic!("one group member") };
+                assert_eq!((member.x, member.y), (8., 2.));
+                &member.obj
+            }
+            (None, payload @ InlineObject::Image { .. }) => payload,
+            (expected, actual) => panic!("container {expected:?} reopened as {actual:?}"),
+        };
+        attached_picture(&document, payload, INNER, &bytes);
+        assert!(document.parts.is_empty());
+    }
+}
+
+#[test]
+fn own_picture_fill_keeps_image() {
+    let bytes = pixels();
+    let document = packaged(Payload::ShapeFill, &bytes);
+    for current in [&document, &cycle(&document)] {
+        assert!(current.parts.is_empty());
+        let frame = one(current);
+        attached_picture(current, frame, OUTER, &bytes);
+        let (_, _, anchor) = frame.frame().unwrap();
+        assert_eq!((anchor.wrap, anchor.x, anchor.y), (Wrap::InFrontOfText, POSITION.0, POSITION.1));
+    }
+}
+
+#[test]
+fn frame_preset_opens_and_saves_as_a_frame() {
+    let document = packaged(Payload::Frame, &pixels());
+    for current in [&document, &cycle(&document)] {
+        let InlineObject::Shape { kind, w, h, extra, story, .. } = one(current) else { panic!("frame became another kind of drawing") };
+        assert_eq!((*kind, (*w, *h), extra.corner), (ShapeKind::Frame, OUTER, Some(15_000)));
+        assert!(story.is_none());
+    }
+}

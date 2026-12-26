@@ -1,5 +1,5 @@
 [package]
-name = "skaf-xfa"
+name = "xfa"
 description = "XFA forms: reads a dynamic form's XDP packets and lays its template out as PDF pages and AcroForm fields"
 version.workspace = true
 edition.workspace = true
@@ -13,8 +13,8 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 quick-xml = "0.42"
-skaf-model.workspace = true
-skaf-fonts.workspace = true
+model.workspace = true
+fonts.workspace = true
 base64 = "0.23"
 craft-image-codecs.workspace = true
 sha2 = "0.11"

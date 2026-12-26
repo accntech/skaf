@@ -117,7 +117,7 @@ fn merge_kind_validation_and_list_editing_follow_command_state() {
 
 #[test]
 fn a_multisheet_ods_workbook_requires_the_user_to_choose_a_sheet() {
-    use skaf_docs_archive::{Compression, Writer};
+    use archive::{Compression, Writer};
     let xml=br#"<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0">
     <office:body><office:spreadsheet>
     <table:table table:name="Instructions"><table:table-row><table:table-cell office:value-type="string"><text:p>Choose participants</text:p></table:table-cell></table:table-row></table:table>
@@ -153,7 +153,7 @@ fn a_multisheet_ods_workbook_requires_the_user_to_choose_a_sheet() {
 #[test]
 fn legacy_workbooks_use_content_detection_and_report_mislabeled_exports() {
     let input = [["姓名", "城市"], ["李四", "上海"], ["王五", "北京"]];
-    let book = skaf_docs_formats::sheet::xls_fixture(&[("名单", input.map(|row| row.into_iter().map(str::to_owned).collect()).into())]).unwrap();
+    let book = formats::sheet::xls_fixture(&[("名单", input.map(|row| row.into_iter().map(str::to_owned).collect()).into())]).unwrap();
     let mut file = launch();
     let mut request = json!({"path":"records.XLS","data":encoded(&book)});
     let expectation = json!({"fields":["姓名","城市"],"records":2,"sheet":"名单"});

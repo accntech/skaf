@@ -471,7 +471,7 @@ fn strip_dictionary(dict: &mut Dict, role: Held, keys: &[&[u8]], depth: usize) {
 /// elsewhere (a form field's widgets) does not name pages.
 fn page_thumbnails(doc: &Document) -> Vec<ObjRef> {
     let mut thumbnails: std::collections::BTreeSet<_> =
-        skaf_model::pages(doc).into_iter().filter_map(|page| has_thumbnail(&page.dict).then_some(page.obj)).collect();
+        model::pages(doc).into_iter().filter_map(|page| has_thumbnail(&page.dict).then_some(page.obj)).collect();
     let mut nodes: Vec<_> = doc.root().and_then(|root| doc.get(root).as_dict()?.reference(b"Pages")).into_iter().collect();
     for (reference, value) in doc.scan_objects() {
         let Some(dict) = value.as_dict() else { continue };
@@ -684,7 +684,7 @@ fn has_primary_action(d: &Dict) -> bool {
 /// A comment as the comments list sees it, less file attachments (removed with Attachments) and
 /// redaction marks.
 fn is_comment(subtype: &[u8]) -> bool {
-    !matches!(subtype, b"FileAttachment" | b"Redact") && skaf_annot::is_comment_subtype(&String::from_utf8_lossy(subtype))
+    !matches!(subtype, b"FileAttachment" | b"Redact") && annot::is_comment_subtype(&String::from_utf8_lossy(subtype))
 }
 
 /// The layers that are off in the default configuration: listed off (or not listed on, under
@@ -868,7 +868,7 @@ fn content_pass(doc: &mut Document, text: bool, layers: bool, write: bool) -> Re
     let mut retained = HashSet::new();
     let mut retirement = Retirement::default();
     let mode = if write { Mode::Apply } else { Mode::Verify };
-    let mut pages = skaf_model::pages(doc);
+    let mut pages = model::pages(doc);
     for index in 0..pages.len() {
         let Some(page) = pages.get(index) else { break };
         let mut budget = craft_pdf::cos::DecodeBudget::page();
@@ -911,7 +911,7 @@ fn content_pass(doc: &mut Document, text: bool, layers: bool, write: bool) -> Re
             let page = HiddenPage { source: page, index, references, streams, resources };
             if page.rewrite(doc, output, remaining, &mut retirement).map_err(|error| error.on_page(index + 1))? {
                 // Localization may have changed what later pages inherit.
-                pages = skaf_model::pages(doc);
+                pages = model::pages(doc);
             }
         }
     }
@@ -928,7 +928,7 @@ struct Retirement {
 }
 
 struct HiddenPage<'a> {
-    source: &'a skaf_model::Page,
+    source: &'a model::Page,
     index: usize,
     references: Vec<Object>,
     streams: Vec<Vec<u8>>,
@@ -1036,7 +1036,7 @@ pub fn scan_only(doc: &Document, which: &[Hidden]) -> Vec<(Hidden, usize)> {
             Hidden::Attachments => name_entries(b"EmbeddedFiles") + annotation_counts.attachments,
             Hidden::Comments => annotation_counts.comments,
             Hidden::FormFields => {
-                let fields = skaf_forms::fields(doc).len();
+                let fields = forms::fields(doc).len();
                 fields.max(usize::from(catalog.contains(b"AcroForm")))
             }
             Hidden::HiddenText => content_pass(inspect.get_or_insert_with(|| doc.clone()), true, false, false).map_or(0, |(text, _)| text),
@@ -1067,7 +1067,7 @@ struct AnnotationCounts {
 
 impl AnnotationCounts {
     fn read(&mut self, doc: &Document, scripts: bool) {
-        for page in skaf_model::pages(doc) {
+        for page in model::pages(doc) {
             crate::with_annots(doc, &page.dict, |annots| {
                 for entry in annots {
                     if scripts {
@@ -1168,7 +1168,7 @@ fn drop_page_annotations(doc: &mut Document, which: &[Hidden], fields: bool) -> 
         let kind = annotation.name(b"Subtype").unwrap_or_default();
         (comments && is_comment(kind)) || (fields && kind == b"Widget") || (attachments && kind == b"FileAttachment") || (actions && kind == b"Link")
     };
-    let pages: Vec<_> = skaf_model::pages(doc).into_iter().map(|page| (page.obj, annots_of(doc, &page.dict))).collect();
+    let pages: Vec<_> = model::pages(doc).into_iter().map(|page| (page.obj, annots_of(doc, &page.dict))).collect();
     let mut indirect = std::collections::HashMap::new();
     for list in pages.iter().map(|(_, list)| list) {
         for reference in list.iter().filter_map(Object::as_ref) {
@@ -1301,11 +1301,11 @@ pub(crate) fn remove_counted(
 }
 
 fn flatten_forms(doc: &mut Document, root: ObjRef) -> Result<(), RedactError> {
-    skaf_forms::redraw_fields(doc, |doc, field| {
+    forms::redraw_fields(doc, |doc, field| {
         field.widgets.iter().any(|widget| !doc.get(widget.obj).as_dict().is_some_and(|dict| dict.contains(b"AP")))
     })?;
-    let pages = (0..skaf_model::pages(doc).len()).collect::<Vec<_>>();
-    skaf_edit::flatten(doc, &pages, false, true)?;
+    let pages = (0..model::pages(doc).len()).collect::<Vec<_>>();
+    edit::flatten(doc, &pages, false, true)?;
     doc.update_dict(root, |dict| {
         dict.remove(b"AcroForm");
     })?;

@@ -115,7 +115,7 @@ pub(super) fn unpack(file: File, destination: &Path, pack: &Pack, cancel: &Cance
     if stream.limit() == 0 || stream.into_inner().into_inner().read(&mut block[..1]).map_err(error)? != 0 {
         return Err("Extra or oversized compressed data".into());
     }
-    let manifest = skaf_docs_proof::packs::validate_directory(destination, &pack.locale)?;
+    let manifest = proof::packs::validate_directory(destination, &pack.locale)?;
     if manifest.licence != pack.licence {
         return Err("Language pack licence differs from the index".into());
     }

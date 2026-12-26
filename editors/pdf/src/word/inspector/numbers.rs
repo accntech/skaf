@@ -130,7 +130,7 @@ impl ParagraphInputs {
             let field = cx.new(|cx| {
                 InputState::new(w, cx).validate(|text, _| {
                     let (whole, fraction) = text.split_once('.').unwrap_or((text, ""));
-                    ui::digits_only(whole) && ui::digits_only(fraction)
+                    crate::ui::digits_only(whole) && crate::ui::digits_only(fraction)
                 })
             });
             cx.subscribe_in(
@@ -428,7 +428,7 @@ impl Setting {
             Measure::Points => self.label,
         };
         let step_field = field.clone();
-        let input = ui::NumberControl::new(field, label, unit)
+        let input = ::ui::NumberControl::new(field, label, unit)
             .invalid(invalid)
             .enabled(enabled)
             .height(px(32.))
@@ -457,7 +457,7 @@ impl Setting {
                     .flex_1()
                     .min_w_0()
                     .when_some(detail, |label, (_, icon)| {
-                        label.gap(px(6.)).child(ui::icon(icon, 18.))
+                        label.gap(px(6.)).child(::ui::icon(icon, 18.))
                     })
                     .text_color(c.muted)
                     .id(("paragraph-label", field.entity_id()))
@@ -467,7 +467,7 @@ impl Setting {
                             .cursor(CursorStyle::ResizeLeftRight)
                             .hover(move |s| s.text_color(c.accent))
                             .tooltip(|_, cx| {
-                                ui::tooltip(
+                                ::ui::tooltip(
                                     "Drag left or right to adjust. Hold Shift for 10× steps.",
                                     cx,
                                 )
@@ -504,7 +504,7 @@ impl Setting {
                     .flex_none()
                     .w(px(110.))
                     .debug_selector(move || self.id.into())
-                    .child(input.m(px(-ui::FIELD_GUTTER)))
+                    .child(input.m(px(-::ui::FIELD_GUTTER)))
                     .when(!enabled, |s| s.opacity(0.5))
                     .on_mouse_down_out(cx.listener(move |editor, _, w, cx| {
                         if target.focus_handle(cx).is_focused(w) {

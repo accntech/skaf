@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use document::para::{GroupChild, InlineObject};
+use document::props::{Align, CharProps};
+use document::{Block, Document, Paragraph, PartKind, Path, StoryRef, Table, para_block};
 use serde_json::{Value, json};
 use skaf_docs_engine::{Selection, Session};
-use skaf_docs_model::para::{GroupChild, InlineObject};
-use skaf_docs_model::props::{Align, CharProps};
-use skaf_docs_model::{Block, Document, Paragraph, PartKind, Path, StoryRef, Table, para_block};
 
 #[derive(Clone, Copy)]
 enum Margin {
@@ -94,8 +94,8 @@ fn append_object(paragraph: &mut Paragraph, object: InlineObject) {
 }
 
 fn reload(document: &Document) -> Document {
-    let bytes = skaf_docs_docx::write(document).unwrap();
-    skaf_docs_docx::read(&bytes).unwrap()
+    let bytes = docx::write(document).unwrap();
+    docx::read(&bytes).unwrap()
 }
 
 fn update_first(session: &mut Session, part: StoryRef) -> &mut Paragraph {

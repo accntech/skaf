@@ -67,7 +67,7 @@ fn codes(doc: &Document) -> Vec<(&str, &str)> {
         .objects
         .iter()
         .filter_map(|obj| match obj {
-            skaf_docs_model::InlineObject::Field { instr, result, .. } => Some((instr.as_str(), result.as_str())),
+            document::InlineObject::Field { instr, result, .. } => Some((instr.as_str(), result.as_str())),
             _ => None,
         })
         .collect()
@@ -125,7 +125,7 @@ fn effective_list_indicator_includes_numbering_overrides() {
     let key = doc.doc.para_at(&doc.sel.drag.end).unwrap().props.numbering.unwrap().num();
     let all = Arc::make_mut(&mut doc.doc.numbering);
     let active = all.nums.iter_mut().find(|item| item.id == key).unwrap();
-    active.level_overrides.push((1, skaf_docs_model::numbering::Level { text: "%2)".into(), ..Default::default() }));
+    active.level_overrides.push((1, document::numbering::Level { text: "%2)".into(), ..Default::default() }));
     for _ in 0..2 {
         run(&mut doc, "para.listLevel", json!({"level":1}));
         assert_eq!(flags(&doc), (false, true, false));

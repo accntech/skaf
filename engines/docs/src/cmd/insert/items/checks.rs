@@ -1,6 +1,6 @@
 use super::*;
 use serde_json::json;
-use skaf_docs_model::{Document, StoryRef};
+use document::{Document, StoryRef};
 
 fn displayed(doc: &Document) -> &str {
     let [field] = doc.body[0].as_para().unwrap().objects.as_slice() else { panic!("expected one field") };
@@ -16,8 +16,8 @@ fn inherited_date_locale_survives_save_and_refresh() {
     session.run("insert.dateTime", &json!({"format": picture, "update": true})).unwrap();
     let expected = format_date_in(picture, Some("pt-BR"));
     assert_eq!(displayed(&session.doc), expected);
-    let bytes = skaf_docs_docx::write(&session.doc).unwrap();
-    let mut doc = skaf_docs_docx::read(&bytes).unwrap();
+    let bytes = docx::write(&session.doc).unwrap();
+    let mut doc = docx::read(&bytes).unwrap();
     crate::cmd::references::refresh_date_fields(&mut doc);
     assert_eq!(displayed(&doc), expected);
 }

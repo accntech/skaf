@@ -92,10 +92,10 @@ fn untagged_author(source: &Source) -> &str {
 #[cfg(not(target_arch = "wasm32"))]
 fn import_sources(session: &mut Session, path: &str) -> Result<(), CmdError> {
     let data = crate::io::read_file_capped(path, 32 << 20, "sources file").map_err(CmdError::Failed)?;
-    let incoming = skaf_docs_docx::read_sources(&data).map_err(|error| CmdError::Failed(error.to_string()))?;
+    let incoming = docx::read_sources(&data).map_err(|error| CmdError::Failed(error.to_string()))?;
     let records = &mut session.doc.sources;
     let start = records.len();
-    let room = skaf_docs_docx::MAX_SOURCES.saturating_sub(start);
+    let room = docx::MAX_SOURCES.saturating_sub(start);
     if room == 0 {
         return Ok(());
     }

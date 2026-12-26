@@ -1,6 +1,6 @@
 use super::odt_objects::{fixture, part, roundtrip};
+use document::{Document, InlineObject, control::ControlKind};
 use skaf_docs_engine::io;
-use skaf_docs_model::{Document, InlineObject, control::ControlKind};
 
 fn check(doc: &Document) {
     let mut controls = Vec::new();
@@ -28,7 +28,7 @@ fn form_declarations_bind_to_their_drawings_across_both_formats() {
     let opened = io::open_bytes("dispatch.odt", &fixture(&html, "", &[])).expect("ODT form");
     check(&opened);
     assert_eq!(
-        opened.body.iter().filter_map(|b| b.as_para()).map(|p| p.text.replace(skaf_docs_model::para::OBJ, "")).collect::<String>(),
+        opened.body.iter().filter_map(|b| b.as_para()).map(|p| p.text.replace(document::para::OBJ, "")).collect::<String>(),
         "Site Workshop / ☐"
     );
     let bytes = io::save_bytes("dispatch.docx", &opened).expect("DOCX form");

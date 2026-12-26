@@ -53,7 +53,7 @@ pub(crate) fn overlap_action(
     id: &'static str,
     listener: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
 ) -> Button {
-    ui::action_button(id, "Apply with overlap", listener)
+    ::ui::action_button(id, "Apply with overlap", listener)
         .primary()
         .tip("Apply even if nearby content is covered")
         .w_full()
@@ -62,7 +62,7 @@ pub(crate) fn overlap_action(
         .text_size(px(12.))
         .font_weight(FontWeight::MEDIUM)
         .gap(px(5.))
-        .child(ui::icon("check", 15.))
+        .child(::ui::icon("check", 15.))
         .child("Apply with overlap")
 }
 

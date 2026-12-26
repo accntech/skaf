@@ -254,7 +254,7 @@ fn custom_pages_per_sheet_never_overfill_the_grid() {
     assert!(matches!(layout(&sizes, &settings(vec![0], grid(0))), Err(PrintError::Invalid(_))));
     // The imposed PDF has one page per sheet.
     let out = impose(&fixture(7), &settings((0..7).collect(), Layout::multiple(3))).unwrap();
-    assert_eq!(skaf_model::pages(&Document::open(Arc::new(out)).unwrap()).len(), 3);
+    assert_eq!(model::pages(&Document::open(Arc::new(out)).unwrap()).len(), 3);
 }
 
 #[test]
@@ -293,7 +293,7 @@ fn imposing_lists_the_pages_once() {
     let out = impose(&doc, &settings((0..n).collect(), Layout::multiple(2))).unwrap();
     let listed = PAGES_LISTED.with(|c| c.get());
     assert!(listed <= 2 * n, "{listed} pages listed to print {n}");
-    assert_eq!(skaf_model::pages(&Document::open(Arc::new(out)).unwrap()).len(), n / 2);
+    assert_eq!(model::pages(&Document::open(Arc::new(out)).unwrap()).len(), n / 2);
 }
 
 #[test]
@@ -379,7 +379,7 @@ fn imposed_pdf_has_the_sheets_and_honours_comments_and_forms() {
     let doc = fixture(3);
     let out = impose(&doc, &settings(vec![0, 1, 2], Layout::multiple(2))).unwrap();
     let printed = Document::open(Arc::new(out.clone())).unwrap();
-    let pages = skaf_model::pages(&printed);
+    let pages = model::pages(&printed);
     assert_eq!(pages.len(), 2);
     assert_eq!(pages[0].crop(&printed), [0.0, 0.0, 792.0, 612.0]);
     // The source pages are form XObjects holding their content.
@@ -1441,11 +1441,11 @@ fn text_direction_is_read_from_text_and_form_matrices() {
 fn imposed_pages_preserve_large_user_unit_matrices() {
     let (unit, mode) = (75000.0, SizeMode::Fit);
     let mut doc = fixture(1);
-    let page = skaf_model::pages(&doc)[0].obj;
+    let page = model::pages(&doc)[0].obj;
     doc.update_dict(page, |d| d.set(b"UserUnit".to_vec(), Object::Real(unit))).unwrap();
     let out = impose(&doc, &Settings { content: Content::Document, ..settings(vec![0], Layout::Size(mode)) }).unwrap();
     let printed = Document::open(Arc::new(out)).unwrap();
-    let page = &skaf_model::pages(&printed)[0];
+    let page = &model::pages(&printed)[0];
     let contents = printed.resolve(page.dict.get(b"Contents").unwrap());
     let Object::Stream(stream) = &*contents else { panic!("sheet content") };
     let bytes = stream.decoded().unwrap();
@@ -1535,7 +1535,7 @@ fn a_selected_area_prints_alone_fitted_or_at_actual_size() {
     // The print-ready PDF has one sheet with only that area.
     let bytes = impose(&fixture(1), &Settings { area: Some(area), ..settings(vec![0], Layout::Size(SizeMode::Actual)) }).unwrap();
     let out = Document::open(Arc::new(bytes)).unwrap();
-    assert_eq!(skaf_model::pages(&out).len(), 1);
+    assert_eq!(model::pages(&out).len(), 1);
 }
 
 /// `output_within` (#1818): the bounded wait every platform's `lpoptions` call goes through.
@@ -1808,7 +1808,7 @@ fn contents_pieces_join_with_a_space_across_a_trailing_comment() {
 
     let form_strings = |imposed: Vec<u8>| -> Vec<Vec<u8>> {
         let out = Document::open(Arc::new(imposed)).unwrap();
-        let page = &skaf_model::pages(&out)[0];
+        let page = &model::pages(&out)[0];
         let res = out.resolve(page.dict.get(b"Resources").unwrap()).as_dict().cloned().unwrap();
         let xo = out.resolve(res.get(b"XObject").unwrap()).as_dict().cloned().unwrap();
         let form_obj = out.resolve(xo.get(b"P0").unwrap());
@@ -1977,10 +1977,10 @@ fn overlapping_paper_discovery_two_sided_and_queue_queries() {
 #[test]
 fn a_page_form_without_annotations_shares_the_pages_indirect_resources() {
     let mut doc = fixture(2);
-    let pages = skaf_model::pages(&doc);
+    let pages = model::pages(&doc);
     let res = doc.add(Object::Dict([(b"Font".to_vec(), Object::Dict(Dict::new()))].into_iter().collect()));
     doc.update_dict(pages[1].obj, |d| d.set(b"Resources".to_vec(), Object::Ref(res))).unwrap();
-    let pages = skaf_model::pages(&doc);
+    let pages = model::pages(&doc);
     let form = imposition::page_form(&mut doc, &pages, 1, Content::default(), &mut Default::default()).unwrap();
     let Object::Stream(s) = &*doc.get(form) else { panic!("form stream") };
     assert_eq!(s.dict.get(b"Resources"), Some(&Object::Ref(res)));

@@ -4,7 +4,7 @@ use crate::{
     CmdError, CmdResult, ImeEditOutcome, Selection, Session,
     cmd::{self, SelectionDelete, controls, sel_result},
 };
-use skaf_docs_model::{Block, Paragraph, PartKind, Pos, StoryRef, props::CharProps};
+use document::{Block, Paragraph, PartKind, Pos, StoryRef, props::CharProps};
 
 pub(in crate::cmd) fn delete_text_selection_effect(s: &mut Session) -> Result<SelectionDelete, CmdError> {
     let (left, right) = s.sel.ordered();

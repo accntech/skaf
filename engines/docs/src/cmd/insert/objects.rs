@@ -5,8 +5,8 @@ use super::{
 };
 use crate::cmd::canvas;
 use base64::{Engine, engine::general_purpose::STANDARD};
-use skaf_docs_model::fill::Fill;
-use skaf_docs_render::icon_lib;
+use document::fill::Fill;
+use page_render::icon_lib;
 
 pub const MAX_TABLE_ROWS: usize = 1000;
 const IMAGE_BYTES: usize = 200 * 1024 * 1024;
@@ -26,7 +26,7 @@ fn column_width(session: &mut Session) -> f32 {
     }
     // Use the left edge of the containing line even for a right-aligned caret.
     let pos = session.sel.drag.end.clone();
-    let layout = if session.view.read_mode || session.view.mode != skaf_docs_layout::ViewMode::Print {
+    let layout = if session.view.read_mode || session.view.mode != layout::ViewMode::Print {
         session.output_layout_of(&session.doc, false, false)
     } else {
         session.layout()
@@ -39,7 +39,7 @@ fn column_width(session: &mut Session) -> f32 {
     };
     let mut origin = caret.x;
     for element in &page.items {
-        if let skaf_docs_layout::Placed::Lines { story: StoryRef::Body, path, x, l0, l1, para, .. } = element
+        if let layout::Placed::Lines { story: StoryRef::Body, path, x, l0, l1, para, .. } = element
             && path == &pos.path
             && (*l0..*l1).contains(&para.line_of(pos.off))
         {
@@ -211,14 +211,14 @@ pub(crate) fn picture(session: &mut Session, args: &Value) -> CmdResult {
 }
 
 fn dimensions(bytes: &[u8]) -> Result<(f32, f32, &'static str), CmdError> {
-    use skaf_docs_geom::picture::{Refusal, probe};
+    use units::picture::{Refusal, probe};
     if bytes.len() > IMAGE_BYTES {
         return Err(too_large());
     }
     match probe(bytes) {
         Ok(info) => Ok((0.75 * info.width as f32, 0.75 * info.height as f32, image_ext(bytes))),
         Err(Refusal::Unsupported(message)) => Err(CmdError::Failed(message.into())),
-        Err(_) => skaf_docs_render::metafile_size(bytes)
+        Err(_) => page_render::metafile_size(bytes)
             .ok_or_else(|| CmdError::Failed("Use a supported format (PNG, JPEG, GIF, WebP, BMP, TIFF, WMF, EMF).".into())),
     }
 }
@@ -294,7 +294,7 @@ fn drawing(session: &mut Session, args: &Value, story: Option<u32>) -> CmdResult
         if !matches!(arrow, "both" | "start" | "none" | "end") {
             return Err(CmdError::Params(format!("`arrow`: none, start, end or both, not `{arrow}`")));
         }
-        let arrows = skaf_docs_model::connector::ShapeExtra {
+        let arrows = document::connector::ShapeExtra {
             arrow_end: matches!(arrow, "both" | "end"),
             arrow_start: matches!(arrow, "both" | "start"),
             ..Default::default()

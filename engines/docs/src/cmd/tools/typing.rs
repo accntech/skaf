@@ -2,12 +2,12 @@
 //! to the current paragraph, including the separator when it was typed.
 use super::autocorrect::{AutoCap, AutoCorrectPrefs, lookup};
 use crate::{CmdError, Selection, Session};
-use skaf_docs_model::{
+use document::{
     Document, Pos,
     para::OBJ,
     props::{CharProps, VertAlign},
 };
-use skaf_docs_proof::ProofLang;
+use proof::ProofLang;
 use std::ops::Range;
 
 /// Skaf uses an initialism rule. There are no built-in exception terms.
@@ -62,7 +62,7 @@ fn emphasis(s: &Session, enter: bool) -> Option<Emphasis> {
     emphasis_from_prefix(s, paragraph, paragraph.text.get(..cursor.off)?, enter)
 }
 
-fn emphasis_from_prefix(s: &Session, paragraph: &skaf_docs_model::Paragraph, input: &str, enter: bool) -> Option<Emphasis> {
+fn emphasis_from_prefix(s: &Session, paragraph: &document::Paragraph, input: &str, enter: bool) -> Option<Emphasis> {
     let options = &s.prefs.autocorrect;
     if !options.enabled || !options.bold_italic || (s.doc.settings.protect_formatting && crate::cmd::protect::enforced(&s.doc)) {
         return None;
@@ -193,7 +193,7 @@ fn apply_case_edit(s: &mut Session, at: &mut Pos, start: usize, edit: CaseEdit, 
             for range in &ranges {
                 for offset in [range.start, range.end] {
                     if !original.is_char_boundary(offset - begin) {
-                        return Err(skaf_docs_model::DocError::BadOffset(offset).into());
+                        return Err(document::DocError::BadOffset(offset).into());
                     }
                 }
             }

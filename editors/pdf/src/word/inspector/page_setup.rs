@@ -3,9 +3,9 @@ use super::*;
 use formatting::{property_section, word_choice_button, word_section};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 mod paper;
+use ::ui::surface::SurfaceExt as _;
 use paper::{CustomSize, Paper};
 use skaf_docs::doc::SectionProps;
-use ui::surface::SurfaceExt as _;
 
 const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
 const MARGINS: &str = "layout.margins";
@@ -262,7 +262,7 @@ impl Editor {
                 ("word-layout-page-borders", "page-borders", PageBorders),
             ]
             .map(|(id, icon, panel)| {
-                ui::bind(
+                crate::ui::bind(
                     id,
                     panel_title(panel),
                     Command::Word(Action::Panel(panel)),
@@ -274,9 +274,9 @@ impl Editor {
                 .w_full()
                 .gap(px(8.))
                 .px(px(6.))
-                .child(ui::icon(icon, 16.))
+                .child(::ui::icon(icon, 16.))
                 .child(panel_title(panel))
-                .child(ui::spacer())
+                .child(::ui::spacer())
                 .when_some(color.filter(|_| panel == PageColor), |b, rgb| {
                     b.child(div().size(px(16.)).squircle_frame(
                         px(4.),
@@ -284,7 +284,7 @@ impl Editor {
                         c.line,
                     ))
                 })
-                .child(ui::icon("chevron-right", 13.).text_color(c.muted))
+                .child(::ui::icon("chevron-right", 13.).text_color(c.muted))
             }),
         );
         let controls = crate::ui::section_list().text_size(px(13.));
@@ -324,7 +324,7 @@ impl Editor {
                     .gap(px(6.))
                     .text_size(px(12.))
                     .when(selected, |b| {
-                        b.child(ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg))
+                        b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
                     })
                     .child(
                         div()
@@ -416,7 +416,7 @@ impl Editor {
                         .is_some_and(|v| fields.fits(index, v));
                 invalid_margin |= invalid;
                 let target = input.clone();
-                let number = ui::NumberControl::new(input, format!("{label} margin"), unit)
+                let number = ::ui::NumberControl::new(input, format!("{label} margin"), unit)
                     .selectors(format!("{id}-increase"), format!("{id}-decrease"))
                     .enabled(tab.command_enabled(MARGINS))
                     .invalid(invalid)
@@ -431,16 +431,16 @@ impl Editor {
                     .gap(px(4.))
                     .child(
                         div()
-                            .px(px(ui::FIELD_GUTTER))
+                            .px(px(::ui::FIELD_GUTTER))
                             .text_size(px(12.))
                             .text_color(c.muted)
                             .child(label),
                     )
                     .child(
                         div()
-                            .mx(px(ui::FIELD_GUTTER))
+                            .mx(px(::ui::FIELD_GUTTER))
                             .debug_selector(move || id.clone())
-                            .child(number.m(px(-ui::FIELD_GUTTER))),
+                            .child(number.m(px(-::ui::FIELD_GUTTER))),
                     )
             };
             let margin_controls = col()
@@ -453,7 +453,7 @@ impl Editor {
                         .child(field(3, if mirrored { "Outside" } else { "Right" })),
                 )
                 .child(
-                    ui::Checkbox::new(
+                    ::ui::Checkbox::new(
                         "word-layout-mirror",
                         "Mirror margins for all pages",
                         mirrored,
@@ -494,7 +494,7 @@ impl Editor {
 
 fn page_preview(sec: &SectionProps, fill: Option<Rgba>, mirrored: bool, c: Colors) -> Div {
     let paper = fill.unwrap_or(rgb(0xffffff));
-    let ink = if skaf_ui::theme::contrast_ratio(rgb(0x171717), paper) >= 3. {
+    let ink = if ::ui::theme::contrast_ratio(rgb(0x171717), paper) >= 3. {
         rgb(0x171717)
     } else {
         rgb(0xffffff)

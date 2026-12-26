@@ -1,4 +1,4 @@
-use skaf_docs_model::table::{MAX_COLS, MAX_ROWS};
+use document::table::{MAX_COLS, MAX_ROWS};
 
 use super::{Cells, FormulaResult, failure, finite, syntax};
 

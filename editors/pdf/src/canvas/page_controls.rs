@@ -89,7 +89,7 @@ impl Editor {
         let count = self.count();
         let digits = count.to_string().len().max(2);
         let current = self.page_target(cx).unwrap_or_else(|| self.page());
-        ui::NumberControl::new(&self.page_input, format!("Page number, 1 to {count}"), "")
+        ::ui::NumberControl::new(&self.page_input, format!("Page number, 1 to {count}"), "")
             .invalid(self.page_target(cx).is_none())
             .height(px(if compact { 38. } else { 26. }))
             .configure(|input| {
@@ -111,10 +111,10 @@ impl Editor {
             .build()
             .id("jump")
             .debug_selector(|| "jump".into())
-            .w(px(36. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
+            .w(px(36. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
             .mx(px(-2.))
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-            .tooltip(|_, cx| ui::tooltip("Go to page", cx))
+            .tooltip(|_, cx| ::ui::tooltip("Go to page", cx))
     }
 
     fn page_toolbar_grip(
@@ -128,10 +128,10 @@ impl Editor {
             .size(px(28.))
             .flex_none()
             .justify_center()
-            .rounded(ui::surface::CONTROL)
+            .rounded(::ui::surface::CONTROL)
             .hover(|s| s.bg(c.hover))
             .cursor(CursorStyle::OpenHand)
-            .tooltip(|_, cx| ui::tooltip("Move page toolbar", cx))
+            .tooltip(|_, cx| ::ui::tooltip("Move page toolbar", cx))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener({
@@ -255,7 +255,7 @@ impl Editor {
         } else if focus || width < px(360.) {
             px(36.)
         } else {
-            px(ui::TOUCH_TARGET)
+            px(::ui::TOUCH_TARGET)
         };
         let (positioner, bar) = self.page_toolbar_frame(viewport, compact, focus, opacity, cx);
         positioner.child(

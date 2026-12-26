@@ -33,8 +33,8 @@ pub(super) use select::{first_drawing, selected_marker};
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_geom::Spin;
-use skaf_docs_model::{
+use units::Spin;
+use document::{
     Pos, StoryRef, TextBody,
     graphic::GraphicKind,
     para::{Float, InlineObject, Wrap, WrapText},

@@ -1,5 +1,6 @@
 //! Drawing tools keep their previews outside the document until placement is complete.
 use super::*;
+use ::ui::action_button;
 use serde_json::json;
 use skaf_docs::{
     doc::{
@@ -9,7 +10,6 @@ use skaf_docs::{
     layout::DocLayout,
     placement::drawing_frame,
 };
-use skaf_ui::action_button;
 
 mod appearance;
 mod format;
@@ -305,7 +305,7 @@ impl Editor {
         self.end_word_input();
         let Some(tab) = self.word_mut() else { return };
         tab.shapes.tool = Some(tool);
-        if ui::compact_workspace(f32::from(w.viewport_size().width)) {
+        if crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.inspector = false;
         }
         w.focus(&self.focus, cx);

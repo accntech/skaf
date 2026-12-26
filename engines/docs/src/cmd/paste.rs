@@ -2,7 +2,7 @@
 //! Session fragments are reusable only if every supplied representation agrees.
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, cmd, p};
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, CharProps, Document, InlineObject, Paragraph, Pos, edit::Fragment, styles::StyleSheet};
+use document::{Block, CharProps, Document, InlineObject, Paragraph, Pos, edit::Fragment, styles::StyleSheet};
 use std::{borrow::Cow, sync::Arc};
 
 mod formatting;
@@ -119,7 +119,7 @@ fn selected(name: &str) -> Result<&'static str, CmdError> {
         "image" | "png" | "picture" => IMAGE,
         "html" => WEB,
         "rtf" => RICH,
-        "formatted" | "skaf-docs" | "keep" | skaf_docs_model::interop::LEGACY_PASTE_FORMAT => PRIVATE,
+        "formatted" | "skaf-docs" | "keep" | document::interop::LEGACY_PASTE_FORMAT => PRIVATE,
         other => return Err(CmdError::Params(format!("Choose formatted, rtf, html, picture or text in place of the format `{other}`."))),
     };
     Ok(id.0)
@@ -154,7 +154,7 @@ fn special(s: &mut Session, v: &Value) -> CmdResult {
                 "formatted" => local_copy(s)?,
                 "rtf" => formatting::adopt(
                     s,
-                    skaf_docs_formats::rtf::import(bytes.as_bytes()).map_err(|e| CmdError::Failed(format!("Could not read the RTF ({e}).")))?,
+                    formats::rtf::import(bytes.as_bytes()).map_err(|e| CmdError::Failed(format!("Could not read the RTF ({e}).")))?,
                 ),
                 _ => {
                     let plain = p::str(v, "html").and_then(|_| p::str(v, "text"));
@@ -191,7 +191,7 @@ fn rich(v: &Value) -> Option<Document> {
         .filter(|h| !h.trim().is_empty())
         .and_then(|h| formatting::read_html(h, part("text")).ok())
         .filter(useful)
-        .or_else(|| skaf_docs_formats::rtf::import(part("rtf").filter(|src| rtf(src))?.as_bytes()).ok().filter(useful))
+        .or_else(|| formats::rtf::import(part("rtf").filter(|src| rtf(src))?.as_bytes()).ok().filter(useful))
 }
 pub fn rich_fragment(s: &mut Session, v: &Value) -> Option<Fragment> {
     Some(formatting::adopt(s, rich(v)?))
@@ -304,7 +304,7 @@ fn place(s: &mut Session, mut frag: Fragment, allow_cells: bool, adjust: bool) -
     let separate = adjust && wants_space(s, first_char(&frag));
     let mut start = cmd::delete_selection_effect(s)?.into_position();
     let revision = s.doc.settings.track_changes.then(|| {
-        let change = cmd::moves::take_paste(s, &frag).unwrap_or_else(|| cmd::new_revision(s, skaf_docs_model::RevisionKind::Insert));
+        let change = cmd::moves::take_paste(s, &frag).unwrap_or_else(|| cmd::new_revision(s, document::RevisionKind::Insert));
         for block in &mut frag.blocks {
             each_para(block, 0, &mut |p| {
                 p.mark.del = None;

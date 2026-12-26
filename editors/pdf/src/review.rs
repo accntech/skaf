@@ -1,6 +1,7 @@
 //! Thread identity comes from the PDF object links. Annotation names can repeat on different pages.
 mod comments;
 use super::*;
+use crate::ui::{action_button, bind, btn, button, surface::SurfaceExt as _};
 use gpui_component::{
     button::{Button as MenuButton, ButtonVariants as _},
     menu::{DropdownMenu as _, PopupMenuItem},
@@ -11,7 +12,6 @@ use std::{
     collections::{BTreeMap, HashSet},
     sync::atomic::AtomicBool,
 };
-use ui::{action_button, bind, btn, button, surface::SurfaceExt as _};
 
 mod composer;
 pub(crate) use composer::CommentDraft;

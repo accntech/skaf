@@ -198,7 +198,7 @@ mod desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{Document, StoryRef};
+    use document::{Document, StoryRef};
     use std::fs;
     use tempfile::tempdir;
 

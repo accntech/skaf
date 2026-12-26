@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 #[derive(Debug, Clone, Eq, PartialEq)]
 pub(super) enum ImeCaretState {
     Body(crate::doc_state::Selection),
-    Equation { session: u64, pos: skaf_docs_model::math_edit::MathPos },
+    Equation { session: u64, pos: document::math_edit::MathPos },
 }
 
 struct Revisions(AtomicU64);
@@ -34,8 +34,8 @@ pub(super) fn next_ime_state_revision() -> Option<u64> {
 mod tests {
     use super::*;
     use crate::{Session, doc_state::Selection};
+    use document::{Document, Pos};
     use serde_json::json;
-    use skaf_docs_model::{Document, Pos};
 
     #[test]
     fn the_last_receipt_can_only_be_issued_once() {

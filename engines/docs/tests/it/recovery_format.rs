@@ -2,14 +2,14 @@
 //! needs its opaque attachments as well as the visible content of each story.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use document::{
+    Document, InlineObject, Path, StoryRef,
+    graphic::{Embedded, EmbeddedRef, Graphic},
+};
 use serde_json::{Value, json};
 use skaf_docs_engine::{
     io::{open_bytes, save_bytes},
     sample::sample_document,
-};
-use skaf_docs_model::{
-    Document, InlineObject, Path, StoryRef,
-    graphic::{Embedded, EmbeddedRef, Graphic},
 };
 use std::{sync::Arc, time::Instant};
 

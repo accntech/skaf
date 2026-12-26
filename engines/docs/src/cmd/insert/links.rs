@@ -1,8 +1,8 @@
 use std::borrow::Cow;
 use std::collections::HashSet;
 
-use skaf_docs_model::para::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK};
-use skaf_docs_model::{Document, Paragraph, Path};
+use document::para::{COLUMN_BREAK, LINE_BREAK, OBJ, PAGE_BREAK};
+use document::{Document, Paragraph, Path};
 
 use super::{CharProps, CmdError, CmdResult, InlineObject, Pos, Selection, Session, StoryRef, Value, json, p, sel_result};
 

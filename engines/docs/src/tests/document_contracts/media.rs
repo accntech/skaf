@@ -1,14 +1,14 @@
 use super::artwork::png;
 use super::*;
-use skaf_docs_model::InlineObject;
+use document::InlineObject;
 
 #[test]
 fn malformed_json_run_lengths_produce_a_gapless_utf8_partition() {
     let value = "δ文語!";
     for lens in [vec![], vec![1], vec![usize::MAX; 2], vec![0, 98], vec![2, 3, 1, 1]] {
         let mut d = Document::from_text(value);
-        let para = d.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(0)).unwrap();
-        para.runs = lens.into_iter().map(|len| skaf_docs_model::para::Run::new(len, Default::default())).collect();
+        let para = d.para_mut(StoryRef::Body, &document::Path::top(0)).unwrap();
+        para.runs = lens.into_iter().map(|len| document::para::Run::new(len, Default::default())).collect();
         let restored = crate::io::open_bytes("runs.json", &serde_json::to_vec(&d).unwrap()).unwrap();
         let line = restored.body[0].as_para().unwrap();
         let mut previous = 0;
@@ -52,7 +52,7 @@ fn replacement_keeps_width_resets_crop_and_saves_original_encoding() {
     let source = root.path().join("banner.png");
     std::fs::write(&source, png(60, 30)).unwrap();
     let portrait = image::DynamicImage::new_rgb8(32, 64);
-    let jpeg = skaf_docs_geom::picture::encode_format(&portrait, image::ImageFormat::Jpeg).unwrap();
+    let jpeg = ::units::picture::encode_format(&portrait, image::ImageFormat::Jpeg).unwrap();
     for (name, bytes) in [("portrait.jpg", jpeg), ("portrait.png", png(32, 64))] {
         let target = root.path().join(name);
         std::fs::write(&target, &bytes).unwrap();

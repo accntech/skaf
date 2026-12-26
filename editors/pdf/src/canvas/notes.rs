@@ -93,13 +93,13 @@ impl Render for NoteTip {
                 .max_w(px(304.))
                 .px(px(11.))
                 .py(px(8.))
-                .squircle_frame(ui::surface::CONTROL, theme.popover, theme.border)
+                .squircle_frame(::ui::surface::CONTROL, theme.popover, theme.border)
                 .shadow_md()
                 .font_family(theme.font_family.clone())
                 .text_color(theme.popover_foreground)
                 .text_size(px(13.))
                 .line_height(px(19.))
-                .child(skaf_ui::smooth_scroll(
+                .child(::ui::smooth_scroll(
                     div()
                         .id("note-body")
                         .debug_selector(|| "note-hover-message".to_owned())

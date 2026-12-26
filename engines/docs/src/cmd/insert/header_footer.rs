@@ -1,9 +1,9 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use skaf_docs_layout::{HfSlot, Page};
-use skaf_docs_model::section::{HeaderSet, SectionProps};
-use skaf_docs_model::{Blocks, Document};
+use layout::{HfSlot, Page};
+use document::section::{HeaderSet, SectionProps};
+use document::{Blocks, Document};
 
 use super::{
     Align, Block, Border, Borders, CharProps, CmdError, CmdResult, InlineObject, Paragraph, PartKind, Selection, Session, StoryRef, Table, Value,
@@ -383,7 +383,7 @@ fn remove_running_parts(doc: &mut Document, removed: HashSet<u32>) -> bool {
     let mut sections = Vec::new();
     doc.visit_paragraphs(StoryRef::Body, |path, para| {
         if para.section.as_deref().is_some_and(|section| matching_slots(section, &removed)) {
-            sections.push(skaf_docs_model::Path(path.into()));
+            sections.push(document::Path(path.into()));
         }
     });
     for path in sections {

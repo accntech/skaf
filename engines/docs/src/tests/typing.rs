@@ -1,7 +1,7 @@
 //! Exercise editing through the command registry, including key-by-key input and revision resolution.
+use document::props::{BorderStyle, VertAlign};
+use document::{Document, Pos, StoryRef};
 use serde_json::json;
-use skaf_docs_model::props::{BorderStyle, VertAlign};
-use skaf_docs_model::{Document, Pos, StoryRef};
 use std::sync::Arc;
 
 use crate::Session;
@@ -78,7 +78,7 @@ fn indents(session: &Session) -> (Option<f32>, Option<f32>) {
 
 mod typing_context {
     use super::*;
-    use skaf_docs_model::props::Align;
+    use document::props::Align;
 
     #[test]
     fn deleting_a_blank_heading_keeps_the_following_body_style() {
@@ -87,7 +87,7 @@ mod typing_context {
         run(&mut edit, "text.delete", json!({}));
         assert_eq!(raw_rows(&edit), ["Text belonging to the body."]);
         assert_eq!(edit.doc.para_at(&Pos::body(0, 0)).unwrap().props.style, None);
-        assert_eq!(skaf_docs_layout::outline::levels(&edit.doc), [skaf_docs_layout::outline::BODY]);
+        assert_eq!(layout::outline::levels(&edit.doc), [layout::outline::BODY]);
     }
 
     #[test]
@@ -107,14 +107,14 @@ mod typing_context {
                 }
                 run(&mut edit, "insert.table", json!({"rows":2,"cols":2}));
                 let (table, _, _) = edit.sel.drag.end.path.cell().unwrap();
-                let reopened = skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap();
+                let reopened = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
                 for doc in [edit.doc, reopened] {
                     let mut editing = Session::new(doc);
                     for (row, col) in [(0, 1), (1, 0), (0, 0), (1, 1)] {
                         let mut path = table.clone();
                         path.0.extend([row, col, 0]);
                         let at = Pos::new(StoryRef::Body, path, 0);
-                        let check = |props: &skaf_docs_model::CharProps| {
+                        let check = |props: &document::CharProps| {
                             let font = direct.then_some("DejaVu Sans");
                             let size = direct.then_some(22.0);
                             assert_eq!(
@@ -208,7 +208,7 @@ mod typing_context {
 
 mod list_keystrokes {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         props::{NumRef, ParaProps},
         styles::Style,
     };
@@ -309,11 +309,11 @@ mod list_keystrokes {
             });
         }
         for i in 0..5 {
-            let p = doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(i)).unwrap();
+            let p = doc.para_mut(StoryRef::Body, &document::Path::top(i)).unwrap();
             p.props.style = Some(if i < 2 { "Entry" } else { "SubEntry" }.into());
             p.props.numbering = None;
         }
-        let mut edit = Session::new(skaf_docs_docx::read(&skaf_docs_docx::write(&doc).unwrap()).unwrap());
+        let mut edit = Session::new(docx::read(&docx::write(&doc).unwrap()).unwrap());
         let levels = |edit: &Session| {
             edit.doc
                 .body
@@ -371,7 +371,7 @@ mod list_keystrokes {
 
     #[test]
     fn list_triggers_start_the_requested_kind_and_undo_leaves_the_typed_trigger() {
-        use skaf_docs_model::section::NumFormat;
+        use document::section::NumFormat;
         for (trigger, input, expected, label, format) in [
             ("- ", "Birch\nAsh", ["Birch", "Ash"], "-", NumFormat::Bullet),
             ("1) ", "Birch\nAsh", ["Birch", "Ash"], "%1)", NumFormat::Decimal),
@@ -577,7 +577,7 @@ mod word_marks {
         edit
     }
 
-    fn style<'a>(edit: &'a Session, row: usize, word: &str) -> &'a skaf_docs_model::CharProps {
+    fn style<'a>(edit: &'a Session, row: usize, word: &str) -> &'a document::CharProps {
         let p = edit.doc.para_at(&Pos::body(row, 0)).unwrap();
         p.props_of_char(p.text.find(word).unwrap_or_else(|| panic!("missing {word:?} in {:?}", p.text)))
     }
@@ -765,9 +765,9 @@ mod word_marks {
 
 mod structural_autoformat {
     use super::*;
-    use skaf_docs_model::props::{Align, Border};
+    use document::props::{Align, Border};
 
-    fn p(edit: &Session, row: usize) -> &skaf_docs_model::Paragraph {
+    fn p(edit: &Session, row: usize) -> &document::Paragraph {
         edit.doc.para_at(&Pos::body(row, 0)).unwrap()
     }
 
@@ -937,7 +937,7 @@ mod structural_autoformat {
 
 mod tab_indentation {
     use super::*;
-    use skaf_docs_model::{ListKind, props::NumRef};
+    use document::{ListKind, props::NumRef};
 
     fn indent(edit: &Session) -> (Option<f32>, Option<f32>) {
         let props = &edit.doc.para_at(&Pos::body(0, 0)).unwrap().props;
@@ -1089,7 +1089,7 @@ fn texts(session: &Session) -> Vec<String> {
 
 mod heading_autostyle {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         ListKind,
         props::{Align, NumRef},
     };
@@ -1101,7 +1101,7 @@ mod heading_autostyle {
         edit
     }
 
-    fn para(edit: &Session, row: usize) -> &skaf_docs_model::Paragraph {
+    fn para(edit: &Session, row: usize) -> &document::Paragraph {
         edit.doc.para_at(&Pos::body(row, 0)).unwrap()
     }
 
@@ -1238,7 +1238,7 @@ mod heading_autostyle {
         assert!(headings(&edit).is_empty());
         typ(&mut edit, "---\n");
         assert!(para(&edit, 2).props.borders.and_then(|b| b.outer[2]).is_some());
-        assert_eq!(edit.doc.plain_text(StoryRef::Body).replace(skaf_docs_model::para::OBJ, ""), "Title\n\n\n\nEnd.");
+        assert_eq!(edit.doc.plain_text(StoryRef::Body).replace(document::para::OBJ, ""), "Title\n\n\n\nEnd.");
     }
 }
 
@@ -1350,7 +1350,7 @@ fn links(edit: &Session) -> Vec<(String, bool)> {
 
 mod hyperlink_typing {
     use super::*;
-    use skaf_docs_model::{InlineObject, Path, para::OBJ};
+    use document::{InlineObject, Path, para::OBJ};
 
     const URL: &str = "https://example.org/";
 
@@ -1720,14 +1720,14 @@ mod backspace_context {
         let mut edit = with_bold("abC", 2, 3, 3);
         mark(&mut edit, Pos::body(0, 0), Pos::body(0, 3));
         run(&mut edit, "developer.richText", json!({"tag":"locked"}));
-        let marker = skaf_docs_model::para::OBJ.len_utf8();
+        let marker = document::para::OBJ.len_utf8();
         go(&mut edit, 0, marker + 3);
         typ(&mut edit, "\u{8}");
         run(&mut edit, "developer.properties", json!({"control":"locked","lockEdit":true}));
         for restore_manually in [false, true] {
             if restore_manually {
                 go(&mut edit, 0, marker + 1);
-                edit.pending = Some(skaf_docs_model::CharProps { bold: Some(true), ..Default::default() });
+                edit.pending = Some(document::CharProps { bold: Some(true), ..Default::default() });
             }
             let doc = edit.doc.clone();
             let selection = edit.sel.clone();
@@ -1885,14 +1885,14 @@ fn arrow(edit: &mut Session, key: &str) {
     }
 }
 
-fn editing(edit: &Session) -> Option<(Pos, skaf_docs_model::math_edit::MathPos)> {
+fn editing(edit: &Session) -> Option<(Pos, document::math_edit::MathPos)> {
     let crate::MathEdit { at, pos, .. } = edit.math.as_ref()?;
     Some((at.clone(), pos.clone()))
 }
 
 mod keyboard_navigation {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         Path,
         math_edit::{MathPos, units},
         para::OBJ,
@@ -2104,7 +2104,7 @@ mod keyboard_navigation {
     }
 
     fn equation_end() -> MathPos {
-        MathPos::new(Vec::new(), units(&skaf_docs_model::math::parse_linear(EXPRESSION)))
+        MathPos::new(Vec::new(), units(&document::math::parse_linear(EXPRESSION)))
     }
 
     fn exit_math(edit: &mut Session, dir: &str) {
@@ -2193,7 +2193,7 @@ mod keyboard_navigation {
 
 mod typing_modes {
     use super::*;
-    use skaf_docs_model::{InlineObject, para::OBJ};
+    use document::{InlineObject, para::OBJ};
 
     fn text(edit: &Session) -> String {
         edit.doc.plain_text(StoryRef::Body)
@@ -2260,10 +2260,7 @@ mod typing_modes {
     #[test]
     fn capitalizing_the_first_word_of_each_table_cell_is_optional_and_undoable() {
         let cell = |edit: &Session, col| {
-            edit.doc.body[0].as_table().unwrap().rows[0]
-                .cells
-                .get(col)
-                .map(|c: &skaf_docs_model::table::Cell| c.blocks[0].as_para().unwrap().text.clone())
+            edit.doc.body[0].as_table().unwrap().rows[0].cells.get(col).map(|c: &document::table::Cell| c.blocks[0].as_para().unwrap().text.clone())
         };
         for cap in [false, true] {
             let mut edit = s();
@@ -2388,7 +2385,7 @@ mod paragraph_paste {
         edit.doc.plain_text(StoryRef::Body)
     }
     fn reopen(doc: &Document) -> Document {
-        skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap()
+        docx::read(&docx::write(doc).unwrap()).unwrap()
     }
 
     #[test]
@@ -2530,7 +2527,7 @@ mod paragraph_paste {
 
 mod paragraph_boundaries {
     use super::*;
-    use skaf_docs_model::{InlineObject, PartKind, Path, para::OBJ, section::SectionStart};
+    use document::{InlineObject, PartKind, Path, para::OBJ, section::SectionStart};
 
     #[test]
     fn direction_inference_defers_to_existing_text_or_style_and_sets_table_reading_order() {
@@ -2556,7 +2553,7 @@ mod paragraph_boundaries {
                 .iter()
                 .flat_map(|p| &p.items)
                 .find_map(|item| match item {
-                    skaf_docs_layout::Placed::Cell { rect, row: r, cell: c, covered: false, .. } if *r == row && *c == col => Some(rect.x),
+                    layout::Placed::Cell { rect, row: r, cell: c, covered: false, .. } if *r == row && *c == col => Some(rect.x),
                     _ => None,
                 })
                 .unwrap();
@@ -2622,7 +2619,7 @@ mod paragraph_boundaries {
     }
 
     fn save_open(doc: &Document) -> Document {
-        crate::io::open_bytes("sections.docx", &skaf_docs_docx::write(doc).unwrap()).unwrap()
+        crate::io::open_bytes("sections.docx", &docx::write(doc).unwrap()).unwrap()
     }
 
     #[test]
@@ -2662,8 +2659,7 @@ mod paragraph_boundaries {
     fn deleting_the_final_section_mark_preserves_an_inherited_header() {
         for has_tail in [false, true] {
             let mut doc = Document::from_text(if has_tail { "Oak.\n\nAsh." } else { "Oak.\n" });
-            let header = doc
-                .add_part(PartKind::Header, vec![skaf_docs_model::para_block(skaf_docs_model::Paragraph::with_text("Dispatch", Default::default()))]);
+            let header = doc.add_part(PartKind::Header, vec![document::para_block(document::Paragraph::with_text("Dispatch", Default::default()))]);
             let mut first = doc.last_section.clone();
             first.start = SectionStart::Continuous;
             first.headers.default = Some(header);
@@ -2840,7 +2836,7 @@ fn numbers(session: &mut Session) -> Vec<(Option<String>, String)> {
         .iter()
         .flat_map(|page| &page.items)
         .filter_map(|entry| match entry {
-            skaf_docs_layout::Placed::Lines { para, path, l0: 0, story: StoryRef::Body, .. } => {
+            layout::Placed::Lines { para, path, l0: 0, story: StoryRef::Body, .. } => {
                 let style = session.doc.para(StoryRef::Body, path).and_then(|p| p.props.style.clone()).unwrap_or_else(|| "Normal".into());
                 Some((para.label.as_ref().map(|label| label.text.clone()), style))
             }
@@ -2909,7 +2905,7 @@ mod numbered_headings {
 
 mod table_key_deletion {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         ListKind, Path,
         props::{Align, NumRef},
         table::Table,
@@ -3060,11 +3056,11 @@ mod table_key_deletion {
             go(&mut edit, Pos::body(row, 0));
             run(&mut edit, "para.heading2", json!({}));
         }
-        assert_eq!(skaf_docs_layout::outline::levels(&edit.doc), [2, 2, 2]);
+        assert_eq!(layout::outline::levels(&edit.doc), [2, 2, 2]);
         run(&mut edit, "select.range", json!({"anchor":Pos::body(0,1),"focus":Pos::body(1,0)}));
         assert!(edit.cell_range().is_none());
         run(&mut edit, "para.promote", json!({}));
-        assert_eq!(skaf_docs_layout::outline::levels(&edit.doc), [1, 1, 2]);
+        assert_eq!(layout::outline::levels(&edit.doc), [1, 1, 2]);
     }
 
     fn nested(edit: &mut Session) {
@@ -3256,7 +3252,7 @@ mod localized_typing {
 
 mod live_spelling {
     use super::*;
-    use skaf_docs_model::Path;
+    use document::Path;
 
     fn shown(edit: &mut Session, row: usize) -> Vec<String> {
         let key = Path::top(row);
@@ -3267,7 +3263,7 @@ mod live_spelling {
             .iter()
             .flat_map(|page| &page.items)
             .find_map(|entry| match entry {
-                skaf_docs_layout::Placed::Lines { path, para, l0: 0, story: StoryRef::Body, .. } if *path == key => {
+                layout::Placed::Lines { path, para, l0: 0, story: StoryRef::Body, .. } if *path == key => {
                     Some(para.issues.iter().filter_map(|&(start, end, grammar)| (!grammar).then(|| paragraph.text[start..end].into())).collect())
                 }
                 _ => None,
@@ -3419,14 +3415,14 @@ mod live_spelling {
 
 mod typed_object_boundaries {
     use super::*;
-    use skaf_docs_model::para::{COLUMN_BREAK, OBJ, PAGE_BREAK};
+    use document::para::{COLUMN_BREAK, OBJ, PAGE_BREAK};
 
     fn inline_picture(edit: &mut Session) {
         let bytes = crate::tests::tiny_png();
         run(edit, "insert.picture", json!({"data":crate::cmd::insert::base64_encode(&bytes),"width":54}));
     }
 
-    fn selected(edit: &Session) -> (Pos, &skaf_docs_model::InlineObject) {
+    fn selected(edit: &Session) -> (Pos, &document::InlineObject) {
         crate::cmd::objects::object_selection(edit).unwrap()
     }
 
@@ -3530,7 +3526,7 @@ mod typed_object_boundaries {
                 .pages
                 .iter()
                 .flat_map(|p| &p.items)
-                .any(|item| matches!(item,skaf_docs_layout::Placed::Lines{para,..} if para.glyphs.len()<para.clusters.len()))
+                .any(|item| matches!(item,layout::Placed::Lines{para,..} if para.glyphs.len()<para.clusters.len()))
         );
         run(&mut edit, "caret.home", json!({}));
         let mut previous = f32::MIN;
@@ -3545,8 +3541,8 @@ mod typed_object_boundaries {
     }
 }
 
-fn style_inherited_list(kind: skaf_docs_model::ListKind, chain: bool) -> Session {
-    use skaf_docs_model::{Path, props::NumRef, styles::Style};
+fn style_inherited_list(kind: document::ListKind, chain: bool) -> Session {
+    use document::{Path, props::NumRef, styles::Style};
     let mut doc = Document::from_text("Alpha\nBeta");
     let number = Arc::make_mut(&mut doc.numbering).try_add_list(kind).unwrap();
     let styles = Arc::make_mut(&mut doc.styles);
@@ -3567,7 +3563,7 @@ fn style_inherited_list(kind: skaf_docs_model::ListKind, chain: bool) -> Session
 
 mod list_styles {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         ListKind, Path,
         numbering::levels_for,
         props::{Align, NumRef, ParaProps},
@@ -3578,7 +3574,7 @@ mod list_styles {
     const KINDS: [(ListKind, &str, &str); 2] =
         [(ListKind::Bullet, "para.bullets", "para.numbering"), (ListKind::Numbered, "para.numbering", "para.bullets")];
 
-    fn p(doc: &Document, row: usize) -> &skaf_docs_model::Paragraph {
+    fn p(doc: &Document, row: usize) -> &document::Paragraph {
         doc.para_at(&Pos::body(row, 0)).unwrap()
     }
     fn effective(doc: &Document, row: usize) -> Option<NumRef> {
@@ -3710,7 +3706,7 @@ mod list_styles {
             let r = p(&edit.doc, 1).props.numbering.unwrap();
             assert_eq!(r.level(), 0);
             assert_eq!(
-                edit.doc.numbering.level(r.num(), r.level()).unwrap().format == skaf_docs_model::section::NumFormat::Bullet,
+                edit.doc.numbering.level(r.num(), r.level()).unwrap().format == document::section::NumFormat::Bullet,
                 kind == ListKind::Bullet
             );
             assert_eq!(p(&edit.doc, 0), &before);
@@ -3720,8 +3716,8 @@ mod list_styles {
 
 mod highlight_format {
     use super::*;
+    use document::{CharProps, Paragraph, props::Highlight};
     use serde_json::Value;
-    use skaf_docs_model::{CharProps, Paragraph, props::Highlight};
 
     fn color(edit: &mut Session) -> Value {
         edit.run("format.state", &json!({})).unwrap()["highlight"].clone()
@@ -3832,7 +3828,7 @@ mod highlight_format {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn the_toggle_detects_a_different_resolved_color_after_the_format_state_run_limit() {
-        use skaf_docs_model::para::Run;
+        use document::para::Run;
         for count in [10_000, 10_001, 10_002] {
             for inherit in [false, true] {
                 let mut doc = Document::from_text(&format!("{}\nZ", "x".repeat(count)));
@@ -3963,7 +3959,7 @@ mod highlight_format {
 
 mod selection_and_boundaries {
     use super::*;
-    use skaf_docs_model::{InlineObject, Path, para::OBJ};
+    use document::{InlineObject, Path, para::OBJ};
 
     fn go(edit: &mut Session, pos: Pos) {
         run(edit, "caret.set", json!({"pos":pos}));
@@ -4233,7 +4229,7 @@ mod selection_and_boundaries {
 
 mod equation_input {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         InlineObject,
         math::{MNode, ScriptKind, parse_linear},
     };
@@ -4358,7 +4354,7 @@ mod numbering_gallery {
                 .iter()
                 .flat_map(|p| &p.items)
                 .find_map(|item| match item {
-                    skaf_docs_layout::Placed::Lines { para, l0: 0, .. } => Some((para.label.as_ref()?.x, *para.lines.first()?.xs.first()?)),
+                    layout::Placed::Lines { para, l0: 0, .. } => Some((para.label.as_ref()?.x, *para.lines.first()?.xs.first()?)),
                     _ => None,
                 })
                 .unwrap()
@@ -4396,7 +4392,7 @@ mod numbering_gallery {
 
 mod paste_spacing {
     use super::*;
-    use skaf_docs_model::{Document, InlineObject, Path, para::OBJ};
+    use document::{Document, InlineObject, Path, para::OBJ};
 
     fn at(text: &str, position: Option<usize>) -> Session {
         let mut edit = Session::new(Document::from_text(text));
@@ -4660,7 +4656,7 @@ mod paste_spacing {
 
 mod page_break_editing {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         Document, Path,
         para::{OBJ, PAGE_BREAK},
         props::Align,
@@ -4719,10 +4715,8 @@ mod page_break_editing {
         run(&mut session, "text.pageBreak", json!({}));
         assert_eq!(session.doc.para_at(&session.sel.drag.end).unwrap().text, format!("lamp{PAGE_BREAK}"));
         let mut session = Session::new(Document::new());
-        let part = session.doc.add_part(
-            skaf_docs_model::PartKind::Header,
-            vec![skaf_docs_model::para_block(skaf_docs_model::Paragraph::with_text("lamp", Default::default()))],
-        );
+        let part =
+            session.doc.add_part(document::PartKind::Header, vec![document::para_block(document::Paragraph::with_text("lamp", Default::default()))]);
         session.doc.last_section.headers.default = Some(part);
         let story = StoryRef::part(part);
         session.sel = crate::Selection::caret(Pos::new(story, Path::top(0), 2));

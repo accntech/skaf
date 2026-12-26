@@ -1,0 +1,30 @@
+[package]
+name = "odf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = "0.9"
+base64 = "0.23"
+cbc = { version = "0.2", features = ["zeroize"] }
+document-reader.workspace = true
+flate2 = "1"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+pbkdf2 = { version = "0.13", features = ["hmac"] }
+sha1 = "0.11"
+sha2 = "0.11"
+archive = { version = "0.1.0", path = "../archive" }
+equations = { version = "0.1.0", path = "../equations" }
+flow = { version = "0.1.0", path = "../flow" }
+metafile = { version = "0.1.0", path = "../metafile" }
+document = { version = "0.1.0", path = "../document" }
+xml-tree = { version = "0.1.0", path = "../xml-tree" }
+thiserror = "2"
+zeroize = "1"
+

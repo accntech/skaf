@@ -1,6 +1,6 @@
 use super::*;
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::{Comment, Document, ListKind, Paragraph, Part, PartKind, Path};
+use document::para::OBJ;
+use document::{Comment, Document, ListKind, Paragraph, Part, PartKind, Path};
 
 fn command(edit: &mut Session, id: &str) -> serde_json::Value {
     run(edit, id, json!({}))
@@ -131,7 +131,7 @@ fn text_boxes_inserted_in_table_cells_get_their_own_layout_position() {
     let layout = edit.layout();
     let caret = layout.caret(&position).unwrap();
     let frame = layout.find_object(0, |placed| placed.text_box == Some(id)).unwrap();
-    assert!(frame.rect.contains(skaf_docs_geom::Point::new(caret.x, caret.top)));
+    assert!(frame.rect.contains(units::Point::new(caret.x, caret.top)));
     assert!(edit.run("insert.textBox", &json!({})).is_err());
 }
 
@@ -139,7 +139,7 @@ fn text_boxes_inserted_in_table_cells_get_their_own_layout_position() {
 fn generated_parts_comments_and_numbering_preserve_existing_boundary_ids() {
     let mut edit = Session::new(Document::from_text("Review the item"));
     for id in [0, u32::MAX] {
-        let comment = Part::new(PartKind::Comment, vec![skaf_docs_model::para_block(Paragraph::new())], Default::default());
+        let comment = Part::new(PartKind::Comment, vec![document::para_block(Paragraph::new())], Default::default());
         edit.doc.parts.insert(id, comment);
         edit.doc.comments.insert(id, Comment { part: id, ..Default::default() });
     }
@@ -173,7 +173,7 @@ fn generated_parts_comments_and_numbering_preserve_existing_boundary_ids() {
 }
 
 use crate::cmd::paste::Pasted;
-use skaf_docs_model::{InlineObject, para::ShapeKind};
+use document::{InlineObject, para::ShapeKind};
 
 fn body_caret(edit: &mut Session, offset: usize) {
     run(edit, "caret.set", json!({"pos":Pos::body(0,offset)}));
@@ -280,13 +280,13 @@ fn caret_beside_a_box_cannot_cut_or_copy_it() {
 
 #[test]
 fn clipboard_plain_text_comes_from_box_story_when_body_contributes_only_structure() {
-    let mut fragment = skaf_docs_model::edit::Fragment::default();
+    let mut fragment = document::edit::Fragment::default();
     let mut para = Paragraph::new();
     para.text = format!("{OBJ}\n");
-    fragment.blocks.push(skaf_docs_model::Block::Text(para));
+    fragment.blocks.push(document::Block::Text(para));
     fragment.parts.insert(
         37,
-        Part::new(PartKind::TextBox, vec![skaf_docs_model::para_block(Paragraph::with_text("Sidebar", Default::default()))], Default::default()),
+        Part::new(PartKind::TextBox, vec![document::para_block(Paragraph::with_text("Sidebar", Default::default()))], Default::default()),
     );
     assert_eq!(fragment.plain_text(), "Sidebar");
     assert_eq!(fragment.clipboard_text(), "Sidebar");
@@ -364,7 +364,7 @@ fn word_counts_include_boxes_conditionally_and_ignore_structural_characters() {
 
     let mut edit = Session::new(Document::from_text("Index"));
     let num = Arc::make_mut(&mut edit.doc.numbering).add_list(ListKind::Numbered);
-    edit.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.numbering = Some(skaf_docs_model::props::NumRef::new(num, 0));
+    edit.doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.numbering = Some(document::props::NumRef::new(num, 0));
     assert_eq!(edit.word_count(), 2);
     let stats = command(&mut edit, "review.wordCount");
     assert_eq!((stats["words"].as_u64(), stats["characters"].as_u64(), stats["charactersWithSpaces"].as_u64()), (Some(2), Some(5), Some(5)));
@@ -401,7 +401,7 @@ fn deleting_and_cutting_a_box_removes_its_story_until_undo_or_paste() {
 
 #[test]
 fn unrelated_edits_prune_orphans_without_removing_boxes_in_deeply_nested_tables() {
-    use skaf_docs_model::{Block, Table, para_block};
+    use document::{Block, Table, para_block};
     let mut doc = Document::from_text("Introduction");
     let note = || vec![para_block(Paragraph::with_text("Nested note", Default::default()))];
     let id = doc.add_part(PartKind::TextBox, note());
@@ -429,7 +429,7 @@ fn unrelated_edits_prune_orphans_without_removing_boxes_in_deeply_nested_tables(
         position.0.extend([0, 0, 0]);
     }
     doc.body.extend(branch);
-    let stored = |d: &Document| skaf_docs_docx::read(&skaf_docs_docx::write(d).unwrap()).unwrap();
+    let stored = |d: &Document| docx::read(&docx::write(d).unwrap()).unwrap();
     let in_table = |d: &Document| {
         let leaf = d.para(StoryRef::Body, &position).unwrap();
         let id = leaf.objects.iter().find_map(InlineObject::text_box).unwrap();
@@ -447,8 +447,8 @@ fn unrelated_edits_prune_orphans_without_removing_boxes_in_deeply_nested_tables(
     assert!(saved.plain_text(StoryRef::Body).starts_with("Revised Introduction"));
 }
 
-use skaf_docs_layout::hit::{ObjectHit, page_lines};
-use skaf_docs_model::para::{Anchor, Float, FloatAlign, Wrap};
+use document::para::{Anchor, Float, FloatAlign, Wrap};
+use layout::hit::{ObjectHit, page_lines};
 
 fn box_in_view(edit: &mut Session, page: usize) -> ObjectHit {
     edit.layout().find_object(page, |hit| hit.text_box.is_some()).unwrap()
@@ -625,7 +625,7 @@ fn first_line_push_does_not_offset_shape_drop_or_move_with_text() {
 #[test]
 fn resizing_an_odt_page_frame_preserves_its_original_page_and_moving_it_clears_it() {
     fn open() -> Session {
-        let mut odt = skaf_docs_archive::Writer::new();
+        let mut odt = archive::Writer::new();
         let content = r#"<office:document-content
 xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
 xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
@@ -637,13 +637,13 @@ xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0">
 </office:text></office:body>
 </office:document-content>"#;
         for (name, value) in [("mimetype", "application/vnd.oasis.opendocument.text"), ("content.xml", content)] {
-            odt.add(name, value.as_bytes(), skaf_docs_archive::Compression::Stored).unwrap();
+            odt.add(name, value.as_bytes(), archive::Compression::Stored).unwrap();
         }
         Session::new(crate::io::open_bytes("frame.odt", &odt.finish().unwrap()).unwrap())
     }
     let written_frame = |edit: &Session| {
-        let bytes = skaf_docs_formats::odt::export(&edit.doc).unwrap();
-        let mut reader = skaf_docs_archive::Archive::open(&bytes, skaf_docs_archive::Limits::new(256, 8 << 20)).unwrap();
+        let bytes = formats::odt::export(&edit.doc).unwrap();
+        let mut reader = archive::Archive::open(&bytes, archive::Limits::new(256, 8 << 20)).unwrap();
         let xml = String::from_utf8(reader.read("content.xml", 1 << 20).unwrap().unwrap()).unwrap();
         let (_, suffix) = xml.split_once("<draw:frame").unwrap();
         suffix.split_once('>').unwrap().0.to_owned()

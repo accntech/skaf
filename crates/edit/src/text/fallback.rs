@@ -17,13 +17,13 @@ pub(super) struct Type3Run {
 
 use crate::added::Family;
 use craft_pdf::cos::DecodeBudget;
-use skaf_fonts::GlyphOutline;
+use fonts::GlyphOutline;
 use std::io::Write;
 pub(super) fn is_variation_selector(c: char) -> bool {
     ('\u{fe00}'..='\u{fe0f}').contains(&c)
 }
 pub(crate) fn needs_type3(text: &str) -> bool {
-    text.chars().filter(|c| *c != '\t').any(|c| skaf_fonts::win_ansi_byte(c).is_none())
+    text.chars().filter(|c| *c != '\t').any(|c| fonts::win_ansi_byte(c).is_none())
 }
 pub(super) fn is_type3_fallback(font: &Dict) -> bool {
     matches!(font.name(b"Name"), Some(b"PCJapanese" | b"PCHebrew" | b"PCLatin" | b"PCThai")) && font.name(b"Subtype") == Some(b"Type3")
@@ -253,7 +253,7 @@ pub(super) fn no_japanese_font() -> EditError {
 }
 pub(crate) fn no_fallback_font(text: &str) -> EditError {
     if !text.chars().any(japanese)
-        && let Some(c) = text.chars().find(|&c| !c.is_whitespace() && skaf_fonts::win_ansi_byte(c).is_none())
+        && let Some(c) = text.chars().find(|&c| !c.is_whitespace() && fonts::win_ansi_byte(c).is_none())
     {
         return EditError::Invalid(format!(
             "the paragraph's font has no glyph for {c} (U+{:04X}). Use Load font to choose a font that covers it or set CRAFT_FONTS_DIR when building Skaf.",
@@ -263,7 +263,7 @@ pub(crate) fn no_fallback_font(text: &str) -> EditError {
     no_japanese_font()
 }
 pub(crate) fn no_glyph_for(face: &EmbeddedFace, ch: char) -> EditError {
-    if japanese(ch) && skaf_fonts::document_japanese_font().is_none() {
+    if japanese(ch) && fonts::document_japanese_font().is_none() {
         return no_japanese_font();
     }
     EditError::Invalid(format!(
@@ -290,10 +290,10 @@ pub(crate) fn type3_faces(text: &str, family: Family, bold: bool) -> Result<(Vec
         if text.chars().any(crate::bidi::is_hebrew_mark) {
             return Err(EditError::Invalid("Hebrew points (niqqud) can't be written into a PDF yet; type the text without them".into()));
         }
-        available.push(skaf_fonts::document_hebrew_font(bold).ok_or_else(|| absent("Hebrew"))?);
+        available.push(fonts::document_hebrew_font(bold).ok_or_else(|| absent("Hebrew"))?);
     }
-    available.extend(skaf_fonts::document_japanese_fonts_for_style(family == Family::Times, bold));
-    available.extend(skaf_fonts::document_latin_fonts(bold));
+    available.extend(fonts::document_japanese_fonts_for_style(family == Family::Times, bold));
+    available.extend(fonts::document_latin_fonts(bold));
     Ok((available, hebrew))
 }
 pub(super) fn type3_font(
@@ -497,8 +497,8 @@ fn program(doc: &Document, d: &Dict, base: &str) -> Option<Vec<u8>> {
     if strip_subset_tag(base) != base {
         return None;
     }
-    let data = skaf_fonts::pdf::embedded_sfnt(doc, d)?;
-    skaf_fonts::embedding::validate(&data).ok()?;
+    let data = fonts::pdf::embedded_sfnt(doc, d)?;
+    fonts::embedding::validate(&data).ok()?;
     Some(data)
 }
 pub(crate) fn source_program(doc: &Document, fonts: &Dict, name: &str) -> Option<Vec<u8>> {
@@ -515,7 +515,7 @@ pub(super) fn source_program_completes(doc: &Document, fonts: &Dict, line: &Text
             absent.push(c)
         }
     }
-    !absent.is_empty() && program(doc, &d, &metrics.base_font).is_some_and(|bytes| skaf_fonts::embedding::covers(&bytes, &absent))
+    !absent.is_empty() && program(doc, &d, &metrics.base_font).is_some_and(|bytes| fonts::embedding::covers(&bytes, &absent))
 }
 pub(crate) fn source_encodes(m: &Metrics, text: &str) -> bool {
     for s in text.split(' ') {

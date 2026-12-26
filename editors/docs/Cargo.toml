@@ -17,9 +17,9 @@ lopdf.workspace = true
 roxmltree = "0.21.3"
 serde.workspace = true
 serde_json.workspace = true
-skaf-docs-compound = { version = "0.1.0", path = "../../crates/docs-compound" }
+compound = { version = "0.1.0", path = "../../crates/compound" }
 skaf-docs-engine.workspace = true
-skaf-docs-fonts.workspace = true
+font-store.workspace = true
 skrifa = "0.50"
 tempfile = "3.27.0"
 xmlparser = "0.13.6"

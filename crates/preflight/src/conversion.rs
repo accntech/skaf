@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use craft_pdf::cos::{CosError, Dict, Document, ObjRef, Object, PdfString, Stream};
-use skaf_model::Page;
+use model::Page;
 
 use super::{
     FORBIDDEN_ANNOTS, Level, Report, actions, catalog, has_pdfa_intent, header, icc, is_annotation, objects, trailer, uses_device_colour, verify, xmp,
@@ -21,7 +21,7 @@ pub fn convert(doc: &mut Document, level: Level) -> Result<Report, CosError> {
     update_catalog(doc, level, &mut fixed)?;
 
     let mut counts = Counts::default();
-    let pages = skaf_model::pages(doc);
+    let pages = model::pages(doc);
     let listed = listed_annotations(doc, &pages);
     let mut remove = HashSet::new();
     for (reference, object) in objects(doc) {

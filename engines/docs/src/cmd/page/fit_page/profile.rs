@@ -1,6 +1,6 @@
 //! One style resolution per text run. Only the pre-fit snapshot needs path keys.
-use skaf_docs_layout::LayoutOptions;
-use skaf_docs_model::{
+use layout::LayoutOptions;
+use document::{
     Block, CharProps, Document, FitState, ParaProps, Paragraph, PartKind, StoryRef,
     para::PAGE_BREAK,
     props::{DEFAULT_FONT_SIZE, VertAlign},

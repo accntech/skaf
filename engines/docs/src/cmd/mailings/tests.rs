@@ -78,7 +78,7 @@ fn merging_to_disk_does_not_change_the_current_document_or_undo_history() {
     merge(&mut file, "mailings.finish", json!({"path":path}));
     assert_eq!((file.document_id(), file.doc.clone(), file.undo_depth(), file.dirty), expected);
     let bytes = std::fs::read(&path).unwrap();
-    let reopened = skaf_docs_docx::read(&bytes).unwrap();
+    let reopened = docx::read(&bytes).unwrap();
     assert_eq!(reopened.plain_text(StoryRef::Body), "Copy for Lee");
 }
 

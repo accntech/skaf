@@ -1,7 +1,7 @@
 use crate::Session;
+use document::{Document, StoryRef, props::CharProps};
+use font_store::{FontDb, word::resolve};
 use serde_json::json;
-use skaf_docs_fonts::{FontDb, word::resolve};
-use skaf_docs_model::{Document, StoryRef, props::CharProps};
 
 const BOLD_THRESHOLD: f32 = 600.0;
 

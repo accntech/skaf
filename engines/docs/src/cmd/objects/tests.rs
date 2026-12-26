@@ -1,7 +1,7 @@
 use super::*;
-use skaf_docs_model::Document;
-use skaf_docs_model::para::{OBJ, ShapeKind};
-use skaf_docs_model::picfx::PicFx;
+use document::Document;
+use document::para::{OBJ, ShapeKind};
+use document::picfx::PicFx;
 
 const OBJ_BYTES: usize = OBJ.len_utf8();
 
@@ -65,12 +65,12 @@ impl Editor {
     fn object(&self) -> InlineObject {
         selected(self).unwrap().1
     }
-    fn page_object(&mut self, index: usize) -> skaf_docs_layout::hit::ObjectHit {
+    fn page_object(&mut self, index: usize) -> layout::hit::ObjectHit {
         self.layout().find_object(index, |hit| hit.text_box.is_none()).unwrap()
     }
 
     fn reopened(&self) -> Self {
-        Self(Session::new(skaf_docs_docx::read(&skaf_docs_docx::write(&self.doc).unwrap()).unwrap()))
+        Self(Session::new(docx::read(&docx::write(&self.doc).unwrap()).unwrap()))
     }
 }
 
@@ -79,7 +79,7 @@ fn independent_png(w: u32, h: u32) -> Vec<u8> {
         let ink = (3..w.saturating_sub(3)).contains(&x) && (3..h.saturating_sub(3)).contains(&y);
         image::Rgba(if ink { [175, 40, 70, 255] } else { [255; 4] })
     });
-    skaf_docs_geom::picture::encode_format(&image.into(), image::ImageFormat::Png).unwrap()
+    units::picture::encode_format(&image.into(), image::ImageFormat::Png).unwrap()
 }
 
 fn photo(width: f32) -> Value {
@@ -90,19 +90,19 @@ fn assert_near(actual: f32, expected: f32) {
     assert!((actual - expected).abs() < 0.5, "expected {expected}, got {actual}");
 }
 
-fn position(hit: &skaf_docs_layout::hit::ObjectHit, page: usize, x: f32, y: f32) {
+fn position(hit: &layout::hit::ObjectHit, page: usize, x: f32, y: f32) {
     assert_eq!(hit.page, page);
     assert_near(hit.rect.x, x);
     assert_near(hit.rect.y, y);
 }
 
-fn floating_shape(kind: ShapeKind, w: f32, h: f32, float: skaf_docs_model::para::Float) -> InlineObject {
+fn floating_shape(kind: ShapeKind, w: f32, h: f32, float: document::para::Float) -> InlineObject {
     InlineObject::Shape {
         kind,
         w,
         h,
         fill: None,
-        stroke: Some(skaf_docs_model::props::Rgb::BLACK),
+        stroke: Some(document::props::Rgb::BLACK),
         stroke_width: 3.0,
         float,
         story: None,
@@ -150,8 +150,8 @@ mod chain {
 
     #[test]
     fn linking_requires_a_visually_empty_destination() {
-        use skaf_docs_layout::Placed;
-        use skaf_docs_layout::display::{Draw, page_display};
+        use layout::Placed;
+        use layout::display::{Draw, page_display};
 
         fn images(draws: &[Draw]) -> usize {
             draws
@@ -184,9 +184,9 @@ mod chain {
                 "table" => {
                     ed.do_("insert.table", json!({"rows": 1, "cols": 2}));
                 }
-                "line break" => ed.text(&skaf_docs_model::para::LINE_BREAK.to_string()),
-                "page break" => ed.text(&skaf_docs_model::para::PAGE_BREAK.to_string()),
-                "column break" => ed.text(&skaf_docs_model::para::COLUMN_BREAK.to_string()),
+                "line break" => ed.text(&document::para::LINE_BREAK.to_string()),
+                "page break" => ed.text(&document::para::PAGE_BREAK.to_string()),
+                "column break" => ed.text(&document::para::COLUMN_BREAK.to_string()),
                 _ => {}
             }
             let visible = |ed: &mut Editor| {
@@ -352,7 +352,7 @@ mod chain {
 
 mod placement {
     use super::*;
-    use skaf_docs_model::para::{Anchor, Float, PAGE_BREAK};
+    use document::para::{Anchor, Float, PAGE_BREAK};
 
     #[test]
     fn a_drag_follows_the_page_and_line_of_a_continued_paragraph() {
@@ -460,7 +460,7 @@ mod placement {
         ed.select(0);
         let drawn = |ed: &Editor, points: [(usize, usize); 3]| {
             let layout = ed.export_layout();
-            let pix = skaf_docs_render::render_page(&ed.doc, &layout.pages[0], 1.0, &Default::default());
+            let pix = page_render::render_page(&ed.doc, &layout.pages[0], 1.0, &Default::default());
             points.map(|(x, y)| {
                 (y - 4..=y + 4).any(|row| {
                     (x - 4..=x + 4).any(|col| {
@@ -627,7 +627,7 @@ mod placement {
 mod picture_contract {
     use super::*;
     use image::{Rgba, RgbaImage};
-    use skaf_docs_model::para::Anchor;
+    use document::para::Anchor;
 
     const INK: Rgba<u8> = Rgba([170, 25, 65, 255]);
     const CLEAR: Rgba<u8> = Rgba([0; 4]);
@@ -642,7 +642,7 @@ mod picture_contract {
     }
 
     fn encode(img: impl Into<image::DynamicImage>) -> Vec<u8> {
-        skaf_docs_geom::picture::encode_format(&img.into(), image::ImageFormat::Png).unwrap()
+        units::picture::encode_format(&img.into(), image::ImageFormat::Png).unwrap()
     }
 
     fn media(ed: &Editor) -> String {
@@ -1080,13 +1080,13 @@ mod picture_contract {
                 assert_near(b.h, 200.0);
             }
         }
-        assert_eq!(spin(&ed), skaf_docs_geom::Spin::new(90.0, true, false));
+        assert_eq!(spin(&ed), units::Spin::new(90.0, true, false));
         ed.do_("arrange.rotation", json!({"degrees":-30}));
-        assert_eq!(spin(&ed), skaf_docs_geom::Spin::new(330.0, true, false));
+        assert_eq!(spin(&ed), units::Spin::new(330.0, true, false));
         assert!(ed.run("arrange.rotation", &json!({"degrees":"NaN"})).is_err());
         assert!(ed.run("arrange.rotate", &json!({"direction":"sideways"})).is_err());
         ed.action("edit.undo");
-        assert_eq!(spin(&ed), skaf_docs_geom::Spin::new(90.0, true, false));
+        assert_eq!(spin(&ed), units::Spin::new(90.0, true, false));
         ed.do_("select.collapse", json!({"end":true}));
         ed.do_("insert.shape", json!({"kind":"textBox"}));
         ed.do_("arrange.rotation", json!({"degrees":45}));
@@ -1096,7 +1096,7 @@ mod picture_contract {
 
 mod geometry {
     use super::*;
-    use skaf_docs_model::para::{Anchor, FloatAlign, MAX_GROUP_CHILDREN};
+    use document::para::{Anchor, FloatAlign, MAX_GROUP_CHILDREN};
 
     fn rect_at(ed: &mut Editor, pos: &Pos) -> [f32; 4] {
         let r = ed.layout().object(pos, 0).unwrap().rect;
@@ -1144,7 +1144,7 @@ mod geometry {
         for ((member, _), expect) in ed.object().group_rects(x, y, w, h).into_iter().zip(expected) {
             expect_rect(member, expect);
         }
-        assert_eq!(ed.layout().pages[0].items.iter().filter(|entry| matches!(entry, skaf_docs_layout::Placed::Shape { .. })).count(), 2);
+        assert_eq!(ed.layout().pages[0].items.iter().filter(|entry| matches!(entry, layout::Placed::Shape { .. })).count(), 2);
         ed.action("arrange.ungroup");
         let objects = all_objects(&ed);
         assert_eq!(objects.len(), 2);
@@ -1200,7 +1200,7 @@ mod geometry {
 
     fn paint(ed: &Editor) -> Vec<u8> {
         let l = ed.export_layout();
-        skaf_docs_render::render_page(&ed.doc, &l.pages[0], 1.0, &Default::default()).pixels
+        page_render::render_page(&ed.doc, &l.pages[0], 1.0, &Default::default()).pixels
     }
 
     fn same_ink(a: &[u8], b: &[u8], limit: usize) {
@@ -1336,8 +1336,8 @@ mod geometry {
         let InlineObject::Image { media, .. } = ed.object() else {
             panic!("expected picture");
         };
-        assert_eq!(skaf_docs_render::image_size(&ed.doc.media[&media]), Some((32, 16)));
-        assert_eq!(original_size(&ed, &media), Some(OriginalSize { extent: skaf_docs_geom::Point::new(30.0, 15.0), pixels: Some((40, 20)) }));
+        assert_eq!(page_render::image_size(&ed.doc.media[&media]), Some((32, 16)));
+        assert_eq!(original_size(&ed, &media), Some(OriginalSize { extent: units::Point::new(30.0, 15.0), pixels: Some((40, 20)) }));
         ed.do_("picture.size", json!({"original":true}));
         assert_eq!(obj_size(&ed.object()), (30.0, 15.0));
         ed.do_("picture.size", json!({"original":true,"scale":250}));
@@ -1413,8 +1413,8 @@ mod geometry {
     }
 
     fn odt_xml(ed: &Editor, path: &str) -> String {
-        let bytes = skaf_docs_formats::odt::export(&ed.doc).unwrap();
-        let mut archive = skaf_docs_archive::Archive::open(&bytes, skaf_docs_archive::Limits::new(10_000, 64 << 20)).unwrap();
+        let bytes = formats::odt::export(&ed.doc).unwrap();
+        let mut archive = archive::Archive::open(&bytes, archive::Limits::new(10_000, 64 << 20)).unwrap();
         String::from_utf8(archive.read(path, 16 << 20).unwrap().unwrap()).unwrap()
     }
 
@@ -1497,8 +1497,8 @@ mod geometry {
 
 mod formatting {
     use super::*;
-    use skaf_docs_model::para::Anchor;
-    use skaf_docs_model::{connector::LineCap, fill::Fill, line_dash::LineDash};
+    use document::para::Anchor;
+    use document::{connector::LineCap, fill::Fill, line_dash::LineDash};
 
     fn box_object(ed: &Editor) -> InlineObject {
         let (pos, _) = text_box_target(ed).unwrap();
@@ -1839,7 +1839,7 @@ mod formatting {
         ed.action("edit.undo");
         assert_eq!(ed.object().alt_text(), "");
         ed.do_("object.altText", json!({"text":"x".repeat(50_000)}));
-        assert_eq!(ed.object().alt_text().len(), skaf_docs_model::para::MAX_ALT_TEXT);
+        assert_eq!(ed.object().alt_text().len(), document::para::MAX_ALT_TEXT);
         assert!(ed.run("object.altText", &json!({})).is_err());
         assert!(ed.run("picture.altText", &json!({"text":"A label"})).is_err());
         let mut table = Editor::with_text("");
@@ -1851,7 +1851,7 @@ mod formatting {
                 .body
                 .iter()
                 .find_map(|block| match &**block {
-                    skaf_docs_model::Block::Grid(table) => Some(table),
+                    document::Block::Grid(table) => Some(table),
                     _ => None,
                 })
                 .unwrap()
@@ -1880,7 +1880,7 @@ mod linked_clipboard {
             .pages
             .iter()
             .flat_map(|page| &page.items)
-            .filter(|item| matches!(item,skaf_docs_layout::Placed::Object{text_box:Some(story),..} if *story==id))
+            .filter(|item| matches!(item,layout::Placed::Object{text_box:Some(story),..} if *story==id))
             .count()
     }
 
@@ -1970,9 +1970,9 @@ mod linked_clipboard {
 
 mod relative {
     use super::*;
-    use skaf_docs_model::Path;
-    use skaf_docs_model::para::{Float, MAX_SHARE_LEN, RelSize, SizeFrom};
-    use skaf_docs_model::section::SectionStart;
+    use document::Path;
+    use document::para::{Float, MAX_SHARE_LEN, RelSize, SizeFrom};
+    use document::section::SectionStart;
 
     fn share(ed: &mut Editor, adjust: impl Fn(&mut Float)) {
         super::super::select::with_float(ed, adjust).unwrap();
@@ -2108,7 +2108,7 @@ mod relative {
                 "inline" => 260.0,
                 "tall" => ed.doc.last_section.page_h,
                 "web" => {
-                    ed.view.mode = skaf_docs_layout::ViewMode::Web;
+                    ed.view.mode = layout::ViewMode::Web;
                     ed.view.web_width = 1000.0;
                     1000.0
                 }
@@ -2117,7 +2117,7 @@ mod relative {
                     ed.doc.last_section.text_width()
                 }
                 _ => {
-                    ed.doc.last_section.text_direction = skaf_docs_model::props::TextDirection::Down;
+                    ed.doc.last_section.text_direction = document::props::TextDirection::Down;
                     ed.view.read_mode = true;
                     ed.view.read_width = 500.0;
                     ed.doc.last_section.page_h
@@ -2204,7 +2204,7 @@ mod relative {
         ed.rect();
         ed.do_("arrange.bounds", json!({"width":80,"height":60}));
         let l = ed.layout();
-        let mut cols: Vec<_> = skaf_docs_layout::hit::page_lines(&l.pages[0], StoryRef::Body).iter().map(|line| (line.left, line.right)).collect();
+        let mut cols: Vec<_> = layout::hit::page_lines(&l.pages[0], StoryRef::Body).iter().map(|line| (line.left, line.right)).collect();
         cols.sort_by(|a, b| a.0.total_cmp(&b.0));
         cols.dedup_by(|a, b| (a.0 - b.0).abs() < 1.0);
         assert_eq!(cols.len(), 2);
@@ -2215,7 +2215,7 @@ mod relative {
             let object = ed.page_object(0);
             position(&object, 0, x, y);
             let l = ed.layout();
-            let lines = skaf_docs_layout::hit::page_lines(&l.pages[0], StoryRef::Body);
+            let lines = layout::hit::page_lines(&l.pages[0], StoryRef::Body);
             let adjacent: Vec<_> = lines.iter().filter(|line| line.top < object.rect.bottom() && line.bottom > object.rect.y).collect();
             assert!(!adjacent.is_empty());
             assert!(adjacent.iter().all(|line| line.right <= object.rect.x + 0.5 || line.left >= object.rect.right() - 0.5));
@@ -2248,7 +2248,7 @@ mod relative {
             .items
             .iter()
             .filter_map(|entry| match entry {
-                skaf_docs_layout::Placed::Lines { path, l0: 0, x, y, .. } if path.depth() == 0 && *x < second - 0.5 => Some((path.last(), *x, *y)),
+                layout::Placed::Lines { path, l0: 0, x, y, .. } if path.depth() == 0 && *x < second - 0.5 => Some((path.last(), *x, *y)),
                 _ => None,
             })
             .collect();
@@ -2260,7 +2260,7 @@ mod relative {
 
 mod ink_round_trip {
     use super::*;
-    use skaf_docs_archive::{Archive, Compression, Limits, Writer};
+    use archive::{Archive, Compression, Limits, Writer};
 
     const WORD: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
     const DRAW: &str = "http://schemas.openxmlformats.org/drawingml/2006/main";
@@ -2322,15 +2322,15 @@ mod ink_round_trip {
 
     #[test]
     fn word_ink_pins_its_group_and_round_trips_the_attachment_and_fallback() {
-        let mut ed = Editor(Session::new(skaf_docs_docx::read(&sample()).unwrap()));
+        let mut ed = Editor(Session::new(docx::read(&sample()).unwrap()));
         ed.select(0);
         let mut group = ed.object();
         assert!(holds_ink(&group));
         assert!(has_group(&ed).is_some());
-        let before = skaf_docs_docx::write(&ed.doc).unwrap();
+        let before = docx::write(&ed.doc).unwrap();
         assert!(matches!(ed.run("arrange.ungroup", &json!({})), Err(CmdError::Disabled(_))));
         assert!(matches!(ungroup(&mut ed, &json!({})), Err(CmdError::Disabled(_))));
-        let encoded = skaf_docs_docx::write(&ed.doc).unwrap();
+        let encoded = docx::write(&ed.doc).unwrap();
         assert_eq!(encoded, before);
         let mut zip = Archive::open(&encoded, Limits::new(100, 1 << 20)).unwrap();
         assert_eq!(zip.names().filter(|name| name.starts_with("word/ink/")).count(), 1);

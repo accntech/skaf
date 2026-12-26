@@ -6,7 +6,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, PARA_WALK_DEPTH, Path, Pos, StoryRef, Table,
     para::{Anchor, FloatAlign},
     props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TableFloat, TextDirection, VAlign, VMerge},
@@ -27,8 +27,8 @@ pub(super) fn autofit(session: &mut Session, request: &Value) -> CmdResult {
         Some("contents") => {
             let table = session.doc.table(session.sel.drag.end.story, &address).ok_or_else(no_table)?;
             let indent = table.props.indent.filter(|value| value.is_finite()).unwrap_or(0.).max(0.);
-            let columns = skaf_docs_layout::measure_table_columns(&session.doc, table);
-            let widths = skaf_docs_layout::autofit_widths(&columns, (available - indent).max(72.));
+            let columns = layout::measure_table_columns(&session.doc, table);
+            let widths = layout::autofit_widths(&columns, (available - indent).max(72.));
             with_table(session, |table| {
                 (table.props.fixed, table.props.width, table.props.width_pct) = (false, None, None);
                 table.grid.clear();
@@ -496,7 +496,7 @@ pub(crate) fn cell_block_borders(session: &mut Session, range: &CellRange, kind:
     let mut grid = BorderGrid { table, rows: HashMap::new(), interval: range.cols };
     grid.include_continuations(&mut selected);
     let edges = grid.edges(&selected);
-    let rendered = skaf_docs_layout::CellBorders::new(&session.doc, table);
+    let rendered = layout::CellBorders::new(&session.doc, table);
     let toggle_off = single_side
         .is_some_and(|side| edges.iter().filter(|(_, outside)| outside[side as usize]).all(|&(at, _)| line_shows(&mut grid, &rendered, at, side)));
 
@@ -534,7 +534,7 @@ pub(crate) fn cell_block_borders(session: &mut Session, range: &CellRange, kind:
     sel_result(session)
 }
 
-fn line_shows(grid: &mut BorderGrid<'_>, rendered: &skaf_docs_layout::CellBorders<'_>, at: Coordinate, side: Side) -> bool {
+fn line_shows(grid: &mut BorderGrid<'_>, rendered: &layout::CellBorders<'_>, at: Coordinate, side: Side) -> bool {
     if side.visible(rendered.of(at.0, at.1)) {
         return true;
     }

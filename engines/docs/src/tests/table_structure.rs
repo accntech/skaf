@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Block, ContentControl, Path, Table, props::VMerge};
+use document::{Block, ContentControl, Path, Table, props::VMerge};
 fn click(session: &mut Session, id: &str) {
     run(session, id, json!({}));
 }

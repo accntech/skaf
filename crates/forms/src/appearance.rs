@@ -12,7 +12,7 @@
 //! can't hold (outside WinAnsi in Helvetica, or beyond U+FFFF in a UCS-2 CMap) is drawn as `?`, as
 //! Acrobat keeps a value its field font can't show: the value itself is stored as typed,
 //! [`field_appearance_drawn`] returns the first such character, and the caller marks the widget
-//! (`skaf_fonts::UNDRAWN_MARK`) and asks other viewers to redraw the field
+//! (`fonts::UNDRAWN_MARK`) and asks other viewers to redraw the field
 //! (`/NeedAppearances`). Widths are the field font's own (its `/Widths`, or the standard-14
 //! metrics), Helvetica's when Helvetica stands in, and one em per full-width character in
 //! composite fonts.
@@ -22,9 +22,9 @@
 //! rotation 0 leaves `/Matrix` off.
 
 use craft_pdf::cos::{Dict, Document, Object, Stream};
-use skaf_fonts::pdf::Metrics;
-use skaf_fonts::shaped_text::{self, Piece, ShapedFonts};
-use skaf_fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
+use fonts::pdf::Metrics;
+use fonts::shaped_text::{self, Piece, ShapedFonts};
+use fonts::{UnicodeCMap, cjk_width, helvetica_width, literal, win_ansi, wrap_with};
 
 use crate::{Field, FieldKind, Widget, acroform, flags};
 
@@ -369,7 +369,7 @@ impl FontText {
     /// [`field_appearance_drawn`], so that `?` is never silent (app-agents.md rule 13).
     fn first_unencodable(&self, text: &str) -> Option<char> {
         match self {
-            Self::WinAnsi => skaf_fonts::first_undrawable(text),
+            Self::WinAnsi => fonts::first_undrawable(text),
             Self::Unicode(cmap) => cmap.first_unencodable(text),
             Self::Simple(metrics) => {
                 let text = font_space(text, false);
@@ -1288,7 +1288,7 @@ pub(crate) fn button_state_shown(doc: &Document, field: &Field, widget: &Widget,
         canvas.content.extend(mark.into_bytes());
         return canvas.finish(None);
     }
-    let dingbats = skaf_fonts::Std14::ZapfDingbats;
+    let dingbats = fonts::Std14::ZapfDingbats;
     let caption = dict.get(b"MK").map(|value| doc.resolve(value)).and_then(|value| widget_text(doc, value.as_dict()?, b"CA"));
     let code = caption
         .as_deref()

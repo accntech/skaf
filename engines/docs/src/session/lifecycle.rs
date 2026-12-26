@@ -105,7 +105,7 @@ impl Session {
             author: String::from("Skaf Docs User"),
             initials: String::new(),
             building_blocks: Default::default(),
-            last_highlight: skaf_docs_model::props::Highlight::Yellow,
+            last_highlight: document::props::Highlight::Yellow,
             painter: None,
             copied_format: None,
             clipboard: None,

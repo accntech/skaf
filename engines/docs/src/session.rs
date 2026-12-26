@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use ::layout::{DocLayout, LayoutCache, LayoutOptions, ViewMode};
+use document::{Document, Pos, StoryRef, edit::Fragment, props::CharProps};
 use serde_json::Value;
-use skaf_docs_layout::{DocLayout, LayoutCache, LayoutOptions, ViewMode};
-use skaf_docs_model::{Document, Pos, StoryRef, edit::Fragment, props::CharProps};
 
 use crate::Registry;
 use crate::{doc_state, ime as ime_state, locale, prefs, snapshot as snapshot_types, view};
@@ -132,7 +132,7 @@ pub struct Session {
     ime_origin: bool,
     /// A non-IME edit remains visible until the host acknowledges it.
     pub read_aloud: crate::speech::ReadAloud,
-    pub system_region: skaf_docs_geom::Region,
+    pub system_region: units::Region,
 
     // Shared host preferences and command data.
     pub prefs: Prefs,
@@ -142,7 +142,7 @@ pub struct Session {
     pub registry: Arc<Registry>,
     pub author: String,
     pub initials: String,
-    pub(crate) last_highlight: skaf_docs_model::props::Highlight,
+    pub(crate) last_highlight: document::props::Highlight,
     pub status: String,
     /// Bounded command requests consumed by the host.
     pub ui_requests: Vec<Value>,
@@ -156,15 +156,15 @@ pub struct Session {
     pub default_user_dict_path: Option<std::path::PathBuf>,
     pub clipboard: Option<Fragment>,
     /// Style definitions captured with the clipboard fragment.
-    pub(crate) clipboard_styles: Option<Arc<skaf_docs_model::styles::StyleSheet>>,
+    pub(crate) clipboard_styles: Option<Arc<document::styles::StyleSheet>>,
     pub clipboard_text: String,
     pub clipboard_html: String,
     pub clipboard_rtf: String,
     /// Tracked cut eligible to become a move on the next paste.
     pub pending_move: Option<crate::cmd::moves::PendingMove>,
     pub clip_history: crate::cmd::edit::ClipHistory,
-    pub painter: Option<(CharProps, Option<skaf_docs_model::props::ParaProps>, bool)>,
-    pub copied_format: Option<(CharProps, Option<skaf_docs_model::props::ParaProps>)>,
+    pub painter: Option<(CharProps, Option<document::props::ParaProps>, bool)>,
+    pub copied_format: Option<(CharProps, Option<document::props::ParaProps>)>,
     pub last_command: Option<(String, Value)>,
     pub recording: Option<(String, Vec<(String, Value)>)>,
     pub macros: std::collections::BTreeMap<String, Vec<(String, Value)>>,

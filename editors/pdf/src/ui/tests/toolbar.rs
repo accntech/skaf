@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn pdf_and_docs_share_the_strip_above_the_canvas(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
@@ -56,7 +56,7 @@ fn pdf_and_docs_share_the_strip_above_the_canvas(cx: &mut TestAppContext) {
 #[gpui::test]
 fn overflow_menu_reveals_pdf_and_word_tabs_and_hides_when_they_fit(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
@@ -607,7 +607,7 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
 #[gpui::test]
 fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         crate::menus::install(cx, Default::default());
         cx.set_reduce_motion(true);
     });
@@ -644,7 +644,7 @@ fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppCont
     button_state(&mut view, "Document 1.docx — Search documents");
     click(&mut view, "titlebar-document");
     let card = view.debug_bounds("dialog-card").unwrap();
-    assert_eq!(card.top(), px(skaf_ui::chrome::TITLEBAR_HEIGHT));
+    assert_eq!(card.top(), px(::ui::chrome::TITLEBAR_HEIGHT));
     assert!(view.debug_bounds("document-result-1").is_some());
     assert!(view.debug_bounds("document-result-2").is_none());
     view.simulate_keystrokes("down t s t enter");
@@ -682,7 +682,7 @@ fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppCont
     let field = view
         .debug_bounds("document-search-field")
         .unwrap()
-        .inset(px(skaf_ui::FIELD_GUTTER));
+        .inset(px(::ui::FIELD_GUTTER));
     let close = view.debug_bounds("dismiss").unwrap();
     assert_eq!(field.intersect(&close), close);
     assert_eq!(field.center().y, close.center().y);
@@ -719,7 +719,7 @@ fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppCont
 #[gpui::test]
 fn document_picker_shortcuts_work_from_the_search_field(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         crate::menus::install(cx, Default::default());
         cx.set_reduce_motion(true);
     });
@@ -761,7 +761,7 @@ fn document_picker_shortcuts_work_from_the_search_field(cx: &mut TestAppContext)
 
 #[gpui::test]
 fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestAppContext) {
-    cx.update(skaf_ui::init);
+    cx.update(::ui::init);
     let window = cx.open_window(size(px(1200.), px(700.)), |w, cx| {
         let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
         view.update(cx, |e, cx| {
@@ -800,7 +800,7 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
                 bounds.left() >= right
                     && bounds.right() <= px(width)
                     && bounds.top() >= px(0.)
-                    && bounds.bottom() < px(skaf_ui::chrome::TITLEBAR_HEIGHT),
+                    && bounds.bottom() < px(::ui::chrome::TITLEBAR_HEIGHT),
                 "{id} at {width}: {bounds:?}"
             );
             if matches!(id, "home" | "print" | "save") {
@@ -823,7 +823,7 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
 #[gpui::test]
 fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;

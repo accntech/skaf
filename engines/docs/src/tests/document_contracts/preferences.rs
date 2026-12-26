@@ -7,18 +7,18 @@ fn default(e: &Session) -> Option<&str> {
 #[test]
 fn locales_respect_a_user_override_and_auto_restores_the_os_locale() {
     let mut editor = s();
-    editor.system_region = skaf_docs_geom::Region::from_tag("en_GB.UTF-8");
+    editor.system_region = ::units::Region::from_tag("en_GB.UTF-8");
     editor.set_editing_language(editor.region_english().as_deref());
     assert_eq!(default(&editor), Some("en-GB"));
     for (region, language) in [("en-AU", Some("en-AU")), ("en-US", None), ("en-CA", Some("en-CA")), ("pl-PL", None), ("auto", Some("en-GB"))] {
         run(&mut editor, "file.options", json!({"region":region}));
         assert_eq!(editor.region_english().as_deref(), language);
     }
-    editor.system_region = skaf_docs_geom::Region::from_tag("fr-FR");
+    editor.system_region = ::units::Region::from_tag("fr-FR");
     assert_eq!(editor.region_english(), None);
-    editor.system_region = skaf_docs_geom::Region::from_tag("spa_MX.UTF-8");
+    editor.system_region = ::units::Region::from_tag("spa_MX.UTF-8");
     assert_eq!(editor.region_spanish(), "es-MX");
-    editor.system_region = skaf_docs_geom::Region::from_tag("es_UY.UTF-8");
+    editor.system_region = ::units::Region::from_tag("es_UY.UTF-8");
     editor.set_editing_language(Some(&editor.region_spanish()));
     assert_eq!(default(&editor), Some("es-UY"));
     for (region, expected) in
@@ -107,7 +107,7 @@ fn language_precedence_depends_on_origin_and_document_state() {
     action(&mut back, "file.new");
     let mut input = Document::from_text("Imported");
     Arc::make_mut(&mut input.styles).default_chr.lang = Some("en-GB".into());
-    for (file, data, language) in [("list.txt", b"Bonjour".to_vec(), "fr-FR"), ("kept.docx", skaf_docs_docx::write(&input).unwrap(), "en-GB")] {
+    for (file, data, language) in [("list.txt", b"Bonjour".to_vec(), "fr-FR"), ("kept.docx", docx::write(&input).unwrap(), "en-GB")] {
         run(&mut back, "file.open", json!({"path":file,"data":cmd::insert::base64_encode(&data)}));
         back.set_editing_language(Some("ru-RU"));
         assert_eq!(default(&back), Some(language));

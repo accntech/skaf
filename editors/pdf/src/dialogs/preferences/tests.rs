@@ -219,7 +219,7 @@ fn capture_settings() -> anyhow::Result<()> {
         ] {
             let mut cx = gpui::HeadlessAppContext::with_platform(
                 gpui_platform::current_text_system(),
-                Arc::new(skaf_ui::SolarIcons),
+                Arc::new(::ui::SolarIcons),
                 gpui_platform::current_headless_renderer,
             );
             cx.update(|cx| {

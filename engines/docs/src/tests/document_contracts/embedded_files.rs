@@ -1,7 +1,7 @@
 use super::artwork::png;
 use super::opendocument::archive;
 use super::*;
-use skaf_docs_model::{Align, InlineObject};
+use document::{Align, InlineObject};
 
 fn chunk(suffix: &str, kind: &str, bytes: &[u8]) -> Document {
     let word = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -99,7 +99,7 @@ fn web_archive_detection_and_embedded_content_follow_media_type() {
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn insert_file_remaps_both_media_and_list_numbers() {
-    use skaf_docs_model::{numbering::ListKind, section::NumFormat};
+    use document::{numbering::ListKind, section::NumFormat};
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("inventory.docx");
     let picture = png(25, 12);
@@ -107,7 +107,7 @@ fn insert_file_remaps_both_media_and_list_numbers() {
     action(&mut source, "para.bullets");
     run(&mut source, "insert.picture", json!({"data":cmd::insert::base64_encode(&picture)}));
     run(&mut source, "text.insert", json!({"text":"\r"}));
-    std::fs::write(&file, skaf_docs_docx::write(&source.doc).unwrap()).unwrap();
+    std::fs::write(&file, docx::write(&source.doc).unwrap()).unwrap();
     let mut dest = s();
     let occupied = dest.doc.add_media(vec![5, 4, 3], "png");
     let prior = Arc::make_mut(&mut dest.doc.numbering).add_list(ListKind::Numbered);
@@ -183,7 +183,7 @@ fn available_width_can_change_on_one_page() {
     <w:p><w:r><w:t>Full</w:t></w:r></w:p><w:sectPr><w:type w:val="continuous"/><w:cols w:num="1"/></w:sectPr>"#,
         "",
     );
-    let mut e = Session::new(skaf_docs_docx::read(&bytes).unwrap());
+    let mut e = Session::new(docx::read(&bytes).unwrap());
     let first = e.doc.sections()[0].1.column_boxes()[0].1;
     let end = e.doc.end_of(StoryRef::Body);
     assert!(e.room_at(&end) > first + 50.);

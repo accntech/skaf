@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Block, CharProps, InlineObject, Paragraph, PartKind, Style, StyleKind, Table, para_block};
+use document::{Block, CharProps, InlineObject, Paragraph, PartKind, Style, StyleKind, Table, para_block};
 
 fn hidden() -> CharProps {
     CharProps { hidden: Some(true), ..Default::default() }
@@ -118,7 +118,7 @@ fn hidden_note_reference_removes_its_part_and_reports_note_contents() {
     let mut e = draft("Keep");
     let result = run(&mut e, "references.footnote", json!({"text":"Detached"}));
     let key = result["id"].as_u64().unwrap() as u32;
-    let p = e.doc.para_mut(StoryRef::Body, &skaf_docs_model::Path::top(0)).unwrap();
+    let p = e.doc.para_mut(StoryRef::Body, &document::Path::top(0)).unwrap();
     let index = p.text.find('\u{fffc}').unwrap();
     p.format(index, index + 3, &|c| c.hidden = Some(true)).unwrap();
     let redacted = scrub(&mut e);
@@ -131,7 +131,7 @@ fn hidden_note_reference_removes_its_part_and_reports_note_contents() {
 
 #[test]
 fn hidden_header_style_is_explicitly_reported_as_residual() {
-    use skaf_docs_model::styles::TableStyleParts;
+    use document::styles::TableStyleParts;
     let mut e = s();
     let style = Style {
         id: "HeaderMask".into(),

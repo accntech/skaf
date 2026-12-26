@@ -2,7 +2,7 @@
 //! Require the same thread membership and anchor IDs. A newly imported
 //! thread needs its own anchors and a decision about author metadata.
 use super::*;
-use skaf_docs_model::PartKind;
+use document::PartKind;
 use std::collections::HashSet;
 
 pub(super) fn matching(a: &Document, b: &Document) -> Option<Vec<(u32, u32)>> {

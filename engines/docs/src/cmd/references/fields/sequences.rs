@@ -2,11 +2,11 @@
 //! force a document copy. Interactive updates also clear the dirty flag.
 use super::super::toc::heading_style_level;
 use super::{FieldCode, Update, apply, flag, properties, target};
-use skaf_docs_layout::{
+use layout::{
     fields::{field_name, field_number, format_switch},
     styleref::{At, StyleIndex},
 };
-use skaf_docs_model::{Document, InlineObject, Path, Pos, StoryRef};
+use document::{Document, InlineObject, Path, Pos, StoryRef};
 use std::collections::{HashMap, HashSet};
 
 enum Event {
@@ -183,7 +183,7 @@ pub(crate) fn output_fields_with(original: &Document, message: &str) -> Option<D
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{CharProps, PartKind, para::ShapeKind};
+    use document::{CharProps, PartKind, para::ShapeKind};
 
     fn anchor(id: u32) -> InlineObject {
         InlineObject::Shape {

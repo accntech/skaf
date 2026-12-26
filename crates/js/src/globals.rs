@@ -326,7 +326,7 @@ fn calculate_field(ctx: &mut Context, index: usize, source: &str) -> JsResult<()
 
 /// Acrobat's built-in calculation helper, used by the scripts written by its Calculate tab.
 /// `AFSimple_Calculate(op, names)`, with the semantics of the native Simple calculation
-/// (`skaf_forms::af::calculate`), so a total read right after `calculateNow()` is the one the
+/// (`forms::af::calculate`), so a total read right after `calculateNow()` is the one the
 /// commit path writes: a name also stands for every field under it (`b` sums `b.c` and `b.d`),
 /// each field counts its first value, and values are read as `AFMakeNumber` reads typed text
 /// (currency, `%`, group separators, a comma decimal separator), anything else counting as 0.
@@ -375,7 +375,7 @@ fn af_simple_calculate(_: &JsValue, args: &[JsValue], ctx: &mut Context) -> JsRe
     Ok(if result.is_finite() { s(&js_number(result)) } else { s("0") })
 }
 
-/// `AFMakeNumber`'s reading of typed text, as `skaf_forms::af::make_number` has it: currency
+/// `AFMakeNumber`'s reading of typed text, as `forms::af::make_number` has it: currency
 /// symbols, spaces, `'` and `%` ignored, `(7)` negative, and a comma the decimal separator when
 /// it comes last (`1.234,56`) or is not followed by exactly three digits.
 fn make_number(s: &str) -> Option<f64> {

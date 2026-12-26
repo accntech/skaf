@@ -1,6 +1,6 @@
 use super::*;
-use skaf_docs_layout::display::{DisplayOptions, Draw, MOVE_COLOR, Stroke, page_display, revision_color};
-use skaf_docs_model::{Revision, RevisionKind, Rgb};
+use layout::display::{DisplayOptions, Draw, MOVE_COLOR, Stroke, page_display, revision_color};
+use document::{Revision, RevisionKind, Rgb};
 
 fn page(s: &mut Session, marks: bool) -> (Vec<Draw>, f32) {
     let frame = &s.layout().pages[0];
@@ -172,7 +172,7 @@ fn user_preferences_and_document_move_tracking_have_separate_undo() {
     assert!(s.doc.settings.track_moves && !s.can_undo());
     assert!(s.run("review.trackingOptions", &json!({"trackMoves":false,"moveToMark":"bad"})).is_err());
     assert!(s.doc.settings.track_moves);
-    assert!(serde_json::from_value::<skaf_docs_model::Settings>(json!({"trackChanges":true})).unwrap().track_moves);
+    assert!(serde_json::from_value::<document::Settings>(json!({"trackChanges":true})).unwrap().track_moves);
 }
 
 #[test]

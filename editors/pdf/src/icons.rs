@@ -9,7 +9,7 @@ impl super::Tool {
             Self::Pen => "pencil",
             Self::Highlight => "highlighter",
             Self::Underline => "underline",
-            Self::Box => skaf_ui::RECTANGLE_TOOL,
+            Self::Box => ::ui::RECTANGLE_TOOL,
             Self::Note => "sticky-note",
             Self::QrCode => "qr-code",
             Self::Sign => "signature",

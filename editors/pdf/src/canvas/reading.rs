@@ -54,7 +54,7 @@ pub(crate) struct PageStack {
     width: Pixels,
     visible: Range<usize>,
     last_scroll: Pixels,
-    key_scroll: skaf_ui::ScrollMotion,
+    key_scroll: ::ui::ScrollMotion,
     jump: Option<PageJump>,
     following_thumbnail: Option<Pixels>,
 }
@@ -105,7 +105,7 @@ impl Editor {
         let content = content.w_full().flex_none();
         let content = if let Some(label) = label {
             let document = self.active.map_or(0, |id| id.0 as usize);
-            ui::tabs::reveal((label, document), content).into_any_element()
+            ::ui::tabs::reveal((label, document), content).into_any_element()
         } else {
             content.into_any_element()
         };
@@ -119,7 +119,7 @@ impl Editor {
             .overflow_y_scroll()
             .track_scroll(handle)
             .child(content);
-        skaf_ui::smooth_scroll_with(viewport, handle).on_input(cx.listener(|this, _, _, _| {
+        ::ui::smooth_scroll_with(viewport, handle).on_input(cx.listener(|this, _, _, _| {
             this.page_stack.following_thumbnail = None;
         }))
     }
@@ -367,7 +367,7 @@ impl Editor {
             .relative()
             .bg(c.canvas)
             .child(
-                skaf_ui::smooth_scroll_with(
+                ::ui::smooth_scroll_with(
                     self.scroll_viewport(cx).child(stage),
                     &self.canvas_scroll,
                 )

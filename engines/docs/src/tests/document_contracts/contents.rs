@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     Block, BuildingBlock, CharProps, InlineObject, Paragraph, Path, Table, para_block,
     props::{NumRef, TabAlign, TabLeader, TabStop},
 };
@@ -65,7 +65,7 @@ fn regenerating_numbered_contents_retains_direct_title_and_page_stops() {
     let entry = TabStop { pos: 28., appearance: From::from((TabAlign::Left, TabLeader::None)) };
     let page = TabStop { pos: 199.5, appearance: From::from((TabAlign::Right, TabLeader::Dot)) };
     Arc::make_mut(&mut d.styles).get_mut("TOC2").unwrap().para.tabs = Some(vec![page]);
-    let num = Arc::make_mut(&mut d.numbering).add_list(skaf_docs_model::ListKind::Numbered);
+    let num = Arc::make_mut(&mut d.numbering).add_list(document::ListKind::Numbered);
     for i in 1..5 {
         let attrs = &mut d.para_mut(StoryRef::Body, &Path::top(i)).unwrap().props;
         if i < 3 {

@@ -1,9 +1,9 @@
 //! Runtime font registration and substitution reporting.
 use crate::{CmdError, CmdResult, CommandSpec, Session, file_access, p};
 use serde_json::{Value, json};
-use skaf_docs_fonts::{self as fonts, FontDb, MAX_FONT_FILE_BYTES, UserFont, UserFontError};
-use skaf_docs_layout::{self as layout, DocLayout};
-use skaf_docs_model::Document;
+use font_store::{self as fonts, FontDb, MAX_FONT_FILE_BYTES, UserFont, UserFontError};
+use layout::{self as layout, DocLayout};
+use document::Document;
 use std::{collections::BTreeMap, path::Path};
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -165,11 +165,11 @@ pub fn east_asian_shown_as(document: &Document, east_asian: &str, latin: &str) -
     layout::para::east_asian_substitute_face(document, east_asian, latin).map(substitute_family)
 }
 
-fn substitute_family(replacement: skaf_docs_fonts::FaceRef) -> String {
+fn substitute_family(replacement: font_store::FaceRef) -> String {
     replacement.get().family.to_owned()
 }
 pub fn warns(requested: &str, actual: &str) -> bool {
-    if skaf_docs_model::symbol_fonts::is_symbol_font(requested) {
+    if document::symbol_fonts::is_symbol_font(requested) {
         return false;
     }
     !fonts::word::metric_compatible(requested, actual)

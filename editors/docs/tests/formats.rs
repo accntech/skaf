@@ -248,7 +248,7 @@ fn binary_doc_converts_to_searchable_pdf() -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn binary_template(path: &Path, has_macro_marker: bool) -> Result<Vec<u8>> {
-    use skaf_docs_compound::{CompoundFile, EntryKind, Version, Writer};
+    use compound::{CompoundFile, EntryKind, Version, Writer};
 
     let bytes = binary_document(path)?;
     let original = CompoundFile::open(&bytes)?;
@@ -339,7 +339,7 @@ fn opaque_parts_survive_an_unchanged_copy_and_block_lossy_overwrite() -> Result<
 #[test]
 fn embedded_object_and_preview_survive_an_unrelated_edit() -> Result<()> {
     // A harmless compound object with a real inline PNG preview, never activated.
-    let mut object = skaf_docs_compound::Writer::new(skaf_docs_compound::Version::V3);
+    let mut object = compound::Writer::new(compound::Version::V3);
     object.stream_at("Contents", b"Embedded text".to_vec())?;
     let payload = object.try_finish()?;
     let mut s = Session::new(document()?);

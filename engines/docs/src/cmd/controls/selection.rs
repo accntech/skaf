@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Document, InlineObject, Pos, StoryRef,
     control::{ControlRange, walk_controls},
 };

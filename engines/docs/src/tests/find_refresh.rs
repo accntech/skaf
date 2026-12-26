@@ -1,8 +1,8 @@
 //! Search matches use byte ranges and belong to the story that was searched.
 use super::run;
 use crate::Session;
+use document::{Document, PartKind, Path, Pos, StoryRef};
 use serde_json::json;
-use skaf_docs_model::{Document, PartKind, Path, Pos, StoryRef};
 
 type Span = (Pos, Pos);
 fn line(row: usize, start: usize, end: usize) -> Span {

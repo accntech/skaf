@@ -1,6 +1,6 @@
 use super::*;
+use document::{Block, Path, Table};
 use serde_json::Value;
-use skaf_docs_model::{Block, Path, Table};
 
 fn act(edit: &mut Session, command: &str) -> Value {
     run(edit, command, json!({}))
@@ -99,7 +99,7 @@ fn inserted_rows_and_tab_carry_each_cell_font_to_typing() {
 #[test]
 fn pointer_answers_and_published_hit_regions_agree_across_the_page() {
     use crate::cmd::{table_mouse, table_resize};
-    use skaf_docs_geom::Rect;
+    use units::Rect;
     let mut edit = grid(false, 3, 3, &[]);
     let sheet = edit.layout();
     let page = &sheet.pages[0];

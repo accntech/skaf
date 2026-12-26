@@ -268,7 +268,7 @@ fn word_chart_worksheet_is_floating_and_cancel_is_non_destructive(cx: &mut TestA
             Some(Form::ChartData)
         ))
     });
-    assert_eq!(sheet.size.width, skaf_ui::dialog::WIDTH);
+    assert_eq!(sheet.size.width, ::ui::dialog::WIDTH);
     let edit = view.debug_bounds("word-chart-edit-data").unwrap();
     let lock = view.debug_bounds("word-chart-position-lock").unwrap();
     assert_eq!(lock.size, size(px(32.), px(32.)));

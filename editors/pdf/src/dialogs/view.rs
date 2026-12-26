@@ -1,6 +1,6 @@
 use super::*;
+use ::ui::dialog;
 use gpui_component::{FocusTrapElement as _, live_region::LiveRegion};
-use skaf_ui::dialog;
 
 impl Editor {
     pub fn dialog_view(
@@ -24,7 +24,7 @@ impl Editor {
         };
         let width = f32::from(viewport.width);
         let compact = if printing {
-            ui::compact_workspace(width)
+            crate::ui::compact_workspace(width)
         } else {
             width < 600.
         };
@@ -151,7 +151,7 @@ impl Editor {
                 )
                 .text_color(c.danger)
                 .child(LiveRegion::new("dialog-error", e).assertive());
-            div().child(skaf_ui::smooth_scroll(message)).with_animation(
+            div().child(::ui::smooth_scroll(message)).with_animation(
                 "validation",
                 motion::enter(140),
                 |v, t| v.opacity(t).relative().top(px((1. - t) * 3.)),
@@ -213,7 +213,7 @@ impl Editor {
                 s.flex_1().child(setup.view(c, compact, preview_layout, cx))
             })
             .when(!unlocking && !protecting && !stamped && compressed.is_none() && !d.detail.is_empty(), |s| {
-                s.child(skaf_ui::smooth_scroll(
+                s.child(::ui::smooth_scroll(
                     div()
                         .id("dialog-detail")
                         .max_h(px(105.))
@@ -252,15 +252,15 @@ impl Editor {
                         .text_color(c.muted)
                         .child(icon("x", 15.));
                     return s.child(
-                        ui::field(i, d.error.is_some(), |input| {
+                        ::ui::field(i, d.error.is_some(), |input| {
                             input
                                 .aria_label("Search documents")
                                 .prefix(icon("search", 15.).text_color(c.muted))
                                 .suffix(close)
                         })
                         .debug_selector(|| "document-search-field".into())
-                        .mx(px(-ui::FIELD_GUTTER))
-                        .mt(px(-ui::FIELD_GUTTER)),
+                        .mx(px(-::ui::FIELD_GUTTER))
+                        .mt(px(-::ui::FIELD_GUTTER)),
                     );
                 }
                 let field = if let Some(max) = d.form.number_limit() {
@@ -269,7 +269,7 @@ impl Editor {
                     } else {
                         "Starting number"
                     };
-                    ui::NumberControl::new(i, label, "")
+                    ::ui::NumberControl::new(i, label, "")
                         .invalid(d.error.is_some())
                         .height(px(if compact { 44. } else { 32. }))
                         .range(1., max as f64, 1.)
@@ -277,9 +277,9 @@ impl Editor {
                         .digits_only()
                         .build()
                 } else {
-                    ui::field(i, d.error.is_some(), |input| {
+                    ::ui::field(i, d.error.is_some(), |input| {
                         if protecting {
-                            ui::input_height(input.aria_label("Password to open the PDF").mask_toggle(), px(32.))
+                            ::ui::input_height(input.aria_label("Password to open the PDF").mask_toggle(), px(32.))
                         } else {
                             input
                                 .when(unlocking, |input| input.mask_toggle())
@@ -291,7 +291,7 @@ impl Editor {
                     return s.child(col().flex_none().mt(px(12.)).pt(px(8.)).gap(px(8.))
                         .border_t_1().border_color(c.line)
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Open password"))
-                        .child(field.m(px(-ui::FIELD_GUTTER)))
+                        .child(field.m(px(-::ui::FIELD_GUTTER)))
                         .child(div().text_size(px(12.)).line_height(px(17.)).text_color(c.muted)
                             .child("The password is required to open this PDF. Save the document to apply protection.")));
                 }
@@ -305,7 +305,7 @@ impl Editor {
                             .line_height(px(18.))
                             .font_weight(FontWeight::MEDIUM)
                             .child("Password")
-                            .child(field.m(px(-ui::FIELD_GUTTER))),
+                            .child(field.m(px(-::ui::FIELD_GUTTER))),
                     );
                 }
                 if let Form::New(settings) = d.form {
@@ -313,7 +313,7 @@ impl Editor {
                     // Consume it here so Return cannot replace the selected page count.
                     let pages = col()
                         .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-                        .child(field.m(px(-ui::FIELD_GUTTER)))
+                        .child(field.m(px(-::ui::FIELD_GUTTER)))
                         .children(validation.take());
                     return s.child(settings.view(pages, c, compact, cx).mt(px(20.)));
                 }
@@ -328,8 +328,8 @@ impl Editor {
                 };
                 s.child(
                     field
-                        .m(px(-ui::FIELD_GUTTER))
-                        .mt(px(gap - ui::FIELD_GUTTER)),
+                        .m(px(-::ui::FIELD_GUTTER))
+                        .mt(px(gap - ::ui::FIELD_GUTTER)),
                 )
             })
             .when(matches!(d.form, Form::QrCode), |s| {
@@ -419,7 +419,7 @@ impl Editor {
                                     Command::ToggleFocusMode => self.focus_mode.is_some(),
                                     _ => false,
                                 };
-                                ui::control(("run", i), title, c)
+                                ::ui::control(("run", i), title, c)
                                     .debug_selector(move || format!("run-{i}"))
                                     .min_h(px(if compact { 44. } else { 36. }))
                                     .w_full()
@@ -451,7 +451,7 @@ impl Editor {
                                     }))
                             }),
                     );
-            body = body.child(skaf_ui::smooth_scroll_with(commands, &d.scroll));
+            body = body.child(::ui::smooth_scroll_with(commands, &d.scroll));
         }
 
         let card = dialog::card(
@@ -481,7 +481,7 @@ impl Editor {
         })
         .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
         .child(if body_scrolls && d.settings.is_none() {
-            skaf_ui::smooth_scroll(body).into_any_element()
+            ::ui::smooth_scroll(body).into_any_element()
         } else {
             body.into_any_element()
         })
@@ -543,7 +543,7 @@ impl Editor {
                 .place(card, viewport, px((1. - progress) * 12.))
         })
         .focus_trap("dialog", &d.scope);
-        let shade = ui::dialog_backdrop(c).when(self.dialog.is_some() && has_close_button, |s| {
+        let shade = ::ui::dialog_backdrop(c).when(self.dialog.is_some() && has_close_button, |s| {
             s.on_click(cx.listener(|editor, _, w, cx| {
                 editor.dispatch(Command::Dismiss, w, cx);
             }))
@@ -557,7 +557,7 @@ impl Editor {
             .justify_center()
             .opacity(progress)
             .when(documents, |s| {
-                s.items_start().pt(px(skaf_ui::chrome::TITLEBAR_HEIGHT))
+                s.items_start().pt(px(::ui::chrome::TITLEBAR_HEIGHT))
             })
             .child(shade)
             .child(card)

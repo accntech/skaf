@@ -45,7 +45,7 @@ impl Editor {
                 )
             };
             let selected = story.map(StoryRef::part) == Some(current);
-            let glyph = ui::icon("panel-bottom", 16.);
+            let glyph = ::ui::icon("panel-bottom", 16.);
             let glyph = if top {
                 glyph.rotate(gpui::radians(std::f32::consts::PI))
             } else {
@@ -103,7 +103,7 @@ impl Editor {
                 "Double-click the top or bottom margin to edit.".into()
             }));
         let option = |id, label, command, checked| {
-            ui::Checkbox::new(
+            ::ui::Checkbox::new(
                 id,
                 label,
                 checked,
@@ -157,7 +157,7 @@ impl Editor {
                 .selected(totals == total)
                 .enabled(enabled)
                 .when(totals == total, |b| {
-                    b.child(ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg))
+                    b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
                 })
                 .flex_1()
                 .min_w_0()
@@ -195,7 +195,7 @@ impl Editor {
                             .flex_1()
                             .min_w_0()
                             .h(px(32.))
-                            .child(ui::icon(symbol, 16.))
+                            .child(::ui::icon(symbol, 16.))
                         }),
                     ),
                 )

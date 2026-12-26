@@ -2,29 +2,25 @@ use super::*;
 
 pub(super) fn set_field_value(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, name: &str, value: &FieldValue) -> Result<(), EditError> {
     let mut set = |doc: &mut craft_pdf::cos::Document, value: &FieldValue| match cx.js.as_mut() {
-        Some(js) => skaf_forms::set_value_with(doc, name, value, js),
-        None => skaf_forms::set_value(doc, name, value),
+        Some(js) => ::forms::set_value_with(doc, name, value, js),
+        None => ::forms::set_value(doc, name, value),
     };
     // A date typed by another of an XFA date field's patterns is kept in the first, before
     // the field's format reads it more loosely (`18OCT16` in a `YYYYMMDD|DDMMMYY` field is
     // the 18th of October 2016, not a day of 2018).
-    let laid_out = skaf_xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
+    let laid_out = ::xfa::xfa_shape(doc).is_some_and(|s| s.laid_out);
     let typed = if laid_out { xfa::typed_date(doc, cx.xfa.as_deref(), name, value) } else { None };
     set(doc, typed.as_ref().unwrap_or(value))?;
     Ok(())
 }
 
-pub(super) fn apply_script_changes(
-    doc: &mut craft_pdf::cos::Document,
-    cx: &mut EditCtx,
-    changes: &[skaf_forms::FieldChange],
-) -> Result<(), EditError> {
+pub(super) fn apply_script_changes(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, changes: &[::forms::FieldChange]) -> Result<(), EditError> {
     match cx.js.as_mut() {
         Some(js) => {
             js.invalidate_field_snapshots();
-            skaf_forms::apply_script_changes(doc, changes, js)?;
+            ::forms::apply_script_changes(doc, changes, js)?;
         }
-        None => skaf_forms::apply_script_changes(doc, changes, &mut skaf_forms::NoScripts)?,
+        None => ::forms::apply_script_changes(doc, changes, &mut ::forms::NoScripts)?,
     }
     Ok(())
 }
@@ -71,13 +67,13 @@ pub(super) fn set_field_image(
         Edit::SetFieldImageTarget { object, .. } => Some(*object),
         _ => None,
     };
-    if object.is_some_and(|object| !skaf_forms::fields(doc).iter().any(|f| f.name == name && f.obj == object)) {
+    if object.is_some_and(|object| !::forms::fields(doc).iter().any(|f| f.name == name && f.obj == object)) {
         return Err(EditError::Invalid("the selected image field is no longer available".into()));
     }
     // As filling a value does: a read-only field keeps its picture.
-    let read_only = |f: &skaf_forms::Field| f.name == name && f.read_only() && object.is_none_or(|object| f.obj == object);
-    if skaf_forms::fields(doc).iter().any(read_only) {
-        return Err(skaf_forms::FormError::ReadOnly(name.to_owned()).into());
+    let read_only = |f: &::forms::Field| f.name == name && f.read_only() && object.is_none_or(|object| f.obj == object);
+    if ::forms::fields(doc).iter().any(read_only) {
+        return Err(::forms::FormError::ReadOnly(name.to_owned()).into());
     }
     let (img, _) = embed_image(doc, name, image)?;
     let px = match &*doc.get(img) {
@@ -88,21 +84,21 @@ pub(super) fn set_field_image(
     // laid-out form shows it from there: so only pictures the layout can show, and only
     // for image fields (a laid-out one carries its SOM path; a static form's field name
     // is its path).
-    let is_xfa = skaf_xfa::read_packets(doc).ok().flatten().is_some();
-    let image_field = is_xfa && skaf_forms::fields(doc).iter().any(|f| f.name == name && f.button == Some(skaf_forms::af::ButtonAction::ImportIcon));
+    let is_xfa = ::xfa::read_packets(doc).ok().flatten().is_some();
+    let image_field = is_xfa && ::forms::fields(doc).iter().any(|f| f.name == name && f.button == Some(::forms::af::ButtonAction::ImportIcon));
     if image_field {
         let Some(content_type) = image_content_type(image) else {
             return Err(EditError::Invalid(format!("{name}: an XFA form keeps a PNG, JPEG, GIF, BMP or TIFF picture; choose one of those")));
         };
-        skaf_forms::set_button_icon_target(doc, name, object, img, px)?;
-        let som = skaf_xfa::fields_by_som(doc).into_iter().find(|(_, n)| n == name).map(|(s, _)| s).unwrap_or_else(|| name.to_owned());
+        ::forms::set_button_icon_target(doc, name, object, img, px)?;
+        let som = ::xfa::fields_by_som(doc).into_iter().find(|(_, n)| n == name).map(|(s, _)| s).unwrap_or_else(|| name.to_owned());
         // Bindings belong to the template and still apply when scripts are disabled.
         let template = cx.xfa.clone().or_else(|| xfa::template(doc));
         let path = match template.as_deref() {
-            Some(tpl) => skaf_xfa::data_path(tpl, &som),
-            None => skaf_xfa::som_to_path(&som),
+            Some(tpl) => ::xfa::data_path(tpl, &som),
+            None => ::xfa::som_to_path(&som),
         };
-        let r = skaf_xfa::write_data_image(doc, &path, content_type, image, cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
+        let r = ::xfa::write_data_image(doc, &path, content_type, image, cx.xfa_datasets).map_err(|e| EditError::Write(e.to_string()))?;
         if !r.written && r.warnings.is_empty() {
             return Err(EditError::Write(format!("{name}: the picture could not be written into the form's data")));
         }
@@ -110,36 +106,36 @@ pub(super) fn set_field_image(
         cx.xfa_out.errors.extend(r.warnings);
         xfa_after_data_change(doc, cx, false)?;
     } else {
-        skaf_forms::set_button_icon_target(doc, name, object, img, px)?;
+        ::forms::set_button_icon_target(doc, name, object, img, px)?;
     }
     Ok(())
 }
 
 pub(super) fn reset_form(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, names: &Option<Vec<String>>) -> Result<(), EditError> {
     if let Some(js) = cx.js.as_mut() {
-        skaf_forms::reset_with_formatting(doc, names.as_deref(), js, !cx.defer_reset_callbacks)?;
+        ::forms::reset_with_formatting(doc, names.as_deref(), js, !cx.defer_reset_callbacks)?;
     } else {
-        skaf_forms::reset(doc, names.as_deref())?;
+        ::forms::reset(doc, names.as_deref())?;
     }
     Ok(())
 }
 
 pub(super) fn duplicate_field(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, name: &str, pages: &[usize]) -> Result<(), EditError> {
-    if skaf_forms::duplicate_field(doc, name, pages)? == 0 {
-        return Err(EditError::Form(skaf_forms::FormError::Invalid(format!("{name} is already on those pages"))));
+    if ::forms::duplicate_field(doc, name, pages)? == 0 {
+        return Err(EditError::Form(::forms::FormError::Invalid(format!("{name} is already on those pages"))));
     }
     invalidate_form_script_snapshot(cx);
     Ok(())
 }
 
 pub(super) fn set_calculation_order(doc: &mut craft_pdf::cos::Document, cx: &mut EditCtx, names: &[String]) -> Result<(), EditError> {
-    skaf_forms::set_calculation_order(doc, names)?;
+    ::forms::set_calculation_order(doc, names)?;
     if let Some(js) = cx.js.as_mut() {
         js.invalidate_calculations();
     }
     match cx.js.as_mut() {
-        Some(js) => skaf_forms::recalculate_with(doc, js)?,
-        None => skaf_forms::recalculate(doc)?,
+        Some(js) => ::forms::recalculate_with(doc, js)?,
+        None => ::forms::recalculate(doc)?,
     };
     Ok(())
 }
@@ -151,13 +147,13 @@ pub(super) fn set_field_script(
     event: &str,
     script: &Option<String>,
 ) -> Result<(), EditError> {
-    skaf_forms::set_field_script(doc, name, event, script.as_deref())?;
+    ::forms::set_field_script(doc, name, event, script.as_deref())?;
     if let Some(js) = cx.js.as_mut() {
         js.invalidate_calculations();
     }
     match cx.js.as_mut() {
-        Some(js) => skaf_forms::recalculate_with(doc, js)?,
-        None => skaf_forms::recalculate(doc)?,
+        Some(js) => ::forms::recalculate_with(doc, js)?,
+        None => ::forms::recalculate(doc)?,
     };
     Ok(())
 }

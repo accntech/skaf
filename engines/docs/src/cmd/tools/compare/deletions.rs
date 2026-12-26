@@ -1,7 +1,7 @@
 //! Normalize the comparison input without accepting insertions, formatting,
 //! or other history. Keep the original revision table for the diff.
 use super::*;
-use skaf_docs_model::{Blocks, PartKind, Row, SectionProps, Table};
+use document::{Blocks, PartKind, Row, SectionProps, Table};
 use std::{
     collections::{HashMap, HashSet},
     ops::Range,
@@ -62,7 +62,7 @@ pub(super) fn collect_object_story_refs(root: &InlineObject, own_part: Option<u3
 
 struct Children<'a> {
     rows: slice::Iter<'a, Row>,
-    cells: slice::Iter<'a, skaf_docs_model::Cell>,
+    cells: slice::Iter<'a, document::Cell>,
     blocks: slice::Iter<'a, Arc<Block>>,
 }
 
@@ -329,7 +329,7 @@ fn normalize_story(root: &mut Blocks, owner: Option<u32>, last: Option<&mut Sect
         Container(&'a mut Blocks, Option<&'a mut SectionProps>),
         Blocks(slice::IterMut<'a, Arc<Block>>),
         Rows(slice::IterMut<'a, Row>),
-        Cells(slice::IterMut<'a, skaf_docs_model::Cell>),
+        Cells(slice::IterMut<'a, document::Cell>),
     }
     let dirty = dirty_tables(root);
     let mut pending = vec![Branch::Container(root, last)];

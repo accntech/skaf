@@ -67,7 +67,7 @@ fn assert_existing(
 #[gpui::test]
 fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let folder = tempfile::tempdir().unwrap();
@@ -206,7 +206,7 @@ fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContex
 #[gpui::test]
 fn new_word_document_cannot_be_saved_as_an_unsupported_type(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let folder = tempfile::tempdir().unwrap();

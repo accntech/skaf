@@ -112,7 +112,7 @@ fn private_use_symbols_use_symbol_font_while_other_scalars_use_text_font() {
 
 fn bitmap(w: u32, h: u32, kind: image::ImageFormat) -> Vec<u8> {
     let img = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(w, h, image::Rgb([25, 68, 201])));
-    skaf_docs_geom::picture::encode_format(&img, kind).unwrap()
+    units::picture::encode_format(&img, kind).unwrap()
 }
 
 #[test]
@@ -138,7 +138,7 @@ fn tiff_jpeg_compression_is_rejected_without_mutating_media() {
     let fields = &mut tagged[directory + 2..directory + 2 + 12 * count];
     let compress = fields.chunks_exact_mut(12).find(|item| item[..2] == 259u16.to_le_bytes()).unwrap();
     compress[8..10].copy_from_slice(&7u16.to_le_bytes());
-    assert_eq!(skaf_docs_render::image_size(&tagged), Some((6, 3)));
+    assert_eq!(page_render::image_size(&tagged), Some((6, 3)));
     let mut s = state("");
     for command in ["insert.picture", "picture.change"] {
         let before = s.doc.media.clone();

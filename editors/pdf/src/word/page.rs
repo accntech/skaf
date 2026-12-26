@@ -61,7 +61,7 @@ fn save_notice(
         )
         .when(can_copy, |bar| {
             let label = "Edit a copy";
-            let button = ui::action_button(
+            let button = ::ui::action_button(
                 "word-edit-copy",
                 label,
                 cx.listener(move |editor, _, w, cx| {
@@ -95,7 +95,7 @@ fn save_notice(
         .when(!read_only, |bar| {
             let label = "Dismiss save notification";
             bar.child(
-                ui::action_button(
+                ::ui::action_button(
                     "word-dismiss-save-notice",
                     label,
                     cx.listener(move |editor, _, w, cx| {
@@ -138,7 +138,7 @@ impl Editor {
             tab.session.set_page_hint(page);
             tab.view.page = page;
         }
-        if opening && !ui::compact_workspace(f32::from(w.viewport_size().width)) {
+        if opening && !crate::ui::compact_workspace(f32::from(w.viewport_size().width)) {
             tab.collapsed_groups.remove("word-header-edit");
             self.dispatch(Command::Word(Action::Panel(DocsPanel::Header)), w, cx);
         }
@@ -318,7 +318,9 @@ impl Editor {
                     .is_some_and(|(story, ..)| story == tab.session.story())
                     && tab.session.sel.drag.end.path.cell().is_some()
                 {
-                    tab.show_table_panel(ui::compact_workspace(f32::from(w.viewport_size().width)));
+                    tab.show_table_panel(crate::ui::compact_workspace(f32::from(
+                        w.viewport_size().width,
+                    )));
                 } else {
                     tab.restore_table_panel();
                 }
@@ -359,7 +361,7 @@ impl Editor {
         let c = self.colors();
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);
-        let compact = ui::compact_workspace(width);
+        let compact = crate::ui::compact_workspace(width);
         let nav_width = if compact { 226. } else { PAGES_WIDTH };
         let focus = self.focus.clone();
         let accepting = self.dialog.is_none() && focus.is_focused(w);
@@ -383,7 +385,7 @@ impl Editor {
             if matches!(tab.panel, DocsPanel::Picture | DocsPanel::TableFormat) && !compact {
                 (width * 0.25).clamp(276., 312.)
             } else {
-                ui::inspector_width(width)
+                crate::ui::inspector_width(width)
             };
         let epoch = tab.input_epoch;
         let tools = tab.inspector && !(compact && tab.panel == DocsPanel::Equation);
@@ -406,8 +408,8 @@ impl Editor {
         let canvas_width = if compact { width } else { width - left - right };
         let resizing = !compact && (left != left_target || right != right_target);
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
-        let chrome = skaf_ui::chrome::TITLEBAR_HEIGHT + skaf_ui::chrome::TOOLBAR_HEIGHT;
-        let body_top = chrome + ui::documents::HEIGHT + notice_height;
+        let chrome = ::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT;
+        let body_top = chrome + crate::ui::documents::HEIGHT + notice_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
         let crop_height = if bottom_crop {
@@ -796,7 +798,7 @@ impl Editor {
             .overflow_hidden()
             .child(div().flex_none().h(px(ruler_height)))
             .child(
-                skaf_ui::smooth_scroll_with(viewport, &tab.scroll).on_input(cx.listener(
+                ::ui::smooth_scroll_with(viewport, &tab.scroll).on_input(cx.listener(
                     move |editor, event: &ScrollEvent, w, cx| {
                         if editor.words.active != Some(id) {
                             return;
@@ -832,7 +834,7 @@ impl Editor {
                         .top(px(ruler_height + 8.))
                         .occlude()
                         .child(
-                            ui::action_button(
+                            ::ui::action_button(
                                 "word-canvas-note-back",
                                 "Back to reference",
                                 cx.listener(|editor, _, w, cx| {

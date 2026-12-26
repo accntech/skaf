@@ -169,7 +169,7 @@ impl Editor {
                     ),
             )
             .child(selection)
-            .child(skaf_ui::smooth_scroll(
+            .child(::ui::smooth_scroll(
                 col()
                     .id("organizer-controls")
                     .flex_1()
@@ -203,7 +203,7 @@ impl Editor {
             .h(px(30.))
             .p_0()
             .rounded(ButtonRounded::None)
-            .rounded_e(ui::surface::CONTROL - px(1.), cx)
+            .rounded_e(::ui::surface::CONTROL - px(1.), cx)
             .child(icon("chevron-down", 15.))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for (label, parity) in [

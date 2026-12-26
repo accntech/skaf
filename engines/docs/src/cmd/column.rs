@@ -2,8 +2,8 @@
 
 use crate::{CmdError, CmdResult, ColumnBlock, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_layout::hit::ColumnSelection;
-use skaf_docs_model::{Block, Document, Paragraph, Pos, edit::Fragment};
+use layout::hit::ColumnSelection;
+use document::{Block, Document, Paragraph, Pos, edit::Fragment};
 
 const LINE_LIMIT: usize = 100_000;
 

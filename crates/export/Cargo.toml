@@ -1,5 +1,5 @@
 [package]
-name = "skaf-export"
+name = "export"
 description = "Export a PDF to HTML, Word (.docx) and RTF from its paragraphs and images"
 version.workspace = true
 edition.workspace = true
@@ -12,13 +12,13 @@ workspace = true
 
 [dependencies]
 base64 = "0.23"
-skaf-docs-rtf = { path = "../docs-rtf" }
-skaf-docs-reader-model.workspace = true
+rtf = { path = "../rtf" }
+document-reader.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-skaf-docs-archive = { path = "../docs-archive" }
-skaf-docs-xml = { version = "0.1.0", path = "../docs-xml" }
-skaf-docs-docx.workspace = true
+archive = { path = "../archive" }
+xml-tree = { version = "0.1.0", path = "../xml-tree" }
+docx.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true
-skaf-docs-model.workspace = true
+document.workspace = true

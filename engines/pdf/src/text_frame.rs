@@ -4,7 +4,7 @@
 use crate::{Edit, EditError, TextBlock, artwork::page_streams};
 use craft_pdf::cos::content::{Matrix, Op, Pieces, serialize_ops};
 use craft_pdf::cos::{Dict, Document, Object, Stream};
-use skaf_edit::objects::TEXT_FRAME_NAME;
+use edit::objects::TEXT_FRAME_NAME;
 
 /// Unscaled PDF user space, measured along the text's own axes.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -61,16 +61,16 @@ fn rewrite_turned(
 ) -> Result<(), EditError> {
     let Edit::EditTextBlock { page, block, text, style } = edit else { return Err(unsupported()) };
     let page = *page;
-    let blocks = skaf_edit::text_blocks(doc, page)?;
+    let blocks = edit::text_blocks(doc, page)?;
     let source = blocks.get(*block).ok_or_else(unsupported)?;
-    let lines = skaf_edit::text_lines(doc, page)?;
-    let positions = |b: &TextBlock, lines: &[skaf_edit::TextLine], shift: usize| {
+    let lines = edit::text_lines(doc, page)?;
+    let positions = |b: &TextBlock, lines: &[edit::TextLine], shift: usize| {
         b.lines.iter().filter_map(|&i| lines.get(i).map(|l| l.first_paint_pos().1 + shift)).collect::<Vec<_>>()
     };
     // The temporary stream adds one operator. Match paint positions as well as
     // words because reading order changes and a page may repeat the same text.
     let shifted = positions(source, &lines, 1);
-    let p = skaf_model::pages(doc).into_iter().nth(page).ok_or_else(unsupported)?;
+    let p = model::pages(doc).into_iter().nth(page).ok_or_else(unsupported)?;
     let current = p.dict.get(b"Contents").ok_or_else(unsupported)?;
     let mut contents = match doc.resolve(current).as_ref() {
         Object::Array(a) => a.clone(),
@@ -82,9 +82,9 @@ fn rewrite_turned(
     let temporary = Object::Stream(Stream::from_raw(Dict::new(), bytes));
     contents.insert(0, temporary.clone());
     let mut working = doc.clone();
-    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).map_err(skaf_edit::EditError::from)?;
-    let blocks = skaf_edit::text_blocks(&working, page)?;
-    let lines = skaf_edit::text_lines(&working, page)?;
+    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), Object::Array(contents))).map_err(edit::EditError::from)?;
+    let blocks = edit::text_blocks(&working, page)?;
+    let lines = edit::text_lines(&working, page)?;
     let block = blocks
         .iter()
         .position(|b| b.rotation.abs() < 0.001 && b.editor_text == source.editor_text && positions(b, &lines, 0) == shifted)
@@ -98,7 +98,7 @@ fn rewrite_turned(
         return Err(unsupported());
     }
     let restored = if entries.len() == 2 { entries[1].clone() } else { Object::Array(entries[1..].to_vec()) };
-    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), restored)).map_err(skaf_edit::EditError::from)?;
+    working.update_dict(p.obj, |d| d.set(b"Contents".to_vec(), restored)).map_err(edit::EditError::from)?;
     *doc = working;
     Ok(())
 }
@@ -255,7 +255,7 @@ pub(crate) fn move_frames(doc: &mut Document, page: usize, selected: &[usize], [
     if !may_have_text_frames(data) {
         return Ok(());
     }
-    let blocks = skaf_edit::text_blocks(doc, page)?;
+    let blocks = edit::text_blocks(doc, page)?;
     let markers = frame_markers(doc, page, &blocks, data);
     let mut patches = std::collections::BTreeMap::new();
     for &index in selected {
@@ -283,7 +283,7 @@ pub(crate) fn move_frames(doc: &mut Document, page: usize, selected: &[usize], [
 }
 
 fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8]) -> Vec<Option<(TextFrame, std::ops::Range<usize>)>> {
-    let Ok(lines) = skaf_edit::text_lines(doc, page) else { return vec![] };
+    let Ok(lines) = edit::text_lines(doc, page) else { return vec![] };
     let mut starts = blocks.iter().enumerate().filter_map(|(i, b)| Some((lines.get(*b.lines.first()?)?.first_paint_pos().1, i))).collect::<Vec<_>>();
     starts.sort_unstable();
     let mut starts = starts.into_iter().peekable();
@@ -313,7 +313,7 @@ fn frame_markers(doc: &Document, page: usize, blocks: &[TextBlock], data: &[u8])
 mod tests {
     use super::*;
     use crate::{AddedText, BlockStyle, ParagraphRequest, Session};
-    use skaf_testkit::Pdf;
+    use testkit::Pdf;
 
     #[test]
     fn frame_marker_uses_the_skaf_name() {

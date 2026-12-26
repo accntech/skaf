@@ -1,10 +1,10 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_layout::Placed;
-use skaf_docs_model::{
+use document::{
     Document, Table,
     props::TextDirection::{self, Down, Horizontal, Up},
 };
+use layout::Placed;
+use serde_json::Value;
 fn act(edit: &mut Session, id: &str) -> Value {
     run(edit, id, json!({}))
 }
@@ -104,7 +104,7 @@ fn single_page_handles_match_the_pointer_targets() {
     let (_, x, y) = table_mouse::corner(&layout, story, &key).unwrap();
     assert!(pickup.right() <= x && pickup.bottom() <= y);
     assert!(resize.x > pickup.right() && resize.y > pickup.bottom());
-    let center = |r: skaf_docs_geom::Rect| (r.x + r.w / 2., r.y + r.h / 2.);
+    let center = |r: units::Rect| (r.x + r.w / 2., r.y + r.h / 2.);
     let (x, y) = center(pickup);
     let target = table_mouse::handle_table(&layout, &edit.doc, story, 0, x, y, 4.).unwrap();
     assert_eq!(table_mouse::handle(&target), pickup);

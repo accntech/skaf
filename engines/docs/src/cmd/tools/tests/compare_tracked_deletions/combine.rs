@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::para::{PTabAlign, PTabBase, Run};
+use document::para::{PTabAlign, PTabBase, Run};
 
 fn combine(a: &Document, b: &Document, level: &str) -> Session {
     run_command(a, b, "review.combine", json!({"level": level}), false, false).0

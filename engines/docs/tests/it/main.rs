@@ -1,31 +1,31 @@
 //! Integration checks grouped by the format or editing contract they exercise.
-mod content_controls;
-mod comment_ids;
 mod comment_anchors;
-mod macro_packages;
-mod three_column_headers;
+mod comment_ids;
+mod content_controls;
 mod date_fields;
+mod macro_packages;
 mod ref_paragraph_numbers;
+mod three_column_headers;
 
-mod odt_objects;
-mod odt_toc;
 mod odt_charts;
 mod odt_fields;
-mod odt_password;
 mod odt_forms;
+mod odt_objects;
+mod odt_password;
+mod odt_toc;
 mod recovery_format;
 
 // These suites exercise native path handling.
 #[cfg(not(target_arch = "wasm32"))]
-mod safe_save;
-#[cfg(not(target_arch = "wasm32"))]
 mod odt_sections;
 #[cfg(not(target_arch = "wasm32"))]
 mod rtf_sections;
+#[cfg(not(target_arch = "wasm32"))]
+mod safe_save;
 
+use document::{Document, StoryRef};
 use serde_json::json;
 use skaf_docs_engine::{Session, io};
-use skaf_docs_model::{Document, StoryRef};
 
 fn check_bold_range(file: &str, word: &str, source: &str) {
     let mut book = Session::new(Document::from_text(source));

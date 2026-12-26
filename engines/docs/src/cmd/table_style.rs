@@ -4,9 +4,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_docs_model::Block;
-use skaf_docs_model::props::{Align, Border, BorderStyle, Borders, Rgb, TextColor, Underline, VAlign};
-use skaf_docs_model::styles::{PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps, is_normal_table_name};
+use document::Block;
+use document::props::{Align, Border, BorderStyle, Borders, Rgb, TextColor, Underline, VAlign};
+use document::styles::{PartFormat, Style, StyleKind, TablePart, TableStyleParts, TableStyleProps, is_normal_table_name};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 

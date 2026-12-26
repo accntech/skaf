@@ -3,7 +3,7 @@ use super::{
     CmdError, CmdResult, NumRef, Pos, Selection, Session, Value, autoformat as auto, delete_selection, sel_result, split_para, type_text, unicode,
 };
 use crate::cmd::{controls, para, tools};
-use skaf_docs_model::{Document, Path};
+use document::{Document, Path};
 
 pub const MAX_TYPED_PARAGRAPHS: usize = 10_000;
 

@@ -356,7 +356,7 @@ impl Definition {
                     .child(labeled("Number format", &draft.text).flex_1())
                     .child(
                         col().w(px(94.)).child(caption("Start at")).child(
-                            ui::NumberControl::new(start, "Start at", "")
+                            ::ui::NumberControl::new(start, "Start at", "")
                                 .height(px(28.))
                                 .range(0., 32767., 1.)
                                 .fallback(1.)

@@ -3,17 +3,17 @@ use crate::{
     io::{self, ExportOptions},
     strict,
 };
-use skaf_docs_layout::{DocLayout, LayoutCache, LayoutOptions, StrictOutput};
-use skaf_docs_model::{Document, Rgb, SectionProps, chart::ChartType, graphic::GraphicKind, para::InlineObject};
-use skaf_docs_render::RenderOptions;
+use document::{Document, Rgb, SectionProps, chart::ChartType, graphic::GraphicKind, para::InlineObject};
+use layout::{DocLayout, LayoutCache, LayoutOptions, StrictOutput};
+use page_render::RenderOptions;
 use std::{borrow::Cow, sync::Arc};
 
 pub fn open(ext: &str, bytes: &[u8], page: &SectionProps) -> Option<Result<Document, String>> {
     let opened = match ext {
-        "doc" | "dot" => skaf_docs_docbin::read(bytes).map_err(|err| err.to_string()),
-        "xml" => skaf_docs_docx::read_xml(bytes).map_err(|err| err.to_string()),
+        "doc" | "dot" => docbin::read(bytes).map_err(|err| err.to_string()),
+        "xml" => docx::read_xml(bytes).map_err(|err| err.to_string()),
         "docm" | "docx" | "dotm" | "dotx" => io::read_docx(bytes, None).map_err(|err| err.to_string()),
-        _ => skaf_docs_formats::import_on(ext, bytes, page)?.map(|mut doc| {
+        _ => formats::import_on(ext, bytes, page)?.map(|mut doc| {
             let fixed_sizes = matches!(ext, "odt" | "ott" | "fodt");
             if !fixed_sizes {
                 io::fit_pictures(&mut doc);
@@ -72,20 +72,20 @@ pub fn save(ext: &str, doc: &Document, opts: &ExportOptions) -> Option<Result<Ve
         "pdf" => export_pdf(doc, opts, |_| {}),
         "png" => render_png(doc, 0, 2., opts),
         "xml" => {
-            let writer = if opts.word2003 { skaf_docs_docx::write_wordml2003 } else { skaf_docs_docx::write_flat };
+            let writer = if opts.word2003 { docx::write_wordml2003 } else { docx::write_flat };
             writer(doc).map_err(|err| err.to_string())
         }
         _ => {
-            if let Some(kind) = skaf_docs_docx::Flavor::from_ext(ext) {
-                let write = if opts.flatten_radio_controls { skaf_docs_docx::write_as_flattening_radios } else { skaf_docs_docx::write_as };
+            if let Some(kind) = docx::Flavor::from_ext(ext) {
+                let write = if opts.flatten_radio_controls { docx::write_as_flattening_radios } else { docx::write_as };
                 write(doc, kind).map_err(|err| err.to_string())
             } else {
                 let source = match ext {
                     "html" | "htm" | "rtf" | "xhtml" => chart_images(doc),
                     _ => Cow::Borrowed(doc),
                 };
-                let flags = skaf_docs_formats::ExportOptions { comments: opts.comments && opts.markup };
-                return skaf_docs_formats::export_with(ext, &source, &flags);
+                let flags = formats::ExportOptions { comments: opts.comments && opts.markup };
+                return formats::export_with(ext, &source, &flags);
             }
         }
     };
@@ -107,10 +107,10 @@ fn chart_images(original: &Document) -> Cow<'_, Document> {
     let options = RenderOptions::default();
     copy.objects_mut(&raster_candidate, &mut |obj| {
         let InlineObject::Graphic { w, h, alt, float, graphic } = obj else { return };
-        let bounds = skaf_docs_geom::Rect::new(0., 0., *w, *h);
-        let draw = skaf_docs_layout::display::graphic_draws(original, graphic, bounds, 1.);
+        let bounds = units::Rect::new(0., 0., *w, *h);
+        let draw = layout::display::graphic_draws(original, graphic, bounds, 1.);
         let density = (1024.0 / w.max(*h)).min(2.0);
-        let bytes = skaf_docs_render::render_items(original, &draw, bounds, density, &options).into_png();
+        let bytes = page_render::render_items(original, &draw, bounds, density, &options).into_png();
         if bytes.is_empty() {
             return;
         }
@@ -130,7 +130,7 @@ fn chart_images(original: &Document) -> Cow<'_, Document> {
 }
 
 fn prepare_pdf(mut source: Cow<'_, Document>) -> Cow<'_, Document> {
-    if !skaf_docs_pdf::reads_as_date(&source.core.created) {
+    if !pdf_export::reads_as_date(&source.core.created) {
         source.to_mut().core.created = crate::cmd::saved_iso();
     }
     source
@@ -169,7 +169,7 @@ pub fn render_png(doc: &Document, page: usize, scale: f32, opts: &ExportOptions)
         hide_marked: opts.revisions.hidden_deletions(),
         ..LayoutOptions::default()
     };
-    let pages = skaf_docs_layout::layout(source, &mut LayoutCache::new(), &page_options);
+    let pages = layout::layout(source, &mut LayoutCache::new(), &page_options);
     let Some(selected) = pages.pages.get(page) else { return Err(format!("no page {}", page.saturating_add(1))) };
     let render = page_image_options(opts);
     if opts.strict {
@@ -178,13 +178,13 @@ pub fn render_png(doc: &Document, page: usize, scale: f32, opts: &ExportOptions)
             return Err(issues.refusal());
         }
     }
-    Ok(skaf_docs_render::render_page(source, selected, scale, &render).into_png())
+    Ok(page_render::render_page(source, selected, scale, &render).into_png())
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use skaf_docs_model::{Paragraph, PartKind, para_block};
+    use document::{Paragraph, PartKind, para_block};
 
     pub(crate) fn new_york(instant: u64) -> i64 {
         match instant {
@@ -231,7 +231,7 @@ pub(crate) mod tests {
         let mut file = Document::from_text("Body text");
         let mut header = Paragraph::new();
         let bitmap = image::RgbaImage::from_pixel(8, 6, image::Rgba([67, 51, 206, 255]));
-        let data = skaf_docs_geom::picture::encode_format(&bitmap.into(), image::ImageFormat::Png).expect("PNG fixture");
+        let data = units::picture::encode_format(&bitmap.into(), image::ImageFormat::Png).expect("PNG fixture");
         let logo = InlineObject::Image {
             alt: "Logo".into(),
             float: Default::default(),
@@ -249,8 +249,8 @@ pub(crate) mod tests {
         assert!(!options.display.dim_header);
         assert_eq!(settings.revisions, options.display.revisions);
         let expected = render_png(&file, 0, 1., &settings)?;
-        let layout = skaf_docs_layout::layout(&file, &mut LayoutCache::new(), &LayoutOptions::default());
-        let draw = |opts: &RenderOptions| skaf_docs_render::render_page(&file, &layout.pages[0], 1., opts).to_png();
+        let layout = layout::layout(&file, &mut LayoutCache::new(), &LayoutOptions::default());
+        let draw = |opts: &RenderOptions| page_render::render_page(&file, &layout.pages[0], 1., opts).to_png();
         assert_eq!(draw(&options), expected);
         assert_ne!(draw(&RenderOptions::default()), expected);
         Ok(())

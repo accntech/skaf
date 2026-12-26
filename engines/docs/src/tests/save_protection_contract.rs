@@ -18,7 +18,7 @@ fn password_protected_packages_authenticate_on_reopen_and_preserve_password_acro
     let phrase = "Inventory report";
     let mut edit = initial(phrase);
     assert_eq!(run(&mut edit, "file.save", json!({"path":path,"password":PASSWORD}))["encrypted"], true);
-    assert!(skaf_docs_docx::is_encrypted(&fs::read(&file).unwrap()));
+    assert!(docx::is_encrypted(&fs::read(&file).unwrap()));
     assert!(edit.run("file.save", &json!({"path":folder.join("record.txt").to_string_lossy(),"password":PASSWORD})).is_err());
     let mut reopen = initial("Existing workspace");
     for (args, predicate) in [

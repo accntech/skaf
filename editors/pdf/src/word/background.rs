@@ -1,5 +1,6 @@
 //! Page color and page border controls use the document commands for save and undo.
 use super::*;
+use ::ui::surface::SurfaceExt as _;
 use font_color::{STANDARD, custom_value, ink, theme_row, unpack};
 use gpui_component::{
     Sizable as _,
@@ -14,7 +15,6 @@ use skaf_docs::{
     },
     layout::{page_art, page_border},
 };
-use ui::surface::SurfaceExt as _;
 
 const PAGE_COLOR: &str = "design.pageColor";
 const PAGE_BORDERS: &str = "design.pageBorders";
@@ -367,7 +367,7 @@ impl Editor {
         let theme = &tab.session.doc.settings.theme_colors;
         let mut selection = current;
         let mut swatch = |group: &'static str, index: usize, label: String, color: Rgb| {
-            ui::action_button(
+            ::ui::action_button(
                 SharedString::from(format!("{key}-{group}-{index}")),
                 label.clone(),
                 cx.listener(move |editor, _, w, cx| {
@@ -431,22 +431,22 @@ impl Editor {
                 .gap(px(5.))
                 .child(
                     div().flex_1().min_w_0().child(
-                        ui::field(&input, candidate.is_none(), |input| {
-                            ui::input_height(
+                        ::ui::field(&input, candidate.is_none(), |input| {
+                            ::ui::input_height(
                                 input
                                     .small()
                                     .aria_label(color_label)
-                                    .prefix(ui::inspector::hex_prefix(candidate.map(ink), c))
+                                    .prefix(::ui::inspector::hex_prefix(candidate.map(ink), c))
                                     .disabled(!enabled),
                                 px(32.),
                             )
                         })
-                        .m(px(-ui::FIELD_GUTTER)),
+                        .m(px(-::ui::FIELD_GUTTER)),
                     ),
                 )
                 .when(target == ColorTarget::Page, |row| {
                     row.child(
-                        ui::action_button(
+                        ::ui::action_button(
                             SharedString::from(format!("{key}-use-custom")),
                             "Apply custom color",
                             cx.listener(move |editor, _, w, cx| {
@@ -469,7 +469,7 @@ impl Editor {
                 })
         } else {
             row().child(
-                ui::action_button(
+                ::ui::action_button(
                     SharedString::from(format!("{key}-custom")),
                     "More colors",
                     cx.listener(move |editor, _, w, cx| {
@@ -499,7 +499,7 @@ impl Editor {
                         .gap(px(6.))
                         .px(px(8.))
                         .text_size(px(12.))
-                        .child(ui::inspector::palette_swatch(
+                        .child(::ui::inspector::palette_swatch(
                             current.map_or(rgb(0), ink),
                             px(16.),
                             false,
@@ -508,7 +508,7 @@ impl Editor {
                             || "Automatic".into(),
                             |color| format!("#{}", color.hex()),
                         )))
-                        .child(ui::icon("palette", 15.).text_color(c.muted)),
+                        .child(::ui::icon("palette", 15.).text_color(c.muted)),
                 }),
             )
         };
@@ -518,7 +518,7 @@ impl Editor {
                 .gap(px(6.))
                 .child(
                     row().gap(px(4.)).child(picker.flex_1().min_w_0()).child(
-                        ui::action_button(
+                        ::ui::action_button(
                             "word-page-border-automatic",
                             "Automatic border color",
                             cx.listener(move |editor, _, w, cx| {
@@ -553,7 +553,7 @@ impl Editor {
                 .h(px(32.))
                 .gap(px(6.))
                 .when_some(current, |row, color| {
-                    row.child(ui::inspector::palette_swatch(ink(color), px(18.), false))
+                    row.child(::ui::inspector::palette_swatch(ink(color), px(18.), false))
                 })
                 .child(
                     div()
@@ -564,7 +564,7 @@ impl Editor {
                         .child(current_color),
                 )
                 .child(
-                    ui::action_button(
+                    ::ui::action_button(
                         "word-page-color-none",
                         "No color",
                         cx.listener(move |editor, _, w, cx| {
@@ -662,7 +662,7 @@ impl Editor {
             options
                 .control(key, label, false, BorderEdit::Browse(destination))
                 .gap(px(5.))
-                .child(ui::icon(icon, 16.))
+                .child(::ui::icon(icon, 16.))
                 .child(label)
         });
         let choices = match gallery {
@@ -680,7 +680,7 @@ impl Editor {
             Gallery::Art(page) => options.gallery(page, draft.art, c),
         };
         let weight = options.weight(draft, c);
-        let selector = ui::tabs::segmented(
+        let selector = ::ui::tabs::segmented(
             ("word-page-border-tabs", id.map_or(0, |id| id.0)),
             "Border gallery",
             usize::from(matches!(gallery, Gallery::Art(_))),
@@ -712,7 +712,7 @@ impl Editor {
             .child(selector)
             .child(
                 col()
-                    .squircle_frame(ui::surface::CONTROL, c.bg, c.line)
+                    .squircle_frame(::ui::surface::CONTROL, c.bg, c.line)
                     .p(px(3.))
                     .child(choices),
             );
@@ -744,7 +744,7 @@ impl Editor {
         ]
         .map(|(s, icon, label)| {
             let key = format!("word-page-border-scope-{}", s.key());
-            ui::action_button(
+            ::ui::action_button(
                 SharedString::from(key.clone()),
                 label.clone(),
                 cx.listener(move |editor, _, _, cx| {
@@ -760,7 +760,7 @@ impl Editor {
             .enabled(enabled)
             .tip(label.clone())
             .gap(px(4.))
-            .child(ui::icon(icon, 15.))
+            .child(::ui::icon(icon, 15.))
             .child(div().min_w_0().truncate().child(label))
         });
         col()
@@ -771,7 +771,7 @@ impl Editor {
             .py(px(8.))
             .gap(px(6.))
             .child(heading("Apply to", c))
-            .child(ui::tabs::segmented(
+            .child(::ui::tabs::segmented(
                 ("word-page-border-scope", id.map_or(0, |id| id.0)),
                 "Apply to",
                 usize::from(scope == Scope::Document),
@@ -896,7 +896,7 @@ impl BorderButtons<'_, '_> {
             WIDTHS
         };
         let width = draft.pen.metrics.width;
-        let picker = ui::Button::new("word-page-border-width", "Border weight")
+        let picker = ::ui::Button::new("word-page-border-width", "Border weight")
             .debug_selector(|| "word-page-border-width".into())
             .reveal_on_focus(&self.tab.inspector_scroll)
             .enabled(self.enabled)
@@ -906,9 +906,9 @@ impl BorderButtons<'_, '_> {
             .px(px(8.))
             .gap(px(6.))
             .text_size(px(12.))
-            .child(ui::icon("scale", 15.).text_color(c.muted))
+            .child(::ui::icon("scale", 15.).text_color(c.muted))
             .child(div().flex_1().child(format!("{width} pt")))
-            .child(ui::icon("chevron-down", 12.))
+            .child(::ui::icon("chevron-down", 12.))
             .choice_menu(move |menu, _, _| {
                 let mut menu = menu.accessibility_label("Border weight");
                 for &value in widths {
@@ -938,11 +938,11 @@ impl BorderButtons<'_, '_> {
         symbol: &str,
         selected: bool,
         edit: BorderEdit,
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let label = label.into();
         self.control(key, label.clone(), selected, edit)
             .tip(label)
-            .child(ui::icon(symbol, 19.))
+            .child(::ui::icon(symbol, 19.))
     }
 
     fn control(
@@ -951,9 +951,9 @@ impl BorderButtons<'_, '_> {
         label: impl Into<SharedString>,
         selected: bool,
         edit: BorderEdit,
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let id = self.id;
-        ui::action_button(
+        ::ui::action_button(
             SharedString::from(format!("word-page-border-{key}")),
             label,
             self.cx

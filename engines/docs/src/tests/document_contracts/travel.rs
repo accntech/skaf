@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Paragraph, PartKind, Path, Revision, RevisionKind, para_block, props::LineSpacing};
+use document::{Paragraph, PartKind, Path, Revision, RevisionKind, para_block, props::LineSpacing};
 
 fn lines() -> Session {
     Session::new(Document::from_text(&"May\n".repeat(175)))
@@ -97,7 +97,7 @@ fn rename(e: &mut Session, count: u32) {
     assert_eq!(changed["replaced"], count);
 }
 fn story(e: &Session, key: StoryRef) -> String {
-    e.doc.para_at(&Pos::new(key, Path::top(0), 0)).unwrap().text.replace(skaf_docs_model::para::OBJ, "")
+    e.doc.para_at(&Pos::new(key, Path::top(0), 0)).unwrap().text.replace(document::para::OBJ, "")
 }
 
 #[test]
@@ -182,7 +182,7 @@ fn resolving_a_whole_section_does_not_restyle_its_successor() {
         let p = e.doc.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
         p.section = Some(Box::new(prior));
         p.props.indent_left = Some(18.);
-        let tag = |c: &mut skaf_docs_model::CharProps| if id == "review.acceptAll" { c.del = Some(0) } else { c.ins = Some(0) };
+        let tag = |c: &mut document::CharProps| if id == "review.acceptAll" { c.del = Some(0) } else { c.ins = Some(0) };
         p.format(0, p.len(), &tag).unwrap();
         tag(&mut p.mark);
         assert_eq!(e.doc.sections().len(), 2);

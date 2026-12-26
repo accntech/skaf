@@ -1,8 +1,8 @@
 //! Exercise paragraph direction, visual movement and complex-script formatting through editor commands.
 
 use crate::{Selection, Session};
+use document::{Document, Paragraph, Path, Pos, StoryRef, props::Align};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Paragraph, Path, Pos, StoryRef, props::Align};
 use std::sync::Arc;
 
 fn edit(editor: &mut Session, action: &str, options: Value) -> Value {
@@ -337,8 +337,8 @@ fn sorani_typing_autodetects_rtl_and_keeps_the_caret_toward_the_right_margin() {
 
 fn saved_run_directions(doc: &Session) -> Vec<(bool, String)> {
     let bytes = crate::io::save_bytes("sample.docx", &doc.doc).unwrap();
-    let limits = skaf_docs_archive::Limits::new(1000, 16 << 20);
-    let raw = skaf_docs_archive::Archive::open(&bytes, limits).unwrap().read("word/document.xml", 4 << 20).unwrap().unwrap();
+    let limits = archive::Limits::new(1000, 16 << 20);
+    let raw = archive::Archive::open(&bytes, limits).unwrap().read("word/document.xml", 4 << 20).unwrap().unwrap();
     let xml = std::str::from_utf8(&raw).unwrap();
     let body = xml.split_once("<w:body>").unwrap().1;
     let first = body.split_once("</w:p>").unwrap().0;

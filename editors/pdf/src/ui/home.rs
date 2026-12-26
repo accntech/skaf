@@ -1,6 +1,6 @@
 use super::*;
+use ::ui::home::{self, Format};
 use skaf_pdf_engine::OfficeKind;
-use skaf_ui::home::{self, Format};
 
 pub(crate) fn recent_icon(name: &str, missing: bool, c: Colors) -> gpui_component::Icon {
     let format = match OfficeKind::for_filename(name) {
@@ -79,7 +79,7 @@ impl Editor {
         } else {
             self.recent_files(compact, cx)
         };
-        root.child(skaf_ui::smooth_scroll(
+        root.child(::ui::smooth_scroll(
             col()
                 .id("home-content")
                 .flex_1()

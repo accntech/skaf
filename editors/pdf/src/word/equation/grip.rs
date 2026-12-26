@@ -329,7 +329,7 @@ impl WordTab {
         let top = px((frame.top + frame.height / 2.) * scale) - hit_size / 2.;
         let group = "word-equation-grip";
         let id = (group, page);
-        let focus = ui::surface::focus_handle(id.into(), w, cx).tab_stop(true);
+        let focus = ::ui::surface::focus_handle(id.into(), w, cx).tab_stop(true);
         let clicked = source.clone();
         overlays.push(
             div()
@@ -352,7 +352,9 @@ impl WordTab {
                 .text_color(accent)
                 .cursor(CursorStyle::OpenHand)
                 .focus_visible(move |s| s.border_color(accent))
-                .tooltip(|_, cx| ui::tooltip("Drag to move the equation or drop it into text", cx))
+                .tooltip(|_, cx| {
+                    ::ui::tooltip("Drag to move the equation or drop it into text", cx)
+                })
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |editor, event: &MouseDownEvent, w, cx| {

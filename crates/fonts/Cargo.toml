@@ -1,5 +1,5 @@
 [package]
-name = "skaf-fonts"
+name = "fonts"
 description = "Font metrics and text encoding helpers for generated appearances (standard fonts, WinAnsi)"
 version.workspace = true
 edition.workspace = true

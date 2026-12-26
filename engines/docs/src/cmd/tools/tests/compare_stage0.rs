@@ -1,6 +1,6 @@
 //! Comparison contracts for plain replacements and formatted revisions.
 use super::*;
-use skaf_docs_model::{Path as BlockPath, para::Run};
+use document::{Path as BlockPath, para::Run};
 
 const LINK: &str = "https://example.org/docs";
 

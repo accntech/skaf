@@ -11,23 +11,23 @@
 //! The note icons are Skaf's own drawings (clean-room.md and licences.md). Text boxes use a standard text
 //! font with WinAnsi encoding: Helvetica, or the face their `/DA` or `/DS` asks for
 //! ([`crate::text_style`]), and draw Thai from the craft-fonts Thai face as Type 3 glyphs
-//! (`skaf_fonts::shaped_text`, the writer Add text uses); lines break at that face's
+//! (`fonts::shaped_text`, the writer Add text uses); lines break at that face's
 //! standard-14 widths and the Thai face's shaped advances (no other font program is bundled).
 
 use std::fmt::Write;
 
 use craft_pdf::cos::{Dict, ObjRef, Object, PdfString, Stream};
-use skaf_fonts::shaped_text;
-use skaf_fonts::{first_undrawable, literal, win_ansi, wrap_with};
+use fonts::shaped_text;
+use fonts::{first_undrawable, literal, win_ansi, wrap_with};
 
 /// The width of `text` at `size` as appearances draw it: Helvetica, with Thai shaped in the Thai
 /// face that text boxes draw it with.
 pub fn text_width(text: &str, size: f64) -> f64 {
-    text_width_in(skaf_fonts::Std14::Helvetica, text, size)
+    text_width_in(fonts::Std14::Helvetica, text, size)
 }
 
 /// [`text_width`] in the standard `face` a text box draws its other text in.
-pub fn text_width_in(face: skaf_fonts::Std14, text: &str, size: f64) -> f64 {
+pub fn text_width_in(face: fonts::Std14, text: &str, size: f64) -> f64 {
     shaped_text::thai_width(text, size, |s, size| face.text_width(s, size))
 }
 
@@ -312,7 +312,7 @@ fn nums(d: &Dict, key: &[u8]) -> Option<Vec<f64>> {
 }
 
 /// The usable `/QuadPoints` quads, by the rule redaction apply reads them with
-/// ([`skaf_geom::quad_points::usable_quads`]): a malformed or non-finite quad is not drawn (it
+/// ([`geom::quad_points::usable_quads`]): a malformed or non-finite quad is not drawn (it
 /// would write `NaN` into the stream) and the others still are. The array and its entries are
 /// resolved first, as the other readers resolve them, so an indirect quad is drawn too. `None`
 /// when none is usable.
@@ -321,7 +321,7 @@ fn quads(context: &AppearanceContext<'_>) -> Option<Vec<[f64; 8]>> {
     let quads = crate::lookup::read_value(doc, context.dict.get(b"QuadPoints")?, |array| {
         let values = array.as_array()?;
         let values = values.iter().map(|value| crate::lookup::read_value(doc, value, Object::as_f64));
-        Some(skaf_geom::quad_points::usable_quads(values))
+        Some(geom::quad_points::usable_quads(values))
     })?;
     (!quads.is_empty()).then_some(quads)
 }
@@ -615,12 +615,12 @@ pub fn undrawable_text(d: &Dict) -> Option<(&'static str, char)> {
 
 /// `/Font` resources naming `/Helv`: standard Helvetica with WinAnsiEncoding.
 pub(crate) fn helvetica_resource() -> Object {
-    Object::Dict(font_resources(skaf_fonts::Std14::Helvetica))
+    Object::Dict(font_resources(fonts::Std14::Helvetica))
 }
 
 /// `/Font` resources naming one standard face with WinAnsiEncoding, under the resource name
 /// [`crate::text_style::resource_name`] gives it (`/Helv` for Helvetica).
-fn font_resources(face: skaf_fonts::Std14) -> Dict {
+fn font_resources(face: fonts::Std14) -> Dict {
     let font = [
         (b"Type".as_slice(), Object::name("Font")),
         (b"Subtype", Object::name("Type1")),
@@ -700,13 +700,13 @@ impl AppearanceDrawing {
 
 /// Draw the normal appearance of an annotation, or `None` if this subtype/variant isn't supported.
 /// Text the standard fonts can't draw comes out as `?`: [`undrawable_text`] says which, and
-/// [`crate::set_appearance`] marks the annotation with it (`skaf_fonts::UNDRAWN_MARK`).
+/// [`crate::set_appearance`] marks the annotation with it (`fonts::UNDRAWN_MARK`).
 pub fn build(doc: &Document, d: &Dict) -> Option<Stream> {
     build_on_page(doc, d, None)
 }
 
 /// [`build`] for an annotation on a page whose visible region is `page` (`Page::crop` in
-/// skaf-model): a text markup, line, polyline, polygon or ink annotation whose points reach
+/// model): a text markup, line, polyline, polygon or ink annotation whose points reach
 /// past its `/Rect` is drawn through them as far as the page shows ([`point_reach`]), and its
 /// appearance's `/BBox` says how far ([`widened_rect`]). Without a page it is drawn within `/Rect`.
 pub(crate) fn build_on_page(doc: &Document, d: &Dict, page: Option<[f64; 4]>) -> Option<Stream> {
@@ -797,7 +797,7 @@ fn drawn_bounds(doc: &Document, d: &Dict) -> Option<([f64; 4], f64)> {
             if entries.len() / 8 > MAX_MARKUP_QUADS {
                 return None;
             }
-            let quads = skaf_geom::quad_points::usable_quads(entries.iter().map(|x| doc.resolve(x).as_f64()));
+            let quads = geom::quad_points::usable_quads(entries.iter().map(|x| doc.resolve(x).as_f64()));
             if quads.is_empty() {
                 return None;
             }
@@ -1396,13 +1396,13 @@ fn picture_stamp(context: &AppearanceContext<'_>, picture: ObjRef, mut content: 
         bytes.extend(format!("BT\n0.2 0.2 0.2 rg\n/Helv {} Tf\n1 0 0 1 {} {} Tm ", n(size), n(x), n(y)).bytes());
         bytes.extend(literal(&win_ansi(caption)));
         bytes.extend_from_slice(b" Tj\nET\n");
-        resources.set(b"Font".to_vec(), Object::Dict(font_resources(skaf_fonts::Std14::Helvetica)));
+        resources.set(b"Font".to_vec(), Object::Dict(font_resources(fonts::Std14::Helvetica)));
     }
     let pictures = Dict::from_iter([(b"Pic".to_vec(), Object::Ref(picture))]);
     resources.set(b"XObject".to_vec(), Object::Dict(pictures));
     let mut appearance = form(bounds, &bytes, resources);
     if rotation != 0 && (image || caption.is_some()) {
-        let [a, b, c, d, _, _] = skaf_model::view_matrix_for(rotation, [0.0; 4]);
+        let [a, b, c, d, _, _] = model::view_matrix_for(rotation, [0.0; 4]);
         appearance.dict.set(b"Matrix".to_vec(), crate::create::num_array(&[a, b, c, d, 0.0, 0.0]));
     }
     Some(appearance)
@@ -1459,10 +1459,10 @@ fn drawing_frame(rect: [f64; 4], turn: i64) -> Option<([f64; 4], Option<[f64; 6]
     if matches!(turn, 90 | 270) {
         size.swap(0, 1);
     }
-    (size[0] >= 1.0 && size[1] >= 1.0).then(|| ([0.0, 0.0, size[0], size[1]], Some(skaf_model::view_matrix_for(turn, rect))))
+    (size[0] >= 1.0 && size[1] >= 1.0).then(|| ([0.0, 0.0, size[0], size[1]], Some(model::view_matrix_for(turn, rect))))
 }
 
-fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawing, dr_face: Option<skaf_fonts::Std14>) -> Option<Stream> {
+fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawing, dr_face: Option<fonts::Std14>) -> Option<Stream> {
     let d = context.dict;
     let parts = context.parts;
     let rect = context.rect;
@@ -1541,7 +1541,7 @@ fn draw_free_text(context: &AppearanceContext<'_>, mut drawing: AppearanceDrawin
     let width = (right - left - padding * 2.0).max(1.0);
     let rounded = shape != crate::BorderShape::Rectangle;
     let align = if rounded { 1 } else { d.int(b"Q").unwrap_or_default() };
-    let lines = skaf_fonts::wrap_with(&contents, size, width, |text, size| text_width_in(face, text, size));
+    let lines = fonts::wrap_with(&contents, size, width, |text, size| text_width_in(face, text, size));
     let mut fonts = font_resources(face);
     let (rows, shaper) = shaped_text::appearance_lines(&lines, &mut fonts);
     let face_name = crate::text_style::resource_name(face);

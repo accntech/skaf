@@ -2,8 +2,8 @@
 use super::availability::movable_story;
 use super::select::{edit_float, edit_obj, min_size, obj_size, select_object, selected_or_text_box};
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Selection, Session, StoryRef, Value, Wrap, json, p};
-use skaf_docs_layout::{DocLayout, Placed, ViewMode};
-use skaf_docs_model::{
+use layout::{DocLayout, Placed, ViewMode};
+use document::{
     CharProps, Document, Path,
     para::{Anchor, OBJ},
 };
@@ -375,8 +375,8 @@ pub(crate) fn anchor_paragraph(doc: &Document, layout: &DocLayout, page: usize, 
 }
 
 pub(crate) fn nearest_line(layout: &DocLayout, page: usize, y: f32, story: StoryRef) -> Option<Pos> {
-    let items = skaf_docs_layout::hit::page_lines(layout.pages.get(page)?, story);
-    let distance = |line: &skaf_docs_layout::hit::LineHit| {
+    let items = layout::hit::page_lines(layout.pages.get(page)?, story);
+    let distance = |line: &layout::hit::LineHit| {
         if y < line.top { line.top - y } else { (y - line.bottom).max(0.0) }
     };
     let picked = items.iter().filter(|hit| hit.source.path.depth() == 0).min_by(|a, b| distance(a).total_cmp(&distance(b)))?;

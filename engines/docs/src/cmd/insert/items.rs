@@ -2,7 +2,7 @@
 use super::{TextColor, delete_selection, sel_result, type_text, type_text_with_lang};
 use crate::{CmdError, CmdResult, Selection, Session, p};
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     InlineObject, Paragraph, Pos,
     para::PAGE_BREAK,
     para_block,
@@ -91,10 +91,10 @@ pub(super) fn symbol(session: &mut Session, args: &Value) -> CmdResult {
     encoded.sym_font = Some(font.to_owned());
     let mut plain = inherited.clone();
     plain.font = Some(font.to_owned());
-    let symbol_face = skaf_docs_model::symbol_fonts::is_symbol_font(font);
+    let symbol_face = document::symbol_fonts::is_symbol_font(font);
     let uses_symbol = |ch: char| ch <= '\u{ffff}' && (symbol_face || ('\u{f020}'..='\u{f0ff}').contains(&ch));
     let can_batch = !session.doc.settings.track_changes;
-    let ordinary = |ch: char| !ch.is_control() && ch != '\u{2029}' && !skaf_docs_model::bidi::attaches_to_previous(ch);
+    let ordinary = |ch: char| !ch.is_control() && ch != '\u{2029}' && !document::bidi::attaches_to_previous(ch);
     let mut units = text.char_indices().peekable();
     let result = (|| {
         while let Some((start, ch)) = units.next() {

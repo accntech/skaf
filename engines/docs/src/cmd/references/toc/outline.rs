@@ -1,6 +1,6 @@
 use super::super::{Counters, LevelSuffix, NumFormat};
 use super::{FieldCode, Paragraph, Path, Session, StoryRef, heading_style_level, level_range};
-use skaf_docs_model::{Document, InlineObject, ParaProps};
+use document::{Document, InlineObject, ParaProps};
 
 pub(super) struct Entry {
     pub path: Path,
@@ -153,7 +153,7 @@ pub(super) fn scan(editor: &Session, field: &FieldCode, top_only: bool) -> Vec<E
         let token = para.props.numbering.or_else(|| doc.styles.resolve_para(&para.props).numbering);
         let prefix = token.filter(|id| id.num() != 0).and_then(|id| {
             numbering.next_label_indexed(
-                index.get_or_insert_with(|| skaf_docs_model::numbering::NumberingIndex::new(&doc.numbering)),
+                index.get_or_insert_with(|| document::numbering::NumberingIndex::new(&doc.numbering)),
                 id.num(),
                 id.level(),
             )

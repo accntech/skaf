@@ -4,7 +4,7 @@
 use super::find_pattern::{self as pattern, ExpansionBudget, Opts, PARA_MARK, Piece, Quotes, SECT_MARK};
 use crate::{CmdError, Session};
 use regex_automata::{Input, PatternID, meta::Regex, util::syntax};
-use skaf_docs_model::{Paragraph, Path, Pos, StoryRef};
+use document::{Paragraph, Path, Pos, StoryRef};
 use std::{borrow::Cow, ops::Range};
 
 pub(crate) struct Found {
@@ -236,7 +236,7 @@ pub(crate) fn search(s: &Session, story: StoryRef) -> Result<Vec<(Pos, Pos)>, Cm
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::Document;
+    use document::Document;
 
     #[test]
     fn late_clipboard_limit_error_preserves_document_and_selection() {

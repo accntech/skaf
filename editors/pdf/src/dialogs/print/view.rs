@@ -47,8 +47,8 @@ impl Controls<'_> {
         label: impl Into<SharedString>,
         change: impl Fn(&mut Setup) + 'static,
         refresh: bool,
-    ) -> ui::Button {
-        ui::action_button(
+    ) -> ::ui::Button {
+        ::ui::action_button(
             id,
             label,
             self.cx.listener(move |editor, _, w, cx| {
@@ -81,8 +81,8 @@ impl Controls<'_> {
         title: &'static str,
         value: bool,
         change: fn(&mut Setup, bool),
-    ) -> ui::Checkbox {
-        ui::Checkbox::new(
+    ) -> ::ui::Checkbox {
+        ::ui::Checkbox::new(
             id,
             title,
             value,
@@ -162,7 +162,7 @@ impl Controls<'_> {
         let trigger = self.setup.trigger_info(label, self.cx);
         let open = self.setup.picker.as_ref().is_some_and(|p| p.label == label);
         let select = std::rc::Rc::new(select);
-        let button = ui::action_button(
+        let button = ::ui::action_button(
             if printer { "print-destination" } else { label },
             format!("{label}, {value}"),
             self.cx.listener(move |e, _, w, cx| {
@@ -178,7 +178,7 @@ impl Controls<'_> {
         .flex_1()
         .min_w_0()
         .min_h(self.target())
-        .px(skaf_ui::choice::TRIGGER_PADDING)
+        .px(::ui::choice::TRIGGER_PADDING)
         .py(px(5.))
         .gap(px(4.))
         .when(printer, |b| {
@@ -241,8 +241,8 @@ impl Controls<'_> {
     }
 
     fn field(&self, label: &'static str, field: &Entity<InputState>) -> Div {
-        let input = ui::field(field, self.setup.invalid.as_ref() == Some(field), |input| {
-            ui::input_height(input.aria_label(label), self.target())
+        let input = ::ui::field(field, self.setup.invalid.as_ref() == Some(field), |input| {
+            ::ui::input_height(input.aria_label(label), self.target())
         });
         self.field_row(label, field, input)
     }
@@ -264,7 +264,7 @@ impl Controls<'_> {
             _ => unreachable!("Page and sheet ranges take text"),
         };
         let field = self.setup.fields.input(field);
-        let input = ui::NumberControl::new(field, label, unit)
+        let input = ::ui::NumberControl::new(field, label, unit)
             .invalid(self.setup.invalid.as_ref() == Some(field))
             .height(self.target())
             .range(min, max, 1.)
@@ -283,7 +283,7 @@ impl Controls<'_> {
                     .flex_none()
                     .gap(px(8.))
                     .child(self.label(label))
-                    .child(input.flex_1().m(px(-ui::FIELD_GUTTER))),
+                    .child(input.flex_1().m(px(-::ui::FIELD_GUTTER))),
             )
             .when(invalid, |s| {
                 s.child(self.error(self.setup.problem.clone().unwrap_or_default()))
@@ -380,7 +380,7 @@ impl Setup {
             .debug_selector(|| "print-count".into())
             .text_size(px(12.))
             .line_height(px(17.))
-            .child(skaf_ui::smooth_scroll(
+            .child(::ui::smooth_scroll(
                 col()
                     .id("print-summary")
                     .max_h(px(51.))
@@ -458,7 +458,7 @@ impl Setup {
                 row()
                     .flex_none()
                     .gap(px(6.))
-                    .child(skaf_ui::smooth_scroll(
+                    .child(::ui::smooth_scroll(
                         div()
                             .id("print-error")
                             .flex_1()
@@ -470,7 +470,7 @@ impl Setup {
                     ))
                     .when(preview_error, |r| {
                         r.child(
-                            ui::action_button(
+                            ::ui::action_button(
                                 "print-fix",
                                 "Edit settings",
                                 cx.listener(|e, _, w, cx| {

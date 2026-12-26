@@ -51,7 +51,7 @@ with distributions. Run `cargo xtask licenses <output-directory>` at the
 workspace root to generate the desktop notice index. It also covers other
 desktop modules and may include their upstream projects' optional components.
 
-The [proofing library](../../crates/docs-proof) now belongs to this workspace.
+The [proofing library](../../crates/proof) now belongs to this workspace.
 It uses a local English word list and hyphenation index generated from the
 public-domain Moby Hyphenator II. Optional language packs, dictionaries and
 patterns have their own credits.
@@ -126,32 +126,32 @@ continue to write the existing names for block kinds, colors and list styles.
 
 | Package | Local implementation | Remaining dependencies or inherited code |
 | --- | --- | --- |
-| `skaf-docs-archive` | ZIP directory checks, read budgets, part access and output | zip and flate2 |
-| `skaf-docs-compound` | Compound storage preflight, bounded stream access and writing | cfb and uuid |
-| `skaf-docs-office` | Password-protected Word files, package integrity checks and editing restrictions | RustCrypto and local compound storage |
-| `skaf-docs-opc` | Office package parts, relationships and content types | Local archive and XML readers |
-| `skaf-docs-xml` | Namespace handling, limited pull and tree readers, streaming and XML output | quick-xml tokenizer |
-| `skaf-docs-proof` | Spelling, grammar, language packs, dictionary loading and hyphenation | Optional language data, Unicode and encoding libraries |
-| `skaf-docs-docbin` | Word 6, 95 and 97–2003 streams, text boxes, tables, sections, fields, tracked changes, drawings and embedded objects | The local import model and compound storage. Unsupported records return an error. |
-| `skaf-docs-docx` | WordprocessingML, styles, fields, controls, review markup, charts, diagrams, Word 2003 XML and Flat OPC | The local import model. Some packages support only an unchanged copy. |
-| `skaf-docs-drawing` | DrawingML colors, geometry formulas and paths | Shared directly by the editor and the Word reader |
-| `skaf-docs-flow` | Shared paragraphs, tables, lists, inline content, images and conversion to and from reader records | Local reader schema |
-| `skaf-docs-metafile` | WMF, EMF and EMF+ decoding for document rendering | Some composite paths, embedded files and image effects have limited support |
-| `skaf-docs-odf` | OpenDocument package handling, text import and export, and password protection | Local Flow records, RustCrypto, and limited support for custom extensions |
-| `skaf-docs-rtf` | RTF text, formatting, pictures, lists, notes and nested tables | Partial support for drawing shapes and dynamic fields |
-| `skaf-docs-geom` | Geometry, regions, image probing, DIB handling and raster budgets | Third-party decoders and image assets |
-| `skaf-docs-formats` | Text, Markdown, LaTeX, HTML, web archives, spreadsheet recipient lists, media sizing, colors and list helpers | Local Flow, RTF and OpenDocument crates |
-| `skaf-docs-fonts` | Face ownership, catalog, user fonts, shaping, bounded font caches, OpenType math and color | Font assets and third-party font libraries |
-| `skaf-docs-equations` | Office Math, MathML and LaTeX text conversion | Uses the editor’s equation types and linear notation parser |
-| `skaf-docs-model` | Character, paragraph and table properties, SmartArt, WordArt, settings, storage preflight, table operations, review data, IME mapping, EQ fields, graphics, charts, connectors, collation, content controls, fills, image effects, style inheritance, locale numbering and symbol fonts | Document schema, font and Unicode data, and third-party libraries |
-| `skaf-docs-layout` | Pagination loop, display records, missing glyph tracking, paragraph proofing, style index lifetime, equation wrapping, East Asian line breaks and spacing, tabs, font handling, vertical sections, fills, justified text, note placement, style fields, text box placement, table layout and page hit testing | Public records, short methods and font preferences still need review |
-| `skaf-docs-render` | Raster painting, media cache, color glyphs and a redrawn icon catalog | Visual fidelity of the new artwork needs review |
-| `skaf-docs-pdf` | Direct Krilla output, drawing, glyph positioning, media and font caching, imposition, metadata, navigation and tagging | Local metafile reader, registry Krilla 0.8.2 and font fixtures |
+| `archive` | ZIP directory checks, read budgets, part access and output | zip and flate2 |
+| `compound` | Compound storage preflight, bounded stream access and writing | cfb and uuid |
+| `office` | Password-protected Word files, package integrity checks and editing restrictions | RustCrypto and local compound storage |
+| `opc` | Office package parts, relationships and content types | Local archive and XML readers |
+| `xml-tree` | Namespace handling, limited pull and tree readers, streaming and XML output | quick-xml tokenizer |
+| `proof` | Spelling, grammar, language packs, dictionary loading and hyphenation | Optional language data, Unicode and encoding libraries |
+| `docbin` | Word 6, 95 and 97–2003 streams, text boxes, tables, sections, fields, tracked changes, drawings and embedded objects | The local import model and compound storage. Unsupported records return an error. |
+| `docx` | WordprocessingML, styles, fields, controls, review markup, charts, diagrams, Word 2003 XML and Flat OPC | The local import model. Some packages support only an unchanged copy. |
+| `drawing` | DrawingML colors, geometry formulas and paths | Shared directly by the editor and the Word reader |
+| `flow` | Shared paragraphs, tables, lists, inline content, images and conversion to and from reader records | Local reader schema |
+| `metafile` | WMF, EMF and EMF+ decoding for document rendering | Some composite paths, embedded files and image effects have limited support |
+| `odf` | OpenDocument package handling, text import and export, and password protection | Local Flow records, RustCrypto, and limited support for custom extensions |
+| `rtf` | RTF text, formatting, pictures, lists, notes and nested tables | Partial support for drawing shapes and dynamic fields |
+| `units` | Geometry, regions, image probing, DIB handling and raster budgets | Third-party decoders and image assets |
+| `formats` | Text, Markdown, LaTeX, HTML, web archives, spreadsheet recipient lists, media sizing, colors and list helpers | Local Flow, RTF and OpenDocument crates |
+| `font-store` | Face ownership, catalog, user fonts, shaping, bounded font caches, OpenType math and color | Font assets and third-party font libraries |
+| `equations` | Office Math, MathML and LaTeX text conversion | Uses the editor’s equation types and linear notation parser |
+| `document` | Character, paragraph and table properties, SmartArt, WordArt, settings, storage preflight, table operations, review data, IME mapping, EQ fields, graphics, charts, connectors, collation, content controls, fills, image effects, style inheritance, locale numbering and symbol fonts | Document schema, font and Unicode data, and third-party libraries |
+| `layout` | Pagination loop, display records, missing glyph tracking, paragraph proofing, style index lifetime, equation wrapping, East Asian line breaks and spacing, tabs, font handling, vertical sections, fills, justified text, note placement, style fields, text box placement, table layout and page hit testing | Public records, short methods and font preferences still need review |
+| `page-render` | Raster painting, media cache, color glyphs and a redrawn icon catalog | Visual fidelity of the new artwork needs review |
+| `pdf-export` | Direct Krilla output, drawing, glyph positioning, media and font caching, imposition, metadata, navigation and tagging | Local metafile reader, registry Krilla 0.8.2 and font fixtures |
 | `skaf-docs-engine` | Sessions, undo, table and drawing commands, recovery, safe saves, protection, comparison, revision navigation, citations, mail merge, bookmark extraction, numbered and relative references, property fields, object insertion, attachment extraction, layout caching, keyboard shortcuts, language packs, Read Aloud, search, replacement, printing, template defaults and typing | Shared interfaces, command names and language resources |
 
 The editor and the host and WebAssembly engines use the local DOC and DOCX
 codecs. Neither upstream Word reader is a build option. The
-`skaf-docs-reader-model` package builds the import schema from Skaf Docs model
+`document-reader` package builds the import schema from Skaf Docs model
 sources. The standalone PDF converter uses Skaf's DOCX, XML and ZIP packages
 and writes HTML and Markdown directly from its page records.
 The import and editor schemas share character formatting, paragraph formatting
@@ -163,7 +163,7 @@ Prepare that dependency with `cargo fetch --locked` before working offline.
 Check the resolved package sources with
 `cargo tree --locked -p skaf-docs-engine -e normal`. Use the same command
 with `--target wasm32-unknown-unknown` for the WebAssembly build.
-For the standalone converter use `cargo tree --locked -p skaf-export -e normal,dev`.
+For the standalone converter use `cargo tree --locked -p export -e normal,dev`.
 Other PDF editor dependencies fall outside these graphs.
 
 ### Checking the local Word codecs
@@ -214,7 +214,7 @@ to overwrite files. They leave out the protected document.
 
 Set `SKAF_DOCX_EXTENDED_CORPUS` and `SKAF_DOCBIN_EXTENDED_CORPUS` to the same
 Apache POI directory to include 60 more DOCX samples and the 158 binary files
-in [the fixture list](../../crates/docs-docbin/tests/poi.txt). The binary test
+in [the fixture list](../../crates/docbin/tests/poi.txt). The binary test
 also checks DOCX conversion and compares body text after reopening. Two files
 with embedded objects also check the payload bytes and the location of
 picture bookmarks and header objects. Of the 158 files, 139 must open, three
@@ -224,9 +224,9 @@ fallback accepted despite inconsistent formatting or offsets. These tests do not
 pixel-level rendering or preservation of every formatting property.
 
 For a local build use `cargo build --locked -p skaf-docs`. Run just the DOCX
-integration suite with `cargo test --locked -p skaf-docs-docx --test it`.
+integration suite with `cargo test --locked -p docx --test it`.
 
-The [Office package reader](../../crates/docs-office/src/lib.rs) checks the password
+The [Office package reader](../../crates/office/src/lib.rs) checks the password
 before loading the document stream. It verifies Agile package integrity before
 returning the document. Older Standard AES and binary Word formats lack this
 integrity check. New encrypted package saves use Agile.
@@ -242,12 +242,12 @@ Docs engine, so prepare its dependencies before running that command offline.
 | --- | --- |
 | `catalog` | Local command registry, alternate entry points and unavailable host actions |
 | `code-pages` | Windows, Mac Roman and DOS tables from the locked Rust dependencies |
-| `english files.zip` | [Moby Hyphenator II](../../crates/docs-proof/README.md#english-data) |
+| `english files.zip` | [Moby Hyphenator II](../../crates/proof/README.md#english-data) |
 | `vertical-orientation VerticalOrientation.txt` | [Unicode 18 vertical orientation](https://www.unicode.org/Public/18.0.0/ucd/VerticalOrientation.txt) |
 | `twin-metrics times.ttf Blocks.txt` | Licensed regular Times New Roman from Word for macOS and [Unicode 18 blocks](https://www.unicode.org/Public/18.0.0/ucd/Blocks.txt) |
 | `cjk-symbols styles.html` | [CSS Counter Styles Level 3, July 2021](https://www.w3.org/TR/2021/CR-css-counter-styles-3-20210727/) |
 | `hindi-numbers hi.xml` | [CLDR 48 Hindi numbering rules](https://raw.githubusercontent.com/unicode-org/cldr/release-48/common/rbnf/hi.xml) |
-| `math-keywords utn28.pdf` | [Unicode Technical Note 28, version 3.3](https://www.unicode.org/notes/tn28/UTN28-PlainTextMath-v3.3.pdf) and the [keyword list](../../crates/docs-model/tools/math-keywords.txt) |
+| `math-keywords utn28.pdf` | [Unicode Technical Note 28, version 3.3](https://www.unicode.org/notes/tn28/UTN28-PlainTextMath-v3.3.pdf) and the [keyword list](../../crates/document/tools/math-keywords.txt) |
 | `symbol-fonts symbol.txt n4384.pdf` | [Adobe Symbol](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt) and [Unicode N4384](https://www.unicode.org/wg2/docs/n4384.pdf) |
 
 Supply local paths for the inputs. The two PDF commands use Poppler’s
@@ -278,18 +278,18 @@ A later change to the number of rows may require adjusting the start of
 the next column. The converter limits generated list definitions to 4,096.
 
 The [text codec](../../crates/text-codecs) borrows valid UTF-8 during plain
-text import and streams UTF-16 words into the output string. The [HTML reader and writer](../../crates/docs-formats/src/html.rs)
+text import and streams UTF-16 words into the output string. The [HTML reader and writer](../../crates/formats/src/html.rs)
 handle pages, fragments and formatted clipboard text. The reader processes
 tokens in order, uses `markup5ever` for named character references, and
 limits input size, nesting, table expansion and CSS matching work. The
 document import functions return an error if the source, structure or CSS
-work budget is exceeded. The [web archive reader](../../crates/docs-formats/src/mht.rs)
+work budget is exceeded. The [web archive reader](../../crates/formats/src/mht.rs)
 indexes MIME parts and resolves embedded images locally. The separate PDF
 editor still uses its pinned HTML library and the local MIME adapter.
 
 ### LaTeX
 
-The [local reader and writer](../../crates/docs-formats/src/latex.rs) handle
+The [local reader and writer](../../crates/formats/src/latex.rs) handle
 article text, headings, lists, references, tables, code and equations.
 They use the shared flow and document types and the math converter. The reader
 does not execute TeX, expand user macros or load external files.
@@ -302,7 +302,7 @@ checks link destinations and escapes text separately from literal code.
 
 ### Spreadsheet recipient lists
 
-The [spreadsheet readers](../../crates/docs-formats/src/sheet) handle BIFF8
+The [spreadsheet readers](../../crates/formats/src/sheet) handle BIFF8
 XLS workbooks, XLSX and XLSM packages, and OpenDocument spreadsheets. They
 read cached cell values and skip formula evaluation, macros and external links.
 The ZIP importer checks the directory count before opening the package, rejects
@@ -316,7 +316,7 @@ The document model uses a fixed [code-page table](../../crates/code-pages/src/en
 for Windows, Mac Roman and DOS text. Regenerate it with
 `cargo xtask generate code-pages`. The generator handles Windows-1252 controls,
 Hebrew holam haser for vav and unassigned IBM720 slots. DOS glyph selection is
-separate from document text decoding. The [symbol font mappings](../../crates/docs-model/src/symbol_fonts.rs)
+separate from document text decoding. The [symbol font mappings](../../crates/document/src/symbol_fonts.rs)
 resolve legacy font codes, including private-use characters.
 
 ### Resource management
@@ -353,7 +353,7 @@ family and style, the first available face wins.
   Compound-file readers check for oversized or cyclic allocation tables before
   opening streams.
 
-Run `cargo run --locked -p skaf-docs-docx --example measure_bridge` to measure
+Run `cargo run --locked -p docx --example measure_bridge` to measure
 model conversion for 2,000 paragraphs and an 8 MiB media part. The example
 checks media identity and ownership after every round trip. It excludes ZIP
 processing, XML parsing, layout and painting.
@@ -396,7 +396,7 @@ choose a version, preserve both files and use the paths in the error.
 ## Application identity
 
 New documents and exports identify the application as Skaf Docs. The
-[interoperability constants](../../crates/docs-model/src/interop.rs) preserve
+[interoperability constants](../../crates/document/src/interop.rs) preserve
 the shared readers’ keys for embedded parts, themes and original settings.
 Older templates and Fit One Page data are accepted on input.
 
@@ -407,14 +407,14 @@ Changing the profile does not move existing recovery files.
 
 ## Local changes
 
-- The [model](../../crates/docs-model) and [commands](src/cmd) support
+- The [model](../../crates/document) and [commands](src/cmd) support
   editable 3D charts and preserve embedded workbook references. The
   [DOCX adapter](../../editors/docs/src/charts.rs) writes native chart
   groups and synchronizes workbook values with chart caches.
 - The engine supports crop-aware picture edits, generated image cleanup,
   layout previews and prepared edits with undo. Layout can refresh a
   single body paragraph and reflow text around floating objects.
-- The [layout](../../crates/docs-layout) and [PDF writer](../../crates/docs-pdf)
+- The [layout](../../crates/layout) and [PDF writer](../../crates/pdf-export)
   distinguish dot-dash and dot-dot-dash underlines. The editor uses
   `DisplayOptions::link_color` for on-screen links without changing saved
   documents or exported PDFs.

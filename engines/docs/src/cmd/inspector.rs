@@ -7,7 +7,7 @@ use serde::{
     de::{DeserializeOwned, value::MapDeserializer},
 };
 use serde_json::{Value, json};
-use skaf_docs_model::props::{CharProps, ParaProps};
+use document::props::{CharProps, ParaProps};
 
 pub const LEVELS: [&str; 4] = ["paragraphStyle", "paragraphFormatting", "characterStyle", "characterFormatting"];
 const PANE: &str = "Home › Styles › Style Inspector";

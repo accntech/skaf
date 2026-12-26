@@ -3,14 +3,14 @@ mod accept;
 mod documents;
 mod menu;
 mod view;
+use crate::ui::{btn, button, digits_only, labeled, spacer};
+use ::ui::surface::SurfaceExt as _;
 use gpui_component::label::Label;
 #[cfg(test)]
 use menu::matching_tools;
 use menu::menu_items;
 use skaf_pdf_engine::Protection;
 use skaf_pdf_engine::input;
-use ui::surface::SurfaceExt as _;
-use ui::{btn, button, digits_only, labeled, spacer};
 
 mod appearance;
 mod new_pdf;
@@ -133,7 +133,7 @@ fn document_name(name: SharedString) -> Stateful<Div> {
         .text_size(px(14.))
         .line_height(px(20.))
         .child(name.clone())
-        .tooltip(move |_, cx| ui::tooltip(name.clone(), cx))
+        .tooltip(move |_, cx| ::ui::tooltip(name.clone(), cx))
 }
 
 pub(super) fn document_summary(name: SharedString, details: SharedString, c: Colors) -> Div {

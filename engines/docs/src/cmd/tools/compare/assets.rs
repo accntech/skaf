@@ -1,7 +1,7 @@
 //! Move only resources that are actually referenced. A repeated source key
 //! always resolves to the same destination media, even inside cell drawings.
 use super::*;
-use skaf_docs_model::{Table, graphic::GraphicItem};
+use document::{Table, graphic::GraphicItem};
 
 pub(super) fn adopt_media_key(
     doc: &mut Document,
@@ -55,7 +55,7 @@ pub(in crate::cmd::tools) fn remap_object_media(item: &mut InlineObject, resolve
 fn edit_tree<S: ?Sized>(
     start: &mut Block,
     mut paragraph: impl FnMut(&mut Paragraph, &mut S),
-    mut cell: impl FnMut(&mut skaf_docs_model::Cell, &mut S),
+    mut cell: impl FnMut(&mut document::Cell, &mut S),
     map: &mut S,
 ) {
     let mut visit = vec![start];
@@ -149,7 +149,7 @@ pub(super) fn table_media_keys(grid: &Table) -> Vec<&str> {
 fn append_text(buffer: &mut String, node: &Block, depth: usize) {
     match node {
         Block::Text(para) => buffer.push_str(&para.plain_text()),
-        Block::Grid(grid) if depth < skaf_docs_model::table::MAX_TABLE_DEPTH => {
+        Block::Grid(grid) if depth < document::table::MAX_TABLE_DEPTH => {
             let blocks = grid.rows.iter().flat_map(|row| &row.cells).flat_map(|cell| &cell.blocks);
             for (index, child) in blocks.enumerate() {
                 if index != 0 {
@@ -166,7 +166,7 @@ pub(super) fn block_text(node: &Block, depth: usize) -> String {
     append_text(&mut buffer, node, depth);
     buffer
 }
-pub(super) fn part_text(part: &skaf_docs_model::Part) -> String {
+pub(super) fn part_text(part: &document::Part) -> String {
     let mut out = String::new();
     for (index, block) in part.blocks.iter().enumerate() {
         if index > 0 {

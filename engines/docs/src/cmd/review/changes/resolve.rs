@@ -2,7 +2,7 @@
 use super::{ReviewTarget, Scope, fmt_revisions, history, nav_change, next_or_current};
 use crate::{CmdError, CmdResult, Selection, Session, cmd, p};
 use serde_json::Value;
-use skaf_docs_model::{
+use document::{
     Block, CharProps, DocError, Document, InlineObject, Paragraph, Path, Pos, StoryRef, Table,
     para::{OBJ, Run},
 };
@@ -414,7 +414,7 @@ fn resolve_cell(editor: &mut Session, story: StoryRef, path: &Path, accept: bool
 
 fn resolve_target(editor: &mut Session, target: ReviewTarget, accept: bool) -> Result<bool, CmdError> {
     if let Some(key) = target.style_key {
-        let changed = |style: &skaf_docs_model::styles::Style| {
+        let changed = |style: &document::styles::Style| {
             style.id == key
                 && [style.para_change.as_ref().map(|r| r.edit.revision), style.chr_change.as_ref().map(|r| r.edit.revision)]
                     .contains(&Some(target.revision))

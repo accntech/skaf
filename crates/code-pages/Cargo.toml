@@ -1,5 +1,5 @@
 [package]
-name = "skaf-code-pages"
+name = "code-pages"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

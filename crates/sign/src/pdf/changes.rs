@@ -18,7 +18,7 @@ struct SignedPages {
 
 impl SignedPages {
     fn read(doc: &Document, budget: &Cell<usize>) -> Self {
-        let refs = skaf_annot::page_refs(doc).unwrap_or_default();
+        let refs = annot::page_refs(doc).unwrap_or_default();
         let mut contents = HashSet::new();
         let mut pages = HashSet::new();
         let mut arrays = HashSet::new();

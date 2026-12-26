@@ -112,8 +112,8 @@ fn too_many_images() -> EditError {
     EditError::Invalid(format!("the page draws more than {MAX_PAGE_IMAGES} images"))
 }
 
-pub(crate) fn page_of(doc: &Document, page: usize) -> Result<skaf_model::Page, EditError> {
-    skaf_model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))
+pub(crate) fn page_of(doc: &Document, page: usize) -> Result<model::Page, EditError> {
+    model::pages(doc).into_iter().nth(page).ok_or(EditError::NoSuchPage(page))
 }
 
 const IMAGE_CENSUS_MAX_OBJECTS: usize = 100_000;
@@ -474,7 +474,7 @@ fn prune_unused_image(doc: &mut Document, target: ObjRef) {
         return;
     }
     let mut census = ImageUseCensus { doc, target, used: false, incomplete: false, bytes: 0, operators: 0, visits: 0, read_images: HashSet::new() };
-    let tree = skaf_model::pages(doc);
+    let tree = model::pages(doc);
     if tree.len() > IMAGE_CENSUS_MAX_OBJECTS {
         return;
     }
@@ -875,7 +875,7 @@ pub fn page_images(doc: &Document, page: usize) -> Result<Vec<PageImage>, EditEr
 }
 
 struct ImagePage {
-    page: skaf_model::Page,
+    page: model::Page,
     streams: Vec<ContentStream>,
     pieces: Pieces,
     ops: Vec<Op>,
@@ -910,7 +910,7 @@ impl ImagePage {
     }
 }
 
-fn inventory(doc: &Document, page: &skaf_model::Page, content: &Pieces, operators: &[Op]) -> Result<Vec<PageImage>, EditError> {
+fn inventory(doc: &Document, page: &model::Page, content: &Pieces, operators: &[Op]) -> Result<Vec<PageImage>, EditError> {
     let resources = resolved_dictionary(doc, &page.dict, b"Resources");
     let objects = resources.as_deref().and_then(Object::as_dict).and_then(|resources| resolved_dictionary(doc, resources, b"XObject"));
     let empty = Dict::new();

@@ -4,9 +4,9 @@ use crate::cmd::{
     tools::AutoCorrectPrefs,
     view::{PaperColor, ReadPageColor, TextSmoothing},
 };
+use layout::display::{FormattingMarks, MarkupOptions};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
-use skaf_docs_geom::Unit;
-use skaf_docs_layout::display::{FormattingMarks, MarkupOptions};
+use units::Unit;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -84,9 +84,9 @@ impl Default for Prefs {
 }
 
 impl Prefs {
-    pub fn spelling(&self) -> skaf_docs_proof::Options {
+    pub fn spelling(&self) -> proof::Options {
         let &Self { ignore_internet, ignore_numbers, ignore_uppercase, .. } = self;
-        skaf_docs_proof::Options::new(ignore_uppercase, ignore_numbers, ignore_internet)
+        proof::Options::new(ignore_uppercase, ignore_numbers, ignore_internet)
     }
 }
 
@@ -102,7 +102,7 @@ where
 }
 fn language_override<'de, D: Deserializer<'de>>(input: D) -> Result<Option<String>, D::Error> {
     let language: Option<String> = display_setting(input)?;
-    Ok(language.as_deref().and_then(skaf_docs_proof::lang::normalize_tag))
+    Ok(language.as_deref().and_then(proof::lang::normalize_tag))
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use skaf_docs_model::{Block, Cell, PARA_WALK_DEPTH, Row, para::OBJ, props::Rgb};
+use document::{Block, Cell, PARA_WALK_DEPTH, Row, para::OBJ, props::Rgb};
 
 use super::layout::touch_table;
 use super::{CmdError, CmdResult, Document, Paragraph, Path, Pos, Session, StoryRef, Table, sel_result};
@@ -234,7 +234,7 @@ pub(crate) fn row_ends(doc: &Document, story: StoryRef, path: &Path, index: usiz
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{PartKind, para_block};
+    use document::{PartKind, para_block};
 
     fn table_block(table: Table) -> Arc<Block> {
         Arc::new(Block::Grid(table))

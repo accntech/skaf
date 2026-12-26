@@ -169,7 +169,7 @@ fn thai_words(atoms: Vec<(String, f64)>) -> Vec<Vec<(String, f64)>> {
     result
 }
 
-pub(super) use skaf_fonts::shaped_text::{Piece, is_thai};
+pub(super) use fonts::shaped_text::{Piece, is_thai};
 
 /// Arabic letters, marks, digits and punctuation: an item with any of them is shaped with the
 /// craft-fonts Arabic face.
@@ -193,28 +193,28 @@ pub fn first_undrawable(t: &AddedText) -> Option<char> {
     }
     let mut thai = false;
     for ch in t.text.chars().filter(|&ch| is_thai(ch)) {
-        if !skaf_fonts::thai_has(ch) {
+        if !fonts::thai_has(ch) {
             return Some(ch);
         }
         thai = true;
     }
     let mut shaped = false;
-    let arabic = skaf_fonts::document_arabic_font().is_some();
-    let hebrew = skaf_fonts::document_hebrew_font(false).is_some();
+    let arabic = fonts::document_arabic_font().is_some();
+    let hebrew = fonts::document_hebrew_font(false).is_some();
     for ch in t.text.chars() {
-        if shaped_arabic(ch) && !skaf_fonts::arabic_has(ch) || is_hebrew(ch) && !skaf_fonts::hebrew_has(ch) {
+        if shaped_arabic(ch) && !fonts::arabic_has(ch) || is_hebrew(ch) && !fonts::hebrew_has(ch) {
             return Some(ch);
         }
         shaped |= is_arabic(ch) && arabic || is_hebrew(ch) && hebrew;
     }
 
-    let face = skaf_fonts::document_latin_fonts(false).into_iter().next();
+    let face = fonts::document_latin_fonts(false).into_iter().next();
     let mut known = std::collections::HashMap::new();
     let mut missing = |ch: char| {
-        !skaf_fonts::win_ansi_encodable(ch)
+        !fonts::win_ansi_encodable(ch)
             && *known.entry(ch).or_insert_with(|| {
                 let control = ch != '\n' && ch <= '\u{1f}';
-                control || !face.as_ref().is_some_and(|f| skaf_fonts::embedding::covers(f.bytes, ch.encode_utf8(&mut [0; 4])))
+                control || !face.as_ref().is_some_and(|f| fonts::embedding::covers(f.bytes, ch.encode_utf8(&mut [0; 4])))
             })
     };
     if !shaped {
@@ -299,7 +299,7 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
                 Some(ShapedScript::Hebrew) => Piece::Shaped(shape_hebrew(&body, rtl).map_err(|e| hebrew_error(e, &body))?),
                 Some(ShapedScript::Thai) => Piece::Shaped(shape_thai(&body).map_err(|e| thai_error(e, &body))?),
                 Some(ShapedScript::Latin) => {
-                    Piece::Shaped(skaf_fonts::shape_latin(&body).map_err(|e| EditError::Invalid(skaf_fonts::shaped_text::latin_message(e, &body)))?)
+                    Piece::Shaped(fonts::shape_latin(&body).map_err(|e| EditError::Invalid(fonts::shaped_text::latin_message(e, &body)))?)
                 }
                 None if rtl => Piece::Latin(body.chars().rev().map(mirrored).collect()),
                 None => Piece::Latin(body.into_owned()),
@@ -314,7 +314,7 @@ pub(super) fn shaped_layout(t: &AddedText, line: &str, rtl: bool) -> Result<(Vec
             ranges.try_for_each(|(start, end)| draw(start, end))?;
         }
     }
-    let width = skaf_fonts::shaped_text::pieces_width(&pieces, t.size, t.char_spacing, |s, _| latin_width(t, s));
+    let width = fonts::shaped_text::pieces_width(&pieces, t.size, t.char_spacing, |s, _| latin_width(t, s));
     Ok((pieces, width))
 }
 
@@ -323,9 +323,9 @@ fn script_for(ch: char, rtl: bool, prev: Option<ShapedScript>) -> Option<ShapedS
         return Some(ShapedScript::Thai);
     }
     let rtl_symbol = rtl && !ch.is_alphanumeric();
-    if is_hebrew(ch) || (rtl_symbol && prev == Some(ShapedScript::Hebrew) && skaf_fonts::hebrew_has(ch)) {
+    if is_hebrew(ch) || (rtl_symbol && prev == Some(ShapedScript::Hebrew) && fonts::hebrew_has(ch)) {
         Some(ShapedScript::Hebrew)
-    } else if is_arabic(ch) || (rtl_symbol && skaf_fonts::arabic_has(ch)) {
+    } else if is_arabic(ch) || (rtl_symbol && fonts::arabic_has(ch)) {
         Some(ShapedScript::Arabic)
     } else {
         None
@@ -359,7 +359,7 @@ fn missing_script_glyph(script: &str, face: &str, error: GlyphError, text: &str)
 }
 
 pub(super) fn thai_error(e: GlyphError, text: &str) -> EditError {
-    EditError::Invalid(skaf_fonts::shaped_text::thai_message(e, text))
+    EditError::Invalid(fonts::shaped_text::thai_message(e, text))
 }
 
 /// The box a text item occupies (height from its lines).

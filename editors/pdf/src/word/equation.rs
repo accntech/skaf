@@ -1,4 +1,5 @@
 use super::*;
+use ::ui::{input_height, surface::SurfaceExt as _};
 use gpui_component::ActiveTheme as _;
 use gpui_component::input::InputContent;
 use serde_json::json;
@@ -15,7 +16,6 @@ use skaf_docs::{
         hit::{Caret, EquationBox, ObjectHit},
     },
 };
-use skaf_ui::{input_height, surface::SurfaceExt as _};
 
 mod fraction;
 mod grip;
@@ -147,7 +147,7 @@ impl LinearField {
             .gap(gap)
             .children(Structure::ALL.into_iter().zip(["a/b", "x²", "√x"]).map(
                 |((structure, id, label, _), symbol)| {
-                    ui::control(id, label, paper)
+                    ::ui::control(id, label, paper)
                         .debug_selector(move || id.into())
                         .h(px(26. * unit))
                         .flex_1()
@@ -156,7 +156,7 @@ impl LinearField {
                         .justify_center()
                         .text_size(px(13. * symbol_unit))
                         .text_color(paper.fg)
-                        .tooltip(move |_, cx| ui::tooltip(label, cx))
+                        .tooltip(move |_, cx| ::ui::tooltip(label, cx))
                         .on_click(cx.listener(move |editor, _, w, cx| {
                             editor.insert_word_equation_structure(structure, w, cx);
                         }))
@@ -448,7 +448,7 @@ impl Editor {
             })
             .detach();
         }
-        let compact = ui::compact_workspace(f32::from(w.viewport_size().width));
+        let compact = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         let previous_panel = (tab.panel, tab.inspector, tab.inspector_scroll.clone());
         tab.inspector &= !compact;
         tab.panel = DocsPanel::Equation;
@@ -530,7 +530,7 @@ impl Editor {
         true
     }
 
-    pub(super) fn commit_word_equation(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn commit_word_equation(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
         self.finish_word_equation(false, w, cx)
     }
 
@@ -681,7 +681,7 @@ fn fraction_tools(
     let choices = operands.into_iter().enumerate().map(|(side, (id, label))| {
         let selected = side == slot.side();
         let hit = slot.operand(side);
-        ui::action_button(
+        ::ui::action_button(
             id,
             label,
             cx.listener(move |editor, _, w, cx| {
@@ -704,10 +704,10 @@ fn fraction_tools(
         ))
         .child(label)
         .when(selected, |button| {
-            button.child(ui::spacer()).child(
+            button.child(::ui::spacer()).child(
                 div()
                     .debug_selector(|| "word-fraction-selected".into())
-                    .child(ui::icon("check", 16.).text_color(accent)),
+                    .child(::ui::icon("check", 16.).text_color(accent)),
             )
         })
     });
@@ -726,7 +726,7 @@ fn structure_buttons(scroll: &ScrollHandle, c: Colors, cx: &Context<Editor>) -> 
     row()
         .gap(px(6.))
         .children(Structure::ALL.map(|(structure, id, label, _)| {
-            ui::control(("word-equation-sidebar", structure as usize), label, c)
+            ::ui::control(("word-equation-sidebar", structure as usize), label, c)
                 .surface(c.soft, Some(c.line))
                 .debug_selector(move || format!("{id}-sidebar"))
                 .reveal_on_focus(scroll)
@@ -1045,7 +1045,7 @@ impl WordTab {
                         .justify_end()
                         .gap(px(6.))
                         .child(
-                            ui::action_button(
+                            ::ui::action_button(
                                 "word-fraction-cancel",
                                 "Cancel equation",
                                 cx.listener(|editor, _, w, cx| {
@@ -1056,7 +1056,7 @@ impl WordTab {
                             .labeled("", "Cancel"),
                         )
                         .child(
-                            ui::action_button(
+                            ::ui::action_button(
                                 "word-fraction-apply",
                                 "Apply equation",
                                 cx.listener(|editor, _, w, cx| {
@@ -1116,30 +1116,30 @@ impl WordTab {
             .flex_none()
             .gap(gap)
             .child(
-                ui::control("word-equation-cancel", "Cancel equation", paper)
+                ::ui::control("word-equation-cancel", "Cancel equation", paper)
                     .debug_selector(|| "word-equation-cancel".into())
                     .w(button_width)
                     .h(row_height)
                     .justify_center()
                     .text_color(paper.muted)
-                    .tooltip(|_, cx| ui::tooltip("Cancel equation (Esc)", cx))
+                    .tooltip(|_, cx| ::ui::tooltip("Cancel equation (Esc)", cx))
                     .on_click(cx.listener(|editor, _, w, cx| {
                         editor.dismiss_word_equation(w, cx);
                     }))
-                    .child(ui::icon("x", 16. * unit)),
+                    .child(::ui::icon("x", 16. * unit)),
             )
             .child(
-                ui::control("word-equation-done", "Apply equation", primary)
+                ::ui::control("word-equation-done", "Apply equation", primary)
                     .debug_selector(|| "word-equation-done".into())
                     .surface(accent, None)
                     .w(button_width)
                     .h(row_height)
                     .justify_center()
-                    .tooltip(|_, cx| ui::tooltip("Apply equation (Enter)", cx))
+                    .tooltip(|_, cx| ::ui::tooltip("Apply equation (Enter)", cx))
                     .on_click(cx.listener(|editor, _, w, cx| {
                         editor.finish_word_equation(true, w, cx);
                     }))
-                    .child(ui::icon("check", 18. * unit).text_color(paper.bg)),
+                    .child(::ui::icon("check", 18. * unit).text_color(paper.bg)),
             );
         let input = div()
             .relative()
@@ -1207,7 +1207,7 @@ impl WordTab {
                         .debug_selector(|| "word-equation-frame".into())
                         .when(focused, |frame| {
                             frame.child(
-                                ui::surface::outline(
+                                ::ui::surface::outline(
                                     px(13. * unit),
                                     px(2. * unit),
                                     edge.alpha(0.15),

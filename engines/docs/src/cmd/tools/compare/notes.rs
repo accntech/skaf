@@ -1,6 +1,6 @@
 //! Match note content and reference locations without replacing old note IDs by position.
 use super::*;
-use skaf_docs_model::{PartKind, para::NoteKind};
+use document::{PartKind, para::NoteKind};
 use std::collections::{HashMap, HashSet, VecDeque};
 
 const REQUIRED_SCORE: u32 = 400;
@@ -576,7 +576,7 @@ fn rewritten_refs(b: &Block, ids: &HashMap<u32, u32>, level: usize) -> Option<Bl
             }
             Some(Block::Text(output))
         }
-        Block::Grid(table) if level < skaf_docs_model::table::MAX_TABLE_DEPTH => {
+        Block::Grid(table) if level < document::table::MAX_TABLE_DEPTH => {
             let mut output = None;
             for (row, values) in table.rows.iter().enumerate() {
                 for (col, cell) in values.cells.iter().enumerate() {

@@ -1,9 +1,9 @@
 //! Editing drawing canvases and the shapes and pictures they contain.
 
 use serde_json::{Value, json};
-use skaf_docs_geom::Rect;
-use skaf_docs_model::para::{CanvasStyle, Float, GroupChild, InlineObject, MAX_GROUP_CHILDREN, OBJ};
-use skaf_docs_model::{Block, PartKind, Pos, StoryRef};
+use units::Rect;
+use document::para::{CanvasStyle, Float, GroupChild, InlineObject, MAX_GROUP_CHILDREN, OBJ};
+use document::{Block, PartKind, Pos, StoryRef};
 
 use super::objects::{first_drawing, selected_marker};
 use super::{delete_selection, sel_result};
@@ -119,7 +119,7 @@ pub fn specs() -> Vec<CommandSpec> {
 }
 
 fn insert(editor: &mut Session, args: &Value) -> CmdResult {
-    use skaf_docs_model::{fill::Fill, props::Rgb};
+    use document::{fill::Fill, props::Rgb};
 
     let width = frame_side(p::f32(args, "width").unwrap_or(432.0));
     let height = frame_side(p::f32(args, "height").unwrap_or(216.0));
@@ -135,15 +135,15 @@ fn insert(editor: &mut Session, args: &Value) -> CmdResult {
 }
 
 fn frame_side(value: f32) -> f32 {
-    skaf_docs_geom::finite(value).clamp(MIN_SIDE, MAX_SIDE)
+    units::finite(value).clamp(MIN_SIDE, MAX_SIDE)
 }
 
 fn coord(value: f32) -> f32 {
-    skaf_docs_geom::finite(value).clamp(-MAX_SIDE, MAX_SIDE)
+    units::finite(value).clamp(-MAX_SIDE, MAX_SIDE)
 }
 
 fn member_side(value: f32, min: f32) -> f32 {
-    skaf_docs_geom::finite(value).clamp(min, MAX_SIDE)
+    units::finite(value).clamp(min, MAX_SIDE)
 }
 
 fn canvas_position(editor: &Session) -> Result<Pos, CmdError> {
@@ -195,7 +195,7 @@ pub fn add_member(editor: &mut Session, mut object: InlineObject) -> Result<Opti
     }
     let (ow, oh, _) = object.frame().ok_or_else(|| CmdError::Params("Choose an object that is a picture or shape.".into()))?;
     let [cw, ch] = [*w, *h].map(frame_side);
-    let [ow, oh] = [ow, oh].map(skaf_docs_geom::finite);
+    let [ow, oh] = [ow, oh].map(units::finite);
     let factor = (cw / ow.max(1.0)).min(ch / oh.max(1.0)).min(1.0);
     let [width, height] = [ow, oh].map(|side| (side * factor).max(1.0));
     let stagger = 12.0 * (index % 6) as f32;
@@ -213,7 +213,7 @@ pub fn add_member(editor: &mut Session, mut object: InlineObject) -> Result<Opti
 }
 
 fn extents(children: &[GroupChild]) -> Option<(f32, f32, f32, f32)> {
-    use skaf_docs_geom::finite;
+    use units::finite;
 
     let mut bounds = None::<(f32, f32, f32, f32)>;
     for child in children {
@@ -471,7 +471,7 @@ pub fn style_mut(object: &mut InlineObject) -> Option<&mut CanvasStyle> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{Document, fill::Fill, para::ShapeKind, props::Rgb};
+    use document::{Document, fill::Fill, para::ShapeKind, props::Rgb};
 
     fn command(editor: &mut Session, id: &str, args: Value) -> Value {
         editor.run(id, &args).unwrap_or_else(|error| panic!("{id}: {error}"))

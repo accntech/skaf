@@ -1,13 +1,13 @@
 //! Clipboard behavior when the target is inside a table.
 use crate::{Selection, Session, cmd::table::cell_text};
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Block, Cell, CharProps, ContentControl, ControlKind, ControlLock, Document, InlineObject, Paragraph, PartKind, Path, Pos, StoryRef, Table,
     edit::Fragment,
     para::ShapeKind,
     para_block,
     props::{Align, Border, BorderStyle, Borders, CellMergeChange, CellProps, MergeMark, PropChange, Rgb, TextDirection, VAlign, VMerge},
 };
+use serde_json::{Value, json};
 use std::sync::Arc;
 
 const BODY: StoryRef = StoryRef::Body;
@@ -359,7 +359,7 @@ fn large_and_malformed_sources_obey_table_geometry_bounds() {
         assert_eq!(t.rows.len(), 30_000 + row);
         assert!(t.rows.iter().all(|item| item.cells.len() == t.grid.len()));
     }
-    tall.rows.resize(skaf_docs_model::table::MAX_ROWS, line);
+    tall.rows.resize(document::table::MAX_ROWS, line);
     let mut s = base((1, 1));
     s.clipboard = Some(clipboard(tall));
     let _ = s.run("edit.paste", &json!({}));
@@ -539,7 +539,7 @@ fn paste_inherits_geometry_and_can_choose_the_formatting_source() {
     }
 }
 
-fn horizontal_merge(row: &mut skaf_docs_model::Row, count: usize) {
+fn horizontal_merge(row: &mut document::Row, count: usize) {
     row.cells.drain(1..count);
     row.cells[0].props.span = count as u32;
 }

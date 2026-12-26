@@ -2,9 +2,9 @@ use std::sync::Arc;
 
 use crate::{CmdError, CmdResult, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_geom::{Point, Rect, Spin};
-use skaf_docs_layout::{DocLayout, Placed};
-use skaf_docs_model::{
+use units::{Point, Rect, Spin};
+use layout::{DocLayout, Placed};
+use document::{
     CharProps, InlineObject, Pos, Rgb, StoryRef,
     freeform::{Freeform, InkTool, MAX_INK_PER_PAGE, MAX_POINTS},
     para::{Anchor, Float, OBJ, ShapeKind, Wrap},

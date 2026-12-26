@@ -1,5 +1,5 @@
 [package]
-name = "skaf-preflight"
+name = "preflight"
 description = "Standards: verify PDF/A (ISO 19005) conformance and convert documents to PDF/A-2b or 3b"
 version.workspace = true
 edition.workspace = true
@@ -13,7 +13,7 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 craft-xml.workspace = true
-skaf-model.workspace = true
+model.workspace = true
 
 [dev-dependencies]
 flate2.workspace = true

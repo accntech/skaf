@@ -1,10 +1,10 @@
 use super::*;
-use serde_json::Value;
-use skaf_docs_model::effects::{MAX_BLUR, MAX_DISTANCE, Shadow};
-use skaf_docs_model::{
+use document::effects::{MAX_BLUR, MAX_DISTANCE, Shadow};
+use document::{
     Document, InlineObject, Rgb,
     props::{TabAlign, TabLeader},
 };
+use serde_json::Value;
 
 fn body(content: &str) -> Session {
     Session::new(Document::from_text(content))
@@ -149,11 +149,11 @@ fn a_selection_ending_at_a_paragraph_boundary_formats_only_paragraphs_it_contain
     command(&mut edit, "select.paragraph");
     assert_eq!(edit.selected_text(), "Records\n");
     command(&mut edit, "para.alignCenter");
-    assert_eq!(align(&edit), [Some(skaf_docs_model::Align::Center), None]);
+    assert_eq!(align(&edit), [Some(document::Align::Center), None]);
     for (start, end, want) in [
-        ((1, 0), (0, 0), [Some(skaf_docs_model::Align::Center), None]),
-        ((0, 0), (1, 1), [Some(skaf_docs_model::Align::Center), Some(skaf_docs_model::Align::Center)]),
-        ((1, 0), (1, 0), [None, Some(skaf_docs_model::Align::Center)]),
+        ((1, 0), (0, 0), [Some(document::Align::Center), None]),
+        ((0, 0), (1, 1), [Some(document::Align::Center), Some(document::Align::Center)]),
+        ((1, 0), (1, 0), [None, Some(document::Align::Center)]),
     ] {
         let mut edit = body("Records\nArchive");
         select(&mut edit, start, end);
@@ -228,14 +228,14 @@ fn icons_insert_as_transparent_images_and_recolor_without_changing_their_alpha()
         let (_, image) = cmd::objects::selected(edit).unwrap();
         let InlineObject::Image { media, w, h, alt, .. } = image else { panic!("Expected icon") };
         assert_eq!((w, h, alt.as_str()), (48., 48., "Heart"));
-        skaf_docs_geom::picture::decode_memory(&edit.doc.media[&media]).unwrap().to_rgba8()
+        units::picture::decode_memory(&edit.doc.media[&media]).unwrap().to_rgba8()
     };
     let original = picture(&edit);
     assert_eq!(original.dimensions(), (200, 200));
     assert!(original.pixels().any(|p| p[3] == 255));
     assert!(original.pixels().filter(|p| p[3] == 255).all(|p| p.0[..3] == [187, 36, 15]));
     assert_eq!(original.get_pixel(0, 0)[3], 0);
-    assert_eq!(skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap().media.len(), 1);
+    assert_eq!(docx::read(&docx::write(&edit.doc).unwrap()).unwrap().media.len(), 1);
     run(&mut edit, "picture.iconColor", json!({"color":"296387"}));
     let recolor = picture(&edit);
     assert!(recolor.pixels().zip(original.pixels()).all(|(v, old)| v[3] == old[3] && (v[3] == 0 || v.0[..3] == [41, 99, 135])));

@@ -92,7 +92,7 @@ impl Editor {
                 .px(px(4.))
                 .child("Reset crop"),
             )
-            .child(ui::spacer())
+            .child(::ui::spacer())
             .child(
                 action_button(
                     "word-picture-crop-cancel",

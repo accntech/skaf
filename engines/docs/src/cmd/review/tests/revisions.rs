@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{
+use document::{
     Block, CharProps, Revision, RevisionKind, Rgb, Table,
     props::{Align, CellMergeChange, CellProps, MergeMark, PropChange, TableProps, VMerge},
 };
@@ -292,7 +292,7 @@ fn serialized_date_preserves_utc_and_legacy_local_data_across_formats() {
 fn rtf_decisions_round_trip_over_doubly_marked_text() {
     let source = br"{\rtf1\ansi{\fonttbl{\f0 Arial;}}{\*\revtbl{Unknown;}{Jo;}{Kim;}}
 \pard Plan: {\revised\revauth1 insert }remain{\deleted\revauthdel2{} removed}{\revised\revauth1\deleted\revauthdel2{} both}.\par}";
-    let first = skaf_docs_formats::rtf::import(source).unwrap();
+    let first = formats::rtf::import(source).unwrap();
     let second = round_trip(&first, "memos.rtf");
     for doc in [first, second] {
         for (command, output) in [("review.acceptAll", "Plan: insert remain."), ("review.rejectAll", "Plan: remain removed.")] {
@@ -438,7 +438,7 @@ fn table_and_cell_formatting_have_distinct_navigation_entries() {
 
 #[test]
 fn a_navigated_final_section_can_be_accepted_or_rejected_alone() {
-    use skaf_docs_model::SectionProps;
+    use document::SectionProps;
     for accept in [true, false] {
         let mut s = editor("Page contents");
         s.doc.revisions.push(Revision::new(RevisionKind::Format, "Jo", ""));

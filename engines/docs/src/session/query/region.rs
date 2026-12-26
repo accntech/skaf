@@ -1,8 +1,8 @@
 //! Regional defaults for new pages, localized values, and proofing.
 use std::borrow::Cow;
 
-use skaf_docs_geom::{Region, Unit};
-use skaf_docs_model::Document;
+use document::Document;
+use units::{Region, Unit};
 
 use super::super::Session;
 
@@ -69,5 +69,5 @@ fn proofing_language(language: &str, region: &Region) -> Option<String> {
     tag.push_str(language);
     tag.push('-');
     tag.push_str(&region.territory);
-    skaf_docs_proof::lang::normalize_tag(&tag)
+    proof::lang::normalize_tag(&tag)
 }

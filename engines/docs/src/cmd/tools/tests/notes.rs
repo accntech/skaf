@@ -1,8 +1,8 @@
 use super::*;
-use skaf_docs_model::para::{OBJ, ShapeKind};
-use skaf_docs_model::props::{Align, PropChange};
-use skaf_docs_model::table::MAX_TABLE_DEPTH;
-use skaf_docs_model::{PartKind, Path, Revision};
+use document::para::{OBJ, ShapeKind};
+use document::props::{Align, PropChange};
+use document::table::MAX_TABLE_DEPTH;
+use document::{PartKind, Path, Revision};
 
 const BODY: StoryRef = StoryRef::Body;
 const AUTHOR: &str = "Comparison reviewer";
@@ -508,7 +508,7 @@ fn a_new_text_box_inside_a_paired_note_is_adopted_before_diffing() {
 fn note_media_collisions_and_nested_text_box_images_round_trip_independently() {
     let png = |color| {
         let sample = image::RgbaImage::from_pixel(5, 3, image::Rgba(color));
-        skaf_docs_geom::picture::encode_format(&image::DynamicImage::ImageRgba8(sample), image::ImageFormat::Png).unwrap()
+        units::picture::encode_format(&image::DynamicImage::ImageRgba8(sample), image::ImageFormat::Png).unwrap()
     };
     let red = png([230, 0, 5, 255]);
     let blue = png([0, 90, 220, 255]);

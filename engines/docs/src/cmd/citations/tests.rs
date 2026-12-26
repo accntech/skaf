@@ -1,7 +1,7 @@
 //! Citation entries, generated lists, and field connections through the editor.
 use super::*;
 use crate::Session;
-use skaf_docs_model::Document;
+use document::Document;
 
 mod figures;
 mod sources;
@@ -65,6 +65,6 @@ fn fields(s: &Session) -> Vec<(&str, &str)> {
 }
 
 fn reopen(s: &Session) -> Session {
-    let bytes = skaf_docs_docx::write(&s.doc).unwrap();
-    Session::new(skaf_docs_docx::read(&bytes).unwrap())
+    let bytes = docx::write(&s.doc).unwrap();
+    Session::new(docx::read(&bytes).unwrap())
 }

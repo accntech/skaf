@@ -13,7 +13,7 @@ mod native {
         let doc = io::open_path(path).unwrap();
         media(&doc, count, present, absent);
     }
-    fn media(doc: &skaf_docs_model::Document, count: usize, present: &[&str], absent: &[&str]) {
+    fn media(doc: &document::Document, count: usize, present: &[&str], absent: &[&str]) {
         assert_eq!(doc.media.len(), count);
         let text = doc.plain_text(StoryRef::Body);
         assert!(present.iter().all(|label| text.contains(label)), "{text:?}");

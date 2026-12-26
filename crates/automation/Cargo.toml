@@ -1,5 +1,5 @@
 [package]
-name = "skaf-automation"
+name = "automation"
 description = "Local script and batch tools for Skaf"
 version.workspace = true
 edition.workspace = true
@@ -12,10 +12,10 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 skaf-pdf-engine.workspace = true
-skaf-render.workspace = true
-skaf-organize.workspace = true
+render.workspace = true
+organize.workspace = true
 craft-prc.workspace = true
-skaf-prc-render.workspace = true
+prc-render.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tempfile = "3.27"

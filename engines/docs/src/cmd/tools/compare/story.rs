@@ -1,7 +1,7 @@
 //! Reconnect the two documents' stories before aligning their blocks.
 //! Note IDs belong to a document and are never compared as global IDs.
 use super::*;
-use skaf_docs_model::{Blocks, PartKind, edit::Fragment};
+use document::{Blocks, PartKind, edit::Fragment};
 use std::collections::{HashMap, HashSet};
 
 type Payloads = BTreeMap<String, Arc<Vec<u8>>>;
@@ -296,7 +296,7 @@ fn alignment_text(block: &Block, depth: usize, fields: FieldMode) -> String {
                     value.push_str(chunk);
                 }
             }
-            Block::Grid(grid) if depth < skaf_docs_model::table::MAX_TABLE_DEPTH => {
+            Block::Grid(grid) if depth < document::table::MAX_TABLE_DEPTH => {
                 let children = grid.rows.iter().flat_map(|row| &row.cells).flat_map(|cell| &cell.blocks);
                 for (index, child) in children.enumerate() {
                     if index != 0 {

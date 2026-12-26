@@ -3,9 +3,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, RwLock};
 
+use document::StoryRef;
+use proof::{self as proof, ProofLang, lang::normalize_tag};
 use serde::Serialize;
-use skaf_docs_model::StoryRef;
-use skaf_docs_proof::{self as proof, ProofLang, lang::normalize_tag};
 
 use super::{MAX_DOC_LANGUAGES, MAX_LOCALE_LEN, MAX_PARAGRAPHS_SCANNED, Pack, backend, catalog, fetched, index_generation, installed};
 use crate::Session;

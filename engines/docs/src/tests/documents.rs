@@ -1,7 +1,7 @@
 //! Document ownership and window state are separate contracts.
 use crate::{Selection, Session};
+use document::{Document, Pos, StoryRef};
 use serde_json::{Value, json};
-use skaf_docs_model::{Document, Pos, StoryRef};
 
 fn blank() -> Session {
     Session::new(Document::new())

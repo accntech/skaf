@@ -1,4 +1,4 @@
-//! skaf-edit — page content editing (L4). Today: page marks, Acrobat's Header & footer,
+//! edit — page content editing (L4). Today: page marks, Acrobat's Header & footer,
 //! Watermark, Background and Bates numbering (execution plan M7.6).
 //!
 //! **Atomic page-mark operations.** Adding or replacing headers/footers, watermarks and backgrounds
@@ -25,7 +25,7 @@
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
 use craft_pdf::cos::{Dict, Document, ObjRef, Object, Stream};
-use skaf_fonts::helvetica_width;
+use fonts::helvetica_width;
 
 #[derive(Debug, thiserror::Error, PartialEq)]
 pub enum EditError {

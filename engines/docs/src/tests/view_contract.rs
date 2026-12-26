@@ -1,7 +1,7 @@
 use super::*;
+use document::Document;
+use layout::{NumeralMode, Placed};
 use serde_json::Value;
-use skaf_docs_layout::{NumeralMode, Placed};
-use skaf_docs_model::Document;
 
 fn cmd(edit: &mut Session, id: &str) -> Value {
     run(edit, id, json!({}))

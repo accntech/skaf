@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::props::{CellMergeChange, MergeMark};
+use document::props::{CellMergeChange, MergeMark};
 
 const SHADE: Rgb = Rgb(236, 245, 189);
 
@@ -291,7 +291,7 @@ fn shifted_and_widened_cells_do_not_inherit_base_formatting_history() {
 
 #[test]
 fn vertical_merge_matching_checks_the_full_chain_extent() {
-    use skaf_docs_model::props::VMerge;
+    use document::props::VMerge;
 
     let build = |limit: usize, prior: bool| {
         let mut doc = Document::new();

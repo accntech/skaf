@@ -8,7 +8,7 @@ use std::{
 };
 
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document,
     numbering::{Level, Numbering, NumberingIndex},
     styles::{Style, StyleKind, StyleSheet},
@@ -567,7 +567,7 @@ impl<'a> ImportLists<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_docs_model::{
+    use document::{
         numbering::{ListKind, PictureBullet},
         props::NumRef,
     };
@@ -687,7 +687,7 @@ mod tests {
 
     #[test]
     fn supplied_template_bytes_are_independent_of_the_document_location() {
-        let binary = skaf_docs_docx::write(&template()).unwrap();
+        let binary = docx::write(&template()).unwrap();
         let input = json!({"path":"Design.dotx","data":crate::cmd::insert::base64_encode(&binary)});
         for origin in ["//?/C:/work/Report.docx", "//server/shared/Report.docx"] {
             let mut session = Session::new(Document::new());

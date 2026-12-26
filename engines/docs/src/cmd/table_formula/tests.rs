@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use document::{Block, CharProps, PartKind, Style, StyleKind};
 use serde_json::json;
-use skaf_docs_model::{Block, CharProps, PartKind, Style, StyleKind};
 
 use super::*;
 use crate::{Selection, Session};

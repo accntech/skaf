@@ -148,7 +148,7 @@ impl Field {
             (min..=max).contains(&value).then_some(value)
         };
         let color = || {
-            let [_, r, g, b] = skaf_ui::color::parse_hex(text)?.to_be_bytes();
+            let [_, r, g, b] = ::ui::color::parse_hex(text)?.to_be_bytes();
             Some([r, g, b])
         };
         match self {
@@ -311,7 +311,7 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
         let swatch = property.color(&form.settings);
         let input = if let Some((unit, min, max)) = property.numeric_spec() {
             let state_for_step = state.clone();
-            ui::NumberControl::new(state, property.accessible_label(label), unit)
+            ::ui::NumberControl::new(state, property.accessible_label(label), unit)
                 .invalid(invalid)
                 .enabled(enabled)
                 .height(px(32.))
@@ -343,7 +343,7 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
                         .aria_label(property.accessible_label(label))
                         .disabled(!enabled)
                         .when_some(swatch, |input, color| {
-                            input.prefix(ui::inspector::color_swatch(color_value(color), c))
+                            input.prefix(::ui::inspector::color_swatch(color_value(color), c))
                         }),
                     px(32.),
                 )
@@ -390,7 +390,7 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
             .gap(px(4.))
             .child(
                 div().px(px(6.)).child(
-                    ui::Checkbox::new(
+                    ::ui::Checkbox::new(
                         id,
                         label,
                         checked,

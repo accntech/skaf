@@ -1,8 +1,8 @@
 use super::*;
+use document::para::OBJ;
+use document::props::{Align, NumRef, TextColor};
+use document::{Block, Document, ListKind, Paragraph, Path, Rgb, Table, para_block};
 use serde_json::Value;
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::props::{Align, NumRef, TextColor};
-use skaf_docs_model::{Block, Document, ListKind, Paragraph, Path, Rgb, Table, para_block};
 
 fn command(edit: &mut Session, id: &str) -> Value {
     run(edit, id, json!({}))
@@ -65,7 +65,7 @@ fn underline_color_is_undoable_and_independent_of_underline_style() {
         assert_eq!(state(&mut edit, "underlineColor"), display);
         assert_eq!(underline(&edit), wave);
     }
-    let saved = skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap();
+    let saved = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
     assert_eq!(saved.para_at(&Pos::body(0, 0)).unwrap().runs[0].props.underline_color, Rgb::parse("257032"));
     command(&mut edit, "edit.undo");
     assert_eq!(state(&mut edit, "underlineColor"), "B31043");
@@ -105,7 +105,7 @@ fn defining_bullets_reuses_selected_levels_and_creates_an_independent_list() {
     run(&mut edit, "para.defineBullet", json!({"char":"♦"}));
     assert_eq!(edit.doc.numbering.level(numbering(&edit, 0).num(), 0).unwrap().text, "♦");
     run(&mut edit, "para.defineBullet", json!({"char":"✓","font":font,"align":"right","size":15,"bold":true,"color":"B33419"}));
-    let doc = skaf_docs_docx::read(&skaf_docs_docx::write(&edit.doc).unwrap()).unwrap();
+    let doc = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
     let reopened = Session::new(doc);
     let level = reopened.doc.numbering.level(numbering(&reopened, 0).num(), 0).unwrap();
     assert_eq!((level.text.as_str(), level.chr.font.as_deref(), level.align), ("✓", Some(font), Align::Right));

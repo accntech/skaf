@@ -3,7 +3,7 @@ use super::*;
 #[gpui::test]
 fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(false);
     });
     let mut handle = None;
@@ -810,7 +810,7 @@ fn zoom_buttons_animate_and_accumulate_steps_in_both_page_layouts(cx: &mut TestA
 #[gpui::test]
 fn pdf_sections_remember_each_open_documents_layout(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;

@@ -1,7 +1,7 @@
 //! Regression scenarios for the public session and file interfaces.
 use super::{Session, cmd, json, run, s, text};
+use document::{Document, Pos, StoryRef};
 use serde_json::Value;
-use skaf_docs_model::{Document, Pos, StoryRef};
 use std::sync::Arc;
 
 fn draft(contents: &str) -> Session {
@@ -23,7 +23,7 @@ fn select(session: &mut Session, value: &str) {
 }
 
 fn roundtrip(doc: &Document) -> Document {
-    skaf_docs_docx::read(&skaf_docs_docx::write(doc).unwrap()).unwrap()
+    docx::read(&docx::write(doc).unwrap()).unwrap()
 }
 mod artwork;
 mod calculations;

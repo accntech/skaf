@@ -1,5 +1,7 @@
 mod view;
 use super::*;
+use crate::ui::{action_button, btn, labeled};
+use ::ui::surface::SurfaceExt as _;
 use document::range_text;
 use gpui_base::{LogicalStyledExt as _, Popover};
 use gpui_component::{
@@ -9,8 +11,6 @@ use gpui_component::{
     input::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupInput},
     menu::PopupMenuItem,
 };
-use ui::surface::SurfaceExt as _;
-use ui::{action_button, btn, labeled};
 
 pub(crate) const RAIL_WIDTH: f32 = 224.;
 

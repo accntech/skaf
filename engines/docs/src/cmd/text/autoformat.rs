@@ -8,7 +8,7 @@ use crate::{
     ImeEditOutcome,
     cmd::{self, InsertEffect, tools},
 };
-use skaf_docs_model::{
+use document::{
     Paragraph,
     cluster::{cluster_count, is_cluster_boundary, next_cluster, prev_cluster},
 };
@@ -272,7 +272,7 @@ fn table_rule(text: &str) -> Option<EnterAutoFormat> {
     let mut weights = Vec::new();
     let mut total = 0;
     for column in pattern.split('+') {
-        if column.is_empty() || weights.len() >= skaf_docs_model::table::MAX_COLS || !column.bytes().all(|byte| byte == b'-') {
+        if column.is_empty() || weights.len() >= document::table::MAX_COLS || !column.bytes().all(|byte| byte == b'-') {
             return None;
         }
         // Disjoint byte lengths are bounded by the original string length.
@@ -414,9 +414,9 @@ mod tests {
     }
     #[test]
     fn table_markup_limits_and_empty_cells() {
-        let row = format!("{}+", "+-".repeat(skaf_docs_model::table::MAX_COLS));
+        let row = format!("{}+", "+-".repeat(document::table::MAX_COLS));
         assert!(matches!(table_rule(&row), Some(EnterAutoFormat::Table { weights, total })
-            if weights.len() == skaf_docs_model::table::MAX_COLS && total == weights.len()));
+            if weights.len() == document::table::MAX_COLS && total == weights.len()));
         assert!(table_rule(&format!("{row}-+")).is_none());
         assert!(table_rule("+-++-+").is_none());
         assert!(matches!(table_rule("+--+----+"), Some(EnterAutoFormat::Table { weights, total: 6 }) if weights == [2, 4]));

@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::control::{ContentControl, ControlKind, ControlLock, ListItem};
+use document::control::{ContentControl, ControlKind, ControlLock, ListItem};
 
 fn control(file: &mut Session, phrase: &str, kind: &str, details: Value) {
     select(file, phrase);

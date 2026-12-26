@@ -114,7 +114,7 @@ impl Editor {
                             .p_0()
                             .w(px(110.)),
                     )
-                    .child(ui::inspector::color_picker(
+                    .child(::ui::inspector::color_picker(
                         "text-color-picker",
                         color_label,
                         number,
@@ -133,7 +133,7 @@ impl Editor {
                 p.child(self.text_colors(draft, number, cx))
             })
             .child(
-                ui::inspector::strip(c).child(
+                ::ui::inspector::strip(c).child(
                     icon_group()
                         .child(formatting_icon(
                             "content-bold",
@@ -161,7 +161,7 @@ impl Editor {
         let paragraph = col()
             .gap(px(6.))
             .child(
-                ui::inspector::strip(c).child(
+                ::ui::inspector::strip(c).child(
                     icon_group().children(
                         [
                             (
@@ -240,12 +240,12 @@ impl Editor {
     fn text_colors(&self, draft: &TextDraft, current: u32, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let inspector = &draft.inspector;
-        let preview = skaf_ui::color::parse_hex(&inspector.hex.read(cx).value()).map(rgb);
+        let preview = ::ui::color::parse_hex(&inspector.hex.read(cx).value()).map(rgb);
         col()
             .w_full()
             .border_1()
             .border_color(c.line)
-            .rounded(ui::surface::CONTROL)
+            .rounded(::ui::surface::CONTROL)
             .child(
                 col()
                     .gap(px(4.))
@@ -298,7 +298,7 @@ impl Editor {
                     .gap(px(4.))
                     .p(px(8.))
                     .child(
-                        ui::field(&inspector.hex, inspector.hex_error, |input| {
+                        ::ui::field(&inspector.hex, inspector.hex_error, |input| {
                             input
                                 .with_size(Size::Small)
                                 .aria_label("Text color in hexadecimal")
@@ -325,7 +325,7 @@ fn layout_option(
     change: FormatChange,
     c: Colors,
     cx: &Context<Editor>,
-) -> ui::Control {
+) -> ::ui::Control {
     checkbox(id, label, enabled, c, cx, move |s, w, cx| {
         s.change_format(change.clone(), None, w, cx);
     })

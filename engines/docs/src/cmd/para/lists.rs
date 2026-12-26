@@ -1,7 +1,7 @@
 //! List commands and the paragraph ribbon's list and style state.
 use super::format::fmt;
 use super::{CmdError, CmdResult, LineSpacing, ListKind, NumRef, ParaProps, Session, Style, StyleKind, Value, json, p, sel_result};
-use skaf_docs_model::{
+use document::{
     Document, TextColor,
     numbering::{Level, NumberingIndex, levels_for},
     section::NumFormat,

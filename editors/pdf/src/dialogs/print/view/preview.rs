@@ -24,7 +24,7 @@ impl Setup {
                     );
                 return pane
                     .relative()
-                    .child(skaf_ui::smooth_scroll_with(viewport, &self.preview_scroll))
+                    .child(::ui::smooth_scroll_with(viewport, &self.preview_scroll))
                     .child(gpui_base::Scrollbar::new(&self.preview_scroll).viewport_from_layout());
             }
             pane = pane.child(
@@ -36,8 +36,8 @@ impl Setup {
         pane
     }
 
-    pub(super) fn expand_button(&self, compact: bool, cx: &Context<Editor>) -> ui::Button {
-        ui::action_button(
+    pub(super) fn expand_button(&self, compact: bool, cx: &Context<Editor>) -> ::ui::Button {
+        ::ui::action_button(
             "print-expand",
             "Enlarge preview",
             cx.listener(|e, _, w, cx| {
@@ -126,7 +126,7 @@ impl Setup {
         if let Some(job) = &self.prepared {
             let sides = job.sheets().len();
             let arrow = |id, label, glyph, delta: isize, enabled| {
-                ui::action_button(
+                ::ui::action_button(
                     id,
                     label,
                     controls.cx.listener(move |e, _, w, cx| {

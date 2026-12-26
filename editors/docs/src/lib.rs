@@ -30,6 +30,7 @@ pub use charts::preview_chart_data;
 pub use equation::{
     can_position_equation, equation_end, insert_equation, movable_equation, selected_equation,
 };
+pub use font_store::math::glyph_bounds;
 pub use skaf_docs_engine::{
     CmdError, PAPER_SIZES, Selection, Session,
     cmd::{
@@ -46,7 +47,6 @@ pub use skaf_docs_engine::{
     doc, layout, paper_name, parse_measure, render,
 };
 use skaf_docs_engine::{CommandSpec, Registry};
-pub use skaf_docs_fonts::math::glyph_bounds;
 pub use storage::Storage;
 pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,

@@ -1,7 +1,7 @@
 //! Numbered cross-references. Each entry captures the visible labels at its
 //! location, including the ancestor levels each format already represents.
 use super::{Counters, NumFormat, Path, StoryRef};
-use skaf_docs_model::{Document, props::VMerge};
+use document::{Document, props::VMerge};
 use std::collections::HashMap;
 
 #[derive(Clone, Debug)]
@@ -151,7 +151,7 @@ mod tests {
     fn field_update_keeps_an_original_period_between_alphanumeric_levels() {
         use crate::Session;
         use serde_json::json;
-        use skaf_docs_model::{ListKind, numbering::Level, para::InlineObject, props::NumRef};
+        use document::{ListKind, numbering::Level, para::InlineObject, props::NumRef};
         use std::sync::Arc;
 
         for (ancestor, leaf, full) in [

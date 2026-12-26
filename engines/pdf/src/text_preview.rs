@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use skaf_render::{PageRenderer, RenderConfig, RenderPool, RenderRequest, RenderedPage};
+use render::{PageRenderer, RenderConfig, RenderPool, RenderRequest, RenderedPage};
 
 use crate::{ContentTarget, Document, Edit, ImageEdit, PageImage, guard};
 
@@ -26,9 +26,9 @@ enum PictureBefore {
 impl PictureBefore {
     fn capture(cos: &craft_pdf::cos::Document, page: usize, edit: &Edit) -> Option<Self> {
         match edit {
-            Edit::AddImage { .. } => Some(Self::Add(skaf_edit::page_images(cos, page).ok()?.len())),
+            Edit::AddImage { .. } => Some(Self::Add(edit::page_images(cos, page).ok()?.len())),
             Edit::EditPageImage { index, change: ImageEdit::Move(_) | ImageEdit::Transform(_) | ImageEdit::RotateBy(_), .. } => {
-                let images = skaf_edit::page_images(cos, page).ok()?;
+                let images = edit::page_images(cos, page).ok()?;
                 let PageImage { stream, name, object, is_form, .. } = images.get(*index)?;
                 Some(Self::Image { index: *index, count: images.len(), stream: *stream, name: name.clone(), object: *object, is_form: *is_form })
             }
@@ -43,11 +43,11 @@ impl PictureBefore {
         match self {
             // Added content appends its own drawing stream. Verify exactly one new invocation.
             Self::Add(count) => {
-                let images = skaf_edit::page_images(cos, page).ok()?;
+                let images = edit::page_images(cos, page).ok()?;
                 (images.len() == count + 1).then(|| (ContentTarget::Image(count), images[count].rect))
             }
             Self::Image { index, count, stream, name, object, is_form } => {
-                let images = skaf_edit::page_images(cos, page).ok()?;
+                let images = edit::page_images(cos, page).ok()?;
                 let image = images.get(index)?;
                 (images.len() == count && image.stream == stream && image.name == name && image.object == object && image.is_form == is_form)
                     .then_some((ContentTarget::Image(index), image.rect))
@@ -157,30 +157,24 @@ impl Document {
             }
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
             let mut cos = editor.cos.clone();
-            skaf_edit::delete_content(&mut cos, page, index).map_err(|e| e.to_string())?;
+            edit::delete_content(&mut cos, page, index).map_err(|e| e.to_string())?;
             let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
             Ok(TextEditPreview { page, bytes, config: self.config.clone() })
         })?
     }
 
     /// Measure a draft without changing bytes, dirty state, or undo history.
-    pub fn text_edit_layout(
-        &self,
-        page: usize,
-        block: usize,
-        text: &str,
-        style: &skaf_edit::BlockStyle,
-    ) -> Result<skaf_edit::text::TextEditLayout, String> {
+    pub fn text_edit_layout(&self, page: usize, block: usize, text: &str, style: &edit::BlockStyle) -> Result<edit::text::TextEditLayout, String> {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
-            skaf_edit::text::text_edit_layout(&editor.cos, page, block, text, style).map_err(|e| e.to_string())
+            edit::text::text_edit_layout(&editor.cos, page, block, text, style).map_err(|e| e.to_string())
         })?
     }
 
     /// Embedded source faces for a text editor, bounded and validated as sfnt programs.
     /// This is read-only; no source font is installed or exported.
-    pub fn text_editor_fonts(&self, page: usize) -> Vec<skaf_edit::text::TextEditorFont> {
-        self.editor.as_ref().and_then(|e| skaf_edit::text::text_editor_fonts(&e.cos, page).ok()).unwrap_or_default()
+    pub fn text_editor_fonts(&self, page: usize) -> Vec<edit::text::TextEditorFont> {
+        self.editor.as_ref().and_then(|e| edit::text::text_editor_fonts(&e.cos, page).ok()).unwrap_or_default()
     }
 
     /// Preparing the background never changes working bytes, dirty state or undo history.
@@ -194,7 +188,7 @@ impl Document {
         let config = self.config.clone();
         Some(move || {
             guard(|| {
-                skaf_edit::clear_block(&mut cos, page, block).map_err(|e| e.to_string())?;
+                edit::clear_block(&mut cos, page, block).map_err(|e| e.to_string())?;
                 let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
                 Ok(TextEditPreview { page, bytes, config })
             })?
@@ -207,7 +201,7 @@ impl Document {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
             let mut cos = editor.cos.clone();
-            skaf_edit::delete_content(&mut cos, page, index).map_err(|e| e.to_string())?;
+            edit::delete_content(&mut cos, page, index).map_err(|e| e.to_string())?;
             let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
             Ok(TextEditPreview { page, bytes, config: self.config.clone() })
         })?
@@ -223,8 +217,8 @@ impl Document {
             return Ok(None);
         }
         self.unmarked_by(false, |cos| {
-            let n = skaf_model::pages(cos).len();
-            skaf_edit::remove_marks(cos, &(0..n).collect::<Vec<_>>(), kind)
+            let n = model::pages(cos).len();
+            edit::remove_marks(cos, &(0..n).collect::<Vec<_>>(), kind)
         })
     }
 
@@ -233,22 +227,22 @@ impl Document {
     /// footer puts the new one in its place (#5785), so its preview draws the draft on these and
     /// [`Self::over_header_footer`] over the draft. `None` when nothing records `old`. Read-only,
     /// like [`Self::without_marks`].
-    pub fn without_header_footer(&self, old: &skaf_edit::HeaderFooter) -> Result<Option<UnmarkedPages>, String> {
+    pub fn without_header_footer(&self, old: &edit::HeaderFooter) -> Result<Option<UnmarkedPages>, String> {
         if !self.marks().contains(&crate::MarkKind::HeaderFooter) {
             return Ok(None);
         }
         // A header and footer gone since the dialog read it removes nothing here: the thumbnail is the page.
-        self.unmarked_by(false, |cos| skaf_edit::under_header_footer(cos, old).or(Ok(0)))
+        self.unmarked_by(false, |cos| edit::under_header_footer(cos, old).or(Ok(0)))
     }
 
     /// What is drawn after the header and footer recorded with `old` on its pages, alone on
     /// transparent pages: what Update keeps over the one replacing it. `None` when nothing is.
     /// Read-only, like [`Self::without_marks`].
-    pub fn over_header_footer(&self, old: &skaf_edit::HeaderFooter) -> Result<Option<UnmarkedPages>, String> {
+    pub fn over_header_footer(&self, old: &edit::HeaderFooter) -> Result<Option<UnmarkedPages>, String> {
         if !self.marks().contains(&crate::MarkKind::HeaderFooter) {
             return Ok(None);
         }
-        self.unmarked_by(true, |cos| skaf_edit::over_header_footer(cos, old))
+        self.unmarked_by(true, |cos| edit::over_header_footer(cos, old))
     }
 
     /// A copy of the document with `remove` applied, for the preview, on `transparent` pages:
@@ -256,7 +250,7 @@ impl Document {
     fn unmarked_by(
         &self,
         transparent: bool,
-        remove: impl FnOnce(&mut craft_pdf::cos::Document) -> Result<usize, skaf_edit::EditError>,
+        remove: impl FnOnce(&mut craft_pdf::cos::Document) -> Result<usize, edit::EditError>,
     ) -> Result<Option<UnmarkedPages>, String> {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
@@ -284,14 +278,14 @@ impl Document {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
             let mut cos = editor.cos.clone();
-            let all: Vec<usize> = (0..skaf_model::pages(&cos).len()).collect();
+            let all: Vec<usize> = (0..model::pages(&cos).len()).collect();
             if let Some(kind) = without {
-                skaf_edit::remove_marks(&mut cos, &all, kind).map_err(|e| e.to_string())?;
+                edit::remove_marks(&mut cos, &all, kind).map_err(|e| e.to_string())?;
             }
             if replace_backdrops {
                 // A background that paints nothing, added as OK adds one: the backdrops go the same way.
-                let clear = skaf_edit::Background { opacity: 0.0, replace_backdrop: true, ..Default::default() };
-                skaf_edit::add_background(&mut cos, &all, &clear, false).map_err(|e| e.to_string())?;
+                let clear = edit::Background { opacity: 0.0, replace_backdrop: true, ..Default::default() };
+                edit::add_background(&mut cos, &all, &clear, false).map_err(|e| e.to_string())?;
             }
             let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
             Ok(UnmarkedPages {
@@ -311,7 +305,7 @@ impl Document {
         guard(|| {
             let editor = self.editor.as_ref().ok_or("the document can't be read")?;
             let mut cos = editor.cos.clone();
-            skaf_edit::isolate_content(&mut cos, page, index).map_err(|e| e.to_string())?;
+            edit::isolate_content(&mut cos, page, index).map_err(|e| e.to_string())?;
             let bytes = Arc::new(craft_pdf::cos::write_incremental(&cos, &craft_pdf::cos::SaveOptions::default()).map_err(|e| e.to_string())?);
             Ok(TextEditPreview { page, bytes, config: RenderConfig { transparent: true, ..self.config.clone() } })
         })?
@@ -334,7 +328,7 @@ impl Document {
         let config = crate::live_scripts::screen_config(self);
         Some(move || {
             guard(|| {
-                let (paper, overlay) = skaf_edit::objects::image_drag_layers(cos, page, &images).map_err(|e| e.to_string())?;
+                let (paper, overlay) = edit::objects::image_drag_layers(cos, page, &images).map_err(|e| e.to_string())?;
                 let render = |doc, transparent| {
                     let bytes = craft_pdf::cos::write_incremental(doc, &Default::default()).map_err(|e| e.to_string())?;
                     render_one(&Arc::new(bytes), &RenderConfig { transparent, ..config.clone() }, page, scale)
@@ -351,9 +345,9 @@ impl Document {
         Some(move || {
             guard(|| {
                 if images {
-                    (vec![], skaf_edit::page_images(&cos, page).unwrap_or_default(), vec![])
+                    (vec![], edit::page_images(&cos, page).unwrap_or_default(), vec![])
                 } else {
-                    let blocks = skaf_edit::text_blocks(&cos, page).unwrap_or_default();
+                    let blocks = edit::text_blocks(&cos, page).unwrap_or_default();
                     let frames = crate::text_frame::frames(&cos, page, &blocks);
                     (blocks, vec![], frames)
                 }
@@ -408,15 +402,15 @@ impl Document {
                 let mut overflow = false;
                 if let crate::Edit::EditTextBlock { page, block, text, style } = &mut edit {
                     if style.cover.is_none()
-                        && let Some(block) = skaf_edit::text_blocks(&cos, *page).ok().and_then(|blocks| blocks.into_iter().nth(*block))
+                        && let Some(block) = edit::text_blocks(&cos, *page).ok().and_then(|blocks| blocks.into_iter().nth(*block))
                         && block.invisible
                         && let Some((paper, ink)) = crate::scan_colours::sample(&cos, &page_info, *page, &block)
                     {
-                        style.changed_words_only = *style == skaf_edit::BlockStyle::default();
+                        style.changed_words_only = *style == edit::BlockStyle::default();
                         style.cover = Some(paper);
                         style.color = style.color.or(Some(ink));
                     }
-                    let layout = skaf_edit::text::text_edit_layout(&cos, *page, *block, text, style).map_err(|error| error.to_string())?;
+                    let layout = edit::text::text_edit_layout(&cos, *page, *block, text, style).map_err(|error| error.to_string())?;
                     let crop = page_info.crop.map(f64::from);
                     bounds = layout.draft_rect;
                     overflow = bounds
@@ -467,7 +461,7 @@ mod canvas_tests {
     #[test]
     fn clipping_a_moved_vector_does_not_identify_its_neighbour_as_the_selection() {
         let mut session = Session::new();
-        let pdf = skaf_testkit::Pdf::new()
+        let pdf = testkit::Pdf::new()
             .objs([
                 "<< /Type /Catalog /Pages 2 0 R >>",
                 "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",

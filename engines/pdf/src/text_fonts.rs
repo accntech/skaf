@@ -63,10 +63,10 @@ pub fn discover_budgeted(roots: &[PathBuf], mut budget: u64) -> Vec<FontFile> {
             if read.is_err() || bytes.len() != meta.len() as usize {
                 continue;
             }
-            if skaf_fonts::embedding::validate_document_input(&bytes).is_err() {
+            if fonts::embedding::validate_document_input(&bytes).is_err() {
                 continue;
             }
-            if let Ok((family, face)) = skaf_fonts::embedding::names(&bytes) {
+            if let Ok((family, face)) = fonts::embedding::names(&bytes) {
                 let key = font_content_key(&bytes);
                 if seen_face_content.insert((face.clone(), key)) {
                     budget = budget.saturating_sub(meta.len());
@@ -92,7 +92,7 @@ fn font_extension(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use skaf_fonts::INTER_REGULAR;
+    use fonts::INTER_REGULAR;
 
     #[cfg(unix)]
     #[test]

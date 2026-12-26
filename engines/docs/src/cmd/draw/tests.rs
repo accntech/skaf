@@ -1,7 +1,7 @@
 use super::DrawMode;
 use crate::Session;
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document, Pos, Rgb, StoryRef,
     freeform::InkTool,
     para::{InlineObject, ShapeKind, Wrap},
@@ -274,7 +274,7 @@ fn continuous_diagonal_arrow_keeps_its_tip_and_flip_after_docx_round_trip() {
     close(*w, 200., 1.);
     close(*h, 100., 1.);
     assert_eq!((*stroke, *stroke_width, freeform.is_none()), (Some(Rgb(160, 32, 48)), 2., true));
-    let reread = skaf_docs_docx::read(&skaf_docs_docx::write(&sketch.doc).unwrap()).unwrap();
+    let reread = docx::read(&docx::write(&sketch.doc).unwrap()).unwrap();
     assert_arrow(&reread, true);
 }
 
@@ -305,7 +305,7 @@ fn a_following_head_pairs_in_one_undo_step_and_returns_the_arrows_bounds() {
     for (actual, expected) in [rect.x, rect.y, rect.w, rect.h].into_iter().zip(reported) {
         close(actual, expected.as_f64().unwrap() as f32, 0.5);
     }
-    let saved = skaf_docs_docx::read(&skaf_docs_docx::write(&sketch.doc).unwrap()).unwrap();
+    let saved = docx::read(&docx::write(&sketch.doc).unwrap()).unwrap();
     assert_arrow(&saved, false);
     click(&mut sketch, "edit.undo");
     let objects: Vec<_> = drawings(&sketch.doc).collect();

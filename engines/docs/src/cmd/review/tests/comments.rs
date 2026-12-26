@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Comment, InlineObject};
+use document::{Comment, InlineObject};
 
 fn add(s: &mut Session, note: &str) -> u32 {
     u32::try_from(run(s, "review.newComment", json!({"text":note}))["id"].as_u64().unwrap()).unwrap()

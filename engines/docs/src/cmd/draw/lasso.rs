@@ -1,9 +1,9 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde_json::{Value, json};
-use skaf_docs_geom::{Rect, Spin};
-use skaf_docs_layout::DocLayout;
-use skaf_docs_model::{
+use units::{Rect, Spin};
+use layout::DocLayout;
+use document::{
     InlineObject, Pos,
     freeform::{Freeform, MAX_PATHS, MAX_POINTS},
     para::OBJ,

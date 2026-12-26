@@ -1,5 +1,5 @@
 use super::*;
-use ui::inspector::{checkbox, panel_control};
+use ::ui::inspector::{checkbox, panel_control};
 
 const ICONS: [(NoteIcon, &str); 6] = [
     (NoteIcon::Comment, "message-square"),
@@ -123,7 +123,7 @@ impl Inspector {
             .w_full()
             .gap(px(8.))
             .child(
-                ui::inspector::strip(c).children(ICONS.map(|(kind, symbol)| {
+                ::ui::inspector::strip(c).children(ICONS.map(|(kind, symbol)| {
                     let selected = self.current.icon == kind;
                     let name = if kind == NoteIcon::RightArrow {
                         "Right arrow"

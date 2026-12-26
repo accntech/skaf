@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use serde_json::{Value, json};
-use skaf_docs_model::{Paragraph, Path, Pos, RevisionKind, StoryRef, para::LINE_BREAK};
+use document::{Paragraph, Path, Pos, RevisionKind, StoryRef, para::LINE_BREAK};
 
 use crate::{
     CmdError, CmdResult, Session,

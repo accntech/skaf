@@ -61,7 +61,7 @@ pub(super) fn generate(root: &Path, archive: &Path, check: bool) -> Result<()> {
         "Unexpected Moby Hyphenator II revision"
     );
     let (words, masks) = indexes(&data);
-    let dir = root.join("crates/docs-proof/data");
+    let dir = root.join("crates/proof/data");
     super::write(&dir.join("english.z"), &compress(&words)?, check)?;
     super::write(&dir.join("breaks.z"), &compress(&masks)?, check)
 }

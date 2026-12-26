@@ -4,7 +4,7 @@ use super::{
     format_date_parts, objects,
 };
 use serde_json::{Value, json};
-use skaf_docs_model::{Block, Document, Paragraph};
+use document::{Block, Document, Paragraph};
 use std::sync::Arc;
 
 mod content;

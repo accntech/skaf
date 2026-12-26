@@ -1,5 +1,5 @@
 use super::*;
-use skaf_ui::choice;
+use ::ui::choice;
 
 impl Editor {
     fn set_font_picker_open(&mut self, open: bool, w: &mut Window, cx: &mut Context<Self>) {
@@ -185,7 +185,7 @@ impl Editor {
             .open(inspector.picker_open)
             .track_focus(&inspector.search.read(cx).focus_handle(cx))
             .trigger_with(move |open, _, _| {
-                ui::control("content-font", format!("Font · {title}"), c)
+                ::ui::control("content-font", format!("Font · {title}"), c)
                     .without_pressed_fill()
                     .debug_selector(|| "content-font".into())
                     .w_full()
@@ -306,12 +306,12 @@ impl Editor {
             .id("font-catalog")
             .debug_selector(|| "font-catalog".into())
             .w(state.picker_width.get().max(px(224.)))
-            .child(ui::field(&state.search, false, |input| {
-                ui::input_height(input, px(32.))
+            .child(::ui::field(&state.search, false, |input| {
+                ::ui::input_height(input, px(32.))
                     .aria_label("Search fonts")
                     .prefix(icon("search", 16.).text_color(c.muted))
                     .cleanable(true)
             }))
-            .child(skaf_ui::smooth_scroll(items))
+            .child(::ui::smooth_scroll(items))
     }
 }

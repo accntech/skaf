@@ -9,6 +9,6 @@ pub fn rtf_with_title(pages: &[Page], title: &str) -> String {
 pub fn rtf_with_title_checked(pages: &[Page], title: &str) -> (String, Vec<usize>) {
     let metadata = as_word::Meta { title, font: "Helvetica", language: None };
     let (document, dropped) = as_word::flow_doc(pages, &metadata);
-    let data = skaf_docs_rtf::doc::export_with_generator(&document, "Skaf");
+    let data = rtf::doc::export_with_generator(&document, "Skaf");
     (data, dropped)
 }

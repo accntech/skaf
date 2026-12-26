@@ -2,9 +2,9 @@
 
 use std::{collections::VecDeque, mem, sync::Arc};
 
-use skaf_docs_model::edit::{Fragment, document_radio_form_ids};
-use skaf_docs_model::para::OBJ;
-use skaf_docs_model::{Document, InlineObject, Paragraph, Pos, StoryRef};
+use document::edit::{Fragment, document_radio_form_ids};
+use document::para::OBJ;
+use document::{Document, InlineObject, Paragraph, Pos, StoryRef};
 
 use super::Session;
 use super::doc_state::{MAX_UNDO, Selection, UNDO_LIST_MAX, Undo, next_math_session};
@@ -135,7 +135,7 @@ impl Direction {
 
 impl Session {
     /// Reserve IDs in the open document, its snapshots, and local fragments before paste.
-    pub(crate) fn remap_pasted_radio_forms(&self, pasted: &mut Fragment) -> skaf_docs_model::Result<()> {
+    pub(crate) fn remap_pasted_radio_forms(&self, pasted: &mut Fragment) -> document::Result<()> {
         let identity = self.document_id();
         if !pasted.needs_radio_form_remap(identity) {
             return Ok(());

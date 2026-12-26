@@ -8,7 +8,7 @@ mod tools;
 
 use crate::{CmdResult, CommandSpec, Session, p};
 use serde_json::{Value, json};
-use skaf_docs_model::freeform::InkTool;
+use document::freeform::InkTool;
 
 pub use canvas::{PlacedInk, ink_at, ink_on, strokes_in_drawing_order};
 pub(crate) use lasso::rekey_lasso;

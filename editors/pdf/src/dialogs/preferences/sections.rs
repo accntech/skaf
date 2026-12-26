@@ -196,7 +196,7 @@ impl PanelView<'_> {
         } else {
             "Show exports in folder"
         };
-        let open = ui::action_button(
+        let open = ::ui::action_button(
             "show-recovery",
             "Open recovery folder",
             self.cx.listener(|e, _, w, cx| match Recovery::folder() {
@@ -351,7 +351,7 @@ impl PanelView<'_> {
             .justify_center()
             .py(px(24.))
             .gap(px(6.))
-            .child(ui::brand_icon(88.))
+            .child(::ui::brand_icon(88.))
             .child(
                 div()
                     .mt(px(12.))

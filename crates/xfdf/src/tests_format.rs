@@ -31,7 +31,7 @@ fn pages(n: usize) -> Document {
 }
 
 fn page_ref(doc: &Document, i: usize) -> ObjRef {
-    skaf_model::pages(doc)[i].obj
+    model::pages(doc)[i].obj
 }
 
 /// Add an annotation dictionary to page 0 as an object of its own.

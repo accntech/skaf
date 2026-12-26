@@ -233,7 +233,7 @@ Note
     append_imported_field(&mut numbered, r"STYLEREF 1 \s", ImportedField::NoResult);
     numbered.push_text("-", &Default::default());
     append_imported_field(&mut numbered, "SEQ Photo_Plate", ImportedField::NoResult);
-    s.doc.body.push(skaf_docs_model::para_block(numbered));
+    s.doc.body.push(document::para_block(numbered));
     let labels = caption_labels(&s);
     assert!(labels.iter().any(|label| label == "Example"));
     assert!(labels.iter().any(|label| label == "Plate"));

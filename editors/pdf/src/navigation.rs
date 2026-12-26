@@ -208,7 +208,7 @@ impl Editor {
     }
 
     pub(super) fn show_navigation(&self, width: f32) -> bool {
-        if ui::compact_workspace(width) {
+        if crate::ui::compact_workspace(width) {
             self.compact_navigation_open && !self.grid
         } else {
             self.left && !self.grid && (width >= 945. || self.panel.is_none())

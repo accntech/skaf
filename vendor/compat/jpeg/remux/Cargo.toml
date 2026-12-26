@@ -1,0 +1,16 @@
+[package]
+name = "jpeg-remux"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+rayon = { version = "1.11", optional = true }
+
+[features]
+parallel = ["dep:rayon"]
+

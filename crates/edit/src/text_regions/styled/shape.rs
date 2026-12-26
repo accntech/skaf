@@ -1,6 +1,6 @@
 use super::*;
+use ::fonts::pdf::{ExistingThaiRun, LegacyThaiFont};
 use craft_pdf::cos::ObjRef;
-use skaf_fonts::pdf::{ExistingThaiRun, LegacyThaiFont};
 pub(super) enum ThaiFace {
     Outline,
     Existing(String),
@@ -40,7 +40,7 @@ fn covers(data: &[u8], body: &str) -> bool {
     !body.split(row_break).any(|line| !embedding::covers(data, line))
 }
 fn program(doc: &Document, font: &Dict, body: &str) -> Option<Vec<u8>> {
-    let raw = skaf_fonts::pdf::embedded_sfnt(doc, font)?;
+    let raw = ::fonts::pdf::embedded_sfnt(doc, font)?;
     embedding::validate(&raw).ok()?;
     covers(&raw, body).then_some(raw)
 }
@@ -65,7 +65,7 @@ fn candidates(doc: &Document, fonts: &Dict, name: &str, base: &str) -> Vec<(Stri
     out
 }
 fn bundled_font(doc: &Document, fonts: &Dict, line: &TextLine, body: &str, choice: &str, chosen: bool) -> Result<bool, EditError> {
-    let Some(face) = skaf_fonts::document_thai_font() else {
+    let Some(face) = ::fonts::document_thai_font() else {
         if !chosen {
             return Ok(false);
         }
@@ -211,7 +211,7 @@ fn outlines(text: &str) -> Result<Shaped, EditError> {
     }
     let mut run = empty();
     let clusters =
-        skaf_fonts::shape_thai(text).map_err(|cause| EditError::Invalid(format!("the matching Thai font cannot shape this text ({cause:?})")))?;
+        ::fonts::shape_thai(text).map_err(|cause| EditError::Invalid(format!("the matching Thai font cannot shape this text ({cause:?})")))?;
     for cluster in clusters {
         let mut body = cluster.text;
         if run.glyphs.len() + cluster.glyphs.len() > 65534 {
@@ -364,7 +364,7 @@ impl Thai {
         if selected.is_some() {
             return Err(EditError::Invalid(format!("{family_name} cannot shape this text with its own layout; choose a font that covers it")));
         }
-        let suggestion = skaf_fonts::document_thai_font()
+        let suggestion = ::fonts::document_thai_font()
             .filter(|_| text.chars().any(is_thai))
             .map(|font| format!("; or select {} in the document-font menu to replace it", font.family))
             .unwrap_or_default();

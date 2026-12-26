@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{Block, para::Anchor, props::TableFloat};
+use document::{Block, para::Anchor, props::TableFloat};
 
 #[test]
 fn mirrored_table_tracks_interior_start_corner_and_row_handles() {

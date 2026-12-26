@@ -77,7 +77,7 @@ impl PanelView<'_> {
         let width = px(if self.narrow { 156. } else { 186. });
         self.line(
             label,
-            ui::Button::new(label, format!("{label}, {current}"))
+            ::ui::Button::new(label, format!("{label}, {current}"))
                 .outline()
                 .w(width)
                 .flex_none()
@@ -131,7 +131,7 @@ impl PanelView<'_> {
                     "%",
                 ),
             };
-            ui::NumberControl::new(input, label, unit)
+            ::ui::NumberControl::new(input, label, unit)
                 .invalid(invalid)
                 .range(min, max, 1.)
                 .fallback(fallback)
@@ -139,13 +139,13 @@ impl PanelView<'_> {
                 .build()
                 .w(px(112.))
         } else {
-            ui::field(input, invalid, |i| i.aria_label(label)).w(px(if self.narrow {
+            ::ui::field(input, invalid, |i| i.aria_label(label)).w(px(if self.narrow {
                 168.
             } else {
                 198.
             }))
         };
-        self.line(label, field.m(px(-ui::FIELD_GUTTER)))
+        self.line(label, field.m(px(-::ui::FIELD_GUTTER)))
             .when_some(error, |s, msg| {
                 s.child(
                     div()
@@ -162,14 +162,14 @@ impl PanelView<'_> {
         id: &'static str,
         name: &'static str,
         action: fn(&mut Setup),
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let confirmed = self.setup.confirm == Some(id);
         let label = if confirmed {
             format!("{name}?")
         } else {
             name.to_owned()
         };
-        ui::action_button(
+        ::ui::action_button(
             id,
             label.clone(),
             self.cx.listener(move |e, _, w, cx| {

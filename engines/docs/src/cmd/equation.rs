@@ -7,7 +7,7 @@ mod storage;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     InlineObject,
     math::{Arg, Math, parse_linear, to_linear},
     math_edit::{self as me, MathPos, TypeStyle},

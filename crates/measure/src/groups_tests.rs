@@ -1,9 +1,9 @@
 use super::*;
 use crate::{Kind, NewMeasurement, Scale, add, distance};
+use annot::Style;
 use craft_pdf::cos::{SaveOptions, write_full};
-use skaf_annot::Style;
-use skaf_testkit::Pdf;
 use std::sync::Arc;
+use testkit::Pdf;
 
 fn doc(catalog_extra: &str, extra: &[&str]) -> Document {
     let pdf = Pdf::new()

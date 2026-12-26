@@ -14,7 +14,7 @@ impl Editor {
         }
         let ws = self.combine.as_ref().expect("active combine workspace");
         let c = self.colors();
-        let compact = ui::compact_workspace(width);
+        let compact = crate::ui::compact_workspace(width);
         let locked = ws.merging || ws.overlay.is_some();
         let toolbar = row()
             .flex_none()
@@ -377,8 +377,8 @@ fn combine_empty(
         .overflow_y_scroll()
         .items_center()
         .p(px(if compact { 8. } else { INSET }))
-        .child(ui::spacer())
+        .child(::ui::spacer())
         .child(card)
-        .child(ui::spacer());
-    skaf_ui::smooth_scroll(area)
+        .child(::ui::spacer());
+    ::ui::smooth_scroll(area)
 }

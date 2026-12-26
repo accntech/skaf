@@ -1,5 +1,5 @@
 use super::*;
-use skaf_docs_model::{CharProps, InlineObject};
+use document::{CharProps, InlineObject};
 
 #[test]
 fn outline_aliases_each_form_a_complete_transaction() {

@@ -3,11 +3,11 @@ use crate::{
     Session,
     normal_template::{self, MemoryStore, NormalStore},
 };
-use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Align, Document, ListKind, ParaProps, Rgb, StoryRef, TextColor,
     props::{LineSpacing, NumRef},
 };
+use serde_json::{Value, json};
 use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

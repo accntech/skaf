@@ -1,10 +1,10 @@
 //! Date field updates must work on producer-supplied XML and binary files.
 //! Generate fixtures without using the editor's export pipeline.
+use document::{Document, InlineObject, StoryRef};
 use skaf_docs_engine::{
     cmd::{insert::format_date_in, references::refresh_date_fields},
     io::open_bytes,
 };
-use skaf_docs_model::{Document, InlineObject, StoryRef};
 use std::io::{Cursor, Write};
 
 const W: &str = "http://schemas.openxmlformats.org/wordprocessingml/2006/main";
@@ -23,8 +23,8 @@ fn runs(code: &str, saved: &str, locked: bool) -> String {
 }
 
 fn package(content: &str, locale: Option<&str>, header: Option<&str>) -> Document {
-    let mut archive = skaf_docs_archive::Writer::new();
-    let mut part = |path: &str, source: String| archive.add(path, source.as_bytes(), skaf_docs_archive::Compression::Deflated).unwrap();
+    let mut archive = archive::Writer::new();
+    let mut part = |path: &str, source: String| archive.add(path, source.as_bytes(), archive::Compression::Deflated).unwrap();
     let relation = |kind: &str, file: &str| format!(r#"<Relationship Id="{kind}" Target="{file}" Type="{R}/{kind}"/>"#);
     let links = |items: &str| format!(r#"<Relationships xmlns="{REL}">{items}</Relationships>"#);
     part("_rels/.rels", links(&relation("officeDocument", "word/document.xml")));
@@ -71,7 +71,7 @@ fn check(lang: Option<&str>, cases: &[(&str, &str)]) {
     let body = cases.iter().map(|(code, _)| runs(code, "expired", false)).collect::<Vec<_>>().join("</w:p><w:p>");
     let early = now();
     let imported = package(&body, lang, None);
-    let bytes = skaf_docs_docx::write(&imported).unwrap();
+    let bytes = docx::write(&imported).unwrap();
     let mut restored = open_bytes("saved.docx", &bytes).unwrap();
     refresh_date_fields(&mut restored);
     let late = now();

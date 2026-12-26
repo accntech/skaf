@@ -1,4 +1,6 @@
 use super::*;
+use ::ui::surface::SurfaceExt as _;
+use ::ui::{NumberControl, action_button, field, input_height};
 use gpui_component::popover::Popover;
 use serde_json::json;
 use skaf_docs::doc::props::Rgb;
@@ -6,8 +8,6 @@ use skaf_docs::{
     doc::Watermark,
     watermark::{PICTURE, REMOVE, TEXT, picture_options},
 };
-use skaf_ui::surface::SurfaceExt as _;
-use skaf_ui::{NumberControl, action_button, field, input_height};
 
 const PRESETS: [(&str, &str, bool); 6] = [
     ("Confidential", "CONFIDENTIAL", true),
@@ -239,8 +239,8 @@ impl Editor {
                                 .enabled(enabled)
                                 .selected(selected)
                                 .when(selected, |b| {
-                                    b.child(ui::surface::outline(
-                                        ui::surface::CONTROL,
+                                    b.child(::ui::surface::outline(
+                                        ::ui::surface::CONTROL,
                                         px(1.),
                                         c.fg,
                                     ))
@@ -313,7 +313,7 @@ impl Editor {
                         .outline()
                         .h(px(32.))
                         .gap(px(6.))
-                        .child(ui::icon("image", 16.))
+                        .child(::ui::icon("image", 16.))
                         .child(label),
                     );
                 let appearance = col()
@@ -387,7 +387,7 @@ impl Editor {
             .selected(selected)
             .outline()
             .when(selected, |b| {
-                b.child(ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg))
+                b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
             })
             .w(px(44.))
             .h(px(32.))
@@ -451,7 +451,7 @@ impl Editor {
     }
 
     fn watermark_fonts(&self, form: &Form, enabled: bool, cx: &Context<Self>) -> impl IntoElement {
-        let trigger = skaf_ui::Button::new("word-watermark-font-list", "Choose font family")
+        let trigger = ::ui::Button::new("word-watermark-font-list", "Choose font family")
             .enabled(enabled)
             .tool_icon("chevron-down", "Choose font family");
         Popover::new("word-watermark-font-picker")
@@ -696,7 +696,7 @@ impl State {
             )
             .child(mode.label())
         });
-        ui::tabs::segmented(
+        ::ui::tabs::segmented(
             ("word-watermark-tabs", document),
             "Watermark",
             usize::from(self.mode() == Mode::Picture),
@@ -785,7 +785,7 @@ impl Form {
 }
 
 fn direction_icon(diagonal: bool) -> impl IntoElement {
-    let glyph = ui::icon("type", 15.);
+    let glyph = ::ui::icon("type", 15.);
     if diagonal {
         glyph.rotate(gpui::radians(-std::f32::consts::FRAC_PI_4))
     } else {
@@ -808,7 +808,7 @@ fn text_field(
         field(entity, invalid, |input| {
             input_height(input.aria_label(label).disabled(!enabled), px(32.))
         })
-        .m(px(-ui::FIELD_GUTTER)),
+        .m(px(-::ui::FIELD_GUTTER)),
     )
 }
 
@@ -832,7 +832,7 @@ fn number_field(
                     .range(min, max, 1.)
                     .fallback(fallback)
                     .build()
-                    .m(px(-ui::FIELD_GUTTER)),
+                    .m(px(-::ui::FIELD_GUTTER)),
             ),
         )
 }
@@ -845,7 +845,7 @@ fn toggle(
     change: fn(&mut Form, bool),
     cx: &Context<Editor>,
 ) -> impl IntoElement {
-    ui::Checkbox::new(
+    ::ui::Checkbox::new(
         id,
         title,
         selected,

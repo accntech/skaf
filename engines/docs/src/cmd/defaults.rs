@@ -7,7 +7,7 @@ use std::{
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use skaf_docs_model::{
+use document::{
     Document,
     props::{CharProps, DEFAULT_FONT_SIZE, LineSpacing, ParaProps},
 };
@@ -235,9 +235,9 @@ fn para_default(s: &mut Session, args: &Value) -> CmdResult {
         line_spacing: raw.line_spacing.and_then(|rule| {
             use LineSpacing::*;
             match rule {
-                Physical { length: n, exact: true } => limit(n, 0.7, EDGE).map(skaf_docs_model::props::LineSpacing::fixed),
+                Physical { length: n, exact: true } => limit(n, 0.7, EDGE).map(document::props::LineSpacing::fixed),
                 Multiple(n) => limit(n, 0.06, 132.).map(Multiple),
-                Physical { length: n, exact: false } => points(n).map(skaf_docs_model::props::LineSpacing::minimum),
+                Physical { length: n, exact: false } => points(n).map(document::props::LineSpacing::minimum),
             }
         }),
         ..raw

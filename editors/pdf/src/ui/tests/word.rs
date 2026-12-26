@@ -31,7 +31,7 @@ fn word_input_compact_dark(cx: &mut TestAppContext) {
 
 fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: bool) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -268,7 +268,7 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
 #[gpui::test]
 fn word_sidebars_slide_on_desktop_and_over_compact_pages(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(false);
     });
     let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
@@ -333,7 +333,7 @@ fn three_page_doc(
     zoom: crate::reading::DefaultZoom,
 ) -> (gpui::Entity<Editor>, VisualTestContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
@@ -812,7 +812,7 @@ fn word_scrolls_across_sheets_without_moving_the_editing_selection(cx: &mut Test
 #[gpui::test]
 fn word_open_and_reopen_use_native_session(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let folder = tempfile::tempdir().unwrap();
@@ -919,7 +919,7 @@ fn word_open_and_reopen_use_native_session(cx: &mut TestAppContext) {
 #[gpui::test]
 fn word_native_save_panel_and_reopen_through_picker_recent_and_drop(cx: &mut TestAppContext) {
     use crate::commands::Pick;
-    use skaf_ui::home::Format;
+    use ::ui::home::Format;
     use std::fs;
 
     let folder = tempfile::tempdir().unwrap();
@@ -927,7 +927,7 @@ fn word_native_save_panel_and_reopen_through_picker_recent_and_drop(cx: &mut Tes
     let path = root.join("Résumé.docx");
     let exported = root.join("Word preview.pdf");
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -1065,7 +1065,7 @@ fn combine_converts_word_alongside_pdf_and_preserves_both_sources(cx: &mut TestA
     fs::write(&broken_path, broken).unwrap();
 
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -1281,11 +1281,11 @@ fn capture_word() -> anyhow::Result<()> {
     for (name, width, height, dark, panel) in inspectors.chain(documents) {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
-            std::sync::Arc::new(skaf_ui::SolarIcons),
+            std::sync::Arc::new(::ui::SolarIcons),
             gpui_platform::current_headless_renderer,
         );
         cx.update(|cx| {
-            skaf_ui::init(cx);
+            ::ui::init(cx);
             cx.set_reduce_motion(true);
         });
         let mut handle = None;
@@ -1303,7 +1303,7 @@ fn capture_word() -> anyhow::Result<()> {
             prefs.reading.show_sidebar = false;
         }
         if name == "table-format-layout-light" {
-            prefs.themes.light = skaf_ui::theme::ThemeValues {
+            prefs.themes.light = ::ui::theme::ThemeValues {
                 background: 0xeff1f5,
                 foreground: 0x4c4f69,
                 accent: 0x8839ef,
@@ -1593,7 +1593,7 @@ fn capture_word() -> anyhow::Result<()> {
 #[gpui::test]
 fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -1678,7 +1678,7 @@ fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
 fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
     use serde_json::json;
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -1764,7 +1764,7 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
 fn word_copy_without_typed_extension_keeps_read_only_flavor(cx: &mut TestAppContext) {
     use std::fs;
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let dir = tempfile::tempdir().unwrap();
@@ -1812,7 +1812,7 @@ fn word_copy_without_typed_extension_keeps_read_only_flavor(cx: &mut TestAppCont
 fn two_live_windows_exchange_unsaved_edits_and_detach(cx: &mut TestAppContext) {
     use std::time::Duration;
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let open = |cx: &mut TestAppContext| {
@@ -1902,7 +1902,7 @@ fn two_live_windows_exchange_unsaved_edits_and_detach(cx: &mut TestAppContext) {
 fn word_wheel_eases_and_trackpad_stretches_only_the_scrolled_surface(cx: &mut TestAppContext) {
     use gpui::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(false);
     });
     let window = cx.open_window(size(px(1100.), px(650.)), |w, cx| {
@@ -2017,7 +2017,7 @@ fn word_wheel_eases_and_trackpad_stretches_only_the_scrolled_surface(cx: &mut Te
 #[gpui::test]
 fn docs_uses_shared_opening_settings_and_keeps_layout_changes_local(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut handle = None;
@@ -2098,7 +2098,7 @@ fn docs_uses_shared_opening_settings_and_keeps_layout_changes_local(cx: &mut Tes
 #[gpui::test]
 fn docs_restores_opted_in_page_and_zoom_without_changing_the_file(cx: &mut TestAppContext) {
     cx.update(|cx| {
-        skaf_ui::init(cx);
+        ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let dir = tempfile::tempdir().unwrap();

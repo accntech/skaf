@@ -27,13 +27,18 @@ impl Editor {
     }
 
     pub(crate) fn page_view_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let trigger = ui::action_button("page-view", "Page view", |_, _, cx| cx.stop_propagation())
-            .tool_icon("continuous-scroll", "Page view")
-            .selected(self.view_continuous());
+        let trigger =
+            ::ui::action_button("page-view", "Page view", |_, _, cx| cx.stop_propagation())
+                .tool_icon("continuous-scroll", "Page view")
+                .selected(self.view_continuous());
         self.page_view_menu(trigger, cx)
     }
 
-    fn page_view_menu(&self, trigger: ui::Button, cx: &Context<Self>) -> impl IntoElement + use<> {
+    fn page_view_menu(
+        &self,
+        trigger: ::ui::Button,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let editor = cx.weak_entity();
         let continuous = self.view_continuous();
         let pdf = self.word().is_none();
@@ -106,14 +111,14 @@ impl Editor {
         &self,
         target: Pixels,
         cx: &Context<Self>,
-    ) -> ui::Button {
+    ) -> ::ui::Button {
         let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
         let (symbol, tip) = if auto_hide {
             ("pin-off", "Pin page toolbar to keep it visible")
         } else {
             ("pin", "Unpin page toolbar to auto-hide")
         };
-        ui::action_button(
+        ::ui::action_button(
             "page-toolbar-auto-hide",
             "Auto-hide page toolbar",
             cx.listener(move |editor, _, w, cx| {
@@ -145,7 +150,7 @@ impl Editor {
         let input = cx.new(|cx| {
             InputState::new(w, cx)
                 .default_value(value)
-                .validate(|text, _| ui::digits_only(text))
+                .validate(|text, _| crate::ui::digits_only(text))
         });
         input.update(cx, |field, cx| {
             field.focus(w, cx);
@@ -186,7 +191,7 @@ impl Editor {
             .word()
             .map_or(self.scale * 100., |tab| tab.zoom_percent());
         let label = if compact { "Page view" } else { "Set zoom" };
-        let trigger = ui::action_button(
+        let trigger = ::ui::action_button(
             "zoom",
             format!("{label}, {percent:.0} percent"),
             |_, _, cx| cx.stop_propagation(),
@@ -235,7 +240,7 @@ impl Editor {
                                 .gap(px(8.))
                                 .child("Zoom")
                                 .child(
-                                    ui::NumberControl::new(input, "Zoom", "%")
+                                    ::ui::NumberControl::new(input, "Zoom", "%")
                                         .digits_only()
                                         .range(12., 600., 1.)
                                         .fallback(f64::from(percent.round()))
@@ -246,7 +251,7 @@ impl Editor {
                                         .mx(px(-4.)),
                                 )
                                 .child(
-                                    ui::action_button(
+                                    ::ui::action_button(
                                         "apply-zoom",
                                         "Apply zoom",
                                         cx.listener(|editor, _, w, cx| {

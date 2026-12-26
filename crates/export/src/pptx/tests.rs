@@ -2,11 +2,11 @@ use super::*;
 use crate::Block;
 use crate::tests::part;
 
-fn xml(text: &str) -> skaf_docs_xml::El {
-    skaf_docs_xml::parse(text.as_bytes()).expect("valid package XML")
+fn xml(text: &str) -> xml_tree::El {
+    xml_tree::parse(text.as_bytes()).expect("valid package XML")
 }
 
-fn relationship_target<'a>(rels: &'a skaf_docs_xml::El, id: &str) -> &'a str {
+fn relationship_target<'a>(rels: &'a xml_tree::El, id: &str) -> &'a str {
     rels.children("Relationship").find(|r| r.attr("Id") == Some(id)).and_then(|r| r.attr("Target")).expect("referenced relationship")
 }
 

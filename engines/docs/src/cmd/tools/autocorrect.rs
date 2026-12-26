@@ -3,7 +3,7 @@ use super::typing::NOT_SENTENCE_END;
 use crate::{CmdError, CmdResult, Selection, Session, p};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use skaf_docs_model::{Path, Pos, StoryRef, para::OBJ};
+use document::{Path, Pos, StoryRef, para::OBJ};
 use std::collections::{BTreeSet, HashSet};
 
 const MAX_RULES: usize = 10_000;
