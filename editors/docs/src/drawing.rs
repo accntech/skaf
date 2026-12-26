@@ -856,20 +856,29 @@ fn match_style(session: &mut Session, params: &Value) -> CmdResult {
     let positions = selection(session);
     let peers = positions.iter().filter(|pos| **pos != key);
     match object(session, &key) {
-        Some(InlineObject::Shape {
-            fill,
-            stroke,
-            stroke_width,
-            effects,
-            extra,
-            ..
-        }) => {
+        Some(
+            key_object @ InlineObject::Shape {
+                fill,
+                stroke,
+                stroke_width,
+                effects,
+                extra,
+                ..
+            },
+        ) => {
             let (key_fill, key_stroke, key_width, key_effects) =
                 (fill.clone(), *stroke, *stroke_width, *effects);
             let (key_dash, key_cap, key_outline) =
                 (extra.dash.clone(), extra.cap, extra.outline_fill.clone());
+            let key_arrows = crate::doc::connector::supports_arrows(key_object).then_some((
+                extra.arrow_start,
+                extra.arrow_end,
+                extra.start_style,
+                extra.end_style,
+            ));
             for pos in peers {
                 edit_obj(session, pos, |drawing| {
+                    let can_arrow = crate::doc::connector::supports_arrows(drawing);
                     if let InlineObject::Shape {
                         fill,
                         stroke,
@@ -886,6 +895,13 @@ fn match_style(session: &mut Session, params: &Value) -> CmdResult {
                         extra.dash.clone_from(&key_dash);
                         extra.cap = key_cap;
                         extra.outline_fill.clone_from(&key_outline);
+                        if can_arrow && let Some((start, end, start_style, end_style)) = key_arrows
+                        {
+                            extra.arrow_start = start;
+                            extra.arrow_end = end;
+                            extra.start_style = start_style;
+                            extra.end_style = end_style;
+                        }
                         if *effects != key_effects {
                             *effects = key_effects;
                             float.effect = key_effects.extent();

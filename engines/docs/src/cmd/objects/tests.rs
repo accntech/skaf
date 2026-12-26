@@ -1748,6 +1748,71 @@ mod formatting {
     }
 
     #[test]
+    fn shape_outline_updates_and_round_trips_arrows_on_open_shapes() {
+        use document::connector::{ArrowKind, ArrowSize, ArrowStyle};
+
+        let mut ed = Editor::with_text("");
+        ed.do_("insert.shape", json!({"kind":"line","width":120,"height":0}));
+        ed.do_("shape.outline", json!({"arrow":"both"}));
+        let arrows = |obj: &InlineObject| match obj {
+            InlineObject::Shape { extra, .. } => (extra.arrow_start, extra.start_style, extra.arrow_end, extra.end_style),
+            _ => panic!("expected shape"),
+        };
+        assert_eq!(arrows(&all_objects(&ed)[0].1), (true, ArrowStyle::default(), true, ArrowStyle::default()));
+
+        ed.do_(
+            "shape.outline",
+            json!({
+                "color": "204A87",
+                "width": 2.25,
+                "dash": "lgDashDot",
+                "cap": "rnd",
+                "startArrow": {"kind": "oval", "width": "lg", "length": "sm"},
+                "endArrow": "stealth"
+            }),
+        );
+        let expected_start = ArrowStyle::new(ArrowKind::Oval, ArrowSize::Large, ArrowSize::Small);
+        let expected_end = ArrowStyle::new(ArrowKind::Stealth, ArrowSize::Medium, ArrowSize::Medium);
+        assert_eq!(arrows(&all_objects(&ed)[0].1), (true, expected_start, true, expected_end));
+
+        for bad in [
+            json!({"arrow": "middle"}),
+            json!({"arrow": 1}),
+            json!({"startArrow": "chevron"}),
+            json!({"endArrow": 42}),
+            json!({"startArrow": {"kind": "triangle", "width": "huge"}}),
+            json!({"endArrow": {"kind": "oval", "length": 3}}),
+        ] {
+            assert!(matches!(ed.run("shape.outline", &bad), Err(CmdError::Params(_))), "{bad}");
+        }
+        assert_eq!(arrows(&all_objects(&ed)[0].1), (true, expected_start, true, expected_end));
+
+        // Save and reopen DOCX to confirm weight, dash, cap, and arrow styles round-trip.
+        let bytes = crate::io::save_bytes("arrows.docx", &ed.doc).unwrap();
+        let mut reopened = Editor::with_text("");
+        reopened.do_("file.open", json!({"path":"arrows.docx","data":crate::cmd::insert::base64_encode(&bytes)}));
+        let reopened_line = &all_objects(&reopened)[0].1;
+        let got_line = line(reopened_line);
+        assert_eq!((got_line.0, got_line.2, got_line.3), (Rgb::parse("204A87"), LineDash::LongDashDot, LineCap::Round));
+        assert!((got_line.1 - 2.25).abs() < 0.05);
+        assert_eq!(arrows(reopened_line), (true, expected_start, true, expected_end));
+
+        // Clearing one end resets its style, and closed shapes ignore arrow settings in mixed selections.
+        ed.caret(ed.doc.end_of(StoryRef::Body));
+        ed.do_("insert.shape", json!({"kind":"rectangle","width":80,"height":40}));
+        ed.select(0);
+        ed.do_("select.addObject", json!({"index":1}));
+        ed.do_("shape.outline", json!({"startArrow":"none","endArrow":"diamond","dash":"dash"}));
+        let objs = all_objects(&ed);
+        assert_eq!(
+            arrows(&objs[0].1),
+            (false, ArrowStyle::default(), true, ArrowStyle::new(ArrowKind::Diamond, ArrowSize::Medium, ArrowSize::Medium))
+        );
+        assert_eq!(arrows(&objs[1].1), (false, ArrowStyle::default(), false, ArrowStyle::default()));
+        assert_eq!(line(&objs[1].1).2, LineDash::Dash);
+    }
+
+    #[test]
     fn mixed_selections_route_shape_and_picture_commands_to_compatible_members() {
         let mut ed = Editor::with_text("");
         ed.picture(60.0);

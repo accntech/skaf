@@ -104,3 +104,51 @@ fn graphic_and_connector_paths_default_to_opaque_paint() {
     }
     assert!(matches!(&generated[0],Draw::Path{fill:Some(Paint::Solid(c,_)),..} if *c==INTERIOR));
 }
+
+#[test]
+fn arrow_kinds_render_distinct_geometry_and_open_freeforms_draw_both_ends_and_dashes() {
+    use document::{
+        connector::{ArrowKind, ArrowSize},
+        line_dash::LineDash,
+    };
+
+    let head = |kind| arrowhead((40., 10.), (1., 0.), ArrowStyle::new(kind, ArrowSize::Medium, ArrowSize::Medium), 2., OUTLINE);
+    assert!(matches!(head(ArrowKind::Triangle), Draw::Path { segs, fill: Some(_), stroke: None, .. } if segs.len() == 4));
+    assert!(matches!(head(ArrowKind::Stealth), Draw::Path { segs, fill: Some(_), stroke: None, .. } if segs.len() == 5));
+    assert!(matches!(head(ArrowKind::Diamond), Draw::Path { segs, fill: Some(_), stroke: None, .. } if segs.len() == 5));
+    assert!(matches!(
+        head(ArrowKind::Oval),
+        Draw::Path { segs, fill: Some(_), stroke: None, .. }
+            if segs.iter().filter(|seg| matches!(seg, PathSeg::Cubic(..))).count() == 4
+    ));
+    assert!(matches!(
+        head(ArrowKind::Arrow),
+        Draw::Path { segs, fill: None, stroke: Some(color), stroke_width, .. }
+            if color == OUTLINE && stroke_width > 0. && segs.len() == 3
+    ));
+
+    let open = Freeform { w: 40., h: 10., paths: vec![FreePath { closed: false, pts: vec![[0., 5.], [40., 5.]] }], alpha: 1., ..Default::default() };
+    let extra = ShapeExtra {
+        dash: LineDash::Dash,
+        arrow_start: true,
+        arrow_end: true,
+        start_style: ArrowStyle::new(ArrowKind::Oval, ArrowSize::Medium, ArrowSize::Medium),
+        end_style: ArrowStyle::new(ArrowKind::Arrow, ArrowSize::Medium, ArrowSize::Medium),
+        ..Default::default()
+    };
+    let look = ShapeLook {
+        kind: ShapeKind::Freeform,
+        freeform: Some(&open),
+        extra: &extra,
+        fill: None,
+        effects: Default::default(),
+        stroke: Some(OUTLINE),
+        stroke_width: 2.,
+    };
+    let mut draws = Vec::new();
+    shape_draws(Rect::new(0., 0., 40., 10.), &look, &DisplayOptions::default(), &mut draws);
+    assert_eq!(draws.len(), 3);
+    assert!(matches!(&draws[0], Draw::Path { dash, stroke: Some(color), .. } if !dash.is_empty() && *color == OUTLINE));
+    assert!(matches!(&draws[1], Draw::Path { fill: Some(_), .. }));
+    assert!(matches!(&draws[2], Draw::Path { fill: None, stroke: Some(color), .. } if *color == OUTLINE));
+}

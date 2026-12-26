@@ -207,8 +207,40 @@ pub(super) fn shape_effects(editor: &mut Session, args: &Value) -> CmdResult {
     Ok(json!({ "shapes": count, "effects": last }))
 }
 
+fn parse_arrow_end(value: &Value, key: &str) -> Result<Option<document::connector::ArrowStyle>, CmdError> {
+    use document::connector::ArrowStyle;
+
+    match value {
+        Value::Null => Ok(None),
+        Value::String(kind) if kind == "none" => Ok(None),
+        Value::String(kind) => {
+            ArrowStyle::from_drawingml(kind, None, None).map(Some).ok_or_else(|| CmdError::Params(format!("unknown `{key}` kind `{kind}`")))
+        }
+        Value::Object(_) => {
+            let kind = p::str(value, "kind")
+                .or_else(|| p::str(value, "type"))
+                .ok_or_else(|| CmdError::Params(format!("Give `{key}.kind` as none, triangle, stealth, diamond, oval or arrow.")))?;
+            if kind == "none" {
+                return Ok(None);
+            }
+            let size = |field: &str| match value.get(field) {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(text)) => Ok(Some(text.as_str())),
+                Some(_) => Err(CmdError::Params(format!("Choose sm, med or lg for `{key}.{field}`."))),
+            };
+            let width = size("width")?;
+            let length = size("length")?;
+            ArrowStyle::from_drawingml(kind, width, length).map(Some).ok_or_else(|| CmdError::Params(format!("unknown `{key}` settings")))
+        }
+        _ => Err(CmdError::Params(format!("Choose none, triangle, stealth, diamond, oval, arrow, an object or null for `{key}`."))),
+    }
+}
+
 pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
-    use document::{connector::LineCap, line_dash::LineDash};
+    use document::{
+        connector::{ArrowStyle, LineCap, supports_arrows},
+        line_dash::LineDash,
+    };
 
     let color = args
         .get("color")
@@ -248,6 +280,18 @@ pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
             Ok(cap)
         })
         .transpose()?;
+    let arrow = args
+        .get("arrow")
+        .map(|value| match value.as_str() {
+            Some("none") => Ok((false, false)),
+            Some("start") => Ok((true, false)),
+            Some("end") => Ok((false, true)),
+            Some("both") => Ok((true, true)),
+            _ => Err(CmdError::Params("Choose none, start, end or both for `arrow`.".into())),
+        })
+        .transpose()?;
+    let start_arrow = args.get("startArrow").map(|value| parse_arrow_end(value, "startArrow")).transpose()?;
+    let end_arrow = args.get("endArrow").map(|value| parse_arrow_end(value, "endArrow")).transpose()?;
 
     let targets = target_objects(editor, super::availability::is_shape_or_canvas);
     let count = targets.len();
@@ -257,6 +301,7 @@ pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
     let mut last = None;
     for (position, _) in targets {
         last = Some(edit_obj(editor, &position, |object| {
+            let can_arrow = supports_arrows(object);
             if let InlineObject::Shape { stroke, stroke_width, extra, .. } = object {
                 if let Some(color) = color {
                     *stroke = color;
@@ -270,6 +315,26 @@ pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
                 }
                 if let Some(cap) = cap {
                     extra.cap = cap;
+                }
+                if can_arrow {
+                    if let Some((start, end)) = arrow {
+                        extra.arrow_start = start;
+                        extra.arrow_end = end;
+                        if !start {
+                            extra.start_style = ArrowStyle::default();
+                        }
+                        if !end {
+                            extra.end_style = ArrowStyle::default();
+                        }
+                    }
+                    if let Some(start) = start_arrow {
+                        extra.arrow_start = start.is_some();
+                        extra.start_style = start.unwrap_or_default();
+                    }
+                    if let Some(end) = end_arrow {
+                        extra.arrow_end = end.is_some();
+                        extra.end_style = end.unwrap_or_default();
+                    }
                 }
             } else if let Some(style) = crate::cmd::canvas::style_mut(object) {
                 if let Some(color) = color {

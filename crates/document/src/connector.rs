@@ -346,6 +346,21 @@ impl ShapeKind {
     }
 }
 
+/// Whether an object is an open stroke that can carry start or end arrowheads.
+pub fn supports_arrows(object: &InlineObject) -> bool {
+    let InlineObject::Shape { kind, freeform, .. } = object else {
+        return false;
+    };
+    if *kind == ShapeKind::Freeform {
+        return freeform.as_ref().is_some_and(|f| {
+            !f.is_ink()
+                && (f.paths.iter().any(|path| !path.closed)
+                    || f.curves.as_deref().is_some_and(|segs| !segs.is_empty() && !segs.iter().any(|seg| matches!(seg, PathSeg::Close))))
+        });
+    }
+    kind.is_open()
+}
+
 type Point = (f32, f32);
 
 struct Sites {

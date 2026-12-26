@@ -151,7 +151,13 @@ impl Property {
                 if matches!(self, Weight) {
                     let width =
                         (params["width"].as_f64()? + f64::from(direction) * 0.25).clamp(0., 72.);
-                    Some(PictureEdit::Command(json!({"width":width})))
+                    let mut next = json!({"width":width});
+                    if width > 0.
+                        && let Some(color) = form.restore_outline
+                    {
+                        next["color"] = json!(color.hex());
+                    }
+                    Some(PictureEdit::Command(next))
                 } else {
                     let value =
                         (params["transparency"].as_f64()? - f64::from(direction)).clamp(0., 100.);
@@ -238,7 +244,15 @@ impl Property {
             }
             Weight => {
                 let width = number(input.trim().trim_end_matches("pt"))?;
-                (0.0..=72.).contains(&width).then(|| json!({"width":width}))
+                (0.0..=72.).contains(&width).then(|| {
+                    let mut next = json!({"width":width});
+                    if width > 0.
+                        && let Some(color) = form.restore_outline
+                    {
+                        next["color"] = json!(color.hex());
+                    }
+                    next
+                })
             }
             FillOpacity => {
                 let opacity = number(input.trim().trim_end_matches('%'))?;
@@ -263,6 +277,7 @@ pub(in crate::word) struct PictureInputs {
     fields: Vec<PictureField>,
     position: Option<[f32; 2]>,
     solid: Option<Rgb>,
+    restore_outline: Option<Rgb>,
     opacity_slider: Option<Entity<SliderState>>,
     unit: f32,
     crop: [f32; 4],
@@ -347,9 +362,14 @@ impl PictureInputs {
         let degrees = float.spin().deg;
         let is_shape = matches!(object, InlineObject::Shape { .. });
         let floating = (is_shape || source.is_some() || chart) && object.is_floating();
-        let (solid, opacity, weight) = match object {
+        let (solid, opacity, weight, restore_outline) = match object {
             InlineObject::Shape {
-                fill, stroke_width, ..
+                fill,
+                stroke,
+                stroke_width,
+                extra,
+                story,
+                ..
             } => {
                 let (color, opacity) = match fill {
                     Some(Fill::Flat(skaf_docs::doc::wordart::ColorOpacity {
@@ -358,9 +378,16 @@ impl PictureInputs {
                     })) => (Some(*color), 100. - transparency),
                     _ => (None, 0.),
                 };
-                (color, opacity, *stroke_width)
+                let restore = (stroke.is_none() && extra.outline_fill.is_none()).then_some(
+                    if story.is_some() {
+                        Rgb::BLACK
+                    } else {
+                        Rgb(0x0E, 0x40, 0x5A)
+                    },
+                );
+                (color, opacity, *stroke_width, restore)
             }
-            _ => (None, 0., 0.),
+            _ => (None, 0., 0., None),
         };
         let hit = tab.session.layout().object(&pos, tab.session.page_hint);
         let position = hit
@@ -413,7 +440,8 @@ impl PictureInputs {
                         || tab
                             .drawing_frame_selection()
                             .is_none_or(|(p, _)| p != form.pos)
-                        || (i >= FRAME_X && !tab.session.also_selected.is_empty())
+                        || (matches!(property, X | Y | FillOpacity | Adjustment(_))
+                            && !tab.session.also_selected.is_empty())
                         || !tab.command_enabled(property.command(form.chart))
                         || !tab.inspector
                         || tab.panel != Picture
@@ -584,6 +612,7 @@ impl PictureInputs {
             fields,
             position,
             solid,
+            restore_outline,
             opacity_slider,
             unit,
             crop,
@@ -675,7 +704,8 @@ impl Editor {
         let command = property.command(form.chart);
         if &state.input != field
             || (matches!(property, Adjustment(_)) && tab.picture.view != PictureView::Adjustments)
-            || (index >= FRAME_X && !tab.session.also_selected.is_empty())
+            || (matches!(property, X | Y | FillOpacity | Adjustment(_))
+                && !tab.session.also_selected.is_empty())
             || tab.session.rev() != form.revision
             || !tab.inspector
             || tab.panel != Picture

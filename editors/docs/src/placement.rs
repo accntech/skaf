@@ -408,6 +408,9 @@ fn editable_shape(s: &Session) -> Option<(Pos, Option<u32>, Option<Rgb>)> {
     Some((at, *story, fill.as_ref().map(Fill::main_color)))
 }
 
+/// Whether a drawing is an open stroke that can carry arrowheads.
+pub use crate::doc::connector::supports_arrows as shape_supports_arrows;
+
 /// Whether a drawing is a closed shape suitable for a fill or an interior text story.
 pub fn shape_has_interior(object: &InlineObject) -> bool {
     let InlineObject::Shape { kind, freeform, .. } = object else {

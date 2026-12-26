@@ -1,7 +1,7 @@
 use super::options::DisplayOptions;
 use super::paint::{Paint, paint_for};
 use super::{BezPath, Document, Draw, FaceRef, Graphic, GraphicItem, GraphicKind, InlineObject, PathSeg, Rect, Rgb, ShapeKind, Spin, TextAlign};
-use document::connector::{ArrowStyle, LineCap};
+use document::connector::{ArrowKind, ArrowStyle, LineCap};
 use font_store::{FontDb, FontFace, word::Resolved};
 use std::sync::Arc;
 use unicode_segmentation::UnicodeSegmentation;
@@ -207,22 +207,24 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
             dash: extra.dash.pattern_with_cap(outline_width, extra.cap),
             cap: extra.cap,
         });
+        out.extend(arrows);
         return;
     }
     for (points, closed) in freeform.placed(rect.x, rect.y, rect.w, rect.h) {
-        let line = ink || !(closed || fill.is_some());
-        let arrow = if extra.arrow_end && !closed {
-            stroke.and_then(|color| {
-                let width = if line { width } else { outline_width };
-                path_arrowhead(&points, color, width, extra.end_style)
-            })
+        let line = ink || (!(closed || fill.is_some()) && extra.dash.is_solid() && extra.cap.is_flat());
+        let arrow_width = if line { width } else { outline_width };
+        let start_arrow = if extra.arrow_start && !closed {
+            stroke.and_then(|color| path_start_arrowhead(&points, color, arrow_width, extra.start_style))
         } else {
             None
         };
+        let end_arrow =
+            if extra.arrow_end && !closed { stroke.and_then(|color| path_arrowhead(&points, color, arrow_width, extra.end_style)) } else { None };
 
         if line {
             if let Some(color) = stroke {
-                out.extend(arrow);
+                out.extend(start_arrow);
+                out.extend(end_arrow);
                 let mut pts = Vec::with_capacity(points.len() + usize::from(closed));
                 pts.extend(points.into_iter().map(|[x, y]| (x, y)));
                 if closed && let Some(first) = pts.first().copied() {
@@ -248,9 +250,19 @@ pub(super) fn shape_draws(rect: Rect, look: &ShapeLook, opts: &DisplayOptions, o
                 dash: extra.dash.pattern_with_cap(outline_width, extra.cap),
                 cap: extra.cap,
             });
-            out.extend(arrow);
+            out.extend(start_arrow);
+            out.extend(end_arrow);
         }
     }
+}
+
+/// Use the first nonzero edge to orient a start arrow on a freeform path.
+fn path_start_arrowhead(points: &[[f32; 2]], color: Rgb, width: f32, style: ArrowStyle) -> Option<Draw> {
+    let (&[x, y], later) = points.split_first()?;
+    let &[nx, ny] = later.iter().find(|&&point| point != [x, y])?;
+    let (dx, dy) = (x - nx, y - ny);
+    let length = dx.hypot(dy);
+    (length.is_finite() && length > f32::EPSILON).then(|| arrowhead((x, y), (dx / length, dy / length), style, width, color))
 }
 
 /// Use the last nonzero edge to orient an arrow on a freeform path.
@@ -259,24 +271,171 @@ fn path_arrowhead(points: &[[f32; 2]], color: Rgb, width: f32, style: ArrowStyle
     let &[px, py] = earlier.iter().rfind(|&&point| point != [x, y])?;
     let (dx, dy) = (x - px, y - py);
     let length = dx.hypot(dy);
-    (length.is_finite() && length > f32::EPSILON).then(|| arrowhead((x, y), (dx / length, dy / length), style.dims(width), color))
+    (length.is_finite() && length > f32::EPSILON).then(|| arrowhead((x, y), (dx / length, dy / length), style, width, color))
 }
 
-fn arrowhead((x, y): (f32, f32), (dx, dy): (f32, f32), (depth, breadth): (f32, f32), color: Rgb) -> Draw {
+fn curve_arrowheads(segs: &[PathSeg], color: Rgb, width: f32, extra: &document::connector::ShapeExtra) -> Vec<Draw> {
+    let mut arrows = Vec::new();
+    let oriented = |tip: (f32, f32), ref_pt: (f32, f32), style: ArrowStyle| {
+        let (dx, dy) = (tip.0 - ref_pt.0, tip.1 - ref_pt.1);
+        let length = dx.hypot(dy);
+        (length.is_finite() && length > f32::EPSILON).then(|| arrowhead(tip, (dx / length, dy / length), style, width, color))
+    };
+    if extra.arrow_start
+        && let Some(&PathSeg::Move(sx, sy)) = segs.first()
+    {
+        for seg in &segs[1..] {
+            let candidate = match *seg {
+                PathSeg::Line(x, y) => Some((x, y)),
+                PathSeg::Cubic(ax, ay, bx, by, x, y) => [(ax, ay), (bx, by), (x, y)].into_iter().find(|&p| p != (sx, sy)),
+                PathSeg::Move(..) | PathSeg::Close => break,
+            };
+            if let Some(next) = candidate
+                && let Some(draw) = oriented((sx, sy), next, extra.start_style)
+            {
+                arrows.push(draw);
+                break;
+            }
+        }
+    }
+    if extra.arrow_end {
+        let mut cursor = None;
+        let mut last = None;
+        for seg in segs {
+            match *seg {
+                PathSeg::Move(x, y) => cursor = Some((x, y)),
+                PathSeg::Line(x, y) => {
+                    if let Some(prev) = cursor
+                        && prev != (x, y)
+                    {
+                        last = Some(((x, y), prev));
+                    }
+                    cursor = Some((x, y));
+                }
+                PathSeg::Cubic(ax, ay, bx, by, x, y) => {
+                    let prev = [(bx, by), (ax, ay)].into_iter().chain(cursor).find(|&p| p != (x, y));
+                    if let Some(prev) = prev {
+                        last = Some(((x, y), prev));
+                    }
+                    cursor = Some((x, y));
+                }
+                PathSeg::Close => {}
+            }
+        }
+        if let Some((tip, prev)) = last
+            && let Some(draw) = oriented(tip, prev, extra.end_style)
+        {
+            arrows.push(draw);
+        }
+    }
+    arrows
+}
+
+fn arrowhead((x, y): (f32, f32), (dx, dy): (f32, f32), style: ArrowStyle, stroke_width: f32, color: Rgb) -> Draw {
+    let (depth, breadth) = style.dims(stroke_width);
     let base = (x - depth * dx, y - depth * dy);
     let half = (-dy * breadth / 2.0, dx * breadth / 2.0);
-    Draw::Path {
-        segs: vec![
-            PathSeg::Move(x, y),
-            PathSeg::Line(base.0 + half.0, base.1 + half.1),
-            PathSeg::Line(base.0 - half.0, base.1 - half.1),
-            PathSeg::Close,
-        ],
-        fill: Some(Paint::solid(color)),
-        stroke: None,
-        stroke_width: 0.0,
-        dash: Vec::new(),
-        cap: LineCap::default(),
+    match style.kind() {
+        ArrowKind::Triangle => Draw::Path {
+            segs: vec![
+                PathSeg::Move(x, y),
+                PathSeg::Line(base.0 + half.0, base.1 + half.1),
+                PathSeg::Line(base.0 - half.0, base.1 - half.1),
+                PathSeg::Close,
+            ],
+            fill: Some(Paint::solid(color)),
+            stroke: None,
+            stroke_width: 0.0,
+            dash: Vec::new(),
+            cap: LineCap::default(),
+        },
+        ArrowKind::Stealth => {
+            let notch = (x - depth * 0.65 * dx, y - depth * 0.65 * dy);
+            Draw::Path {
+                segs: vec![
+                    PathSeg::Move(x, y),
+                    PathSeg::Line(base.0 + half.0, base.1 + half.1),
+                    PathSeg::Line(notch.0, notch.1),
+                    PathSeg::Line(base.0 - half.0, base.1 - half.1),
+                    PathSeg::Close,
+                ],
+                fill: Some(Paint::solid(color)),
+                stroke: None,
+                stroke_width: 0.0,
+                dash: Vec::new(),
+                cap: LineCap::default(),
+            }
+        }
+        ArrowKind::Diamond => {
+            let mid = (x - depth * 0.5 * dx, y - depth * 0.5 * dy);
+            Draw::Path {
+                segs: vec![
+                    PathSeg::Move(x, y),
+                    PathSeg::Line(mid.0 + half.0, mid.1 + half.1),
+                    PathSeg::Line(base.0, base.1),
+                    PathSeg::Line(mid.0 - half.0, mid.1 - half.1),
+                    PathSeg::Close,
+                ],
+                fill: Some(Paint::solid(color)),
+                stroke: None,
+                stroke_width: 0.0,
+                dash: Vec::new(),
+                cap: LineCap::default(),
+            }
+        }
+        ArrowKind::Oval => {
+            const K: f32 = 0.552_284_8;
+            let mid = (x - depth * 0.5 * dx, y - depth * 0.5 * dy);
+            let rx = (depth * 0.5 * dx, depth * 0.5 * dy);
+            let ry = half;
+            let p0 = (mid.0 + rx.0, mid.1 + rx.1);
+            let p1 = (mid.0 + ry.0, mid.1 + ry.1);
+            let p2 = (mid.0 - rx.0, mid.1 - rx.1);
+            let p3 = (mid.0 - ry.0, mid.1 - ry.1);
+            Draw::Path {
+                segs: vec![
+                    PathSeg::Move(p0.0, p0.1),
+                    PathSeg::Cubic(p0.0 + K * ry.0, p0.1 + K * ry.1, p1.0 + K * rx.0, p1.1 + K * rx.1, p1.0, p1.1),
+                    PathSeg::Cubic(p1.0 - K * rx.0, p1.1 - K * rx.1, p2.0 + K * ry.0, p2.1 + K * ry.1, p2.0, p2.1),
+                    PathSeg::Cubic(p2.0 - K * ry.0, p2.1 - K * ry.1, p3.0 - K * rx.0, p3.1 - K * rx.1, p3.0, p3.1),
+                    PathSeg::Cubic(p3.0 + K * rx.0, p3.1 + K * rx.1, p0.0 - K * ry.0, p0.1 - K * ry.1, p0.0, p0.1),
+                    PathSeg::Close,
+                ],
+                fill: Some(Paint::solid(color)),
+                stroke: None,
+                stroke_width: 0.0,
+                dash: Vec::new(),
+                cap: LineCap::default(),
+            }
+        }
+        ArrowKind::Arrow => Draw::Path {
+            segs: vec![PathSeg::Move(base.0 + half.0, base.1 + half.1), PathSeg::Line(x, y), PathSeg::Line(base.0 - half.0, base.1 - half.1)],
+            fill: None,
+            stroke: Some(color),
+            stroke_width: units::connector_width(stroke_width),
+            dash: Vec::new(),
+            cap: LineCap::Round,
+        },
+    }
+}
+
+fn arrow_trim(style: ArrowStyle, stroke_width: f32, draw_width: f32, cap: LineCap) -> f32 {
+    let (depth, breadth) = style.dims(stroke_width);
+    let cap = match cap {
+        LineCap::Flat => 0.0,
+        _ => draw_width * 0.5,
+    };
+    match style.kind() {
+        ArrowKind::Triangle => {
+            let inside = depth * draw_width / breadth.max(f32::EPSILON);
+            (inside + cap).clamp(0.0, depth)
+        }
+        ArrowKind::Stealth => {
+            let inside = depth * draw_width / breadth.max(f32::EPSILON);
+            (inside + cap).clamp(0.0, depth * 0.65)
+        }
+        ArrowKind::Diamond | ArrowKind::Oval => (depth * 0.5).clamp(0.0, depth),
+        ArrowKind::Arrow => (draw_width * 0.5 + cap).clamp(0.0, depth),
     }
 }
 
@@ -293,19 +452,11 @@ fn line_draws(
 
     let starts = (rect.x, rect.y);
     let ends = (rect.right(), rect.bottom());
-    let tips = [
-        (starts, extra.arrow_start.then(|| extra.start_style.dims(stroke_width))),
-        (ends, extra.arrow_end.then(|| extra.end_style.dims(stroke_width))),
-    ];
+    let tips = [(starts, extra.arrow_start.then_some(extra.start_style)), (ends, extra.arrow_end.then_some(extra.end_style))];
     let draw_width = units::connector_width(stroke_width);
-    let trim = tips.map(|(_, tip)| {
-        let Some((depth, breadth)) = stroke.and(tip) else { return 0.0 };
-        let cap = match extra.cap {
-            LineCap::Flat => 0.0,
-            _ => draw_width * 0.5,
-        };
-        let inside = depth * draw_width / breadth.max(f32::EPSILON);
-        (inside + cap).clamp(0.0, depth)
+    let trim = tips.map(|(_, style)| {
+        let Some(style) = stroke.and(style) else { return 0.0 };
+        arrow_trim(style, stroke_width, draw_width, extra.cap)
     });
     let ends = [(end_direction(kind, rect.w, rect.h, false), trim[0]), (end_direction(kind, rect.w, rect.h, true), trim[1])];
 
@@ -347,9 +498,9 @@ fn line_draws(
     }
 
     if let Some(color) = stroke {
-        for ((point, dimensions), (direction, _)) in tips.into_iter().zip(ends) {
-            if let Some(dimensions) = dimensions {
-                out.push(arrowhead(point, direction, dimensions, color));
+        for ((point, style), (direction, _)) in tips.into_iter().zip(ends) {
+            if let Some(style) = style {
+                out.push(arrowhead(point, direction, style, stroke_width, color));
             }
         }
     }
