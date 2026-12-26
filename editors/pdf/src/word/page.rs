@@ -8,6 +8,42 @@ pub(super) struct CachedPage {
     pub(super) image: Arc<RenderImage>,
 }
 
+fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] {
+    let rule = rgb(0x8fb5ff);
+    let label_height = 24.;
+    [
+        ("Header", page.body.y, true),
+        ("Footer", page.body.bottom(), false),
+    ]
+    .map(|(label, boundary, header)| {
+        let y = boundary * scale;
+        div()
+            .absolute()
+            .left_0()
+            .top(px(y))
+            .w(px(page.w * scale))
+            .h(px(1.))
+            .bg(rule)
+            .child(
+                div()
+                    .absolute()
+                    .left(px(6.))
+                    .top(px(if header { 0. } else { 1. - label_height }))
+                    .h(px(label_height))
+                    .flex()
+                    .items_center()
+                    .px(px(9.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(rule)
+                    .bg(rgb(0xd7e5f5))
+                    .text_color(rgb(0x174585))
+                    .text_size(px(14.))
+                    .child(label),
+            )
+    })
+}
+
 fn save_notice(
     tab: &WordTab,
     id: WordId,
@@ -619,6 +655,7 @@ impl Editor {
             );
         let mut columns = Vec::new();
         let table_tool = tab.table_tool();
+        let show_header_footer = tab.session.in_header_footer() && !cropping;
         for i in visible {
             let bounds = tab.stack.sheet(i);
             let image = tab.rasters.image(i).or_else(|| {
@@ -650,7 +687,10 @@ impl Editor {
                     s.child(img(image.clone()).absolute().size_full())
                 })
                 .children(tab.gridlines(&layout.pages[i]))
-                .children(highlights.remove(&i).unwrap_or_default());
+                .children(highlights.remove(&i).unwrap_or_default())
+                .when(show_header_footer, |paper| {
+                    paper.children(header_footer_guides(&layout.pages[i], scale))
+                });
             if cropping {
                 stack = stack.child(paper);
                 continue;
