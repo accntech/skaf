@@ -85,7 +85,7 @@ fn recovery(reason: String) -> String {
         "unexpected eof",
         "failed to parse",
     ]) {
-        "Get a fresh copy of the PDF or export it again from the original app."
+        "Get a fresh copy of the file or export it again from the original app."
     } else if matches(&["no selectable text", "no searchable text"]) {
         "For a scan, run OCR on a copy and reopen it in Skaf."
     } else {

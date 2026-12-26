@@ -34,6 +34,7 @@ fn assert_error(view: &mut VisualTestContext, editor: &Entity<Editor>, reason: &
             message.contains(reason),
             "expected {reason:?}, got {message:?}"
         );
+        assert!(!message.contains("readable PDF"), "{message}");
     });
     assert!(view.debug_bounds("dialog-card").is_some(), "{reason}");
 }

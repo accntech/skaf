@@ -14,7 +14,9 @@ use std::path::Path;
 
 enum FileOpenError {
     Read(std::io::Error),
-    Document(OpenError),
+    Word(anyhow::Error),
+    Conversion(skaf_pdf_engine::EditError),
+    Pdf(OpenError),
 }
 
 fn is_missing(error: &std::io::Error) -> bool {

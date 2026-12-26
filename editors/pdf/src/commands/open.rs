@@ -116,7 +116,7 @@ impl Editor {
                 {
                     return skaf_docs::Storage::open(&source, raw)
                         .map(|word| Opened::Word(Box::new(word)))
-                        .map_err(|e| FileOpenError::Document(OpenError::Invalid(e.to_string())));
+                        .map_err(FileOpenError::Word);
                 }
                 let raw = Arc::new(raw);
                 let name = document::name(&source);
@@ -134,13 +134,13 @@ impl Editor {
                 } else {
                     let (_, data) = document::session()
                         .convert_to_pdf(&name, &raw)
-                        .map_err(|e| FileOpenError::Document(OpenError::Invalid(e.to_string())))?;
+                        .map_err(FileOpenError::Conversion)?;
                     (format!("{name}.pdf"), data)
                 };
                 context
                     .prepare_open(name, file, bytes, None)
                     .map(|pdf| Opened::Pdf(Box::new(pdf)))
-                    .map_err(FileOpenError::Document)
+                    .map_err(FileOpenError::Pdf)
             });
             cx.spawn_in(window, async move |this, cx| {
                 let result = job.await;
@@ -157,7 +157,7 @@ impl Editor {
                             this.queued.insert(0, requested);
                             return;
                         }
-                        // A retry can find a restored file even if the PDF itself is invalid.
+                        // A retry can find a restored file even if its contents are invalid.
                         if result.is_err() && this.prefs.recent.contains(&requested) {
                             this.refresh_recents(cx);
                         }
@@ -183,18 +183,23 @@ impl Editor {
                             }
                             Err(FileOpenError::Read(error)) => {
                                 this.error(
-                                    OpenError::Invalid(format!(
-                                        "{} ({error})",
-                                        document::name(&path)
-                                    )),
+                                    format!("{}: {error}", document::name(&path)),
                                     window,
                                     cx,
                                 );
                             }
-                            Err(FileOpenError::Document(
+                            Err(FileOpenError::Word(error)) => {
+                                this.error(
+                                    format!("{}: {error}", document::name(&path)),
+                                    window,
+                                    cx,
+                                );
+                            }
+                            Err(FileOpenError::Conversion(error)) => this.error(error, window, cx),
+                            Err(FileOpenError::Pdf(
                                 OpenError::NeedsPassword | OpenError::WrongPassword,
                             )) => this.show(Form::Unlock(path), window, cx),
-                            Err(FileOpenError::Document(error)) => this.error(error, window, cx),
+                            Err(FileOpenError::Pdf(error)) => this.error(error, window, cx),
                         }
                         cx.notify();
                     })
