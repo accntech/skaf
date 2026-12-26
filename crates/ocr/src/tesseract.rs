@@ -419,10 +419,21 @@ fn read_output(mut input: impl Read, limit: u64) -> Result<Vec<u8>, OcrError> {
 }
 
 fn encode_png(image: &OcrImage) -> Result<Vec<u8>, OcrError> {
-    use craft_image_codecs::{ChannelLayout, EncodeOptions, Format, Image, encode};
-    let encode_result = Image::from_u8(image.width, image.height, ChannelLayout::Rgba, image.rgba.clone())
-        .and_then(|image| encode(&image, Format::Png, &EncodeOptions::default()));
-    encode_result.map_err(|e| OcrError::Process(format!("encoding the page image failed: {e}")))
+    let pixels = u64::from(image.width) * u64::from(image.height);
+    let bytes = usize::try_from(pixels).ok().and_then(|count| count.checked_mul(4));
+    if pixels == 0 || bytes != Some(image.rgba.len()) {
+        return Err(OcrError::Process("encoding the page image failed: invalid RGBA dimensions".into()));
+    }
+
+    let mut png = Vec::new();
+    let mut encoder = png::Encoder::new(&mut png, image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let failure = |error: png::EncodingError| OcrError::Process(format!("encoding the page image failed: {error}"));
+    let mut writer = encoder.write_header().map_err(failure)?;
+    writer.write_image_data(&image.rgba).map_err(failure)?;
+    writer.finish().map_err(failure)?;
+    Ok(png)
 }
 
 struct TempDir {
