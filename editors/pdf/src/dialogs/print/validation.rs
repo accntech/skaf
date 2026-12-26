@@ -1,6 +1,129 @@
 use super::*;
 
+pub(super) struct DocsPlanInput {
+    pages: Pages,
+    current: usize,
+    selection: Vec<usize>,
+    range: String,
+    subset: Subset,
+    reverse: bool,
+    mode: Mode,
+    sizing: SizeMode,
+    scale: String,
+    per_sheet: usize,
+    order: PageOrder,
+    border: bool,
+    rotate: bool,
+    sheets: String,
+    binding: Binding,
+    sides: BookletSubset,
+    orientation: Orientation,
+    as_image: bool,
+    grayscale: bool,
+    dpi: usize,
+    match_document: bool,
+    fallback_paper: (f64, f64),
+}
+
+impl DocsPlanInput {
+    pub(super) fn resolve(
+        &self,
+        metadata: &[PageInfo],
+    ) -> std::result::Result<plan::Plan, plan::PlanError> {
+        let current = self.current.min(metadata.len().saturating_sub(1));
+        let listed: Vec<usize> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|&p| p < metadata.len())
+            .collect();
+        let selection = match self.pages {
+            Pages::All => plan::PageSelection::All,
+            Pages::Current => plan::PageSelection::Listed(std::slice::from_ref(&current)),
+            Pages::Selection => plan::PageSelection::Listed(&listed),
+            Pages::Range => plan::PageSelection::Range(&self.range),
+        };
+        let layout = match self.mode {
+            Mode::Size | Mode::Poster if matches!(self.sizing, SizeMode::Custom(_)) => {
+                plan::LayoutInput::CustomScale(&self.scale)
+            }
+            Mode::Size | Mode::Poster => plan::LayoutInput::Size(self.sizing),
+            Mode::Multiple => plan::LayoutInput::Multiple {
+                per_sheet: self.per_sheet,
+                order: self.order,
+                border: self.border,
+                auto_rotate: self.rotate,
+            },
+            Mode::Booklet => plan::LayoutInput::Booklet {
+                sheets: &self.sheets,
+                binding: self.binding,
+                subset: self.sides,
+            },
+        };
+        let paper = if self.match_document
+            && let Some(first) = metadata.first()
+        {
+            let (w, h) = (f64::from(first.width), f64::from(first.height));
+            if w.is_finite() && h.is_finite() && w >= 72. && h >= 72. {
+                (w.min(h), w.max(h))
+            } else {
+                self.fallback_paper
+            }
+        } else {
+            self.fallback_paper
+        };
+        let orientation = if self.mode == Mode::Multiple {
+            self.orientation
+        } else {
+            Orientation::Auto
+        };
+        plan::plan(
+            plan::Request {
+                selection,
+                subset: self.subset,
+                reverse: self.reverse,
+                layout,
+                paper,
+                orientation,
+                content: Content::Document,
+                as_image: self.as_image,
+                grayscale: self.grayscale,
+                dpi: self.dpi,
+            },
+            metadata,
+        )
+    }
+}
+
 impl Setup {
+    pub(super) fn docs_plan_input(&self, cx: &App) -> DocsPlanInput {
+        let options = &self.options;
+        DocsPlanInput {
+            pages: self.pages,
+            current: self.current,
+            selection: self.selection.clone(),
+            range: self.fields.range.read(cx).value().to_string(),
+            subset: self.subset,
+            reverse: self.reverse,
+            mode: options.mode,
+            sizing: options.sizing,
+            scale: self.fields.scale.read(cx).value().to_string(),
+            per_sheet: options.per_sheet,
+            order: options.order,
+            border: options.border,
+            rotate: options.rotate,
+            sheets: self.fields.sheets.read(cx).value().to_string(),
+            binding: options.binding,
+            sides: options.sides,
+            orientation: options.orientation,
+            as_image: options.as_image,
+            grayscale: options.grayscale,
+            dpi: options.dpi,
+            match_document: self.match_document,
+            fallback_paper: self.selected_paper().size,
+        }
+    }
+
     pub(super) fn range_seed(&self, previous: Pages, pages: &[PageInfo]) -> String {
         let custom_labels = pages.iter().enumerate().any(|(index, page)| {
             !page.label.is_empty() && page.label.parse::<usize>().ok() != Some(index + 1)
@@ -28,9 +151,9 @@ impl Setup {
         }
     }
 
-    pub(super) fn plan(&self, doc: &Document, cx: &App) -> Result<plan::Plan> {
+    pub(super) fn plan_pdf(&self, doc: &Document, cx: &App) -> Result<plan::Plan> {
         ensure!(
-            self.source == (doc.id, doc.edit_generation()),
+            self.source == Source::Pdf(doc.id, doc.edit_generation()),
             "Reopen Print to refresh the document."
         );
         let range;
@@ -83,7 +206,7 @@ impl Setup {
                 subset: self.subset,
                 reverse: self.reverse,
                 layout,
-                paper: self.selected_paper().size,
+                paper: self.effective_paper(&doc.info.pages),
                 orientation: options.orientation,
                 content: options.content,
                 as_image: options.as_image,
@@ -92,6 +215,10 @@ impl Setup {
             },
             &doc.info.pages,
         )?)
+    }
+
+    pub(super) fn plan_docs(&self, pages: &[PageInfo], cx: &App) -> Result<plan::Plan> {
+        Ok(self.docs_plan_input(cx).resolve(pages)?)
     }
 
     pub(super) fn destination_problem(&self) -> Option<&'static str> {

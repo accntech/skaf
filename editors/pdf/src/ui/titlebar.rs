@@ -54,10 +54,13 @@ impl Editor {
                 } else {
                     ("word-print", "word-save")
                 };
-                bar.child(
-                    btn(print_id, "printer", "Print", Command::Ask(Form::Print), cx)
-                        .enabled(document.is_some()),
-                )
+                bar.child(btn(
+                    print_id,
+                    "printer",
+                    "Print",
+                    Command::Ask(Form::Print),
+                    cx,
+                ))
                 .child(btn(save_id, "save", "Save", Command::Save(false), cx))
             })
             .when(combine && !compact, |s| s.child(rule(c)))

@@ -254,6 +254,7 @@ impl Editor {
                 root,
                 SaveFile => Command::Save(false),
                 SaveAs => Command::Save(true),
+                PrintFile => Command::Ask(Form::Print),
                 Find => Command::Search,
                 ZoomIn => Command::Zoom(1.2),
                 ZoomOut => Command::Zoom(1. / 1.2),

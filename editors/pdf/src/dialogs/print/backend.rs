@@ -5,15 +5,15 @@ use std::sync::Arc;
 use anyhow::{Context as _, Result, anyhow, ensure};
 use gpui::RenderImage;
 use skaf_pdf_engine::{
-    DocId, EditError, Session,
+    DocId, Session,
     print::{
-        self, BookletSubset, Layout, PageOrder, Settings, Sheet,
+        self, BookletSubset, Layout, Orientation, PageOrder, Settings, Sheet, SizeMode,
         spool::{self, Duplex, Printer},
     },
-    render::{PRINT_TAG, PageRenderer, RenderConfig, RenderRequest},
+    render::{PRINT_TAG, PageInfo, PageRenderer, RenderConfig, RenderRequest},
 };
 
-type OpenSnapshot = Box<dyn FnOnce() -> Result<(Session, DocId), EditError> + Send>;
+type OpenSnapshot = Box<dyn FnOnce() -> Result<(Session, DocId)> + Send>;
 
 pub(super) struct Snapshot {
     open: OpenSnapshot,
@@ -32,11 +32,33 @@ pub(super) fn capture(session: &Session, id: DocId) -> Result<Snapshot> {
     let doc = session.get(id).context("The source PDF was closed.")?;
     ensure!(doc.allows_printing(), "This PDF does not allow printing.");
     let can_save = can_save(doc);
+    let open = session.output_copy_job(id)?;
     Ok(Snapshot {
-        open: Box::new(session.output_copy_job(id)?),
+        open: Box::new(move || Ok(open()?)),
         can_save,
         layers: doc.info.layers.iter().map(|layer| layer.visible).collect(),
     })
+}
+
+pub(super) fn from_pdf_bytes(bytes: Arc<Vec<u8>>) -> Snapshot {
+    Snapshot {
+        open: Box::new(move || {
+            let mut session = Session::new();
+            let id = session.open("Print document", None, bytes, None)?;
+            Ok((session, id))
+        }),
+        can_save: true,
+        layers: Vec::new(),
+    }
+}
+
+pub(super) fn page_infos(bytes: Arc<Vec<u8>>) -> Result<Vec<PageInfo>> {
+    let mut session = Session::new();
+    let id = session.open("Print document", None, bytes, None)?;
+    let doc = session
+        .get(id)
+        .context("Couldn’t read rendered document.")?;
+    Ok(doc.info.pages.clone())
 }
 
 #[cfg(test)]
@@ -56,15 +78,29 @@ pub(super) struct Prepared {
     bytes: Arc<Vec<u8>>,
     sheets: Arc<Vec<Sheet>>,
     layout: Layout,
-    paper: (f64, f64),
+    paper: Option<(f64, f64)>,
     can_save: bool,
     grey_pages: bool,
+}
+
+fn uniform_paper_size(sheets: &[Sheet]) -> Option<(f64, f64)> {
+    let first = sheets.first()?.size;
+    let portrait = |(w, h): (f64, f64)| (w.min(h), w.max(h));
+    let base = portrait(first);
+    sheets
+        .iter()
+        .all(|sheet| {
+            let size = portrait(sheet.size);
+            (size.0 - base.0).abs() <= 1.0 && (size.1 - base.1).abs() <= 1.0
+        })
+        .then_some(base)
 }
 
 pub(super) fn prepare(
     snapshot: Snapshot,
     settings: &Settings,
     booklet_range: Option<(usize, usize)>,
+    match_document: bool,
 ) -> Result<Prepared> {
     let (mut session, id) = (snapshot.open)()?;
     for (layer, visible) in snapshot.layers.into_iter().enumerate() {
@@ -77,6 +113,55 @@ pub(super) fn prepare(
         .iter()
         .map(|p| (f64::from(p.width), f64::from(p.height)))
         .collect::<Vec<_>>();
+    if match_document
+        && matches!(settings.layout, Layout::Size(SizeMode::Actual))
+        && settings.raster.is_none()
+    {
+        let pages: Vec<_> = settings
+            .pages
+            .iter()
+            .copied()
+            .filter(|&page| page < sizes.len())
+            .collect();
+        ensure!(!pages.is_empty(), "No pages selected to print.");
+        let mut sheets = Vec::with_capacity(pages.len());
+        for &page in &pages {
+            let (w, h) = sizes[page];
+            let mut sheet = print::layout(
+                &[(w, h)],
+                &Settings {
+                    pages: vec![0],
+                    paper: (w.min(h), w.max(h)),
+                    orientation: Orientation::Auto,
+                    layout: Layout::Size(SizeMode::Actual),
+                    ..Default::default()
+                },
+            )?
+            .into_iter()
+            .next()
+            .context("Couldn’t lay out print sheet.")?;
+            for placed in &mut sheet.placed {
+                placed.page = page;
+            }
+            sheets.push(sheet);
+        }
+        let all_in_order =
+            pages.len() == sizes.len() && pages.iter().enumerate().all(|(i, &p)| i == p);
+        let bytes = if all_in_order {
+            doc.bytes.clone()
+        } else {
+            session.extract(id, &pages)?
+        };
+        let paper = uniform_paper_size(&sheets);
+        return Ok(Prepared {
+            bytes,
+            sheets: Arc::new(sheets),
+            layout: settings.layout,
+            paper,
+            can_save: snapshot.can_save,
+            grey_pages: false,
+        });
+    }
     let mut sheets = print::layout(&sizes, settings)?;
     let side_range = booklet_range
         .map(|(first, last)| booklet_sides(settings.layout, sheets.len(), first, last))
@@ -91,7 +176,7 @@ pub(super) fn prepare(
         bytes,
         sheets: Arc::new(sheets),
         layout: settings.layout,
-        paper: settings.paper,
+        paper: Some(settings.paper),
         can_save: snapshot.can_save,
         grey_pages: settings
             .raster
@@ -163,10 +248,11 @@ impl Prepared {
         &self,
         printer: &Printer,
         copies: u32,
+        collate: bool,
         duplex: Option<Duplex>,
         driver_options: Vec<(String, String)>,
     ) -> Result<String> {
-        let mut job = self.job(printer, copies, duplex)?;
+        let mut job = self.job(printer, copies, collate, duplex)?;
         ensure!(!cfg!(test), "Native printing is disabled in tests.");
         job.options.extend(driver_options);
         let gdi = spool::gdi_driver(&printer.name);
@@ -182,7 +268,13 @@ impl Prepared {
         Ok(spool::submit(&payload, &job)?)
     }
 
-    fn job(&self, printer: &Printer, copies: u32, duplex: Option<Duplex>) -> Result<spool::Job> {
+    fn job(
+        &self,
+        printer: &Printer,
+        copies: u32,
+        collate: bool,
+        duplex: Option<Duplex>,
+    ) -> Result<spool::Job> {
         ensure!(
             (1..=999).contains(&copies),
             "Enter between 1 and 999 copies."
@@ -206,11 +298,15 @@ impl Prepared {
                 || printer.two_sided != Some(false),
             "This printer does not support two-sided printing."
         );
-        let mut options = vec![print::paper_media_option(None, self.paper)];
+        let mut options = Vec::new();
+        if let Some(paper) = self.paper {
+            options.push(print::paper_media_option(None, paper));
+        }
         print::add_cups_orientation(&mut options, &self.sheets);
         Ok(spool::Job {
             printer: Some(printer.name.clone()),
             copies,
+            collate,
             duplex,
             grey_pages: self.grey_pages,
             options,
@@ -263,7 +359,7 @@ mod tests {
             raster: None,
             area: None,
         };
-        let prepared = prepare(capture(&session, id)?, &settings, Some((2, 2)))?;
+        let prepared = prepare(capture(&session, id)?, &settings, Some((2, 2)), false)?;
         assert_eq!(prepared.sheets().len(), 2);
         assert_eq!(
             print::sheet_pages(prepared.sheets()),
@@ -279,11 +375,12 @@ mod tests {
             default: true,
             two_sided: Some(true),
         };
-        let job = prepared.job(&printer, 2, Some(Duplex::Off))?;
+        let job = prepared.job(&printer, 2, true, Some(Duplex::Off))?;
         assert_eq!(job.copies, 2);
+        assert!(job.collate);
         assert_eq!(job.duplex, Some(Duplex::ShortEdge));
         printer.two_sided = Some(false);
-        assert!(prepared.job(&printer, 2, None).is_err());
+        assert!(prepared.job(&printer, 2, true, None).is_err());
         Ok(())
     }
 
@@ -320,7 +417,7 @@ mod tests {
             raster: None,
             area: None,
         };
-        let prepared = prepare(snapshot, &settings, None)?;
+        let prepared = prepare(snapshot, &settings, None, false)?;
         assert!(prepared.preview(0).is_ok());
         assert!(prepared.pdf().is_err());
         Ok(())

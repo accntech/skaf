@@ -103,6 +103,7 @@ pub(crate) struct WordTab {
     save_notice_dismissed: bool,
     live: Option<live::Live>,
     pub name: String,
+    pub(super) print_range: Option<String>,
     pub(super) view: View,
     stack: stack::PageStack,
     animate_zoom: bool,
@@ -261,6 +262,7 @@ impl Editor {
             id,
             WordTab {
                 name,
+                print_range: None,
                 live: None,
                 session,
                 storage,
@@ -563,6 +565,11 @@ impl Editor {
         t.view.page = t.view.page.min(layout.pages.len().saturating_sub(1));
         let find = (id.starts_with("edit.find") && t.inspector && t.panel == DocsPanel::Find)
             .then(|| t.inspector_find.focus_handle(cx));
+        let open_print = t
+            .session
+            .ui_requests
+            .drain(..)
+            .any(|req| req.get("open").and_then(|v| v.as_str()) == Some("print"));
         if t.session.rev() != rev {
             w.notify_text_input_changed(&self.focus);
         } else {
@@ -573,6 +580,9 @@ impl Editor {
         }
         if link_warning {
             self.message("Linked the selection using its original text.", cx);
+        }
+        if open_print {
+            self.dispatch(Command::Ask(Form::Print), w, cx);
         }
         if let Some((as_new, export, close)) = save_after
             && let Err(error) = self.save_word(as_new, export, close, w, cx)

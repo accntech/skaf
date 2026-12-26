@@ -29,11 +29,17 @@ pub(super) enum PreviewLayout {
 // Remember reusable printer settings only. Never carry a range or copy count to another PDF.
 pub(crate) type PrintDefaults = HashMap<String, Preset>;
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Preset {
     paper: String,
     duplex: String,
+    #[serde(default = "default_true")]
+    collate: bool,
     grayscale: bool,
     content: String,
     sizing: String,
@@ -67,10 +73,24 @@ impl Default for Preset {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Source {
+    Pdf(DocId, u64),
+    Docs(word::WordId, u64),
+}
+
+struct DocsState {
+    snapshot: skaf_docs::print::PrintSource,
+    has_markup: bool,
+    markup: bool,
+    rendered: Option<((bool, bool), Arc<Vec<u8>>, Vec<PageInfo>)>,
+    pages: Vec<PageInfo>,
+}
+
 // Only the same open document revision can reuse job-specific values.
 #[derive(Clone)]
 struct DocumentJob {
-    source: (DocId, u64),
+    source: Source,
     copies: u32,
     pages: Pages,
     range: String,
@@ -104,6 +124,7 @@ struct Options {
     orientation: Orientation,
     grayscale: bool,
     duplex: Duplex,
+    collate: bool,
     content: Content,
     sizing: SizeMode,
     mode: Mode,
@@ -146,7 +167,9 @@ impl Fields {
 }
 
 pub(super) struct Setup {
-    source: (DocId, u64),
+    source: Source,
+    docs: Option<DocsState>,
+    match_document: bool,
     printers: Vec<Printer>,
     printer: Option<usize>,
     discovering: Option<Task<()>>,
@@ -199,6 +222,18 @@ struct DriverChoice {
 }
 
 impl Setup {
+    pub(super) fn is_docs(&self) -> bool {
+        self.docs.is_some()
+    }
+
+    pub(super) fn collate(&self) -> bool {
+        if self.is_docs() {
+            self.options.collate
+        } else {
+            true
+        }
+    }
+
     fn next_preview_request(&mut self) -> std::rc::Rc<()> {
         self.preview_request = std::rc::Rc::new(());
         self.preview_request.clone()
@@ -212,11 +247,71 @@ impl Setup {
         &self.papers[self.options.paper]
     }
 
+    pub(super) fn paper_label(&self) -> String {
+        if !self.match_document {
+            return self.selected_paper().label.clone();
+        }
+        let sizes: Vec<(f64, f64)> = if let Some(job) = &self.prepared {
+            job.sheets().iter().map(|s| s.size).collect()
+        } else if let Some(docs) = &self.docs {
+            docs.pages
+                .iter()
+                .map(|p| (f64::from(p.width), f64::from(p.height)))
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let Some(&first) = sizes.first() else {
+            return "Match document".into();
+        };
+        let portrait = |(w, h): (f64, f64)| (w.min(h), w.max(h));
+        let base = portrait(first);
+        let uniform = sizes.iter().all(|&s| {
+            let s = portrait(s);
+            (s.0 - base.0).abs() <= 1.0 && (s.1 - base.1).abs() <= 1.0
+        });
+        if !uniform {
+            return "Mixed paper sizes".into();
+        }
+        pdf::matching_paper(base)
+            .map(|i| PAPERS[i].0.to_string())
+            .unwrap_or_else(|| {
+                format!("{:.1} × {:.1} mm", base.0 * 25.4 / 72., base.1 * 25.4 / 72.)
+            })
+    }
+
+    fn effective_paper(&self, pages: &[PageInfo]) -> (f64, f64) {
+        if self.match_document
+            && let Some(first) = pages.first()
+        {
+            let (w, h) = (f64::from(first.width), f64::from(first.height));
+            if w.is_finite() && h.is_finite() && w >= 72. && h >= 72. {
+                return (w.min(h), w.max(h));
+            }
+        }
+        self.selected_paper().size
+    }
+
     fn clear_image(&mut self, cx: &mut Context<Editor>) {
         if let Some(image) = self.image.take() {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
     }
+}
+
+fn docs_layout_pages(layout: &skaf_docs::layout::DocLayout) -> Vec<PageInfo> {
+    layout
+        .pages
+        .iter()
+        .enumerate()
+        .map(|(i, page)| PageInfo {
+            width: page.w,
+            height: page.h,
+            label: (i + 1).to_string(),
+            crop: [0., 0., page.w, page.h],
+            rotation: 0,
+        })
+        .collect()
 }
 
 impl Editor {
@@ -225,7 +320,6 @@ impl Editor {
     }
 
     fn focus_print_range(&self, previous: Pages, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(doc) = self.doc() else { return };
         let Some(setup) = self
             .dialog
             .as_ref()
@@ -233,9 +327,14 @@ impl Editor {
         else {
             return;
         };
+        let pages = match setup.source {
+            Source::Pdf(..) => self.doc().map(|doc| doc.info.pages.as_slice()),
+            Source::Docs(..) => setup.docs.as_ref().map(|d| d.pages.as_slice()),
+        };
+        let Some(pages) = pages else { return };
         setup.fields.range.update(cx, |field, cx| {
             if field.value().trim().is_empty() {
-                field.set_value(setup.range_seed(previous, &doc.info.pages), w, cx);
+                field.set_value(setup.range_seed(previous, pages), w, cx);
             }
             setup.reveal_error.set(field.value().trim().is_empty());
             field.focus(w, cx);
@@ -244,22 +343,82 @@ impl Editor {
     }
 
     pub(super) fn start_print(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        let doc = self.doc().context("Open a PDF to print.")?;
-        let source = (doc.id, doc.edit_generation());
-        ensure!(doc.allows_printing(), "This PDF does not allow printing.");
-        let can_save = backend::can_save(doc);
-        let pages = &doc.info.pages;
-        let letter_document = !pages.is_empty()
-            && pages
-                .iter()
-                .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
-        let remembered_range = self
-            .tabs
-            .get(&doc.id)
-            .and_then(|view| view.print_range.as_ref())
-            .filter(|range| plan::range_pages(&doc.info.pages, range, Subset::All, false).is_ok())
-            .cloned()
-            .unwrap_or_default();
+        let (source, docs, can_save, letter_document, remembered_range, current, selection) =
+            if let Some(doc) = self.doc() {
+                ensure!(doc.allows_printing(), "This PDF does not allow printing.");
+                let source = Source::Pdf(doc.id, doc.edit_generation());
+                let can_save = backend::can_save(doc);
+                let pages = &doc.info.pages;
+                let letter_document = !pages.is_empty()
+                    && pages
+                        .iter()
+                        .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
+                let remembered_range = self
+                    .tabs
+                    .get(&doc.id)
+                    .and_then(|view| view.print_range.as_ref())
+                    .filter(|range| plan::range_pages(pages, range, Subset::All, false).is_ok())
+                    .cloned()
+                    .unwrap_or_default();
+                let selection = self
+                    .selection
+                    .iter()
+                    .copied()
+                    .filter(|_| self.grid || self.selection.len() > 1)
+                    .collect();
+                (
+                    source,
+                    None,
+                    can_save,
+                    letter_document,
+                    remembered_range,
+                    self.page(),
+                    selection,
+                )
+            } else if let Some(id) = self.words.active {
+                let _ = self.commit_word_equation(w, cx);
+                let tab = self
+                    .words
+                    .tabs
+                    .get_mut(&id)
+                    .context("Open a document to print.")?;
+                let snapshot = skaf_docs::print::PrintSource::capture(&tab.session);
+                let layout = tab.session.layout();
+                let pages = docs_layout_pages(&layout);
+                let selection = skaf_docs::print::selected_pages(&tab.session, &layout);
+                let current = tab.view.page.min(pages.len().saturating_sub(1));
+                let remembered_range = tab
+                    .print_range
+                    .as_ref()
+                    .filter(|range| plan::range_pages(&pages, range, Subset::All, false).is_ok())
+                    .cloned()
+                    .unwrap_or_default();
+                let letter_document = !pages.is_empty()
+                    && pages
+                        .iter()
+                        .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
+                let has_markup = snapshot.has_markup();
+                let markup = has_markup && snapshot.print_markup();
+                let source = Source::Docs(id, tab.session.rev());
+                (
+                    source,
+                    Some(DocsState {
+                        snapshot,
+                        has_markup,
+                        markup,
+                        rendered: None,
+                        pages,
+                    }),
+                    true,
+                    letter_document,
+                    remembered_range,
+                    current,
+                    selection,
+                )
+            } else {
+                anyhow::bail!("Open a document to print.");
+            };
+        let is_docs = docs.is_some();
         let mut field = |initial: &str, hint: &'static str, copies: bool| {
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx)
@@ -326,12 +485,19 @@ impl Editor {
             });
         });
         let (papers, paper) = paper_choices(Vec::new(), None, None, None, letter_document);
-        let options = Options {
+        let mut options = Options {
             paper,
             ..Options::from_preset(None, letter_document)
         };
+        if is_docs {
+            options.sizing = SizeMode::Actual;
+            options.orientation = Orientation::Auto;
+            options.mode = Mode::Size;
+        }
         let setup = Setup {
             source,
+            docs,
+            match_document: is_docs,
             printers: vec![],
             printer: None,
             discovering: Some(discovering),
@@ -346,13 +512,8 @@ impl Editor {
             can_save,
             options,
             fields,
-            current: self.page(),
-            selection: self
-                .selection
-                .iter()
-                .copied()
-                .filter(|_| self.grid || self.selection.len() > 1)
-                .collect(),
+            current,
+            selection,
             pages: Pages::All,
             subset: Subset::All,
             reverse: false,
@@ -386,24 +547,52 @@ impl Editor {
     }
 
     fn remember_print_range(&mut self, cx: &App) {
-        let Some(doc) = self.doc() else { return };
         let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
             return;
         };
-        if setup.pages != Pages::Range || setup.source != (doc.id, doc.edit_generation()) {
+        if setup.pages != Pages::Range {
             return;
         }
         let range = setup.fields.range.read(cx).value();
-        let id = doc.id;
-        let previous = self
-            .tabs
-            .get(&id)
-            .and_then(|view| view.print_range.as_ref());
-        if !range.trim().is_empty()
-            && previous.map(String::as_str) != Some(range.as_ref())
-            && plan::range_pages(&doc.info.pages, &range, Subset::All, false).is_ok()
-        {
-            self.tabs.view_mut(id).print_range = Some(range.to_string());
+        if range.trim().is_empty() {
+            return;
+        }
+        match setup.source {
+            Source::Pdf(id, generation) => {
+                let Some(doc) = self.doc() else { return };
+                if (doc.id, doc.edit_generation()) != (id, generation) {
+                    return;
+                }
+                let previous = self
+                    .tabs
+                    .get(&id)
+                    .and_then(|view| view.print_range.as_ref());
+                if previous.map(String::as_str) != Some(range.as_ref())
+                    && plan::range_pages(&doc.info.pages, &range, Subset::All, false).is_ok()
+                {
+                    self.tabs.view_mut(id).print_range = Some(range.to_string());
+                }
+            }
+            Source::Docs(id, rev) => {
+                let Some(docs) = setup.docs.as_ref() else {
+                    return;
+                };
+                if self.words.active != Some(id)
+                    || self
+                        .words
+                        .tabs
+                        .get(&id)
+                        .is_none_or(|tab| tab.session.rev() != rev)
+                {
+                    return;
+                }
+                if plan::range_pages(&docs.pages, &range, Subset::All, false).is_ok()
+                    && let Some(tab) = self.words.tabs.get_mut(&id)
+                    && tab.print_range.as_deref() != Some(range.as_ref())
+                {
+                    tab.print_range = Some(range.to_string());
+                }
+            }
         }
     }
 
@@ -412,11 +601,21 @@ impl Editor {
         let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
             return;
         };
+        match setup.source {
+            Source::Pdf(..) => self.refresh_pdf_print(w, cx),
+            Source::Docs(id, rev) => self.refresh_docs_print(id, rev, w, cx),
+        }
+    }
+
+    fn refresh_pdf_print(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+            return;
+        };
         let plan = self
             .doc()
             .context("The source PDF was closed.")
             .and_then(|doc| {
-                let plan = setup.plan(doc, cx)?;
+                let plan = setup.plan_pdf(doc, cx)?;
                 Ok((plan, backend::capture(&self.session, doc.id)?))
             });
         let Some(setup) = self.print_setup() else {
@@ -450,7 +649,8 @@ impl Editor {
             timer.await;
             let result = cx
                 .background_spawn(async move {
-                    let job = backend::prepare(snapshot, &plan.settings, plan.booklet_range)?;
+                    let job =
+                        backend::prepare(snapshot, &plan.settings, plan.booklet_range, false)?;
                     let index = index.min(job.sheets().len().saturating_sub(1));
                     let image = job.preview(index)?;
                     #[cfg(test)]
@@ -481,6 +681,159 @@ impl Editor {
                             });
                             setup.image = Some(image);
                             setup.prepared = Some(job);
+                        }
+                        Err(err) => setup.problem = Some(err.to_string()),
+                    }
+                    cx.notify();
+                })
+            });
+        }));
+    }
+
+    fn refresh_docs_print(
+        &mut self,
+        id: word::WordId,
+        rev: u64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active_error = if self.words.active != Some(id) {
+            Some("The source document was closed.")
+        } else if self
+            .words
+            .tabs
+            .get(&id)
+            .is_none_or(|tab| tab.session.rev() != rev)
+        {
+            Some("Reopen Print to refresh the document.")
+        } else {
+            None
+        };
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+            return;
+        };
+        let Some(docs) = setup.docs.as_ref() else {
+            return;
+        };
+        let key = (docs.markup, setup.printer.is_none());
+        let cached = docs
+            .rendered
+            .as_ref()
+            .filter(|(cached_key, ..)| *cached_key == key)
+            .map(|(_, bytes, pages)| (bytes.clone(), pages.clone()));
+        let snapshot = docs.snapshot.clone();
+        let match_document = setup.match_document;
+        let input = setup.docs_plan_input(cx);
+        let cached_plan = if let Some(msg) = active_error {
+            Err(anyhow::anyhow!(msg))
+        } else if let Some((bytes, pages)) = cached {
+            input
+                .resolve(&pages)
+                .map(|plan| (Some((bytes, plan)), None))
+                .map_err(anyhow::Error::from)
+        } else {
+            Ok((None, Some(snapshot)))
+        };
+        let Some(setup) = self.print_setup() else {
+            return;
+        };
+        setup.worker = None;
+        let request = setup.next_preview_request();
+        setup.clear_image(cx);
+        setup.prepared = None;
+        setup.problem = None;
+        setup.invalid = None;
+        setup.submission_error = None;
+        cx.notify();
+        let (cached_job, source_to_render) = match cached_plan {
+            Ok(pair) => pair,
+            Err(error) => {
+                setup.invalid = error
+                    .downcast_ref::<plan::PlanError>()
+                    .and_then(plan::PlanError::field)
+                    .map(|field| setup.fields.input(field).clone());
+                setup.problem = Some(error.to_string());
+                return;
+            }
+        };
+        let index = setup.index;
+        #[cfg(test)]
+        let gate = setup.preview_gate.take();
+        let timer = cx.background_executor().timer(Duration::from_millis(120));
+        setup.worker = Some(cx.spawn_in(w, async move |editor, cx| {
+            timer.await;
+            let result = cx
+                .background_spawn(async move {
+                    let (bytes, plan, rendered) = if let Some((bytes, plan)) = cached_job {
+                        (bytes, plan, None)
+                    } else {
+                        let source = source_to_render.context("Document unavailable.")?;
+                        let bytes = Arc::new(source.render_pdf(key.0, key.1)?);
+                        let pages = backend::page_infos(bytes.clone())?;
+                        let plan = match input.resolve(&pages) {
+                            Ok(plan) => plan,
+                            Err(err) => {
+                                return Ok::<_, anyhow::Error>((
+                                    Err(anyhow::Error::from(err)),
+                                    Some((key, bytes, pages)),
+                                ));
+                            }
+                        };
+                        (bytes.clone(), plan, Some((key, bytes, pages)))
+                    };
+                    let job = backend::prepare(
+                        backend::from_pdf_bytes(bytes),
+                        &plan.settings,
+                        plan.booklet_range,
+                        match_document,
+                    )?;
+                    let index = index.min(job.sheets().len().saturating_sub(1));
+                    let image = job.preview(index)?;
+                    #[cfg(test)]
+                    if let Some(gate) = gate {
+                        gate.hold(&image).await?;
+                    }
+                    Ok((Ok((job, index, image)), rendered))
+                })
+                .await;
+            let _ = cx.update(|w, cx| {
+                editor.update(cx, |editor, cx| {
+                    let Some(setup) = editor
+                        .print_setup()
+                        .filter(|setup| std::rc::Rc::ptr_eq(&setup.preview_request, &request))
+                    else {
+                        return;
+                    };
+                    match result {
+                        Ok((outcome, rendered)) => {
+                            if let Some((rendered_key, bytes, pages)) = rendered
+                                && let Some(docs) = &mut setup.docs
+                            {
+                                docs.pages = pages.clone();
+                                docs.rendered = Some((rendered_key, bytes, pages));
+                            }
+                            match outcome {
+                                Ok((job, index, image)) => {
+                                    setup.index = index;
+                                    setup.slider.update(cx, |slider, cx| {
+                                        slider.set_max(
+                                            job.sheets().len().saturating_sub(1).max(1) as f32,
+                                            w,
+                                            cx,
+                                        );
+                                        slider.set_value(index as f32, w, cx);
+                                    });
+                                    setup.image = Some(image);
+                                    setup.prepared = Some(job);
+                                }
+                                Err(err) => {
+                                    setup.invalid = err
+                                        .downcast_ref::<plan::PlanError>()
+                                        .and_then(plan::PlanError::field)
+                                        .map(|field| setup.fields.input(field).clone());
+                                    setup.problem = Some(err.to_string());
+                                }
+                            }
                         }
                         Err(err) => setup.problem = Some(err.to_string()),
                     }

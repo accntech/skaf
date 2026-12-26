@@ -22,22 +22,27 @@ impl Controls<'_> {
                 .child(heading(name))
                 .child(content)
         };
-        let modes = [
-            (Mode::Size, "Size", "scan"),
-            (Mode::Poster, "Poster", "grid-2x2"),
-            (Mode::Multiple, "Multiple", "layout-grid"),
-            (Mode::Booklet, "Booklet", "book-open"),
-        ];
-        let mode_buttons = col()
-            .flex_none()
-            .p(px(3.))
-            .gap(px(3.))
-            .squircle_frame(px(9.), self.c.soft, self.c.line)
-            .children(modes.chunks(if self.compact { 2 } else { 4 }).map(|group| {
-                row()
+        let is_docs = s.is_docs();
+        let mode_buttons =
+            if is_docs {
+                let modes = [
+                    (Mode::Size, "Single", "file-text"),
+                    (Mode::Multiple, "Multiple", "layout-grid"),
+                    (Mode::Booklet, "Booklet", "book-open"),
+                ];
+                col()
+                    .flex_none()
+                    .p(px(3.))
                     .gap(px(3.))
-                    .children(group.iter().map(|&(mode, label, glyph)| {
-                        self.button(label, label, move |s| s.options.mode = mode, o.mode != mode)
+                    .squircle_frame(px(9.), self.c.soft, self.c.line)
+                    .child(row().gap(px(3.)).children(modes.into_iter().map(
+                        |(mode, label, glyph)| {
+                            self.button(
+                                label,
+                                label,
+                                move |s| s.options.mode = mode,
+                                o.mode != mode,
+                            )
                             .flex_1()
                             .gap(px(5.))
                             .when(!self.compact, |b| b.flex_col().h(px(52.)))
@@ -45,29 +50,81 @@ impl Controls<'_> {
                             .selected(o.mode == mode)
                             .child(icon(glyph, 16.))
                             .child(label)
+                        },
+                    )))
+            } else {
+                let modes = [
+                    (Mode::Size, "Size", "scan"),
+                    (Mode::Poster, "Poster", "grid-2x2"),
+                    (Mode::Multiple, "Multiple", "layout-grid"),
+                    (Mode::Booklet, "Booklet", "book-open"),
+                ];
+                col()
+                    .flex_none()
+                    .p(px(3.))
+                    .gap(px(3.))
+                    .squircle_frame(px(9.), self.c.soft, self.c.line)
+                    .children(modes.chunks(if self.compact { 2 } else { 4 }).map(|group| {
+                        row()
+                            .gap(px(3.))
+                            .children(group.iter().map(|&(mode, label, glyph)| {
+                                self.button(
+                                    label,
+                                    label,
+                                    move |s| s.options.mode = mode,
+                                    o.mode != mode,
+                                )
+                                .flex_1()
+                                .gap(px(5.))
+                                .when(!self.compact, |b| b.flex_col().h(px(52.)))
+                                .text_size(px(12.))
+                                .selected(o.mode == mode)
+                                .child(icon(glyph, 16.))
+                                .child(label)
+                            }))
                     }))
-            }));
+            };
         let stack = || col().flex_none().gap(px(6.));
-        let destination = stack()
-            .child(self.destination())
-            .child(
-                self.picker(
-                    "Paper",
-                    &s.papers
-                        .iter()
-                        .enumerate()
-                        .map(|(i, p)| (p.label.as_str(), i))
-                        .collect::<Vec<_>>(),
-                    o.paper,
-                    Setup::select_paper,
-                ),
+        let paper_picker = if is_docs {
+            let mut choices = Vec::with_capacity(s.papers.len() + 1);
+            choices.push(("Match document", None));
+            choices.extend(
+                s.papers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.label.as_str(), Some(i))),
+            );
+            let selected = if s.match_document {
+                None
+            } else {
+                Some(o.paper)
+            };
+            self.picker("Paper", &choices, selected, |s, choice| match choice {
+                None => s.select_match_document(),
+                Some(index) => s.select_paper(index),
+            })
+        } else {
+            self.picker(
+                "Paper",
+                &s.papers
+                    .iter()
+                    .enumerate()
+                    .map(|(i, p)| (p.label.as_str(), i))
+                    .collect::<Vec<_>>(),
+                o.paper,
+                Setup::select_paper,
             )
-            .child(self.checkbox(
-                "grayscale",
-                "Print in grayscale",
-                o.grayscale,
-                |s, checked| s.options.grayscale = checked,
-            ));
+        };
+        let destination =
+            stack()
+                .child(self.destination())
+                .child(paper_picker)
+                .child(self.checkbox(
+                    "grayscale",
+                    "Print in grayscale",
+                    o.grayscale,
+                    |s, checked| s.options.grayscale = checked,
+                ));
         let fields = col()
             .id("print-settings")
             .debug_selector(|| "print-settings".into())
@@ -92,6 +149,15 @@ impl Controls<'_> {
                 |s, v| s.pages = v,
             ))
             .when(!s.selection.is_empty(), |fields| {
+                let label = if is_docs {
+                    format!(
+                        "Selected pages ({}–{})",
+                        s.selection[0] + 1,
+                        s.selection[s.selection.len() - 1] + 1
+                    )
+                } else {
+                    format!("Selected pages ({})", s.selection.len())
+                };
                 fields.child(
                     self.button(
                         "print-selection",
@@ -101,26 +167,51 @@ impl Controls<'_> {
                     )
                     .outline()
                     .selected(s.pages == Pages::Selection)
-                    .child(format!("Selected pages ({})", s.selection.len())),
+                    .child(label),
                 )
             })
             .when(s.pages == Pages::Range, |fields| {
                 fields.child(self.field("Pages", &s.fields.range))
-            });
+            })
+            .when_some(
+                s.docs.as_ref().filter(|docs| docs.has_markup),
+                |fields, docs| {
+                    fields.child(self.checkbox(
+                        "print-markup",
+                        "Print markup",
+                        docs.markup,
+                        |s, checked| {
+                            if let Some(docs) = &mut s.docs {
+                                docs.markup = checked;
+                            }
+                        },
+                    ))
+                },
+            );
         let fields = fields.child(group("Pages to print", pages));
         let layout = stack().child(mode_buttons);
         let mut layout = match o.mode {
             Mode::Size => {
                 let custom = matches!(o.sizing, SizeMode::Custom(_));
+                let scale_choices = if is_docs {
+                    [
+                        ("Actual size", SizeMode::Actual),
+                        ("Fit to paper", SizeMode::Fit),
+                        ("Shrink oversized", SizeMode::Shrink),
+                        ("Custom", SizeMode::Custom(100.)),
+                    ]
+                } else {
+                    [
+                        ("Fit", SizeMode::Fit),
+                        ("Actual size", SizeMode::Actual),
+                        ("Shrink oversized", SizeMode::Shrink),
+                        ("Custom", SizeMode::Custom(100.)),
+                    ]
+                };
                 layout
                     .child(self.picker(
                         "Scale",
-                        &[
-                            ("Fit", SizeMode::Fit),
-                            ("Actual size", SizeMode::Actual),
-                            ("Shrink oversized", SizeMode::Shrink),
-                            ("Custom", SizeMode::Custom(100.)),
-                        ],
+                        &scale_choices,
                         if custom {
                             SizeMode::Custom(100.)
                         } else {
@@ -186,8 +277,18 @@ impl Controls<'_> {
                 ))
                 .child(self.field("Sheets", &s.fields.sheets)),
         };
-        if o.mode != Mode::Booklet {
-            layout = layout.child(heading("Orientation")).child(self.choices(
+        let show_orientation = if is_docs {
+            o.mode == Mode::Multiple
+        } else {
+            o.mode != Mode::Booklet
+        };
+        if show_orientation {
+            let label = if is_docs {
+                "Sheet orientation"
+            } else {
+                "Orientation"
+            };
+            layout = layout.child(heading(label)).child(self.choices(
                 &[
                     ("Auto", Orientation::Auto),
                     ("Portrait", Orientation::Portrait),
@@ -197,32 +298,39 @@ impl Controls<'_> {
                 Setup::select_orientation,
             ));
         }
+        let more_toggle = self
+            .button(
+                "print-more",
+                "More options",
+                |s| {
+                    s.more ^= true;
+                    if s.more {
+                        s.scroll.scroll_to_bottom();
+                    }
+                },
+                false,
+            )
+            .expanded(s.more)
+            .justify_start()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(icon(
+                if s.more {
+                    "chevron-down"
+                } else {
+                    "chevron-right"
+                },
+                14.,
+            ))
+            .child("More options");
         let fields = fields
             .child(group("Page layout", layout))
             .child(
-                self.button(
-                    "print-more",
-                    "More options",
-                    |s| {
-                        s.more ^= true;
-                        if s.more {
-                            s.scroll.scroll_to_bottom();
-                        }
-                    },
-                    false,
-                )
-                .expanded(s.more)
-                .justify_start()
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(icon(
-                    if s.more {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    14.,
-                ))
-                .child("More options"),
+                col()
+                    .flex_none()
+                    .when(is_docs, |c| {
+                        c.pt(px(6.)).border_t_1().border_color(self.c.line)
+                    })
+                    .child(more_toggle),
             )
             .when(s.more, |fields| {
                 fields
@@ -242,18 +350,19 @@ impl Controls<'_> {
                         s.reverse,
                         |s, checked| s.reverse = checked,
                     ))
-                    .child(heading("Comments & forms"))
-                    .child(self.picker(
-                        "Print",
-                        &[
-                            ("Document", Content::Document),
-                            ("Document and markups", Content::DocumentAndMarkups),
-                            ("Document and stamps", Content::DocumentAndStamps),
-                            ("Form fields only", Content::FormFieldsOnly),
-                        ],
-                        o.content,
-                        |s, v| s.options.content = v,
-                    ))
+                    .when(!is_docs, |fields| {
+                        fields.child(heading("Comments & forms")).child(self.picker(
+                            "Print",
+                            &[
+                                ("Document", Content::Document),
+                                ("Document and markups", Content::DocumentAndMarkups),
+                                ("Document and stamps", Content::DocumentAndStamps),
+                                ("Form fields only", Content::FormFieldsOnly),
+                            ],
+                            o.content,
+                            |s, v| s.options.content = v,
+                        ))
+                    })
                     .child(
                         self.checkbox(
                             "as-image",

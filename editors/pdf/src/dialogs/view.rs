@@ -71,7 +71,10 @@ impl Editor {
         let title = || dialog::title(d.title.clone());
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
-                self.doc().map(|doc| doc.name.clone()).unwrap_or_default(),
+                self.doc()
+                    .map(|doc| doc.name.clone())
+                    .or_else(|| self.word().map(|tab| tab.name.clone()))
+                    .unwrap_or_default(),
                 c,
                 compact,
                 narrow,

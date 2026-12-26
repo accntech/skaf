@@ -23,8 +23,31 @@ impl Editor {
         }
         let scope = dialog.scope.clone();
         let job = setup.prepared.clone().context("Wait for the preview.")?;
-        let doc = self.doc().context("The source PDF was closed.")?;
-        let plan = setup.plan(doc, cx)?;
+        let (doc_name, plan, docs_markup) = match setup.source {
+            Source::Pdf(..) => {
+                let doc = self.doc().context("The source PDF was closed.")?;
+                (doc.name.clone(), setup.plan_pdf(doc, cx)?, None)
+            }
+            Source::Docs(id, rev) => {
+                ensure!(
+                    self.words.active == Some(id),
+                    "The source document was closed."
+                );
+                let tab = self
+                    .words
+                    .tabs
+                    .get(&id)
+                    .context("The source document was closed.")?;
+                ensure!(
+                    tab.session.rev() == rev,
+                    "Reopen Print to refresh the document."
+                );
+                let docs = setup.docs.as_ref().context("Document unavailable.")?;
+                let markup = docs.has_markup.then_some((id, docs.markup));
+                (tab.name.clone(), setup.plan_docs(&docs.pages, cx)?, markup)
+            }
+        };
+        let collate = setup.collate();
         if let Some(printer) = setup.printer().cloned() {
             let copies = setup.copies(cx)?;
             let duplex = setup.duplex();
@@ -35,6 +58,11 @@ impl Editor {
                 cx,
             );
             let driver_options = defaults.driver.clone();
+            if let Some((id, markup)) = docs_markup
+                && let Some(tab) = self.words.tabs.get_mut(&id)
+            {
+                tab.session.prefs.print_markup = markup;
+            }
             // A later spooler result must never overwrite a newer Print click.
             self.prefs.last_printer = Some(printer.name.clone());
             self.prefs.printing.insert(printer.name.clone(), defaults);
@@ -45,7 +73,7 @@ impl Editor {
                 .print_setup()
                 .and_then(|setup| setup.submission_gate.take());
             let work = cx.background_spawn(async move {
-                job.print(&printer, copies, Some(duplex), driver_options)
+                job.print(&printer, copies, collate, Some(duplex), driver_options)
                     .map(|_| printer.name)
                     .context("Couldn’t send the print job. Check the printer and try again.")
             });
@@ -79,10 +107,14 @@ impl Editor {
             })
             .detach();
         } else {
-            let stem = doc
-                .name
+            if let Some((id, markup)) = docs_markup
+                && let Some(tab) = self.words.tabs.get_mut(&id)
+            {
+                tab.session.prefs.print_markup = markup;
+            }
+            let stem = doc_name
                 .rsplit_once('.')
-                .map_or(doc.name.as_str(), |(stem, _)| stem);
+                .map_or(doc_name.as_str(), |(stem, _)| stem);
             let data = job.pdf()?;
             let name = format!("{stem} - Print.pdf");
             let dir = dirs::document_dir().unwrap_or_default();

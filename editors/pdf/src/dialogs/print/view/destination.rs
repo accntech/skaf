@@ -64,6 +64,16 @@ impl Controls<'_> {
             );
             if let Err(err) = copies {
                 block = block.child(self.error(err.to_string()));
+            } else if s.is_docs() && copies.as_ref().is_ok_and(|&n| n > 1) {
+                block = block.child(self.picker_no_refresh(
+                    "Collate",
+                    &[
+                        ("Collated (1, 2, 3)", true),
+                        ("Uncollated (1, 1, 1)", false),
+                    ],
+                    s.options.collate,
+                    |s, v| s.options.collate = v,
+                ));
             }
             for (i, driver) in s.driver.iter().enumerate() {
                 let choices = std::iter::once(("Printer default", (i, None)))

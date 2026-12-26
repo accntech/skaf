@@ -1,4 +1,5 @@
 mod controls;
+mod docs;
 mod layout;
 mod preview;
 mod submission;

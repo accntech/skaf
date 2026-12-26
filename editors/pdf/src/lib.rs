@@ -1,5 +1,6 @@
 //! Skaf's PDF editor, including review of imported PDF copies.
 #![forbid(unsafe_code)]
+#![cfg_attr(test, recursion_limit = "256")]
 
 mod alignment;
 mod canvas;

@@ -5,6 +5,9 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
     let mut commands = panels::commands(has_doc);
     if has_word {
         use word::DocsPanel;
+        if !has_doc {
+            commands.push(("printer", "Print", Command::Ask(Form::Print)));
+        }
         commands.extend([
             (
                 "grid-2x2",

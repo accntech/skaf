@@ -125,6 +125,27 @@ impl Controls<'_> {
         selected: T,
         change: fn(&mut Setup, T),
     ) -> Div {
+        self.picker_with(label, options, selected, change, true)
+    }
+
+    fn picker_no_refresh<T: Copy + PartialEq + 'static>(
+        &self,
+        label: &'static str,
+        options: &[(&str, T)],
+        selected: T,
+        change: fn(&mut Setup, T),
+    ) -> Div {
+        self.picker_with(label, options, selected, change, false)
+    }
+
+    fn picker_with<T: Copy + PartialEq + 'static>(
+        &self,
+        label: &'static str,
+        options: &[(&str, T)],
+        selected: T,
+        change: fn(&mut Setup, T),
+        refresh: bool,
+    ) -> Div {
         let value = options.iter().position(|(_, v)| *v == selected);
         let names = options
             .iter()
@@ -135,7 +156,11 @@ impl Controls<'_> {
             if let Some(s) = e.print_setup() {
                 s.changed = true;
                 change(s, values[i]);
-                e.refresh_print(w, cx);
+                if refresh {
+                    e.refresh_print(w, cx);
+                } else {
+                    cx.notify();
+                }
             }
         })
     }
@@ -303,13 +328,13 @@ impl Setup {
         if self.discovering.is_some() || self.driver_lookup.is_some() {
             return (destination, "Checking printer settings…".into());
         }
-        let paper = &self.selected_paper().label;
+        let paper = self.paper_label();
         let Some(job) = &self.prepared else {
-            return (destination, paper.clone());
+            return (destination, paper);
         };
         let sides = job.sheets().len();
         let Ok(copies) = self.copies(cx) else {
-            return (destination, paper.clone());
+            return (destination, paper);
         };
         if self.printer.is_none() {
             return (
@@ -335,15 +360,22 @@ impl Setup {
         } else {
             format!("{sheets} sheets")
         };
-        let copies = if copies == 1 {
+        let copies_label = if copies == 1 {
             "1 copy".into()
         } else {
             format!("{copies} copies")
         };
-        (
-            format!("{destination}  ·  {count}"),
-            format!("{paper}  ·  {copies}  ·  {duplex}"),
-        )
+        let details = if self.is_docs() && copies > 1 {
+            let collate = if self.options.collate {
+                "Collated"
+            } else {
+                "Uncollated"
+            };
+            format!("{paper}  ·  {copies_label}  ·  {collate}  ·  {duplex}")
+        } else {
+            format!("{paper}  ·  {copies_label}  ·  {duplex}")
+        };
+        (format!("{destination}  ·  {count}"), details)
     }
 
     pub(in crate::dialogs) fn summary(

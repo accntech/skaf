@@ -6,6 +6,7 @@ impl Options {
             per_sheet: 2,
             rotate: true,
             dpi: 300,
+            collate: true,
             ..Default::default()
         };
         if let Some(p) = preset {
@@ -15,6 +16,7 @@ impl Options {
                 _ => Orientation::Auto,
             };
             options.grayscale = p.grayscale;
+            options.collate = p.collate;
             options.duplex = pdf::names::parse_duplex(&p.duplex)
                 .flatten()
                 .unwrap_or_default();
@@ -67,6 +69,7 @@ impl Options {
             }
             .into(),
             grayscale: self.grayscale,
+            collate: self.collate,
             duplex: pdf::names::duplex(Some(self.duplex)).into(),
             content: pdf::names::content(self.content).into(),
             sizing: pdf::names::size_mode(sizing).into(),
@@ -192,8 +195,17 @@ pub(super) fn paper_choices(
 }
 
 impl Setup {
+    pub(super) fn select_match_document(&mut self) {
+        self.match_document = true;
+        self.explicit_paper = None;
+        if !self.explicit_sizing {
+            self.options.sizing = SizeMode::Actual;
+        }
+    }
+
     pub(super) fn select_paper(&mut self, index: usize) {
         if let Some(paper) = self.papers.get(index) {
+            self.match_document = false;
             self.options.paper = index;
             self.explicit_paper = Some(paper.clone());
             self.update_letter_sizing();
@@ -238,16 +250,17 @@ impl Setup {
             .iter()
             .filter_map(DriverChoice::setting)
             .collect();
-        if self.letter_document {
+        if self.letter_document || self.match_document {
             preset.letter_sizing = self.explicit_sizing;
             preset.letter_orientation = self.explicit_orientation;
             // A document's automatic choices should not become defaults for other page sizes.
             let fallback = Preset::default();
             let previous = previous.unwrap_or(&fallback);
-            if self
-                .explicit_paper
-                .as_ref()
-                .is_none_or(|paper| !same_paper_size(paper.size, self.selected_paper().size))
+            if self.match_document
+                || self
+                    .explicit_paper
+                    .as_ref()
+                    .is_none_or(|paper| !same_paper_size(paper.size, self.selected_paper().size))
             {
                 preset.paper.clone_from(&previous.paper);
             } else {
@@ -265,6 +278,12 @@ impl Setup {
     }
 
     pub(super) fn update_letter_sizing(&mut self) {
+        if self.match_document {
+            if !self.explicit_sizing {
+                self.options.sizing = SizeMode::Actual;
+            }
+            return;
+        }
         if self.letter_document && !self.explicit_sizing {
             self.options.sizing = if is_letter(self.selected_paper().size) {
                 SizeMode::Actual
@@ -301,6 +320,17 @@ impl Setup {
         let paper = self.options.paper;
         self.options = Options::from_preset(Some(preset), self.letter_document);
         self.options.paper = paper;
+        if self.is_docs() {
+            if self.options.mode == Mode::Poster {
+                self.options.mode = Mode::Size;
+            }
+            if self.match_document && !self.explicit_sizing {
+                self.options.sizing = SizeMode::Actual;
+            }
+            if self.options.mode == Mode::Size {
+                self.options.orientation = Orientation::Auto;
+            }
+        }
         if self.letter_document {
             self.explicit_paper.clone_from(&preset.letter_paper);
             self.explicit_sizing = preset.letter_sizing;

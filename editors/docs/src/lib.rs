@@ -21,6 +21,7 @@ mod pdf;
 mod picture;
 pub mod picture_appearance;
 pub mod placement;
+pub mod print;
 mod replies;
 mod storage;
 mod strict;
