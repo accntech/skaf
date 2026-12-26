@@ -60,6 +60,7 @@ impl Editor {
             cx.listener(|editor, _, w, cx| editor.pick_word_picture(false, w, cx)),
         )
         .enabled(tab.command_enabled("insert.picture"));
+        let (break_start, _) = tab.session.sel.ordered();
         let gallery = col()
             .child(pair(
                 run(
@@ -79,7 +80,19 @@ impl Editor {
                     Action::Run("insert.pageBreak"),
                     "insert.pageBreak",
                 ),
-                open(Shapes, "word-panel-shapes", "grid-2x2"),
+                run(
+                    "word-insert-section-break",
+                    "Section break",
+                    "files",
+                    Action::InsertSectionBreak,
+                    "layout.break",
+                )
+                .tip("Starts a new section on the next page")
+                .enabled(
+                    tab.command_enabled("layout.break")
+                        && break_start.story == skaf_docs::doc::StoryRef::Body
+                        && break_start.path.depth() == 0,
+                ),
             ))
             .child(pair(
                 open(Table, "word-panel-table", "table"),
@@ -99,13 +112,16 @@ impl Editor {
                     "insert.equation",
                 ),
             ))
-            .child(row().child(run(
-                "word-tools-check-box",
-                "Check box",
-                "square-check",
-                Action::InsertCheckBox,
-                "developer.checkBox",
-            )));
+            .child(pair(
+                run(
+                    "word-tools-check-box",
+                    "Check box",
+                    "square-check",
+                    Action::InsertCheckBox,
+                    "developer.checkBox",
+                ),
+                open(Shapes, "word-panel-shapes", "grid-2x2"),
+            ));
         crate::ui::section_list()
             .child(group(
                 "word-tools-write",

@@ -388,6 +388,26 @@ fn word_blank_page_precedes_page_break_and_inserts_in_one_undo_step(cx: &mut Tes
 }
 
 #[gpui::test]
+fn word_section_break_starts_a_new_section_and_page(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let button = view.debug_bounds("word-insert-section-break").unwrap();
+    view.simulate_click(button.center(), Modifiers::default());
+    view.run_until_parked();
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let session = &mut editor.word_mut().unwrap().session;
+            assert_eq!(session.doc.sections().len(), 2);
+            assert_eq!(session.layout().pages.len(), 4);
+            editor.dispatch(Command::Undo, w, cx);
+            assert_eq!(editor.word_mut().unwrap().session.doc.sections().len(), 1);
+        });
+    });
+}
+
+#[gpui::test]
 fn docs_thumbnail_hover_frames_the_paper_without_filling_the_row(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));

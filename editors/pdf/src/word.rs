@@ -81,6 +81,8 @@ pub(crate) enum Action {
     Page(usize),
     Clipboard(&'static str),
     Run(&'static str),
+    InsertSectionBreak,
+    StartSectionOnPage(usize),
 }
 
 #[derive(Default)]
@@ -675,6 +677,18 @@ impl Editor {
             Save(new) => self.save_word(*new, false, None, w, cx)?,
             Word(Action::InsertEquation) => self.open_word_equation(w, cx),
             Word(Action::EditEquation) => self.edit_word_equation_at_caret(w, cx),
+            Word(Action::StartSectionOnPage(page)) => self.run_word(
+                "layout.break",
+                serde_json::json!({"beforePage": page}),
+                w,
+                cx,
+            ),
+            Word(Action::InsertSectionBreak) => self.run_word(
+                "layout.break",
+                serde_json::json!({"kind":"nextPage"}),
+                w,
+                cx,
+            ),
             Word(Action::InsertCheckBox) => self.run_word(
                 "developer.checkBox",
                 serde_json::json!({"checklist":true}),

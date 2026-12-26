@@ -1,6 +1,6 @@
+use super::navigation::PAGE_ROW as ROW;
 use super::raster::PaintMode;
 use super::*;
-use crate::canvas::THUMB as ROW;
 use skaf_docs::{Selection, doc::StoryRef};
 
 pub(super) struct CachedPage {

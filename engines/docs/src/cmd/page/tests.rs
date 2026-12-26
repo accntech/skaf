@@ -750,3 +750,25 @@ fn removing_a_section_clears_the_stored_footer_section_without_clamping() {
     let _ = file.layout();
     assert_eq!(section_index_of_focus(&file), 0);
 }
+
+#[test]
+fn page_boundaries_isolate_a_page_without_adding_pages() {
+    let mut file = page("");
+    for text in ["First", "Second", "Third", "Fourth"] {
+        if text != "First" {
+            simple(&mut file, "insert.pageBreak");
+        }
+        command(&mut file, "text.insert", json!({"text": text}));
+    }
+
+    for before_page in [2, 3] {
+        command(&mut file, "layout.break", json!({"beforePage": before_page}));
+        assert_eq!(file.layout().pages.len(), 4);
+    }
+    let layout = file.layout();
+    assert_eq!(layout.pages.iter().map(|page| page.section).collect::<Vec<_>>(), [0, 0, 1, 2]);
+
+    simple(&mut file, "edit.undo");
+    assert_eq!(file.doc.sections().len(), 2);
+    assert_eq!(file.layout().pages.len(), 4);
+}

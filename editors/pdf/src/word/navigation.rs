@@ -9,6 +9,7 @@ use skaf_docs::{doc::StoryRef, layout::DocLayout};
 const HEADER: f32 = 92.;
 const FOOTER: f32 = 36.;
 // Keep the virtualized page range in sync with the two fixed rows above the list.
+pub(super) const PAGE_ROW: f32 = THUMB + 28.;
 pub(super) const RAIL_CHROME: f32 = HEADER + FOOTER;
 
 pub(super) struct Heading {
@@ -253,8 +254,8 @@ pub(super) fn rail(
             );
         let list = col()
             .flex_none()
-            .h(px(count as f32 * THUMB + 12.))
-            .pt(px(6. + rows.start as f32 * THUMB))
+            .h(px(count as f32 * PAGE_ROW + 12.))
+            .pt(px(6. + rows.start as f32 * PAGE_ROW))
             .children(rows.map(|i| {
                 let target = &layout.pages[i];
                 let preview = tab.thumbnails.get(&i).map(|cache| cache.image.clone());
@@ -267,7 +268,7 @@ pub(super) fn rail(
                     moving: false,
                 }
                 .button("word-page", c, preview, w, cx);
-                ::ui::reveal_focused(
+                let thumbnail = ::ui::reveal_focused(
                     button.element,
                     ("word-page", i),
                     &tab.nav_scroll,
@@ -276,7 +277,42 @@ pub(super) fn rail(
                 .on_click(cx.listener(move |editor, _, w, cx| {
                     cx.stop_propagation();
                     editor.dispatch(Command::Word(Action::Page(i)), w, cx);
-                }))
+                }));
+                let starts_section = i == 0 || layout.pages[i - 1].section != target.section;
+                let can_split = tab.command_enabled("layout.break")
+                    && layout
+                        .page_body_start(i)
+                        .is_some_and(|pos| pos.path.depth() == 0);
+                let boundary = row()
+                    .h(px(28.))
+                    .flex_none()
+                    .justify_center()
+                    .items_center()
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .when(starts_section, |row| {
+                        row.child(format!("Section {}", target.section + 1))
+                    })
+                    .when(!starts_section && can_split, |row| {
+                        row.child(
+                            ui::button(
+                                ("word-start-section", i),
+                                "Start section here",
+                                Command::Word(Action::StartSectionOnPage(i)),
+                                cx,
+                            )
+                            .h(px(24.))
+                            .px(px(7.))
+                            .text_size(px(12.))
+                            .child("Start section here")
+                            .tip("Start a new section at the beginning of this page"),
+                        )
+                    });
+                col()
+                    .flex_none()
+                    .h(px(PAGE_ROW))
+                    .child(boundary)
+                    .child(thumbnail)
             }));
         (summary, list)
     };

@@ -735,12 +735,8 @@ impl Editor {
         let section = skaf_docs::section_index_of_focus(&tab.session);
         let scope = tab.background.scope;
         let triggers = [
-            (
-                Scope::Section,
-                "file-text",
-                format!("Section {}", section + 1),
-            ),
-            (Scope::Document, "files", "Document".into()),
+            (Scope::Section, "file-text", "This section".to_string()),
+            (Scope::Document, "files", "All pages".into()),
         ]
         .map(|(s, icon, label)| {
             let key = format!("word-page-border-scope-{}", s.key());
@@ -770,7 +766,12 @@ impl Editor {
             .px(px(12.))
             .py(px(8.))
             .gap(px(6.))
-            .child(heading("Apply to", c))
+            .child(
+                row()
+                    .justify_between()
+                    .child(heading("Apply to", c))
+                    .child(heading(&format!("Section {}", section + 1), c)),
+            )
             .child(::ui::tabs::segmented(
                 ("word-page-border-scope", id.map_or(0, |id| id.0)),
                 "Apply to",
@@ -1008,8 +1009,11 @@ const STYLES: [(BorderStyle, &str); 25] = [
 
 const WIDTHS: &[f32] = &[0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.];
 
-fn heading(label: &'static str, c: Colors) -> Div {
-    div().text_size(px(12.)).text_color(c.muted).child(label)
+fn heading(label: impl Into<SharedString>, c: Colors) -> Div {
+    div()
+        .text_size(px(12.))
+        .text_color(c.muted)
+        .child(label.into())
 }
 
 fn border_preview(draft: Preset, background: Option<Rgb>, c: Colors) -> Div {

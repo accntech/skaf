@@ -591,6 +591,16 @@ impl DocLayout {
         Some(Pos::new(StoryRef::Body, hit.source.path.clone(), line.start))
     }
 
+    /// Find the first body text position in document order on a rendered page.
+    pub fn page_body_start(&self, index: usize) -> Option<Pos> {
+        fragments(self.pages.get(index)?, StoryRef::Body)
+            .filter_map(|fragment| {
+                let line = fragment.text.lines.get(fragment.start)?;
+                Some(Pos::new(StoryRef::Body, fragment.path.clone(), line.start))
+            })
+            .min()
+    }
+
     pub fn body_line_at(&self, index: usize, y: f32) -> Option<Pos> {
         if !y.is_finite() {
             return None;

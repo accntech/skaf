@@ -33,7 +33,7 @@ pub fn specs() -> Vec<CommandSpec> {
         setup!("orientation", "Set page orientation", orientation, r#"{"value": "portrait|landscape", "apply"?: "section|document"}"#),
         setup!("size", "Choose paper size", size, r#"{"name"?: paper name, "width"?: pt, "height"?: pt, "landscape"?: bool, "apply"?: "section|document"} (7.2–1584 pt per side)"#),
         setup!("columns", "Set column layout", columns, r#"{"count"?: 1–12, "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width, space after], …], "apply"?: "section|document|forward|selection"}"#),
-        setup!("break", "Insert layout break", breaks, r#"Choose a break "kind" of page, column or textWrapping. Section options are nextPage, continuous, evenPage and oddPage."#),
+        setup!("break", "Insert layout break", breaks, r#"Choose a break "kind" of page, column or textWrapping. Section options are nextPage, continuous, evenPage and oddPage. Pass zero-based "beforePage" to start a section at a rendered page boundary."#),
         setup!("lineNumbers", "Number document lines", line_numbers, r#"{"value"?: "none|continuous|restartPage|restartSection", "start"?: 1–32767, "countBy"?: 1–100, "distance"?: pt (0 automatic)}"#),
         setup!("hyphenation", "Set word breaks", hyphenation, r#"{"value"?: bool (automatic), "zone"?: pt, "caps"?: bool, "limit"?: n (0 unlimited)}"#),
         CommandSpec::new("layout.manualHyphenation", "Manual Hyphenation", "Layout › Page Setup › Hyphenation", manual_hyphenation)
@@ -771,6 +771,35 @@ fn border_selection(session: &mut Session) -> Result<(), CmdError> {
 
 fn breaks(session: &mut Session, args: &Value) -> CmdResult {
     let kind = p::str(args, "kind").unwrap_or("page");
+    if let Some(page) = args.get("beforePage") {
+        let index = page.as_u64().and_then(|index| usize::try_from(index).ok())
+            .filter(|index| *index > 0)
+            .ok_or_else(|| CmdError::Params("Choose a page after the first page.".into()))?;
+        let layout = session.layout();
+        let already_starts_section = layout.pages.get(index).zip(layout.pages.get(index - 1))
+            .is_some_and(|(page, previous)| page.section != previous.section);
+        let anchor = layout.page_body_start(index)
+            .filter(|pos| !already_starts_section && pos.path.depth() == 0)
+            .ok_or_else(|| CmdError::Failed("A section cannot start at this page boundary.".into()))?;
+        // Reuse the preceding paragraph at a block boundary to avoid adding
+        // an empty paragraph with the next paragraph's page-break formatting.
+        if let Some(previous) = anchor.path.last().checked_sub(1).filter(|_| anchor.off == 0) {
+            let path = anchor.path.with_last(previous);
+            if session.doc.para(StoryRef::Body, &path).is_some_and(|para| para.section.is_none()) {
+                let mut settings = session.doc.section_mut(anchor.path.last()).clone();
+                session.doc.para_mut(StoryRef::Body, &path)?.section = Some(Box::new(settings.clone()));
+                settings.start = SectionStart::NextPage;
+                *session.doc.section_mut(anchor.path.last()) = settings;
+                session.set_selection(Selection::caret(anchor));
+                session.page_hint = index;
+                return super::sel_result(session);
+            }
+        }
+        session.set_selection(Selection::caret(anchor));
+        session.page_hint = index;
+        insert_section_break(session, SectionStart::NextPage)?;
+        return super::sel_result(session);
+    }
     let id = match kind {
         "page" => "text.pageBreak",
         "column" => "text.columnBreak",
