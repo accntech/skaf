@@ -14,9 +14,12 @@ use std::{
 
 use super::PrintError;
 
+mod cups;
+pub use cups::HANDLED_OPTIONS;
+
 pub use craft_print::{
-    AUTO_SELECT, Duplex, HANDLED_OPTIONS, HAS_PRINTER_PREFERENCES, Printer, PrinterOption, Scaling, apply_queue_defaults, lpstat_command,
-    parse_lpoptions, parse_lpstat, parse_lpstat_e, parse_ppd, parse_windows_printers, ppd_text, printers_parsed,
+    AUTO_SELECT, Duplex, HAS_PRINTER_PREFERENCES, Printer, PrinterOption, Scaling, apply_queue_defaults, lpstat_command, parse_lpoptions,
+    parse_lpstat, parse_lpstat_e, parse_ppd, parse_windows_printers, ppd_text, printers_parsed,
 };
 
 /// A queue request. Keep the document path and the OS login out of the default title.
@@ -70,7 +73,7 @@ impl From<&Job> for craft_print::Job {
 }
 
 pub fn lp_args(job: &Job) -> Vec<String> {
-    craft_print::lp_args(&job.into())
+    cups::args(job)
 }
 
 #[cfg(any(windows, test))]
@@ -411,7 +414,15 @@ pub fn submit_with_progress(pdf: &[u8], job: &Job, notify: &mut dyn FnMut(usize,
     #[cfg(target_os = "macos")]
     let job = &named;
 
-    craft_print::submit_with_progress(&pdf, &job.into(), notify).map_err(spool_error)
+    #[cfg(all(unix, not(target_arch = "wasm32")))]
+    {
+        let _ = notify;
+        cups::submit(&pdf, job).inspect_err(|error| log::warn!("Print job failed: {error}")).map_err(spool_error)
+    }
+    #[cfg(not(all(unix, not(target_arch = "wasm32"))))]
+    {
+        craft_print::submit_with_progress(&pdf, &job.into(), notify).map_err(spool_error)
+    }
 }
 
 fn spool_error(error: impl std::fmt::Display) -> PrintError {
