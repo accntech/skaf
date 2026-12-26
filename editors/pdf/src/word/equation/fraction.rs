@@ -125,11 +125,7 @@ impl TextSlot {
             "Denominator"
         };
         let arg = arg_at(&math.nodes, &hit.path)?;
-        let mut span = MathSpan {
-            path: hit.path,
-            start: 0,
-            end: units(arg),
-        };
+        let mut span = MathSpan::new(hit.argument.path, 0..units(arg));
         if !whole_operand {
             let mut off = 0;
             for node in arg {
@@ -137,11 +133,11 @@ impl TextSlot {
                     off += run.text.chars().count();
                 } else {
                     if hit.off <= off {
-                        span.end = off;
+                        span.offsets.end = off;
                         break;
                     }
                     off += 1;
-                    span.start = off;
+                    span.offsets.start = off;
                 }
             }
         }
@@ -183,7 +179,7 @@ impl TextSlot {
         Self {
             path: span.path,
             operand_depth,
-            start: span.start,
+            start: span.offsets.start,
             content,
             objects: objects.into(),
             cursor: 0,
@@ -202,7 +198,7 @@ impl TextSlot {
     pub(super) fn operand(&self, side: usize) -> MathPos {
         let mut path = self.path[..self.operand_depth].to_vec();
         path[self.operand_depth - 1].1 = side;
-        MathPos { path, off: 0 }
+        MathPos::new(path, 0)
     }
 
     fn offset(&self, value: &str, byte: usize) -> usize {
@@ -210,11 +206,10 @@ impl TextSlot {
     }
 
     fn span(&self, text: &str, selection: Range<usize>) -> MathSpan {
-        MathSpan {
-            path: self.path.clone(),
-            start: self.offset(text, selection.start),
-            end: self.offset(text, selection.end),
-        }
+        MathSpan::new(
+            self.path.clone(),
+            self.offset(text, selection.start)..self.offset(text, selection.end),
+        )
     }
 
     fn write(&self, math: &mut Math, content: &InputContent) {
@@ -235,11 +230,10 @@ impl TextSlot {
             .take(before.len().min(after.len()) - prefix)
             .take_while(|(a, b)| a == b)
             .count();
-        let span = MathSpan {
-            path: self.path.clone(),
-            start: self.start + prefix,
-            end: self.start + before.len() - suffix,
-        };
+        let span = MathSpan::new(
+            self.path.clone(),
+            self.start + prefix..self.start + before.len() - suffix,
+        );
         let mut template = span_nodes(&math.nodes, &span)
             .into_iter()
             .find_map(|node| match node {
@@ -465,7 +459,7 @@ impl FractionDraft {
         }
         let selected = self.slot.span(content.text(), input.selected_range());
         let inserted = units(&nodes);
-        let count = count - (selected.end - selected.start) + inserted;
+        let count = count - (selected.offsets.end - selected.offsets.start) + inserted;
         if count > MAX_OPERAND_UNITS {
             return false;
         }
@@ -475,17 +469,13 @@ impl FractionDraft {
         if !nodes.is_empty() {
             insert_nodes(&mut math.nodes, &at, nodes);
         }
-        let span = MathSpan {
-            path: selected.path,
-            start: self.slot.start,
-            end: self.slot.start + count,
-        };
+        let span = MathSpan::new(selected.path, self.slot.start..self.slot.start + count);
         let slot = TextSlot::project(&math, span, self.slot.operand_depth, self.slot.label);
         let cursor = slot
             .content
             .text()
             .char_indices()
-            .nth(selected.start - self.slot.start + inserted)
+            .nth(selected.offsets.start - self.slot.start + inserted)
             .map_or(slot.content.text().len(), |(byte, _)| byte);
         self.remember_input(input);
         self.finish_typing();

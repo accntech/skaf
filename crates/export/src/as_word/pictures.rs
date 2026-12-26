@@ -198,12 +198,12 @@ mod tests {
             .body
             .iter()
             .map(|block| match &**block {
-                craft_wordmodel::Block::Para(p) => p.objects.len(),
+                skaf_docs_reader_model::Block::Text(p) => p.objects.len(),
                 _ => 0,
             })
             .sum();
         assert_eq!(count, 2);
-        let rtf = craft_rtf::doc::export_with_generator(&doc, "Skaf");
+        let rtf = skaf_docs_rtf::doc::export_with_generator(&doc, "Skaf");
         assert_eq!(rtf.matches("\\pngblip").count(), 2);
     }
 
@@ -239,7 +239,7 @@ mod tests {
     fn picture_fits_both_text_area_dimensions() {
         let mut im = sample(0.0);
         im.rect = [0.0, 0.0, 100.0, 1000.0];
-        let section = craft_wordmodel::SectionProps {
+        let section = skaf_docs_reader_model::SectionProps {
             page_w: 600.0,
             page_h: 400.0,
             margin_top: 50.0,
@@ -249,7 +249,7 @@ mod tests {
             ..Default::default()
         };
         let p = super::super::picture(String::new(), &im, &section);
-        assert!(matches!(p.objects.first(), Some(craft_wordmodel::InlineObject::Image { w, h, .. }) if *w == 30.0 && *h == 300.0));
+        assert!(matches!(p.objects.first(), Some(skaf_docs_reader_model::InlineObject::Image { w, h, .. }) if *w == 30.0 && *h == 300.0));
     }
 
     #[test]

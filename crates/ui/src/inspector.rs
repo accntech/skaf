@@ -38,14 +38,38 @@ pub fn color_picker<V: 'static>(
         .child(icon("chevron-down", 12.).text_color(c.muted))
 }
 
-pub fn color_swatch(value: u32, c: Colors) -> Div {
-    div()
+pub fn color_swatch(value: u32, _c: Colors) -> Div {
+    palette_swatch(rgb(value), px(13.), false)
+}
+
+/// The swatch owns the selection mark. Its button owns keyboard focus and hover.
+pub fn palette_swatch(color: Rgba, size: Pixels, selected: bool) -> Div {
+    row()
         .flex_none()
-        .size(px(13.))
-        .rounded_sm()
-        .border_1()
-        .border_color(c.ring)
-        .bg(rgb(value))
+        .justify_center()
+        .size(size)
+        .squircle_frame(size * 0.2, color, rgba(0x80808055))
+        .when(selected, |sample| {
+            let mark = if theme::contrast_ratio(color, rgb(0)) >= 4.5 {
+                rgb(0)
+            } else {
+                rgb(0xffffff)
+            };
+            sample.child(icon("check", f32::from(size) * 0.8).text_color(mark))
+        })
+}
+
+pub fn hex_prefix(color: Option<Rgba>, c: Colors) -> Div {
+    row()
+        .gap(px(7.))
+        .text_size(px(12.))
+        .text_color(c.muted)
+        .child(palette_swatch(
+            color.unwrap_or_else(|| rgba(0)),
+            px(16.),
+            false,
+        ))
+        .child("Hex")
 }
 
 pub fn checkbox<V: 'static>(

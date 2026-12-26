@@ -36,39 +36,31 @@ impl Controls<'_> {
             });
         if let Some(printer) = s.printer() {
             let copies = s.copies(self.cx);
-            let step = |id, label, symbol, delta: i32| {
-                ui::action_button(
-                    id,
-                    label,
-                    self.cx.listener(move |editor, _, w, cx| {
-                        if let Some(s) = editor.print_setup() {
-                            s.step_copies(delta, w, cx);
-                        }
-                    }),
-                )
-                .enabled(
-                    copies.as_ref().is_err()
-                        || copies
-                            .as_ref()
-                            .is_ok_and(|n| if delta < 0 { *n > 1 } else { *n < 999 }),
-                )
-                .size(self.target())
-                .child(icon(symbol, 15.))
-            };
             block = block.child(
                 row()
                     .flex_none()
                     .gap(px(8.))
                     .child(self.label("Copies"))
-                    .child(ui::NumberControl {
-                        label: "Copies",
-                        style: ui::NumberStyle::Count(self.target()),
-                        field: s.fields.copies.clone(),
-                        invalid: copies.is_err(),
-                        colors: self.c,
-                        decrease: step("copies-less", "Fewer copies", "minus", -1),
-                        increase: step("copies-more", "More copies", "plus", 1),
-                    }),
+                    .child(
+                        ui::NumberControl::new(&s.fields.copies, "Copies", "")
+                            .invalid(copies.is_err())
+                            .height(self.target())
+                            .digits_only()
+                            .selectors("copies-more", "copies-less")
+                            .button_labels("More copies", "Fewer copies")
+                            .step_enabled(
+                                !copies.as_ref().is_ok_and(|n| *n == 999),
+                                !copies.as_ref().is_ok_and(|n| *n == 1),
+                            )
+                            .on_step(self.cx.listener(move |editor, direction: &f64, w, cx| {
+                                if let Some(s) = editor.print_setup() {
+                                    s.step_copies(if *direction > 0. { 1 } else { -1 }, w, cx);
+                                }
+                            }))
+                            .build()
+                            .flex_1()
+                            .m(px(-ui::FIELD_GUTTER)),
+                    ),
             );
             if let Err(err) = copies {
                 block = block.child(self.error(err.to_string()));

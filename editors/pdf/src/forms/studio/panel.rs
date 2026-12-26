@@ -84,14 +84,30 @@ pub(super) fn note(text: impl Into<SharedString>, c: Colors) -> Div {
         .child(text.into())
 }
 
-pub(super) fn section(c: Colors) -> Div {
+fn section() -> Div {
+    col().flex_none().pt(px(crate::ui::SECTION_GAP)).gap(px(8.))
+}
+
+// Match the other inspectors' section layout while keeping inline inputs
+// mounted and in their existing tab order.
+pub(super) fn property_block(
+    title: &'static str,
+    symbol: &'static str,
+    body: Div,
+    c: Colors,
+) -> Div {
     col()
         .flex_none()
-        .mt(px(4.))
-        .pt(px(12.))
-        .gap(px(8.))
-        .border_t_1()
-        .border_color(c.line)
+        .child(
+            row()
+                .min_h(px(32.))
+                .gap(px(6.))
+                .px(px(6.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(icon(symbol, 13.).text_color(c.muted))
+                .child(title),
+        )
+        .child(body.px(px(6.)))
 }
 
 impl Editor {
@@ -102,7 +118,9 @@ impl Editor {
     pub(crate) fn studio_title(&self) -> &'static str {
         if self.studio.reviewing() {
             "Review fields"
-        } else if self.studio.placing.is_none() && self.studio_target().is_some() {
+        } else if self.studio.placing.is_some() {
+            "Field placement"
+        } else if self.studio_target().is_some() {
             "Field properties"
         } else {
             "Form Studio"
@@ -207,8 +225,6 @@ impl Editor {
         Some(
             inspector::panel()
                 .flex_none()
-                .border_t_1()
-                .border_color(self.colors().line)
                 .px(px(16.))
                 .pt(px(12.))
                 .child(
@@ -238,7 +254,7 @@ impl Editor {
         let with_fill = |panel: Div| {
             panel.when(short, |s| {
                 s.child(
-                    section(c).child(
+                    section().child(
                         labeled(
                             "studio-fill",
                             "signature",
@@ -269,58 +285,92 @@ impl Editor {
             } else {
                 kind.label()
             };
-            let hint = match kind {
+            let info = &doc.info.pages[self.page()];
+            let [x, y, right, bottom] = kind.centered([info.width.into(), info.height.into()]);
+            let context = match kind {
                 Kind::Radio if self.studio.selected.is_some() => {
-                    "Place another choice in the selected group."
+                    Some("Add a choice to the selected group.")
                 }
-                Kind::Radio => "Place the first choice, then add options to its group.",
-                Kind::Comb => "Draw one box for the full entry. Each cell holds one character.",
-                Kind::Signature => {
-                    "Place a field for a digital signature. Use Fill & sign to draw your own signature."
+                Kind::Radio => Some("Place the first choice, then add options to its group."),
+                Kind::Comb => {
+                    Some("Draw one field for the full entry. Each box holds one character.")
                 }
-                _ => "Click for the default size or drag to draw a field.",
+                Kind::Signature => Some("Use Fill & sign to draw a handwritten signature."),
+                _ => None,
             };
+            let field = col()
+                .gap(px(5.))
+                .child(
+                    row()
+                        .gap(px(8.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(icon(kind.icon(), 16.))
+                        .child(label),
+                )
+                .when_some(context, |body, text| body.child(note(text, c)));
+            let size = col()
+                .gap(px(5.))
+                .child(
+                    row()
+                        .justify_between()
+                        .gap(px(8.))
+                        .child(note("Default size", c))
+                        .child(div().child(format!("{:.0} × {:.0} pt", right - x, bottom - y))),
+                )
+                .child(note(
+                    "Click on the page to use the default size, or drag to draw the field.",
+                    c,
+                ));
+            let actions = col()
+                .gap(px(4.))
+                .child(
+                    labeled(
+                        "studio-center",
+                        "object-align-center",
+                        "Center on page",
+                        Run(Action::Center),
+                        cx,
+                    )
+                    .w_full()
+                    .justify_center()
+                    .reveal_on_focus(&self.studio.scroll)
+                    .primary()
+                    .tip("Place at page center  ↵"),
+                )
+                .child(
+                    labeled(
+                        "studio-stop",
+                        "x",
+                        "Cancel placement",
+                        Run(Action::Cancel),
+                        cx,
+                    )
+                    .w_full()
+                    .justify_center()
+                    .reveal_on_focus(&self.studio.scroll)
+                    .tip("Cancel placement  Esc"),
+                );
             return inner.child(
-                panel
-                    .child(
-                        row()
-                            .gap(px(8.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(icon(kind.icon(), 16.))
-                            .child(label),
-                    )
-                    .child(note(hint, c))
-                    .child(
-                        labeled(
-                            "studio-center",
-                            "",
-                            "Center on page",
-                            Run(Action::Center),
-                            cx,
-                        )
-                        .outline()
-                        .justify_center()
-                        .reveal_on_focus(&self.studio.scroll)
-                        .tip("Place at page center  ↵"),
-                    )
-                    .child(
-                        labeled(
-                            "studio-stop",
-                            "x",
-                            "Cancel placement",
-                            Run(Action::Cancel),
-                            cx,
-                        )
-                        .justify_center()
-                        .reveal_on_focus(&self.studio.scroll)
-                        .tip("Cancel placement  Esc"),
-                    ),
+                crate::ui::section_list()
+                    .id("studio-placement-panel")
+                    .debug_selector(|| "studio-placement-panel".into())
+                    .text_size(px(13.))
+                    .child(property_block("Field type", "list", field, c))
+                    .child(property_block("Placement", "scan-line", size, c))
+                    .child(property_block("Quick actions", "ellipsis", actions, c)),
             );
         }
         if let Some((field, i)) = self.studio_target() {
             return inner.child(with_fill(
-                panel
-                    .child(self.field_switcher(doc, field, i, cx))
+                col()
+                    .debug_selector(|| "studio-properties-panel".into())
+                    .text_size(px(13.))
+                    .child(
+                        div()
+                            .px(px(6.))
+                            .pb(px(4.))
+                            .child(self.field_switcher(doc, field, i, cx)),
+                    )
                     .child(self.studio_properties(field, i, cx)),
             ));
         } else {
@@ -349,7 +399,8 @@ impl Editor {
                 .child(kind.label())
             };
             let open = self.studio.more_fields;
-            panel = panel
+            let detect = col()
+                .gap(px(6.))
                 .child(
                     labeled(
                         "studio-detect",
@@ -369,40 +420,41 @@ impl Editor {
                             .text_size(px(12.))
                             .text_color(c.muted),
                     )
-                })
+                });
+            let field_types = col()
+                .gap(px(2.))
+                .children(Kind::ALL[..4].iter().copied().map(place))
                 .child(
-                    section(c)
-                        .gap(px(4.))
-                        .child(heading("Add a field", c))
-                        .children(Kind::ALL[..4].iter().copied().map(place))
-                        .child(
-                            button(
-                                "studio-more",
-                                "More field types",
-                                Run(Action::MoreFields),
-                                cx,
-                            )
-                            .reveal_on_focus(&self.studio.scroll)
-                            .expanded(open)
-                            .justify_start()
-                            .w_full()
-                            .h(px(32.))
-                            .px(px(8.))
-                            .gap(px(8.))
-                            .child(icon(
-                                if open {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                },
-                                16.,
-                            ))
-                            .child("More field types"),
-                        )
-                        .when(open, |p| {
-                            p.children(Kind::ALL[4..].iter().copied().map(place))
-                        }),
-                );
+                    button(
+                        "studio-more",
+                        "More field types",
+                        Run(Action::MoreFields),
+                        cx,
+                    )
+                    .reveal_on_focus(&self.studio.scroll)
+                    .expanded(open)
+                    .justify_start()
+                    .w_full()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .child(icon(
+                        if open {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        14.,
+                    ))
+                    .text_color(c.muted)
+                    .child("More field types"),
+                )
+                .when(open, |p| {
+                    p.children(Kind::ALL[4..].iter().copied().map(place))
+                });
+            panel = panel
+                .child(self.pdf_group("pdf-studio-detect-group", "Detect fields", detect, cx))
+                .child(self.pdf_group("pdf-studio-add-group", "Add a field", field_types, cx));
         }
         inner.child(with_fill(panel.child(self.field_inventory(doc, cx))))
     }

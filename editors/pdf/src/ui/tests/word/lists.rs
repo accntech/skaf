@@ -21,9 +21,9 @@ fn marker(
         let n = s
             .doc
             .styles
-            .resolve_para(&s.doc.para_at(&s.sel.focus)?.props)
+            .resolve_para(&s.doc.para_at(&s.sel.drag.end)?.props)
             .numbering?;
-        let l = s.doc.numbering.level(n.num, n.level)?;
+        let l = s.doc.numbering.level(n.num(), n.level())?;
         Some((l.format, l.text.clone()))
     })
 }

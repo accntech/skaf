@@ -18024,29 +18024,29 @@ fn calculate_now_simple_calculation_reads_formatted_values_and_groups_as_the_nat
     assert_eq!(total(&s), ["3244.75"]);
 }
 
-/// A Word document converts through LibreOffice when it is installed; without it, the error
-/// says what is missing rather than calling the file a broken PDF.
 #[test]
-fn office_documents_convert_through_libreoffice_or_explain_why_not() {
+fn word_documents_convert_with_skaf_docs() {
     let mut s = Session::new();
     let text = s.create_from_text("t", "Quarterly report").unwrap();
     let id = s.open("t.pdf", None, text, None).unwrap();
-    let docx = Arc::new(s.get(id).unwrap().export_office(compare::OfficeFormat::Docx));
-    assert_eq!(source_kind("Report.docx", &docx), Some(SourceKind::Office));
-    match s.convert_to_pdf("Report.docx", &docx) {
-        Ok((kind, pdf)) => {
-            assert_eq!(kind, SourceKind::Office);
+    let docx = s.get(id).unwrap().export_office(compare::OfficeFormat::Docx);
+    // Word can also save RTF under a .doc filename.
+    let doc = br"{\rtf1\ansi Quarterly report\par}".to_vec();
+    let mut merge = OfficeMerge::default();
+    for (name, bytes) in [("Report.DoCx", docx), ("Report.DOC", doc)] {
+        let bytes = Arc::new(bytes);
+        let (kind, pdf) = s.convert_to_pdf(name, &bytes).unwrap();
+        assert_eq!(kind, SourceKind::Office);
+        for pdf in [
+            pdf,
+            s.as_pdf(name, &bytes).unwrap(),
+            s.as_pdf_for_desktop_combine(name, &bytes).unwrap(),
+            Arc::new(merge.convert(name, &bytes).unwrap()),
+        ] {
             let converted = s.open_new("Report.pdf", pdf).unwrap();
             assert!(page_texts(&s, converted).concat().contains("Quarterly report"));
         }
-        // Only "not installed" is an acceptable failure: a conversion that fails, times out or
-        // makes no PDF must fail this test.
-        Err(e) => assert!(e.to_string().contains("LibreOffice, which isn't installed"), "{e}"),
     }
-    // Combine treats it as a file to convert, not as a PDF to pass through.
-    assert!(
-        s.as_pdf("Report.docx", &docx).map_or_else(|e| e.to_string().contains("LibreOffice, which isn't installed"), |pdf| pdf.starts_with(b"%PDF-"))
-    );
 }
 
 #[test]

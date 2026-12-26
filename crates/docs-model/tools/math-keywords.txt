@@ -1,0 +1,328 @@
+# Math keyword order and preferred export spelling when two commands use the same scalar.
+# Hex values are compatibility assignments outside the reference table.
+# All other values are sourced from Unicode Technical Note 28, Appendix B.
+alpha
+beta
+gamma
+delta
+epsilon
+varepsilon
+zeta
+eta
+theta
+vartheta
+iota
+kappa
+varkappa
+lambda
+mu
+nu
+xi
+omicron 03BF
+pi
+varpi
+rho
+varrho
+sigma
+varsigma
+tau
+upsilon
+phi
+varphi
+chi
+psi
+omega
+Alpha 0391
+Beta 0392
+Gamma
+Delta
+Epsilon 0395
+Zeta 0396
+Eta 0397
+Theta
+Iota 0399
+Kappa 039A
+Lambda
+Mu 039C
+Nu 039D
+Xi
+Omicron 039F
+Pi
+Rho 03A1
+Sigma
+Tau 03A4
+Upsilon
+Phi
+Chi 03A7
+Psi
+Omega
+digamma 03DD
+pm
+mp
+times
+div
+cdot
+bullet
+ast
+star
+circ
+oplus
+ominus
+otimes
+oslash
+odot
+cup
+cap
+uplus
+sqcup
+sqcap
+vee
+wedge
+setminus
+backslash 005C
+wr
+diamond
+dagger 2020
+ddagger 2021
+amalg 2A3F
+dotplus
+ltimes
+rtimes
+le
+leq
+ge
+geq
+ne
+neq
+approx
+equiv
+sim
+simeq
+cong
+propto
+ll
+gg
+prec
+succ
+preceq 227C
+succeq 227D
+subset
+supset
+subseteq
+supseteq
+sqsubseteq
+sqsupseteq
+in
+ni
+notin
+perp
+parallel
+mid
+nmid
+asymp
+doteq
+models
+vdash
+dashv
+bowtie
+coloneq 2254
+defeq 225D
+triangleq 225C
+nless
+ngtr 226F
+nleq
+ngeq
+nsim
+ncong
+nequiv
+nsubset 2284
+nsupset 2285
+nsubseteq
+nsupseteq 2289
+subsetneq
+supsetneq
+lesssim
+gtrsim
+therefore
+because
+rightarrow
+to
+leftarrow
+gets
+leftrightarrow
+uparrow
+downarrow
+updownarrow
+Rightarrow
+Leftarrow
+Leftrightarrow
+Uparrow
+Downarrow
+Updownarrow
+longrightarrow
+longleftarrow
+longleftrightarrow
+Longrightarrow
+Longleftarrow
+Longleftrightarrow
+implies 27F9
+iff 27FA
+mapsto
+longmapsto 27FC
+nearrow
+searrow
+swarrow
+nwarrow
+hookleftarrow
+hookrightarrow
+leftharpoonup
+leftharpoondown
+rightharpoonup
+rightharpoondown
+rightleftharpoons
+leftrightharpoons
+circlearrowleft
+circlearrowright
+sum
+prod
+coprod
+int
+iint
+iiint
+oint
+oiint
+oiiint
+bigcup 22C3
+bigcap
+bigvee
+bigwedge
+bigoplus
+bigotimes
+bigodot
+biguplus
+bigsqcup
+langle
+rangle
+lceil
+rceil
+lfloor
+rfloor
+lbrack
+rbrack
+lbrace
+rbrace
+Vert
+norm
+vert
+lbbrack
+rbbrack
+infty
+partial
+nabla
+forall
+exists
+nexists
+neg
+lnot
+emptyset
+varnothing 2205
+hbar
+ell
+Re
+Im
+wp
+aleph
+beth
+gimel
+daleth
+degree
+angle
+measuredangle 2221
+sphericalangle 2222
+rightangle 221F
+triangle
+square 25A1
+blacksquare 25A0
+qed
+top
+bot
+cdots
+ldots
+dots
+vdots
+ddots
+adots 22F0
+prime
+dprime 2033
+trprime 2034
+dd
+Dd
+ee
+ii
+jj
+imath
+jmath
+complement 2201
+Angstrom 00C5
+mho 2127
+eth 00F0
+flat 266D
+natural 266E
+sharp 266F
+clubsuit
+diamondsuit
+heartsuit
+spadesuit
+quad
+emsp
+ensp
+thicksp
+medsp
+thinsp 2009
+hairsp
+nbsp
+zwsp
+sqrt
+cbrt
+qdrt
+matrix
+eqarray
+above
+below
+of
+naryand
+funcapply
+box
+rect
+overbar
+underbar
+phantom
+overbrace
+underbrace
+overparen
+underparen
+atop
+over
+ldiv
+sdiv
+begin
+end
+left
+right
+eqno
+placeholder 2B1A
+hat
+check
+tilde
+acute
+grave
+dot
+ddot
+dddot
+breve
+bar
+Bar
+vec
+tvec
+lhvec
+hvec

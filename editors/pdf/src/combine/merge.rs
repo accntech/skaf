@@ -226,8 +226,7 @@ fn convert_office(office: &mut OfficeMerge, name: &str, path: &Path) -> Result<A
     );
     let bytes = Arc::new(match skaf_pdf_engine::OfficeKind::for_filename(name) {
         Some((skaf_pdf_engine::OfficeKind::Docs, _)) => {
-            let (storage, doc) = skaf_docs::Storage::open(path, raw)?;
-            storage.pdf_bytes(&doc)?
+            skaf_docs::Storage::convert_to_pdf(path, &raw)?
         }
         _ => office.convert(name, &raw)?,
     });

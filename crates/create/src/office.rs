@@ -14,20 +14,35 @@ pub fn is_office(name: &str, bytes: &[u8]) -> bool {
     [OLE, b"PK\x03\x04", b"{\\rtf"].iter().any(|signature| bytes.starts_with(signature)) && OfficeKind::for_filename(name).is_some()
 }
 
-#[cfg(target_arch = "wasm32")]
-pub fn office_to_pdf(name: &str, _bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
-    Err(CreateError::Office(format!("{name}: Office documents open only in the desktop app, which converts them with LibreOffice")))
+fn convert_office(name: &str, bytes: &[u8], external: impl FnOnce(OfficeKind, &str) -> Result<Vec<u8>, CreateError>) -> Result<Vec<u8>, CreateError> {
+    let (editor, ext) =
+        OfficeKind::for_filename(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))?;
+    if matches!(ext, "doc" | "docx") {
+        // Never retry a rejected or protected Word document in an external application.
+        let pdf =
+            skaf_docs::Storage::convert_to_pdf(std::path::Path::new(name), bytes).map_err(|error| CreateError::Office(format!("{name}: {error}")))?;
+        #[cfg(not(target_arch = "wasm32"))]
+        if pdf.len() as u64 > native::OUTPUT_LIMIT {
+            return Err(CreateError::Office(format!("{name}: {}", native::oversized())));
+        }
+        return Ok(pdf);
+    }
+    external(editor, ext)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Convert DOC and DOCX with Skaf Docs. Other formats require desktop LibreOffice.
 pub fn office_to_pdf(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
-    let (_, ext) = office_format(name)?;
-    convert_with_libreoffice(ext, name, bytes, || {
-        format!("{name}: opening Word, Excel and PowerPoint files needs LibreOffice, which isn't installed (get it free from libreoffice.org)")
+    #[cfg(target_arch = "wasm32")]
+    return convert_office(name, bytes, |_, _| Err(CreateError::Office(format!("{name}: this format requires the desktop app and LibreOffice"))));
+    #[cfg(not(target_arch = "wasm32"))]
+    convert_office(name, bytes, |_, ext| {
+        convert_with_libreoffice(ext, name, bytes, || {
+            format!("{name}: opening this file needs LibreOffice, which isn't installed (get it free from libreoffice.org)")
+        })
     })
 }
 
-/// Export through the matching Microsoft app when installed, otherwise use LibreOffice.
+/// Prefer Microsoft Office over LibreOffice for formats that need an external converter.
 #[cfg(any(target_os = "macos", windows))]
 pub fn office_to_pdf_prefer_microsoft(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
     convert_using_microsoft(name, bytes, None)
@@ -51,21 +66,17 @@ impl OfficeMerge {
 
 #[cfg(any(target_os = "macos", windows))]
 fn convert_using_microsoft(name: &str, bytes: &[u8], batch: Option<&mut microsoft::Batch>) -> Result<Vec<u8>, CreateError> {
-    let (editor, ext) = office_format(name)?;
-    let app = microsoft::Application::from(editor);
-    if let Some(pdf) = microsoft::convert(app, ext, name, bytes, TIMEOUT, batch)? {
-        return Ok(pdf);
-    }
-    convert_with_libreoffice(ext, name, bytes, || format!("{name}: Install Microsoft {app} or LibreOffice to convert this file"))
+    convert_office(name, bytes, |editor, ext| {
+        let app = microsoft::Application::from(editor);
+        if let Some(pdf) = microsoft::convert(app, ext, name, bytes, TIMEOUT, batch)? {
+            return Ok(pdf);
+        }
+        convert_with_libreoffice(ext, name, bytes, || format!("{name}: Install Microsoft {app} or LibreOffice to convert this file"))
+    })
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
 pub use self::office_to_pdf as office_to_pdf_prefer_microsoft;
-
-#[cfg(not(target_arch = "wasm32"))]
-fn office_format(name: &str) -> Result<(OfficeKind, &'static str), CreateError> {
-    OfficeKind::for_filename(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))
-}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn convert_with_libreoffice(ext: &str, name: &str, bytes: &[u8], unavailable: impl FnOnce() -> String) -> Result<Vec<u8>, CreateError> {
@@ -396,6 +407,28 @@ mod tests {
         assert!(is_office("letter.rtf", b"{\\rtf1\\ansi"));
         // Word saves RTF under .doc too.
         assert!(is_office("letter.doc", b"{\\rtf1\\ansi"));
+    }
+
+    #[test]
+    fn word_import_errors_do_not_fall_back_to_external_converters() {
+        for name in ["report.DOC", "report.Docx"] {
+            let err = convert_office(name, DOCX_HEAD, |_, _| Ok(Vec::new())).unwrap_err();
+            assert_eq!(err, CreateError::Office(format!("{name}: Invalid Word package.")));
+        }
+    }
+
+    #[test]
+    fn other_office_formats_still_use_the_external_converter() {
+        for (name, expected) in
+            [("book.XLSX", (OfficeKind::Sheets, "xlsx")), ("deck.pptx", (OfficeKind::Slides, "pptx")), ("letter.rtf", (OfficeKind::Docs, "rtf"))]
+        {
+            let pdf = convert_office(name, DOCX_HEAD, |editor, ext| {
+                assert_eq!((editor, ext), expected);
+                Ok(b"external".to_vec())
+            })
+            .unwrap();
+            assert_eq!(pdf, b"external");
+        }
     }
 
     #[test]

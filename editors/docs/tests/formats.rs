@@ -4,12 +4,12 @@ use skaf_docs::{
     Session, Storage,
     doc::{Document, StoryRef},
 };
+use skaf_docs_engine::io;
 use std::{
     fs,
     io::{Cursor, Read, Write},
     path::Path,
 };
-use wordcraft_engine::io;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
 const TEXT: &str = "Format fixture";
@@ -77,6 +77,9 @@ fn assert_guarded(filename: &str, bytes: Vec<u8>, export_allowed: bool) -> Resul
         assert!(fs::read(pdf)?.starts_with(b"%PDF"));
         assert_eq!(storage.path(), Some(copy.as_path()));
     } else {
+        assert!(storage.editable_source().is_none());
+        assert!(Storage::open_editable_copy(&path, &bytes).is_err());
+        assert!(Storage::convert_to_pdf(&path, &bytes).is_err());
         assert!(storage.export_pdf(&pdf, &doc).is_err());
         assert!(!pdf.exists());
     }
@@ -149,6 +152,7 @@ fn encrypted_inputs_offer_no_write_or_export_path() -> Result<()> {
         )
         .map_err(anyhow::Error::msg)?;
         fs::write(&path, &bytes)?;
+        assert!(Storage::open_editable_copy(&path, &bytes).is_err());
         let failure = Storage::open(&path, bytes.clone())
             .err()
             .context("encrypted file opened")?;
@@ -220,9 +224,7 @@ fn dotx_can_save_as_template_but_does_not_overwrite_existing_templates() -> Resu
 }
 
 #[cfg(target_os = "macos")]
-fn binary_template(path: &Path, has_macro_marker: bool) -> Result<Vec<u8>> {
-    use craft_cfb::{CompoundFile, EntryKind, Version, Writer};
-
+fn binary_document(path: &Path) -> Result<Vec<u8>> {
     let text = path.join("fixture.txt");
     fs::write(&text, TEXT)?;
     let output = std::process::Command::new("/usr/bin/textutil")
@@ -230,7 +232,26 @@ fn binary_template(path: &Path, has_macro_marker: bool) -> Result<Vec<u8>> {
         .arg(text)
         .output()?;
     assert!(output.status.success());
-    let original = CompoundFile::open(&output.stdout)?;
+    Ok(output.stdout)
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn binary_doc_converts_to_searchable_pdf() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let bytes = binary_document(folder.path())?;
+    let pdf = Storage::convert_to_pdf(Path::new("binary.doc"), &bytes)?;
+    let pdf = lopdf::Document::load_mem(&pdf)?;
+    assert!(pdf.extract_text(&[1])?.contains(TEXT));
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn binary_template(path: &Path, has_macro_marker: bool) -> Result<Vec<u8>> {
+    use skaf_docs_compound::{CompoundFile, EntryKind, Version, Writer};
+
+    let bytes = binary_document(path)?;
+    let original = CompoundFile::open(&bytes)?;
     let mut template = Writer::new(Version::V3);
     for id in original.walk() {
         let entry = original.entry(id).context("missing compound entry")?;
@@ -247,7 +268,7 @@ fn binary_template(path: &Path, has_macro_marker: bool) -> Result<Vec<u8>> {
     if has_macro_marker {
         template.stream_at("Macros/VBA/dir", b"inert test part".to_vec())?;
     }
-    Ok(template.finish())
+    Ok(template.try_finish()?)
 }
 
 #[cfg(target_os = "macos")]
@@ -318,9 +339,9 @@ fn opaque_parts_survive_an_unchanged_copy_and_block_lossy_overwrite() -> Result<
 #[test]
 fn embedded_object_and_preview_survive_an_unrelated_edit() -> Result<()> {
     // A harmless compound object with a real inline PNG preview, never activated.
-    let mut object = craft_cfb::Writer::new(craft_cfb::Version::V3);
+    let mut object = skaf_docs_compound::Writer::new(skaf_docs_compound::Version::V3);
     object.stream_at("Contents", b"Embedded text".to_vec())?;
-    let payload = object.finish();
+    let payload = object.try_finish()?;
     let mut s = Session::new(document()?);
     s.run("caret.docEnd", &json!({}))?;
     s.run("insert.picture",&json!({"data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}))?;
@@ -447,40 +468,7 @@ fn concurrent_local_edits_cannot_silently_replace_another_authors_version() -> R
 fn external_office_packages_preserve_all_bytes() -> Result<()> {
     let root =
         std::path::PathBuf::from(std::env::var_os("SKAF_WORD_CORPUS").context("SKAF_WORD_CORPUS")?);
-    let cases = [
-        (
-            "SimpleMacro.docm",
-            "This is a macro word processing document",
-            "word/vbaProject.bin",
-        ),
-        (
-            "hello-world-signed.docx",
-            "Hello world",
-            "_xmlsignatures/sig1.xml",
-        ),
-        (
-            "CommentRangeStart.docx",
-            "This is some text.",
-            "word/comments.xml",
-        ),
-        (
-            "highlight-Text Highlighting-val-blue.docx",
-            "x",
-            "word/document.xml",
-        ),
-        (
-            "Open XML API testing Macro enabled.dotm",
-            "Open XML API testing Macro enabled",
-            "[Content_Types].xml",
-        ),
-        (
-            "2D Column-O12-Word-Charts.docx",
-            "",
-            "word/charts/chart3.xml",
-        ),
-        ("Comment063.dotm", "On the Insert tab", "word/comments.xml"),
-    ];
-    for (name, text, marker) in cases {
+    for &(name, text, marker) in OFFICE_CASES {
         let bytes = fs::read(root.join(name)).with_context(|| name)?;
         let mut archive = ZipArchive::new(Cursor::new(&bytes))?;
         assert!(archive.by_name(marker)?.size() > 0, "{name}");
@@ -498,7 +486,7 @@ fn external_office_packages_preserve_all_bytes() -> Result<()> {
         if marker.starts_with("word/charts/") {
             use skaf_docs::doc::graphic::GraphicKind;
             use skaf_docs::doc::para::InlineObject;
-            // Imported charts use WordCraft's display list. Only charts that
+            // Imported charts use Skaf Docs’ display list. Only charts that
             // match its editable schema have a separate ChartSpec.
             let mut count = 0;
             for p in doc.body.iter().filter_map(|b| b.as_para()) {
@@ -516,6 +504,11 @@ fn external_office_packages_preserve_all_bytes() -> Result<()> {
             assert!(doc.plain_text(StoryRef::Body).contains(text), "{name}");
         }
         assert!(storage.read_only() && !storage.can_overwrite(), "{name}");
+        let detached = storage.editable_source().with_context(|| name)?;
+        assert_eq!(
+            detached.plain_text(StoryRef::Body),
+            doc.plain_text(StoryRef::Body)
+        );
         let copy = tmp.path().join(format!("copy-{name}"));
         let mut edit = Session::new(doc);
         edit.run("text.insert", &json!({"text":"attempted edit"}))?;
@@ -545,5 +538,321 @@ fn external_office_packages_preserve_all_bytes() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+const OFFICE_CASES: &[(&str, &str, &str)] = &[
+    (
+        "SimpleMacro.docm",
+        "This is a macro word processing document",
+        "word/vbaProject.bin",
+    ),
+    (
+        "hello-world-signed.docx",
+        "Hello world",
+        "_xmlsignatures/sig1.xml",
+    ),
+    (
+        "CommentRangeStart.docx",
+        "This is some text.",
+        "word/comments.xml",
+    ),
+    (
+        "highlight-Text Highlighting-val-blue.docx",
+        "x",
+        "word/document.xml",
+    ),
+    (
+        "Open XML API testing Macro enabled.dotm",
+        "Open XML API testing Macro enabled",
+        "[Content_Types].xml",
+    ),
+    (
+        "2D Column-O12-Word-Charts.docx",
+        "",
+        "word/charts/chart3.xml",
+    ),
+    ("Comment063.dotm", "On the Insert tab", "word/comments.xml"),
+];
+
+#[test]
+#[ignore = "set SKAF_WORD_CORPUS to the pinned Apache POI and Open XML SDK samples"]
+fn external_office_packages_editable_copies() -> Result<()> {
+    let root =
+        std::path::PathBuf::from(std::env::var_os("SKAF_WORD_CORPUS").context("SKAF_WORD_CORPUS")?);
+    let folder = tempfile::tempdir()?;
+    for &(name, text, marker) in OFFICE_CASES {
+        let bytes = fs::read(root.join(name)).with_context(|| name)?;
+        let source = folder.path().join(name);
+        fs::write(&source, &bytes)?;
+        let (mut copy, doc) = Storage::open_editable_copy(&source, &bytes).with_context(|| name)?;
+        assert!(
+            copy.path().is_none() && !copy.read_only() && !copy.can_overwrite(),
+            "{name}"
+        );
+        let comments = doc.comments.len();
+        let mut edit = Session::new(doc);
+        edit.run("caret.docEnd", &json!({}))?;
+        edit.run("text.newParagraph", &json!({}))?;
+        edit.run(
+            "text.insert",
+            &json!({"text":"Skaf editable copy", "raw":true}),
+        )?;
+        assert!(copy.save(&source, &edit.doc, true).is_err(), "{name}");
+        let target = folder.path().join(format!("{name}.edited.docx"));
+        copy.save(&target, &edit.doc, true).with_context(|| name)?;
+        assert_eq!(fs::read(source)?, bytes, "{name}");
+        let saved = fs::read(&target)?;
+        {
+            let mut zip = ZipArchive::new(Cursor::new(&saved))?;
+            for path in zip.file_names() {
+                let path = path?.to_ascii_lowercase();
+                assert!(
+                    !path.contains("vba") && !path.contains("_xmlsignatures"),
+                    "{name} - {path}"
+                );
+            }
+            if marker == "word/comments.xml" {
+                assert!(comments > 0, "{name}");
+            }
+            if name.contains("highlight") {
+                let mut body = String::new();
+                zip.by_name("word/document.xml")?
+                    .read_to_string(&mut body)?;
+                assert!(
+                    body.contains("w:highlight") && body.contains("blue"),
+                    "{name}"
+                );
+            }
+        }
+        let (reopened, doc) = Storage::open(&target, saved).with_context(|| name)?;
+        assert!(!reopened.read_only(), "{name}");
+        assert_eq!(doc.comments.len(), comments, "{name}");
+        let body = doc.plain_text(StoryRef::Body);
+        assert!(
+            body.contains(text) && body.contains("Skaf editable copy"),
+            "{name}"
+        );
+        if marker.starts_with("word/charts/") {
+            let pdf = lopdf::Document::load_mem(&reopened.pdf_bytes(&doc)?)?;
+            let labels = pdf.extract_text(&pdf.get_pages().into_keys().collect::<Vec<_>>())?;
+            for label in ["Series 1", "Series 2", "Series 3", "Category 4"] {
+                assert_eq!(labels.matches(label).count(), 3, "{label}");
+            }
+        }
+    }
+    Ok(())
+}
+
+// Apache POI test-data/document at fbc525241500155221aab68dbf33749f6874372c.
+// Use a fixed list so that an incomplete fixture directory cannot silently pass.
+#[test]
+#[ignore = "requires SKAF_DOCX_CORPUS"]
+fn external_docx_edits_survive_save_as() -> Result<()> {
+    let root =
+        std::path::PathBuf::from(std::env::var_os("SKAF_DOCX_CORPUS").context("SKAF_DOCX_CORPUS")?);
+    check_editable_documents(
+        &root,
+        &[
+            "ComplexNumberedLists.docx",
+            "DiffFirstPageHeadFoot.docx",
+            "EmbeddedDocument.docx",
+            "EmptyDocumentWithHeaderFooter.docx",
+            "FancyFoot.docx",
+            "FieldCodes.docx",
+            "FldSimple.docx",
+            "HeaderFooterUnicode.docx",
+            "Headers.docx",
+            "NoHeadFoot.docx",
+            "Numbering.docx",
+            "NumberingWOverrides.docx",
+            "NumberingWithOutOfOrderId.docx",
+            "PageSpecificHeadFoot.docx",
+            "SampleDoc.docx",
+            "SimpleHeadThreeColFoot.docx",
+            "Styles.docx",
+            "TestDocument.docx",
+            "TestTableCellAlign.docx",
+            "TestTableColumns.docx",
+            "ThreeColFoot.docx",
+            "ThreeColHead.docx",
+            "ThreeColHeadFoot.docx",
+            "VariousPictures.docx",
+            "WithGIF.docx",
+            "WithTabs.docx",
+            "bookmarks.docx",
+            "capitalized.docx",
+            "checkboxes.docx",
+            "comment.docx",
+            "delins.docx",
+            "drawing.docx",
+            "endnotes.docx",
+            "footnotes.docx",
+            "headerFooter.docx",
+            "headerPic.docx",
+            "heading123.docx",
+            "rtl.docx",
+            "sample.docx",
+            "shapes-with-text.docx",
+            "table-alignment.docx",
+            "table-indent.docx",
+            "testComment.docx",
+        ],
+    )
+}
+
+#[test]
+#[ignore = "requires SKAF_DOCX_EXTENDED_CORPUS"]
+fn additional_word_features_survive_save_as() -> Result<()> {
+    let root = std::path::PathBuf::from(
+        std::env::var_os("SKAF_DOCX_EXTENDED_CORPUS").context("SKAF_DOCX_EXTENDED_CORPUS")?,
+    );
+    check_editable_documents(
+        &root,
+        &[
+            "52288.docx",
+            "52449.docx",
+            "55733.docx",
+            "55966.docx",
+            "56392.docx",
+            "57312.docx",
+            "58067.docx",
+            "58618.docx",
+            "59030.docx",
+            "59378.docx",
+            "60293.docx",
+            "60316.docx",
+            "60329.docx",
+            "61470.docx",
+            "61745.docx",
+            "61787.docx",
+            "61991.docx",
+            "65099.docx",
+            "Bug51170.docx",
+            "Bug54771a.docx",
+            "Bug54771b.docx",
+            "Bug54849.docx",
+            "Bug55142.docx",
+            "Bug60337.docx",
+            "Bug60341.docx",
+            "Bug62859.docx",
+            "Bug64561.docx",
+            "Bug66263-paragraph.docx",
+            "Bug66263-table.docx",
+            "Bug66988.docx",
+            "IllustrativeCases.docx",
+            "MultipleBodyBug.docx",
+            "TestPoiXMLDocumentCorePropertiesGetKeywords.docx",
+            "Tika-792.docx",
+            "WordWithAttachments.docx",
+            "bib-chernigovka.netdo.ru_download_docs_17459.docx",
+            "bug-paragraph-alignment.docx",
+            "bug56075-changeTracking_off.docx",
+            "bug56075-changeTracking_on.docx",
+            "bug56076.docx",
+            "bug57031.docx",
+            "bug59058.docx",
+            "bug65649.docx",
+            "bug65738.docx",
+            "bug66312.docx",
+            "bug69628.docx",
+            "chartex.docx",
+            "documentProperties.docx",
+            "emptyPPr.docx",
+            "form_footnotes.docx",
+            "issue_51265_1.docx",
+            "issue_51265_2.docx",
+            "issue_51265_3.docx",
+            "saut_page.docx",
+            "smarttag-snippet.docx",
+            "table_footnotes.docx",
+            "tika-3388.docx",
+            "tika-3816.docx",
+            "unicode-path.docx",
+            "word-extensions-saved-by-word.docx",
+        ],
+    )
+}
+
+fn check_editable_documents(root: &std::path::Path, samples: &[&str]) -> Result<()> {
+    let working = tempfile::tempdir()?;
+    let mut failures = Vec::new();
+    for &name in samples {
+        let run = || -> Result<()> {
+            let input = fs::read(root.join(name))?;
+            let original = working.path().join(name);
+            fs::write(&original, &input)?;
+            if name == "bug56076.docx" {
+                // The producer requires tracked changes. The editor must
+                // preserve this file and may only save unchanged copies.
+                anyhow::ensure!(
+                    Storage::open_editable_copy(&original, &input).is_err(),
+                    "editable copy bypassed protection"
+                );
+                let (mut storage, doc) = Storage::open(&original, input.clone())?;
+                anyhow::ensure!(
+                    storage.read_only()
+                        && doc.settings.protection.as_deref() == Some("trackedChanges"),
+                    "missing tracked-change protection"
+                );
+                let target = working.path().join(format!("saved-{name}"));
+                anyhow::ensure!(
+                    storage.save(&target, &doc, true).is_err() && !target.exists(),
+                    "dirty save bypassed protection"
+                );
+                storage.save(&target, &doc, false)?;
+                let saved = fs::read(&target)?;
+                anyhow::ensure!(
+                    saved == input && fs::read(&original)? == input,
+                    "protected bytes changed"
+                );
+                let (copy, again) = Storage::open(&target, saved)?;
+                anyhow::ensure!(
+                    copy.read_only() && again.settings.protection == doc.settings.protection,
+                    "protection changed"
+                );
+                return Ok(());
+            }
+            let (mut storage, doc) = Storage::open_editable_copy(&original, &input)?;
+            let mut session = Session::new(doc);
+            session.run("caret.docEnd", &json!({}))?;
+            session.run("text.newParagraph", &json!({}))?;
+            session.run(
+                "text.insert",
+                &json!({"text":"Skaf corpus edit","raw":true}),
+            )?;
+            let expected = session.doc.plain_text(StoryRef::Body);
+            anyhow::ensure!(
+                expected.contains("Skaf corpus edit"),
+                "missing session edit"
+            );
+            let target = working.path().join(format!("edited-{name}"));
+            storage.save(&target, &session.doc, true)?;
+            anyhow::ensure!(fs::read(&original)? == input, "source file changed");
+            let (saved, again) = Storage::open(&target, fs::read(&target)?)?;
+            anyhow::ensure!(!saved.read_only(), "reopened a preview");
+            anyhow::ensure!(
+                again.plain_text(StoryRef::Body) == expected,
+                "story changed on save"
+            );
+            // Optional output for inspection in a second Office application.
+            // All filenames come from the fixed lists above. Never overwrite
+            // a previous export or the original fixture.
+            if let Some(directory) = std::env::var_os("SKAF_DOCX_EDIT_OUTPUT") {
+                let path = std::path::PathBuf::from(directory).join(name);
+                let mut out = fs::File::create_new(path)?;
+                std::io::copy(&mut fs::File::open(&target)?, &mut out)?;
+            }
+            Ok(())
+        };
+        match run() {
+            Ok(()) if name == "bug56076.docx" => {
+                println!("Verified protection and reopened {name}")
+            }
+            Ok(()) => println!("Edited and reopened {name}"),
+            Err(error) => failures.push(format!("{name} - {error:#}")),
+        }
+    }
+    anyhow::ensure!(failures.is_empty(), "{}", failures.join("\n"));
     Ok(())
 }

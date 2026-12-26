@@ -131,8 +131,8 @@ impl LinkTarget {
             return None;
         }
         let mut selection = Selection::caret(self.pos.clone());
-        selection.anchor.off = span.start;
-        selection.focus.off = span.end;
+        selection.drag.start.off = span.start;
+        selection.drag.end.off = span.end;
         Some(selection)
     }
 

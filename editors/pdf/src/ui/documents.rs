@@ -118,7 +118,7 @@ impl Editor {
             .h(px(HEIGHT - 1.))
             .text_color(self.colors().muted)
             .child(icon("grip-vertical", 15.))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, cx| {
+            .choice_menu(move |mut menu, window, cx| {
                 let Some(view) = editor.upgrade() else {
                     return menu;
                 };

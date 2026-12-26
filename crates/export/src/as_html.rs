@@ -1,12 +1,16 @@
 //! Standalone HTML exports. Keep the validation of user supplied tags common to
 //! all formats to prevent attributes or control characters entering the output.
 use crate::{
-    Page, Table,
-    as_docx::{image_mime, rgb8},
-    layout::{Item, Run, items},
+    Page,
+    layout::{Item, items},
 };
-pub(crate) use craft_html::standalone::allowed;
-use craft_html::standalone::{self, HtmlBlock, HtmlCell, HtmlRun, HtmlTable};
+
+mod render;
+#[cfg(test)]
+use crate::{Table, layout::Run};
+pub(crate) use render::allowed;
+#[cfg(test)]
+pub(crate) use render::base64;
 
 pub(crate) fn language_tag(language: Option<&str>) -> Option<&str> {
     let tag = language?.trim();
@@ -33,52 +37,34 @@ pub(crate) fn language_tag(language: Option<&str>) -> Option<&str> {
     (!needs_detail).then_some(tag)
 }
 
-fn rows(table: &Table) -> HtmlTable<'_> {
-    HtmlTable {
-        rows: table
-            .rows
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|cell| HtmlCell { text: &cell.text, span: cell.span, color: rgb8(cell.color), italic: cell.italic, bold: cell.bold })
-                    .collect()
-            })
-            .collect(),
-    }
-}
-fn spans<'a>(runs: &'a [Run<'_>]) -> Vec<HtmlRun<'a>> {
-    runs.iter().map(|r| HtmlRun { bold: r.block.bold, italic: r.block.italic, color: rgb8(r.block.color), text: &r.text }).collect()
+#[cfg(test)]
+fn para_html(runs: &[Run], level: u8, simple: bool) -> Option<String> {
+    let mut document = render::Document::fragment(simple);
+    document.paragraph(runs, level);
+    let output = document.into_fragment();
+    (!output.is_empty()).then_some(output)
 }
 
 #[cfg(test)]
-fn para_html(runs: &[Run], lvl: u8, simple: bool) -> Option<String> {
-    standalone::render_para(&spans(runs), lvl, simple)
-}
-#[cfg(test)]
 fn table_html(table: &Table, simple: bool) -> String {
-    standalone::render_table(&rows(table), simple)
+    let mut document = render::Document::fragment(simple);
+    document.table(table);
+    document.into_fragment()
 }
 
 fn write(pages: &[Page], title: &str, language: Option<&str>, plain: bool) -> String {
+    let mut document = render::Document::new(title, language_tag(language), plain);
     let mut limits = crate::MediaQuota::default();
-    let content: Vec<_> = items(pages).collect();
-    let blocks: Vec<_> = content
-        .iter()
-        .filter_map(|element| {
-            Some(match element {
-                Item::Table(t) => HtmlBlock::Table(rows(t)),
-                Item::Para(p, level) => HtmlBlock::Para { runs: spans(p), level: *level },
-                Item::PageBreak => HtmlBlock::PageBreak,
-                Item::Img(i) => {
-                    if !limits.accept(i) {
-                        return None;
-                    }
-                    HtmlBlock::Image { bytes: &i.bytes, mime: image_mime(i.ext) }
-                }
-            })
-        })
-        .collect();
-    standalone::render(&blocks, title, plain, language_tag(language))
+    for item in items(pages) {
+        match item {
+            Item::Para(runs, level) => document.paragraph(&runs, level),
+            Item::Table(table) => document.table(&table),
+            Item::Img(image) if limits.accept(image) => document.image(image),
+            Item::Img(_) => {}
+            Item::PageBreak => document.page_break(),
+        }
+    }
+    document.finish()
 }
 
 pub fn html_with_language(pages: &[Page], title: &str, language: Option<&str>) -> String {
@@ -141,6 +127,26 @@ mod tests {
             para_html(&[Run { text: " ".into(), block: &ws_block }, Run { text: "Visible".into(), block: &vis_block }], 0, false).as_deref(),
             Some("<p style=\"color:#008000\"> Visible</p>\n")
         );
+    }
+
+    #[test]
+    fn document_escapes_markup_and_uses_only_known_image_media_types() {
+        let payload = "<script>alert(\"x\")</script>\u{ffff}";
+        let picture = crate::Image {
+            ext: "svg+xml\" onerror=\"alert(1)",
+            bytes: b"<svg/>".as_slice().into(),
+            rect: [72., 60., 150., 120.],
+            size: [78., 60.],
+            rotation: 0.,
+        };
+        let page = Page { width: 612., height: 792., blocks: vec![block(payload, 72., 700., 200., 712.)], images: vec![picture], ..Page::default() };
+        for simple in [false, true] {
+            let body = super::write(std::slice::from_ref(&page), payload, Some(" en-Latn-GB "), simple);
+            assert!(body.contains(r#"<html lang="en-Latn-GB">"#));
+            assert!(body.contains("&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;"));
+            assert!(body.contains(r#"src="data:application/octet-stream;base64,PHN2Zy8+""#));
+            assert!(!body.contains("onerror") && !body.contains("<script>") && !body.contains('\u{ffff}'));
+        }
     }
 
     #[test]

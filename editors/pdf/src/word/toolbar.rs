@@ -132,6 +132,25 @@ fn dropdown_button(
         .child(icon("chevron-down", 13.).flex_none())
 }
 
+pub(super) fn font_size_menu(
+    trigger: ui::Button,
+    id: WordId,
+    size: f32,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    let target = MenuTarget {
+        editor: cx.weak_entity(),
+        tab: id,
+    };
+    trigger.choice_menu(move |menu, _, _| {
+        size_options(
+            menu.accessibility_label("Font size").min_w(px(72.)),
+            &target,
+            size,
+        )
+    })
+}
+
 fn size_options(menu: PopupMenu, target: &MenuTarget, current: f32) -> PopupMenu {
     let mut sizes = SIZES.to_vec();
     if current.is_finite() && !sizes.contains(&current) {
@@ -285,7 +304,7 @@ fn spacing_options(
     let mut menu = menu
         .accessibility_label(SPACING_TITLE)
         .min_w(MORE_WIDTH)
-        .check_side(Side::Left);
+        .check_side(Side::Right);
     for (label, value) in [
         ("1.0", 1.),
         ("1.15", 1.15),
@@ -300,8 +319,15 @@ fn spacing_options(
 
     let options = target.apply(|editor, w, cx| {
         editor.dispatch(Command::Word(Action::Panel(DocsPanel::Format)), w, cx);
+        if let Some(inputs) = editor
+            .word_mut()
+            .and_then(|tab| tab.paragraph_inputs.as_mut())
+        {
+            inputs.collapsed.remove("word-format-paragraph");
+            cx.notify();
+        }
     });
-    // Both Wordcraft commands toggle their side, despite their asymmetric names.
+    // Both Skaf Docs commands toggle their side, despite their asymmetric names.
     let before = if paragraph.space_before > 0. {
         "Remove Space Before Paragraph"
     } else {
@@ -391,10 +417,15 @@ fn border_options(
 ) -> PopupMenu {
     let borders = borders.unwrap_or_default();
     let visible = |side: Option<Border>| side.is_some_and(|b| b.is_visible());
-    let outside = [borders.top, borders.bottom, borders.left, borders.right]
-        .into_iter()
-        .all(visible);
-    let inside = visible(borders.between);
+    let outside = [
+        borders.outer[0],
+        borders.outer[2],
+        borders.outer[3],
+        borders.outer[1],
+    ]
+    .into_iter()
+    .all(visible);
+    let inside = visible(borders.seams[0]);
     let item = |label, kind, checked| {
         let choice = BorderChoice { label, kind };
         let content = move || {
@@ -419,11 +450,11 @@ fn border_options(
         .item(item(
             BorderChoice::BOTTOM.label,
             BorderChoice::BOTTOM.kind,
-            visible(borders.bottom),
+            visible(borders.outer[2]),
         ))
-        .item(item("Top Border", "top", visible(borders.top)))
-        .item(item("Left Border", "left", visible(borders.left)))
-        .item(item("Right Border", "right", visible(borders.right)))
+        .item(item("Top Border", "top", visible(borders.outer[0])))
+        .item(item("Left Border", "left", visible(borders.outer[3])))
+        .item(item("Right Border", "right", visible(borders.outer[1])))
         .separator()
         .item(item("No Border", "none", !borders.any_visible()))
         .item(item("All Borders", "all", outside && inside))
@@ -439,7 +470,7 @@ fn paragraph_button(
     glyph: impl IntoElement + 'static,
     enabled: bool,
     primary: Option<(String, flyout::Action)>,
-    menu: impl FnOnce(PopupMenu, &Entity<flyout::Flyout>) -> PopupMenu + 'static,
+    menu: impl Fn(PopupMenu, &Entity<flyout::Flyout>) -> PopupMenu + 'static,
 ) -> AnyElement {
     let style = move |button: ui::Button| button.size(px(32.)).child(glyph);
     if !enabled {
@@ -535,7 +566,7 @@ pub(super) fn picker_panel(
         .relative()
         .w(MORE_WIDTH)
         .p(inset)
-        .child((surfaces.panel)(cx))
+        .child((surfaces.panel)(cx, true))
         .child(
             body.with_animation("word-more-reveal", motion::enter(110), |body, t| {
                 body.opacity(0.6 + 0.4 * t)
@@ -573,7 +604,7 @@ fn more_menu(
                         .on_click(move |_, w, cx| {
                             let _ = font_target.editor.update(cx, |editor, cx| {
                                 if editor.words.active == Some(font_target.tab) {
-                                    editor.show_word_fonts(font.clone(), w, cx);
+                                    editor.show_word_fonts(font.clone(), false, w, cx);
                                 }
                             });
                         }),
@@ -632,12 +663,16 @@ fn more_menu(
                     })
             };
             if !show_color {
-                menu = menu.item(color_item("Font color…", "font-color", ColorTool::Font));
+                menu = menu.item(color_item(
+                    "Font color…",
+                    "font-color",
+                    ColorTool::Font { panel: false },
+                ));
             }
             menu = menu.item(color_item(
                 "Text highlight color…",
                 "highlighter",
-                ColorTool::Highlighter,
+                ColorTool::Highlighter { panel: false },
             ));
             let (align_target, active) = (target.clone(), state.alignment());
             menu = menu.submenu_with_icon(
@@ -893,7 +928,7 @@ pub(super) fn paragraph_state(tab: &WordTab) -> (ResolvedPara, Option<bool>) {
     let paragraph = skaf_docs::selection_para(session);
     let bullets = paragraph
         .numbering
-        .and_then(|numbering| document.numbering.level(numbering.num, numbering.level))
+        .and_then(|numbering| document.numbering.level(numbering.num(), numbering.level()))
         .and_then(|level| match level.format {
             NumFormat::None => None,
             NumFormat::Bullet => Some(true),
@@ -947,7 +982,52 @@ pub(super) fn underline_toggle(tab: &WordTab) -> Value {
     }
 }
 
-pub(super) fn underline_button(
+pub(super) fn emphasis_buttons(
+    id: WordId,
+    tab: &WordTab,
+    character: &ResolvedChar,
+    panel: bool,
+    cx: &Context<Editor>,
+) -> [AnyElement; 3] {
+    let [bold, italic] = [
+        (
+            "Bold",
+            "B",
+            "format.bold",
+            "word-format-bold",
+            character.bold,
+        ),
+        (
+            "Italic",
+            "I",
+            "format.italic",
+            "word-format-italic",
+            character.italic,
+        ),
+    ]
+    .map(|(label, text, command, panel_id, selected)| {
+        let key = if panel { panel_id } else { command };
+        button(key, label, Command::Word(Action::Run(command)), cx)
+            .tip(label)
+            .enabled(!tab.storage.read_only())
+            .selected(selected)
+            .size(px(32.))
+            .child(
+                div()
+                    .when(text == "B", |s| s.font_weight(FontWeight::BOLD))
+                    .when(text == "I", |s| s.italic())
+                    .child(text),
+            )
+            .into_any_element()
+    });
+    [
+        bold,
+        italic,
+        underline_button(id, tab, character.underline, panel, cx).into_any_element(),
+    ]
+}
+
+fn underline_button(
     id: WordId,
     tab: &WordTab,
     active: Underline,
@@ -967,9 +1047,8 @@ pub(super) fn underline_button(
         return row().child(
             ui::Button::new(toggle, "Underline")
                 .enabled(false)
-                .h(px(32.))
-                .when(panel, |b| b.px(px(6.)).child("Underline"))
-                .when(!panel, |b| b.w(px(32.)).child(underline::glyph(current))),
+                .size(px(32.))
+                .child(underline::glyph(current)),
         );
     }
     underline::picker(
@@ -977,7 +1056,7 @@ pub(super) fn underline_button(
             id: toggle,
             action: || Command::Word(Action::Run("format.underline")),
             selected: active != Underline::None,
-            show_label: panel,
+            show_label: false,
         },
         current,
         cx,
@@ -1071,56 +1150,28 @@ pub(super) fn writing_bar(
             state.enabled,
         );
         bar = bar.child(if state.enabled {
-            fonts::popover(trigger, tab, font, cx).into_any_element()
+            fonts::popover(trigger, tab, font, false, cx).into_any_element()
         } else {
             trigger.into_any_element()
         });
-        let (size_target, size) = (target.clone(), state.character.size);
+        let size = state.character.size;
         bar = bar
-            .child(
+            .child(font_size_menu(
                 dropdown_button(
                     "word-font-size",
                     "Font size",
                     format!("{size} pt"),
                     72.,
                     state.enabled,
-                )
-                .dropdown_menu(move |menu, _, _| {
-                    size_options(
-                        menu.accessibility_label("Font size").min_w(px(72.)),
-                        &size_target,
-                        size,
-                    )
-                }),
-            )
+                ),
+                id,
+                size,
+                cx,
+            ))
             .child(font_actions(id, tab, false, cx))
             .child(rule(c));
     }
-    for (label, text, id, selected) in [
-        ("Bold", "B", "format.bold", state.character.bold),
-        ("Italic", "I", "format.italic", state.character.italic),
-    ] {
-        bar = bar.child(
-            button(id, label, Command::Word(Action::Run(id)), cx)
-                .tip(label)
-                .enabled(state.enabled)
-                .selected(selected)
-                .size(px(32.))
-                .child(
-                    div()
-                        .when(text == "B", |s| s.font_weight(FontWeight::BOLD))
-                        .when(text == "I", |s| s.italic())
-                        .child(text),
-                ),
-        );
-    }
-    bar = bar.child(underline_button(
-        id,
-        tab,
-        state.character.underline,
-        false,
-        cx,
-    ));
+    bar = bar.children(emphasis_buttons(id, tab, &state.character, false, cx));
     if wide {
         bar = bar.child(action(
             "word-strike",
@@ -1132,11 +1183,11 @@ pub(super) fn writing_bar(
     }
     let palette = font_color::Palette::new(id, tab, &state.character, &state.paragraph, c, cx);
     if show_color {
-        bar = bar.child(palette.button(ColorTool::Font));
+        bar = bar.child(palette.button(ColorTool::Font { panel: false }));
     }
     if wide {
         bar = bar
-            .child(palette.button(ColorTool::Highlighter))
+            .child(palette.button(ColorTool::Highlighter { panel: false }))
             .child(rule(c));
         bar = bar.children(alignment_buttons(state.alignment(), |label, id, _| {
             button(id, label, Command::Word(Action::Run(id)), cx).enabled(state.enabled)
@@ -1154,17 +1205,13 @@ pub(super) fn writing_bar(
     } else {
         btn("word-search", "search", "Find", Command::Search, cx)
     };
-    // Keep the split color button reachable when the history or font group appears.
-    let save = if !tight && width >= 580. && (!medium || width >= 930.) {
-        labeled("word-save", "save", "Save", Command::Save(false), cx)
-    } else {
-        btn("word-save", "save", "Save", Command::Save(false), cx)
-    };
     let open = |panel| tab.inspector && tab.panel == panel;
     let overflow_color = tab.font_color.open_tool().filter(|kind| match kind {
-        ColorTool::Font => !show_color,
-        ColorTool::Highlighter | ColorTool::Shading { panel: false } => !wide,
-        ColorTool::Shading { panel: true } => false,
+        ColorTool::Font { panel: false } => !show_color,
+        ColorTool::Highlighter { panel: false } | ColorTool::Shading { panel: false } => !wide,
+        ColorTool::Font { panel: true }
+        | ColorTool::Highlighter { panel: true }
+        | ColorTool::Shading { panel: true } => false,
     });
     // Keep the same measured trigger when a picker replaces the menu. A new
     // popover would spend its first frame measuring the button.
@@ -1174,7 +1221,7 @@ pub(super) fn writing_bar(
             picker.in_menu(tab, popup, compact, c, w, cx)
         } else if let Some(kind) = overflow_color {
             palette.in_menu(kind, popup, compact.back(), w)
-        } else if !medium && let Some(picker) = &tab.font_picker {
+        } else if !medium && let Some(picker) = fonts::picker_for(tab, false, cx) {
             fonts::in_menu(
                 popup,
                 picker,
@@ -1216,13 +1263,4 @@ pub(super) fn writing_bar(
             )
             .selected(open(DocsPanel::Tools)),
         )
-        .when(width >= 1060., |bar| {
-            bar.child(
-                ui::Button::new("word-print", "Print")
-                    .tool_icon("printer", "Print")
-                    .enabled(false),
-            )
-        })
-        .when(width >= 540., |bar| bar.child(rule(c)))
-        .child(save.primary())
 }

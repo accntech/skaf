@@ -1,7 +1,7 @@
 //! Keep the native Draw Table operation and its border changes in one undo step.
 use super::*;
-use crate::table_draw::{self, Stroke};
-use wordcraft_engine::p;
+use crate::table_draw::{self, CutDirection, Stroke};
+use skaf_docs_engine::p;
 
 pub(crate) fn install(commands: &mut [CommandSpec]) {
     let draw = commands
@@ -12,7 +12,7 @@ pub(crate) fn install(commands: &mut [CommandSpec]) {
     draw.params = r#"{"page": n, "x0": pt, "y0": pt, "x1": pt, "y1": pt, "story"?: StoryRef, "style"?: string, "width"?: pt, "color"?: "RRGGBB"}"#;
 }
 
-// Wordcraft classifies the gesture before checking for a split target. Mirror
+// Skaf Docs classifies the gesture before checking for a split target. Mirror
 // its snap distance and half-cell threshold for the preview and the pen.
 fn crossed(page: &Page, stroke: Stroke) -> impl Iterator<Item = (StoryRef, &Path, usize, usize)> {
     const SNAP: f32 = 3.;
@@ -29,12 +29,12 @@ fn crossed(page: &Page, stroke: Stroke) -> impl Iterator<Item = (StoryRef, &Path
             return None;
         };
         let hit = match stroke {
-            Stroke::Vertical { x, y0, y1 } => {
+            Stroke::Cut(CutDirection::Vertical, x, [y0, y1]) => {
                 x > r.x + SNAP
                     && x < r.right() - SNAP
                     && y1.min(r.bottom()) - y0.max(r.y) >= r.h * 0.5
             }
-            Stroke::Horizontal { y, x0, x1 } => {
+            Stroke::Cut(CutDirection::Horizontal, y, [x0, x1]) => {
                 y > r.y + SNAP
                     && y < r.bottom() - SNAP
                     && x1.min(r.right()) - x0.max(r.x) >= r.w * 0.5
@@ -115,7 +115,7 @@ fn draw_with_pen(session: &mut Session, params: &Value) -> CmdResult {
     }
 
     let result = (draw.run)(session, params)?;
-    let focus = &session.sel.focus;
+    let focus = &session.sel.drag.end;
     let (path, ..) = focus
         .path
         .cell()
@@ -130,22 +130,24 @@ fn draw_with_pen(session: &mut Session, params: &Value) -> CmdResult {
             continue;
         }
         match stroke {
-            Some(Stroke::Vertical { .. }) if table.rows[r].cells.len() > count => {
+            Some(Stroke::Cut(CutDirection::Vertical, _, _))
+                if table.rows[r].cells.len() > count =>
+            {
                 let cells = &mut table.rows[r].cells;
-                cells[c].props.borders.get_or_insert_default().right = Some(line);
-                cells[c + 1].props.borders.get_or_insert_default().left = Some(line);
+                cells[c].props.borders.get_or_insert_default().outer[1] = Some(line);
+                cells[c + 1].props.borders.get_or_insert_default().outer[3] = Some(line);
             }
-            Some(Stroke::Horizontal { .. }) => {
+            Some(Stroke::Cut(CutDirection::Horizontal, _, _)) => {
                 table.rows[r].cells[c]
                     .props
                     .borders
                     .get_or_insert_default()
-                    .bottom = Some(line);
+                    .outer[2] = Some(line);
                 table.rows[r + 1].cells[c]
                     .props
                     .borders
                     .get_or_insert_default()
-                    .top = Some(line);
+                    .outer[0] = Some(line);
             }
             _ => {}
         }
@@ -163,7 +165,7 @@ mod tests {
     use serde_json::json;
 
     fn table(session: &Session) -> &Table {
-        let focus = &session.sel.focus;
+        let focus = &session.sel.drag.end;
         session
             .doc
             .table(focus.story, &focus.path.cell().unwrap().0)
@@ -193,7 +195,12 @@ mod tests {
             "style":"dashed","width":1.5,"color":"336699"});
         session.run("table.draw", &outline)?;
         let outer = table(&session).props.borders.unwrap();
-        for side in [outer.top, outer.bottom, outer.left, outer.right] {
+        for side in [
+            outer.outer[0],
+            outer.outer[2],
+            outer.outer[3],
+            outer.outer[1],
+        ] {
             assert_eq!(side, Some(border(&outline)));
         }
 
@@ -204,11 +211,11 @@ mod tests {
         session.run("table.draw", &across)?;
         let rows = &table(&session).rows;
         assert_eq!(
-            rows[0].cells[0].props.borders.unwrap().bottom,
+            rows[0].cells[0].props.borders.unwrap().outer[2],
             Some(border(&across))
         );
         assert_eq!(
-            rows[1].cells[0].props.borders.unwrap().top,
+            rows[1].cells[0].props.borders.unwrap().outer[0],
             Some(border(&across))
         );
         let before = table(&session).clone();
@@ -223,16 +230,16 @@ mod tests {
         assert_eq!(drawn.props.borders, Some(outer));
         for row in &drawn.rows {
             assert_eq!(
-                row.cells[0].props.borders.unwrap().right,
+                row.cells[0].props.borders.unwrap().outer[1],
                 Some(border(&down))
             );
             assert_eq!(
-                row.cells[1].props.borders.unwrap().left,
+                row.cells[1].props.borders.unwrap().outer[3],
                 Some(border(&down))
             );
         }
         assert_eq!(
-            drawn.rows[0].cells[1].props.borders.unwrap().bottom,
+            drawn.rows[0].cells[1].props.borders.unwrap().outer[2],
             Some(border(&across))
         );
         let dir = tempfile::tempdir()?;
@@ -241,9 +248,12 @@ mod tests {
         let (_, doc) = crate::Storage::open(&file, std::fs::read(&file)?)?;
         let saved = doc.body.iter().find_map(|block| block.as_table()).unwrap();
         let first = saved.rows[0].cells[0].props.borders.unwrap();
-        assert_eq!(saved.props.borders.unwrap().top, Some(border(&outline)));
-        assert_eq!(first.bottom, Some(border(&across)));
-        assert_eq!(first.right, Some(border(&down)));
+        assert_eq!(
+            saved.props.borders.unwrap().outer[0],
+            Some(border(&outline))
+        );
+        assert_eq!(first.outer[2], Some(border(&across)));
+        assert_eq!(first.outer[1], Some(border(&down)));
 
         session.run("edit.undo", &json!({}))?;
         assert_eq!(table(&session), &before);
@@ -262,14 +272,16 @@ mod tests {
             let t = table(&session);
             assert_eq!(t.grid.len(), 2);
             let cells = &t.rows[row].cells;
-            assert_eq!(cells[0].props.borders.unwrap().right, Some(border(&params)));
-            assert_eq!(cells[1].props.borders.unwrap().left, Some(border(&params)));
             assert_eq!(
-                t.rows[0].cells[0]
-                    .props
-                    .borders
-                    .unwrap()
-                    .right
+                cells[0].props.borders.unwrap().outer[1],
+                Some(border(&params))
+            );
+            assert_eq!(
+                cells[1].props.borders.unwrap().outer[3],
+                Some(border(&params))
+            );
+            assert_eq!(
+                t.rows[0].cells[0].props.borders.unwrap().outer[1]
                     .unwrap()
                     .style,
                 BorderStyle::Double

@@ -4,7 +4,38 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
     let query = query.trim().to_lowercase();
     let mut commands = panels::commands(has_doc);
     if has_word {
+        use word::DocsPanel;
         commands.extend([
+            (
+                "grid-2x2",
+                "Insert shapes",
+                Command::Word(word::Action::Panel(DocsPanel::Shapes)),
+            ),
+            (
+                "chart-column",
+                "Insert chart",
+                Command::Word(word::Action::Panel(DocsPanel::Chart)),
+            ),
+            (
+                "text-cursor-input",
+                "Insert text box",
+                Command::Word(word::Action::Panel(DocsPanel::TextBox)),
+            ),
+            (
+                "type",
+                "Watermark",
+                Command::Word(word::Action::Panel(DocsPanel::Watermark)),
+            ),
+            (
+                "paint-bucket",
+                "Page Color",
+                Command::Word(word::Action::Panel(DocsPanel::PageColor)),
+            ),
+            (
+                "square",
+                "Page Borders",
+                Command::Word(word::Action::Panel(DocsPanel::PageBorders)),
+            ),
             (
                 "superscript",
                 "Insert equation",
@@ -44,8 +75,8 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 }
                 Command::Pick(Pick::Image) => "place insert picture photo",
                 Command::Save(true) => "pdf image png jpg jpeg tif tiff",
-                Command::Images => "png jpg jpeg tif tiff",
-                Command::Text => "txt",
+                Command::Images => "convert export pdf png jpg jpeg tif tiff",
+                Command::Text => "convert export pdf txt",
                 Command::Compress => "reduce size optimize shrink",
                 Command::TogglePanel(Panel::Studio) => "prepare form add edit detect fillable fields checkbox radio button signature comb",
                 Command::Word(word::Action::InsertEquation) => "add math formula fraction",

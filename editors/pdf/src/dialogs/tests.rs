@@ -50,7 +50,7 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
             ("sticky-note", "Add note", "Note"),
             ("signature", "Draw signature", "Sign"),
             ("file-pen-line", "Edit existing text", "EditText"),
-            ("image-plus", "Add image…", "PickImage"),
+            ("image-plus", "Add image", "PickImage"),
             ("qr-code", "QR code", "QrCode"),
             ("maximize-2", "Move or resize artwork", "EditImage"),
             ("clipboard-list", "Form Studio", "Studio"),
@@ -68,7 +68,7 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
             ("rectangle-tool", RECTANGLE_TOOLTIP, "Box"),
             ("signature", "Draw signature    S", "Sign"),
             ("file-pen-line", "Edit existing text", "EditText"),
-            ("image-plus", "Add image…", "PickImage"),
+            ("image-plus", "Add image", "PickImage"),
             ("qr-code", "QR code", "QrCode"),
             ("maximize-2", "Move or resize artwork", "EditImage"),
             ("clipboard-list", "Form Studio", "Studio"),
@@ -102,6 +102,26 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
             (Tool::QrCode, "QR code")
         ]
     );
+}
+
+#[test]
+fn convert_offers_both_exports_directly_in_tools_and_search() {
+    let groups = crate::panels::tools();
+    let (_, _, convert) = groups.iter().find(|(name, ..)| *name == "Convert").unwrap();
+    assert!(matches!(
+        convert.as_slice(),
+        [
+            (_, "Pages as images", Command::Images),
+            (_, "Plain text", Command::Text)
+        ]
+    ));
+    for query in ["convert", "export pdf"] {
+        let results = super::matching_tools(true, false, query);
+        assert!(matches!(
+            results.as_slice(),
+            [(_, _, Command::Images), (_, _, Command::Text)]
+        ));
+    }
 }
 
 #[test]

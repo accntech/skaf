@@ -21,8 +21,8 @@ resolves path dependencies before it runs any build script.
 
 The [manifest](../patches/manifest.json) selects sources and files to keep.
 Preparation reads Cargo's local caches when available. Otherwise it downloads
-five checksum-pinned crates and fetches pinned commits for Craft and
-WordCraft. Downloads go to `vendor/.patch-cache/`. It verifies each patch,
+five checksum-pinned crates and fetches the pinned Craft revision.
+Downloads go to `vendor/.patch-cache/`. It verifies each patch,
 applies it in staging and verifies every output tree before replacing the
 generated `vendor/.prepared/` directory. Both directories are ignored by Git.
 Changes made inside a generated package can be overwritten.
@@ -39,25 +39,47 @@ Changes made inside a generated package can be overwritten.
 
 | Local patches | When to remove them |
 |---|---|
-| Craft localization, metadata, MIME and PDF | Move all Craft pins together when these six packages stop pulling in Chrono. The patches use `time` and the browser's Date API. |
+| Craft metadata, MIME and PDF | Move all Craft pins together when these packages stop pulling in Chrono. The patches use `time` and the browser's Date API. |
 | GPUI Base | The Linux reduced-motion integration supports ashpd 0.14 or later. The menu API must also match GPUI. Keep the scroll motion option until upstream can disable momentum at the edge while preserving direct pull resistance. |
 | GPUI Component | The palette macros drop `paste`. Check the pinned GPUI menu and typed font-feature APIs, including tabular numerals. Keep the MenuSurfaces hook until upstream supports custom backgrounds for open menus and highlighted rows. |
 | AccessKit Unix | The native adapter supports zbus 6 and compatible AT-SPI releases. The current patch uses the published NexAccess adapter, common types, protocol and proxies. Verify the event and cache signatures, socket registration, executor and proxy behavior together. |
 | NexAccess AT-SPI Proxies | The Application proxy uses the accessible root and Cache uses the cache path. Keep the regression tests until a release passes them without the two routing fixes. |
 | rav1e | A compatible release uses `pastey` or removes `paste`. This 0.8.1 backport preserves the optional AVIF encoder required by the lockfile. Test both color and alpha streams when updating. |
 
-## WordCraft
+## Docs engine
 
-The layout and PDF patches keep dot-dash and dot-dot-dash underlines distinct
-from dashed underlines in both the page raster and PDF output. Remove the
-stroke changes when upstream supports these patterns. Keep the source
-revisions aligned with the engine pin in `editors/docs/Cargo.toml`.
+The [Docs engine](../engines/docs/README.md) and its supporting crates are
+maintained in the workspace. Keep the Krilla override aligned with the
+prepared craft-pdf writer.
 
-The layout patch also lets the Docs editor draw clickable web links in blue
-with a single underline. Keep `DisplayOptions::link_color` until upstream
-supports styling links on screen without changing saved or exported content.
+The [code-page adapter](../crates/code-pages/compat) provides the
+\`craft-codepage\` interface to both pinned library revisions. Its tables come
+from [the Rust generator](../xtask/src/generate/code_pages.rs). Run
+`cargo xtask generate code-pages` to rebuild them.
 
-The desktop editor pins WordCraft in editors/docs/Cargo.toml. WordCraft and Skaf use different revisions of craft-libs. A repository-wide path override for DOCX or DrawingML would mix the two revisions’ XML and document types. Each revision therefore uses its own upstream DOCX and DrawingML. WordCraft itself also needs Chrono. The patch inventory test limits direct Chrono use to the document readers and WordCraft. Keep the krilla override aligned with the prepared craft-pdf writer.
+The [local codec adapter](../crates/text-codecs/compat) satisfies the
+`craft-mime` package name in the pinned HTML and LaTeX dependencies. Cargo
+selects the adapter directly from the workspace. When updating either importer,
+check for new API calls beyond `transfer::base64` and `detect::decode`.
+
+[Skaf Docs proofing](../crates/docs-proof) is a workspace crate. Follow the
+[English data instructions](../crates/docs-proof/README.md#english-data) to
+rebuild the indexes with `cargo xtask generate english`. Check both local
+and embedded language data builds when changing file formats.
+
+## Local image and PDF codecs
+
+These packages use the dependency names expected by existing callers. Cargo
+resolves them from workspace paths.
+
+| Local package | Format and compatibility checks |
+|---|---|
+| [TIFF](skaf-tiff-compat) | Classic TIFF and BigTIFF directories, strips, tiles, nested Exif and camera metadata. See [TIFF 6.0](https://www.itu.int/itudoc/itu-t/com16/tiff-fx/docs/tiff6.pdf) and the [BigTIFF format](https://libtiff.gitlab.io/libtiff/specification/bigtiff.html). The published TIFF library encodes RGBA16 samples. |
+| [DDS](skaf-dds-compat) | [Classic and DX10 containers](https://learn.microsoft.com/en-us/windows/win32/direct3ddds/dx-graphics-dds-pguide), mipmaps and [BC1 through BC5](https://learn.microsoft.com/en-us/windows/win32/direct3d11/texture-block-compression-in-direct3d-11). Check exact pixels for lossless encoding and decoded error bounds for compressed textures. |
+| [PostScript scanner](skaf-postscript-compat) and [CMap](skaf-cmap-compat) | [PDF character maps](https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf#page=301) with mixed code widths, Unicode ranges and inherited maps. Official Hayro provides the embedded Adobe resources under their own licenses. |
+| [JPEG](skaf-jpeg-compat) | Skaf owns the header reader, restart-indexed band reconstruction, coefficient remux and low-memory encoder. The Apache-licensed OxiArc JPEG 0.4.2 decoder handles multi-scan, progressive, arithmetic and 12-bit frames. Its local patch uses input slices and bounds intermediate planes and scan work. The upstream archive has SHA-256 `ced146f375e36f693f120ad867f554b29ad826cf72b42a509c7d653de830a219`. Compare sparse seeks, damaged intervals, colour channels, reduced samples and encoded coefficients. |
+| [PDF stream codecs](skaf-stream-codecs-compat) | ASCII filters, predictors and bounded LZW, fax and [JBIG2](https://www.itu.int/rec/T-REC-T.88-200002-S/en). Verify per-stream output and work limits and exact pixels when JBIG2 shares symbols between pages. Decoding JBIG2 still uses bounded Hayro. |
+| [Print color management](skaf-cms-compat) | ICC parsing and transforms use Moxcms. The adapter handles rendering intent, media white, black-point compensation and bounded transform caching. Compare output with actual matrix and LUT profiles. |
 
 ## Linux accessibility
 

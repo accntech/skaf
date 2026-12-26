@@ -1,5 +1,6 @@
 use super::*;
 use gpui_component::{FocusTrapElement as _, live_region::LiveRegion};
+use skaf_ui::dialog;
 
 impl Editor {
     pub fn dialog_view(
@@ -15,6 +16,12 @@ impl Editor {
         let documents = matches!(d.form, Form::Documents);
         let unlocking = matches!(d.form, Form::Unlock(_));
         let printing = d.print.is_some();
+        let protecting = matches!(d.form, Form::Protect);
+        let stamped = d.stamp.is_some();
+        let compressed = match &d.form {
+            Form::Compressed(bytes, original) => Some((bytes.len(), *original)),
+            _ => None,
+        };
         let width = f32::from(viewport.width);
         let compact = if printing {
             ui::compact_workspace(width)
@@ -27,9 +34,14 @@ impl Editor {
             }
             _ => None,
         };
-        let short = (printing || suggestion.is_some()) && viewport.height < px(460.);
+        let short =
+            (printing || suggestion.is_some() || d.chart.is_some()) && viewport.height < px(460.);
         let padding = px(if documents {
             10.
+        } else if d.chart.is_some() && width < 360. {
+            8.
+        } else if d.chart.is_some() && compact {
+            12.
         } else if compact {
             16.
         } else {
@@ -56,13 +68,7 @@ impl Editor {
             print::PreviewLayout::Below
         };
         let inset = preview_layout == print::PreviewLayout::Inset;
-        let title = || {
-            div()
-                .text_size(px(20.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(d.title.clone())
-        };
+        let title = || dialog::title(d.title.clone());
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
                 self.doc().map(|doc| doc.name.clone()).unwrap_or_default(),
@@ -153,9 +159,28 @@ impl Editor {
         });
         let mut action = d.action;
         let mut enabled = true;
-        let body_scrolls = (compact && !palette && !printing)
-            || suggestion.is_some()
-            || matches!(d.form, Form::QrCode);
+        let body_scrolls = d.chart.is_none()
+            && ((compact && !palette && !printing)
+                || suggestion.is_some()
+                || stamped
+                || matches!(d.form, Form::QrCode));
+        let header = if let Some(chart) = d.chart.as_deref() {
+            chart.dialog.handle(
+                header
+                    .debug_selector(|| "word-chart-worksheet-handle".into())
+                    .justify_between()
+                    .gap(px(8.))
+                    .pb(px(if short { 8. } else { 12. }))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child(chart.summary()),
+                    ),
+            )
+        } else {
+            header
+        };
         let mut body = col()
             .id("dialog-body")
             .when(body_scrolls, |s| s.overflow_y_scroll())
@@ -170,11 +195,24 @@ impl Editor {
             .when(printing && compact, |s| s.pb(px(8.)))
             .when(short, |s| s.py(px(8.)))
             .when(!documents, |s| s.child(header))
+            .when_some(d.chart.as_deref(), |s, chart| {
+                let width = (viewport.width - px(24.)).min(dialog::WIDTH) - padding * 2.;
+                let grid = div()
+                    .id("chart-grid-scroll")
+                    .debug_selector(|| "word-chart-worksheet-body".into())
+                    .child(chart.panel(width, c, cx));
+                s.debug_selector(|| "word-chart-worksheet".into())
+                    .pb(px(if short { 8. } else { 16. }))
+                    .child(chart.dialog.body(grid))
+                    .when_some(chart.tools(cx), |s, tools| {
+                        s.child(tools.flex_none().mt(px(8.)))
+                    })
+            })
             .when_some(d.print.as_deref(), |s, setup| {
                 (action, enabled) = setup.action(cx);
                 s.flex_1().child(setup.view(c, compact, preview_layout, cx))
             })
-            .when(!unlocking && !d.detail.is_empty(), |s| {
+            .when(!unlocking && !protecting && !stamped && compressed.is_none() && !d.detail.is_empty(), |s| {
                 s.child(skaf_ui::smooth_scroll(
                     div()
                         .id("dialog-detail")
@@ -190,7 +228,22 @@ impl Editor {
             .when_some(d.document.clone(), |s, (name, details)| {
                 s.child(document_summary(name, details, c).mt(px(20.)))
             })
-            .when_some(d.input.as_ref(), |s, i| {
+            .when_some(compressed, |s, (compressed, original)| {
+                let saved = original.saturating_sub(compressed);
+                let percentage = if original > 0 { 100. * saved as f64 / original as f64 } else { 0. };
+                let measure = |label, value: String| {
+                    row().h(px(28.)).gap(px(8.))
+                        .child(div().flex_1().text_color(c.muted).child(label))
+                        .child(div().font_weight(FontWeight::MEDIUM).child(value))
+                };
+                s.child(col().mt(px(12.)).pt(px(8.)).border_t_1().border_color(c.line).text_size(px(13.))
+                    .child(measure("Original size", document::size_label(original)))
+                    .child(measure("Compressed size", document::size_label(compressed)))
+                    .child(measure("Space saved", format!("{} ({percentage:.1}%)", document::size_label(saved))))
+                    .child(div().mt(px(8.)).text_size(px(12.)).text_color(c.muted)
+                        .child("Images may lose detail. Choose a name and location for the copy.")))
+            })
+            .when_some(d.input.as_ref().filter(|_| !stamped), |s, i| {
                 if documents {
                     let close = button("dismiss", "Close document search", Command::Dismiss, cx)
                         .tip("Close document search")
@@ -210,22 +263,38 @@ impl Editor {
                         .mt(px(-ui::FIELD_GUTTER)),
                     );
                 }
-                let field = ui::field(i, d.error.is_some(), |input| {
-                    input
-                        .when(matches!(d.form, Form::Protect) || unlocking, |input| {
-                            input.mask_toggle()
-                        })
-                        .when(matches!(d.form, Form::New(_)), |input| {
-                            input.aria_label("Pages")
-                        })
-                        .when(!d.detail.is_empty(), |input| {
-                            input.aria_label(d.detail.clone())
-                        })
-                        .when(d.form.requires_number(), ui::numeric_input)
-                        .when(compact && d.form.requires_number(), |i| {
-                            ui::input_height(i, px(44.))
-                        })
-                });
+                let field = if let Some(max) = d.form.number_limit() {
+                    let label = if matches!(d.form, Form::New(_)) {
+                        "Pages"
+                    } else {
+                        "Starting number"
+                    };
+                    ui::NumberControl::new(i, label, "")
+                        .invalid(d.error.is_some())
+                        .height(px(if compact { 44. } else { 32. }))
+                        .range(1., max as f64, 1.)
+                        .fallback(1.)
+                        .digits_only()
+                        .build()
+                } else {
+                    ui::field(i, d.error.is_some(), |input| {
+                        if protecting {
+                            ui::input_height(input.aria_label("Password to open the PDF").mask_toggle(), px(32.))
+                        } else {
+                            input
+                                .when(unlocking, |input| input.mask_toggle())
+                                .when(!d.detail.is_empty(), |input| input.aria_label(d.detail.clone()))
+                        }
+                    })
+                };
+                if protecting {
+                    return s.child(col().flex_none().mt(px(12.)).pt(px(8.)).gap(px(8.))
+                        .border_t_1().border_color(c.line)
+                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Open password"))
+                        .child(field.m(px(-ui::FIELD_GUTTER)))
+                        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(c.muted)
+                            .child("The password is required to open this PDF. Save the document to apply protection.")));
+                }
                 if unlocking {
                     return s.child(
                         col()
@@ -385,106 +454,95 @@ impl Editor {
             body = body.child(skaf_ui::smooth_scroll_with(commands, &d.scroll));
         }
 
-        let card = col()
-            .id("dialog")
-            .debug_selector(|| "dialog-card".into())
-            .role(Role::Dialog)
-            .aria_label(
-                d.print
-                    .as_deref()
-                    .and_then(|s| s.nested_label())
-                    .map_or_else(|| d.title.clone(), str::to_owned),
-            )
-            .tab_stop(false)
-            .occlude()
-            .relative()
-            .top(px((1. - progress) * 12.))
-            .w_full()
-            .max_w(px(if printing && !compact {
-                920.
-            } else if suggestion.is_some() || matches!(d.form, Form::NewFile | Form::ComingSoon(_))
-            {
-                416.
-            } else if d.settings.is_some() {
-                892.
-            } else {
-                576.
-            }))
-            .when(printing, |s| s.h(px(700.)))
-            .when(d.settings.is_some(), |s| {
-                s.h(px(if width < 700. { 612. } else { 588. }))
-            })
-            .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
-            .squircle_frame(ui::surface::DIALOG, c.bg, c.line)
-            .shadow_lg()
-            .child(if body_scrolls && d.settings.is_none() {
-                skaf_ui::smooth_scroll(body).into_any_element()
-            } else {
-                body.into_any_element()
-            })
-            .when(!palette && !nested && d.settings.is_none(), |s| {
-                let footer_button = |id, label, cmd| {
-                    labeled(id, "", label, cmd, cx)
-                        .px(px(if inset { 8. } else { 12. }))
-                        .when(printing, |b| b.w(px(if inset { 82. } else { 92. })))
-                        .when(printing && compact, |b| b.h(px(44.)))
-                };
-                let mut footer = row()
-                    .flex_none()
-                    .border_t_1()
-                    .border_color(c.line)
-                    .child(ui::surface::footer(c.footer))
-                    .flex_wrap()
-                    .px(padding)
-                    .py(px(if short || (printing && compact) {
-                        8.
-                    } else {
-                        16.
-                    }))
-                    .gap(px(8.))
-                    .text_size(px(14.));
-                if let Form::MissingRecent(path) = &d.form {
-                    footer = footer.child(
-                        labeled(
-                            "remove-from-list",
-                            "",
-                            "Remove from list",
-                            Command::RemoveRecent(path.clone()),
-                            cx,
+        let card = dialog::card(
+            "dialog",
+            d.print
+                .as_deref()
+                .and_then(|s| s.nested_label())
+                .unwrap_or(&d.title)
+                .to_owned(),
+            c,
+        )
+        .debug_selector(|| "dialog-card".into())
+        .top(px((1. - progress) * 12.))
+        .w_full()
+        .max_w(px(if printing && !compact {
+            920.
+        } else if suggestion.is_some() || matches!(d.form, Form::NewFile | Form::ComingSoon(_)) {
+            416.
+        } else if d.settings.is_some() {
+            892.
+        } else {
+            f32::from(dialog::WIDTH)
+        }))
+        .when(printing, |s| s.h(px(700.)))
+        .when(d.settings.is_some(), |s| {
+            s.h(px(if width < 700. { 612. } else { 588. }))
+        })
+        .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
+        .child(if body_scrolls && d.settings.is_none() {
+            skaf_ui::smooth_scroll(body).into_any_element()
+        } else {
+            body.into_any_element()
+        })
+        .when(!palette && !nested && d.settings.is_none(), |s| {
+            let footer_button = |id, label, cmd| {
+                labeled(id, "", label, cmd, cx)
+                    .px(px(if inset { 8. } else { 12. }))
+                    .when(printing, |b| b.w(px(if inset { 82. } else { 92. })))
+                    .when(printing && compact, |b| b.h(px(44.)))
+            };
+            let mut footer = dialog::footer(c, padding, short || (printing && compact))
+                .when(d.chart.is_some(), |footer| {
+                    footer.debug_selector(|| "word-chart-worksheet-footer".into())
+                });
+            if let Form::MissingRecent(path) = &d.form {
+                footer = footer.child(
+                    labeled(
+                        "remove-from-list",
+                        "",
+                        "Remove from list",
+                        Command::RemoveRecent(path.clone()),
+                        cx,
+                    )
+                    .outline(),
+                );
+            } else if let Form::Close(_) = d.form {
+                footer = footer.child(
+                    button("discard", "Discard", Command::Discard, cx)
+                        .danger()
+                        .px(px(10.))
+                        .h(px(32.))
+                        .child("Discard"),
+                );
+            }
+            s.child(
+                footer
+                    .when_some(d.print.as_deref(), |s, p| {
+                        s.child(p.summary(c, narrow, inset, cx))
+                    })
+                    .when(!printing || (narrow && !inset), |s| s.child(spacer()))
+                    .when(!has_close_button, |s| {
+                        s.child(
+                            footer_button("cancel", "Cancel", Command::Dismiss)
+                                .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
+                                .outline(),
                         )
-                        .outline(),
-                    );
-                } else if let Form::Close(_) = d.form {
-                    footer = footer.child(
-                        button("discard", "Discard", Command::Discard, cx)
-                            .danger()
-                            .px(px(10.))
-                            .h(px(32.))
-                            .child("Discard"),
-                    );
-                }
-                s.child(
-                    footer
-                        .when_some(d.print.as_deref(), |s, p| {
-                            s.child(p.summary(c, narrow, inset, cx))
-                        })
-                        .when(!printing || (narrow && !inset), |s| s.child(spacer()))
-                        .when(!has_close_button, |s| {
-                            s.child(
-                                footer_button("cancel", "Cancel", Command::Dismiss)
-                                    .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
-                                    .outline(),
-                            )
-                        })
-                        .child(
-                            footer_button("accept", action, Command::Accept)
-                                .enabled(enabled)
-                                .track_focus(&d.submit)
-                                .primary(),
-                        ),
-                )
-            })
-            .focus_trap("dialog", &d.scope);
+                    })
+                    .child(
+                        footer_button("accept", action, Command::Accept)
+                            .enabled(enabled)
+                            .track_focus(&d.submit)
+                            .primary(),
+                    ),
+            )
+        })
+        .when_some(d.chart.as_deref(), |card, chart| {
+            chart
+                .dialog
+                .place(card, viewport, px((1. - progress) * 12.))
+        })
+        .focus_trap("dialog", &d.scope);
         let shade = ui::dialog_backdrop(c).when(self.dialog.is_some() && has_close_button, |s| {
             s.on_click(cx.listener(|editor, _, w, cx| {
                 editor.dispatch(Command::Dismiss, w, cx);
@@ -507,7 +565,7 @@ impl Editor {
                 s.children(
                     d.print
                         .as_ref()
-                        .and_then(|p| p.options_popup(viewport, c, compact, cx)),
+                        .and_then(|p| p.options_popup(viewport, compact, cx)),
                 )
             })
             .when(self.dialog.is_none(), |s| {

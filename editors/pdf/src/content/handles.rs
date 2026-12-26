@@ -157,9 +157,18 @@ impl BoxFrame {
         (stem, knob)
     }
     pub fn pick(self, at: Point2, px: f64, page: Point2) -> Option<Control> {
+        self.pick_with_rotation(at, px, Some(page))
+    }
+
+    pub(crate) fn pick_with_rotation(
+        self,
+        at: Point2,
+        px: f64,
+        rotation_page: Option<Point2>,
+    ) -> Option<Control> {
         let border = self.outline(px);
         let dist = |p: Point2| (at[0] - p[0]).hypot(at[1] - p[1]) / px;
-        if dist(border.rotation_handle(px, page).1) <= 8. {
+        if rotation_page.is_some_and(|page| dist(border.rotation_handle(px, page).1) <= 8.) {
             return Some(Control::Rotate);
         }
         let nearest = GRIPS
@@ -226,43 +235,59 @@ impl BoxFrame {
                 Self { center, ..self }
             }
             Control::Resize(dir) => {
-                let d = spin(delta, -self.angle);
-                let dir = dir.map(f64::from);
-                let mut target: Point2 = std::array::from_fn(|i| self.size[i] + dir[i] * d[i]);
-                let min = [minimum[0].min(self.size[0]), minimum[1].min(self.size[1])];
-                if !dir.contains(&0.) && !shift {
-                    let [w, h] = self.size;
-                    let factor = ((target[0] * w + target[1] * h) / (w * w + h * h))
-                        .max((min[0] / w).max(min[1] / h));
-                    target = [w * factor, h * factor];
+                self.resize(dir, delta, !dir.contains(&0) && !shift, page, minimum)
+            }
+        }
+    }
+
+    pub(crate) fn resize(
+        self,
+        dir: [i8; 2],
+        delta: Point2,
+        lock: bool,
+        page: Point2,
+        minimum: Point2,
+    ) -> Self {
+        let delta = spin(delta, -self.angle);
+        let dir = dir.map(f64::from);
+        let mut target: Point2 = std::array::from_fn(|i| self.size[i] + dir[i] * delta[i]);
+        let min = [minimum[0].min(self.size[0]), minimum[1].min(self.size[1])];
+        let [w, h] = self.size;
+        if lock && w > 0. && h > 0. {
+            let factor = if dir[0] == 0. {
+                target[1] / h
+            } else if dir[1] == 0. {
+                target[0] / w
+            } else {
+                (target[0] * w + target[1] * h) / (w * w + h * h)
+            };
+            let factor = factor.max((min[0] / w).max(min[1] / h));
+            target = [w * factor, h * factor];
+        }
+        let growth: Point2 = std::array::from_fn(|i| target[i].max(min[i]) - self.size[i]);
+        // Limit travel so every corner stays on the page and the opposite grip stays anchored.
+        let mut limit = 1_f64;
+        for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
+            let p = self.grip(corner);
+            let step = spin(
+                std::array::from_fn(|i| (dir[i] + f64::from(corner[i])) * growth[i] / 2.),
+                self.angle,
+            );
+            for i in 0..2 {
+                if step[i] > 0. {
+                    limit = limit.min((page[i] - p[i]) / step[i]);
                 }
-                let growth: Point2 = std::array::from_fn(|i| target[i].max(min[i]) - self.size[i]);
-                // Limit travel along this drag so every corner stays on the page
-                // and the opposite grip stays anchored, including after rotation.
-                let mut limit = 1_f64;
-                for corner in [[-1, -1], [1, -1], [1, 1], [-1, 1]] {
-                    let p = self.grip(corner);
-                    let step = spin(
-                        std::array::from_fn(|i| (dir[i] + f64::from(corner[i])) * growth[i] / 2.),
-                        self.angle,
-                    );
-                    for i in 0..2 {
-                        if step[i] > 0. {
-                            limit = limit.min((page[i] - p[i]) / step[i]);
-                        }
-                        if step[i] < 0. {
-                            limit = limit.min(-p[i] / step[i]);
-                        }
-                    }
-                }
-                let change = growth.map(|v| v * limit.max(0.));
-                let shift = spin(std::array::from_fn(|i| dir[i] * change[i] / 2.), self.angle);
-                Self {
-                    size: std::array::from_fn(|i| self.size[i] + change[i]),
-                    center: std::array::from_fn(|i| self.center[i] + shift[i]),
-                    ..self
+                if step[i] < 0. {
+                    limit = limit.min(-p[i] / step[i]);
                 }
             }
+        }
+        let change = growth.map(|v| v * limit.max(0.));
+        let shift = spin(std::array::from_fn(|i| dir[i] * change[i] / 2.), self.angle);
+        Self {
+            size: std::array::from_fn(|i| self.size[i] + change[i]),
+            center: std::array::from_fn(|i| self.center[i] + shift[i]),
+            ..self
         }
     }
 
@@ -275,9 +300,38 @@ impl BoxFrame {
         read_only: bool,
         result: &mut Vec<AnyElement>,
     ) {
+        self.draw_with_rotation(zoom, Some(page), accent, active, read_only, result);
+    }
+
+    pub(crate) fn draw_with_rotation(
+        self,
+        zoom: f32,
+        rotation_page: Option<Point2>,
+        accent: Rgba,
+        active: Option<Control>,
+        read_only: bool,
+        result: &mut Vec<AnyElement>,
+    ) {
         let pt = 1. / f64::from(zoom);
         let outline = self.outline(pt);
-        outline.draw_rotation(zoom, page, accent, read_only, true, result);
+        if let Some(page) = rotation_page {
+            outline.draw_rotation(zoom, page, accent, read_only, true, result);
+        } else {
+            result.push(
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |bounds, _, window, _| {
+                        if let Ok(path) = outline.outline_path(bounds.origin, zoom).build() {
+                            window.paint_path(path, accent);
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0()
+                .size_full()
+                .into_any_element(),
+            );
+        }
         for dir in GRIPS {
             let [x, y] = outline.grip(dir).map(|v| px((v * f64::from(zoom)) as f32));
             let action = Control::Resize(dir);
@@ -388,6 +442,10 @@ mod tests {
                 for dir in GRIPS {
                     let at = b.grip(dir);
                     assert_eq!(f.pick(at, pt, PAGE), Some(Control::Resize(dir)));
+                    assert_eq!(
+                        f.pick_with_rotation(at, pt, None),
+                        Some(Control::Resize(dir))
+                    );
                     let moved = f.drag(
                         Control::Resize(dir),
                         at,
@@ -406,6 +464,10 @@ mod tests {
                 assert_eq!(
                     f.pick(b.rotation_handle(pt, PAGE).1, pt, PAGE),
                     Some(Control::Rotate)
+                );
+                assert_eq!(
+                    f.pick_with_rotation(b.rotation_handle(pt, PAGE).1, pt, None),
+                    None
                 );
                 assert_eq!(f.pick(f.center, pt, PAGE), None);
                 assert_eq!(

@@ -154,13 +154,14 @@ fn split_file(
     })
 }
 
+pub(super) const BYTES_PER_MIB: f64 = 1024. * 1024.;
+
 pub(super) fn parse_size(value: &str) -> Result<usize> {
-    const MIB: f64 = 1024. * 1024.;
     let bytes = value
         .trim()
         .parse::<f64>()
         .ok()
-        .map(|size| (size * MIB).round())
+        .map(|size| (size * BYTES_PER_MIB).round())
         .filter(|bytes| (1. ..=usize::MAX as f64).contains(bytes))
         .context("Enter a file size greater than zero in MiB.")?;
     Ok(bytes as usize)

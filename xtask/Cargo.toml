@@ -13,9 +13,12 @@ debug = 0
 [dependencies]
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive"] }
+encoding_rs = "0.8.44"
 flate2 = "1.1.11"
 home = "0.5.12"
+oem_cp = "2.1.2"
 regex = "1.13.2"
+roxmltree = "0.21.3"
 semver = "1.0.28"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
@@ -24,6 +27,8 @@ sha3 = "0.10.8"
 tar = { version = "0.4.47", default-features = false }
 tempfile = "3.27.0"
 toml = "1.2.3"
+ttf-parser = "0.25.1"
 ureq = { version = "2.12", default-features = false, features = ["tls", "gzip", "proxy-from-env"] }
 wait-timeout = "0.2.1"
 walkdir = "2.5.1"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2"] }

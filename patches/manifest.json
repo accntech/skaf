@@ -29,8 +29,8 @@
         "src",
         "tests"
       ],
-      "tree": "53848cb17909fda7111bc42d5af532df8fd2b96871ee8ebcd613f5c615497e11",
-      "patch_sha256": "39f5fa170509e07444ea66528c2f71317265ceb1291c0b5dcb452ea791a1a687"
+      "tree": "3927bf39ef39359cc5351ad32259d34a404718879b3274370b01f8947533cd7a",
+      "patch_sha256": "c5fe6df7321eea0fa04bed45cf87ff130d13cc58692a96d56d4f634d82d2c8c9"
     },
     {
       "name": "rav1e",
@@ -82,23 +82,6 @@
       "patch_sha256": "e73c9309b4c6714b4dd1d812ca3766883e82895b7e650d80c8ea520d113a41a2"
     },
     {
-      "name": "craft-i18n",
-      "version": "0.1.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/craft-libs",
-      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
-      "path": "crates/i18n",
-      "include": [
-        "Cargo.toml",
-        "README.md",
-        "build.rs",
-        "data",
-        "src"
-      ],
-      "tree": "98c71e25480b0a5fd5fa448afbcfb139db25f3ed3e893346d5696f164d7fdb5a",
-      "patch_sha256": "4f0289a7ca11e3ed13e93d5e42c5eca8c294b8b5ad4e8f57b1761d0f7f1c0e49"
-    },
-    {
       "name": "craft-metadata",
       "version": "0.1.0",
       "source": "git",
@@ -114,21 +97,6 @@
       "patch_sha256": "3808a3c4835fb48385006164dfe1408dc5c31f33931b6f235051e038dcff7956"
     },
     {
-      "name": "craft-mime",
-      "version": "0.1.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/craft-libs",
-      "rev": "90f476e863c557a9016366d374eb111b09e04a29",
-      "path": "crates/mime",
-      "include": [
-        "Cargo.toml",
-        "README.md",
-        "src"
-      ],
-      "tree": "0aa6d5618a152ef5b2e63f62bf88888082086f54e2a757d41f925e4dc0b89a79",
-      "patch_sha256": "0b9f9cd1535df52f3b3e3dfb31020cf0a38f93b740abd42cbd19aa6972dd0a73"
-    },
-    {
       "name": "craft-pdf",
       "version": "0.1.0",
       "source": "git",
@@ -142,62 +110,6 @@
       ],
       "tree": "b7529213399fbe753f2567234969346e34f7a129b581698aa3a39f3c14cd589a",
       "patch_sha256": "4365cd20fccb20d4239772ac01e3a0e77f701d40cd9efcf8e927fd7029c13e22"
-    },
-    {
-      "name": "wordcraft-doc",
-      "version": "0.21.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/wordcraft",
-      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
-      "path": "crates/doc",
-      "include": [
-        "Cargo.toml",
-        "src"
-      ],
-      "tree": "5cb031087cd3eb9a04f60cebff203065069aaf71d90c79b87ca03d33c28194df",
-      "patch_sha256": "ff7d08249ab58feb025a23463a78ef75de5d3a5c9c31168e0f8efeb640fb3d27"
-    },
-    {
-      "name": "wordcraft-engine",
-      "version": "0.21.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/wordcraft",
-      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
-      "path": "crates/engine",
-      "include": [
-        "Cargo.toml",
-        "src"
-      ],
-      "tree": "715c85edfa725c5f70523ea1c77761cbc3e8cdd738ff093e11c802735c9fceda",
-      "patch_sha256": "7225788b16b28022fd38dd07606929b0115e4bf27a1dd0761ab9bfacd089ced7"
-    },
-    {
-      "name": "wordcraft-layout",
-      "version": "0.21.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/wordcraft",
-      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
-      "path": "crates/layout",
-      "include": [
-        "Cargo.toml",
-        "src"
-      ],
-      "tree": "98750834d37c683b224b9e6290b8c2bfb8133a3781cf01edf555f30e2b908181",
-      "patch_sha256": "9b0e15c03f612074d2e12bd6f8b5c7d5397e35cd9d70b2b67f0192a8571cc5e7"
-    },
-    {
-      "name": "wordcraft-pdf",
-      "version": "0.21.0",
-      "source": "git",
-      "repository": "https://github.com/storytold/wordcraft",
-      "rev": "24735d4837dda050dfe69352d37c4ce652b5b063",
-      "path": "crates/pdf",
-      "include": [
-        "Cargo.toml",
-        "src"
-      ],
-      "tree": "cd44bb76768fbf8c9731bba8db3b95baefe967a80882aa71e2cef8e12a38ed36",
-      "patch_sha256": "47a66f32d713deb5a1a7003083f1e60c81a02ef13659d960b94de8e19c77f431"
     }
   ],
   "watch": [

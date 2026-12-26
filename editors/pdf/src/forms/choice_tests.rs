@@ -131,7 +131,14 @@ fn choice_dialog_validates_and_preserves_exact_edit_and_undo(cx: &mut TestAppCon
         assert!(matches!(d.form, Form::Field(index) if index == team));
         assert!(d.input.as_ref().unwrap().focus_handle(cx).is_focused(w));
     });
-    assert!(view.debug_bounds("field-option-1").is_some());
+    let combo = view.debug_bounds("field-combo").unwrap();
+    let option = view.debug_bounds("field-option-1").unwrap();
+    let menu = view.debug_bounds("field-combo-menu").unwrap();
+    assert_eq!(combo.left(), menu.left());
+    assert_eq!(combo.right(), menu.right());
+    assert_eq!(menu.top(), combo.bottom() + px(4.));
+    assert_eq!(menu.left() + px(4.), option.left());
+    assert_eq!(menu.right() - px(4.), option.right());
     click(&mut view, "accept");
     view.update(|w, cx| {
         let e = editor.read(cx);
@@ -198,6 +205,44 @@ fn choice_dialog_validates_and_preserves_exact_edit_and_undo(cx: &mut TestAppCon
             assert!(answers(e, "Team").iter().all(String::is_empty));
         });
     });
+}
+
+#[gpui::test]
+fn inline_combo_matches_the_field_and_keeps_editable_input(cx: &mut TestAppContext) {
+    let (editor, mut view) = fixture(
+        cx,
+        1,
+        &[(
+            0,
+            "Team",
+            [80., 600., 320., 630.],
+            NewField::Combo {
+                options: vec!["Blue".into(), "Green".into()],
+                editable: true,
+            },
+        )],
+    );
+    view.simulate_keystrokes("tab");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let trigger = view.debug_bounds("inline-form-field").unwrap();
+    let menu = view.debug_bounds("inline-choice-popup").unwrap();
+    let first = view.debug_bounds("inline-combo-row-0").unwrap();
+    let second = view.debug_bounds("inline-combo-row-1").unwrap();
+    // PDF widget coordinates can land between physical pixels after zooming.
+    let pixel = view.update(|w, _| px(1. / w.scale_factor()));
+    assert!(
+        (menu.right() - trigger.right()).abs() <= pixel,
+        "{menu:?} {trigger:?}"
+    );
+    assert!((menu.top() - trigger.bottom() - px(4.)).abs() <= pixel);
+    assert_eq!(first.left(), menu.left() + px(4.));
+    assert_eq!(second.top(), first.bottom() + px(2.));
+    assert_eq!(second.bottom(), menu.bottom() - px(4.));
+    view.simulate_input("Other");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("inline-choice-popup").is_none());
+    view.simulate_keystrokes("enter");
+    view.update(|_, cx| assert_eq!(answers(editor.read(cx), "Team"), ["Other"]));
 }
 
 #[gpui::test]

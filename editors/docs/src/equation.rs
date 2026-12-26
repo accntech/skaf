@@ -9,7 +9,7 @@ use crate::{
     layout::Placed,
 };
 use serde_json::Value;
-use wordcraft_engine::{CmdError, CmdResult, CommandSpec, cmd};
+use skaf_docs_engine::{CmdError, CmdResult, CommandSpec, cmd};
 
 /// The document position immediately after an equation's inline object.
 pub fn equation_end(at: &Pos) -> Pos {
@@ -17,6 +17,11 @@ pub fn equation_end(at: &Pos) -> Pos {
         off: at.off + OBJ.len_utf8(),
         ..at.clone()
     }
+}
+
+fn equation_selection(at: Pos) -> Selection {
+    let focus = equation_end(&at);
+    Selection::new(at, focus)
 }
 
 /// The live equation at a document position, excluding tracked deletions.
@@ -67,7 +72,7 @@ pub fn insert_equation(session: &mut Session, linear: &str) -> CmdResult {
             .ok_or_else(|| CmdError::Disabled("Equation insertion unavailable.".into()))?;
         let result = (insert.run)(s, &params)?;
         let resolved = cmd::para::selection_para(s);
-        let end = &s.sel.focus;
+        let end = &s.sel.drag.end;
         let paragraph = s.doc.para_mut(end.story, &end.path)?;
         if let Some(InlineObject::Equation {
             display: true,
@@ -106,11 +111,8 @@ fn position_equation(session: &mut Session, source: Pos, params: &Value) -> CmdR
         .filter(|pair: &[f32; 2]| pair.iter().all(|v| v.is_finite() && *v >= 0.))
         .ok_or_else(|| CmdError::Params("Choose a position on the page.".into()))?;
     let frame = TextFrame {
-        x,
-        // Zero without an alignment means keep the line in normal flow.
-        y: y.max(0.05),
-        h_anchor: "page".into(),
-        v_anchor: "page".into(),
+        horizontal: From::from((x, None, "page".into(), 0.)),
+        vertical: From::from((y.max(0.05), None, "page".into(), 0.)),
         wrap: "around".into(),
         ..Default::default()
     };
@@ -168,13 +170,10 @@ fn position_equation(session: &mut Session, source: Pos, params: &Value) -> CmdR
             let anchor = Pos::body(source.path.last() + 1, 0);
             session
                 .doc
-                .insert_block(anchor.story, &anchor.path, Block::Para(detached))?;
+                .insert_block(anchor.story, &anchor.path, Block::Text(detached))?;
             anchor
         };
-        session.set_selection(Selection {
-            focus: equation_end(&anchor),
-            anchor,
-        });
+        session.set_selection(equation_selection(anchor));
         Ok(Value::Null)
     }
 }
@@ -227,7 +226,7 @@ fn anchor_on_page(
         }
         let trial = session.preview_layout_with(|copy| {
             copy.doc
-                .insert_block(at.story, &at.path, Block::Para(equation.clone()))?;
+                .insert_block(at.story, &at.path, Block::Text(equation.clone()))?;
             Ok(Value::Null)
         });
         if let Some((doc, _, preview)) = trial
@@ -306,10 +305,7 @@ fn move_equation(session: &mut Session, params: &Value) -> CmdResult {
         props.fmt_change = None;
     }
     let end = session.doc.insert_object(&target, object, &props)?;
-    session.set_selection(Selection {
-        anchor: target,
-        focus: end,
-    });
+    session.set_selection(Selection::new(target, end));
     Ok(Value::Null)
 }
 
@@ -351,10 +347,7 @@ mod tests {
                 "insert.equation",
                 &json!({"linear":"(x^2+1)/30","edit":false}),
             )?;
-            session.set_selection(Selection {
-                focus: equation_end(&source),
-                anchor: source,
-            });
+            session.set_selection(equation_selection(source));
             let before = session.doc.clone();
             let at = Pos::body(usize::from(!text.is_empty()), 0);
             let check = |session: &mut Session| {
@@ -395,10 +388,7 @@ mod tests {
         let at = Pos::body(0, 3);
         session.set_selection(Selection::caret(at.clone()));
         insert_equation(&mut session, "x^2")?;
-        session.set_selection(Selection {
-            focus: equation_end(&at),
-            anchor: at,
-        });
+        session.set_selection(equation_selection(at));
         let before = session.doc.clone();
         let steps = session.undo_history().len();
         assert!(
@@ -435,10 +425,7 @@ mod tests {
         session.run("insert.blankPage", &json!({}))?;
         session.run("text.insert", &json!({"text":"Last"}))?;
         let at = Pos::body(0, 0);
-        session.set_selection(Selection {
-            focus: equation_end(&at),
-            anchor: at,
-        });
+        session.set_selection(equation_selection(at));
         session.run(
             "equation.moveObject",
             &json!({"page":1,"position":[90.,310.]}),
@@ -467,10 +454,7 @@ mod tests {
             session.run("text.insert", &json!({"text": text}))?;
         }
         let at = Pos::body(0, 0);
-        session.set_selection(Selection {
-            focus: equation_end(&at),
-            anchor: at,
-        });
+        session.set_selection(equation_selection(at));
         let before = session.doc.clone();
         let mut blocks = None;
         for page in [2, 0, 1, 2] {
@@ -514,10 +498,7 @@ mod tests {
                 .unwrap();
             let start = Pos::body(0, 0);
             let end = equation_end(&start);
-            session.set_selection(Selection {
-                anchor: start,
-                focus: end,
-            });
+            session.set_selection(Selection::new(start, end));
             session.doc.settings.track_changes = tracked;
             let before = session.doc.clone();
             let target = Pos::body(0, OBJ.len_utf8() + "abc".len());
@@ -532,10 +513,7 @@ mod tests {
                 assert!(paragraph.props_of_char(0).del.is_some());
                 assert!(paragraph.props_of_char(moved.off).ins.is_some());
                 let deleted = Pos::body(0, 0);
-                session.set_selection(Selection {
-                    anchor: deleted.clone(),
-                    focus: equation_end(&deleted),
-                });
+                session.set_selection(Selection::new(deleted.clone(), equation_end(&deleted)));
                 assert!(selected_equation(&session).is_none());
                 assert!(
                     session

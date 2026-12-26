@@ -41,16 +41,15 @@ impl Editor {
         .outline()
         .h(px(if compact { 44. } else { 36. }))
         .w_full()
-        .px(px(10.))
+        .px(px(8.))
         .gap(px(8.))
         .child(icon(kind.icon(), 16.))
         .child(label(kind))
         .child(spacer())
         .child(icon("chevron-down", 14.))
-        .dropdown_menu_with_anchor(Anchor::TopLeft, move |menu, w, _| {
+        .choice_menu(move |menu, w, _| {
             let mut menu = menu
                 .accessibility_label("Field type")
-                .min_w(px(208.))
                 .scrollable(true)
                 .max_h((w.viewport_size().height - px(96.)).clamp(px(100.), px(320.)));
             let choices: &[Kind] = if grouped {
@@ -62,6 +61,7 @@ impl Editor {
                 let editor = editor.clone();
                 menu = menu.item(
                     PopupMenuItem::new(label(choice))
+                        .icon(icon(choice.icon(), 16.).mr(px(4.)))
                         .checked(kind == choice)
                         .on_click(move |_, _, cx| {
                             let _ = editor.update(cx, |e, cx| {
@@ -163,8 +163,6 @@ impl Editor {
         let c = self.colors();
         let header = inspector::panel()
             .flex_none()
-            .border_b_1()
-            .border_color(c.line)
             .when(short, |s| s.pb(px(4.)).gap(px(4.)));
         let cancel = labeled(
             "studio-cancel",
@@ -190,13 +188,19 @@ impl Editor {
         let add = format!("Add {count} field{}", if count == 1 { "" } else { "s" });
         header
             .child(
-                LiveRegion::new(
-                    "studio-status",
-                    format!("Page {} · {count} of {total} included", self.page() + 1),
-                )
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(c.muted),
+                row()
+                    .justify_between()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(format!("Page {}", self.page() + 1)),
+                    )
+                    .child(
+                        LiveRegion::new("studio-status", format!("{count} of {total} included"))
+                            .text_color(c.muted),
+                    ),
             )
             .when(!short, |s| {
                 s.child(note(
@@ -287,11 +291,17 @@ impl Editor {
                                     .child(name.to_owned()),
                             )
                             .child(
-                                note(detail, c)
-                                    .truncate()
-                                    .when(active && !self.prefs.dark, |s| {
-                                        s.text_color(c.muted.blend(c.fg.alpha(0.1)))
-                                    }),
+                                row()
+                                    .gap(px(5.))
+                                    .min_w_0()
+                                    .child(icon(kind.icon(), 13.).text_color(c.muted))
+                                    .child(
+                                        note(detail, c)
+                                            .truncate()
+                                            .when(active && !self.prefs.dark, |s| {
+                                                s.text_color(c.muted.blend(c.fg.alpha(0.1)))
+                                            }),
+                                    ),
                             ),
                     );
                     let edit = button(

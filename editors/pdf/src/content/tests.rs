@@ -1,3 +1,4 @@
+mod capture;
 mod geometry;
 mod inventory;
 mod placement;
@@ -12,28 +13,32 @@ use gpui::{Entity, MouseButton, Pixels, Point};
 use skaf_pdf_engine::ContentTarget;
 
 pub(super) fn page_fixture(path: &str) -> Arc<Vec<u8>> {
-    use std::io::Write as _;
     let stream = format!("<< /Length {} >>\nstream\n{path}\nendstream", path.len());
-    let objects = [
+    pdf_fixture([
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
         "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 500 580] /Contents 4 0 R >>",
         &stream,
-    ];
+    ])
+}
+
+fn pdf_fixture<const N: usize>(objects: [&str; N]) -> Arc<Vec<u8>> {
+    use std::io::Write as _;
+    let entries = N + 1;
     let mut pdf = b"%PDF-1.4\n".to_vec();
-    let mut offsets = [0; 4];
+    let mut offsets = [0; N];
     for (index, object) in objects.into_iter().enumerate() {
         offsets[index] = pdf.len();
         write!(pdf, "{} 0 obj\n{object}\nendobj\n", index + 1).unwrap();
     }
     let xref = pdf.len();
-    write!(pdf, "xref\n0 5\n0000000000 65535 f \n").unwrap();
+    write!(pdf, "xref\n0 {entries}\n0000000000 65535 f \n").unwrap();
     for offset in offsets {
         writeln!(pdf, "{offset:010} 00000 n ").unwrap();
     }
     write!(
         pdf,
-        "trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        "trailer\n<< /Size {entries} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
     )
     .unwrap();
     Arc::new(pdf)

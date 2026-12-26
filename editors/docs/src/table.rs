@@ -12,8 +12,8 @@ use crate::{
     layout::{DocLayout, Page, Placed},
 };
 use serde_json::Value;
+use skaf_docs_engine::{CmdError, CmdResult, CommandSpec, cmd::table_style::set_edges};
 use std::collections::{BTreeMap, BTreeSet};
-use wordcraft_engine::{CmdError, CmdResult, CommandSpec, cmd::table_style::set_edges};
 
 pub(super) fn commands() -> [CommandSpec; 4] {
     [
@@ -27,8 +27,7 @@ pub(super) fn commands() -> [CommandSpec; 4] {
         .when(|session| {
             formatting_restricted(session).or_else(|| {
                 session
-                    .sel
-                    .focus
+                    .sel.drag.end
                     .path
                     .cell()
                     .is_none()
@@ -66,7 +65,8 @@ fn cell_formatting_restricted(session: &Session) -> Option<&'static str> {
     formatting_restricted(session).or_else(|| {
         session
             .sel
-            .focus
+            .drag
+            .end
             .path
             .cell()
             .is_none()
@@ -83,7 +83,7 @@ fn horizontal_align(session: &mut Session, params: &Value) -> CmdResult {
         Some("right") => Align::Right,
         _ => return Err(CmdError::Params("Expected left, center or right.".into())),
     };
-    let focus = &session.sel.focus;
+    let focus = &session.sel.drag.end;
     let story = focus.story;
     let (path, _, _) = focus
         .path
@@ -100,7 +100,7 @@ fn horizontal_align(session: &mut Session, params: &Value) -> CmdResult {
             continue;
         };
         for block in &mut cell.blocks {
-            if let Block::Para(para) = std::sync::Arc::make_mut(block) {
+            if let Block::Text(para) = std::sync::Arc::make_mut(block) {
                 para.props.align = Some(align);
             }
         }
@@ -125,9 +125,11 @@ fn border(params: &Value) -> Border {
     }
     Border {
         style,
-        width: params["width"].as_f64().unwrap_or(0.5).clamp(0.25, 6.) as f32,
         color: params["color"].as_str().and_then(Rgb::parse),
-        space: 0.,
+        metrics: From::from((
+            params["width"].as_f64().unwrap_or(0.5).clamp(0.25, 6.) as f32,
+            0.,
+        )),
     }
 }
 
@@ -151,7 +153,7 @@ fn set_cell_margin(session: &mut Session, params: &Value) -> CmdResult {
         .filter(|value| value.is_finite())
         .ok_or_else(|| CmdError::Params("A left or right margin is required.".into()))?
         .clamp(0., 144.) as f32;
-    let focus = &session.sel.focus;
+    let focus = &session.sel.drag.end;
     let story = focus.story;
     let (path, row, cell) = focus
         .path
@@ -191,11 +193,12 @@ fn apply_borders(session: &mut Session, params: &Value) -> CmdResult {
     }
     let (path, _, _) = session
         .sel
-        .focus
+        .drag
+        .end
         .path
         .cell()
         .ok_or_else(|| CmdError::Disabled("Select a table.".into()))?;
-    let story = session.sel.focus.story;
+    let story = session.sel.drag.end.story;
     let table = session.doc.table_mut(story, &path)?;
     let mut borders = table.props.borders.unwrap_or_default();
     if matches!(kind, "inside" | "outside") {
@@ -212,10 +215,10 @@ fn apply_borders(session: &mut Session, params: &Value) -> CmdResult {
                 continue;
             };
             match kind {
-                "top" if r == 0 => borders.top = None,
-                "bottom" if r == last_row => borders.bottom = None,
-                "left" if c == 0 => borders.left = None,
-                "right" if c == last_cell => borders.right = None,
+                "top" if r == 0 => borders.outer[0] = None,
+                "bottom" if r == last_row => borders.outer[2] = None,
+                "left" if c == 0 => borders.outer[3] = None,
+                "right" if c == last_cell => borders.outer[1] = None,
                 "all" | "none" | "inside" | "outside" => cell.props.borders = None,
                 _ => {}
             }
@@ -248,10 +251,10 @@ impl Side {
 
     fn set(self, borders: &mut Borders, line: Border) {
         *match self {
-            Self::Top => &mut borders.top,
-            Self::Left => &mut borders.left,
-            Self::Bottom => &mut borders.bottom,
-            Self::Right => &mut borders.right,
+            Self::Top => &mut borders.outer[0],
+            Self::Left => &mut borders.outer[3],
+            Self::Bottom => &mut borders.outer[2],
+            Self::Right => &mut borders.outer[1],
         } = Some(line);
     }
 }
@@ -437,7 +440,7 @@ mod tests {
     }
 
     fn table(session: &Session) -> &Table {
-        let focus = &session.sel.focus;
+        let focus = &session.sel.drag.end;
         let (path, _, _) = focus.path.cell().unwrap();
         session.doc.table(focus.story, &path).unwrap()
     }
@@ -513,19 +516,27 @@ mod tests {
         let outside = json!({"kind":"outside","style":"dotted","width":2.,"color":"821048"});
         session.run("table.applyBorders", &outside).unwrap();
         let borders = table(&session).props.borders.unwrap();
-        assert_eq!(borders.left, Some(border(&outside)));
-        assert_eq!(borders.inside_v, Some(Border::default()));
+        assert_eq!(borders.outer[3], Some(border(&outside)));
+        assert_eq!(borders.seams[1], Some(Border::default()));
 
         session.run("table.selectRow", &json!({})).unwrap();
         let all = json!({"kind":"all","style":"double"});
         session.run("table.applyBorders", &all).unwrap();
         assert_eq!(table(&session).props.borders, Some(borders));
         assert_eq!(
-            table(&session).rows[0].cells[0].props.borders.unwrap().top,
+            table(&session).rows[0].cells[0]
+                .props
+                .borders
+                .unwrap()
+                .outer[0],
             Some(border(&all))
         );
         assert_eq!(
-            table(&session).rows[1].cells[0].props.borders.unwrap().left,
+            table(&session).rows[1].cells[0]
+                .props
+                .borders
+                .unwrap()
+                .outer[3],
             None
         );
         session.run("edit.undo", &json!({})).unwrap();
@@ -539,7 +550,7 @@ mod tests {
         session.run("table.rowHeight", &json!({"height":36.}))?;
         let pen = json!({"kind":"all","style":"dashed","width":1.5,"color":"336699"});
         session.run("table.applyBorders", &pen)?;
-        let (path, ..) = session.sel.focus.path.cell().unwrap();
+        let (path, ..) = session.sel.drag.end.path.cell().unwrap();
         let (handle, _) = crate::table_mouse::caret_handles(
             &session.layout(),
             &session.doc,
@@ -561,7 +572,7 @@ mod tests {
         assert!(table.props.float.is_some());
         assert_eq!(table.grid[0], 100.);
         assert_eq!(table.rows[0].props.height, Some(36.));
-        assert_eq!(table.props.borders.unwrap().top, Some(border(&pen)));
+        assert_eq!(table.props.borders.unwrap().outer[0], Some(border(&pen)));
         Ok(())
     }
 
@@ -595,8 +606,8 @@ mod tests {
         session.run("table.paintBorder", &pen).unwrap();
         assert_eq!(session.sel, selection);
         let cells = &table(&session).rows[0].cells;
-        assert_eq!(cells[0].props.borders.unwrap().right, Some(border(&pen)));
-        assert_eq!(cells[1].props.borders.unwrap().left, Some(border(&pen)));
+        assert_eq!(cells[0].props.borders.unwrap().outer[1], Some(border(&pen)));
+        assert_eq!(cells[1].props.borders.unwrap().outer[3], Some(border(&pen)));
         session.run("edit.undo", &json!({})).unwrap();
         assert_eq!(table(&session).rows[0].cells[1].props.borders, old);
     }

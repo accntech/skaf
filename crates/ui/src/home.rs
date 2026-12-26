@@ -241,8 +241,7 @@ impl Actions {
             )
             .child(self.new.w_full().h(px(36.)))
             .child(self.open.w_full().h(px(36.)))
-            .child(div().h(px(1.)).bg(c.line).my(px(10.)))
-            .child(self.combine.w_full().justify_start())
+            .child(self.combine.w_full().justify_start().mt(px(8.)))
     }
 
     pub fn compact_header(self, name: &'static str, phone: bool) -> Div {

@@ -123,7 +123,7 @@ pub(super) fn buttons(
             tab.session
                 .doc
                 .numbering
-                .level(n.num, i)
+                .level(n.num(), i)
                 .is_some_and(|level| {
                     level.style.is_some()
                         || level.legal

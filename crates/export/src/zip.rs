@@ -1,6 +1,6 @@
 //! Package writer. Keep the first failure sticky so a broken archive cannot
 //! reach the save dialog with a silently missing component.
-use craft_zip::{Compression, Writer};
+use skaf_docs_archive::{Compression, Writer};
 
 pub struct Zip(Option<Writer>);
 impl Default for Zip {

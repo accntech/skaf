@@ -86,10 +86,19 @@ fn selection_replaces_creation_and_keyboard_placement_can_be_resized(cx: &mut Te
             e.dispatch(Command::Studio(StudioAction::Place(Kind::Text)), w, cx)
         })
     });
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let placement = view.debug_bounds("studio-placement-panel").unwrap();
+    let center = view.debug_bounds("studio-center").unwrap();
+    let cancel = view.debug_bounds("studio-stop").unwrap();
+    assert!(placement.contains(&center.center()));
+    assert!(center.bottom() <= cancel.top());
+
     view.simulate_keystrokes("enter");
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("studio-detect").is_none());
     assert!(view.debug_bounds("studio-rename").is_some());
+    assert!(view.debug_bounds("studio-placement-panel").is_none());
+    assert!(view.debug_bounds("studio-properties-panel").is_some());
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let rect = |e: &Editor| {

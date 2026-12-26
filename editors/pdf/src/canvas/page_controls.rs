@@ -88,33 +88,33 @@ impl Editor {
     pub(crate) fn page_number_field(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
         let count = self.count();
         let digits = count.to_string().len().max(2);
-        ui::field(&self.page_input, self.page_target(cx).is_none(), |input| {
-            ui::input_height(
-                ui::numeric_input(input),
-                px(if compact { 38. } else { 26. }),
-            )
-            .aria_label(format!("Page number, 1 to {count}"))
-            .text_center()
-            .text_size(px(13.))
-            .font_weight(FontWeight::MEDIUM)
-            .line_height(px(19.))
-            .py_0()
-            .px(px(4.))
-        })
-        .id("jump")
-        .debug_selector(|| "jump".into())
-        .w(px(14. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
-        .mx(px(-2.))
-        // Select on the first press, before the text editor places its caret.
-        .capture_any_mouse_down(cx.listener(|s, ev: &MouseDownEvent, w, cx| {
-            if ev.button == MouseButton::Left && !s.page_input.focus_handle(cx).is_focused(w) {
-                s.dispatch(Command::GoToPage, w, cx);
-                w.prevent_default();
-                cx.stop_propagation();
-            }
-        }))
-        .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-        .tooltip(|_, cx| ui::tooltip("Go to page", cx))
+        let current = self.page_target(cx).unwrap_or_else(|| self.page());
+        ui::NumberControl::new(&self.page_input, format!("Page number, 1 to {count}"), "")
+            .invalid(self.page_target(cx).is_none())
+            .height(px(if compact { 38. } else { 26. }))
+            .configure(|input| {
+                input
+                    .text_center()
+                    .font_weight(FontWeight::MEDIUM)
+                    .px(px(4.))
+            })
+            .digits_only()
+            .on_first_press(cx.listener(|editor, _, w, cx| {
+                editor.dispatch(Command::GoToPage, w, cx);
+            }))
+            .selectors("page-increase", "page-decrease")
+            .step_enabled(current + 1 < count, current > 0)
+            .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                let next = current.saturating_add_signed(*direction as isize);
+                editor.dispatch(Command::ScrollToPage(next), w, cx);
+            }))
+            .build()
+            .id("jump")
+            .debug_selector(|| "jump".into())
+            .w(px(36. + 8. * digits as f32 + 2. * ui::FIELD_GUTTER))
+            .mx(px(-2.))
+            .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+            .tooltip(|_, cx| ui::tooltip("Go to page", cx))
     }
 
     fn page_toolbar_grip(
@@ -159,7 +159,7 @@ impl Editor {
                     cx.notify();
                 }),
             )
-            .child(icon("move", 16.))
+            .child(icon("drag-handle", 16.))
     }
 
     pub(crate) fn page_toolbar_frame(
@@ -244,7 +244,7 @@ impl Editor {
         // Each extra digit needs space in both the page field and the total.
         let extra_width = px(16. * (digits - 2) as f32);
         let width = viewport.size.width - extra_width;
-        let compact = width < px(if focus { 500. } else { 568. });
+        let compact = width < px(if focus { 500. } else { 590. });
         let show_fit = width >= px(if focus { 400. } else { 410. });
         let fit = self
             .active

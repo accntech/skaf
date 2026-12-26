@@ -1,9 +1,5 @@
 //! Type a paragraph value or scrub its label. Each gesture commits at most once.
 use super::*;
-use gpui_component::{
-    Sizable as _, Size,
-    input::{MoveDown, MoveUp},
-};
 use skaf_docs::doc::{props::LineSpacing, resolve::ResolvedPara};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,7 +13,7 @@ enum Measure {
 impl Measure {
     fn unit(self) -> &'static str {
         match self {
-            Self::Multiple => "",
+            Self::Multiple => "×",
             _ => "pt",
         }
     }
@@ -48,8 +44,14 @@ struct Setting {
 fn line_setting(line: LineSpacing) -> (Setting, f32) {
     let (measure, key, label, value) = match line {
         LineSpacing::Multiple(n) => (Measure::Multiple, "value", "Line spacing", n),
-        LineSpacing::AtLeast(n) => (Measure::AtLeast, "atLeast", "Line (at least)", n),
-        LineSpacing::Exactly(n) => (Measure::Exactly, "exactly", "Line (exact)", n),
+        LineSpacing::Physical {
+            length: n,
+            exact: false,
+        } => (Measure::AtLeast, "atLeast", "Line (at least)", n),
+        LineSpacing::Physical {
+            length: n,
+            exact: true,
+        } => (Measure::Exactly, "exactly", "Line (exact)", n),
     };
     (
         Setting {
@@ -100,6 +102,7 @@ impl Edit {
 }
 
 pub(in crate::word) struct ParagraphInputs {
+    pub(in crate::word) collapsed: std::collections::HashSet<&'static str>,
     fields: [Entity<InputState>; 3],
     settings: Cell<[Setting; 3]>,
     edit: Option<Edit>,
@@ -161,6 +164,7 @@ impl ParagraphInputs {
         });
         Self {
             fields,
+            collapsed: ["word-format-pagination"].into(),
             settings: Cell::new(settings),
             edit: None,
         }
@@ -190,14 +194,7 @@ impl ParagraphInputs {
             setting.control(field, editor, cx)
         };
         col()
-            .gap(px(5.))
-            .pt(px(3.))
-            .child(
-                div()
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Spacing"),
-            )
+            .gap(px(6.))
             .child(control(before))
             .child(control(after))
             .child(control(line))
@@ -404,54 +401,14 @@ impl Setting {
         let Some(value) = self.measure.parse(&field.read(cx).value()) else {
             return false;
         };
-        let (min, max, _) = self.measure.bounds();
-        let next = (value + direction).clamp(min, max);
+        let (min, max, increment) = self.measure.bounds();
+        let next = (value + direction * increment).clamp(min, max);
         let text = ((next * 10000.).round() / 10000.).to_string();
         field.update(cx, |input, cx| {
             input.set_value(text, w, cx);
             input.select_all(w, cx);
         });
         true
-    }
-
-    fn steppers(
-        self,
-        field: &Entity<InputState>,
-        enabled: bool,
-        c: Colors,
-        cx: &Context<Editor>,
-    ) -> Div {
-        let button = |action: &'static str, icon: &'static str, direction: f64| {
-            let field = field.clone();
-            row()
-                .id((action, field.entity_id()))
-                .debug_selector(move || format!("{}-{action}", self.id))
-                .role(Role::Button)
-                .aria_disabled(!enabled)
-                .aria_label(format!("{action} {}", self.label))
-                .justify_center()
-                .w(px(24.))
-                .h(px(15.))
-                .rounded(px(4.))
-                .child(ui::icon(icon, 13.))
-                .when(enabled, |button| {
-                    button
-                        .cursor_pointer()
-                        .hover(move |s| s.bg(c.hover).text_color(c.accent))
-                        .on_mouse_down(MouseButton::Left, |_, w, cx| {
-                            w.prevent_default();
-                            cx.stop_propagation();
-                        })
-                        .on_click(cx.listener(move |editor, _, w, cx| {
-                            editor.step_paragraph_number(&field, self, direction, w, cx);
-                            cx.stop_propagation();
-                        }))
-                })
-        };
-        col()
-            .flex_none()
-            .child(button("increase", "chevron-up", 1.))
-            .child(button("decrease", "chevron-down", -1.))
     }
 
     fn control(self, field: &Entity<InputState>, editor: &Editor, cx: &Context<Editor>) -> Div {
@@ -465,40 +422,30 @@ impl Setting {
             _ => None,
         };
         let label = match self.measure {
-            Measure::AtLeast => "Line spacing, at least, in points".into(),
-            Measure::Exactly => "Line spacing, exactly, in points".into(),
-            Measure::Multiple => "Line spacing, multiple".into(),
-            _ => format!("{} ({unit})", self.label),
+            Measure::AtLeast => "Line spacing, at least",
+            Measure::Exactly => "Line spacing, exactly",
+            Measure::Multiple => "Line spacing, multiple",
+            Measure::Points => self.label,
         };
-        let input = ui::field(field, invalid, |input| {
-            input_height(
-                input
-                    .disabled(!enabled)
-                    .aria_label(label)
-                    // A suffix takes its trailing padding from the input size.
-                    .when(detail.is_some(), |input| input.xsmall())
-                    .px(px(8.))
-                    .gap(px(2.))
-                    .text_size(px(13.))
-                    .on_paste(|item, _, _| {
-                        item.text()
-                            .is_some_and(|text| text.contains(['\n', '\r', '\t']))
-                    })
-                    .when(!unit.is_empty(), |input| {
-                        input.suffix(
-                            row()
-                                .gap(px(2.))
-                                .child(div().text_size(px(11.)).text_color(c.muted).child(unit))
-                                .when(detail.is_some(), |suffix| {
-                                    suffix
-                                        .mr(px(1.) - Size::XSmall.input_px())
-                                        .child(self.steppers(field, enabled, c, cx))
-                                }),
-                        )
-                    }),
-                px(32.),
+        let step_field = field.clone();
+        let input = ui::NumberControl::new(field, label, unit)
+            .invalid(invalid)
+            .enabled(enabled)
+            .height(px(32.))
+            .selectors(
+                format!("{}-increase", self.id),
+                format!("{}-decrease", self.id),
             )
-        });
+            .configure(|input| {
+                input.on_paste(|item, _, _| {
+                    item.text()
+                        .is_some_and(|text| text.contains(['\n', '\r', '\t']))
+                })
+            })
+            .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                editor.step_paragraph_number(&step_field, self, *direction, w, cx);
+            }))
+            .build();
         let scrub = field.clone();
         let target = field.clone();
         let keyboard = field.clone();
@@ -512,6 +459,7 @@ impl Setting {
                     .when_some(detail, |label, (_, icon)| {
                         label.gap(px(6.)).child(ui::icon(icon, 18.))
                     })
+                    .text_color(c.muted)
                     .id(("paragraph-label", field.entity_id()))
                     .debug_selector(move || format!("{}-label", self.id))
                     .when(enabled, |label| {
@@ -565,19 +513,6 @@ impl Setting {
                             w.focus(&editor.focus, cx);
                         }
                     }))
-                    .when(detail.is_some() && enabled, |wrapper| {
-                        let up = field.clone();
-                        let down = field.clone();
-                        wrapper
-                            .capture_action(cx.listener(move |editor, _: &MoveUp, w, cx| {
-                                editor.step_paragraph_number(&up, self, 1., w, cx);
-                                cx.stop_propagation();
-                            }))
-                            .capture_action(cx.listener(move |editor, _: &MoveDown, w, cx| {
-                                editor.step_paragraph_number(&down, self, -1., w, cx);
-                                cx.stop_propagation();
-                            }))
-                    })
                     .capture_key_down(cx.listener(move |editor, event: &KeyDownEvent, w, cx| {
                         if !keyboard.focus_handle(cx).is_focused(w) {
                             return;

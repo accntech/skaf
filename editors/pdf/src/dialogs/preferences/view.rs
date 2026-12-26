@@ -86,7 +86,7 @@ impl Setup {
                         .h(px(36.))
                         .w(trigger_width)
                         .flex_none()
-                        .px(px(10.))
+                        .px(px(8.))
                         .child(
                             row()
                                 .w_full()
@@ -94,7 +94,7 @@ impl Setup {
                                 .child(title)
                                 .child(icon("chevron-down", 15.)),
                         )
-                        .dropdown_menu_with_anchor(Anchor::TopLeft, move |mut menu, _, _| {
+                        .choice_menu(move |mut menu, _, _| {
                             menu = menu
                                 .accessibility_label("Settings section")
                                 .min_w(trigger_width)

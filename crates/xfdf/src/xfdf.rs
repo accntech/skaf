@@ -1,12 +1,12 @@
 use super::common::{
-    MAX_DEPTH, arr, check_form_xml_depth, csv, el_text, esc, hex, n, nums_of, parse_form_xml, parse_hex, quad_has_area, rect_strict, text_of,
+    MAX_DEPTH, arr, attr, check_form_xml_depth, csv, el_text, esc, hex, n, nums_of, parse_form_xml, parse_hex, quad_has_area, rect_strict, text_of,
     walk_xfdf,
 };
-use super::*;
-use craft_xfdf::grammar::{
-    AnnotFormat, BorderStyle, CaretSymbol, SUBTYPES, format_flags, format_pairs, pairs, parse_flags, parse_format_attrs, rich_plain,
-    rich_text_element, standalone, with_comment_nodes, write_format_attrs,
+use super::wire::{
+    AnnotFormat, BorderStyle, CaretSymbol, format_flags, format_pairs, pairs, parse_flags, parse_format_attrs, rich_plain, rich_text_element,
+    standalone, with_comment_nodes, write_format_attrs,
 };
+use super::*;
 
 // ── export ──────────────────────────────────────────────────────────────────────────────────
 
@@ -453,10 +453,6 @@ fn xfdf_annots(doc: &Document, out: &mut String, which: Option<&[(usize, usize)]
         xfdf_annot_children(doc, out, dict, page, appearance.then_some(&mut appearance_budget));
         let _ = writeln!(out, "</{tag}>");
     });
-}
-
-fn attr(output: &mut String, name: &str, value: &str) {
-    let _ = write!(output, " {name}=\"{}\"", esc(value));
 }
 
 fn numeric_attr(output: &mut String, name: &str, values: &[f64]) {

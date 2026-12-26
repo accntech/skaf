@@ -45,6 +45,7 @@ impl Editor {
                 .flex_1()
                 .min_w_0()
                 .px_0()
+                .h(px(32.))
                 .justify_center()
                 .child(icon(t.icon(), 16.))
             },
@@ -53,37 +54,38 @@ impl Editor {
 
     pub(crate) fn qr_panel(&self, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let hint = "Click the page to add a QR code, or click a code to edit its text or URL. Drag a corner to resize or the round handle to rotate. Hold Shift to snap to 15°. Press Enter to save or Escape to cancel.";
-        inspector::panel()
-            .flex_none()
+        let hint = "Click the page to add a QR code, or click a code to edit its text or URL. Press Enter to save or Escape to cancel.";
+        let content = col().gap(px(6.)).child(
+            div()
+                .text_size(px(12.))
+                .line_height(px(17.))
+                .text_color(c.muted)
+                .child(hint),
+        );
+        crate::ui::section_list()
             .text_size(px(13.))
-            .child(self.markup_tool_strip(cx))
-            .child(
-                row()
-                    .gap(px(7.))
-                    .child(icon("qr-code", 18.))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("QR code")),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(c.muted)
-                    .child(hint),
-            )
+            .child(div().px(px(6.)).child(self.markup_tool_strip(cx)))
+            .child(self.pdf_group("pdf-qr-content", "QR code", content, cx))
             .when(self.content.is_editing(), |p| {
                 p.child(self.content_panel(cx))
             })
             .when(self.comment.is_none(), |p| {
                 p.child(
-                    labeled(
-                        "qr-png",
-                        "download",
-                        "Create PNG…",
-                        Command::Ask(Form::QrCode),
+                    self.pdf_group(
+                        "pdf-qr-actions",
+                        "Quick actions",
+                        col().child(
+                            labeled(
+                                "qr-png",
+                                "download",
+                                "Create PNG…",
+                                Command::Ask(Form::QrCode),
+                                cx,
+                            )
+                            .outline(),
+                        ),
                         cx,
-                    )
-                    .outline(),
+                    ),
                 )
             })
     }
@@ -99,7 +101,6 @@ impl Editor {
             .iter()
             .find(|(t, _)| *t == tool)
             .map_or("Markup", |(_, s)| *s);
-        let line = || div().flex_none().h(px(1.)).w_full().bg(c.line);
         let hint = match tool {
             Tool::Highlight => "Drag across text to highlight it.",
             Tool::Underline => "Drag across text to underline it.",
@@ -112,16 +113,23 @@ impl Editor {
             }
             _ => "Click the page and type. Press Enter to add the note or Escape to cancel.",
         };
-        let mut panel = inspector::panel().flex_none().text_size(px(13.));
+        let mut panel = crate::ui::section_list().text_size(px(13.));
         if !existing {
-            panel = panel.child(self.markup_tool_strip(cx));
+            panel = panel.child(div().px(px(6.)).child(self.markup_tool_strip(cx)));
         }
         panel = panel.child(
             row()
                 .gap(px(7.))
-                .pb(px(3.))
+                .px(px(6.))
+                .h(px(38.))
                 .child(i.mark_preview())
-                .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(
+                    div()
+                        .min_w_0()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(title),
+                )
                 .child(spacer())
                 .when_some(i.target.as_ref(), |r, t| {
                     r.child(
@@ -141,91 +149,116 @@ impl Editor {
                             }),
                         )
                         .tip("Reset tool settings")
-                        .size(px(27.))
+                        .size(px(32.))
                         .child(icon("rotate-ccw", 15.)),
                     )
                 }),
         );
         if tool == Tool::Note {
-            panel = panel.child(i.note_controls(c, cx));
+            panel = panel
+                .child(self.pdf_group(
+                    "pdf-note-appearance",
+                    "Icon and appearance",
+                    i.note_controls(c, cx),
+                    cx,
+                ))
+                .child(self.pdf_group("pdf-note-printing", "Printing", i.note_printing(c, cx), cx));
         } else {
+            let mut appearance = col().gap(px(6.));
             if tool == Tool::Underline {
-                panel = panel.child(row().justify_between().child("Style").child(
-                    underline::picker(
-                        underline::Trigger::Inspector,
-                        i.current.underline,
-                        cx,
-                        |e, style, w, cx| {
-                            if e.markup
-                                .inspector
-                                .as_ref()
-                                .is_some_and(|i| i.tool == Tool::Underline)
-                            {
-                                e.change_markup(|a| a.underline = style, w, cx);
-                                w.focus(&e.focus, cx);
-                            }
-                        },
-                    ),
-                ));
+                appearance =
+                    appearance.child(row().justify_between().gap(px(6.)).child("Style").child(
+                        underline::picker(
+                            underline::Trigger::Inspector,
+                            i.current.underline,
+                            cx,
+                            |e, style, w, cx| {
+                                if e.markup
+                                    .inspector
+                                    .as_ref()
+                                    .is_some_and(|i| i.tool == Tool::Underline)
+                                {
+                                    e.change_markup(|a| a.underline = style, w, cx);
+                                    w.focus(&e.focus, cx);
+                                }
+                            },
+                        ),
+                    ));
             }
-            let amount = if tool.has_stroke() {
-                Property::Width
-            } else {
-                Property::Opacity
-            };
-            panel = panel.child(
+            appearance = appearance.child(
                 row()
                     .gap(px(8.))
-                    .child(i.number_control(Number::Style(amount), c, cx))
+                    .child(div().text_size(px(12.)).text_color(c.muted).child("Color"))
                     .child(i.ink_picker(c, cx)),
             );
             if tool == Tool::Highlight {
-                // Keep the one-click presets in place when showing the hex editor.
-                panel = panel
+                appearance = appearance
                     .child(i.highlight_colors(c, cx))
                     .when(i.open_colors == Some(Property::Color), |p| {
                         p.child(i.hex_field(Property::Color, c, cx))
                     });
             } else if i.open_colors == Some(Property::Color) {
-                panel = panel.child(i.color_palette(Property::Color, c, cx));
+                appearance = appearance.child(i.color_palette(Property::Color, c, cx));
             }
-            if tool.has_stroke() {
-                panel = panel.child(i.number_row(Property::Opacity, c, cx));
-            }
+            appearance = appearance
+                .when(tool.has_stroke(), |p| {
+                    p.child(i.number_row(Property::Width, cx))
+                })
+                .child(i.number_row(Property::Opacity, cx));
+            let section_id = match tool {
+                Tool::Highlight => "pdf-highlight-appearance",
+                Tool::Underline => "pdf-underline-appearance",
+                Tool::Box => "pdf-rectangle-stroke",
+                Tool::Sign => "pdf-signature-stroke",
+                _ => "pdf-ink-stroke",
+            };
+            panel = panel.child(self.pdf_group(
+                section_id,
+                if tool.has_stroke() {
+                    "Stroke"
+                } else {
+                    "Appearance"
+                },
+                appearance,
+                cx,
+            ));
             if tool == Tool::Box {
-                panel = panel
+                let fill = col()
+                    .gap(px(6.))
                     .child(i.fill_picker(c, cx))
                     .when(i.open_colors == Some(Property::Fill), |p| {
                         p.child(i.color_palette(Property::Fill, c, cx))
                     })
                     .when(i.current.style.fill.is_some(), |p| {
-                        p.child(i.number_row(Property::FillOpacity, c, cx))
+                        p.child(i.number_row(Property::FillOpacity, cx))
                     });
+                panel = panel.child(self.pdf_group("pdf-rectangle-fill", "Fill", fill, cx));
                 if !existing
                     || self
                         .markup
                         .size_fields()
                         .is_some_and(|s| s.frame.rectangle.is_some())
                 {
-                    panel = panel.child(line()).child(i.corner_controls(c, cx));
+                    panel = panel.child(self.pdf_group(
+                        "pdf-rectangle-corners",
+                        "Corners",
+                        i.corner_controls(c, cx),
+                        cx,
+                    ));
                 }
             }
             if let Some(size) = self.markup.size_fields() {
-                panel = panel.child(line()).child(size.controls(c, cx));
+                panel = panel.child(self.pdf_group(
+                    "pdf-markup-size",
+                    "Size",
+                    size.controls(c, cx),
+                    cx,
+                ));
             }
         }
-        if existing {
-            panel
-        } else {
-            panel
-                .child(line())
-                .child(
-                    div()
-                        .text_color(c.muted)
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .child(hint),
-                )
+        if !existing {
+            let actions = col()
+                .gap(px(6.))
                 .when(tool == Tool::Sign, |p| {
                     p.child(
                         labeled(
@@ -235,7 +268,8 @@ impl Editor {
                             Command::StaticCopy,
                             cx,
                         )
-                        .outline(),
+                        .outline()
+                        .text_size(px(12.)),
                     )
                 })
                 .child(
@@ -247,8 +281,20 @@ impl Editor {
                         cx,
                     )
                     .outline(),
+                );
+            panel = panel
+                .child(
+                    div()
+                        .px(px(6.))
+                        .py(px(8.))
+                        .text_color(c.muted)
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .child(hint),
                 )
+                .child(self.pdf_group("pdf-markup-actions", "Quick actions", actions, cx));
         }
+        panel
     }
 }
 
@@ -384,7 +430,7 @@ impl Inspector {
             panel_control(
                 ("color-preset", color as usize),
                 name,
-                selected,
+                false,
                 c,
                 cx,
                 move |s, w, cx| {
@@ -396,19 +442,9 @@ impl Inspector {
             .flex_1()
             .min_w_0()
             .px_0()
+            .h(px(32.))
             .justify_center()
-            .child(
-                row()
-                    .justify_center()
-                    .size(px(19.))
-                    .rounded(px(5.))
-                    .border_1()
-                    .border_color(rgba(0x0000001a))
-                    .bg(rgb(color))
-                    .when(selected, |sw| {
-                        sw.child(icon("check", 14.).text_color(rgb(0x141414)))
-                    }),
-            )
+            .child(inspector::palette_swatch(rgb(color), px(22.), selected))
         }))
     }
 }

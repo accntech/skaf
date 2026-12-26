@@ -33,10 +33,23 @@ fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
         }
         view.simulate_resize(size(px(width), px(740.)));
         draw(&mut view);
+        let (print, save) = if active.0.is_some() {
+            ("print", "save")
+        } else {
+            ("word-print", "word-save")
+        };
+        let home = view.debug_bounds("home").unwrap();
+        let printer = view.debug_bounds(print).unwrap();
+        let disk = view.debug_bounds(save).unwrap();
+        assert_eq!(home.top(), printer.top());
+        assert_eq!(home.top(), disk.top());
+        assert!(home.right() <= printer.left() && printer.right() <= disk.left());
         click(&mut view, "home");
         assert!(view.debug_bounds("new").is_some());
         for id in [
             "home",
+            print,
+            save,
             "titlebar-document",
             "titlebar-tabs",
             "document-strip",

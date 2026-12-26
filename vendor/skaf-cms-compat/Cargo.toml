@@ -1,0 +1,15 @@
+[package]
+name = "craft-cms"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "ICC profile conversion for Skaf's application-managed printing"
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+moxcms = "0.8.2"

@@ -177,7 +177,7 @@ pub fn clip_html(text: &ClipText) -> (String, bool) {
                     '"' => html.push_str("&quot;"),
                     '&' => html.push_str("&amp;"),
                     '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => continue,
-                    c if c != '\t' && (c.is_control() || !craft_html::standalone::allowed(c)) => continue,
+                    c if c != '\t' && (c.is_control() || !crate::as_html::allowed(c)) => continue,
                     c => html.push(c),
                 }
                 repeat = matches!(c, ' ' | '\n');

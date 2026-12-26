@@ -41,18 +41,52 @@ opt-level = 1
 [profile.dev.package.skaf-pdf]
 opt-level = 1
 
+# Preserve the former dependency optimization level for the local Docs crates
+# to keep the desktop binary's unwind tables small.
+[profile.dev.package.skaf-docs-docbin]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-docx]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-engine]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-fonts]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-formats]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-geom]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-layout]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-model]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-pdf]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-proof]
+opt-level = 1
+
+[profile.dev.package.skaf-docs-render]
+opt-level = 1
+
 [profile.dev.package.hayro]
 opt-level = 3
 
-# Keep the rasterizer and writer revisions used by the PDF backend libraries.
+# Keep the rasterizer revisions used by the PDF backend libraries.
 [patch.crates-io]
-krilla = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-interpret = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-syntax = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro-jbig2 = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-hayro-cmap = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-hayro-postscript = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
+hayro-cmap = { path = "vendor/skaf-cmap-compat" }
+hayro-postscript = { path = "vendor/skaf-postscript-compat" }
 lopdf = { path = "vendor/lopdf" }
 vello_common = { path = "vendor/vello_common" }
 vello_cpu = { path = "vendor/vello_cpu" }
@@ -70,16 +104,17 @@ nexaccess-atspi-proxies = { path = "vendor/.prepared/nexaccess-atspi-proxies" }
 accesskit_unix = { path = "vendor/.prepared/accesskit_unix" }
 
 [patch."https://github.com/storytold/craft-libs"]
-craft-i18n = { path = "vendor/.prepared/craft-i18n" }
+craft-stream-codecs = { path = "vendor/skaf-stream-codecs-compat" }
+craft-dds = { path = "vendor/skaf-dds-compat" }
+craft-jpeg = { path = "vendor/skaf-jpeg-compat" }
+craft-tiff = { path = "vendor/skaf-tiff-compat" }
+craft-host = { path = "vendor/skaf-print-jobs" }
+craft-plist = { path = "vendor/skaf-cups-plist" }
+craft-color = { path = "vendor/skaf-color-compat" }
+craft-color-transform = { path = "vendor/skaf-color-transform-compat" }
 craft-metadata = { path = "vendor/.prepared/craft-metadata" }
-craft-mime = { path = "vendor/.prepared/craft-mime" }
 craft-pdf = { path = "vendor/.prepared/craft-pdf" }
-
-[patch."https://github.com/storytold/wordcraft"]
-wordcraft-doc = { path = "vendor/.prepared/wordcraft-doc" }
-wordcraft-engine = { path = "vendor/.prepared/wordcraft-engine" }
-wordcraft-layout = { path = "vendor/.prepared/wordcraft-layout" }
-wordcraft-pdf = { path = "vendor/.prepared/wordcraft-pdf" }
+craft-xml = { path = "crates/docs-xml/compat" }
 
 [workspace]
 members = ["engines/*", "crates/*", "editors/*"]
@@ -96,6 +131,7 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)", 'cfg(feature, values("reader-schema"))'] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
@@ -114,6 +150,18 @@ skaf-pdf = { path = "editors/pdf" }
 skaf-docs = { path = "editors/docs" }
 skaf-sheets = { path = "editors/sheets" }
 skaf-slides = { path = "editors/slides" }
+skaf-docs-model = { path = "crates/docs-model" }
+skaf-docs-reader-model = { path = "crates/docs-model/reader" }
+skaf-docs-proof = { path = "crates/docs-proof" }
+skaf-docs-docbin = { path = "crates/docs-docbin" }
+skaf-docs-docx = { path = "crates/docs-docx" }
+skaf-docs-engine = { path = "engines/docs" }
+skaf-docs-fonts = { path = "crates/docs-fonts" }
+skaf-docs-formats = { path = "crates/docs-formats", default-features = false }
+skaf-docs-geom = { path = "crates/docs-geom" }
+skaf-docs-layout = { path = "crates/docs-layout" }
+skaf-docs-pdf = { path = "crates/docs-pdf" }
+skaf-docs-render = { path = "crates/docs-render" }
 skaf-pdf-engine = { path = "engines/pdf" }
 skaf-a11y = { path = "crates/a11y" }
 skaf-annot = { path = "crates/annot" }
@@ -142,26 +190,13 @@ skaf-testkit = { path = "crates/testkit" }
 skaf-xfa = { path = "crates/xfa" }
 skaf-xfdf = { path = "crates/xfdf" }
 
-craft = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29", default-features = false }
-craft-markdown = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-print = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-cms = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-zip = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-docpath = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-font-catalog = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29", default-features = false }
-craft-fonts-build = { version = "0.1.0", git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
+craft-cms = { path = "vendor/skaf-cms-compat" }
 craft-pdf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29", features = ["cos", "crypt", "filters", "fonts", "content"] }
-craft-rtf = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-html = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29", version = "0.1.0" }
-craft-xfa = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29", version = "0.1.0" }
-craft-xfdf = { git = "https://github.com/storytold/craft-libs", rev = "90f476e863c557a9016366d374eb111b09e04a29", version = "0.1.0" }
 craft-xml = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-image-codecs = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 craft-tiff = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-jpeg = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-docx = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-wordmodel = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
-craft-pptx = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
+craft-jpeg = { path = "vendor/skaf-jpeg-compat" }
 craft-prc = { git = "https://github.com/storytold/craft-libs", version = "0.1.0", rev = "90f476e863c557a9016366d374eb111b09e04a29" }
 hayro = "0.7.1"
 hayro-syntax = "0.7.2"

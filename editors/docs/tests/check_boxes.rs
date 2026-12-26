@@ -15,12 +15,12 @@ fn default_check_boxes_follow_text_size_and_keep_the_label_still() {
         para.format(0, para.len(), &|props| props.size = Some(size))
             .unwrap();
         let mut session = editor_session(doc);
-        session.sel.focus = Pos::body(0, "Review".len());
+        session.sel.drag.end = Pos::body(0, "Review".len());
         session
             .run("developer.checkBox", &json!({"checklist": true}))
             .unwrap();
         let control = session.doc.control_ranges(StoryRef::Body).remove(0);
-        let label = session.sel.focus.clone();
+        let label = session.sel.drag.end.clone();
         let before = session.layout().caret_on(&label, 0).unwrap();
 
         for checked in [false, true] {
@@ -45,7 +45,7 @@ fn default_check_boxes_follow_text_size_and_keep_the_label_still() {
             let bitmap = render::render_items(&session.doc, &items, area, 4., &opts);
             let rows = bitmap
                 .pixels
-                .chunks_exact(bitmap.width as usize * 4)
+                .chunks_exact(bitmap.width() as usize * 4)
                 .filter(|row| row.chunks_exact(4).any(|p| p[3] > 127 && p[0] < 128))
                 .count();
             let height = rows as f32 / 4.;
@@ -60,16 +60,10 @@ fn default_check_boxes_follow_text_size_and_keep_the_label_still() {
 #[test]
 fn checklist_replaces_only_the_current_bullet_and_preserves_selected_label() {
     let mut session = editor_session(Document::from_text("Café menu\nOther item"));
-    session.sel = Selection {
-        anchor: Pos::body(0, 0),
-        focus: Pos::body(1, "Other item".len()),
-    };
+    session.sel = Selection::new(Pos::body(0, 0), Pos::body(1, "Other item".len()));
     session.run("para.bullets", &json!({})).unwrap();
     let label = "Café menu";
-    let selected = Selection {
-        anchor: Pos::body(0, label.len()),
-        focus: Pos::body(0, 0),
-    };
+    let selected = Selection::new(Pos::body(0, label.len()), Pos::body(0, 0));
     session.sel = selected.clone();
     let before = session.doc.clone();
     let adjacent = before.para_at(&Pos::body(1, 0)).unwrap();
@@ -80,14 +74,14 @@ fn checklist_replaces_only_the_current_bullet_and_preserves_selected_label() {
     let first = session.doc.para_at(&Pos::body(0, 0)).unwrap();
     let second = session.doc.para_at(&Pos::body(1, 0)).unwrap();
     assert_eq!(second, adjacent);
-    assert_eq!(first.props.numbering.unwrap().num, 0);
+    assert_eq!(first.props.numbering.unwrap().num(), 0);
     assert_eq!(
         session.doc.shown_text(StoryRef::Body),
         "☐ Café menu\nOther item"
     );
     let (lo, hi) = session.sel.ordered();
     assert_eq!(&first.text[lo.off..hi.off], label);
-    assert_eq!(session.sel.focus, lo);
+    assert_eq!(session.sel.drag.end, lo);
 
     assert!(session.undo());
     assert_eq!(session.doc, before);
@@ -102,28 +96,25 @@ fn checklist_replaces_only_the_current_bullet_and_preserves_selected_label() {
 #[test]
 fn checklist_preserves_numbering_and_cross_paragraph_selection() {
     let mut session = editor_session(Document::from_text("First label\nOther item"));
-    session.sel = Selection {
-        anchor: Pos::body(0, 0),
-        focus: Pos::body(1, "Other item".len()),
-    };
+    session.sel = Selection::new(Pos::body(0, 0), Pos::body(1, "Other item".len()));
     session.run("para.numbering", &json!({})).unwrap();
-    let selection = Selection {
-        anchor: Pos::body(1, "Other".len()),
-        focus: Pos::body(0, "First ".len()),
-    };
+    let selection = Selection::new(Pos::body(1, "Other".len()), Pos::body(0, "First ".len()));
     session.sel = selection.clone();
     let before = session.doc.clone();
     session
         .run("developer.checkBox", &json!({"checklist": true}))
         .unwrap();
-    let first = session.doc.para_at(&selection.focus).unwrap();
-    assert_eq!(first.props, before.para_at(&selection.focus).unwrap().props);
+    let first = session.doc.para_at(&selection.drag.end).unwrap();
+    assert_eq!(
+        first.props,
+        before.para_at(&selection.drag.end).unwrap().props
+    );
     assert_eq!(
         session.doc.shown_text(StoryRef::Body),
         "First ☐ label\nOther item"
     );
-    assert_eq!(&first.text[session.sel.focus.off..], "label");
-    assert_eq!(session.sel.anchor, selection.anchor);
+    assert_eq!(&first.text[session.sel.drag.end.off..], "label");
+    assert_eq!(session.sel.drag.start, selection.drag.start);
 }
 
 #[test]
@@ -141,10 +132,7 @@ fn explicit_toggle_preserves_selection_after_symbols_with_different_byte_lengths
         .unwrap();
     let start = session.doc.end_of(StoryRef::Body).off - "receipt".len();
     let end = session.doc.end_of(StoryRef::Body).off;
-    session.sel = Selection {
-        anchor: Pos::body(0, start),
-        focus: Pos::body(0, end),
-    };
+    session.sel = Selection::new(Pos::body(0, start), Pos::body(0, end));
     let selected = session.sel.clone();
     let depth = session.undo_depth();
 
@@ -159,9 +147,9 @@ fn explicit_toggle_preserves_selection_after_symbols_with_different_byte_lengths
         range.control.kind,
         ControlKind::CheckBox { checked: true, .. }
     ));
-    let paragraph = session.doc.para_at(&session.sel.focus).unwrap();
+    let paragraph = session.doc.para_at(&session.sel.drag.end).unwrap();
     assert_eq!(
-        &paragraph.text[session.sel.anchor.off..session.sel.focus.off],
+        &paragraph.text[session.sel.drag.start.off..session.sel.drag.end.off],
         "receipt"
     );
     assert_eq!(session.undo_depth(), depth + 1);

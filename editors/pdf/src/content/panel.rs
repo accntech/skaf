@@ -81,13 +81,6 @@ impl Editor {
             return self.component_panel(cx);
         }
         let color = self.colors();
-        let title = |label: &str| {
-            div()
-                .pb(px(3.))
-                .text_size(px(13.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(label.to_owned())
-        };
         let line = |label: String| {
             div()
                 .text_size(px(12.))
@@ -101,13 +94,12 @@ impl Editor {
              press: fn(&mut Editor, &mut Window, &mut Context<Editor>)| {
                 ui::inspector::panel_control(id, label, false, color, cx, press)
                     .w_full()
-                    .h(px(31.))
+                    .h(px(32.))
                     .surface(color.bg, Some(color.line))
                     .child(label)
             };
-        let add_image = || Self::add_image_button("add-content-image", cx);
         let text_tool = matches!(self.tool, Tool::Text | Tool::EditText);
-        let mut side = ui::inspector::panel();
+        let mut side = crate::ui::section_list().text_size(px(13.));
         if let Some(selection) = self.content.locked {
             let heading = match selection.target {
                 ContentTarget::Text(_) => "Locked text",
@@ -115,71 +107,104 @@ impl Editor {
                 ContentTarget::Vector(_) => "Locked artwork",
             };
             return side
-                .when(text_tool, |p| p.child(self.text_mode_controls(cx)))
-                .child(title(heading))
-                .child(line("This lock applies in Skaf.".into()))
+                .when(text_tool, |p| {
+                    p.child(div().px(px(6.)).child(self.text_mode_controls(cx)))
+                })
                 .child(
-                    ui::labeled(
-                        "unlock-content",
-                        "lock-open",
-                        "Unlock",
-                        Command::SetContentLock(false),
+                    self.pdf_group(
+                        "pdf-content-locked",
+                        heading,
+                        col()
+                            .gap(px(6.))
+                            .child(line("This lock applies in Skaf.".into()))
+                            .child(
+                                ui::labeled(
+                                    "unlock-content",
+                                    "lock-open",
+                                    "Unlock",
+                                    Command::SetContentLock(false),
+                                    cx,
+                                )
+                                .outline()
+                                .enabled(self.doc().is_some_and(Document::allows_modification)),
+                            ),
                         cx,
-                    )
-                    .outline()
-                    .enabled(self.doc().is_some_and(Document::allows_modification)),
+                    ),
                 );
         }
         if self.content.loading {
-            return side
-                .child(title("Add image"))
-                .child(line("Loading the image preview…".into()))
-                .child(action("cancel-image-load", "Cancel", Self::cancel_draft));
+            return side.child(
+                self.pdf_group(
+                    "pdf-image-loading",
+                    "Add image",
+                    col()
+                        .gap(px(6.))
+                        .child(line("Loading the image preview…".into()))
+                        .child(action("cancel-image-load", "Cancel", Self::cancel_draft)),
+                    cx,
+                ),
+            );
         }
         match self.content.draft.as_ref() {
             Some(Draft::Text(draft)) => {
-                side = side.child(self.text_mode_controls(cx));
+                side = side.child(
+                    div()
+                        .px(px(6.))
+                        .pb(px(6.))
+                        .child(self.text_mode_controls(cx)),
+                );
                 if !self.text_drag_mode() {
                     return self.text_panel(side, draft, cx);
                 }
-                side = side
-                    .child(line(if draft.index.is_some() {
-                        "Drag the text box to move it. Press Delete to remove it.".into()
-                    } else {
-                        "Drag the text box to move it.".into()
-                    }))
-                    .children(self.text_draft_validation(draft, cx));
+                side = side.child(
+                    col()
+                        .px(px(6.))
+                        .children(self.text_draft_validation(draft, cx)),
+                );
             }
             Some(Draft::Image(draft)) => {
-                if !draft.qr_code {
-                    side = side.child(title(if matches!(draft.source, ImageSource::New { .. }) {
-                        "Add image"
-                    } else {
-                        "Edit artwork"
-                    }));
-                }
-                if draft.area.is_none() {
-                    side = side
+                let (section, heading) = match draft.source {
+                    ImageSource::New { .. } => ("pdf-image-placement", "Place image"),
+                    _ if draft.qr_code => ("pdf-qr-transform", "Transform"),
+                    ImageSource::Existing(PicturePlacement {
+                        target: PictureTarget::Vector(_),
+                        ..
+                    }) => ("pdf-artwork-transform", "Artwork transform"),
+                    _ => ("pdf-image-transform", "Image transform"),
+                };
+                let property = |label, value: String| {
+                    row()
+                        .justify_between()
+                        .h(px(26.))
+                        .text_size(px(12.))
+                        .child(div().text_color(color.muted).child(label))
+                        .child(value)
+                };
+                let transform = if let Some(area) = draft.area {
+                    let [width, height] = area.size;
+                    col()
+                        .child(property("Width", format!("{width:.1} pt")))
+                        .child(property("Height", format!("{height:.1} pt")))
+                        .when(draft.rotatable(), |group| {
+                            group.child(property("Rotation", format!("{:.1}°", area.angle)))
+                        })
+                        .child(line(if draft.rotatable() {
+                            "Drag the handles to resize or rotate.".into()
+                        } else {
+                            "Drag the corner handles to resize.".into()
+                        }))
+                } else {
+                    col()
+                        .gap(px(6.))
                         .child(line("Click to place or drag to set the size.".into()))
                         .child(action(
                             "place-image-center",
                             "Center on page",
                             Self::center_image,
-                        ));
-                } else if let Some(area) = draft.area {
-                    let [width, height] = area.size;
-                    side = side
-                        .child(line(format!("{width:.1} × {height:.1} pt")))
-                        .child(line(if draft.qr_code {
-                            "Use the arrow keys to move the code.".into()
-                        } else {
-                            "Drag or use arrow keys to move. Drag a corner to resize. Hold Shift to change proportions.".into()
-                        }))
-                        .when(draft.rotatable(), |p| p.child(line("Drag the round handle to rotate. Hold Shift to snap to 15°.".into())))
-                        .when(draft.committed().is_some(), |p| {
-                            p.child(line("Press Delete to remove the selected object.".into()))
-                        });
-                }
+                        ))
+                };
+                side = side.child(self.pdf_group(section, heading, transform, cx));
+                let mut status = col().gap(px(6.)).px(px(6.)).text_size(px(12.));
                 let fields = self.picture_overlaps(draft);
                 if fields > 0 {
                     let message = if fields == 1 {
@@ -187,14 +212,14 @@ impl Editor {
                     } else {
                         format!("{fields} form fields overlap this placement.")
                     };
-                    side = side.child(
+                    status = status.child(
                         div()
                             .text_size(px(12.))
                             .text_color(color.danger)
                             .child(message),
                     );
                 }
-                side = side
+                status = status
                     .when(draft.preview.checking, |p| {
                         p.child(line("Updating preview…".into()))
                     })
@@ -214,28 +239,20 @@ impl Editor {
                             ))
                         },
                     );
+                side = side.child(status);
             }
             None => {
-                side = side
-                    .child(
-                        row()
-                            .justify_between()
-                            .child(title("Edit page content"))
-                            .child(add_image()),
-                    )
-                    .when_else(
-                        text_tool,
-                        |p| p.child(self.text_mode_controls(cx)),
-                        |p| {
-                            p.child(action(
-                                "select-content-text",
-                                "Edit existing text",
-                                |editor, w, cx| {
-                                    editor.dispatch(Command::Mode(Tool::EditText), w, cx)
-                                },
-                            ))
-                        },
-                    );
+                let mut content = col().gap(px(6.)).when_else(
+                    text_tool,
+                    |p| p.child(self.text_mode_controls(cx)),
+                    |p| {
+                        p.child(action(
+                            "select-content-text",
+                            "Edit existing text",
+                            |editor, w, cx| editor.dispatch(Command::Mode(Tool::EditText), w, cx),
+                        ))
+                    },
+                );
                 // Page-specific hints would shift the tools below on every scroll
                 // across a page boundary and again when target discovery finishes.
                 let continuous = self.continuous();
@@ -256,7 +273,7 @@ impl Editor {
                             "Click text to edit or blank space to type. Drag across words to select them. Click away to finish editing."
                         }
                     };
-                    side = side.child(line(message.into()));
+                    content = content.child(line(message.into()));
                 } else if self.tool == Tool::EditImage {
                     let message = match self.inventory() {
                         None if !continuous => "Finding artwork…",
@@ -269,14 +286,17 @@ impl Editor {
                         }
                         _ => "Click an image, group or path to move or resize it.",
                     };
-                    side = side.child(line(message.into()));
+                    content = content.child(line(message.into()));
                 }
+                side = side.child(self.pdf_group(
+                    "pdf-content-selection",
+                    "Page content",
+                    content,
+                    cx,
+                ));
             }
         }
-        side.when(
-            self.tool != Tool::QrCode && self.content.draft.is_some(),
-            |side| side.child(add_image()),
-        )
+        side
     }
 
     fn text_mode_controls(&self, cx: &Context<Self>) -> Div {
@@ -295,6 +315,8 @@ impl Editor {
                 .debug_selector(move || id.into())
                 .aria_toggled(selected.into())
                 .flex_1()
+                .min_w_0()
+                .h(px(32.))
                 .justify_center()
                 .child(label)
             }),

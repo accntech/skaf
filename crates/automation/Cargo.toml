@@ -12,8 +12,6 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 skaf-pdf-engine.workspace = true
-# The framework, through its facade: `craft::atomic` for crash-safe writes.
-craft = { workspace = true, features = ["atomic"] }
 skaf-render.workspace = true
 skaf-organize.workspace = true
 craft-prc.workspace = true
@@ -21,3 +19,4 @@ skaf-prc-render.workspace = true
 serde_json.workspace = true
 sha2 = "0.11"
 tempfile = "3.27"
+skaf-docs-engine.workspace = true

@@ -1,4 +1,4 @@
-//! Wordcraft draws a paragraph's floating objects in relativeHeight order,
+//! Skaf Docs draws a paragraph's floating objects in relativeHeight order,
 //! separately in front of and behind the text. Inline objects remain in text order.
 use crate::{
     Session,
@@ -6,7 +6,7 @@ use crate::{
     object_selection,
 };
 use serde_json::{Value, json};
-use wordcraft_engine::{CmdError, CmdResult, CommandSpec};
+use skaf_docs_engine::{CmdError, CmdResult, CommandSpec};
 
 fn order(session: &Session) -> Option<(usize, Vec<usize>)> {
     let (pos, object) = object_selection(session)?;
@@ -50,7 +50,7 @@ fn reorder(session: &mut Session, params: &Value) -> CmdResult {
     if target != index {
         let off = stack.remove(index);
         stack.insert(target, off);
-        let at = &session.sel.focus;
+        let at = &session.sel.drag.end;
         let paragraph = session.doc.para_mut(at.story, &at.path)?;
         for (i, off) in stack.into_iter().enumerate() {
             let f = paragraph
@@ -127,7 +127,7 @@ mod tests {
 
     #[test]
     fn through_wrap_reflows_each_page_around_its_own_picture() -> anyhow::Result<()> {
-        let text = "Earlier text must stay clear of the anchored picture while pagination moves its paragraph. ".repeat(4);
+        let text = "Before the winter storms arrived, the crew photographed each of the buoys in the harbour. ".repeat(4);
         let mut s = editor_session(Document::from_text(&format!(
             "{}The anchor paragraph.",
             format!("{text}\n").repeat(7)

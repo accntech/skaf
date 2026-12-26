@@ -1,4 +1,5 @@
 use super::*;
+use skaf_ui::choice;
 
 impl Editor {
     fn inline_choice_rows(
@@ -9,6 +10,7 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let colors = self.colors();
+        let combo = options.state.kind == ChoiceKind::Combo;
         let name = if options.state.kind == ChoiceKind::Multiple {
             "Select one or more answers"
         } else {
@@ -19,6 +21,7 @@ impl Editor {
             .role(Role::ListBox)
             .aria_label(name)
             .track_scroll(&options.scroll)
+            .when(combo, |rows| rows.gap(choice::GAP))
             .overflow_y_scroll();
         if options.state.items.is_empty() {
             return rows.child(div().p(px(5.)).child("No choices in this PDF"));
@@ -38,19 +41,38 @@ impl Editor {
                     .without_pressed_fill()
                     .role(Role::ListBoxOption)
                     .aria_selected(selected)
-                    .surface(background, None)
-                    .rounded_none()
-                    .w_full()
+                    .when_else(
+                        combo,
+                        |row| {
+                            choice::option(row, selected, cx)
+                                .debug_selector(move || format!("inline-combo-row-{i}"))
+                                .when(highlighted, |row| {
+                                    row.surface(colors.hover, Some(colors.line))
+                                })
+                        },
+                        |row| {
+                            row.surface(background, None)
+                                .rounded_none()
+                                .w_full()
+                                .gap(px(4.))
+                                .px(px(5.))
+                                .text_size(font)
+                        },
+                    )
                     .h(row_height)
                     .items_center()
-                    .gap(px(4.))
-                    .px(px(5.))
-                    .text_size(font)
                     .when(options.state.kind == ChoiceKind::Multiple, |row| {
                         let symbol = if selected { "square-check" } else { "square" };
                         row.child(icon(symbol, f32::from(font)))
                     })
-                    .child(div().min_w_0().truncate().child(item.label.clone()))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .truncate()
+                            .child(item.label.clone()),
+                    )
+                    .when(combo, |row| row.child(choice::check(selected)))
                     .on_click(cx.listener(move |editor, _, w, cx| editor.inline_choice(i, w, cx))),
             );
         }
@@ -99,6 +121,7 @@ impl Editor {
         let heights = px(height);
         let cover = div()
             .id(("inline-form-field", active.index))
+            .debug_selector(|| "inline-form-field".into())
             .absolute()
             .left(px(x))
             .top(px(y))
@@ -168,14 +191,19 @@ impl Editor {
                                 div.capture_action(|_: &Copy, _, cx| cx.stop_propagation())
                                     .capture_action(|_: &Cut, _, cx| cx.stop_propagation())
                             })
-                            .child(input.render(label.clone(), heights - px(2.), font)),
+                            .child(input.render(
+                                label.clone(),
+                                heights - px(2.),
+                                font,
+                                choice_kind == Some(ChoiceKind::Combo),
+                            )),
                     );
                 } else if choice_kind == Some(ChoiceKind::Combo) {
                     content = content.child(
                         div()
                             .flex_1()
                             .min_w_0()
-                            .px(px(4.))
+                            .px(choice::TRIGGER_PADDING)
                             .text_size(font)
                             .truncate()
                             .child(answer.map_or_else(String::new, |row| row.label.clone())),
@@ -229,36 +257,42 @@ impl Editor {
             }
         }
 
+        let mut menu_below = false;
         if let Some(options) = active
             .options
             .as_ref()
             .filter(|o| o.state.kind == ChoiceKind::Combo && o.expanded)
         {
-            let rows = options.state.items.len().max(1) as f32 * MENU_ROW;
-            let desired = rows.min(MAX_MENU_HEIGHT) + 2.;
+            let count = options.state.items.len().max(1) as f32;
+            let rows = choice::ROW_HEIGHT * count + choice::GAP * (count - 1.);
+            let desired = f32::from(rows.min(px(MAX_MENU_HEIGHT)) + choice::INSET * 2.);
+            let gap = f32::from(choice::OFFSET);
             let available_below = page_height - bottom;
-            let above = available_below < desired && y > available_below;
+            let above = available_below < desired + gap && y > available_below;
+            menu_below = !above;
             let available = if above { y } else { available_below };
-            let height = desired.min(available - 2.).max(1.);
-            let top = if above { y - height - 2. } else { bottom + 2. };
-            let width = width.max(145.).min(page_width);
+            let height = desired.min(available - gap).max(1.);
+            let top = if above {
+                y - height - gap
+            } else {
+                bottom + gap
+            };
+            let menu_width = width.max(145.).min(page_width);
+            let left = (x - (menu_width - width)).clamp(0., page_width - menu_width);
             overlays.push(
-                div()
+                choice::panel(cx)
                     .id("inline-choice-popup")
+                    .debug_selector(|| "inline-choice-popup".into())
                     .absolute()
-                    .left(px(x.min(page_width - width)))
+                    .left(px(left))
                     .top(px(top))
-                    .w(px(width))
+                    .w(px(menu_width))
                     .h(px(height))
-                    .bg(c.bg)
-                    .border_1()
-                    .border_color(c.line)
-                    .rounded(px(4.))
-                    .shadow_md()
+                    .overflow_hidden()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, eat_press)
                     .child(skaf_ui::smooth_scroll_with(
-                        self.inline_choice_rows(options, px(12.), px(MENU_ROW), cx)
+                        self.inline_choice_rows(options, px(13.), choice::ROW_HEIGHT, cx)
                             .h_full(),
                         &options.scroll,
                     ))
@@ -274,15 +308,6 @@ impl Editor {
             .or_else(|| linked.map(|s| (s, false)))
         {
             let width = width.max(174.).min(page_width);
-            let menu_below = active.options.as_ref().is_some_and(|options| {
-                if options.state.kind != ChoiceKind::Combo || !options.expanded {
-                    return false;
-                }
-                let desired =
-                    (options.state.items.len().max(1) as f32 * MENU_ROW).min(MAX_MENU_HEIGHT) + 2.;
-                let below = page_height - bottom;
-                !(below < desired && y > below)
-            });
             let top = if !menu_below && bottom + 50. <= page_height {
                 bottom + 3.
             } else {

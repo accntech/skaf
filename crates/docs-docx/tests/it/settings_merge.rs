@@ -1,0 +1,139 @@
+//! Changes to one setting must not reset other settings or disconnect a data source.
+use super::{LINKS, Package, REL, WORD};
+use skaf_docs_model::{Document, Zoom, ZoomFit, interop::SETTINGS_ORIG};
+
+const PART: &str = "word/settings.xml";
+const SIDECAR: &str = "word/_rels/settings.xml.rels";
+const SOURCE: &str = "file:///__skaf_docs_missing_source__/letters.xlsx";
+const PROOF: &str = r#"<w:proofState w:spelling="clean" w:grammar="clean"/>"#;
+const VARS: &str = r#"<w:docVars><w:docVar w:name="ClauseSet" w:val="B"/></w:docVars>"#;
+const IDS: &str = r#"<w:rsids><w:rsidRoot w:val="00A1B2C3"/><w:rsid w:val="00A1B2C3"/></w:rsids>"#;
+const ZOOM: &str = r#"<w:zoom w:percent="120"/>"#;
+const TRACK: &str = "<w:trackRevisions/>";
+const MOVES: &str = "<w:doNotTrackMoves/>";
+
+fn import(scale: &str, moves: &str) -> (Document, String) {
+    let root = format!(
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n",
+            r#"<w:settings xmlns:w="{}" xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math" xmlns:r="{}" "#,
+            r#"xmlns:w15="http://schemas.microsoft.com/office/word/2012/wordml" xmlns:w14="http://schemas.microsoft.com/office/word/2010/wordml" "#,
+            r#"xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="w14 w15">"#
+        ),
+        WORD, REL
+    );
+    let mut content = format!(
+        r#"{root}{scale}<w:removePersonalInformation/><w:removeDateAndTime/>{PROOF}<w:mailMerge><w:mainDocumentType w:val="formLetters"/><w:dataSource r:id="letters"/></w:mailMerge>{TRACK}{moves}<w:defaultTabStop w:val="708"/><w:hyphenationZone w:val="425"/><w:characterSpacingControl w:val="doNotCompress"/><w:compat>"#
+    );
+    for (name, value) in [("compatibilityMode", 15), ("overrideTableStyleFontSizeAndJustification", 1), ("enableOpenTypeFeatures", 1)] {
+        content.push_str(&format!(r#"<w:compatSetting w:name="{name}" w:uri="http://schemas.microsoft.com/office/word" w:val="{value}"/>"#));
+    }
+    content.push_str(&format!(r#"</w:compat>{VARS}{IDS}<m:mathPr><m:mathFont m:val="Cambria Math"/><m:smallFrac m:val="0"/></m:mathPr><w:themeFontLang w:val="pl-PL"/><w:decimalSymbol w:val=","/><w:listSeparator w:val=";"/><w14:docId w14:val="1A2B3C4D"/></w:settings>"#));
+    let mut pkg = Package::new("<w:p><w:r><w:t>Invoice</w:t></w:r></w:p>");
+    pkg.relations(LINKS, &[("prefs", "settings", "settings.xml")]);
+    pkg.put(PART, content);
+    pkg.relations(SIDECAR, &[("letters", "mailMergeSource", SOURCE)]);
+    (pkg.open(), root)
+}
+
+fn ordered(settings: &str, tags: &[&str]) {
+    let mut rest = settings;
+    for &needle in tags {
+        rest = rest.split_once(needle).unwrap_or_else(|| panic!("expected {needle} in {rest}")).1;
+    }
+}
+
+fn stable(doc: &Document) -> Document {
+    let saved = Package::save(doc);
+    let text = saved.text(PART).to_owned();
+    let restored = saved.open();
+    assert_eq!(Package::save(&restored).text(PART), text);
+    restored
+}
+
+#[test]
+fn unmodelled_settings_survive_a_save_and_owned_ones_follow_the_model() {
+    let (mut doc, root) = import(ZOOM, "");
+    assert!(doc.settings.track_changes);
+    doc.settings.track_changes = false;
+    let saved = Package::save(&doc);
+    let text = saved.text(PART);
+    assert!(text.starts_with(&root));
+    assert!(!text.contains("trackRevisions"));
+    for token in [
+        ZOOM,
+        PROOF,
+        "w:name=\"overrideTableStyleFontSizeAndJustification\"",
+        "w:name=\"enableOpenTypeFeatures\"",
+        VARS,
+        IDS,
+        r#"<m:mathFont m:val="Cambria Math"/>"#,
+        r#"<m:smallFrac m:val="0"/>"#,
+        r#"<w:themeFontLang w:val="pl-PL"/>"#,
+        r#"<w:decimalSymbol w:val=","/>"#,
+        r#"<w:listSeparator w:val=";"/>"#,
+        r#"<w14:docId w14:val="1A2B3C4D"/>"#,
+        "compatibilityMode",
+        "removePersonalInformation",
+        "removeDateAndTime",
+    ] {
+        assert_eq!(text.matches(token).count(), 1, "{token}");
+    }
+    ordered(text, &["removePersonalInformation", "defaultTabStop", "<w:compat>", IDS]);
+    let prefs = saved.xml(PART);
+    let source = prefs.child("w:mailMerge").unwrap().child_attr("w:dataSource", "r:id").unwrap();
+    let links = saved.xml(SIDECAR);
+    let edge = links.elements().find(|e| e.attr("Id") == Some(source)).unwrap();
+    assert_eq!(edge.attr("Target"), Some(SOURCE));
+    assert_eq!(edge.attr("TargetMode"), Some("External"));
+    assert_eq!(edge.attr("Type").unwrap(), format!("{REL}/mailMergeSource"));
+    doc.settings.track_changes = true;
+    ordered(Package::save(&doc).text(PART), &[PROOF, TRACK, "defaultTabStop"]);
+    let mut private = stable(&doc);
+    private.settings.remove_personal_info = false;
+    private.settings.remove_date_time = false;
+    let result = Package::save(&private);
+    assert!(!result.text(PART).contains("removePersonalInformation"));
+    assert!(!result.text(PART).contains("removeDateAndTime"));
+}
+
+#[test]
+fn changed_zoom_survives_merged_settings_and_reads_back_as_page_width() {
+    for start in ["", ZOOM] {
+        let (mut doc, root) = import(start, "");
+        assert!(doc.passthrough.contains_key(SETTINGS_ORIG));
+        doc.settings.zoom = Some(Zoom::new(145, Some(ZoomFit::PageWidth)));
+        let file = Package::save(&doc);
+        let data = file.text(PART);
+        assert!(data.starts_with(&root));
+        assert_eq!(data.matches("<w:zoom ").count(), 1);
+        ordered(data, &[r#"<w:zoom w:val="bestFit" w:percent="145"/>"#, PROOF, VARS, IDS]);
+        assert_eq!(stable(&doc).settings.zoom, doc.settings.zoom);
+    }
+}
+
+#[test]
+fn settings_written_by_skaf_docs_keep_no_original() {
+    let opened = stable(&Document::new());
+    assert!(!opened.passthrough.contains_key(SETTINGS_ORIG));
+}
+
+#[test]
+fn do_not_track_moves_round_trips() {
+    let (mut doc, _) = import(ZOOM, MOVES);
+    assert!(!doc.settings.track_moves);
+    let saved = Package::save(&doc);
+    let data = saved.text(PART);
+    assert_eq!(data.matches(MOVES).count(), 1);
+    ordered(data, &[TRACK, MOVES, "<w:defaultTabStop", VARS]);
+    doc.settings.track_moves = true;
+    assert!(!Package::save(&doc).text(PART).contains("doNotTrackMoves"));
+    assert!(import(ZOOM, r#"<w:doNotTrackMoves w:val="false"/>"#).0.settings.track_moves);
+    let mut plain = Document::new();
+    assert!(plain.settings.track_moves);
+    assert!(!Package::save(&plain).text(PART).contains("doNotTrackMoves"));
+    plain.settings.track_moves = false;
+    let plain = Package::save(&plain);
+    assert!(plain.text(PART).contains(MOVES));
+    assert!(!plain.open().settings.track_moves);
+}

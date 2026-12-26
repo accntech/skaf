@@ -1,43 +1,46 @@
 use super::*;
 
 impl Editor {
-    pub(crate) fn review_controls(&self, can_annotate: bool, cx: &Context<Self>) -> Div {
+    pub(crate) fn review_controls(
+        &self,
+        can_annotate: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = self.colors();
         let author = self.prefs.annotation_author();
         let editor = cx.weak_entity();
         let selected = self.review.kind;
-        let scope = row()
-            .flex_1()
-            .p(px(3.))
-            .squircle(px(9.), c.footer)
-            .children(
-                ["All pages", "This page"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, label)| {
-                        let current = i == 1;
-                        let on = self.review.current == current;
-                        action_button(
-                            ("scope", i),
-                            label,
-                            cx.listener(move |s, _, _, cx| {
-                                s.review.current = current;
-                                cx.notify();
-                            }),
-                        )
-                        .flex_1()
-                        .h(px(28.))
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(c.muted)
-                        .selected(on)
-                        .when(on, |b| b.outline().text_color(c.fg))
-                        .child(label)
-                    }),
-            );
+        let triggers = ["All pages", "This page"].map(|label| {
+            let current = label == "This page";
+            action_button(
+                ("scope", usize::from(current)),
+                label,
+                cx.listener(move |s, _, _, cx| {
+                    s.review.current = current;
+                    cx.notify();
+                }),
+            )
+            .text_size(px(12.))
+            .child(label)
+        });
+        let scope = ui::tabs::segmented(
+            (
+                "pdf-comments-scope",
+                self.active.map_or(0, |id| id.0 as usize),
+            ),
+            "Comment scope",
+            usize::from(self.review.current),
+            triggers,
+            c,
+            window,
+            cx,
+        )
+        .min_w_0()
+        .flex_1();
         let filter = menu_button("comment-filter", "list-filter", "Filter by type", 32.)
             .accessibility_label(format!("Filter by type, {}", TYPES[selected]))
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+            .choice_menu(move |mut menu, _, _| {
                 menu = menu.accessibility_label("Comment type").min_w(px(160.));
                 for (i, label) in TYPES.into_iter().enumerate() {
                     let editor = editor.clone();
@@ -54,11 +57,10 @@ impl Editor {
             });
         col()
             .flex_none()
-            .mx(px(14.))
-            .pb(px(12.))
-            .gap(px(10.))
-            .border_b_1()
-            .border_color(c.line)
+            .mx(px(9.))
+            .pb(px(8.))
+            .gap(px(6.))
+            .child(row().gap(px(6.)).child(scope).child(filter))
             .child(
                 row()
                     .gap(px(8.))
@@ -99,7 +101,6 @@ impl Editor {
                         .tip("Add sticky note  N"),
                     ),
             )
-            .child(row().gap(px(6.)).child(scope).child(filter))
             .when(selected != 0, |s| {
                 s.child(
                     action_button(
@@ -112,7 +113,7 @@ impl Editor {
                     )
                     .self_start()
                     .outline()
-                    .h(px(28.))
+                    .h(px(32.))
                     .px(px(8.))
                     .gap(px(8.))
                     .text_size(px(12.))
@@ -161,9 +162,7 @@ impl Editor {
                     cx,
                 ));
             }
-            panel = panel
-                .child(thread)
-                .child(div().mx(px(5.)).h(px(1.)).bg(c.line));
+            panel = panel.child(thread);
         }
         if shown == 0 {
             let (title, hint) = if structure.items.is_empty() {
@@ -186,7 +185,7 @@ impl Editor {
                     .items_center()
                     .text_center()
                     .px(px(16.))
-                    .pt(px(32.))
+                    .pt(px(20.))
                     .gap(px(6.))
                     .text_color(c.muted)
                     .child(icon("message-square", 22.))
@@ -239,11 +238,11 @@ impl Editor {
             .unwrap_or(c.muted);
         let mut title = row()
             .gap(px(6.))
-            .h(px(28.))
+            .h(px(32.))
             .child(
                 row()
                     .flex_none()
-                    .size(px(26.))
+                    .size(px(24.))
                     .justify_center()
                     .squircle(
                         ui::surface::CONTROL,
@@ -302,7 +301,7 @@ impl Editor {
             .when(author.is_some() || (can_annotate && !a.fill_sign), |s| {
                 s.child(
                     row()
-                        .h(px(28.))
+                        .h(px(32.))
                         .text_size(px(12.))
                         .text_color(c.muted)
                         .gap(px(4.))
@@ -324,7 +323,7 @@ impl Editor {
                                     Command::Ask(Form::Reply(a.page, a.index)),
                                     cx,
                                 )
-                                .h(px(28.))
+                                .h(px(32.))
                                 .px(px(5.))
                                 .gap(px(5.))
                                 .text_color(c.muted)

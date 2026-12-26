@@ -1,0 +1,15 @@
+[package]
+name = "skaf-docs-equations"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+description = "Skaf Docs equation interchange for Office, MathML and LaTeX"
+
+[lints]
+workspace = true
+
+[dependencies]
+roxmltree = "0.21"
+skaf-docs-model = { version = "0.1.0", path = "../docs-model" }
+skaf-docs-xml = { version = "0.1.0", path = "../docs-xml" }

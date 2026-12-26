@@ -7,30 +7,70 @@ impl Editor {
         let session = &tab.session;
         let tracking = session.doc.settings.track_changes;
         let has_comments = !session.doc.comments.is_empty();
-        let simple = |label, id| self.word_tool(label, id, json!({}), cx);
+        let simple = |label, id| {
+            self.word_tool(label, id, json!({}), cx)
+                .reveal_on_focus(&tab.inspector_scroll)
+        };
         let c = self.colors();
-        section("Review", c)
+        let tracked_changes = col()
+            .gap(px(6.))
             .child(
-                tool_row()
-                    .child(simple("Track changes", "review.trackChanges").selected(tracking))
-                    .child(simple("Markup", "review.markup").selected(session.view.show_markup)),
+                row()
+                    .gap(px(6.))
+                    .child(
+                        simple("Track changes", "review.trackChanges")
+                            .outline()
+                            .selected(tracking)
+                            .flex_1()
+                            .min_w_0(),
+                    )
+                    .child(
+                        simple("Markup", "review.markup")
+                            .outline()
+                            .selected(session.view.show_markup),
+                    ),
             )
             .child(
-                tool_row()
-                    .child(simple("Next change", "review.nextChange"))
-                    .child(simple("Accept", "review.accept"))
-                    .child(simple("Reject", "review.reject")),
+                simple("Next change", "review.nextChange")
+                    .outline()
+                    .w_full()
+                    .justify_between()
+                    .child(ui::icon("chevron-right", 14.)),
             )
             .child(
-                tool_row()
-                    .child(simple("Accept all", "review.acceptAll"))
-                    .child(simple("Reject all", "review.rejectAll")),
+                row().gap(px(6.)).children(
+                    [
+                        simple("Accept", "review.accept"),
+                        simple("Reject", "review.reject"),
+                    ]
+                    .map(|button| button.outline().flex_1().min_w_0()),
+                ),
             )
-            .child(field(&tab.inspector_comment, false, |input| {
-                input_height(input.aria_label("Comment text"), px(32.))
-            }))
             .child(
-                tool_row()
+                row().gap(px(6.)).children(
+                    [
+                        simple("Accept all", "review.acceptAll"),
+                        simple("Reject all", "review.rejectAll"),
+                    ]
+                    .map(|button| button.outline().flex_1().min_w_0()),
+                ),
+            );
+        let comments = col()
+            .gap(px(6.))
+            .child(
+                field(&tab.inspector_comment, false, |input| {
+                    input_height(
+                        input
+                            .aria_label("Comment text")
+                            .disabled(tab.storage.read_only()),
+                        px(32.),
+                    )
+                })
+                .m(px(-ui::FIELD_GUTTER)),
+            )
+            .child(
+                row()
+                    .gap(px(6.))
                     .child(
                         action_button(
                             "word-new-comment",
@@ -52,36 +92,83 @@ impl Editor {
                                 }
                             }),
                         )
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .primary()
                         .h(px(32.))
-                        .px(px(7.))
+                        .flex_1()
+                        .min_w_0()
                         .enabled(!tab.storage.read_only())
                         .child("Add comment"),
                     )
-                    .child(simple("Next comment", "review.nextComment").enabled(has_comments)),
+                    .child(
+                        action_button(
+                            (ElementId::from("word-tool"), "Next comment"),
+                            "Next comment",
+                            cx.listener(|this, _, w, cx| {
+                                this.run_word("review.nextComment", json!({}), w, cx);
+                            }),
+                        )
+                        .enabled(has_comments)
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .outline()
+                        .tool_icon("chevron-right", "Next comment"),
+                    ),
             )
+            .when(!has_comments, |s| {
+                s.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child("No comments yet"),
+                )
+            })
             .children(session.doc.comments.iter().take(tab.visible_comments).map(
                 |(&id, comment)| {
                     let body: String = session
                         .doc
-                        .plain_text(StoryRef::Part(comment.part))
+                        .plain_text(StoryRef::part(comment.part))
                         .chars()
                         .take(300)
                         .collect();
                     let key = (id, comment.part);
                     let parent = comment.parent.and_then(|id| session.doc.comments.get(&id));
-                    let author = match parent {
-                        Some(parent) => format!("{} → {}", comment.author, parent.author),
-                        None => comment.author.clone(),
-                    };
                     let item = col()
                         .id(("word-thread", id as usize))
-                        .gap(px(3.))
-                        .p(px(6.))
-                        .border_b_1()
-                        .border_color(c.line)
-                        .when(parent.is_some(), |s| s.pl(px(16.)))
-                        .child(div().font_weight(FontWeight::MEDIUM).child(author))
-                        .child(div().child(body));
+                        .min_w_0()
+                        .gap(px(4.))
+                        .py(px(6.))
+                        .when(parent.is_some(), |item| item.pl(px(12.)))
+                        .child(
+                            row()
+                                .justify_between()
+                                .gap(px(6.))
+                                .child(
+                                    div()
+                                        .min_w_0()
+                                        .truncate()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .child(comment.author.clone()),
+                                )
+                                .when(comment.resolved, |header| {
+                                    header.child(
+                                        div()
+                                            .flex_none()
+                                            .text_size(px(12.))
+                                            .text_color(c.muted)
+                                            .child("Resolved"),
+                                    )
+                                }),
+                        )
+                        .when_some(parent, |item, parent| {
+                            item.child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(c.muted)
+                                    .child(format!("Reply to {}", parent.author)),
+                            )
+                        })
+                        .child(div().min_w_0().child(body));
                     if parent.is_some() || tab.storage.read_only() {
                         return item;
                     }
@@ -111,9 +198,9 @@ impl Editor {
                                             cx.notify();
                                         }),
                                     )
-                                    .h(px(30.))
-                                    .px(px(7.))
-                                    .child("Reply"),
+                                    .reveal_on_focus(&tab.inspector_scroll)
+                                    .outline()
+                                    .labeled("", "Reply"),
                                 )
                             })
                             .child(
@@ -131,7 +218,8 @@ impl Editor {
                                         }
                                     }),
                                 )
-                                .h(px(30.))
+                                .reveal_on_focus(&tab.inspector_scroll)
+                                .h(px(32.))
                                 .px(px(7.))
                                 .child(if resolved {
                                     "Reopen"
@@ -141,9 +229,12 @@ impl Editor {
                             ),
                     )
                     .when_some(draft.filter(|_| !resolved), |s, input| {
-                        s.child(field(input, false, |field| {
-                            input_height(field.aria_label("Reply text"), px(32.))
-                        }))
+                        s.child(
+                            field(input, false, |field| {
+                                input_height(field.aria_label("Reply text"), px(32.))
+                            })
+                            .m(px(-ui::FIELD_GUTTER)),
+                        )
                         .child(
                             tool_row()
                                 .child(
@@ -177,9 +268,9 @@ impl Editor {
                                             }
                                         }),
                                     )
-                                    .h(px(30.))
-                                    .px(px(7.))
-                                    .child("Add reply"),
+                                    .reveal_on_focus(&tab.inspector_scroll)
+                                    .primary()
+                                    .labeled("", "Add reply"),
                                 )
                                 .child(
                                     action_button(
@@ -195,7 +286,8 @@ impl Editor {
                                             }
                                         }),
                                     )
-                                    .h(px(30.))
+                                    .reveal_on_focus(&tab.inspector_scroll)
+                                    .h(px(32.))
                                     .px(px(7.))
                                     .child("Cancel"),
                                 ),
@@ -215,12 +307,23 @@ impl Editor {
                             }
                         }),
                     )
+                    .reveal_on_focus(&tab.inspector_scroll)
+                    .outline()
                     .h(px(32.))
                     .child(format!(
                         "Show more ({} left)",
                         session.doc.comments.len() - tab.visible_comments
                     )),
                 )
-            })
+            });
+        crate::ui::section_list()
+            .text_size(px(13.))
+            .child(tab.property_group(
+                "word-review-changes",
+                "Tracked changes",
+                tracked_changes,
+                cx,
+            ))
+            .child(tab.property_group("word-review-comments", "Comments", comments, cx))
     }
 }

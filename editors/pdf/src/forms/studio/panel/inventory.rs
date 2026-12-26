@@ -63,7 +63,13 @@ impl Editor {
                 } else {
                     f.name.clone()
                 };
-                (label, index, if current { widget } else { i }, current)
+                (
+                    label,
+                    describe(f).0,
+                    index,
+                    if current { widget } else { i },
+                    current,
+                )
             })
             .collect();
         let editor = cx.weak_entity();
@@ -83,18 +89,19 @@ impl Editor {
         .child(div().min_w_0().flex_1().truncate().child(kind))
         .child(note(format!("{position} of {count}"), self.colors()))
         .child(icon("chevrons-up-down", 14.))
-        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, w, _| {
+        .choice_menu(move |menu, w, _| {
             let mut menu = menu
                 .accessibility_label("Fields on this page")
                 .min_w(px(212.))
                 .max_w(px(296.))
                 .scrollable(true)
                 .max_h((w.viewport_size().height - px(112.)).clamp(px(100.), px(360.)));
-            for (label, index, i, checked) in &choices {
+            for (label, symbol, index, i, checked) in &choices {
                 let editor = editor.clone();
                 let select = Action::Select(*index, *i);
                 menu = menu.item(
                     PopupMenuItem::new(label.clone())
+                        .icon(icon(symbol, 16.).mr(px(4.)))
                         .checked(*checked)
                         .on_click(move |_, w, cx| {
                             let _ = editor.update(cx, |e, cx| e.dispatch(Run(select), w, cx));
@@ -115,7 +122,12 @@ impl Editor {
             page + 1,
             if count == 1 { "" } else { "s" }
         );
-        let mut list = section(c).gap(px(4.)).child(heading(title, c));
+        let mut list = col()
+            .flex_none()
+            .pt(px(8.))
+            .px(px(6.))
+            .gap(px(4.))
+            .child(heading(title, c));
         if rows.is_empty() {
             return list.child(note(
                 "Detect fields or choose a field type to place one.",

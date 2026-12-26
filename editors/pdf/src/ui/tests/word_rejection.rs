@@ -10,7 +10,7 @@ use std::{fs, path::Path};
 const TEXT: &str = "Editable document";
 const EDIT: &str = " remains editable";
 
-// WordCraft 0.21.0 generated this blank, password-encrypted DOCX:
+// Reproduce the blank, password-encrypted fixture with the Skaf Docs API.
 // io::save_bytes_with("encrypted.docx", &Document::new(), Some("fixture-password"), &Default::default())
 const ENCRYPTED: &[u8] = include_bytes!("fixtures/encrypted.docx");
 

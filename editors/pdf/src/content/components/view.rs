@@ -65,22 +65,21 @@ impl Editor {
         let message = if count == 0 {
             "Click or drag a component. Shift-click to add or remove items.".to_owned()
         } else {
-            format!("{count} selected. Drag the handle or use the arrow keys to move.")
+            format!("{count} selected")
         };
-        ui::inspector::panel()
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(self.colors().muted)
-                    .child(message),
-            )
+        let c = self.colors();
+        let selection = col()
+            .gap(px(6.))
+            .child(div().text_size(px(12.)).text_color(c.muted).child(message))
             .when(!self.continuous() && self.inventory().is_none(), |p| {
                 p.child(
                     div()
                         .text_size(px(12.))
                         .child("Finding selectable components…"),
                 )
-            })
+            });
+        let actions = col()
+            .gap(px(6.))
             .when(count > 0, |p| {
                 p.child(
                     ui::labeled(
@@ -103,6 +102,9 @@ impl Editor {
                     cx,
                 )
                 .outline(),
-            )
+            );
+        crate::ui::section_list()
+            .child(self.pdf_group("pdf-component-selection", "Components", selection, cx))
+            .child(self.pdf_group("pdf-component-actions", "Quick actions", actions, cx))
     }
 }

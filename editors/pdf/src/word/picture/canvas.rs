@@ -23,7 +23,7 @@ impl Geometry {
     fn new(hit: &ObjectHit) -> Self {
         Self {
             source: frame(hit),
-            flip: [hit.spin.flip_h, hit.spin.flip_v],
+            flip: [hit.spin.flip_h(), hit.spin.flip_v()],
         }
     }
 

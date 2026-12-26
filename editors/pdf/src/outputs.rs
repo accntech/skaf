@@ -466,12 +466,15 @@ fn output_input(
     state
 }
 
-fn input_field(
-    label: &'static str,
-    state: &Entity<InputState>,
-    colors: Colors,
-    digits_only: bool,
-) -> Div {
+fn input_field(label: &'static str, state: &Entity<InputState>, colors: Colors) -> Div {
+    labeled_input(
+        label,
+        colors,
+        ui::field(state, false, |input| input.aria_label(label)),
+    )
+}
+
+fn labeled_input(label: &'static str, colors: Colors, field: Div) -> Div {
     col()
         .child(
             div()
@@ -480,13 +483,7 @@ fn input_field(
                 .text_color(colors.fg)
                 .child(label),
         )
-        .child(
-            ui::field(state, false, |input| {
-                input.aria_label(label).when(digits_only, ui::numeric_input)
-            })
-            .m(px(-ui::FIELD_GUTTER))
-            .mt(px(-4.)),
-        )
+        .child(field.m(px(-ui::FIELD_GUTTER)).mt(px(-4.)))
 }
 
 fn output_button(

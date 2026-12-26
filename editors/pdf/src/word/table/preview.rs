@@ -10,8 +10,8 @@ impl inspector::BorderPen {
         use table_draw::Stroke::*;
         let (x, y, width, height) = match stroke {
             Rect(r) => (r.x, r.y, r.w, r.h),
-            Vertical { x, y0, y1 } => (x, y0, 0., y1 - y0),
-            Horizontal { y, x0, x1 } => (x0, y, x1 - x0, 0.),
+            Cut(table_draw::CutDirection::Vertical, x, [y0, y1]) => (x, y0, 0., y1 - y0),
+            Cut(table_draw::CutDirection::Horizontal, y, [x0, x1]) => (x0, y, x1 - x0, 0.),
         };
         let mut segments = Vec::new();
         if width > 0. {

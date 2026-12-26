@@ -496,7 +496,7 @@ pub enum SourceKind {
     Pdf,
     Image,
     Text,
-    /// A Word, Excel, PowerPoint or OpenDocument file, exported through an Office application.
+    /// A Word, Excel, PowerPoint or OpenDocument file.
     Office,
 }
 
@@ -506,8 +506,7 @@ pub const IMAGE_EXTENSIONS: [&str; 12] = ["png", "jpg", "jpeg", "tif", "tiff", "
 /// File extensions of the plain-text files Create converts to PDF.
 pub const TEXT_EXTENSIONS: [&str; 2] = ["txt", "text"];
 
-/// File extensions Create converts to PDF itself: [`IMAGE_EXTENSIONS`] and [`TEXT_EXTENSIONS`]
-/// (Office documents use an installed application, see [`OFFICE_EXTENSIONS`]).
+/// Image and text file extensions. Office formats are listed separately in [`OFFICE_EXTENSIONS`].
 pub const CONVERTIBLE: [&str; 14] = ["png", "jpg", "jpeg", "tif", "tiff", "gif", "bmp", "jp2", "j2k", "jpx", "pcx", "webp", "txt", "text"];
 
 #[derive(Clone, Copy, PartialEq, Eq)]

@@ -14,6 +14,8 @@ fn selection_label(session: &WordSession) -> Option<String> {
 }
 
 impl LinkInputs {
+    pub(in crate::word) const SECTION: &'static str = "word-link-details";
+
     pub(in crate::word) fn new(
         session: &WordSession,
         w: &mut Window,
@@ -96,12 +98,8 @@ impl LinkInputs {
         links::web_address(&self.url.read(cx).value())
     }
 
-    pub(super) fn panel(&self, enabled: bool, c: Colors, cx: &Context<Editor>) -> Div {
-        let (button, action) = if self.editing {
-            ("word-link-update", "Update link")
-        } else {
-            ("word-link-insert", "Insert link")
-        };
+    pub(super) fn panel(&self, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+        let enabled = tab.command_enabled("insert.link");
         let address = self.address(cx);
         let error = address
             .as_ref()
@@ -114,69 +112,82 @@ impl LinkInputs {
                      invalid| {
             col()
                 .min_w_0()
-                .child(
-                    div()
-                        .px(px(6.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(title),
-                )
+                .child(div().text_size(px(12.)).text_color(c.muted).child(title))
                 .child(
                     field(input, invalid, |i| {
                         input_height(
                             i.aria_label(title)
                                 .disabled(!enabled || !editable)
+                                .cleanable(editable)
                                 .text_size(px(13.)),
                             px(32.),
                         )
                     })
+                    .mx(px(-ui::FIELD_GUTTER))
                     .debug_selector(move || id.into()),
                 )
         };
-        col()
-            .flex_none()
-            .pt(px(4.))
-            .px(px(4.))
-            .gap(px(8.))
-            .text_size(px(13.))
+        let mut details = col()
+            .gap(px(2.))
             .child(entry(
                 "word-link-label",
-                "Label",
+                "Text to display",
                 &self.label,
                 self.editable_label,
                 false,
             ))
             .child(entry(
                 "word-link-url",
-                "Value (URL)",
+                "Web address",
                 &self.url,
                 true,
                 error.is_some(),
-            ))
-            .when_some(error, |s, message| {
-                s.child(
-                    div()
-                        .debug_selector(|| "word-link-error".into())
-                        .px(px(6.))
-                        .text_size(px(12.))
-                        .text_color(c.danger)
-                        .child(*message),
-                )
-            })
-            .child(
-                div().px(px(6.)).child(
-                    action_button(
-                        button,
-                        action,
-                        cx.listener(|editor, _, w, cx| {
-                            editor.apply_word_link(w, cx);
-                        }),
-                    )
-                    .enabled(enabled && address.is_ok())
-                    .primary()
-                    .w_full()
-                    .labeled("link-2", action),
-                ),
+            ));
+        let hint = div()
+            .text_size(px(12.))
+            .line_height(px(17.))
+            .text_color(c.muted);
+        if let Some(error) = error {
+            details = details.child(
+                hint.debug_selector(|| "word-link-error".into())
+                    .text_color(c.danger)
+                    .child(*error),
+            );
+        } else if let Some(host) = address
+            .as_deref()
+            .ok()
+            .and_then(skaf_pdf_engine::links::host)
+        {
+            details = details.child(
+                row()
+                    .gap(px(6.))
+                    .text_color(c.muted)
+                    .child(ui::icon("link-2", 14.))
+                    .child(hint.flex_1().min_w_0().truncate().child(host.to_owned())),
+            );
+        } else if self.selection.is_collapsed() && self.label.read(cx).value().is_empty() {
+            details = details.child(hint.child("Leave the text blank to display the web address."));
+        }
+        tab.property_group(Self::SECTION, "Link details", details, cx)
+    }
+
+    pub(super) fn footer(&self, enabled: bool, cx: &Context<Editor>) -> Div {
+        let (button, action) = if self.editing {
+            ("word-link-update", "Update link")
+        } else {
+            ("word-link-insert", "Insert link")
+        };
+        col().flex_none().gap(px(6.)).px(px(15.)).py(px(10.)).child(
+            action_button(
+                button,
+                action,
+                cx.listener(|editor, _, w, cx| editor.apply_word_link(w, cx)),
             )
+            .enabled(enabled && self.address(cx).is_ok())
+            .primary()
+            .w_full()
+            .labeled("link-2", action),
+        )
     }
 }
 

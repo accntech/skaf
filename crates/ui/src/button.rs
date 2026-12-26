@@ -35,6 +35,7 @@ enum Variant {
     Outline,
     Primary,
     Danger,
+    DangerOnHover,
     Selected,
     Tab { selected: bool },
 }
@@ -71,6 +72,11 @@ impl Variant {
                 let accent = c.hover.opacity(if c.dark { 0.5 } else { 1. });
                 (if over { accent } else { accent.alpha(0.) }, text, c.tint)
             }
+            Self::DangerOnHover => (
+                c.danger.alpha(if over { 0.1 } else { 0. }),
+                if over { c.danger.into() } else { idle },
+                c.danger.alpha(0.2),
+            ),
             Self::Danger => {
                 let rest = if c.dark { 0.2 } else { 0.1 };
                 let hover = c.danger.alpha(rest + 0.1);
@@ -282,6 +288,12 @@ impl Button {
         self
     }
 
+    /// Keep repeated removal actions quiet until the pointer is over them.
+    pub fn danger_on_hover(mut self) -> Self {
+        self.variant = Variant::DangerOnHover;
+        self
+    }
+
     pub fn danger(mut self) -> Self {
         self.variant = Variant::Danger;
         self
@@ -297,6 +309,16 @@ impl Button {
         self
     }
 
+    /// A color choice uses a checkmark instead of tinting the button surface.
+    pub fn color_option(mut self, color: Rgba, size: Pixels, selected: bool) -> Self {
+        self.base = self.base.aria_selected(selected);
+        self.pressed_fill = false;
+        // The disabled button also halves opacity. Fade unavailable colors to 16%.
+        let sample = super::inspector::palette_swatch(color, size, selected)
+            .when(self.base.is_disabled(), |sample| sample.opacity(0.32));
+        self.p_0().child(sample)
+    }
+
     /// A trigger on a muted, segmented tab bar.
     pub(super) fn tab_segment(mut self, selected: bool) -> Self {
         self.base = self.base.role(Role::Tab).aria_selected(selected);
@@ -307,8 +329,13 @@ impl Button {
 
     /// Arrow keys move between options. Tab leaves the list as a single control.
     pub fn list_option(mut self, selected: bool) -> Self {
-        self.base = self.base.role(Role::ListBoxOption).tab_stop(false);
-        self.selected(selected)
+        self.base = self
+            .base
+            .role(Role::ListBoxOption)
+            .tab_stop(false)
+            .aria_selected(selected);
+        self.pressed_fill = false;
+        self
     }
 
     pub fn expanded(mut self, expanded: bool) -> Self {

@@ -1,6 +1,7 @@
 //! Preview the same PDF edit that Apply uses, on an isolated snapshot.
 use super::*;
-use ui::{active, btn, control};
+use ui::btn;
+use ui::surface::SurfaceExt as _;
 
 pub(super) struct Stamp {
     range: Entity<InputState>,
@@ -262,13 +263,14 @@ impl Editor {
                       values: &[&'static str],
                       choice: usize,
                       change: fn(&mut Stamp, usize)| {
-            row().when(compact, |s| s.flex_wrap()).gap(px(3.)).children(
-                values.iter().copied().enumerate().map(|(i, label)| {
-                    active(control((id, i), label, c), choice == i, c)
-                        .px(px(7.))
-                        .h(px(26.))
-                        .child(label)
-                        .on_click(cx.listener(move |this, _, _, cx| {
+            row()
+                .w_full()
+                .gap(px(3.))
+                .children(values.iter().copied().enumerate().map(|(i, label)| {
+                    ui::action_button(
+                        (id, i),
+                        label,
+                        cx.listener(move |this, _, _, cx| {
                             if let Some(d) = &mut this.dialog
                                 && let Some(s) = &mut d.stamp
                             {
@@ -276,68 +278,145 @@ impl Editor {
                                 d.error = None;
                             }
                             this.refresh_stamp(cx);
-                        }))
-                }),
-            )
+                        }),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(3.))
+                    .h(px(32.))
+                    .text_size(px(11.))
+                    .outline()
+                    .selected(choice == i)
+                    .child(label)
+                }))
         };
-        let mut options = col().flex_1().gap(px(5.)).child(
-            row().gap(px(9.)).child("Pages").child(
-                ui::field(&stamp.range, false, |i| {
-                    i.aria_label("Pages, for example All or 1, 3-5")
+        let field_label = |label| div().text_size(px(12.)).text_color(c.muted).child(label);
+        let group = |name, body: Div| {
+            col()
+                .gap(px(6.))
+                .pt(px(8.))
+                .border_t_1()
+                .border_color(c.line)
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(name),
+                )
+                .child(body)
+        };
+        let choice_row =
+            |label, choices: Div| col().gap(px(4.)).child(field_label(label)).child(choices);
+        let details = d.input.as_ref().map(|input| {
+            if water {
+                ui::field(input, d.error.is_some(), |field| {
+                    ui::input_height(field.aria_label("Watermark text"), px(32.))
                 })
-                .flex_1(),
-            ),
-        );
-        if water {
-            options = options
-                .child(row().gap(px(10.)).child("Position").child(choose(
-                    "location",
-                    &["Top", "Center", "Bottom"],
-                    stamp.layout,
-                    |s, i| s.layout = i,
-                )))
-                .child(row().gap(px(10.)).child("Angle").child(choose(
-                    "rotation",
-                    &["45°", "0°", "−45°"],
-                    stamp.style,
-                    |s, i| s.style = i,
-                )))
-                .child(
-                    row()
-                        .when(compact, |s| s.flex_wrap())
-                        .gap(px(8.))
-                        .child("Opacity")
-                        .child(choose(
-                            "opacity",
-                            &["10%", "20%", "35%", "50%", "75%"],
-                            stamp.opacity,
-                            |s, i| s.opacity = i,
-                        )),
-                );
+            } else {
+                ui::NumberControl::new(input, "Starting number", "")
+                    .invalid(d.error.is_some())
+                    .height(px(32.))
+                    .range(1., 1_000_000., 1.)
+                    .fallback(1.)
+                    .digits_only()
+                    .build()
+            }
+        });
+        let text = col()
+            .gap(px(4.))
+            .child(field_label(if water { "Text" } else { "Starting number" }))
+            .children(details.map(|details| details.m(px(-ui::FIELD_GUTTER))))
+            .when(!water, |body| {
+                body.child(choice_row(
+                    "Format",
+                    choose("format", &NUMBER_FORMATS, stamp.style, |s, i| s.style = i),
+                ))
+            });
+        let position = if water {
+            col()
+                .gap(px(8.))
+                .child(choice_row(
+                    "Position",
+                    choose(
+                        "location",
+                        &["Top", "Center", "Bottom"],
+                        stamp.layout,
+                        |s, i| s.layout = i,
+                    ),
+                ))
+                .child(choice_row(
+                    "Angle",
+                    choose(
+                        "rotation",
+                        &["45°", "0°", "−45°"],
+                        stamp.style,
+                        |s, i| s.style = i,
+                    ),
+                ))
+                .child(choice_row(
+                    "Opacity",
+                    choose(
+                        "opacity",
+                        &["10%", "20%", "35%", "50%", "75%"],
+                        stamp.opacity,
+                        |s, i| s.opacity = i,
+                    ),
+                ))
         } else {
-            options = options
-                .child(row().gap(px(8.)).child("Position").child(choose(
-                    "band",
-                    &["Header", "Footer"],
-                    stamp.layout / 3,
-                    |s, i| s.layout = s.layout % 3 + i * 3,
-                )))
-                .child(row().gap(px(8.)).child("Align").child(choose(
-                    "alignment",
-                    &["Left", "Center", "Right"],
-                    stamp.layout % 3,
-                    |s, i| s.layout = s.layout / 3 * 3 + i,
-                )))
-                .child(
-                    row()
-                        .when(compact, |s| s.flex_wrap())
-                        .gap(px(8.))
-                        .child("Format")
-                        .child(choose("format", &NUMBER_FORMATS, stamp.style, |s, i| {
-                            s.style = i
-                        })),
-                );
-        }
+            col()
+                .gap(px(8.))
+                .child(choice_row(
+                    "Position",
+                    choose("band", &["Header", "Footer"], stamp.layout / 3, |s, i| {
+                        s.layout = s.layout % 3 + i * 3
+                    }),
+                ))
+                .child(choice_row(
+                    "Alignment",
+                    choose(
+                        "alignment",
+                        &["Left", "Center", "Right"],
+                        stamp.layout % 3,
+                        |s, i| s.layout = s.layout / 3 * 3 + i,
+                    ),
+                ))
+        };
+        let pages = col()
+            .gap(px(4.))
+            .child(
+                ui::field(&stamp.range, false, |input| {
+                    ui::input_height(
+                        input.aria_label("Pages, for example All or 1, 3-5"),
+                        px(32.),
+                    )
+                })
+                .m(px(-ui::FIELD_GUTTER)),
+            )
+            .child(
+                div()
+                    .text_color(if stamp.problem.is_some() {
+                        c.danger
+                    } else {
+                        c.muted
+                    })
+                    .child(
+                        stamp
+                            .problem
+                            .clone()
+                            .unwrap_or_else(|| "Use All or a page range such as 1, 3–5.".into()),
+                    ),
+            );
+        let options = col()
+            .when(compact, |s| s.flex_none().w_full())
+            .when(!compact, |s| s.flex_1())
+            .min_w_0()
+            .gap(px(12.))
+            .child(group(if water { "Content" } else { "Numbering" }, text))
+            .child(group(
+                if water { "Appearance" } else { "Placement" },
+                position,
+            ))
+            .child(group("Pages", pages));
         let plan = self.stamp_edit(d, cx).ok();
         let page_position = plan.as_ref().and_then(|(page, edit)| {
             let pages = affected_pages(edit);
@@ -357,20 +436,27 @@ impl Editor {
         };
         let arrow = |id, symbol, label, direction, enabled| {
             btn(id, symbol, label, Command::StepStampPreview(direction), cx)
-                .size(px(27.))
+                .size(px(32.))
                 .enabled(enabled)
         };
         let picture = col()
             .w(px(154.))
+            .flex_none()
             .items_center()
-            .gap(px(3.))
+            .gap(px(6.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.muted)
+                    .child("Preview"),
+            )
             .child(
                 row()
                     .justify_center()
                     .h(px(146.))
                     .w_full()
-                    .bg(c.canvas)
-                    .rounded_md()
+                    .squircle_frame(ui::surface::CONTROL, c.canvas, c.line)
                     .when_some(
                         stamp.image.clone().filter(|_| stamp.problem.is_none()),
                         |s, image| {
@@ -424,23 +510,11 @@ impl Editor {
             div()
                 .flex()
                 .when(compact, |s| s.flex_col())
-                .when(!compact, |s| s.items_center())
-                .gap(px(12.))
-                .mt(px(10.))
+                .when(!compact, |s| s.items_start())
+                .gap(px(16.))
+                .mt(px(12.))
                 .text_size(px(12.))
-                .child(
-                    options.child(
-                        div()
-                            .text_color(if stamp.problem.is_some() {
-                                c.danger
-                            } else {
-                                c.muted
-                            })
-                            .child(stamp.problem.clone().unwrap_or_else(|| {
-                                "Use All or a page range such as 1, 3–5.".into()
-                            })),
-                    ),
-                )
+                .child(options)
                 .child(picture.when(compact, |s| s.self_center())),
         )
     }

@@ -47,7 +47,7 @@ Drop a file into the window or choose **New**. **New PDF** opens the page setup 
 | Sheets | Excel workbook (`.xlsx`) | A PDF copy | Planned |
 | Slides | PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
 
-Skaf uses [WordCraft](https://github.com/storytold/wordcraft) for Docs. Excel and PowerPoint files open as local PDF copies. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
+Skaf maintains the [Skaf Docs engine](engines/docs/README.md) locally. Excel and PowerPoint files open as local PDF copies. See [Opening Office files](docs/editor.md#opening-office-files) for setup.
 
 ## PDF tools
 

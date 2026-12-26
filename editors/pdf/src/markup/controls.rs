@@ -1,8 +1,8 @@
 use super::*;
 use gpui_component::{Sizable as _, Size};
 use ui::{
-    NumberControl, NumberStyle,
-    inspector::{color_swatch, panel_control},
+    NumberControl,
+    inspector::{color_swatch, hex_prefix, palette_swatch, panel_control},
 };
 
 const COLORS: [(u32, &str); 6] = [
@@ -21,19 +21,14 @@ pub(super) enum Number<'a> {
 }
 
 impl Inspector {
-    pub(super) fn number_control(
-        &self,
-        number: Number<'_>,
-        c: Colors,
-        cx: &Context<Editor>,
-    ) -> NumberControl {
+    pub(super) fn number_control(&self, number: Number<'_>, cx: &Context<Editor>) -> Div {
         let tool = self.tool;
         let (property, field, invalid, label, unit) = match number {
             Number::IconSize(size) => (
                 None,
                 size.inputs[0].clone(),
                 size.requested(cx).is_none(),
-                "Icon size in points",
+                "Icon size",
                 "pt",
             ),
             Number::Style(prop) => {
@@ -51,80 +46,58 @@ impl Inspector {
                 (Some(prop), field, invalid, label, unit)
             }
         };
-        let step = |up: bool| {
-            let (id, verb, symbol, sign) = if up {
-                ("step-up", "Increase", "plus", 1.)
-            } else {
-                ("step-down", "Decrease", "minus", -1.)
-            };
-            let name = if property.is_none() {
-                format!("{verb} icon size by 1 point")
-            } else {
-                format!("{verb} {}", label.to_lowercase())
-            };
-            panel_control(
-                (id, property.map_or(0, |p| p as usize + 1)),
-                name.clone(),
-                false,
-                c,
-                cx,
-                move |s, w, cx| {
-                    if let Some(prop) = property {
-                        s.change_markup(
-                            |a| {
-                                let (min, max, delta) = prop.bounds(tool);
-                                let next = (prop.number(a) + sign * delta).clamp(min, max);
-                                prop.parse(&next.to_string(), a, tool);
-                            },
-                            w,
-                            cx,
-                        );
-                    } else {
-                        s.finish_pending_markup(w, cx);
-                        if let Some(size) = s.markup.size_fields() {
-                            size.step_icon(sign, w, cx);
-                            s.finish_markup_size(w, cx);
-                        }
-                    }
-                },
-            )
-            .capture_key_down(|event: &KeyDownEvent, w, cx| {
-                if event.is_held && matches!(event.keystroke.key.as_str(), "enter" | "space") {
-                    w.prevent_default();
-                    cx.stop_propagation();
-                }
-            })
-            .debug_selector(|| name)
-            .w(px(22.))
-            .px_0()
-            .justify_center()
-            .child(icon(symbol, 12.))
-        };
-        NumberControl {
-            field,
-            invalid,
-            label,
-            style: NumberStyle::Measurement(unit),
-            colors: c,
-            decrease: step(false),
-            increase: step(true),
+        let mut control = NumberControl::new(&field, label, unit).invalid(invalid);
+        if property.is_none() {
+            control = control.button_labels(
+                "Increase icon size by 1 point",
+                "Decrease icon size by 1 point",
+            );
         }
+        control
+            .on_step(cx.listener(move |s, sign: &f64, w, cx| {
+                if let Some(prop) = property {
+                    s.change_markup(
+                        |a| {
+                            let (min, max, delta) = prop.bounds(tool);
+                            let next = (prop.number(a) + sign * delta).clamp(min, max);
+                            prop.parse(&next.to_string(), a, tool);
+                        },
+                        w,
+                        cx,
+                    );
+                } else {
+                    s.finish_pending_markup(w, cx);
+                    if let Some(size) = s.markup.size_fields() {
+                        size.step_icon(*sign, w, cx);
+                        s.finish_markup_size(w, cx);
+                    }
+                }
+            }))
+            .build()
+            .w(px(110.))
+            .p_0()
     }
 
-    pub(super) fn number_row(&self, prop: Property, c: Colors, cx: &Context<Editor>) -> Div {
-        let control = self.number_control(Number::Style(prop), c, cx);
-        let label = if prop == Property::Radius {
-            "Radius"
-        } else if self.tool == Tool::Box && prop == Property::Opacity {
-            "Line opacity"
-        } else {
-            control.label
+    pub(super) fn number_row(&self, prop: Property, cx: &Context<Editor>) -> Div {
+        let control = self.number_control(Number::Style(prop), cx);
+        let label = match prop {
+            Property::Radius => "Radius",
+            Property::Opacity => "Opacity",
+            Property::FillOpacity => "Fill opacity",
+            Property::Width => "Stroke width",
+            _ => unreachable!(),
         };
         row()
             .w_full()
+            .gap(px(4.))
             .justify_between()
             .text_size(px(12.))
-            .child(label)
+            .child(
+                div()
+                    .min_w_0()
+                    .text_color(ui::palette(cx).muted)
+                    .child(label),
+            )
             .child(control)
     }
 
@@ -178,6 +151,7 @@ impl Inspector {
         .aria_expanded(open)
         .surface(if open { c.hover } else { c.bg }, Some(c.line))
         .w_full()
+        .h(px(32.))
         .gap(px(7.))
         .when_some(fill, |r, v| r.child(color_swatch(color_number(v), c)))
         .when(fill.is_none() && !self.current.original_background, |r| {
@@ -197,6 +171,13 @@ impl Inspector {
     pub(super) fn color_palette(&self, prop: Property, c: Colors, cx: &Context<Editor>) -> Div {
         let fill = prop == Property::Fill;
         let tool = self.tool;
+        let title = match (tool, fill) {
+            (Tool::Box, true) => "Fill color",
+            (_, true) => "Background color",
+            (Tool::Note, false) => "Icon color",
+            (Tool::Highlight, false) => "Highlight color",
+            _ => "Stroke color",
+        };
         let clear_label = if tool == Tool::Box {
             "No fill"
         } else {
@@ -229,27 +210,51 @@ impl Inspector {
         };
         col()
             .w_full()
-            .gap(px(6.))
-            .p(px(6.))
             .border_1()
             .border_color(c.line)
             .rounded(ui::surface::CONTROL)
-            .when(fill, |p| {
-                let clear = selected.is_none() && !self.current.original_background;
-                p.child(
-                    panel_control("clear-fill", clear_label, clear, c, cx, choose(None))
-                        .without_pressed_fill()
-                        .aria_toggled(clear.into())
-                        .gap(px(7.))
-                        .w_full()
-                        .child(icon("ban", 14.))
-                        .child(clear_label),
-                )
-            })
             .child(
-                row()
-                    .justify_between()
-                    .children(colors.map(|(color, name)| {
+                col()
+                    .gap(px(4.))
+                    .p(px(8.))
+                    .child(
+                        row()
+                            .justify_between()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_size(px(13.))
+                                    .child(title),
+                            )
+                            .when(fill, |row| {
+                                let clear = selected.is_none() && !self.current.original_background;
+                                row.child(
+                                    panel_control(
+                                        "clear-fill",
+                                        clear_label,
+                                        clear,
+                                        c,
+                                        cx,
+                                        choose(None),
+                                    )
+                                    .without_pressed_fill()
+                                    .aria_toggled(clear.into())
+                                    .px(px(4.))
+                                    .gap(px(4.))
+                                    .child(icon("ban", 14.))
+                                    .child(clear_label),
+                                )
+                            }),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child("Preset colors"),
+                    )
+                    .child(row().children(colors.map(|(color, name)| {
                         let active = Some(color) == selected;
                         panel_control(
                             (
@@ -257,7 +262,7 @@ impl Inspector {
                                 color as usize,
                             ),
                             name,
-                            active,
+                            false,
                             c,
                             cx,
                             choose(Some(color)),
@@ -267,24 +272,22 @@ impl Inspector {
                         .px_0()
                         .flex_1()
                         .min_w_0()
-                        .h(px(29.))
+                        .h(px(32.))
                         .justify_center()
-                        .child(color_swatch(color, c))
-                    })),
+                        .child(palette_swatch(rgb(color), px(22.), active))
+                    }))),
             )
-            .child(self.hex_field(prop, c, cx))
+            .child(div().p(px(8.)).child(self.hex_field(prop, c, cx)))
     }
 
     pub(super) fn hex_field(&self, prop: Property, c: Colors, cx: &Context<Editor>) -> Div {
         let tool = self.tool;
         let fill = prop == Property::Fill;
         let field = &self.fields[&prop];
+        let value = field.read(cx).value();
+        let preview = skaf_ui::color::parse_hex(&value).map(rgb);
         let invalid = prop
-            .parse(
-                &field.read(cx).value(),
-                &mut self.current.clone(),
-                self.tool,
-            )
+            .parse(&value, &mut self.current.clone(), tool)
             .is_none();
         col()
             .w_full()
@@ -300,7 +303,7 @@ impl Inspector {
                             (Tool::Highlight, false) => "Highlight color in hexadecimal",
                             (_, false) => "Stroke color in hexadecimal",
                         })
-                        .prefix(div().text_size(px(11.)).text_color(c.muted).child("Hex"))
+                        .prefix(hex_prefix(preview, c))
                 })
                 .p_0(),
             )

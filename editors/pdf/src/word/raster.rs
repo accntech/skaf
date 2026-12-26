@@ -40,9 +40,9 @@ impl Key {
         let mut options = screen_options(self.markup, self.marks);
         options.display.dim_header = !self.header;
         options.display.dim_body = self.header;
-        options.baseline_snap = true;
+        options.glyphs.baseline_snap = true;
         let bitmap = render::render_page(doc, sheet, f32::from_bits(self.density), &options);
-        ui::raster(bitmap.width, bitmap.height, bitmap.pixels).ok()
+        ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()
     }
 }
 
@@ -242,7 +242,7 @@ impl WordTab {
                                 &options,
                             );
                             let image =
-                                ui::raster(bitmap.width, bitmap.height, bitmap.pixels).ok()?;
+                                ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()?;
                             Some((
                                 i,
                                 page::CachedPage {
@@ -471,7 +471,7 @@ mod tests {
         for (start, end, url) in [(0, 5, "https://example.org"), (10, 15, "file:///notes")] {
             doc.format_range(&Pos::body(0, start), &Pos::body(0, end), &|props| {
                 props.link = Some(url.into());
-                props.color = Some(TextColor::Rgb(original));
+                props.color = Some(TextColor::explicit(original));
                 props.underline = Some(Underline::None);
                 props.underline_color = Some(original);
             })

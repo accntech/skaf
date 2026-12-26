@@ -90,11 +90,11 @@ pub(super) fn picker(
             )
         }
     };
+    let choose = Rc::new(choose);
     row().flex_none().child(flyout::Picker {
         id,
         trigger,
         menu: Box::new(move |menu, state| {
-            let choose = Rc::new(choose);
             let mut menu = menu
                 .accessibility_label("Underline style")
                 .min_w(px(232.))

@@ -2,7 +2,7 @@
 //! in one formatting transaction, including for mixed runs and pending typing.
 use crate::Session;
 use serde_json::Value;
-use wordcraft_engine::{
+use skaf_docs_engine::{
     CmdError, CmdResult,
     cmd::format,
     doc::{props::TextColor, wordart::TextFill},
@@ -59,7 +59,7 @@ mod tests {
         let runs = &doc.body[0].as_para().unwrap().runs;
         assert_eq!(
             runs[0].props.color,
-            Some(TextColor::Rgb(Rgb(0x18, 0x2f, 0x50)))
+            Some(TextColor::explicit(Rgb(0x18, 0x2f, 0x50)))
         );
         let effects = runs.last().unwrap().props.text_effects.as_deref().unwrap();
         assert!(matches!(&effects.fill,Some(TextFill::Gradient{stops,..}) if stops.len()==2));
@@ -75,7 +75,7 @@ mod tests {
         let runs = &session.doc.body[0].as_para().unwrap().runs;
         assert_eq!(
             runs[0].props.color,
-            Some(TextColor::Rgb(Rgb(0x18, 0x2f, 0x50)))
+            Some(TextColor::explicit(Rgb(0x18, 0x2f, 0x50)))
         );
         assert!(
             runs.last()

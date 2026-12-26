@@ -1,6 +1,8 @@
 //! Explicit document-font discovery. Interface fallbacks never enter this catalogue.
 use std::path::{Path, PathBuf};
 
+mod roots;
+
 #[derive(Clone, Debug)]
 pub struct FontFile {
     pub path: PathBuf,
@@ -8,10 +10,9 @@ pub struct FontFile {
     pub face: String,
 }
 
-/// The font folders of this platform, the system's and the user's, as the font catalogue lists
-/// them; discovery is performed only on request.
+/// The system and user font folders for the current platform. Discovery runs on request.
 pub fn installed_directories() -> Vec<PathBuf> {
-    craft_font_catalog::font_dirs(&craft_font_catalog::FontEnv::from_process())
+    roots::installed()
 }
 
 /// Bounded scan with resolved roots and no descendant symlinks.

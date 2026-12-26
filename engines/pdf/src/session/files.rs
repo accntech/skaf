@@ -9,8 +9,8 @@ const MARKS_AS_PICTURES: &str = "printer marks print with the pages as they are,
 
 type OfficeConverter = fn(&str, &[u8]) -> Result<Vec<u8>, skaf_create::CreateError>;
 
-/// Whether a conversion may launch an Office application (seconds, in another
-/// process) or must refuse it because the caller is on the frame thread.
+/// How to handle Office documents. Both local rendering and external conversion
+/// can take seconds, so frame-thread callers refuse them.
 #[derive(Clone, Copy)]
 enum Office {
     Convert,
@@ -76,7 +76,7 @@ impl Session {
 
     /// Convert a file Create understands (an image, plain text or an Office document) to PDF
     /// bytes; a PDF is checked (it must open and allow copying pages) and returned as it is.
-    /// An Office document launches a converter ([`office_to_pdf`]), which takes seconds: keep it off
+    /// Office conversion ([`office_to_pdf`]) can take seconds. Keep it off
     /// the frame thread ([`Self::convert_to_pdf_inline`] there).
     pub fn convert_to_pdf(&self, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(SourceKind, Arc<Vec<u8>>), EditError> {
         self.convert(name, bytes, Office::Convert, ImagePage::Image)
@@ -122,7 +122,7 @@ impl Session {
     /// A file for Insert Pages into `dest`, as PDF bytes and its page count: an image, text or
     /// Office file is converted, and a PDF is checked as the insert itself checks it, so a file
     /// under `dest`'s own protection that withholds only page extraction is accepted, as pasted
-    /// pages are (#5081). An Office document launches a converter: keep it off the frame thread
+    /// pages are (#5081). Keep Office conversion off the frame thread
     /// ([`Self::insert_source_inline`] there).
     pub fn insert_source(&self, dest: DocId, name: &str, bytes: &Arc<Vec<u8>>) -> Result<(usize, Arc<Vec<u8>>), EditError> {
         self.insert_source_with(dest, name, bytes, Office::Convert)

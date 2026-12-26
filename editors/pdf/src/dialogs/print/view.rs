@@ -178,9 +178,9 @@ impl Controls<'_> {
         .flex_1()
         .min_w_0()
         .min_h(self.target())
-        .px(px(10.))
+        .px(skaf_ui::choice::TRIGGER_PADDING)
         .py(px(5.))
-        .gap(px(6.))
+        .gap(px(4.))
         .when(printer, |b| {
             b.child(icon(
                 if self.setup.printer.is_some() {
@@ -241,6 +241,39 @@ impl Controls<'_> {
     }
 
     fn field(&self, label: &'static str, field: &Entity<InputState>) -> Div {
+        let input = ui::field(field, self.setup.invalid.as_ref() == Some(field), |input| {
+            ui::input_height(input.aria_label(label), self.target())
+        });
+        self.field_row(label, field, input)
+    }
+
+    fn number_field(&self, field: plan::Field) -> Div {
+        let (label, unit, min, max, fallback) = match field {
+            plan::Field::Scale | plan::Field::Tile => (
+                if field == plan::Field::Scale {
+                    "Custom scale"
+                } else {
+                    "Tile scale"
+                },
+                "%",
+                *plan::SCALE_RANGE.start(),
+                *plan::SCALE_RANGE.end(),
+                100.,
+            ),
+            plan::Field::Overlap => ("Overlap", "mm", 0., f64::MAX, 5.),
+            _ => unreachable!("Page and sheet ranges take text"),
+        };
+        let field = self.setup.fields.input(field);
+        let input = ui::NumberControl::new(field, label, unit)
+            .invalid(self.setup.invalid.as_ref() == Some(field))
+            .height(self.target())
+            .range(min, max, 1.)
+            .fallback(fallback)
+            .build();
+        self.field_row(label, field, input)
+    }
+
+    fn field_row(&self, label: &'static str, field: &Entity<InputState>, input: Div) -> Div {
         let invalid = self.setup.invalid.as_ref() == Some(field);
         col()
             .flex_none()
@@ -250,13 +283,7 @@ impl Controls<'_> {
                     .flex_none()
                     .gap(px(8.))
                     .child(self.label(label))
-                    .child(
-                        ui::field(field, invalid, |input| {
-                            ui::input_height(input.aria_label(label), self.target())
-                        })
-                        .flex_1()
-                        .m(px(-ui::FIELD_GUTTER)),
-                    ),
+                    .child(input.flex_1().m(px(-ui::FIELD_GUTTER))),
             )
             .when(invalid, |s| {
                 s.child(self.error(self.setup.problem.clone().unwrap_or_default()))

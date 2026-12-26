@@ -291,10 +291,7 @@ fn unpack(
         let name = std::str::from_utf8(&bytes)?;
         safe_path(name)?;
         let relative = if let Some(part) = name.strip_prefix(&prefix) {
-            if !include
-                .iter()
-                .any(|i| Some(i.as_str()) == part.split('/').next())
-            {
+            if !include.iter().any(|i| Path::new(part).starts_with(i)) {
                 continue;
             }
             part

@@ -311,7 +311,7 @@ impl Editor {
                                     s.overflow_hidden().opacity(chrome)
                                 })
                                 .child(inspector_content(
-                                    self.inspector(w, body_height, panel, cx),
+                                    self.inspector(w, body_height, panel, window, cx),
                                     id,
                                     panel,
                                     chrome,
@@ -363,7 +363,13 @@ impl Editor {
                     .when_some(inspector_progress, |s, progress| {
                         s.child(
                             Self::compact_drawer(
-                                self.inspector(inspector_width, body_height, self.last_panel, cx),
+                                self.inspector(
+                                    inspector_width,
+                                    body_height,
+                                    self.last_panel,
+                                    window,
+                                    cx,
+                                ),
                                 inspector_width,
                                 true,
                                 progress,

@@ -1,6 +1,8 @@
 //! Typeface selection for interface fallback and generated document text.
 //! Rank available fonts in one pass, preserving manifest order on ties.
-pub use craft_fonts_build::EmbeddedFace;
+#[path = "bundle.rs"]
+mod bundle;
+pub use bundle::EmbeddedFace;
 include!(concat!(env!("OUT_DIR"), "/craft_fonts.rs"));
 type Face = &'static EmbeddedFace;
 fn by_script(tag: &str) -> impl Iterator<Item = Face> + '_ {

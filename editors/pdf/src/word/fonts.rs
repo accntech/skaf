@@ -6,9 +6,10 @@ use nucleo_matcher::{
     Matcher, Utf32String,
     pattern::{Atom, AtomKind, CaseMatching, Normalization},
 };
+use skaf_ui::choice;
 use unicode_segmentation::UnicodeSegmentation as _;
 
-const INSET: Pixels = px(4.);
+const INSET: Pixels = choice::INSET;
 const ROW_HEIGHT: Pixels = px(36.);
 const SEARCH_HEIGHT: Pixels = px(32.);
 const SAMPLE: &str = "Aa";
@@ -17,6 +18,7 @@ const SAMPLE_WIDTH: Pixels = px(36.);
 pub(super) type Picker = Entity<FontPicker>;
 
 pub(super) struct FontPicker {
+    panel: bool,
     list: FontList,
     query: Entity<InputState>,
     scroll: UniformListScrollHandle,
@@ -126,7 +128,7 @@ impl Focusable for FontPicker {
 impl EventEmitter<SharedString> for FontPicker {}
 
 impl FontPicker {
-    fn new(list: FontList, w: &mut Window, cx: &mut Context<Self>) -> Self {
+    fn new(list: FontList, panel: bool, w: &mut Window, cx: &mut Context<Self>) -> Self {
         let query = cx.new(|cx| InputState::new(w, cx).placeholder("Search fonts"));
         cx.subscribe(&query, |picker, input, event, cx| {
             if matches!(event, InputEvent::Change) {
@@ -138,6 +140,7 @@ impl FontPicker {
         })
         .detach();
         let mut picker = Self {
+            panel,
             list,
             query,
             scroll: UniformListScrollHandle::new(),
@@ -200,7 +203,7 @@ impl FontPicker {
                 |s| s.font_family(name.clone()).child(SAMPLE),
                 |s| s.text_color(c.muted).child("–"),
             );
-        let fill = if current {
+        let fill = if ix == self.active {
             c.tint.into()
         } else {
             transparent_black()
@@ -223,9 +226,9 @@ impl FontPicker {
             .aria_size_of_set(self.list.matches.len())
             .relative()
             .w_full()
-            .h(ROW_HEIGHT)
-            .px(px(8.))
-            .gap(px(8.))
+            .h(ROW_HEIGHT - choice::GAP)
+            .px(px(5.))
+            .gap(px(4.))
             .justify_start()
             .text_size(px(13.))
             .text_color(c.fg)
@@ -238,22 +241,24 @@ impl FontPicker {
                     .when(!current, |s| s.hover(move |s| s.text_color(c.hover)))
                     .active(move |s| s.text_color(c.tint)),
             )
-            .child(sample)
+            .when(current && ix != self.active, |s| {
+                s.child((cx.global::<MenuSurfaces>().current)(cx))
+            })
             .child(
                 div()
                     .min_w_0()
                     .flex_1()
                     .truncate()
-                    .when(current, |s| s.font_weight(FontWeight::SEMIBOLD))
+                    .debug_selector(move || format!("word-font-label-{ix}"))
                     .child(label),
             )
-            .when(current, |s| {
-                s.child(
-                    div()
-                        .debug_selector(|| "word-font-check".into())
-                        .child(icon("check", 16.)),
-                )
-            })
+            .child(sample)
+            .child(
+                div()
+                    .flex_none()
+                    .when(current, |s| s.debug_selector(|| "word-font-check".into()))
+                    .child(choice::check(current)),
+            )
     }
 }
 
@@ -307,7 +312,14 @@ impl Render for FontPicker {
                         "word-font-results",
                         count,
                         cx.processor(|picker, range: Range<usize>, w, cx| {
-                            range.map(|ix| picker.option(ix, w, cx)).collect()
+                            range
+                                .map(|ix| {
+                                    div()
+                                        .h(ROW_HEIGHT)
+                                        .pr(INSET)
+                                        .child(picker.option(ix, w, cx))
+                                })
+                                .collect()
                         }),
                     )
                     .track_scroll(&self.scroll)
@@ -335,6 +347,7 @@ impl Editor {
     pub(super) fn show_word_fonts(
         &mut self,
         current: String,
+        panel: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -342,10 +355,7 @@ impl Editor {
         if tab.storage.read_only() {
             return;
         }
-        let mut names = cx.text_system().all_font_names();
-        names.extend(["Inter", "Arial", "Georgia", "Times New Roman"].map(str::to_owned));
-        let fonts = FontList::new(names, current);
-        let picker = cx.new(|cx| FontPicker::new(fonts, w, cx));
+        let picker = new_picker(current, panel, w, cx);
         picker.focus_handle(cx).focus(w, cx);
         cx.subscribe_in(&picker, w, |editor, list, name: &SharedString, w, cx| {
             let Some(tab) = editor.word_mut() else { return };
@@ -365,11 +375,23 @@ impl Editor {
     }
 }
 
-fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div {
+pub(super) fn new_picker(
+    current: String,
+    panel: bool,
+    w: &mut Window,
+    cx: &mut Context<Editor>,
+) -> Picker {
+    let mut names = cx.text_system().all_font_names();
+    names.extend(["Inter", "Arial", "Georgia", "Times New Roman"].map(str::to_owned));
+    let fonts = FontList::new(names, current);
+    cx.new(|cx| FontPicker::new(fonts, panel, w, cx))
+}
+
+pub(super) fn panel(picker: &Picker, back: Option<ui::Button>, cx: &App) -> Div {
     let header = row()
         .h(toolbar::BACK_HEIGHT)
         .gap(px(4.))
-        .when(back.is_none(), |s| s.pl(px(10.)))
+        .when(back.is_none(), |s| s.pl(px(5.)))
         .children(back)
         .text_size(px(15.))
         .font_weight(FontWeight::SEMIBOLD)
@@ -399,32 +421,48 @@ pub(super) fn in_menu(
         .child(panel(picker, Some(back), cx))
 }
 
+// The toolbar and inspector can both be visible. Only the opener owns the popup.
+pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<&'a Picker> {
+    tab.font_picker
+        .as_ref()
+        .filter(|picker| picker.read(cx).panel == panel)
+}
+
 pub(super) fn popover(
     trigger: ui::Button,
     tab: &WordTab,
     current: String,
+    in_panel: bool,
     cx: &Context<Editor>,
 ) -> Popover {
-    let picker = tab.font_picker.as_ref();
-    Popover::new("word-font-picker")
-        .trigger(trigger)
-        .open(picker.is_some())
-        .appearance(false)
-        .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
-            if *open {
-                editor.show_word_fonts(current.clone(), w, cx);
-            } else if let Some(picker) = editor.word_mut().and_then(|tab| tab.font_picker.take()) {
-                if picker.focus_handle(cx).is_focused(w) {
-                    w.focus(&editor.focus, cx);
-                }
-                cx.notify();
+    let picker = picker_for(tab, in_panel, cx);
+    Popover::new(if in_panel {
+        "word-format-font-picker"
+    } else {
+        "word-font-picker"
+    })
+    .anchor(gpui::Anchor::TopRight)
+    .trigger(trigger)
+    .open(picker.is_some())
+    .appearance(false)
+    .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
+        if *open {
+            editor.show_word_fonts(current.clone(), in_panel, w, cx);
+        } else if let Some(tab) = editor.word_mut()
+            && picker_for(tab, in_panel, cx).is_some()
+            && let Some(picker) = tab.font_picker.take()
+        {
+            if picker.focus_handle(cx).is_focused(w) {
+                w.focus(&editor.focus, cx);
             }
-        }))
-        .when_some(picker, |popup, picker| {
-            popup
-                .track_focus(&picker.focus_handle(cx))
-                .child(panel(picker, None, cx))
-        })
+            cx.notify();
+        }
+    }))
+    .when_some(picker, |popup, picker| {
+        popup
+            .track_focus(&picker.focus_handle(cx))
+            .child(panel(picker, None, cx))
+    })
 }
 
 #[cfg(test)]

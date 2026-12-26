@@ -111,7 +111,6 @@ impl Inspector {
 
     pub(super) fn note_controls(&self, c: Colors, cx: &Context<Editor>) -> Div {
         let size = self.target.as_ref().and_then(|t| t.size.as_ref());
-        let printable = self.current.print_icon;
         let supported = ICONS.iter().any(|(kind, _)| *kind == self.current.icon);
         let caption = |text: &'static str| {
             div()
@@ -123,36 +122,6 @@ impl Inspector {
         col()
             .w_full()
             .gap(px(8.))
-            .when(supported, |p| {
-                p.child(self.fill_picker(c, cx))
-                    .when(self.open_colors == Some(Property::Fill), |p| {
-                        p.child(self.color_palette(Property::Fill, c, cx))
-                    })
-            })
-            .when(!supported, |p| {
-                p.child(caption(
-                    "Choose an icon below to edit its background and stroke width.",
-                ))
-            })
-            .child(
-                row()
-                    .gap(px(8.))
-                    .when_some(size, |r, size| {
-                        r.child(self.number_control(Number::IconSize(size), c, cx))
-                    })
-                    .child(self.ink_picker(c, cx)),
-            )
-            .when(size.is_some_and(|s| s.requested(cx).is_none()), |p| {
-                p.child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(c.danger)
-                        .child("Choose an icon size that fits on the page."),
-                )
-            })
-            .when(self.open_colors == Some(Property::Color), |p| {
-                p.child(self.color_palette(Property::Color, c, cx))
-            })
             .child(
                 ui::inspector::strip(c).children(ICONS.map(|(kind, symbol)| {
                     let selected = self.current.icon == kind;
@@ -185,28 +154,78 @@ impl Inspector {
                     .flex_1()
                     .min_w_0()
                     .px_0()
+                    .h(px(32.))
                     .justify_center()
                     .child(icon(symbol, 16.))
                 })),
             )
             .when(supported, |p| {
-                p.child(self.number_row(Property::Width, c, cx))
+                p.child(self.fill_picker(c, cx))
+                    .when(self.open_colors == Some(Property::Fill), |p| {
+                        p.child(self.color_palette(Property::Fill, c, cx))
+                    })
             })
-            .child(self.number_row(Property::Opacity, c, cx))
-            .child(col().pt(px(2.)).child(checkbox(
-                "print-note",
-                "Print note icon",
-                printable,
-                c,
-                cx,
-                |s, w, cx| {
-                    s.change_markup(|a| a.print_icon = !a.print_icon, w, cx);
-                },
-            )))
-            .child(caption(if printable {
-                "Prints with markups. The message stays in Comments."
-            } else {
-                "Screen only. Flattening adds the icon to the page."
-            }))
+            .when(!supported, |p| {
+                p.child(caption(
+                    "Choose an icon to edit its background and stroke width.",
+                ))
+            })
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(caption("Icon color"))
+                    .child(self.ink_picker(c, cx)),
+            )
+            .when_some(size, |p, size| {
+                p.child(
+                    row()
+                        .justify_between()
+                        .child(caption("Icon size"))
+                        .child(self.number_control(Number::IconSize(size), cx)),
+                )
+            })
+            .when(size.is_some_and(|s| s.requested(cx).is_none()), |p| {
+                p.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.danger)
+                        .child("Choose an icon size that fits on the page."),
+                )
+            })
+            .when(self.open_colors == Some(Property::Color), |p| {
+                p.child(self.color_palette(Property::Color, c, cx))
+            })
+            .when(supported, |p| p.child(self.number_row(Property::Width, cx)))
+            .child(self.number_row(Property::Opacity, cx))
+    }
+
+    pub(super) fn note_printing(&self, c: Colors, cx: &Context<Editor>) -> Div {
+        let printable = self.current.print_icon;
+        col()
+            .gap(px(4.))
+            .child(
+                checkbox(
+                    "print-note",
+                    "Print note icon",
+                    printable,
+                    c,
+                    cx,
+                    |s, w, cx| {
+                        s.change_markup(|a| a.print_icon = !a.print_icon, w, cx);
+                    },
+                )
+                .h(px(32.)),
+            )
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(c.muted)
+                    .child(if printable {
+                        "Prints with markups. The message stays in Comments."
+                    } else {
+                        "Screen only. Flattening adds the icon to the page."
+                    }),
+            )
     }
 }

@@ -117,13 +117,23 @@ pub fn reveal_focused<E: ParentElement>(
     scroll: &ScrollHandle,
     focus: FocusHandle,
 ) -> E {
+    reveal_in_viewport(element, key, scroll, focus, true)
+}
+
+pub(super) fn reveal_in_viewport<E: ParentElement>(
+    element: E,
+    key: impl Into<ElementId>,
+    scroll: &ScrollHandle,
+    focus: FocusHandle,
+    keyboard_only: bool,
+) -> E {
     struct FocusViewport(Option<Pixels>);
 
     let key = key.into();
     let scroll = scroll.clone();
     element.on_prepaint(move |bounds, w, _| {
         let viewport = scroll.bounds();
-        let focused = focus.is_focused(w) && w.last_input_was_keyboard();
+        let focused = focus.is_focused(w) && (!keyboard_only || w.last_input_was_keyboard());
         let height = focused.then_some(viewport.size.height);
         let changed = w.with_global_id(key, |id, w| {
             w.with_element_state(id, |previous: Option<FocusViewport>, _| {
@@ -153,7 +163,10 @@ pub fn reveal_focused<E: ParentElement>(
         if target_y != offset.y {
             // The current frame has already positioned the scroll content.
             w.on_next_frame(move |w, _| {
-                if focus.is_focused(w) && w.last_input_was_keyboard() && scroll.offset() == offset {
+                if focus.is_focused(w)
+                    && (!keyboard_only || w.last_input_was_keyboard())
+                    && scroll.offset() == offset
+                {
                     scroll.set_offset(point(offset.x, target_y));
                     w.refresh();
                 }

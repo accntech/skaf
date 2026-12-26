@@ -3,7 +3,7 @@ use super::*;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use skaf_docs::doc::{
     StyleKind,
-    props::{BorderStyle, Rgb},
+    props::{BorderStyle, Rgb, TableLookOption},
 };
 use ui::surface::SurfaceExt as _;
 
@@ -100,12 +100,105 @@ fn swatch(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
-fn appearance_section(label: &'static str) -> Div {
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(in crate::word) enum Section {
+    Style,
+    Options,
+    Fill,
+    Borders,
+    Transform,
+    Size,
+    Alignment,
+    Actions,
+    Advanced,
+    Data,
+}
+
+impl Section {
+    pub(in crate::word) fn initially_collapsed() -> std::collections::HashSet<Self> {
+        [Self::Options, Self::Advanced, Self::Data].into()
+    }
+
+    fn title(self, tab: &WordTab) -> &'static str {
+        match self {
+            Self::Style => "Table style",
+            Self::Options => "Style options",
+            Self::Fill => "Cell fill",
+            Self::Borders if tab.session.cell_range().is_some() => "Cell borders",
+            Self::Borders => "Table borders",
+            Self::Transform => "Transform",
+            Self::Size => "Cell size",
+            Self::Alignment => "Cell alignment",
+            Self::Actions => "Quick actions",
+            Self::Advanced => "Advanced",
+            Self::Data => "Data",
+        }
+    }
+}
+
+fn section(
+    tab: &WordTab,
+    kind: Section,
+    summary: Option<String>,
+    body: Div,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> Div {
+    let expanded = !tab.table.collapsed.contains(&kind);
+    let title = kind.title(tab);
+    let toggle = action_button(
+        ("word-table-section", kind as usize),
+        summary.as_ref().map_or_else(
+            || SharedString::from(title),
+            |value| format!("{title}, {value}").into(),
+        ),
+        cx.listener(move |editor, _, _, cx| {
+            if let Some(tab) = editor.word_mut() {
+                if !tab.table.collapsed.remove(&kind) {
+                    tab.table.collapsed.insert(kind);
+                }
+                cx.notify();
+            }
+        }),
+    )
+    .debug_selector(move || format!("word-table-section-{title}"))
+    .reveal_on_focus(&tab.inspector_scroll)
+    .expanded(expanded)
+    .flex_1()
+    .min_w_0()
+    .h(px(32.))
+    .gap(px(6.))
+    .justify_start()
+    .font_weight(FontWeight::SEMIBOLD)
+    .child(icon(
+        if expanded {
+            "chevron-down"
+        } else {
+            "chevron-right"
+        },
+        13.,
+    ))
+    .child(title)
+    .when_some(summary, |b, value| {
+        b.child(
+            div()
+                .flex_1()
+                .text_right()
+                .truncate()
+                .text_size(px(12.))
+                .font_weight(FontWeight::NORMAL)
+                .text_color(c.muted)
+                .child(value),
+        )
+    });
     col()
-        .py(px(12.))
-        .gap(px(8.))
-        .text_size(px(13.))
-        .child(div().font_weight(FontWeight::SEMIBOLD).child(label))
+        .flex_none()
+        .child(row().child(toggle))
+        .when(expanded, |s| s.child(body))
+}
+
+fn selection_outline(c: Colors) -> impl IntoElement {
+    ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg)
 }
 
 fn style_sample(header: Option<Rgb>, band: Option<Rgb>) -> Div {
@@ -131,7 +224,7 @@ fn style_sample(header: Option<Rgb>, band: Option<Rgb>) -> Div {
 
 impl Editor {
     pub(super) fn word_table_format(&self, tab: &WordTab, c: Colors, cx: &Context<Self>) -> Div {
-        let focus = &tab.session.sel.focus;
+        let focus = &tab.session.sel.drag.end;
         let Some((path, r, col_index)) = focus.path.cell() else {
             return div();
         };
@@ -182,6 +275,7 @@ impl Editor {
                 button(id, label.clone().into(), "table.style", json!({"style":id}))
                     .tip(label)
                     .selected(current == id)
+                    .when(current == id, |b| b.child(selection_outline(c)))
                     .w(px(43.))
                     .h(px(34.))
                     .child(style_sample(sample.header_fill, sample.band_fill)),
@@ -198,15 +292,21 @@ impl Editor {
                 }),
             )
             .enabled(tab.command_enabled("table.look"))
-            .h(px(26.))
+            .h(px(32.))
             .text_size(px(12.))
         };
+        let table_wide = tab.session.cell_range().is_none();
         let borders = props
             .borders
             .or_else(|| style.as_ref()?.parts.borders)
             .unwrap_or_default();
-        let sides = [borders.top, borders.bottom, borders.left, borders.right];
-        let inner = [borders.between, borders.inside_v];
+        let sides = [
+            borders.outer[0],
+            borders.outer[2],
+            borders.outer[3],
+            borders.outer[1],
+        ];
+        let inner = [borders.seams[0], borders.seams[1]];
         let border_button = |label: &'static str, kind, name: SharedString| {
             button(
                 kind,
@@ -233,14 +333,17 @@ impl Editor {
             row()
                 .gap(px(4.))
                 .children(border_options.map(|(label, kind, outer, inside)| {
-                    let selected = sides
-                        .iter()
-                        .all(|b| b.is_some_and(|b| b.is_visible()) == outer)
+                    let selected = table_wide
+                        && sides
+                            .iter()
+                            .all(|b| b.is_some_and(|b| b.is_visible()) == outer)
                         && inner
                             .iter()
                             .all(|b| b.is_some_and(|b| b.is_visible()) == inside);
-                    border_button(label, kind, format!("{label} table borders").into())
+                    let scope = if table_wide { "table" } else { "cell" };
+                    border_button(label, kind, format!("{label} {scope} borders").into())
                         .selected(selected)
+                        .when(selected, |b| b.child(selection_outline(c)))
                 }));
         let edges = row().gap(px(4.)).children(
             [
@@ -253,110 +356,135 @@ impl Editor {
         );
         let shades = [
             ("No fill", None),
-            ("Gray", Some(0xe2e5e9)),
-            ("Blue", Some(0xc9e1fa)),
-            ("Green", Some(0xccebd9)),
-            ("Yellow", Some(0xffeba9)),
-            ("Coral", Some(0xfbcfbc)),
-            ("Purple", Some(0xe2d6fa)),
+            ("Gray", Some(Rgb(226, 229, 233))),
+            ("Blue", Some(Rgb(201, 225, 250))),
+            ("Green", Some(Rgb(204, 235, 217))),
+            ("Yellow", Some(Rgb(255, 235, 169))),
+            ("Coral", Some(Rgb(251, 207, 188))),
+            ("Purple", Some(Rgb(226, 214, 250))),
         ];
+        let cells = skaf_docs::selected_cells(&tab.session);
+        let mixed = cells
+            .iter()
+            .filter_map(|&(r, i)| table.rows.get(r)?.cells.get(i))
+            .any(|other| other.props.shading != cell.props.shading);
+        let fill_name = if mixed {
+            "Mixed".to_owned()
+        } else if let Some(color) = cell.props.shading {
+            shades
+                .iter()
+                .find(|(_, value)| *value == Some(color))
+                .map_or_else(
+                    || format!("#{}", color.hex()),
+                    |(name, _)| (*name).to_owned(),
+                )
+        } else {
+            "No fill".to_owned()
+        };
+        let summary = if cells.len() > 1 {
+            format!("{fill_name} · {} cells", cells.len())
+        } else {
+            fill_name
+        };
         let shading = row()
+            .debug_selector(move || {
+                if mixed {
+                    "word-table-fill-mixed".into()
+                } else {
+                    "word-table-fill".into()
+                }
+            })
             .justify_between()
             .children(shades.map(|(label, color)| {
-                let selected = cell.props.shading.map(swatch) == color.map(rgb);
-                let fill = color.map(|value| format!("{value:06X}"));
+                let selected = !mixed && cell.props.shading == color;
+                let fill = color.map(Rgb::hex);
                 button(label, label.into(), "table.shading", json!({"color":fill}))
                     .tip(label)
-                    .size(px(28.))
-                    .selected(selected)
-                    .child(
-                        row()
-                            .justify_center()
-                            .size(px(20.))
-                            .squircle_frame(px(4.), color.map_or(c.bg, rgb), c.fg.alpha(0.18))
-                            .when(color.is_none(), |s| {
-                                s.child(icon("x", 14.).text_color(c.muted))
-                            })
-                            .when(selected && color.is_some(), |s| {
-                                s.child(icon("check", 14.).text_color(rgb(0x171717)))
-                            }),
-                    )
+                    .size(px(32.))
+                    .map(|button| match color {
+                        Some(color) => button.color_option(swatch(color), px(22.), selected),
+                        None => button
+                            .selected(selected)
+                            .child(icon("ban", 18.).text_color(c.muted)),
+                    })
             }));
-        col()
+        let group = |kind, summary, body: Div| section(tab, kind, summary, body.px(px(6.)), c, cx);
+        crate::ui::section_list()
             .debug_selector(|| "word-table-format".into())
-            .flex_none()
-            .px(px(6.))
+            .text_size(px(13.))
             .when(!choices.is_empty(), |s| {
                 let name = styles
                     .get(current)
                     .map_or_else(|| "Choose style".to_owned(), |s| s.name.clone());
-                s.child(
-                    appearance_section("Table style")
-                        .border_b_1()
-                        .border_color(c.line)
-                        .when(!samples.is_empty(), |s| {
-                            s.child(row().justify_between().children(samples))
-                        })
-                        .child(self.word_choice(
-                            "word-table-style",
-                            "Table style",
-                            name,
-                            "table.style",
-                            choices,
-                            cx,
-                        ))
-                        .child(
-                            row()
-                                .gap(px(6.))
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .child(look(
-                                            "headerRow",
-                                            "Header row",
-                                            props.look.header_row,
-                                        ))
-                                        .child(look("totalRow", "Total row", props.look.total_row))
-                                        .child(look(
-                                            "bandedRows",
-                                            "Banded rows",
-                                            props.look.banded_rows,
-                                        )),
-                                )
-                                .child(
-                                    col()
-                                        .flex_1()
-                                        .child(look(
-                                            "firstColumn",
-                                            "First column",
-                                            props.look.first_column,
-                                        ))
-                                        .child(look(
-                                            "lastColumn",
-                                            "Last column",
-                                            props.look.last_column,
-                                        ))
-                                        .child(look(
-                                            "bandedColumns",
-                                            "Banded columns",
-                                            props.look.banded_columns,
-                                        )),
-                                ),
-                        ),
-                )
+                let style = col()
+                    .gap(px(6.))
+                    .when(!samples.is_empty(), |s| {
+                        s.child(row().justify_between().children(samples))
+                    })
+                    .child(self.word_choice(
+                        "word-table-style",
+                        "Table style",
+                        name,
+                        "table.style",
+                        choices,
+                        cx,
+                    ));
+                let options = row()
+                    .gap(px(6.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .child(look(
+                                "headerRow",
+                                "Header row",
+                                props.look.includes(TableLookOption::HeaderRow),
+                            ))
+                            .child(look(
+                                "totalRow",
+                                "Total row",
+                                props.look.includes(TableLookOption::TotalRow),
+                            ))
+                            .child(look(
+                                "bandedRows",
+                                "Banded rows",
+                                props.look.includes(TableLookOption::BandedRows),
+                            )),
+                    )
+                    .child(
+                        col()
+                            .flex_1()
+                            .child(look(
+                                "firstColumn",
+                                "First column",
+                                props.look.includes(TableLookOption::FirstColumn),
+                            ))
+                            .child(look(
+                                "lastColumn",
+                                "Last column",
+                                props.look.includes(TableLookOption::LastColumn),
+                            ))
+                            .child(look(
+                                "bandedColumns",
+                                "Banded columns",
+                                props.look.includes(TableLookOption::BandedColumns),
+                            )),
+                    );
+                s.child(group(Section::Style, None, style)).child(group(
+                    Section::Options,
+                    None,
+                    options,
+                ))
             })
-            .child(
-                appearance_section("Cell shading")
-                    .border_b_1()
-                    .border_color(c.line)
-                    .child(shading),
-            )
-            .child(
-                appearance_section("Table borders")
+            .child(group(Section::Fill, Some(summary), shading))
+            .child(group(
+                Section::Borders,
+                None,
+                col()
+                    .gap(px(6.))
                     .child(self.border_pen_controls(tab, c, cx))
                     .child(borders)
                     .child(edges),
-            )
+            ))
     }
 
     fn border_pen_controls(&self, tab: &WordTab, c: Colors, cx: &Context<Self>) -> Div {
@@ -389,55 +517,47 @@ impl Editor {
             .find(|(_, color)| *color == pen.color)
             .map_or_else(|| pen.color.hex(), |(name, _)| (*name).to_owned());
         col()
-            .gap(px(8.))
+            .gap(px(6.))
             .child(
-                row().child(
-                    self.border_pen_menu(
-                        ("word-table-border-line", "Border style"),
-                        tab,
-                        line_label(pen.line, c.fg, line_name.into()),
-                        line_styles
-                            .into_iter()
-                            .map(|(name, line)| (name.into(), PenOption::Line(line)))
-                            .collect(),
-                        cx,
-                    ),
+                self.border_pen_menu(
+                    ("word-table-border-line", "Border style", "Style"),
+                    tab,
+                    line_label(pen.line, c.fg, line_name.into()),
+                    line_styles
+                        .into_iter()
+                        .map(|(name, line)| (name.into(), PenOption::Line(line)))
+                        .collect(),
+                    cx,
                 ),
             )
             .child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        self.border_pen_menu(
-                            ("word-table-pen-color", "Pen color"),
-                            tab,
-                            color_label(pen.color, c.line, color_name.into()),
-                            colors
-                                .into_iter()
-                                .map(|(name, color)| (name.into(), PenOption::Color(color)))
-                                .collect(),
-                            cx,
-                        ),
-                    )
-                    .child(
-                        self.border_pen_menu(
-                            ("word-table-border-weight", "Border weight"),
-                            tab,
-                            div().child(format!("{} pt", pen.width)),
-                            [0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.]
-                                .map(|width| {
-                                    (format!("{width} pt").into(), PenOption::Weight(width))
-                                })
-                                .to_vec(),
-                            cx,
-                        ),
-                    ),
+                self.border_pen_menu(
+                    ("word-table-pen-color", "Pen color", "Color"),
+                    tab,
+                    color_label(pen.color, c.line, color_name.into()),
+                    colors
+                        .into_iter()
+                        .map(|(name, color)| (name.into(), PenOption::Color(color)))
+                        .collect(),
+                    cx,
+                ),
+            )
+            .child(
+                self.border_pen_menu(
+                    ("word-table-border-weight", "Border weight", "Weight"),
+                    tab,
+                    div().child(format!("{} pt", pen.width)),
+                    [0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.]
+                        .map(|width| (format!("{width} pt").into(), PenOption::Weight(width)))
+                        .to_vec(),
+                    cx,
+                ),
             )
     }
 
     fn border_pen_menu(
         &self,
-        (id, label): (&'static str, &'static str),
+        (id, label, caption): (&'static str, &'static str, &'static str),
         tab: &WordTab,
         face: Div,
         options: Vec<(SharedString, PenOption)>,
@@ -447,55 +567,56 @@ impl Editor {
         let id_at_open = self.words.active;
         let pen = tab.border_pen;
         let c = self.colors();
-        col()
-            .flex_1()
-            .min_w_0()
-            .gap(px(4.))
+        row()
+            .gap(px(6.))
             .child(
                 div()
+                    .w(px(60.))
                     .text_size(px(12.))
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(label),
+                    .text_color(c.muted)
+                    .child(caption),
             )
             .child(
-                Button::new(id, label)
-                    .debug_selector(move || id.into())
-                    .reveal_on_focus(&tab.inspector_scroll)
-                    .outline()
-                    .tip(label)
-                    .enabled(tab.command_enabled("table.applyBorders"))
-                    .w_full()
-                    .h(px(32.))
-                    .px(px(8.))
-                    .gap(px(3.))
-                    .justify_between()
-                    .text_size(px(12.))
-                    .child(face)
-                    .child(icon("chevron-down", 11.))
-                    .dropdown_menu(move |menu, _, _| {
-                        let mut menu = menu.accessibility_label(label);
-                        for (name, option) in &options {
-                            let entity = entity.clone();
-                            let option = *option;
-                            menu = menu.item(
-                                option
-                                    .menu_item(name.clone(), c)
-                                    .checked(option.selected(pen))
-                                    .on_click(move |_, _, cx| {
-                                        _ = entity.update(cx, |editor, cx| {
-                                            if editor.words.active == id_at_open
-                                                && let Some(tab) = editor.word_mut()
-                                                && tab.command_enabled("table.applyBorders")
-                                            {
-                                                option.apply(&mut tab.border_pen);
-                                                cx.notify();
-                                            }
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    }),
+                div().flex_1().min_w_0().child(
+                    Button::new(id, label)
+                        .debug_selector(move || id.into())
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .outline()
+                        .tip(label)
+                        .enabled(tab.command_enabled("table.applyBorders"))
+                        .w_full()
+                        .h(px(32.))
+                        .px(px(8.))
+                        .gap(px(3.))
+                        .justify_between()
+                        .text_size(px(12.))
+                        .child(face)
+                        .child(icon("chevron-down", 11.))
+                        .choice_menu(move |menu, _, _| {
+                            let mut menu = menu.accessibility_label(label);
+                            for (name, option) in &options {
+                                let entity = entity.clone();
+                                let option = *option;
+                                menu = menu.item(
+                                    option
+                                        .menu_item(name.clone(), c)
+                                        .checked(option.selected(pen))
+                                        .on_click(move |_, _, cx| {
+                                            _ = entity.update(cx, |editor, cx| {
+                                                if editor.words.active == id_at_open
+                                                    && let Some(tab) = editor.word_mut()
+                                                    && tab.command_enabled("table.applyBorders")
+                                                {
+                                                    option.apply(&mut tab.border_pen);
+                                                    cx.notify();
+                                                }
+                                            });
+                                        }),
+                                );
+                            }
+                            menu
+                        }),
+                ),
             )
     }
 }

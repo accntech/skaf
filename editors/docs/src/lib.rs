@@ -8,6 +8,8 @@ pub const EXTENSIONS: &[&str] = &[
 #[cfg(target_os = "macos")]
 pub mod macos;
 
+mod background;
+mod charts;
 pub mod drawing;
 mod equation;
 mod font_color;
@@ -18,31 +20,38 @@ pub mod mail;
 mod pdf;
 mod picture;
 pub mod picture_appearance;
+pub mod placement;
 mod replies;
 mod storage;
 mod strict;
 mod table;
+pub mod watermark;
+pub use charts::preview_chart_data;
 pub use equation::{
     can_position_equation, equation_end, insert_equation, movable_equation, selected_equation,
 };
+pub use skaf_docs_engine::{
+    CmdError, PAPER_SIZES, Selection, Session,
+    cmd::{
+        insert::{MAX_TABLE_ROWS, selection_is_one_line},
+        objects::object_selection,
+        page::{
+            MARGIN_PRESETS, MAX_PAGE_SIDE, MIN_PAGE_SIDE, margins_fit, margins_preset_at,
+            page_setup_range, section_index_of_focus,
+        },
+        para::selection_para,
+        table::selected_cells,
+        table_draw, table_mouse, table_resize,
+    },
+    doc, layout, paper_name, parse_measure, render,
+};
+use skaf_docs_engine::{CommandSpec, Registry};
+pub use skaf_docs_fonts::math::glyph_bounds;
 pub use storage::Storage;
 pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,
     draw::preview as table_stroke,
 };
-pub use wordcraft_engine::{
-    CmdError, Selection, Session,
-    cmd::{
-        insert::{MAX_TABLE_ROWS, selection_is_one_line},
-        objects::object_selection,
-        para::selection_para,
-        table::selected_cells,
-        table_draw, table_mouse, table_resize,
-    },
-    doc, layout, render,
-};
-use wordcraft_engine::{CommandSpec, Registry};
-pub use wordcraft_fonts::math::glyph_bounds;
 
 pub fn editor_session(document: doc::Document) -> Session {
     let mut session = Session::new(document);
@@ -71,6 +80,8 @@ pub fn editor_session(document: doc::Document) -> Session {
         "Home › Paragraph",
         lists::define_style,
     ));
+    charts::install(&mut commands);
+    background::install(&mut commands);
     table::draw::install(&mut commands);
     table::erase::install(&mut commands);
     commands.extend(table::commands());
@@ -78,6 +89,8 @@ pub fn editor_session(document: doc::Document) -> Session {
     commands.push(picture::correction_command());
     commands.push(equation::move_command());
     drawing::install(&mut commands);
+    placement::install(&mut commands);
+    watermark::install(&mut commands);
     picture_appearance::install(&mut commands);
     session.registry = Registry::new(commands).into();
     session

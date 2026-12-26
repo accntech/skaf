@@ -216,7 +216,7 @@ fn two_drawings(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestCon
                     &json!({"page":0,"x":104.,"y":130.,"width":96.,"height":96.}),
                 )
                 .unwrap();
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             session
                 .run("insert.shape", &json!({"kind":"rectangle"}))
                 .unwrap();
@@ -235,7 +235,7 @@ fn two_drawings(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestCon
                 .object_at_in(0, 152., 178., 0., StoryRef::Body)
                 .unwrap()
                 .pos();
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             cx.notify();
             (picture, shape)
         })
@@ -260,7 +260,7 @@ fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
             session
                 .run("arrange.rotation", &json!({"degrees":35}))
                 .unwrap();
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             cx.notify();
         })
     });
@@ -1047,12 +1047,14 @@ fn word_picture_matches_flip_axes_to_the_key(cx: &mut TestAppContext) {
     click(&mut view, "word-picture-key-choice-1");
     click(&mut view, "word-picture-match-flip-horizontal");
     let mut horizontal = before;
-    horizontal[0].flip_h = before[1].flip_h;
+    horizontal[0] =
+        skaf_docs::doc::geom::Spin::new(before[0].deg, before[1].flip_h(), before[0].flip_v());
     assert_eq!(state(&mut view), (steps + 1, picks.clone(), horizontal));
     assert!(view.debug_bounds("word-key-object").is_some());
     click(&mut view, "word-picture-match-flip-vertical");
     let mut both = horizontal;
-    both[0].flip_v = before[1].flip_v;
+    both[0] =
+        skaf_docs::doc::geom::Spin::new(before[0].deg, before[1].flip_h(), before[1].flip_v());
     assert_eq!(state(&mut view), (steps + 2, picks.clone(), both));
     click(&mut view, "word-picture-match-flip-both");
     assert_eq!(state(&mut view), (steps + 2, picks, both));
@@ -1275,7 +1277,7 @@ fn word_picture_distributes_drawings_on_both_axes_with_one_undo_each(cx: &mut Te
                 .run("arrange.rotation", &json!({"degrees":30.}))
                 .unwrap();
             let shape = skaf_docs::object_selection(session).unwrap().0;
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             session
                 .run("insert.shape", &json!({"kind":"ellipse"}))
                 .unwrap();
@@ -1289,7 +1291,7 @@ fn word_picture_distributes_drawings_on_both_axes_with_one_undo_each(cx: &mut Te
                 )
                 .unwrap();
             let third = skaf_docs::object_selection(session).unwrap().0;
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             for pos in [&shape, &picture, &third] {
                 session
                     .run("select.addObject", &json!({"pos":pos}))
@@ -1358,6 +1360,8 @@ fn word_picture_format_size_and_alt_text_survive_save(cx: &mut TestAppContext) {
     ] {
         if id == "word-picture-height" {
             click(&mut view, "word-picture-lock");
+        } else if id == "word-picture-alt" {
+            click(&mut view, "word-picture-accessibility");
         }
         click(&mut view, id);
         view.simulate_keystrokes("cmd-a");
@@ -1385,11 +1389,76 @@ fn word_picture_format_size_and_alt_text_survive_save(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn word_picture_moves_inline_and_reopens_picture_format(cx: &mut TestAppContext) {
+fn word_picture_free_drag_resize_and_padlocks(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    let state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let session = &mut editor.word_mut().unwrap().session;
+                let (pos, _) = skaf_docs::object_selection(session).unwrap();
+                let hit = session.layout().object(&pos, 0).unwrap();
+                (
+                    hit.rect,
+                    hit.floating(),
+                    skaf_docs::drawing::is_locked(session, &pos),
+                )
+            })
+        })
+    };
+    let drag = |view: &mut VisualTestContext, selector: &'static str, dx, dy| {
+        let at = view.debug_bounds(selector).unwrap().center();
+        let end = at + point(px(dx), px(dy));
+        let mods = Modifiers::default();
+        view.simulate_mouse_down(at, MouseButton::Left, mods);
+        view.simulate_mouse_move(end, MouseButton::Left, mods);
+        view.simulate_mouse_up(end, MouseButton::Left, mods);
+        draw(view);
+    };
+    let (before, floating, locked) = state(&mut view);
+    assert!(!floating && !locked);
+    drag(&mut view, "picture-frame", 42., 35.);
+    let (moved, floating, _) = state(&mut view);
+    assert!(floating && moved.x > before.x && moved.y > before.y);
+    assert_eq!((moved.w, moved.h), (before.w, before.h));
+
+    drag(&mut view, "frame-grip-1-0", 16., 0.);
+    let (scaled, _, _) = state(&mut view);
+    assert!(scaled.w > moved.w && scaled.h > moved.h);
+    assert!((scaled.w / scaled.h - moved.w / moved.h).abs() < 0.001);
+    click(&mut view, "word-picture-lock");
+    click(&mut view, "word-picture-position-lock");
+    drag(&mut view, "picture-frame", 26., 17.);
+    drag(&mut view, "frame-grip-1-1", 22., 15.);
+    let (fixed, _, locked) = state(&mut view);
+    assert!(locked);
+    assert_eq!(
+        [fixed.x, fixed.y, fixed.w, fixed.h],
+        [scaled.x, scaled.y, scaled.w, scaled.h]
+    );
+    click(&mut view, "word-picture-position-lock");
+    drag(&mut view, "frame-grip-1-0", 16., 0.);
+    let (free, _, locked) = state(&mut view);
+    assert!(!locked && free.w > scaled.w);
+    assert_eq!(free.h, scaled.h);
+    click(&mut view, "word-undo");
+    assert_eq!(state(&mut view).0.w, scaled.w);
+
+    click(&mut view, "word-picture-wrapping");
+    click(&mut view, "word-picture-wrap");
+    view.simulate_keystrokes("down enter");
+    draw(&mut view);
+    assert!(!state(&mut view).1);
+}
+
+#[gpui::test]
+fn word_picture_alt_drag_stays_inline_and_reopens_picture_format(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let original = view.debug_bounds("picture-frame").unwrap();
     let end = point(original.right() + px(60.), original.bottom() - px(4.));
-    let mods = Modifiers::default();
+    let mods = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
     view.simulate_mouse_down(original.center(), MouseButton::Left, mods);
     view.simulate_mouse_move(end, MouseButton::Left, mods);
     draw(&mut view);
@@ -1551,6 +1620,8 @@ fn word_picture_wrap_menu_changes_text_flow(cx: &mut TestAppContext) {
     };
 
     assert_eq!(wrap(&mut view), Wrap::Inline);
+    assert!(view.debug_bounds("word-picture-wrap").is_none());
+    click(&mut view, "word-picture-wrapping");
     assert!(view.debug_bounds("word-picture-wrap-sides").is_none());
     click(&mut view, "word-picture-wrap");
     view.simulate_keystrokes("down down down down enter");
@@ -1704,10 +1775,10 @@ fn word_picture_appearance_follows_the_crop() -> anyhow::Result<()> {
     let pos = Pos::body(0, 0);
     let session = || {
         let mut session = skaf_docs::editor_session(original.doc.clone());
-        session.set_selection(Selection {
-            anchor: pos.clone(),
-            focus: Pos::body(0, skaf_docs::doc::para::OBJ.len_utf8()),
-        });
+        session.set_selection(Selection::new(
+            pos.clone(),
+            Pos::body(0, skaf_docs::doc::para::OBJ.len_utf8()),
+        ));
         session
     };
     let picture = |doc: &Document| {
@@ -2142,4 +2213,104 @@ fn word_picture_crop_compact_keeps_canvas_interactive(cx: &mut TestAppContext) {
     assert!((trimmed.size.width - frame.size.width + px(10.)).abs() < px(1.));
     click(&mut view, "word-picture-crop-cancel");
     assert!(view.debug_bounds("word-picture-crop").is_some());
+}
+
+#[gpui::test]
+fn word_picture_properties_show_contextual_transform_and_quick_actions(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    for id in [
+        "word-picture-x",
+        "word-picture-y",
+        "word-picture-alt",
+        "word-picture-wrap",
+        "word-picture-align-left",
+    ] {
+        assert!(view.debug_bounds(id).is_none(), "{id}");
+    }
+    for id in [
+        "word-picture-original",
+        "word-picture-crop",
+        "word-picture-change",
+        "word-picture-background",
+        "word-picture-compress",
+    ] {
+        assert!(view.debug_bounds(id).is_some(), "{id}");
+    }
+    click(&mut view, "word-picture-accessibility");
+    assert!(view.debug_bounds("word-picture-alt").is_some());
+    click(&mut view, "word-picture-accessibility");
+    click(&mut view, "word-picture-arrange");
+    assert!(view.debug_bounds("word-picture-align-left").is_some());
+    click(&mut view, "word-picture-arrange");
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.word_mut()
+                .unwrap()
+                .session
+                .run(
+                    "arrange.bounds",
+                    &serde_json::json!({"page":0, "x":110., "y":160.}),
+                )
+                .unwrap();
+            cx.notify();
+        })
+    });
+    draw(&mut view);
+    for (id, value) in [("number-input-X", "2 in"), ("number-input-Y", "200 pt")] {
+        click(&mut view, id);
+        view.simulate_keystrokes("cmd-a");
+        view.simulate_input(value);
+        view.simulate_keystrokes("enter");
+        draw(&mut view);
+    }
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            let s = &mut e.word_mut().unwrap().session;
+            let (pos, _) = skaf_docs::object_selection(s).unwrap();
+            let r = s.layout().object(&pos, 0).unwrap().rect;
+            assert!(
+                (r.x - 144.).abs() < 0.1 && (r.y - 200.).abs() < 0.1,
+                "position {}, {}",
+                r.x,
+                r.y
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn word_picture_adjustment_fields_validate_and_undo(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    click(&mut view, "word-picture-adjust");
+    assert!(view.debug_bounds("word-picture-crop").is_none());
+    let values = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let s = &editor.read(cx).word().unwrap().session;
+            let (_, InlineObject::Image { fx, .. }) = skaf_docs::object_selection(s).unwrap()
+            else {
+                panic!("no image")
+            };
+            (
+                [fx.bright, fx.contrast, fx.transparency],
+                s.undo_history().len(),
+            )
+        })
+    };
+    let before = values(&mut view).1;
+    for (id, value) in [
+        ("number-input-Brightness", "-15%"),
+        ("number-input-Contrast", "12.5"),
+        ("number-input-Transparency", "35%"),
+        ("number-input-Transparency", "-1"),
+    ] {
+        click(&mut view, id);
+        view.simulate_keystrokes("cmd-a");
+        view.simulate_input(value);
+        view.simulate_keystrokes("enter");
+        draw(&mut view);
+    }
+    assert_eq!(values(&mut view), ([-15000, 12500, 35000], before + 3));
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    draw(&mut view);
+    assert_eq!(values(&mut view).0, [-15000, 12500, 0]);
 }

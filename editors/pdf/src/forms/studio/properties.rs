@@ -1,5 +1,5 @@
 use super::*;
-use panel::{heading, note, section};
+use panel::{note, property_block};
 use skaf_pdf_engine::FieldLookPatch;
 use ui::{button, inspector, labeled};
 
@@ -86,9 +86,10 @@ impl Editor {
     pub(super) fn studio_properties(&self, f: &FormField, i: usize, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let radio = f.kind == FormFieldKind::Radio;
-        let mut block = col().gap(px(8.)).flex_none().w_full();
+        let mut block = col().flex_none().w_full();
         if let Err(error) = self.studio_editable() {
             return block
+                .px(px(6.))
                 .child(div().truncate().child(f.name.clone()))
                 .child(note(error.to_string(), c));
         }
@@ -115,8 +116,11 @@ impl Editor {
             .text_size(px(13.))
         };
         let title = if radio { "Group name" } else { "Field name" };
-        block = block.child(self.studio_property_input(0, "studio-rename", title, cx));
-        block = block.child(check(
+        let mut field =
+            col()
+                .gap(px(4.))
+                .child(self.studio_property_input(0, "studio-rename", title, cx));
+        field = field.child(check(
             "studio-required",
             if radio {
                 "Require a selection"
@@ -126,8 +130,8 @@ impl Editor {
             f.has(field_flags::REQUIRED),
             Action::Required,
         ));
-        block = match f.kind {
-            FormFieldKind::Text if f.is_comb() => block.child(edit(
+        field = match f.kind {
+            FormFieldKind::Text if f.is_comb() => field.child(edit(
                 "studio-cells",
                 "Number of cells",
                 format!("{} cells", f.max_len.unwrap_or_default()),
@@ -139,104 +143,109 @@ impl Editor {
                     skaf_pdf_engine::form_scripts::Format::Date(_)
                 ) && !f.has(field_flags::PASSWORD) =>
             {
-                block.child(check(
+                field.child(check(
                     "studio-multiline",
                     "Multiline",
                     f.has(field_flags::MULTILINE),
                     Action::Multiline,
                 ))
             }
-            FormFieldKind::Radio => block.child(
-                section(c)
-                    .child(heading("Radio options", c))
-                    .child(edit(
-                        "studio-export",
-                        "Option value",
-                        f.export_of(i).unwrap_or("Option").to_owned(),
-                        Property::Export,
-                    ))
-                    .children(
-                        f.widgets
-                            .iter()
-                            .enumerate()
-                            .filter(|(_, option)| {
-                                option.page == Some(self.page()) && !option.hidden
-                            })
-                            .map(|(widget, _)| {
-                                let field = self.studio.selected.unwrap().field;
-                                let label = f
-                                    .export_of(widget)
-                                    .map(str::to_owned)
-                                    .unwrap_or_else(|| format!("Option {}", widget + 1));
-                                inspector::panel_control(
-                                    ("studio-radio-option", widget),
-                                    label.clone(),
-                                    widget == i,
-                                    c,
-                                    cx,
-                                    move |e, w, cx| {
-                                        e.dispatch(
-                                            Command::Studio(Action::Select(field, widget)),
-                                            w,
-                                            cx,
-                                        )
-                                    },
-                                )
-                                .without_pressed_fill()
-                                .aria_selected(widget == i)
-                                .text_size(px(13.))
-                                .reveal_on_focus(&self.studio.scroll)
-                                .h(px(32.))
-                                .w_full()
-                                .min_w_0()
-                                .px(px(8.))
-                                .gap(px(8.))
-                                .child(icon(if widget == i { "circle-dot" } else { "circle" }, 14.))
-                                .child(div().truncate().child(label))
-                            }),
-                    )
-                    .child(
-                        labeled(
-                            "studio-radio-add",
-                            "plus",
-                            "Add option to group",
-                            Command::Studio(Action::AddOption),
-                            cx,
-                        )
-                        .outline()
-                        .reveal_on_focus(&self.studio.scroll)
-                        .w_full(),
-                    )
-                    .when(f.widgets.len() > 1, |s| {
-                        s.child(
-                            labeled(
-                                "studio-delete",
-                                "trash",
-                                "Remove option",
-                                Command::Studio(Action::Delete),
-                                cx,
-                            )
-                            .reveal_on_focus(&self.studio.scroll)
-                            .text_color(c.danger),
-                        )
-                    }),
-            ),
             FormFieldKind::List | FormFieldKind::Combo
                 if f.options.iter().all(|(v, s)| v == s && !s.contains(',')) =>
             {
-                block.child(edit(
+                field.child(edit(
                     "studio-choices",
                     "Edit choices",
                     format!("Edit choices ({})", f.options.len()),
                     Property::Options,
                 ))
             }
-            FormFieldKind::Signature => block.child(note(
+            FormFieldKind::Signature => field.child(note(
                 "Sign this field in a viewer that supports digital signatures.",
                 c,
             )),
-            _ => block,
+            _ => field,
         };
+        block = block.gap(px(crate::ui::SECTION_GAP)).child(property_block(
+            if radio { "Group" } else { "Field" },
+            "sliders-horizontal",
+            field,
+            c,
+        ));
+        if radio {
+            let options = col()
+                .gap(px(4.))
+                .child(edit(
+                    "studio-export",
+                    "Option value",
+                    f.export_of(i).unwrap_or("Option").to_owned(),
+                    Property::Export,
+                ))
+                .children(
+                    f.widgets
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, option)| option.page == Some(self.page()) && !option.hidden)
+                        .map(|(widget, _)| {
+                            let field = self.studio.selected.unwrap().field;
+                            let label = f
+                                .export_of(widget)
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| format!("Option {}", widget + 1));
+                            inspector::panel_control(
+                                ("studio-radio-option", widget),
+                                label.clone(),
+                                widget == i,
+                                c,
+                                cx,
+                                move |e, w, cx| {
+                                    e.dispatch(
+                                        Command::Studio(Action::Select(field, widget)),
+                                        w,
+                                        cx,
+                                    )
+                                },
+                            )
+                            .without_pressed_fill()
+                            .aria_selected(widget == i)
+                            .text_size(px(13.))
+                            .reveal_on_focus(&self.studio.scroll)
+                            .h(px(32.))
+                            .w_full()
+                            .min_w_0()
+                            .px(px(8.))
+                            .gap(px(8.))
+                            .child(icon(if widget == i { "circle-dot" } else { "circle" }, 14.))
+                            .child(div().truncate().child(label))
+                        }),
+                )
+                .child(
+                    labeled(
+                        "studio-radio-add",
+                        "plus",
+                        "Add option to group",
+                        Command::Studio(Action::AddOption),
+                        cx,
+                    )
+                    .outline()
+                    .reveal_on_focus(&self.studio.scroll)
+                    .w_full(),
+                )
+                .when(f.widgets.len() > 1, |s| {
+                    s.child(
+                        labeled(
+                            "studio-delete",
+                            "trash",
+                            "Remove option",
+                            Command::Studio(Action::Delete),
+                            cx,
+                        )
+                        .reveal_on_focus(&self.studio.scroll)
+                        .text_color(c.danger),
+                    )
+                });
+            block = block.child(property_block("Radio options", "circle-dot", options, c));
+        }
         let doc = self.doc().unwrap();
         let number = |measure: Measure| {
             let id = match measure {
@@ -248,9 +257,11 @@ impl Editor {
             self.studio_property_input(measure as usize + 1, id, measure.title(), cx)
         };
         let overlaps = self.studio_overlap_count();
-        block = block.child(
-            section(c)
-                .child(heading("Position and size · pt", c))
+        block = block.child(property_block(
+            "Transform",
+            "move",
+            col()
+                .gap(px(6.))
                 .child(
                     div()
                         .flex()
@@ -277,37 +288,37 @@ impl Editor {
                         .text_color(c.danger),
                     )
                 })
-                .child(note("Enter to apply · Esc to revert", c))
                 .child(note(
-                    "Arrows move 1 pt on the page. Hold Shift to move 10 pt.",
+                    "Enter to apply · Esc to revert\nArrows move 1 pt, Shift + arrows 10 pt.",
                     c,
                 )),
-        );
+            c,
+        ));
         if let Some(look) = doc.field_look(&f.name) {
-            block = block.child(
-                section(c)
-                    .gap(px(4.))
-                    .child(heading(
-                        if radio {
-                            "Group appearance"
-                        } else {
-                            "Appearance"
-                        },
-                        c,
-                    ))
-                    .child(check(
-                        "studio-border",
-                        "Border",
-                        look.border.is_some(),
-                        Action::ToggleBorder,
-                    ))
-                    .child(check(
-                        "studio-fill-color",
-                        "Background fill",
-                        look.fill.is_some(),
-                        Action::ToggleFill,
-                    )),
-            );
+            let appearance = col()
+                .gap(px(4.))
+                .child(check(
+                    "studio-border",
+                    "Border",
+                    look.border.is_some(),
+                    Action::ToggleBorder,
+                ))
+                .child(check(
+                    "studio-fill-color",
+                    "Background fill",
+                    look.fill.is_some(),
+                    Action::ToggleFill,
+                ));
+            block = block.child(property_block(
+                if radio {
+                    "Group appearance"
+                } else {
+                    "Appearance"
+                },
+                "palette",
+                appearance,
+                c,
+            ));
         }
         let (label, delete) = if radio {
             ("Delete group", Action::DeleteGroup)
@@ -316,7 +327,7 @@ impl Editor {
         } else {
             ("Delete field", Action::Delete)
         };
-        block.child(
+        let actions = col().child(
             labeled(
                 "studio-delete-field",
                 "trash",
@@ -324,8 +335,10 @@ impl Editor {
                 Command::Studio(delete),
                 cx,
             )
+            .w_full()
             .reveal_on_focus(&self.studio.scroll)
             .text_color(c.danger),
-        )
+        );
+        block.child(property_block("Quick actions", "ellipsis", actions, c))
     }
 }

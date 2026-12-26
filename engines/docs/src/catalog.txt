@@ -1,0 +1,724 @@
+Agents|Document contents|Document Text|document.text
+Agents|Document contents|Inspect Document|document.inspect
+Agents|Document contents|Layout Summary|document.layout
+Agents|Document contents|Paragraph Details|document.paragraph
+Agents|Document contents|Replace Document Text|document.setText
+Agents|Document contents|Selection|document.selection
+Agents|Document files|Close Document|file.closeDocument
+Chart Design|Chart data and appearance|Choose chart type|chart.type
+Chart Design|Chart data and appearance|Edit chart title|chart.title
+Chart Design|Chart data and appearance|Edit chart values|chart.editData
+Chart Design|Chart data and appearance|Label data points|chart.dataLabels
+Chart Design|Chart data and appearance|Set legend position|chart.legend
+Citations|Cursor motion|Move Past Citation|caret.pastCitation
+Design|Document appearance|Apply document theme|design.theme
+Design|Document appearance|Choose page color|design.pageColor
+Design|Document appearance|Choose style collection|design.styleSet
+Design|Document appearance|Paragraph spacing preset|design.paragraphSpacing
+Design|Document appearance|Scale Font Sizes|design.scaleFontSizes
+Design|Document appearance|Set page border|design.pageBorders
+Design|Document appearance|Set page watermark|design.watermark
+Design|Document appearance|Theme List|design.themes
+Design|Document appearance|Theme effects|design.effects
+Design|Document appearance|Theme palette|design.themeColors
+Design|Document appearance|Theme typefaces|design.themeFonts
+Design|Document appearance|Use as document defaults|design.setDefault
+Developer|Form fields|Add checkbox|developer.checkBox
+Developer|Form fields|Add date field|developer.datePicker
+Developer|Form fields|Add editable list|developer.comboBox
+Developer|Form fields|Add formatted text field|developer.richText
+Developer|Form fields|Add image field|developer.picture
+Developer|Form fields|Add list field|developer.dropDown
+Developer|Form fields|Add plain text field|developer.plainText
+Developer|Form fields|Add repeatable section|developer.repeatingSection
+Developer|Form fields|Add reusable content field|developer.buildingBlock
+Developer|Form fields|Choose List Item|developer.chooseItem
+Developer|Form fields|Configure field|developer.properties
+Developer|Form fields|Find the Selected Content Control|developer.control
+Developer|Form fields|Design form|developer.designMode
+Developer|Form fields|Remove Content Control|developer.removeControl
+Developer|Form fields|Set Date|developer.setDate
+Developer|Form fields|Toggle Check Box|developer.toggleCheckBox
+Draw|New content|Start a drawing surface|insert.canvas
+Draw|Pen strokes|Convert to Shapes|draw.convertInk
+Draw|Pen strokes|Create pen|draw.addPen
+Draw|Pen strokes|Delete Selected Ink|draw.lassoDelete
+Draw|Pen strokes|Draw Ink|draw.stroke
+Draw|Pen strokes|Draw with pen|draw.pen
+Draw|Pen strokes|Draw with pencil|draw.pencil
+Draw|Pen strokes|Erase Ink|draw.erase
+Draw|Pen strokes|Erase strokes|draw.eraser
+Draw|Pen strokes|Highlight with ink|draw.highlighter
+Draw|Pen strokes|Move Selected Ink|draw.lassoMove
+Draw|Pen strokes|Play back strokes|draw.replay
+Draw|Pen strokes|Recognize a handwritten expression|draw.inkToMath
+Draw|Pen strokes|Recognize shapes|draw.inkToShape
+Draw|Pen strokes|Recolor Selected Ink|draw.lassoColor
+Draw|Pen strokes|Remove Pen|draw.removePen
+Draw|Pen strokes|Select by tracing|draw.lasso
+Draw|Pen strokes|Select strokes|draw.select
+Editing|Editing operations|Collect cut text|edit.spike
+Editing|Editing operations|Insert collected cuts|edit.insertSpike
+Editing|Selection range|Extend Selection|select.extend
+Editing|Selection range|Select text column|select.column
+Editing|Text input|Advance tab|text.tab
+Editing|Text input|Break line|text.lineBreak
+Editing|Text input|Remove the Preceding Sentence|text.deleteSentenceBack
+Editing|Text input|Delete following character|text.delete
+Editing|Text input|Delete preceding character|text.backspace
+Editing|Text input|Enter text|text.insert
+Editing|Text input|Erase word to left|text.deleteWordBack
+Editing|Text input|Erase word to right|text.deleteWordForward
+Editing|Text input|Insert tab character|text.insertTab
+Editing|Text input|Shift+Tab|text.backTab
+Editing|Text input|Start paragraph|text.newParagraph
+Editing|Text input|Switch character and code|text.toggleUnicode
+Editing|Text input|Type Character Code|text.typeCode
+Equation|Math notation|Align equation|equation.justify
+Equation|Math notation|Change Structure|equation.structure
+Equation|Math notation|Change to Display|equation.display
+Equation|Math notation|Convert math format|equation.convert
+Equation|Math notation|Delete Adjacent Equation Content|equation.deleteSurrounding
+Equation|Math notation|Delete Back in Equation|equation.backspace
+Equation|Math notation|Delete in Equation|equation.delete
+Equation|Math notation|Edit Equation|equation.edit
+Equation|Math notation|Enter in Equation|equation.enter
+Equation|Math notation|Equation Gallery|equation.gallery
+Equation|Math notation|Equation Info|equation.get
+Equation|Math notation|Equation Number|equation.number
+Equation|Math notation|Input Format|equation.inputFormat
+Equation|Math notation|Insert Structure|equation.insertStructure
+Equation|Math notation|Insert Symbol|equation.insertSymbol
+Equation|Math notation|Insert a fraction|equation.insertStructure
+Equation|Math notation|Insert a limit or logarithm|equation.insertStructure
+Equation|Math notation|Insert a math accent|equation.insertStructure
+Equation|Math notation|Insert a matrix|equation.insertStructure
+Equation|Math notation|Insert a named function|equation.insertStructure
+Equation|Math notation|Insert a root|equation.insertStructure
+Equation|Math notation|Insert a subscript or superscript|equation.insertStructure
+Equation|Math notation|Insert a sum or product|equation.insertStructure
+Equation|Math notation|Insert an integral|equation.insertStructure
+Equation|Math notation|Insert an operator|equation.insertStructure
+Equation|Math notation|Insert delimiters|equation.insertStructure
+Equation|Math notation|Leave Equation|equation.exit
+Equation|Math notation|Move in Equation|equation.move
+Equation|Math notation|Set Equation|equation.set
+Equation|Math notation|Structure Actions|equation.structureActions
+Equation|Math notation|Type in Equation|equation.type
+Equation|Math notation|Use LaTeX input|equation.inputFormat
+Equation|Math notation|Use UnicodeMath input|equation.inputFormat
+Equation|Math notation|Use regular text in math|equation.normalText
+Equation|New content|Open the handwriting panel|insert.inkEquation
+Equation|New content|Start a formula|insert.equation
+File|Display settings|Choose digit style|view.numeral
+File|Document files|Browse document templates|file.listTemplates
+File|Document files|Browse saved versions|file.versions
+File|Document files|Check file compatibility|file.compatibility
+File|Document files|Check for hidden data|file.inspect
+File|Document files|Close document|file.close
+File|Document files|Create document|file.new
+File|Document files|Create from template|file.newFromTemplate
+File|Document files|Document details|file.info
+File|Document files|Edit document properties|file.properties
+File|Document files|Editor preferences|file.options
+File|Document files|Export Page as PNG|file.exportPng
+File|Document files|Include markup when printing|file.printMarkup
+File|Document files|Open document|file.open
+File|Document files|Print document|file.print
+File|Document files|Print to PDF|file.printPdf
+File|Document files|Privacy Options|file.privacyOptions
+File|Document files|Privacy Settings|file.privacy
+File|Document files|Restore an Unsaved Document|file.recover
+File|Document files|Rename Document|file.rename
+File|Document files|Run accessibility inspection|file.accessibility
+File|Document files|Save a PDF copy|file.exportPdf
+File|Document files|Save a copy|file.saveAs
+File|Document files|Save document|file.save
+File|Document files|Save reusable template|file.saveTemplate
+File|Document files|Set document protection|file.protect
+File|Document files|Set opening password|file.encrypt
+File|Document files|Share document|file.share
+File|Document files|Strict Export Report|file.strictReport
+File|Document files|User Name|file.setAuthor
+File|Editor services|Arrange ribbon commands|tools.customizeRibbon
+File|Editor services|Edit keyboard shortcuts|tools.customizeKeyboard
+File|Editor services|Manage typing corrections|tools.autocorrect
+File|Editorial review|Check Spelling While Typing|review.proofing
+File|Editorial review|Set as Default Language|review.language.preferred
+File|Session preferences|Restore editor defaults|defaults.reset
+File|Text input|Overtype|text.overtype
+File|Writing checks|Install Language Pack|proof.installPack
+File|Writing checks|Language Packs|proof.packs
+File|Writing checks|Remove Language Pack|proof.removePack
+Header & Footer|New content|Close Header and Footer|insert.removeEmptyHeaders
+Header & Footer|New content|Move into the page footer|insert.editFooter
+Header & Footer|New content|Move into the page header|insert.editHeader
+Header & Footer|New content|Return to document body|insert.closeHeader
+Header & Footer|Page geometry|Separate Odd and Even Pages|layout.differentOddEven
+Header & Footer|Page geometry|Use a separate first page|layout.differentFirstPage
+Header & Footer|Page geometry|Use previous section content|layout.linkToPrevious
+Header & Footer|Page margins and numbering|Header/Footer Position|hf.position
+Header & Footer|Page margins and numbering|Next header or footer|hf.next
+Header & Footer|Page margins and numbering|Previous header or footer|hf.previous
+Home|Character styling|Add character enclosure|format.enclose
+Home|Character styling|Add emphasis marks|format.emphasisMark
+Home|Character styling|Add pronunciation guide|format.phonetic
+Home|Character styling|Add text border|format.border
+Home|Character styling|Adjust character spacing|format.spacing
+Home|Character styling|Apply Character Style|format.charStyle
+Home|Character styling|Choose text color|format.color
+Home|Character styling|Choose typeface|format.font
+Home|Character styling|Choose underline color|format.underlineColor
+Home|Character styling|Convert letter case|format.changeCase
+Home|Character styling|Display in capitals|format.allCaps
+Home|Character styling|Enlarge text|format.growFont
+Home|Character styling|Formatting at Selection|format.state
+Home|Character styling|Grow Font 1 Point|format.growFont1
+Home|Character styling|Hide text|format.hidden
+Home|Character styling|Highlight text|format.highlight
+Home|Character styling|Inset lettering|format.engrave
+Home|Character styling|Lower as subscript|format.subscript
+Home|Character styling|Make bold|format.bold
+Home|Character styling|Make italic|format.italic
+Home|Character styling|More font settings|format.fontDialog
+Home|Character styling|Outline|format.outline
+Home|Character styling|Raise as superscript|format.superscript
+Home|Character styling|Raise lettering|format.emboss
+Home|Character styling|Raise or lower text|format.position
+Home|Character styling|Reduce text size|format.shrinkFont
+Home|Character styling|Remove formatting|format.clear
+Home|Character styling|Clear Character Overrides|format.resetChar
+Home|Character styling|Set As Default (Font)|format.setDefault
+Home|Character styling|Apply Character Formatting|format.set
+Home|Character styling|Set font size|format.size
+Home|Character styling|Set text background|format.shading
+Home|Character styling|Shadow|format.shadow
+Home|Character styling|Shrink Font 1 Point|format.shrinkFont1
+Home|Character styling|Stretch text horizontally|format.scale
+Home|Character styling|Strike through text|format.strikethrough
+Home|Character styling|Strike twice|format.doubleStrikethrough
+Home|Character styling|Text Effects|format.textEffects
+Home|Character styling|Underline Words Only|format.wordUnderline
+Home|Character styling|Underline text|format.underline
+Home|Character styling|Underline twice|format.doubleUnderline
+Home|Character styling|Use small capitals|format.smallCaps
+Home|Display settings|Show/Hide ¶|view.marks
+Home|Display settings|Styles Pane|view.stylesPane
+Home|Display settings|Styles Pane Position|view.stylesPaneDock
+Home|Editing operations|Apply copied styling|edit.pasteFormat
+Home|Editing operations|Choose paste format|edit.pasteSpecial
+Home|Editing operations|Clear All|edit.clearClipboard
+Home|Editing operations|Clipboard Items|edit.clipboardItems
+Home|Editing operations|Copy selection|edit.copy
+Home|Editing operations|Copy text styling|edit.copyFormat
+Home|Editing operations|Cut selection|edit.cut
+Home|Editing operations|Delete Clipboard Item|edit.deleteClipboardItem
+Home|Editing operations|Find and Replace|edit.findReplace
+Home|Editing operations|Find and replace|edit.replace
+Home|Editing operations|Find by options|edit.advancedFind
+Home|Editing operations|Find in document|edit.find
+Home|Editing operations|Jump to location|edit.goto
+Home|Editing operations|Next match|edit.findNext
+Home|Editing operations|Open clipboard history|edit.clipboardPane
+Home|Editing operations|Paint formatting|edit.formatPainter
+Home|Editing operations|Paste All|edit.pasteAllClipboard
+Home|Editing operations|Paste Clipboard Item|edit.pasteClipboardItem
+Home|Editing operations|Paste as Nested Table|edit.pasteNestedTable
+Home|Editing operations|Paste clipboard|edit.paste
+Home|Editing operations|Paste: Keep Text Only|edit.pasteText
+Home|Editing operations|Paste: Merge Formatting|edit.pasteMerge
+Home|Editing operations|Previous match|edit.findPrevious
+Home|Editing operations|Replace all matches|edit.replaceAll
+Home|Editor services|Transcribe speech|tools.dictate
+Home|Editorial review|Review writing|review.editor
+Home|List items|Choose list hierarchy|list.multilevelPreset
+Home|List items|Create multilevel list|list.define
+Home|List items|List Definition|list.get
+Home|Named styles|Add to Style Gallery|styles.addToGallery
+Home|Named styles|Apply named style|styles.apply
+Home|Named styles|Clear Formatting Level|styles.inspectorClear
+Home|Named styles|Create style from text|styles.create
+Home|Named styles|Edit named style|styles.modify
+Home|Named styles|Inspect Styles in the Selection|styles.inspect
+Home|Named styles|Inspect text styles|styles.inspector
+Home|Named styles|Organize styles|styles.manage
+Home|Named styles|Remove named style|styles.delete
+Home|Named styles|Set default styling|styles.setDefault
+Home|Named styles|Show or Hide Style|styles.setVisibility
+Home|Named styles|Show style list|styles.pane
+Home|Named styles|Styles|styles.list
+Home|Named styles|Apply Selection Formatting to Style|styles.updateToMatch
+Home|New content|Add horizontal rule|insert.horizontalLine
+Home|Paragraph settings|1.5 Line Spacing|para.oneAndHalf
+Home|Paragraph settings|Add Spacing Before the Paragraph|para.addSpaceBefore
+Home|Paragraph settings|Align both margins|para.justify
+Home|Paragraph settings|Alignment|para.align
+Home|Paragraph settings|Apply Style|para.style
+Home|Paragraph settings|Apply heading level 1|para.heading1
+Home|Paragraph settings|Apply heading level 2|para.heading2
+Home|Paragraph settings|Apply heading level 3|para.heading3
+Home|Paragraph settings|Apply list hierarchy|para.multilevel
+Home|Paragraph settings|Assign outline level|para.outlineLevel
+Home|Paragraph settings|Center paragraph|para.alignCenter
+Home|Paragraph settings|Choose list depth|para.listLevel
+Home|Paragraph settings|Configure tab stops|para.tabs
+Home|Paragraph settings|Replace Indents with Leading Spaces|para.indentToSpaces
+Home|Paragraph settings|Turn Line Breaks into Paragraph Breaks|para.convertBreaks
+Home|Paragraph settings|Replace Leading Spaces with Indents|para.spacesToIndent
+Home|Paragraph settings|Create bullet style|para.defineBullet
+Home|Paragraph settings|Create numbering style|para.defineNumber
+Home|Paragraph settings|Decrease paragraph indent|para.outdent
+Home|Paragraph settings|Delete Blank Paragraphs|para.removeBlank
+Home|Paragraph settings|Double Spacing|para.double
+Home|Paragraph settings|East Asian line settings|para.asianTypography
+Home|Paragraph settings|Flush left|para.alignLeft
+Home|Paragraph settings|Flush right|para.alignRight
+Home|Paragraph settings|Increase paragraph indent|para.indent
+Home|Paragraph settings|Indent following lines|para.hangingIndent
+Home|Paragraph settings|Add Empty Paragraphs Between|para.blankBetween
+Home|Paragraph settings|Keep paragraph together|para.keepLines
+Home|Paragraph settings|Keep with following paragraph|para.keepNext
+Home|Paragraph settings|Spacing Within and Between Paragraphs|para.lineSpacing
+Home|Paragraph settings|Lower list level|para.demote
+Home|Paragraph settings|Normal Style|para.normal
+Home|Paragraph settings|Paragraph Settings|para.dialog
+Home|Paragraph settings|Prevent isolated lines|para.widowControl
+Home|Paragraph settings|Raise list level|para.promote
+Home|Paragraph settings|Reduce Hanging Indent|para.removeHanging
+Home|Paragraph settings|Remove Extra Spaces|para.removeExtraSpaces
+Home|Paragraph settings|Remove Leading Spaces|para.trimLeadingSpaces
+Home|Paragraph settings|Remove Line Breaks|para.removeLineBreaks
+Home|Paragraph settings|Clear Spacing After the Paragraph|para.removeSpaceAfter
+Home|Paragraph settings|Clear Paragraph Overrides|para.reset
+Home|Paragraph settings|Restart at 1|para.restartNumbering
+Home|Paragraph settings|Separate Paragraphs|para.separateParagraphs
+Home|Paragraph settings|Save Paragraph Defaults|para.setDefault
+Home|Paragraph settings|Apply Paragraph Formatting|para.set
+Home|Paragraph settings|Set left-to-right flow|para.ltr
+Home|Paragraph settings|Set list counter|para.setNumberingValue
+Home|Paragraph settings|Set paragraph background|para.shading
+Home|Paragraph settings|Set paragraph borders|para.borders
+Home|Paragraph settings|Set right-to-left flow|para.rtl
+Home|Paragraph settings|Shift paragraph down|para.moveDown
+Home|Paragraph settings|Shift paragraph up|para.moveUp
+Home|Paragraph settings|Single Spacing|para.single
+Home|Paragraph settings|Sort paragraphs|para.sort
+Home|Paragraph settings|Space characters evenly|para.distribute
+Home|Paragraph settings|Start bulleted list|para.bullets
+Home|Paragraph settings|Start numbered list|para.numbering
+Home|Paragraph settings|Start on a new page|para.pageBreakBefore
+Home|Selection range|Add Object to Selection|select.addObject
+Home|Selection range|Select Text That Shares the Formatting|select.similar
+Home|Selection range|Select document|select.all
+Home|Selection range|Select drawing items|select.objects
+Home|Typeface settings|Add Font…|font.add
+Home|Typeface settings|Added Fonts|font.list
+Home|Typeface settings|Load Fonts Installed on This Device…|font.loadSystem
+Home|Typeface settings|Remove Added Font|font.remove
+Insert|Dynamic content|Convert field to text|fields.unlink
+Insert|Dynamic content|Edit field instruction|fields.setCode
+Insert|Dynamic content|Lock selected fields|fields.lock
+Insert|Dynamic content|Move to next field|fields.next
+Insert|Dynamic content|Move to previous field|fields.previous
+Insert|Dynamic content|Selected Fields|fields.selected
+Insert|Dynamic content|Switch field code view|fields.toggleCode
+Insert|Dynamic content|Unlock selected fields|fields.unlock
+Insert|Editorial review|Annotate selection|review.newComment
+Insert|Extension management|Browse extensions|addins.get
+Insert|Link targets|Link|link.targets
+Insert|New content|Add blank page|insert.blankPage
+Insert|New content|Add chart|insert.chart
+Insert|New content|Add cover page|insert.coverPage
+Insert|New content|Add drawing canvas|insert.canvas
+Insert|New content|Add dynamic field|insert.field
+Insert|New content|Add equation|insert.equation
+Insert|New content|Add hyperlink|insert.link
+Insert|New content|Add icon|insert.icon
+Insert|New content|Add image|insert.picture
+Insert|New content|Add signature space|insert.signatureLine
+Insert|New content|Add text box|insert.textBox
+Insert|New content|Capture a window|insert.screenshot
+Insert|New content|Clear footer|insert.removeFooter
+Insert|New content|Clear header|insert.removeHeader
+Insert|New content|Decorative Text|insert.wordArt
+Insert|New content|Delete Bookmark|insert.deleteBookmark
+Insert|New content|Diagram|insert.smartArt
+Insert|New content|Draw a shape|insert.shape
+Insert|New content|Embed a web video|insert.video
+Insert|New content|Embed an object|insert.object
+Insert|New content|Enlarge first letter|insert.dropCap
+Insert|New content|Find an image on the web|insert.onlinePicture
+Insert|New content|Footer|insert.createFooter
+Insert|New content|Header|insert.createHeader
+Insert|New content|Import a 3D object|insert.model3d
+Insert|New content|Import text from file|insert.textFromFile
+Insert|New content|Insert Date Field|insert.dateField
+Insert|New content|Insert Page Field|insert.pageField
+Insert|New content|Insert Time Field|insert.timeField
+Insert|New content|Insert a symbol|insert.symbol
+Insert|New content|Insert date or time|insert.dateTime
+Insert|New content|Insert document metadata|insert.docProperty
+Insert|New content|Insert footer|insert.footer
+Insert|New content|Insert header|insert.header
+Insert|New content|Insert page number|insert.pageNumber
+Insert|New content|Insert reusable content|insert.quickParts
+Insert|New content|Insert saved text|insert.autoText
+Insert|New content|Mark a location|insert.bookmark
+Insert|New content|Open footer|insert.editFooter
+Insert|New content|Open header|insert.editHeader
+Insert|New content|Refer to another item|insert.crossReference
+Insert|New content|Remove Hyperlink|insert.removeLink
+Insert|New content|Spreadsheet Table|insert.spreadsheet
+Insert|New content|Start next page|insert.pageBreak
+Insert|New content|Table|insert.table
+Insert|New content|Write a formula by hand|insert.inkEquation
+Insert|Page geometry|Configure page numbering|layout.pageNumberFormat
+Insert|Rows and cells|Draw cell boundaries|table.draw
+Insert|Rows and cells|Insert preset table|table.quick
+Insert|Rows and cells|Make table from text|table.fromText
+Insert|Text input|Copyright Sign|text.copyright
+Insert|Text input|Ellipsis|text.ellipsis
+Insert|Text input|Em Dash|text.emDash
+Insert|Text input|Insert fixed hyphen|text.nbHyphen
+Insert|Text input|Insert fixed space|text.nbsp
+Insert|Text input|Insert soft hyphen|text.optionalHyphen
+Insert|Text input|Page Break|text.pageBreak
+Insert|Text input|Registered Sign|text.registered
+Insert|Text input|Trademark Sign|text.trademark
+Layout|Object placement|Align selected items|arrange.align
+Layout|Object placement|Choose text wrapping|arrange.wrap
+Layout|Object placement|Copy to|arrange.copyTo
+Layout|Object placement|Group selected items|arrange.group
+Layout|Object placement|Manage selection|arrange.selectionPane
+Layout|Object placement|Move back one layer|arrange.sendBackward
+Layout|Object placement|Move forward one layer|arrange.bringForward
+Layout|Object placement|Move or Resize|arrange.bounds
+Layout|Object placement|Move with Text|arrange.moveWithText
+Layout|Object placement|Nudge|arrange.nudge
+Layout|Object placement|Place on page|arrange.position
+Layout|Object placement|Set rotation angle|arrange.rotation
+Layout|Object placement|Turn or flip|arrange.rotate
+Layout|Object placement|Ungroup|arrange.ungroup
+Layout|Object placement|Wrap Text Sides|arrange.wrapText
+Layout|Page geometry|Align page content vertically|layout.verticalAlign
+Layout|Page geometry|Choose paper size|layout.size
+Layout|Page geometry|Insert layout break|layout.break
+Layout|Page geometry|Manual Hyphenation|layout.manualHyphenation
+Layout|Page geometry|Number document lines|layout.lineNumbers
+Layout|Page geometry|Page Setup|layout.pageSetup
+Layout|Page geometry|Right-to-Left Section|layout.sectionRtl
+Layout|Page geometry|Section Properties|layout.section
+Layout|Page geometry|Save Page Setup Defaults|layout.setDefault
+Layout|Page geometry|Set column layout|layout.columns
+Layout|Page geometry|Set page grid|layout.documentGrid
+Layout|Page geometry|Set page margins|layout.margins
+Layout|Page geometry|Set page orientation|layout.orientation
+Layout|Page geometry|Set word breaks|layout.hyphenation
+Layout|Page geometry|Set writing direction|layout.textDirection
+Layout|Page geometry|Shrink by one page|layout.fitOnePage
+Layout|Paragraph settings|Indents|para.indents
+Layout|Paragraph settings|Paragraph Spacing|para.spacing
+Layout|Text input|Start next column|text.columnBreak
+Mailings|Recipient data|Add greeting|mailings.greetingLine
+Mailings|Recipient data|Add merge field|mailings.insertField
+Mailings|Recipient data|Add merge rule|mailings.rules
+Mailings|Recipient data|Add recipient address|mailings.addressBlock
+Mailings|Recipient data|Check merge for errors|mailings.checkErrors
+Mailings|Recipient data|Choose recipient source|mailings.recipients
+Mailings|Recipient data|Complete mail merge|mailings.finish
+Mailings|Recipient data|Emphasize merge fields|mailings.highlightFields
+Mailings|Recipient data|Filter mailing list|mailings.filterRecipients
+Mailings|Recipient data|First recipient|mailings.first
+Mailings|Recipient data|Jump to recipient|mailings.goToRecord
+Mailings|Recipient data|Last recipient|mailings.last
+Mailings|Recipient data|Manage recipient list|mailings.editRecipients
+Mailings|Recipient data|Map recipient columns|mailings.matchFields
+Mailings|Recipient data|Next recipient|mailings.next
+Mailings|Recipient data|Prepare envelopes|mailings.envelopes
+Mailings|Recipient data|Prepare labels|mailings.labels
+Mailings|Recipient data|Preview merged text|mailings.preview
+Mailings|Recipient data|Previous recipient|mailings.previous
+Mailings|Recipient data|Print merged copies|mailings.printDocuments
+Mailings|Recipient data|Search mailing list|mailings.findRecipient
+Mailings|Recipient data|Set up mail merge|mailings.start
+Mailings|Recipient data|Sort mailing list|mailings.sortRecipients
+Navigation|Cursor motion|Down|caret.down
+Navigation|Cursor motion|End of document|caret.docEnd
+Navigation|Cursor motion|End of line|caret.end
+Navigation|Cursor motion|Left|caret.left
+Navigation|Cursor motion|Move down a page|caret.pageDown
+Navigation|Cursor motion|Move up a page|caret.pageUp
+Navigation|Cursor motion|Next paragraph|caret.paraDown
+Navigation|Cursor motion|Previous paragraph|caret.paraUp
+Navigation|Cursor motion|Right|caret.right
+Navigation|Cursor motion|Set Caret|caret.set
+Navigation|Cursor motion|Start of document|caret.docStart
+Navigation|Cursor motion|Start of line|caret.home
+Navigation|Cursor motion|Up|caret.up
+Navigation|Cursor motion|Word to the left|caret.wordLeft
+Navigation|Cursor motion|Word to the right|caret.wordRight
+Navigation|Editing operations|Return to last edit|edit.goBack
+Navigation|Selection range|Collapse Selection|select.collapse
+Navigation|Selection range|Extend Selection by Text Unit|select.dragUnit
+Navigation|Selection range|Select Line|select.line
+Navigation|Selection range|Select Range|select.range
+Navigation|Selection range|Select Text|select.text
+Navigation|Selection range|Select current paragraph|select.paragraph
+Navigation|Selection range|Select current sentence|select.sentence
+Navigation|Selection range|Select current word|select.word
+Outlining|Heading hierarchy|Display outline formatting|outline.showFormatting
+Outlining|Heading hierarchy|Toggle Heading Expansion|outline.toggle
+Outlining|Heading hierarchy|Fold heading|outline.collapse
+Outlining|Heading hierarchy|Limit displayed levels|outline.showLevel
+Outlining|Heading hierarchy|Lower heading level|outline.demote
+Outlining|Heading hierarchy|Make body paragraph|outline.demoteToBody
+Outlining|Heading hierarchy|Make top-level heading|outline.promoteToHeading1
+Outlining|Heading hierarchy|Move section down|outline.moveDown
+Outlining|Heading hierarchy|Move section up|outline.moveUp
+Outlining|Heading hierarchy|Outline State|outline.state
+Outlining|Heading hierarchy|Raise heading level|outline.promote
+Outlining|Heading hierarchy|Return to page view|outline.close
+Outlining|Heading hierarchy|Select the Heading and Its Content|outline.selectSubtree
+Outlining|Heading hierarchy|Set heading level|outline.level
+Outlining|Heading hierarchy|Show All Levels|outline.showAll
+Outlining|Heading hierarchy|Show Level 1|outline.showLevel1
+Outlining|Heading hierarchy|Show Level 2|outline.showLevel2
+Outlining|Heading hierarchy|Show Level 3|outline.showLevel3
+Outlining|Heading hierarchy|Show Level 4|outline.showLevel4
+Outlining|Heading hierarchy|Show Level 5|outline.showLevel5
+Outlining|Heading hierarchy|Show Level 6|outline.showLevel6
+Outlining|Heading hierarchy|Show Level 7|outline.showLevel7
+Outlining|Heading hierarchy|Show Level 8|outline.showLevel8
+Outlining|Heading hierarchy|Show Level 9|outline.showLevel9
+Outlining|Heading hierarchy|Show opening lines only|outline.firstLineOnly
+Outlining|Heading hierarchy|Unfold heading|outline.expand
+Picture Format|Image adjustments|Add image effects|picture.effects
+Picture Format|Image adjustments|Adjust image color|picture.color
+Picture Format|Image adjustments|Adjust image opacity|picture.transparency
+Picture Format|Image adjustments|Adjust light and sharpness|picture.corrections
+Picture Format|Image adjustments|Apply image style|picture.style
+Picture Format|Image adjustments|Crop image|picture.crop
+Picture Format|Image adjustments|Describe image|picture.altText
+Picture Format|Image adjustments|Icon Color|picture.iconColor
+Picture Format|Image adjustments|Isolate foreground|picture.removeBackground
+Picture Format|Image adjustments|Reduce image size|picture.compress
+Picture Format|Image adjustments|Replace image|picture.change
+Picture Format|Image adjustments|Restore original image|picture.reset
+Picture Format|Image adjustments|Set image border|picture.border
+Picture Format|Image adjustments|Set image dimensions|picture.size
+Picture Context Menu|Embedded objects|Save Embedded File As|object.saveEmbedded
+Quick Access Toolbar|Document files|Save automatically|file.autosave
+Quick Access Toolbar|Editing operations|Redo edit|edit.redo
+Quick Access Toolbar|Editing operations|Repeat last action|edit.repeat
+Quick Access Toolbar|Editing operations|Undo Actions|edit.undoTo
+Quick Access Toolbar|Editing operations|Undo History|edit.undoHistory
+Quick Access Toolbar|Editing operations|Undo edit|edit.undo
+Reading|Display settings|Arrange the reading window|view.readLayout
+Reading|Display settings|Reading Column Width|view.readColumnWidth
+Reading|Display settings|Reading Line Spacing|view.readLineSpacing
+Reading|Display settings|Reading Page Color|view.readPageColor
+Reading|Display settings|Reading Text Size|view.readTextSize
+References|New content|Link to another document location|insert.crossReference
+References|Sources and indexes|Add a caption|references.caption
+References|Sources and indexes|Add endnote|references.endnote
+References|Sources and indexes|Add footnote|references.footnote
+References|Sources and indexes|Build an index|references.index
+References|Sources and indexes|Choose reference style|references.citationStyle
+References|Sources and indexes|Cite a source|references.citation
+References|Sources and indexes|Convert Notes|references.convertNotes
+References|Sources and indexes|Delete contents list|references.removeToc
+References|Sources and indexes|Display notes|references.notes
+References|Sources and indexes|Footnote and Endnote|references.noteOptions
+References|Sources and indexes|Go to next note|references.nextFootnote
+References|Sources and indexes|Include in contents|references.addText
+References|Sources and indexes|Insert contents list|references.toc
+References|Sources and indexes|Insert works cited|references.bibliography
+References|Sources and indexes|List illustrations|references.tableOfFigures
+References|Sources and indexes|List legal citations|references.tableOfAuthorities
+References|Sources and indexes|Look up sources|references.researcher
+References|Sources and indexes|Manage citation sources|references.sources
+References|Sources and indexes|Refresh contents list|references.updateToc
+References|Sources and indexes|Refresh illustration list|references.updateFigures
+References|Sources and indexes|Refresh index|references.updateIndex
+References|Sources and indexes|Refresh legal citations|references.updateAuthorities
+References|Sources and indexes|Tag index entry|references.markEntry
+References|Sources and indexes|Tag legal citation|references.markCitation
+References|Sources and indexes|Update Field|references.updateFields
+Review|Display settings|Accessibility Pane|view.accessibilityPane
+Review|Display settings|Alt Text Pane|view.altTextPane
+Review|Display settings|Comments Pane|view.commentsPane
+Review|Document files|Check document accessibility|file.accessibility
+Review|Editorial review|Accept All Changes|review.acceptAll
+Review|Editorial review|Accept and Move to Next|review.acceptAndNext
+Review|Editorial review|Accept edit|review.accept
+Review|Editorial review|Add comment|review.newComment
+Review|Editorial review|Add to Dictionary|review.addToDictionary
+Review|Editorial review|Browse comments|review.comments
+Review|Editorial review|Browse edits|review.changes
+Review|Editorial review|Change|review.applySuggestion
+Review|Editorial review|Check spelling|review.spelling
+Review|Editorial review|Choose proofing language|review.language
+Review|Editorial review|Choose revision view|review.markup
+Review|Editorial review|Choose visible changes|review.showMarkup
+Review|Editorial review|Clear every comment|review.deleteComment
+Review|Editorial review|Clear resolved discussions|review.deleteComment
+Review|Editorial review|Compare versions|review.compare
+Review|Editorial review|Conceal ink|review.hideInk
+Review|Editorial review|Configure change tracking|review.trackingOptions
+Review|Editorial review|Count words and characters|review.wordCount
+Review|Editorial review|Edit Comment|review.editComment
+Review|Editorial review|Find synonyms|review.thesaurus
+Review|Editorial review|Ignore All|review.ignoreAll
+Review|Editorial review|Listen to document|review.readAloud
+Review|Editorial review|Mark discussion resolved|review.resolveComment
+Review|Editorial review|Merge revisions|review.combine
+Review|Editorial review|Next discussion|review.nextComment
+Review|Editorial review|Next revision|review.nextChange
+Review|Editorial review|Previous discussion|review.previousComment
+Review|Editorial review|Previous revision|review.previousChange
+Review|Editorial review|Proofing Issues|review.issues
+Review|Editorial review|Record changes|review.trackChanges
+Review|Editorial review|Reject All Changes|review.rejectAll
+Review|Editorial review|Reject and Move to Next|review.rejectAndNext
+Review|Editorial review|Reject edit|review.reject
+Review|Editorial review|Remove comment|review.deleteComment
+Review|Editorial review|Reply to comment|review.reply
+Review|Editorial review|Restrict simultaneous editing|review.blockAuthors
+Review|Editorial review|Set editing limits|review.restrict
+Review|Editorial review|Suggestions|review.suggestions
+Review|Editorial review|Translate selected text|review.translate
+Review|Spoken text|Next Sentence|readAloud.next
+Review|Spoken text|Play/Pause|readAloud.playPause
+Review|Spoken text|Previous Sentence|readAloud.previous
+Review|Spoken text|Read Aloud Status|readAloud.status
+Review|Spoken text|Reading Speed|readAloud.speed
+Review|Spoken text|Skip Reading Citations and the Bibliography|readAloud.skipCitations
+Review|Spoken text|Stop Reading|readAloud.stop
+Shape Format|Decorative text|Choose lettering fill|wordArt.textFill
+Shape Format|Decorative text|Decorative Text Styles|wordArt.style
+Shape Format|Decorative text|Set lettering outline|wordArt.textOutline
+Shape Format|Decorative text|Transform|wordArt.transform
+Shape Format|Display settings|Open shape settings|view.formatShapePane
+Shape Format|Drawing surface|Canvas Member|canvas.member
+Shape Format|Drawing surface|Expand|canvas.expand
+Shape Format|Drawing surface|Fit|canvas.fit
+Shape Format|Drawing surface|Scale Drawing|canvas.scale
+Shape Format|Embedded objects|Describe object|object.altText
+Shape Format|Selection range|Select Canvas Member|select.member
+Shape Format|Shape appearance|Add shape effects|shape.effects
+Shape Format|Shape appearance|Apply a color gradient|shape.fill
+Shape Format|Shape appearance|Break Link|shape.breakLink
+Shape Format|Shape appearance|Change Shape|shape.change
+Shape Format|Shape appearance|Choose interior paint|shape.fill
+Shape Format|Shape appearance|Connect Shapes|shape.connect
+Shape Format|Shape appearance|Connect text boxes|shape.link
+Shape Format|Shape appearance|Orient shape text|shape.textDirection
+Shape Format|Shape appearance|Position shape text|shape.alignText
+Shape Format|Shape appearance|Rotation|shape.rotation
+Shape Format|Shape appearance|Set shape stroke|shape.outline
+Shape Format|Shape appearance|Size|shape.size
+SmartArt Design|Diagram elements|Add diagram node|smartArt.addShape
+SmartArt Design|Diagram elements|Change Layout|smartArt.layout
+SmartArt Design|Diagram elements|Change diagram palette|smartArt.colors
+SmartArt Design|Diagram elements|Edit Items|smartArt.items
+SmartArt Design|Diagram elements|Edit diagram text|smartArt.textPane
+SmartArt Design|Diagram elements|Item Color|smartArt.itemColor
+SmartArt Design|Diagram elements|Lift diagram node|smartArt.promote
+SmartArt Design|Diagram elements|Nest diagram node|smartArt.demote
+SmartArt Design|Diagram elements|Restore diagram layout|smartArt.reset
+Status Bar|Typeface settings|Missing Fonts|font.missing
+Table Design|Rows and cells|Apply table style|table.style
+Table Design|Rows and cells|Configure table borders|table.borders
+Table Design|Rows and cells|Create table style|table.newStyle
+Table Design|Rows and cells|Paint cell borders|table.borderPainter
+Table Design|Rows and cells|Remove table style|table.deleteStyle
+Table Design|Rows and cells|Revise table style|table.modifyStyle
+Table Design|Rows and cells|Set cell background|table.shading
+Table Design|Rows and cells|Set table style options|table.look
+Table Layout|Rows and cells|Add column to left|table.insertColumnLeft
+Table Layout|Rows and cells|Add column to right|table.insertColumnRight
+Table Layout|Rows and cells|Add row above|table.insertRowAbove
+Table Layout|Rows and cells|Add row below|table.insertRowBelow
+Table Layout|Rows and cells|Align cell content|table.cellAlign
+Table Layout|Rows and cells|Double-Click to AutoFit the Column|table.fitColumn
+Table Layout|Rows and cells|Calculate cell value|table.formula
+Table Layout|Rows and cells|Combine cells|table.merge
+Table Layout|Rows and cells|Configure table|table.properties
+Table Layout|Rows and cells|Describe table|table.altText
+Table Layout|Rows and cells|Divide cells|table.split
+Table Layout|Rows and cells|Divide table at row|table.splitTable
+Table Layout|Rows and cells|Equalize column widths|table.distributeColumns
+Table Layout|Rows and cells|Equalize row heights|table.distributeRows
+Table Layout|Rows and cells|Erase cell borders|table.eraser
+Table Layout|Rows and cells|Fit column widths|table.autofit
+Table Layout|Rows and cells|Click to Add a Row or Column|table.insertAt
+Table Layout|Rows and cells|Move Table by Dragging|table.moveDrag
+Table Layout|Rows and cells|Orient cell text|table.textDirection
+Table Layout|Rows and cells|Remove column|table.deleteColumn
+Table Layout|Rows and cells|Remove entire table|table.deleteTable
+Table Layout|Rows and cells|Remove row|table.deleteRow
+Table Layout|Rows and cells|Remove selected cells|table.deleteCells
+Table Layout|Rows and cells|Repeat heading rows|table.repeatHeader
+Table Layout|Rows and cells|Drag to Change the Table Size|table.resizeDrag
+Table Layout|Rows and cells|Right-to-Left Table|table.rtl
+Table Layout|Rows and cells|Click to Select Table Cells|table.selectAt
+Table Layout|Rows and cells|Select current cell|table.selectCell
+Table Layout|Rows and cells|Select current column|table.selectColumn
+Table Layout|Rows and cells|Select current row|table.selectRow
+Table Layout|Rows and cells|Select entire table|table.selectTable
+Table Layout|Rows and cells|Set cell padding|table.cellMargins
+Table Layout|Rows and cells|Show cell guides|table.viewGridlines
+Table Layout|Rows and cells|Sketch cell boundaries|table.draw
+Table Layout|Rows and cells|Sort table rows|table.sort
+Table Layout|Rows and cells|Table Column Width|table.columnWidth
+Table Layout|Rows and cells|Table Row Height|table.rowHeight
+Table Layout|Rows and cells|Turn table into text|table.toText
+Title Bar|Editor services|Search|tools.search
+Tools|Editorial review|Choose a dictionary language|review.language
+View|Display settings|Choose document window|view.switchWindows
+View|Display settings|Compare windows side by side|view.sideBySide
+View|Display settings|Decrease magnification|view.zoomOut
+View|Display settings|Divide document view|view.split
+View|Display settings|Field Codes|view.fieldCodes
+View|Display settings|Fit a single page|view.onePage
+View|Display settings|Fit several pages|view.multiplePages
+View|Display settings|Fit to page width|view.pageWidth
+View|Display settings|Full Screen|view.fullScreen
+View|Display settings|Hide White Space|view.hideWhiteSpace
+View|Display settings|Hide distractions|view.focus
+View|Display settings|Increase magnification|view.zoomIn
+View|Display settings|Interface Theme|view.interfaceTheme
+View|Display settings|Link window scrolling|view.syncScroll
+View|Display settings|Markdown Source|view.markdownSource
+View|Display settings|Markdown Source Text|view.markdownSourceText
+View|Display settings|Navigate document|view.navigationPane
+View|Display settings|Open another view|view.newWindow
+View|Display settings|Open immersive reading|view.immersive
+View|Display settings|Read without editing|view.readMode
+View|Display settings|Screen Paper Color|view.paperColor
+View|Display settings|Screen Text Smoothing|view.textSmoothing
+View|Display settings|Scroll horizontally by page|view.sideToSide
+View|Display settings|Scroll pages vertically|view.vertical
+View|Display settings|Set magnification|view.zoom
+View|Display settings|Show actual size|view.zoom100
+View|Display settings|Show alignment grid|view.gridlines
+View|Display settings|Show draft view|view.draft
+View|Display settings|Show heading outline|view.outline
+View|Display settings|Show measurement ruler|view.ruler
+View|Display settings|Show printed pages|view.printLayout
+View|Display settings|Show web view|view.webLayout
+View|Display settings|Tile document windows|view.arrangeAll
+View|Display settings|Use dark colors|view.darkMode
+View|Display settings|Use full screen|view.fullScreenView
+View|Display settings|View State|view.state
+View|Document files|Inspect document metadata|file.properties
+View|Editor services|Attach Template|tools.attachTemplate
+View|Editor services|Update Styles Automatically from the Template|tools.linkStyles
+View|Editor services|Detach Template|tools.detachTemplate
+View|Editor services|Manage macros|tools.macros
+View|Editor services|Manage templates and extensions|tools.templates
+View|Editor services|Start macro recording|tools.recordMacro
+View|Editor services|Refresh Styles from the Template|tools.updateStyles
+View|Named styles|Copy Styles|styles.copyFrom
+View|Named styles|Organizer|styles.organizer
+View|Named styles|Rename Style|styles.rename

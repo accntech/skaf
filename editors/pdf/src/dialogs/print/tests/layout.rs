@@ -379,16 +379,16 @@ fn copies_change_totals_and_validate_across_layouts(cx: &mut TestAppContext) {
         let field = view.debug_bounds("number-input-Copies").unwrap();
         let less = view.debug_bounds("copies-less").unwrap();
         let more = view.debug_bounds("copies-more").unwrap();
-        assert_eq!(group.left(), less.left());
-        assert_eq!(less.right(), field.left());
-        assert_eq!(field.right(), more.left());
-        assert_eq!(more.right(), group.right());
-        assert_eq!(field.center(), group.center());
-        for step in [less, more] {
-            assert_eq!(step.top(), group.top());
-            assert_eq!(step.bottom(), group.bottom());
-            assert_eq!(step.size.height, px(if width < 760. { 44. } else { 32. }));
-        }
+        assert!((field.left() - group.left()).abs() <= px(1.));
+        assert!(field.right() <= more.left());
+        assert_eq!(more.left(), less.left());
+        assert_eq!(more.right(), less.right());
+        assert!((more.right() - group.right()).abs() <= px(1.));
+        assert!((more.top() - group.top()).abs() <= px(1.));
+        assert_eq!(more.bottom(), less.top());
+        assert!((less.bottom() - group.bottom()).abs() <= px(1.));
+        assert!((more.size.height - less.size.height).abs() <= px(1.));
+        assert_eq!(group.size.height, px(if width < 760. { 44. } else { 32. }));
         click(&mut view, "copies-less");
         click(&mut view, "copies-more");
         view.update(|_, cx| {

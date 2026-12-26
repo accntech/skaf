@@ -1,0 +1,14 @@
+[package]
+name = "skaf-docs-compound"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+description = "Bounded compound file reads and writes for Skaf Docs"
+
+[lints]
+workspace = true
+
+[dependencies]
+cfb = "0.15"
+uuid = "1"

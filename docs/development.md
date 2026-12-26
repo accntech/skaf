@@ -11,11 +11,12 @@ The desktop app is built with Rust and Zed GPUI and uses the [Skaf PDF engine](.
 | `skaf-ui` | [crates/ui](../crates/ui) | Window frames, document tabs, GPUI controls, themes, icons and motion |
 | `skaf-pdf-engine` | [engines/pdf](../engines/pdf) | PDF sessions, rendering, editing, undo and save operations |
 | `skaf-pdf` | [editors/pdf](../editors/pdf) | PDF editor, document tabs, page views, tools and UI tests |
-| `skaf-docs` | [editors/docs](../editors/docs) | WordCraft engine, checked document storage, format registry and macOS conversion commands |
+| `skaf-docs-engine` | [engines/docs](../engines/docs) | Document sessions, editing commands, undo, layout and export |
+| `skaf-docs` | [editors/docs](../editors/docs) | Checked document storage, format registry and macOS conversion commands |
 | `skaf-sheets` | [editors/sheets](../editors/sheets) | Workbook formats and macOS Excel export commands |
 | `skaf-slides` | [editors/slides](../editors/slides) | Presentation formats and macOS PowerPoint export commands |
 
-The [Docs view](../editors/pdf/src/word.rs) uses the existing GPUI host and keeps a separate WordCraft session for each Word tab. The headless Docs crate provides storage and the editing API. Sheets and Slides still import as PDF copies. See the [interoperability checks](word-processing-results.md). The [Office format registry](../crates/create/src/office/format.rs) uses each package’s extension list for file selection, recognition and Combine Files. The [conversion code](../crates/create/src/office.rs) checks file signatures and manages the external converters. The [PDF export writers](../crates/export) handle the reverse direction.
+The [Docs view](../editors/pdf/src/word.rs) uses the existing GPUI host and keeps a separate Docs session for each Word tab. The headless Docs crate provides storage and the editing API. Sheets and Slides still import as PDF copies. See the [interoperability checks](word-processing-results.md). The [Office format registry](../crates/create/src/office/format.rs) uses each package’s extension list for file selection, recognition and Combine Files. The [conversion code](../crates/create/src/office.rs) checks file signatures and manages the external converters. The [PDF export writers](../crates/export) handle the reverse direction.
 
 [Live editing](../editors/docs/src/live.rs) keeps a separate `Working.docx` in a new `.skaflive` directory. Writers lock the stable `.skaf-live-v1` marker because each publish replaces the DOCX atomically. The [tab task](../editors/pdf/src/word/live.rs) polls in the background every 650 ms and checks the tab and revision before applying results. Receiving a document resets undo history. Keep the tests for concurrent changes, overlapping edits, invalid replacements and lock contention in `cargo test -p skaf-docs --test live`. Run `cargo test -p skaf-pdf two_live_windows` for the controls and tab lifecycle.
 

@@ -1,6 +1,6 @@
 //! Picture adjustments and appearance presets.
 use super::*;
-use gpui_component::{Side, menu::PopupMenuItem, slider::Slider};
+use gpui_component::{menu::PopupMenuItem, slider::Slider};
 
 mod effects;
 
@@ -14,13 +14,26 @@ fn presets(values: &[(&str, Value)]) -> Vec<Choice> {
 }
 
 fn property(label: &'static str, control: impl IntoElement, c: Colors) -> Div {
-    col()
-        .gap(px(3.))
-        .child(div().text_size(px(12.)).text_color(c.muted).child(label))
-        .child(control)
+    row()
+        .gap(px(6.))
+        .child(
+            div()
+                .w(px(78.))
+                .flex_none()
+                .text_size(px(12.))
+                .text_color(c.muted)
+                .child(label),
+        )
+        .child(div().min_w_0().flex_1().child(control))
 }
 
-pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+pub(super) fn adjustments(
+    editor: &Editor,
+    tab: &WordTab,
+    controls: [(&'static str, Div); 3],
+    c: Colors,
+    cx: &Context<Editor>,
+) -> Div {
     let choice = |id, label, current: String, command, items| {
         property(
             label,
@@ -29,52 +42,38 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
         )
     };
     col()
-        .gap(px(8.))
+        .gap(px(4.))
         .when_some(tab.picture.inputs.as_ref(), |s, form| {
-            s.children(
-                ["Brightness", "Contrast", "Transparency"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, label)| {
-                        let slider = &form.sliders[i];
-                        let percent = slider.read(cx).value().end();
-                        row()
-                            .gap(px(10.))
-                            .h(px(28.))
-                            .text_size(px(12.))
+            s.children(controls.into_iter().enumerate().map(|(i, (label, input))| {
+                row()
+                    .gap(px(6.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().text_size(px(12.)).text_color(c.muted).child(label))
                             .child(
                                 div()
-                                    .w(px(84.))
-                                    .flex_none()
-                                    .text_color(c.muted)
-                                    .child(label),
-                            )
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w_0()
+                                    .mx(px(6.))
+                                    .h(px(20.))
+                                    .flex()
+                                    .items_center()
                                     .debug_selector(move || format!("word-picture-slider-{i}"))
                                     .child(
-                                        Slider::new(slider)
+                                        Slider::new(&form.sliders[i])
                                             .bg(c.muted)
                                             .accessibility_label(label)
                                             .disabled(!tab.command_enabled("picture.adjust")),
                                     ),
-                            )
-                            .child(
-                                div()
-                                    .w(px(34.))
-                                    .flex_none()
-                                    .text_right()
-                                    .child(format!("{percent:.0}%")),
-                            )
-                    }),
-            )
+                            ),
+                    )
+                    .child(input.w(px(108.)).flex_none())
+            }))
         })
         .child(choice(
             "word-picture-color",
             "Color",
-            "Choose color treatment".into(),
+            "Apply preset…".into(),
             "picture.color",
             presets(&[
                 (
@@ -90,19 +89,15 @@ pub(super) fn adjustments(editor: &Editor, tab: &WordTab, c: Colors, cx: &Contex
                 ("Blue tint", json!({"mode":"tint"})),
             ]),
         ))
-        .child(property(
-            "Artistic effects",
-            effects::menu(editor, tab, c, cx),
-            c,
-        ))
+        .child(property("Effect", effects::menu(editor, tab, c, cx), c))
 }
 
-pub(super) fn tools(editor: &Editor, _tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+pub(super) fn quick_actions(editor: &Editor, cx: &Context<Editor>) -> Div {
     let action = |id, label, symbol, command, items: Vec<Choice>| {
         let trigger = picture_choice(id, label, symbol, label);
         editor.word_choice_menu(
             trigger,
-            (label, Side::Left),
+            label,
             command,
             move |_, _| {
                 items
@@ -115,6 +110,34 @@ pub(super) fn tools(editor: &Editor, _tab: &WordTab, c: Colors, cx: &Context<Edi
     };
     col()
         .gap(px(6.))
+        .child(
+            row()
+                .gap(px(6.))
+                .child(
+                    action_button(
+                        "word-picture-crop",
+                        "Crop picture",
+                        cx.listener(|editor, _, w, cx| editor.begin_crop(w, cx)),
+                    )
+                    .debug_selector(|| "word-picture-crop".into())
+                    .enabled(editor.word_command_enabled("picture.crop"))
+                    .outline()
+                    .flex_1()
+                    .labeled("crop", "Crop"),
+                )
+                .child(
+                    action_button(
+                        "word-picture-change",
+                        "Replace picture",
+                        cx.listener(|editor, _, w, cx| editor.pick_word_picture(true, w, cx)),
+                    )
+                    .debug_selector(|| "word-picture-change".into())
+                    .enabled(editor.word_command_enabled("picture.change"))
+                    .outline()
+                    .flex_1()
+                    .labeled("replace", "Replace…"),
+                ),
+        )
         .child(action(
             "word-picture-background",
             "Remove background",
@@ -142,12 +165,4 @@ pub(super) fn tools(editor: &Editor, _tab: &WordTab, c: Colors, cx: &Context<Edi
                 })
                 .collect(),
         ))
-        .child(
-            row().border_t_1().border_color(c.line).pt(px(4.)).child(
-                editor
-                    .word_tool("Reset picture", "picture.reset", json!({}), cx)
-                    .debug_selector(|| "word-picture-reset".into())
-                    .tip("Restore original picture appearance and clear the crop"),
-            ),
-        )
 }

@@ -1,5 +1,6 @@
 use super::*;
 use gpui_base::{Align, Placement, Positioner};
+use skaf_ui::choice;
 use std::rc::Rc;
 
 type Select = Rc<dyn Fn(usize, &mut Editor, &mut Window, &mut Context<Editor>)>;
@@ -37,14 +38,6 @@ impl Editor {
             && let Some(i) = p.rows.iter().position(|row| row.is_focused(w))
         {
             self.choose_print_option(i, w, cx);
-            return true;
-        }
-        if matches!(key, "up" | "down")
-            && !s.nested()
-            && s.printer.is_some()
-            && s.fields.copies.focus_handle(cx).is_focused(w)
-        {
-            s.step_copies(if key == "up" { 1 } else { -1 }, w, cx);
             return true;
         }
         s.handle_key(key, w, cx)
@@ -150,22 +143,39 @@ impl Setup {
     pub(in crate::dialogs) fn options_popup(
         &self,
         viewport: Size<Pixels>,
-        c: Colors,
         compact: bool,
         cx: &Context<Editor>,
     ) -> Option<AnyElement> {
         let picker = self.picker.as_ref()?;
         let bounds = self.trigger_info(picker.label, cx).bounds.get();
-        let gap = px(4.);
+        let gap = choice::OFFSET;
         let margin = px(8.);
-        let space = bounds.top().max(viewport.height - bounds.bottom()) - margin - gap;
+        // Keep the footer clear when the menu can show at least two complete rows.
+        let row = if compact {
+            px(ui::TOUCH_TARGET)
+        } else {
+            choice::ROW_HEIGHT
+        };
+        let minimum = row * 2. + choice::GAP + choice::INSET * 2.;
+        let below = self.scroll.bounds().bottom() - bounds.bottom() - gap;
+        let above = bounds.top() - margin - gap;
+        let (side, space) = if below >= minimum {
+            (Placement::Bottom, below)
+        } else if above >= minimum {
+            (Placement::Top, above)
+        } else {
+            (
+                Placement::Bottom,
+                above.max(viewport.height - bounds.bottom() - margin - gap),
+            )
+        };
         let menu = picker
-            .view(compact, c, cx)
+            .view(compact, self.printers.len(), cx)
             .w(bounds.size.width)
             .max_h(space.clamp(px(54.), px(if compact { 284. } else { 280. })));
         let popup = Positioner::side(bounds)
-            .placement(Placement::Bottom)
-            .align(Align::Start)
+            .placement(side)
+            .align(Align::End)
             .offset(gap)
             .margin(margin)
             .occlude()
@@ -194,8 +204,12 @@ impl Setup {
 }
 
 impl Picker {
-    fn view(&self, compact: bool, c: Colors, cx: &Context<Editor>) -> Div {
-        let target = px(if compact { 44. } else { 32. });
+    fn view(&self, compact: bool, printer_count: usize, cx: &Context<Editor>) -> Div {
+        let target = if compact {
+            px(ui::TOUCH_TARGET)
+        } else {
+            choice::ROW_HEIGHT
+        };
         let list = col()
             .id("print-options")
             .role(Role::ListBox)
@@ -203,8 +217,8 @@ impl Picker {
             .min_h_0()
             .track_scroll(&self.scroll)
             .overflow_y_scroll()
-            .gap(px(2.))
-            .when(self.names.len() > 5, |list| list.pr(px(8.)))
+            .gap(choice::GAP)
+            .when(self.names.len() > 5, |list| list.pr(choice::INSET))
             .children(self.names.iter().enumerate().map(|(i, name)| {
                 let selected = self.selected == Some(i);
                 ui::action_button(
@@ -214,13 +228,22 @@ impl Picker {
                         editor.choose_print_option(i, w, cx);
                     }),
                 )
+                .debug_selector(move || format!("print-option-{i}"))
                 .track_focus(&self.rows[i])
-                .min_h(target)
-                .py(px(5.))
-                .px(px(9.))
-                .gap(px(8.))
-                .w_full()
                 .list_option(selected)
+                .map(|button| choice::option(button, selected, cx))
+                .min_h(target)
+                .py(px(3.))
+                .when(self.label == "Printer", |b| {
+                    b.child(icon(
+                        if i < printer_count {
+                            "printer"
+                        } else {
+                            "file-output"
+                        },
+                        16.,
+                    ))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -229,15 +252,10 @@ impl Picker {
                         .whitespace_normal()
                         .child(name.clone()),
                 )
-                .when(selected, |b| b.child(icon("check", 16.)))
+                .child(choice::check(selected))
             }));
-        col()
-            .relative()
+        choice::panel(cx)
             .debug_selector(|| "print-popup".into())
-            .text_size(px(13.))
-            .p(px(4.))
-            .squircle_frame(px(10.), c.bg, c.line)
-            .shadow_lg()
             .child(skaf_ui::smooth_scroll_with(list, &self.scroll))
             .child(super::view::scrollbar(&self.scroll))
     }

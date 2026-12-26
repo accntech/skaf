@@ -7,9 +7,20 @@ impl Controls<'_> {
         let heading = |name: &'static str| {
             div()
                 .flex_none()
-                .mt(px(4.))
+                .mt(px(2.))
+                .text_size(px(13.))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(name)
+        };
+        let group = |name, content: Div| {
+            col()
+                .flex_none()
+                .pt(px(6.))
+                .gap(px(6.))
+                .border_t_1()
+                .border_color(self.c.line)
+                .child(heading(name))
+                .child(content)
         };
         let modes = [
             (Mode::Size, "Size", "scan"),
@@ -29,26 +40,15 @@ impl Controls<'_> {
                         self.button(label, label, move |s| s.options.mode = mode, o.mode != mode)
                             .flex_1()
                             .gap(px(5.))
-                            .when(!self.compact, |b| b.flex_col().h(px(48.)))
+                            .when(!self.compact, |b| b.flex_col().h(px(52.)))
                             .text_size(px(12.))
                             .selected(o.mode == mode)
                             .child(icon(glyph, 16.))
                             .child(label)
                     }))
             }));
-        let mut fields = col()
-            .id("print-settings")
-            .debug_selector(|| "print-settings".into())
-            .min_h_0()
-            .min_w_0()
-            .size_full()
-            .track_scroll(&s.scroll)
-            .overflow_y_scroll()
-            .gap(px(if self.compact { 6. } else { 8. }))
-            .pl(px(6.))
-            .pr(px(12.))
-            .pb(px(6.))
-            .child(heading("Destination"))
+        let stack = || col().flex_none().gap(px(6.));
+        let destination = stack()
             .child(self.destination())
             .child(
                 self.picker(
@@ -67,8 +67,21 @@ impl Controls<'_> {
                 "Print in grayscale",
                 o.grayscale,
                 |s, checked| s.options.grayscale = checked,
-            ))
-            .child(heading("Pages to print"))
+            ));
+        let fields = col()
+            .id("print-settings")
+            .debug_selector(|| "print-settings".into())
+            .min_h_0()
+            .min_w_0()
+            .size_full()
+            .track_scroll(&s.scroll)
+            .overflow_y_scroll()
+            .gap(px(if self.compact { 6. } else { 8. }))
+            .pl(px(6.))
+            .pr(px(12.))
+            .pb(px(6.))
+            .child(group("Destination", destination));
+        let pages = stack()
             .child(self.choices(
                 &[
                     ("All", Pages::All),
@@ -93,13 +106,13 @@ impl Controls<'_> {
             })
             .when(s.pages == Pages::Range, |fields| {
                 fields.child(self.field("Pages", &s.fields.range))
-            })
-            .child(heading("Page layout"))
-            .child(mode_buttons);
-        fields = match o.mode {
+            });
+        let fields = fields.child(group("Pages to print", pages));
+        let layout = stack().child(mode_buttons);
+        let mut layout = match o.mode {
             Mode::Size => {
                 let custom = matches!(o.sizing, SizeMode::Custom(_));
-                fields
+                layout
                     .child(self.picker(
                         "Scale",
                         &[
@@ -115,19 +128,17 @@ impl Controls<'_> {
                         },
                         Setup::select_sizing,
                     ))
-                    .when(custom, |s| {
-                        s.child(self.field("Scale (%)", &self.setup.fields.scale))
-                    })
+                    .when(custom, |s| s.child(self.number_field(plan::Field::Scale)))
             }
-            Mode::Poster => fields
-                .child(self.field("Tile scale (%)", &s.fields.tile))
-                .child(self.field("Overlap (mm)", &s.fields.overlap))
+            Mode::Poster => layout
+                .child(self.number_field(plan::Field::Tile))
+                .child(self.number_field(plan::Field::Overlap))
                 .child(
                     self.checkbox("cut-marks", "Cut marks", o.cuts, |s, checked| {
                         s.options.cuts = checked
                     }),
                 ),
-            Mode::Multiple => fields
+            Mode::Multiple => layout
                 .child(self.picker(
                     "Pages per sheet",
                     &[("2", 2), ("4", 4), ("6", 6), ("9", 9), ("16", 16)],
@@ -156,7 +167,7 @@ impl Controls<'_> {
                     o.rotate,
                     |s, checked| s.options.rotate = checked,
                 )),
-            Mode::Booklet => fields
+            Mode::Booklet => layout
                 .child(self.picker(
                     "Print sides",
                     &[
@@ -176,7 +187,7 @@ impl Controls<'_> {
                 .child(self.field("Sheets", &s.fields.sheets)),
         };
         if o.mode != Mode::Booklet {
-            fields = fields.child(heading("Orientation")).child(self.choices(
+            layout = layout.child(heading("Orientation")).child(self.choices(
                 &[
                     ("Auto", Orientation::Auto),
                     ("Portrait", Orientation::Portrait),
@@ -187,6 +198,7 @@ impl Controls<'_> {
             ));
         }
         let fields = fields
+            .child(group("Page layout", layout))
             .child(
                 self.button(
                     "print-more",
@@ -201,8 +213,13 @@ impl Controls<'_> {
                 )
                 .expanded(s.more)
                 .justify_start()
+                .font_weight(FontWeight::SEMIBOLD)
                 .child(icon(
-                    if s.more { "chevron-up" } else { "chevron-down" },
+                    if s.more {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
                     14.,
                 ))
                 .child("More options"),

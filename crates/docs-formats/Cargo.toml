@@ -1,0 +1,40 @@
+[package]
+name = "skaf-docs-formats"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+description = "Skaf Docs import/export: plain text, Markdown, HTML, RTF, OpenDocument Text and LaTeX"
+
+[lints]
+workspace = true
+
+[features]
+test-support = []
+
+[dependencies]
+skaf-docs-model.workspace = true
+skaf-docs-docx.workspace = true
+skaf-docs-reader-model.workspace = true
+skaf-docs-rtf = { path = "../docs-rtf" }
+skaf-docs-flow = { path = "../docs-flow" }
+skaf-docs-geom = { workspace = true, features = ["image"] }
+encoding_rs = "0.8"
+log.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+skaf-text-codecs = { version = "0.1.0", path = "../text-codecs" }
+markdown = "1.0.0"
+quick-xml = "0.42"
+cfb = "0.15"
+skaf-docs-archive = { version = "0.1.0", path = "../docs-archive" }
+unicode-normalization = "0.1.26"
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "webp"] }
+markup5ever = "0.12.1"
+skaf-docs-equations = { version = "0.1.0", path = "../docs-equations" }
+skaf-docs-odf = { version = "0.1.0", path = "../docs-odf" }
+# Password-protected ODT (ODF 1.3 Part 2 §3.4): AES-256-CBC, SHA-1/SHA-256, PBKDF2 (HMAC-SHA-1).
+[dev-dependencies]
+skaf-docs-model = { workspace = true, features = ["test-support"] }
+proptest.workspace = true
+chardetng = "1"

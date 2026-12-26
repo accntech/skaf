@@ -199,7 +199,7 @@ impl Picker {
         });
         ui::tabs::segmented(
             ("word-table-properties-tabs", document),
-            "Table properties",
+            "Table Format",
             usize::from(self.layout),
             triggers,
             c,
@@ -228,7 +228,7 @@ impl WordTab {
         if self.panel == DocsPanel::Picture {
             return None;
         }
-        let focus = &self.session.sel.focus;
+        let focus = &self.session.sel.drag.end;
         let (path, ..) = focus.path.cell()?;
         let table = self.session.doc.table(focus.story, &path)?;
         Some(Dimensions {
@@ -351,9 +351,8 @@ impl WordTab {
                     w.focus(&editor.focus, cx);
                     cx.notify();
                 });
-                menu.separator().item(
-                    item("Table properties", "settings-2", Box::new(toggle)).checked(properties),
-                )
+                menu.separator()
+                    .item(item("Table Format", "settings-2", Box::new(toggle)).checked(properties))
             }),
         })
     }

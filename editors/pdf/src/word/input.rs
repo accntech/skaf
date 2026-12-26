@@ -233,21 +233,25 @@ fn utf16_at(text: &str, offset: usize) -> Option<usize> {
 }
 
 fn replacement_selection(tab: &WordTab, range: Range<usize>) -> Option<Selection> {
-    let position = &tab.session.sel.focus;
+    let position = &tab.session.sel.drag.end;
     let para = tab.session.doc.para(position.story, &position.path)?;
     let range = byte_range(&para.text, range)?;
     if para.text.get(range.clone())?.contains('\u{fffc}') {
-        return None;
+        // Native IMEs may include the selected object marker in the replacement range.
+        // Never allow the range to consume adjacent text or a different drawing.
+        let (a, b) = tab.session.sel.ordered();
+        return (tab.only_shape_selected() && range == (a.off..b.off))
+            .then(|| tab.session.sel.clone());
     }
     let mut anchor = position.clone();
     anchor.off = range.start;
     let mut focus = position.clone();
     focus.off = range.end;
-    Some(Selection { anchor, focus })
+    Some(Selection::new(anchor, focus))
 }
 
 fn projected_paragraph(tab: &WordTab) -> Option<(Cow<'_, str>, Option<Range<usize>>)> {
-    let focus = &tab.session.sel.focus;
+    let focus = &tab.session.sel.drag.end;
     let para = tab.session.doc.para(focus.story, &focus.path)?;
     let Some(composition) = tab
         .composition
@@ -298,6 +302,16 @@ impl Editor {
     ) {
         let Some(tab) = self.word() else { return };
         let key = event.keystroke.key.as_str();
+        if tab.shapes.armed() {
+            if key == "escape" {
+                self.word_escape(w, cx);
+            } else if key == "enter" {
+                self.finish_shape(event.keystroke.modifiers.shift, w, cx);
+            }
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if tab.crop_active() {
             if key == "enter" {
                 self.finish_crop(true, w, cx);
@@ -405,7 +419,7 @@ impl Editor {
                     "edit.cut"
                 };
                 let Some(tab) = self.word_mut() else { return };
-                // WordCraft changes these together on a successful operation. Keep the
+                // Skaf Docs changes these together on a successful operation. Keep the
                 // system clipboard and the previous mirrors on refusal.
                 let previous = (
                     std::mem::take(&mut tab.session.clipboard_text),
@@ -457,7 +471,7 @@ impl Editor {
         {
             self.run_word(
                 "select.range",
-                json!({"anchor": selection.anchor, "focus": selection.focus}),
+                json!({"anchor": selection.drag.start, "focus": selection.drag.end}),
                 w,
                 cx,
             );
@@ -465,7 +479,13 @@ impl Editor {
                 return;
             }
         }
-        if !text.is_empty() {
+        if self.word().is_some_and(|tab| tab.only_shape_selected()) {
+            // An empty IME replacement cancels text entry. Explicit Delete still
+            // goes through the drawing command in word_key.
+            if !text.is_empty() && self.word_command_enabled("shape.editText") {
+                self.run_word("shape.editText", json!({"text":text}), w, cx);
+            }
+        } else if !text.is_empty() {
             self.run_word(
                 "text.insert",
                 json!({"text": text, "paragraphs": text.contains(['\n', '\r'])}),
@@ -511,9 +531,11 @@ impl EntityInputHandler for Editor {
             });
         }
         let sel = &tab.session.sel;
-        let focus = utf16_at(&text, sel.focus.off)?;
-        let anchor = if sel.anchor.story == sel.focus.story && sel.anchor.path == sel.focus.path {
-            utf16_at(&text, sel.anchor.off)?
+        let focus = utf16_at(&text, sel.drag.end.off)?;
+        let anchor = if sel.drag.start.story == sel.drag.end.story
+            && sel.drag.start.path == sel.drag.end.path
+        {
+            utf16_at(&text, sel.drag.start.off)?
         } else {
             focus
         };
@@ -679,7 +701,7 @@ impl EntityInputHandler for Editor {
         } else if let Some(selection) = replacement_selection(tab, range) {
             self.run_word(
                 "select.range",
-                json!({"anchor": selection.anchor, "focus": selection.focus}),
+                json!({"anchor": selection.drag.start, "focus": selection.drag.end}),
                 w,
                 cx,
             );

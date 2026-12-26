@@ -2,7 +2,14 @@ use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
 impl Editor {
-    pub fn inspector(&self, width: f32, height: f32, p: Panel, cx: &Context<Self>) -> Div {
+    pub fn inspector(
+        &self,
+        width: f32,
+        height: f32,
+        p: Panel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let c = self.colors();
 
         let Some(doc) = self.doc() else { return div() };
@@ -27,7 +34,7 @@ impl Editor {
         let mut head = row()
             .flex_none()
             .h(px(if short { 40. } else { 53. }))
-            .pl(px(if p == Panel::Tools { 19. } else { 7. }))
+            .pl(px(if p == Panel::Tools { 15. } else { 7. }))
             .pr(px(10.))
             .gap(px(4.))
             .when(p != Panel::Tools, |s| {
@@ -35,6 +42,8 @@ impl Editor {
             })
             .child(
                 div()
+                    .min_w_0()
+                    .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(15.))
                     .child(if p == Panel::Studio {
@@ -44,6 +53,7 @@ impl Editor {
                     }),
             );
         let mut inner = col()
+            .text_size(px(13.))
             .id((
                 if formatting {
                     "markup-inspector"
@@ -57,13 +67,24 @@ impl Editor {
             .overflow_y_scroll()
             .px(px(9.))
             .pb(px(16.));
+        if matches!(
+            p,
+            Panel::Tools
+                | Panel::Edit
+                | Panel::Pages
+                | Panel::Layers
+                | Panel::Fields
+                | Panel::Files
+                | Panel::Properties
+        ) {
+            inner = inner.gap(px(ui::SECTION_GAP));
+        }
         inner = match p {
             Panel::Tools => self.inspector_tools(inner, doc, c, cx),
             Panel::Edit if qr => inner.child(self.qr_panel(cx)),
             Panel::Edit | Panel::Comments if formatting => inner.child(self.markup_panel(cx)),
-            Panel::Edit => self.inspector_edit(inner, c, cx),
+            Panel::Edit => self.inspector_edit(inner, cx),
             Panel::Pages => self.inspector_pages(inner, c, cx),
-            Panel::Export => self.inspector_export(inner, c, cx),
             Panel::Comments => {
                 let (list, count) = self.review_panel(cx);
                 head = head.child(
@@ -80,9 +101,7 @@ impl Editor {
             Panel::Studio => self.studio_panel(inner, short, cx),
             Panel::Fields => self
                 .inspector_fields(inner, c, cx)
-                .when(!pin_fields_export, |s| {
-                    s.child(self.fields_export(c, cx).mt(px(6.)))
-                }),
+                .when(!pin_fields_export, |s| s.child(self.fields_export(cx))),
             Panel::Files => self.inspector_files(inner, doc, c, cx),
             Panel::Properties => self.inspector_properties(inner, doc, c, cx),
         };
@@ -143,7 +162,7 @@ impl Editor {
                     ),
             )
             .when(p == Panel::Comments && !formatting, |s| {
-                s.child(self.review_controls(doc.allows_annotation(), cx))
+                s.child(self.review_controls(doc.allows_annotation(), window, cx))
             })
             // Scroll only the results, never the focused field or its controls.
             .when(p == Panel::Search, |s| {
@@ -154,12 +173,57 @@ impl Editor {
             })
             .child(inner)
             .when(pin_fields_export, |s| {
-                s.child(self.fields_export(c, cx).px(px(9.)))
+                s.child(self.fields_export(cx).px(px(9.)))
             })
             .when(p == Panel::Studio, |s| {
                 s.children(self.studio_footer(short, cx))
             })
     }
+
+    /// Keep disclosure state local to the document, even when a tool is shared by panels.
+    pub(crate) fn pdf_group(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        body: Div,
+        cx: &Context<Self>,
+    ) -> Div {
+        let (header, expanded) = self.pdf_group_header(id, title, cx);
+        ui::property_section(header, title, expanded, body.px(px(6.))).text_size(px(13.))
+    }
+
+    fn pdf_group_header(
+        &self,
+        id: &'static str,
+        title: &'static str,
+        cx: &Context<Self>,
+    ) -> (ui::Button, bool) {
+        let active = self.active;
+        let expanded = !active
+            .as_ref()
+            .and_then(|doc| self.tabs.get(doc))
+            .is_some_and(|view| view.collapsed_groups.contains(id));
+        let header = ui::action_button(
+            id,
+            title,
+            cx.listener(move |editor, _, _, cx| {
+                if let Some(doc) = active
+                    && editor.active == active
+                    && let Some(view) = editor.tabs.get_mut(&doc)
+                {
+                    if !view.collapsed_groups.remove(id) {
+                        view.collapsed_groups.insert(id);
+                    }
+                    cx.notify();
+                }
+            }),
+        )
+        .when(self.panel == Some(Panel::Tools) && !self.grid, |b| {
+            b.reveal_on_focus(&self.tools_scroll)
+        });
+        (header, expanded)
+    }
+
     fn inspector_tools(
         &self,
         mut inner: Stateful<Div>,
@@ -167,60 +231,104 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        for (i, (label, color, items)) in tools().into_iter().enumerate() {
-            let group = col()
-                .flex_none()
-                .when(i > 0, |s| {
-                    s.mt(px(9.)).pt(px(11.)).border_t_1().border_color(c.line)
-                })
-                .child(heading(label, c))
-                .children(items.into_iter().map(|mut item| {
-                    if item.1 == "Protect PDF" && doc.security_summary().is_some() {
-                        item = ("lock-open", "Remove protection", Unprotect);
-                    }
-                    if self.grid && item.1 == "Organize pages" {
-                        item = ("book-open", "Return to reader", Grid);
-                    }
-                    let color = if self.prefs.dark {
-                        rgb(color).blend(rgba(0xffffff55))
-                    } else {
-                        rgb(color)
-                    };
-                    let is_panel = matches!(item.2, TogglePanel(_));
-                    self.entry(item, color, cx).when(is_panel, |e| {
+        for (label, color, items) in tools() {
+            let color = if self.prefs.dark {
+                rgb(color).blend(rgba(0xffffff55))
+            } else {
+                rgb(color)
+            };
+            let body = col().children(items.into_iter().map(|mut item| {
+                if item.1 == "Protect PDF" && doc.security_summary().is_some() {
+                    item = ("lock-open", "Remove protection", Unprotect);
+                }
+                if self.grid && item.1 == "Organize pages" {
+                    item = ("book-open", "Return to reader", Grid);
+                }
+                let is_panel = matches!(item.2, TogglePanel(_));
+                self.entry(item, color, cx)
+                    .reveal_on_focus(&self.tools_scroll)
+                    .when(is_panel, |e| {
                         e.child(spacer())
                             .child(icon("chevron-right", 14.).text_color(c.muted))
                     })
-                }));
-            inner = inner.child(group);
+            }));
+            inner = inner.child(self.pdf_group(label, label, body, cx));
         }
         inner
     }
 
-    fn inspector_edit(&self, inner: Stateful<Div>, c: Colors, cx: &Context<Self>) -> Stateful<Div> {
+    fn entries(&self, items: impl IntoIterator<Item = Item>, cx: &Context<Self>) -> Div {
+        let c = self.colors();
+        col().children(items.into_iter().map(|item| self.entry(item, c.accent, cx)))
+    }
+
+    fn annotations(&self, cx: &Context<Self>) -> Div {
+        let tools = [
+            tool_item(Tool::Highlight, "Highlight"),
+            tool_item(Tool::Underline, "Underline"),
+            tool_item(Tool::Box, "Rectangle"),
+            tool_item(Tool::Pen, "Draw"),
+            tool_item(Tool::Note, "Add sticky note"),
+            tool_item(Tool::Sign, "Draw signature"),
+        ];
+        let body = row().children(tools.into_iter().map(|(symbol, title, cmd)| {
+            let tip = match cmd {
+                Mode(Tool::Box) => review::RECTANGLE_TOOLTIP,
+                Mode(Tool::Sign) => "Draw signature · ink only",
+                _ => title,
+            };
+            let selected = matches!(cmd, Mode(tool) if self.tool == tool);
+            button(title, title, cmd, cx)
+                .tip(tip)
+                .selected(selected)
+                .min_w_0()
+                .flex_1()
+                .h(px(32.))
+                .child(icon(symbol, 16.))
+        }));
+        self.pdf_group("pdf-annotations", "Annotate", body, cx)
+    }
+
+    fn document_actions(&self, pages: bool, cx: &Context<Self>) -> Div {
+        let actions = self.entries(
+            [
+                ("stamp", "Watermark", Ask(Form::Watermark)),
+                ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
+                if pages {
+                    ("paperclip", "Attach file", Pick(crate::Pick::Attach))
+                } else {
+                    ("files", "Page tools", TogglePanel(Panel::Pages))
+                },
+                ("layers-2", "Flatten PDF", Flatten),
+            ],
+            cx,
+        );
+        self.pdf_group("pdf-document-actions", "Document", actions, cx)
+    }
+
+    fn inspector_edit(&self, inner: Stateful<Div>, cx: &Context<Self>) -> Stateful<Div> {
         let content = self
             .content_panel(cx)
             .debug_selector(|| "edit-page-content".into());
-        inner.child(content).children(
-            [
-                studio_tool(),
-                tool_item(Tool::Text, "Add text"),
-                artwork_tool(),
-                tool_item(Tool::Highlight, "Highlight"),
-                tool_item(Tool::Underline, "Underline"),
-                tool_item(Tool::Box, "Rectangle"),
-                tool_item(Tool::Pen, "Draw"),
-                tool_item(Tool::Note, "Add sticky note"),
-                tool_item(Tool::Sign, "Draw signature"),
-                qr_tool(),
-                ("stamp", "Watermark", Ask(Form::Watermark)),
-                ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
-                ("layers-2", "Flatten PDF", Flatten),
-                ("files", "Page tools", TogglePanel(Panel::Pages)),
-            ]
-            .into_iter()
-            .map(|item| self.entry(item, c.accent, cx)),
-        )
+        let tool = |(symbol, title, command): Item| {
+            let selected = matches!(command, Mode(tool) if self.tool == tool);
+            btn(title, symbol, title, command, cx).selected(selected)
+        };
+        let tools = row()
+            .justify_between()
+            .child(tool(tool_item(Tool::Text, "Add text")))
+            .child(
+                Self::add_image_button("add-content-image", cx)
+                    .enabled(!self.content.is_editing() || self.clean_picture_selection()),
+            )
+            .child(tool(artwork_tool()))
+            .child(tool(qr_tool()))
+            .child(tool(studio_tool()));
+        inner
+            .child(content)
+            .child(self.pdf_group("pdf-edit-tools", "Content tools", tools, cx))
+            .child(self.annotations(cx))
+            .child(self.document_actions(false, cx))
     }
 
     fn inspector_pages(
@@ -229,77 +337,72 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        inner.children(
+        let rotate = row().gap(px(6.)).children(
             [
-                ("rotate-ccw", "Rotate left", Rotate(-90)),
-                ("rotate-cw", "Rotate right", Rotate(90)),
-                tool_item(Tool::Text, "Add text"),
-                tool_item(Tool::Highlight, "Highlight"),
-                tool_item(Tool::Underline, "Underline"),
-                tool_item(Tool::Pen, "Draw"),
-                tool_item(Tool::Box, "Rectangle"),
-                tool_item(Tool::Sign, "Draw signature · ink only"),
-                tool_item(Tool::Note, "Add sticky note"),
-                qr_tool(),
-                ("stamp", "Watermark", Ask(Form::Watermark)),
-                ("list-ordered", "Add page numbers", Ask(Form::NumberPages)),
-                ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-                ("layers-2", "Flatten PDF", Flatten),
-                ("copy", "Duplicate page", Duplicate),
-                ("file-plus", "Insert blank page", Blank),
-                ("file-input", "Insert from file", Pick(crate::Pick::Insert)),
-                ("trash", "Delete page", Delete),
+                ("rotate-ccw", "Rotate left", -90),
+                ("rotate-cw", "Rotate right", 90),
             ]
             .into_iter()
-            .map(|item| self.entry(item, c.accent, cx)),
-        )
+            .map(|(symbol, title, angle)| {
+                button(title, title, Rotate(angle), cx)
+                    .tip(title)
+                    .outline()
+                    .h(px(32.))
+                    .flex_1()
+                    .gap(px(5.))
+                    .child(icon(symbol, 16.))
+                    .child(if angle < 0 { "−90°" } else { "+90°" })
+            }),
+        );
+        let page = col()
+            .child(rotate.mb(px(4.)))
+            .child(self.entries(
+                [
+                    ("copy", "Duplicate page", Duplicate),
+                    ("file-plus", "Insert blank page", Blank),
+                    ("file-input", "Insert from file", Pick(crate::Pick::Insert)),
+                ],
+                cx,
+            ))
+            .child(self.entry(("trash", "Delete page", Delete), c.danger, cx));
+        let insert = self.entries([tool_item(Tool::Text, "Add text"), qr_tool()], cx);
+        inner
+            .child(self.pdf_group("pdf-current-page", "Current page", page, cx))
+            .child(self.pdf_group("pdf-page-insert", "Insert", insert, cx))
+            .child(self.annotations(cx))
+            .child(self.document_actions(true, cx))
     }
 
-    fn inspector_export(
-        &self,
-        inner: Stateful<Div>,
-        c: Colors,
-        cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        inner.children(
-            [
-                ("file-image", "Pages as images…", Images),
-                ("file-text", "Plain text…", Text),
-                ("copy-plus", "Extract pages…", Extract),
-                ("layers-2", "Save flattened copy…", StaticCopy),
-                ("shrink", "Compress PDF…", Compress),
-                ("save-all", "Save as…", Save(true)),
-                ("printer", "Print", Ask(Form::Print)),
-                ("folder-open", "Show last output in Finder", RevealOutput),
-            ]
-            .into_iter()
-            .map(|item| self.entry(item, c.accent, cx)),
-        )
-    }
-}
-
-impl Editor {
     fn inspector_layers(
         &self,
-        mut inner: Stateful<Div>,
+        inner: Stateful<Div>,
         doc: &Document,
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let info = &doc.info;
-        inner = inner.child(inspector_note(c, "Visibility changes affect this view only. Saving keeps the PDF’s original layer settings."));
-        if info.layers.is_empty() {
-            inner = inner.child(inspector_note(c, "This PDF has no optional layers."));
+        let layers = &doc.info.layers;
+        if layers.is_empty() {
+            return inner.child(inspector_note(c, "This PDF has no optional layers."));
         }
-        inner.children(info.layers.iter().enumerate().map(|(i, l)| {
-            bind(("layer", i), l.name.clone(), Layer(i), cx)
-                .without_pressed_fill()
+        let body = col().children(layers.iter().enumerate().map(|(i, l)| {
+            let label = format!("{} {}", if l.visible { "Hide" } else { "Show" }, l.name);
+            button(("layer", i), label.clone(), Layer(i), cx)
+                .tip(label)
                 .w_full()
-                .p(px(9.))
+                .h(px(32.))
+                .px(px(4.))
                 .gap(px(8.))
+                .justify_start()
+                .text_color(if l.visible { c.fg } else { c.muted })
                 .child(icon(if l.visible { "eye" } else { "eye-off" }, 16.))
-                .child(div().truncate().child(l.name.clone()))
-        }))
+                .child(div().min_w_0().truncate().child(l.name.clone()))
+        }));
+        inner
+            .child(self.pdf_group("pdf-visibility", "Visibility", body, cx))
+            .child(inspector_note(
+                c,
+                "Layer visibility only changes this view. Saving keeps the original settings.",
+            ))
     }
 
     fn inspector_fields(
@@ -308,16 +411,22 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        inner
-            .child(self.entry(tool_item(Tool::Text, "Add text"), c.accent, cx))
-            .child(self.entry(tool_item(Tool::Sign, "Draw signature"), c.accent, cx))
+        let ink = self.entries(
+            [
+                tool_item(Tool::Text, "Add text"),
+                tool_item(Tool::Sign, "Draw signature"),
+            ],
+            cx,
+        );
+        let fields = col()
             .when_else(
                 self.has_form_rows(),
                 |panel| {
-                    panel
-                        .child(heading("Form fields", c).mt(px(12.)).text_color(c.fg))
-                        .child(self.form_rows(cx))
-                        .child(self.entry(("rotate-ccw", "Reset fields", ResetForm), c.muted, cx))
+                    panel.child(self.form_rows(cx)).child(self.entry(
+                        ("rotate-ccw", "Reset fields", ResetForm),
+                        c.muted,
+                        cx,
+                    ))
                 },
                 |panel| {
                     panel.child(inspector_note(
@@ -334,115 +443,156 @@ impl Editor {
                 ),
                 c.muted,
                 cx,
-            ))
+            ));
+        inner
+            .child(self.pdf_group("pdf-fill", "Write on page", ink, cx))
+            .child(self.pdf_group("pdf-fields", "Form fields", fields, cx))
     }
 
-    fn fields_export(&self, c: Colors, cx: &Context<Self>) -> Div {
-        div()
-            .flex_none()
-            .border_t_1()
-            .border_color(c.line)
-            .py(px(6.))
-            .child(self.entry(
-                ("layers-2", "Save flattened copy…", StaticCopy),
-                c.accent,
+    fn fields_export(&self, cx: &Context<Self>) -> Div {
+        div().flex_none().py(px(8.)).child(
+            button(
+                "Save flattened copy…",
+                "Save flattened copy…",
+                StaticCopy,
                 cx,
-            ))
+            )
+            .primary()
+            .w_full()
+            .h(px(32.))
+            .gap(px(6.))
+            .child(icon("layers-2", 15.))
+            .child("Save flattened copy…"),
+        )
     }
 
     fn inspector_files(
         &self,
-        mut inner: Stateful<Div>,
+        inner: Stateful<Div>,
         doc: &Document,
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let info = &doc.info;
-        inner = inner.child(self.entry(
-            ("paperclip", "Attach file", Pick(crate::Pick::Attach)),
-            c.accent,
-            cx,
-        ));
-        if info.attachments.is_empty() {
-            inner = inner.child(inspector_note(c, "No files attached to this PDF."));
-        }
-        inner.children(info.attachments.iter().enumerate().map(|(i, a)| {
-            let kind = std::path::Path::new(&a.name)
-                .extension()
-                .and_then(|ext| ext.to_str())
-                .unwrap_or("File")
-                .to_uppercase();
-            let size = a
-                .size
-                .map(document::size_label)
-                .unwrap_or_else(|| "Size unknown".into());
-            col()
-                .flex_none()
-                .p(px(10.))
-                .gap(px(4.))
-                .border_t_1()
-                .border_color(c.line)
-                .child(
-                    div()
-                        .truncate()
-                        .font_weight(FontWeight::MEDIUM)
-                        .child(a.name.clone()),
+        let files = &doc.info.attachments;
+        let body = col()
+            .when(files.is_empty(), |s| {
+                s.child(inspector_note(c, "No files attached to this PDF."))
+            })
+            .children(files.iter().enumerate().map(|(i, a)| {
+                let kind = std::path::Path::new(&a.name)
+                    .extension()
+                    .and_then(|ext| ext.to_str())
+                    .unwrap_or("File")
+                    .to_uppercase();
+                let size = a
+                    .size
+                    .map(document::size_label)
+                    .unwrap_or_else(|| "Size unknown".into());
+                let label = format!("Save {}", a.name);
+                row()
+                    .py(px(5.))
+                    .gap(px(6.))
+                    .child(
+                        col()
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .truncate()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(a.name.clone()),
+                            )
+                            .child(
+                                div()
+                                    .truncate()
+                                    .text_size(px(12.))
+                                    .text_color(c.muted)
+                                    .child(format!("{kind} · {size}")),
+                            ),
+                    )
+                    .child(
+                        button(("file", i), label.clone(), Attachment(i), cx)
+                            .tip(label)
+                            .size(px(32.))
+                            .child(icon("download", 16.)),
+                    )
+            }));
+        inner
+            .child(self.pdf_group("pdf-attachments", "Embedded files", body, cx))
+            .child(
+                labeled(
+                    "Attach file",
+                    "paperclip",
+                    "Attach file",
+                    Pick(crate::Pick::Attach),
+                    cx,
                 )
-                .child(div().text_color(c.muted).child(format!("{kind} · {size}")))
-                .child(
-                    button(("file", i), format!("Save {}", a.name), Attachment(i), cx)
-                        .outline()
-                        .gap(px(6.))
-                        .h(px(30.))
-                        .child(icon("download", 14.))
-                        .child("Save attachment…"),
-                )
-        }))
+                .outline()
+                .w_full()
+                .h(px(32.))
+                .justify_center(),
+            )
     }
 
     fn inspector_properties(
         &self,
-        mut inner: Stateful<Div>,
+        inner: Stateful<Div>,
         doc: &Document,
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let info = &doc.info;
-        inner = inner.child(inspector_note(
-            c,
-            "Save the PDF to write title and author changes to the file.",
+        let value_row = |key: &'static str, value: String| {
+            row()
+                .min_h(px(30.))
+                .gap(px(8.))
+                .child(div().flex_none().text_color(c.muted).child(key))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .text_right()
+                        .truncate()
+                        .child(value.clone())
+                        .id(key)
+                        .tooltip(move |_, cx| ui::tooltip(value.clone(), cx)),
+                )
+        };
+        let file = col()
+            .child(value_row("File", doc.display_name()))
+            .child(value_row("Pages", self.count().to_string()))
+            .child(value_row("Size", document::size_label(doc.bytes.len())))
+            .child(value_row("PDF version", info.pdf_version.clone()));
+        let metadata = col()
+            .children(
+                [
+                    ("Title", "Edit title", &info.title),
+                    ("Author", "Edit author", &info.author),
+                ]
+                .into_iter()
+                .map(|(key, edit, value)| {
+                    let value = value.as_deref().filter(|v| !v.is_empty()).unwrap_or("—");
+                    value_row(key, value.to_owned()).child(btn(
+                        edit,
+                        "pencil",
+                        edit,
+                        Ask(Form::Info(key)),
+                        cx,
+                    ))
+                }),
+            )
+            .child(inspector_note(
+                c,
+                "Save the PDF to keep title and author changes.",
+            ));
+        let security = col().child(value_row(
+            "Protection",
+            doc.security_summary()
+                .map_or_else(|| "None".into(), |s| s.method),
         ));
-        for (key, value) in [
-            ("File", doc.display_name()),
-            ("Title", info.title.clone().unwrap_or_default()),
-            ("Author", info.author.clone().unwrap_or_default()),
-            ("Pages", self.count().to_string()),
-            ("Size", format!("{:.1} KB", doc.bytes.len() as f64 / 1024.)),
-            ("PDF version", info.pdf_version.clone()),
-            (
-                "Security",
-                doc.security_summary()
-                    .map_or_else(|| "None".into(), |s| s.method),
-            ),
-        ] {
-            inner = inner
-                .child(heading(key, c))
-                .child(div().px(px(10.)).pb(px(14.)).child(if value.is_empty() {
-                    "—".into()
-                } else {
-                    value
-                }));
-        }
         inner
-            .child(self.entry(
-                ("pencil", "Edit title", Ask(Form::Info("Title"))),
-                c.accent,
-                cx,
-            ))
-            .child(self.entry(
-                ("user", "Edit author", Ask(Form::Info("Author"))),
-                c.accent,
-                cx,
-            ))
+            .child(self.pdf_group("pdf-file-info", "Document", file, cx))
+            .child(self.pdf_group("pdf-metadata", "Metadata", metadata, cx))
+            .child(self.pdf_group("pdf-security", "Security", security, cx))
     }
 }

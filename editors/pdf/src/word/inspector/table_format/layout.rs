@@ -74,31 +74,7 @@ const MEASURES: [Measure; 10] = [
     },
 ];
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum Section {
-    Table,
-    Size,
-    Alignment,
-    Actions,
-    Advanced,
-    Data,
-}
-
-impl Section {
-    fn title(self) -> &'static str {
-        match self {
-            Self::Table => "Table",
-            Self::Size => "Cell size",
-            Self::Alignment => "Cell alignment",
-            Self::Actions => "Quick actions",
-            Self::Advanced => "Advanced",
-            Self::Data => "Data",
-        }
-    }
-}
-
 pub(in crate::word) struct Fields {
-    collapsed: std::collections::HashSet<Section>,
     splitting: bool,
     measures: [Entity<InputState>; MEASURES.len()],
     formula: Entity<InputState>,
@@ -171,7 +147,6 @@ impl Fields {
             field
         });
         Self {
-            collapsed: [Section::Advanced, Section::Data].into(),
             splitting: false,
             measures,
             formula,
@@ -234,7 +209,7 @@ impl Editor {
             return;
         }
         let session = &tab.session;
-        let focus = &session.sel.focus;
+        let focus = &session.sel.drag.end;
         let Some((path, r, c)) = focus.path.cell() else {
             return;
         };
@@ -283,6 +258,42 @@ impl Editor {
                 input.update(cx, |state, cx| state.set_value(next.clone(), w, cx));
             }
         }
+    }
+
+    fn step_table_measurement(
+        &mut self,
+        index: usize,
+        field: &Entity<InputState>,
+        direction: f64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word() else { return };
+        let Some(fields) = tab.table_fields.as_ref() else {
+            return;
+        };
+        let setting = MEASURES[index];
+        if fields.measures[index] != *field
+            || fields.target != (tab.session.rev(), tab.session.sel.clone())
+            || !tab.command_enabled(setting.command)
+        {
+            return;
+        }
+        let current = field.read(cx).value();
+        let points = |text| {
+            let (_, params) = setting.params(text, &tab.session)?;
+            params[setting.key].as_f64()
+        };
+        let min = f64::from(setting.bounds.0);
+        let max = f64::from(setting.bounds.1);
+        let start = points(current.as_str()).or_else(|| points(&fields.values[index]));
+        let unit = f64::from(tab.session.units().pt_per_unit());
+        let increment = if unit >= 12. { 0.1 } else { 1. };
+        let next = start.map_or(min, |start| {
+            let display = (start / unit * 100.).round() / 100.;
+            ((display + direction * increment) * unit).clamp(min, max)
+        });
+        self.apply_word(setting.command, json!({(setting.key):next}), false, w, cx);
     }
 
     fn split_table_cells(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -335,7 +346,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let session = &tab.session;
-        let focus = &session.sel.focus;
+        let focus = &session.sel.drag.end;
         let Some((path, r, index)) = focus.path.cell() else {
             return div();
         };
@@ -367,57 +378,9 @@ impl Editor {
                 .px(px(8.))
                 .text_size(px(12.))
             };
-        let caption = |label: &'static str| {
-            div()
-                .text_size(px(12.))
-                .font_weight(FontWeight::MEDIUM)
-                .child(label)
-        };
-        let section = |kind: Section, body: Div| {
-            let expanded = !fields.collapsed.contains(&kind);
-            let title = kind.title();
-            let toggle = action_button(
-                ("word-table-section", kind as usize),
-                title,
-                cx.listener(move |editor, _, _, cx| {
-                    if let Some(fields) = editor.word_mut().and_then(|t| t.table_fields.as_mut()) {
-                        if !fields.collapsed.remove(&kind) {
-                            fields.collapsed.insert(kind);
-                        }
-                        cx.notify();
-                    }
-                }),
-            )
-            .debug_selector(move || format!("word-table-section-{title}"))
-            .reveal_on_focus(&tab.inspector_scroll)
-            .expanded(expanded)
-            .flex_1()
-            .min_w_0()
-            .h(px(32.))
-            .px(px(ui::FIELD_GUTTER))
-            .justify_between()
-            .font_weight(FontWeight::SEMIBOLD)
-            .child(title)
-            .child(
-                icon(
-                    if expanded {
-                        "chevron-up"
-                    } else {
-                        "chevron-down"
-                    },
-                    14.,
-                )
-                .text_color(c.muted),
-            );
-            col()
-                .flex_none()
-                .py(px(4.))
-                .when(kind != Section::Data, |s| {
-                    s.border_b_1().border_color(c.line)
-                })
-                .child(row().child(toggle))
-                .when(expanded, |s| s.child(body.pt(px(4.)).pb(px(6.))))
-        };
+        let caption =
+            |label: &'static str| div().text_size(px(12.)).text_color(c.muted).child(label);
+        let section = |kind, body| super::section(tab, kind, None, body, c, cx);
         let menu = |id: &'static str,
                     label: &'static str,
                     symbol: &'static str,
@@ -504,14 +467,23 @@ impl Editor {
                     .mb(px(-2.)),
                 )
                 .debug_selector(move || format!("word-table-measure-{index}"))
-                .child(field(state, invalid, |input| {
-                    input_height(input, px(32.))
-                        .aria_label(setting.label)
-                        .disabled(!tab.command_enabled(setting.command))
-                        .when(!state.read(cx).value().is_empty(), |input| {
-                            input.suffix(div().text_size(px(11.)).text_color(c.muted).child(unit))
-                        })
-                }))
+                .child({
+                    let state_for_step = state.clone();
+                    ui::NumberControl::new(state, setting.label, unit)
+                        .invalid(invalid)
+                        .enabled(tab.command_enabled(setting.command))
+                        .height(px(32.))
+                        .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                            editor.step_table_measurement(
+                                index,
+                                &state_for_step,
+                                *direction,
+                                w,
+                                cx,
+                            );
+                        }))
+                        .build()
+                })
         };
         let count = skaf_docs::selected_cells(session).len();
         let align = skaf_docs::selection_para(session).align;
@@ -569,6 +541,7 @@ impl Editor {
                 .px_0()
                 .justify_center()
                 .selected(align == pos)
+                .when(align == pos, |b| b.child(selection_outline(c)))
                 .child(icon(symbol, 18.))
         });
         let vertical = [
@@ -584,6 +557,7 @@ impl Editor {
                 .px_0()
                 .justify_center()
                 .selected(valign == pos)
+                .when(valign == pos, |b| b.child(selection_outline(c)))
                 .child(vertical_icon(pos, c))
         });
         let choice = |id, label, command, key: &str, options: &[(&str, &str)], selected: &str| {
@@ -734,7 +708,7 @@ impl Editor {
                 "1 cell selected".into()
             });
         let actions = col()
-            .gap(px(8.))
+            .gap(px(6.))
             .child(
                 row()
                     .child(half().child(select))
@@ -891,11 +865,10 @@ impl Editor {
                     )
                     .child(insert_formula),
             );
-        col()
-            .flex_none()
+        crate::ui::section_list()
             .text_size(px(13.))
             .debug_selector(|| "word-table-layout".into())
-            .child(section(Section::Table, table_controls))
+            .child(section(Section::Transform, table_controls))
             .child(section(Section::Size, size_controls))
             .child(section(Section::Alignment, axes))
             .child(section(Section::Actions, actions))
@@ -926,11 +899,18 @@ impl Editor {
                             .text_color(c.muted)
                             .child(label),
                     )
-                    .child(field(state, false, |input| {
-                        input_height(ui::numeric_input(input), px(32.))
-                            .aria_label(label)
-                            .disabled(!enabled)
-                    }))
+                    .child(
+                        ui::NumberControl::new(state, label, "")
+                            .enabled(enabled)
+                            .height(px(32.))
+                            .digits_only()
+                            .range(1., 63., 1.)
+                            .fallback(1.)
+                            .build()
+                            .debug_selector(move || {
+                                format!("word-table-split-{}", label.to_lowercase())
+                            }),
+                    )
             });
         let cancel = action_button(
             "word-table-split-cancel",

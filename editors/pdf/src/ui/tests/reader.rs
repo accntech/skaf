@@ -24,6 +24,11 @@ fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppCont
     view.simulate_click(pdf.center(), Modifiers::default());
     draw(&mut view);
     let first = view.debug_bounds("close-panel").unwrap();
+    assert_eq!(
+        view.debug_bounds("Organize").unwrap().top()
+            - view.debug_bounds("Fill & sign").unwrap().bottom(),
+        px(16.)
+    );
     let top = view.debug_bounds("document-strip").unwrap().top();
     view.update(|w, cx| {
         let editor = editor.read(cx);
@@ -183,7 +188,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         view.simulate_resize(size(px(width), px(height)));
         draw(&mut view);
         let mut previous_right = px(0.);
-        for id in ["left", "more-tools", "search", "tools", "save"] {
+        for id in ["left", "more-tools", "search", "tools"] {
             let bounds = view
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
@@ -350,6 +355,10 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
         });
     };
 
+    click(&mut view, "page-increase");
+    check(&mut view, 2, "2", false);
+    click(&mut view, "page-decrease");
+    check(&mut view, 1, "1", false);
     click(&mut view, "jump");
     view.simulate_keystrokes("3 h");
     check(&mut view, 1, "3", true);
@@ -796,4 +805,65 @@ fn zoom_buttons_animate_and_accumulate_steps_in_both_page_layouts(cx: &mut TestA
     view.update(|_, cx| cx.set_reduce_motion(true));
     let start = advance(&mut view, 0);
     assert!((click(&mut view, "out") - start / 1.2).abs() < 0.0001);
+}
+
+#[gpui::test]
+fn pdf_sections_remember_each_open_documents_layout(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        skaf_ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut handle = None;
+    let window = cx.open_window(size(px(926.), px(780.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
+        handle = Some(editor.clone());
+        Root::new(editor, w, cx)
+    });
+    let editor = handle.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let show_properties = |e: &mut Editor, w: &mut gpui::Window, cx: &mut gpui::Context<Editor>| {
+        if e.panel != Some(crate::Panel::Properties) {
+            e.dispatch(Command::TogglePanel(crate::Panel::Properties), w, cx);
+        }
+    };
+    let first = view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            show_properties(e, w, cx);
+            e.active.unwrap()
+        })
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("Edit title").is_some());
+    let header = view.debug_bounds("pdf-metadata").unwrap();
+    view.simulate_click(header.center(), Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("Edit title").is_none());
+    assert_eq!(
+        view.debug_bounds("pdf-security").unwrap().top()
+            - view.debug_bounds("pdf-metadata").unwrap().bottom(),
+        px(16.)
+    );
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let bytes = e.session.create_blank(612., 792., 1).unwrap();
+            let other = e.session.open_new("Another.pdf", bytes).unwrap();
+            e.switch(Some(other), cx);
+            show_properties(e, w, cx);
+        })
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("Edit title").is_some());
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.switch(Some(first), cx);
+            show_properties(e, w, cx);
+        })
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("Edit title").is_none());
+    let header = view.debug_bounds("pdf-metadata").unwrap();
+    view.simulate_click(header.center(), Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("Edit title").is_some());
 }

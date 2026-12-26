@@ -1,0 +1,33 @@
+[package]
+name = "skaf-docs-layout"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+description = "Skaf Docs layout: shaping, line breaking, tabs, lists, tables, pagination, headers/footers, hit testing"
+
+[lints]
+workspace = true
+
+[dependencies]
+skaf-docs-geom = { workspace = true, features = ["image"] }
+skaf-docs-model.workspace = true
+skaf-docs-fonts.workspace = true
+skaf-docs-proof.workspace = true
+skaf-docs-metafile = { path = "../docs-metafile" }
+kurbo = { version = "0.13", features = ["serde"] }
+unicode-bidi = "0.3"
+unicode-linebreak = "0.1"
+unicode-segmentation = "1"
+serde.workspace = true
+serde_json = { version = "1", features = ["float_roundtrip"] }
+image = { version = "0.25", default-features = false }
+log.workspace = true
+
+[dev-dependencies]
+skaf-docs-model = { workspace = true, features = ["test-support"] }
+skaf-docs-fonts = { workspace = true, features = ["test-support"] }
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# The browser clock (`SystemTime::now()`/`Instant::now()` panic on wasm32-unknown-unknown).
+js-sys = "0.3"

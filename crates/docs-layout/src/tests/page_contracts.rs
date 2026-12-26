@@ -1,0 +1,44 @@
+//! Behavioral tests for page geometry, framing, and cache invalidation.
+use super::*;
+
+mod capitals;
+mod caption_flow;
+mod cell_marks;
+mod column_flow;
+mod continued_cells;
+mod contour_flow;
+mod field_pages;
+mod fragment_metrics;
+mod frames;
+mod graphic_objects;
+mod inline_spacing;
+mod keep_chain;
+mod language_runs;
+mod margins;
+mod minimum_rows;
+mod note_clearance;
+mod note_flow;
+mod observations;
+mod offset_tables;
+mod page_totals;
+mod print_details;
+mod section_balancing;
+mod section_marks;
+mod section_stories;
+mod split_rows;
+mod table_bands;
+mod table_intrinsics;
+mod table_width;
+mod text_effects;
+mod type_style;
+mod vertical_alignment;
+mod wrap_obstacles;
+mod wrapping;
+
+use column_flow::line_boxes;
+pub(super) use field_pages::equation_numbers;
+pub(super) use note_clearance::{para_pieces, para_props};
+pub(super) use note_flow::note_pieces;
+pub(super) use observations::flat;
+use observations::para_at;
+pub(super) use section_balancing::para_boxes;

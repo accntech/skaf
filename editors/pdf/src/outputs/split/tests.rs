@@ -64,7 +64,18 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     });
     view.simulate_click(dropdown, Modifiers::default());
     view.simulate_keystrokes("down");
+    // Measure the popup after the opening animation has settled.
+    view.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
     crate::ui::test_support::assert_menu_contours(&mut view);
+    let row = view.debug_bounds("menu-highlight").unwrap();
+    assert_eq!(row.size.height, skaf_ui::choice::ROW_HEIGHT);
+    let menu = view.debug_bounds("menu-panel").unwrap();
+    let trigger = view.debug_bounds("split-rule").unwrap();
+    assert_eq!(menu.left(), trigger.left());
+    assert_eq!(menu.right(), trigger.right());
+    let gap = (menu.top() - trigger.bottom()).max(trigger.top() - menu.bottom());
+    assert_eq!(gap, skaf_ui::choice::OFFSET);
     view.simulate_keystrokes("down down enter");
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {

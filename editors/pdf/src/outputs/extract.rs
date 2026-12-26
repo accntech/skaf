@@ -10,7 +10,7 @@ use gpui_component::{
     menu::PopupMenuItem,
 };
 use ui::surface::SurfaceExt as _;
-use ui::{action_button, btn, labeled, spacer};
+use ui::{action_button, btn, labeled};
 
 pub(crate) const RAIL_WIDTH: f32 = 224.;
 

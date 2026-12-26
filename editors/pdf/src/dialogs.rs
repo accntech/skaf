@@ -22,6 +22,7 @@ pub(super) use print::PrintDefaults;
 
 #[derive(Clone)]
 pub enum Form {
+    ChartData,
     Settings(SettingsSection),
     NewFile,
     ComingSoon(FileFormat),
@@ -61,28 +62,36 @@ impl Form {
     }
 
     fn requires_number(&self) -> bool {
-        matches!(self, Self::New(_) | Self::NumberPages)
+        self.number_limit().is_some()
+    }
+
+    fn number_limit(&self) -> Option<usize> {
+        match self {
+            Self::New(_) => Some(1000),
+            Self::NumberPages => Some(1_000_000),
+            _ => None,
+        }
     }
 
     pub(super) fn parse_number(&self, text: &str) -> Result<usize> {
-        let (range, message) = match self {
-            Self::New(_) => (1..=1000, "Enter a whole number from 1 to 1,000."),
-            Self::NumberPages => (
-                1..=1_000_000,
-                "Choose a starting number from 1 to 1,000,000.",
-            ),
-            _ => anyhow::bail!("This dialog does not take a number."),
+        let limit = self
+            .number_limit()
+            .context("This dialog does not take a number.")?;
+        let message = match self {
+            Self::New(_) => "Enter a whole number from 1 to 1,000.",
+            _ => "Choose a starting number from 1 to 1,000,000.",
         };
         let value = text
             .parse::<usize>()
             .ok()
-            .filter(|n| range.contains(n) && digits_only(text))
+            .filter(|n| (1..=limit).contains(n) && digits_only(text))
             .context(message)?;
         Ok(value)
     }
 }
 
 pub struct Dialog {
+    pub(crate) chart: Option<Box<word::ChartWorksheet>>,
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
@@ -195,10 +204,19 @@ impl Editor {
     }
 
     pub fn show(&mut self, form: Form, w: &mut Window, cx: &mut Context<Self>) {
-        self.closing = None;
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
+        let chart = if matches!(form, Form::ChartData) {
+            let Some(chart) = self.make_chart_worksheet(w, cx) else {
+                return;
+            };
+            Some(Box::new(chart))
+        } else {
+            None
+        };
+        self.closing = None;
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
+            Form::ChartData => ("Chart data", String::new(), "Apply data", None),
             Form::Settings(_) => ("Settings", String::new(), "Done", None),
             Form::QrCode => (
                 "QR code",
@@ -377,10 +395,11 @@ impl Editor {
             input
         });
         let submit = cx.focus_handle().tab_stop(true);
-        if input.is_none() && !matches!(form, Form::Settings(_)) {
+        if input.is_none() && chart.is_none() && !matches!(form, Form::Settings(_)) {
             w.focus(&submit, cx);
         }
         self.dialog = Some(Dialog {
+            chart,
             field_options: if let Form::Field(i) = &form {
                 self.field_options(*i, None)
             } else {
@@ -459,6 +478,7 @@ impl Editor {
             }
             let target = if matches!(dialog.form, Form::Protect | Form::Unlock(_))
                 || dialog.form.is_menu()
+                || (dialog.chart.is_some() && !dialog.return_focus.is_rendered(window))
             {
                 &self.focus
             } else {

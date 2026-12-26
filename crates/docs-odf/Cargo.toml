@@ -1,0 +1,30 @@
+[package]
+name = "skaf-docs-odf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aes = "0.9"
+base64 = "0.23"
+cbc = { version = "0.2", features = ["zeroize"] }
+skaf-docs-reader-model.workspace = true
+flate2 = "1"
+getrandom = "0.3"
+image = { version = "0.25", default-features = false, features = ["png"] }
+pbkdf2 = { version = "0.13", features = ["hmac"] }
+sha1 = "0.11"
+sha2 = "0.11"
+skaf-docs-archive = { version = "0.1.0", path = "../docs-archive" }
+skaf-docs-equations = { version = "0.1.0", path = "../docs-equations" }
+skaf-docs-flow = { version = "0.1.0", path = "../docs-flow" }
+skaf-docs-metafile = { version = "0.1.0", path = "../docs-metafile" }
+skaf-docs-model = { version = "0.1.0", path = "../docs-model" }
+skaf-docs-xml = { version = "0.1.0", path = "../docs-xml" }
+thiserror = "2"
+zeroize = "1"
+

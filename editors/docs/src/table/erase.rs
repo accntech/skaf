@@ -121,7 +121,7 @@ fn erase_stroke(session: &mut Session, params: &Value) -> CmdResult {
             }
         }
     }
-    wordcraft_engine::cmd::sel_result(session)
+    skaf_docs_engine::cmd::sel_result(session)
 }
 
 fn grid_target<'a>(
@@ -212,7 +212,7 @@ mod tests {
         use crate::doc::props::VMerge;
         let mut session = editor_session(Document::new());
         session.run("insert.table", &json!({"cols": 3, "rows": 2}))?;
-        let (path, ..) = session.sel.focus.path.cell().unwrap();
+        let (path, ..) = session.sel.drag.end.path.cell().unwrap();
         let points: Vec<_> = session.layout().pages[0]
             .items
             .iter()
@@ -239,15 +239,11 @@ mod tests {
     fn eraser_stroke_follows_later_rows_after_a_merge_reflows_the_table() -> anyhow::Result<()> {
         let mut session = editor_session(Document::new());
         session.run("insert.table", &json!({"cols": 2, "rows": 3}))?;
-        let (path, ..) = session.sel.focus.path.cell().unwrap();
+        let (path, ..) = session.sel.drag.end.path.cell().unwrap();
         for col in 0..2 {
             let mut cell = path.0.clone();
             cell.extend([0, col, 0]);
-            session.set_selection(Selection::caret(Pos {
-                story: StoryRef::Body,
-                path: Path(cell),
-                off: 0,
-            }));
+            session.set_selection(Selection::caret(Pos::new(StoryRef::Body, Path(cell), 0)));
             session.run("text.insert", &json!({"text": "A paragraph in each cell"}))?;
         }
         let layout = session.layout();

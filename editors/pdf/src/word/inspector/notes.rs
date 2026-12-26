@@ -108,8 +108,9 @@ impl Editor {
     ) -> Div {
         let doc = &tab.session.doc;
         let entries = super::super::notes::entries(tab, layout);
+        let entries_empty = entries.is_empty();
         let active = super::super::notes::active(tab);
-        let in_body = tab.session.sel.focus.story == StoryRef::Body;
+        let in_body = tab.session.sel.drag.end.story == StoryRef::Body;
         let sections = doc.sections();
         let defaults = SectionProps::default();
         let (_, at) = tab.session.sel.ordered();
@@ -118,7 +119,7 @@ impl Editor {
         let insert = |selector, id, label, pos| {
             self.word_note_insert_button(selector, id, label, placement(pos), c, cx)
         };
-        let block = col()
+        let insert_actions = col()
             .gap(px(6.))
             .child(insert(
                 "word-insert-footnote",
@@ -142,135 +143,137 @@ impl Editor {
                             .child("Place the cursor in the document body to insert a note."),
                     )
                 },
+            );
+        let active_notes = col().gap(px(4.)).children(entries.into_iter().map(|entry| {
+            let id = entry.id;
+            let selected = active == Some(id);
+            let detail = if selected {
+                c.fg.blend(accent.alpha(0.22))
+            } else {
+                c.muted
+            };
+            let kind = kind_name(entry.kind);
+            let label = if entry.number.is_empty() {
+                kind.into()
+            } else {
+                format!("{kind} {}", entry.number)
+            };
+            let page = format!("Page {}", entry.page + 1);
+            let excerpt = if entry.excerpt.is_empty() {
+                "Empty note".into()
+            } else {
+                entry.excerpt
+            };
+            let accessible = format!("{label}, {page}, {excerpt}");
+            let button = action_button(
+                ("word-note-entry", id as usize),
+                accessible,
+                cx.listener(move |this, _, w, cx| this.go_to_word_note(id, w, cx)),
             )
-            .when(!entries.is_empty(), |panel| {
-                panel.child(
-                    col()
-                        .mt(px(10.))
-                        .pt(px(12.))
-                        .gap(px(4.))
-                        .border_t_1()
-                        .border_color(c.line)
-                        .child(
-                            div()
-                                .mb(px(2.))
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(c.muted)
-                                .child("In this document"),
-                        )
-                        .children(entries.into_iter().map(|entry| {
-                            let id = entry.id;
-                            let selected = active == Some(id);
-                            let detail = if selected {
-                                c.fg.blend(accent.alpha(0.22))
-                            } else {
-                                c.muted
-                            };
-                            let kind = kind_name(entry.kind);
-                            let label = if entry.number.is_empty() {
-                                kind.into()
-                            } else {
-                                format!("{kind} {}", entry.number)
-                            };
-                            let page = format!("Page {}", entry.page + 1);
-                            let excerpt = if entry.excerpt.is_empty() {
-                                "Empty note".into()
-                            } else {
-                                entry.excerpt
-                            };
-                            let accessible = format!("{label}, {page}, {excerpt}");
-                            let button = action_button(
-                                ("word-note-entry", id as usize),
-                                accessible,
-                                cx.listener(move |this, _, w, cx| this.go_to_word_note(id, w, cx)),
-                            )
-                            .debug_selector(move || format!("word-note-entry-{id}"))
-                            .reveal_on_focus(&tab.inspector_scroll)
-                            .selected(selected)
-                            .w_full()
-                            .h(px(48.))
-                            .px(px(8.))
-                            .when(selected, |entry| {
-                                entry.child(div().absolute().inset(px(1.)).squircle_frame(
-                                    ui::surface::CONTROL,
-                                    c.bg.blend(accent.alpha(0.16)),
-                                    c.bg.blend(accent.alpha(0.35)),
-                                ))
-                            })
+            .debug_selector(move || format!("word-note-entry-{id}"))
+            .reveal_on_focus(&tab.inspector_scroll)
+            .selected(selected)
+            .w_full()
+            .h(px(48.))
+            .px(px(8.))
+            .when(selected, |entry| {
+                entry.child(div().absolute().inset(px(1.)).squircle_frame(
+                    ui::surface::CONTROL,
+                    c.bg.blend(accent.alpha(0.16)),
+                    c.bg.blend(accent.alpha(0.35)),
+                ))
+            })
+            .child(
+                col()
+                    .w_full()
+                    .min_w_0()
+                    .line_height(px(16.))
+                    .child(
+                        row()
+                            .gap(px(8.))
+                            .justify_between()
                             .child(
-                                col()
-                                    .w_full()
+                                div()
                                     .min_w_0()
-                                    .line_height(px(16.))
-                                    .child(
-                                        row()
-                                            .gap(px(8.))
-                                            .justify_between()
-                                            .child(
-                                                div()
-                                                    .min_w_0()
-                                                    .truncate()
-                                                    .text_size(px(13.))
-                                                    .font_weight(FontWeight::SEMIBOLD)
-                                                    .text_color(c.fg)
-                                                    .child(label),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_size(px(11.))
-                                                    .text_color(detail)
-                                                    .child(page),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .truncate()
-                                            .text_size(px(12.))
-                                            .text_color(detail)
-                                            .child(excerpt),
-                                    ),
-                            );
-                            let row = col().child(button).when(selected, |row| {
-                                row.child(
-                                    action_button(
-                                        "word-note-back-to-reference",
-                                        "Back to reference",
-                                        cx.listener(|this, _, w, cx| {
-                                            this.back_to_word_reference(w, cx)
-                                        }),
-                                    )
-                                    .reveal_on_focus(&tab.inspector_scroll)
-                                    .w_full()
-                                    .h(px(32.))
-                                    .px(px(8.))
-                                    .gap(px(8.))
-                                    .justify_start()
-                                    .text_color(accent)
-                                    .child(ui::icon("arrow-left", 16.))
-                                    .child("Back to reference"),
-                                )
-                            });
-                            reveal_note_entry(row, &tab.inspector_scroll, id, selected)
-                        })),
+                                    .truncate()
+                                    .text_size(px(13.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c.fg)
+                                    .child(label),
+                            )
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(11.))
+                                    .text_color(detail)
+                                    .child(page),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(px(12.))
+                            .text_color(detail)
+                            .child(excerpt),
+                    ),
+            );
+            let row = col().child(button).when(selected, |row| {
+                row.child(
+                    action_button(
+                        "word-note-back-to-reference",
+                        "Back to reference",
+                        cx.listener(|this, _, w, cx| this.back_to_word_reference(w, cx)),
+                    )
+                    .reveal_on_focus(&tab.inspector_scroll)
+                    .w_full()
+                    .h(px(32.))
+                    .px(px(8.))
+                    .gap(px(8.))
+                    .justify_start()
+                    .text_color(accent)
+                    .child(ui::icon("arrow-left", 16.))
+                    .child("Back to reference"),
                 )
             });
+            reveal_note_entry(row, &tab.inspector_scroll, id, selected)
+        }));
         let settings_section = if tab.note_settings.section && in_body {
-            section_at(&sections, &tab.session.sel.focus).unwrap_or(&defaults)
+            section_at(&sections, &tab.session.sel.drag.end).unwrap_or(&defaults)
         } else {
             &defaults
         };
-        block.child(self.word_note_settings(
-            tab,
-            doc.note_options(
-                settings_section,
-                tab.note_settings.kind == NoteKind::Endnote,
-            ),
-            in_body,
-            c,
-            cx,
-        ))
+        crate::ui::section_list()
+            .child(tab.property_group(
+                "word-note-insert-section",
+                "Insert notes",
+                insert_actions,
+                cx,
+            ))
+            .when(!entries_empty, |panel| {
+                panel.child(
+                    col()
+                        .px(px(6.))
+                        .child(
+                            row()
+                                .h(px(32.))
+                                .items_center()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("Document notes"),
+                        )
+                        .child(active_notes),
+                )
+            })
+            .child(self.word_note_settings(
+                tab,
+                doc.note_options(
+                    settings_section,
+                    tab.note_settings.kind == NoteKind::Endnote,
+                ),
+                in_body,
+                c,
+                cx,
+            ))
     }
 
     fn word_note_insert_button(
@@ -294,7 +297,7 @@ impl Editor {
         .enabled(self.word_note_insert_enabled(id))
         .outline()
         .w_full()
-        .h(px(48.))
+        .h(px(44.))
         .px(px(8.))
         .gap(px(8.))
         .justify_start()
@@ -353,161 +356,148 @@ impl Editor {
         } else {
             "Selection’s sections"
         };
-        col()
-            .mt(px(6.))
-            .border_t_1()
-            .border_color(c.line)
+        let header = action_button(
+            "word-note-settings",
+            "Note settings",
+            cx.listener(|this, _, _, cx| {
+                if let Some(tab) = this.word_mut() {
+                    tab.note_settings.open = !tab.note_settings.open;
+                    cx.notify();
+                }
+            }),
+        )
+        .enabled(available)
+        .reveal_on_focus(&tab.inspector_scroll);
+        let body = col()
+            .gap(px(8.))
             .child(
-                action_button(
-                    "word-note-settings",
-                    "Note settings",
-                    cx.listener(|this, _, _, cx| {
-                        if let Some(tab) = this.word_mut() {
-                            tab.note_settings.open = !tab.note_settings.open;
-                            cx.notify();
-                        }
+                row().gap(px(4.)).children(
+                    [
+                        ("Footnotes", NoteKind::Footnote),
+                        ("Endnotes", NoteKind::Endnote),
+                    ]
+                    .map(|(label, kind)| {
+                        action_button(
+                            (ElementId::from("word-note-settings-kind"), label),
+                            label,
+                            cx.listener(move |this, _, _, cx| {
+                                if let Some(tab) = this.word_mut() {
+                                    tab.note_settings.kind = kind;
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .selected(settings.kind == kind)
+                        .outline()
+                        .flex_1()
+                        .min_w_0()
+                        .h(px(32.))
+                        .px(px(4.))
+                        .child(label)
                     }),
-                )
-                .enabled(available)
-                .expanded(settings.open)
-                .w_full()
-                .h(px(36.))
-                .px(px(8.))
-                .justify_between()
-                .text_color(c.muted)
-                .child("Note settings…")
-                .child(ui::icon(
-                    if settings.open {
-                        "chevron-up"
-                    } else {
-                        "chevron-down"
-                    },
-                    13.,
-                )),
+                ),
             )
-            .when(settings.open && available, |panel| {
-                panel.child(
-                    col()
-                        .gap(px(8.))
-                        .child(
-                            row().gap(px(4.)).children(
-                                [
-                                    ("Footnotes", NoteKind::Footnote),
-                                    ("Endnotes", NoteKind::Endnote),
-                                ]
-                                .map(|(label, kind)| {
-                                    action_button(
-                                        (ElementId::from("word-note-settings-kind"), label),
-                                        label,
-                                        cx.listener(move |this, _, _, cx| {
-                                            if let Some(tab) = this.word_mut() {
-                                                tab.note_settings.kind = kind;
-                                                cx.notify();
-                                            }
-                                        }),
-                                    )
-                                    .selected(settings.kind == kind)
-                                    .h(px(32.))
-                                    .px(px(8.))
-                                    .child(label)
+            .child(
+                col()
+                    .gap(px(2.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child("Apply to"),
+                    )
+                    .child(row().flex_wrap().gap(px(4.)).children(
+                        [("Whole document", false), (scope_label, true)].map(|(label, section)| {
+                            action_button(
+                                ("word-note-settings-scope", section as usize),
+                                label,
+                                cx.listener(move |this, _, _, cx| {
+                                    if let Some(tab) = this.word_mut() {
+                                        tab.note_settings.section = section;
+                                        cx.notify();
+                                    }
                                 }),
-                            ),
-                        )
-                        .child(
-                            col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .text_color(c.muted)
-                                        .child("Apply to"),
-                                )
-                                .child(row().flex_wrap().gap(px(4.)).children(
-                                    [("Whole document", false), (scope_label, true)].map(
-                                        |(label, section)| {
-                                            action_button(
-                                                ("word-note-settings-scope", section as usize),
-                                                label,
-                                                cx.listener(move |this, _, _, cx| {
-                                                    if let Some(tab) = this.word_mut() {
-                                                        tab.note_settings.section = section;
-                                                        cx.notify();
-                                                    }
-                                                }),
-                                            )
-                                            .selected(settings.section == section)
-                                            .h(px(32.))
-                                            .px(px(8.))
-                                            .child(label)
-                                        },
-                                    ),
-                                )),
-                        )
-                        .when(settings.section && !in_body, |options| {
-                            options.child(div().text_size(px(12.)).text_color(c.muted).child(
-                                "Place the cursor in the document body to change section settings.",
-                            ))
-                        })
-                        .when(!settings.section || in_body, |settings| {
-                            settings
-                                .child(option(
-                                    "word-note-placement",
-                                    "Placement",
-                                    placement(options.pos).into(),
-                                    positions
-                                        .into_iter()
-                                        .map(|pos| {
-                                            (
-                                                placement(pos).into(),
-                                                change("pos", pos.ooxml()),
-                                                pos == options.pos,
-                                            )
-                                        })
-                                        .collect(),
-                                ))
-                                .child(option(
-                                    "word-note-number-format",
-                                    "Number format",
-                                    number_sample(options.num_fmt),
-                                    [
-                                        NumFormat::Decimal,
-                                        NumFormat::LowerRoman,
-                                        NumFormat::UpperRoman,
-                                        NumFormat::LowerLetter,
-                                        NumFormat::UpperLetter,
-                                    ]
-                                    .into_iter()
-                                    .map(|format| {
-                                        (
-                                            number_sample(format),
-                                            change("numFmt", format.ooxml()),
-                                            format == options.num_fmt,
-                                        )
-                                    })
-                                    .collect(),
-                                ))
-                                .child(option(
-                                    "word-note-restart",
-                                    "Restart numbering",
-                                    restart_label(options.num_restart).into(),
-                                    [
-                                        NoteRestart::Continuous,
-                                        NoteRestart::EachSect,
-                                        NoteRestart::EachPage,
-                                    ]
-                                    .into_iter()
-                                    .filter(|&restart| restart != NoteRestart::EachPage || !endnote)
-                                    .map(|restart| {
-                                        (
-                                            restart_label(restart).into(),
-                                            change("numRestart", restart.ooxml()),
-                                            restart == options.num_restart,
-                                        )
-                                    })
-                                    .collect(),
-                                ))
+                            )
+                            .selected(settings.section == section)
+                            .outline()
+                            .h(px(32.))
+                            .px(px(8.))
+                            .child(label)
                         }),
+                    )),
+            )
+            .when(settings.section && !in_body, |options| {
+                options.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child("Place the cursor in the document body to change section settings."),
                 )
             })
+            .when(!settings.section || in_body, |settings| {
+                settings
+                    .child(option(
+                        "word-note-placement",
+                        "Placement",
+                        placement(options.pos).into(),
+                        positions
+                            .into_iter()
+                            .map(|pos| {
+                                (
+                                    placement(pos).into(),
+                                    change("pos", pos.ooxml()),
+                                    pos == options.pos,
+                                )
+                            })
+                            .collect(),
+                    ))
+                    .child(option(
+                        "word-note-number-format",
+                        "Number format",
+                        number_sample(options.num_fmt),
+                        [
+                            NumFormat::Decimal,
+                            NumFormat::LowerRoman,
+                            NumFormat::UpperRoman,
+                            NumFormat::LowerLetter,
+                            NumFormat::UpperLetter,
+                        ]
+                        .into_iter()
+                        .map(|format| {
+                            (
+                                number_sample(format),
+                                change("numFmt", format.ooxml()),
+                                format == options.num_fmt,
+                            )
+                        })
+                        .collect(),
+                    ))
+                    .child(option(
+                        "word-note-restart",
+                        "Restart numbering",
+                        restart_label(options.num_restart).into(),
+                        [
+                            NoteRestart::Continuous,
+                            NoteRestart::EachSect,
+                            NoteRestart::EachPage,
+                        ]
+                        .into_iter()
+                        .filter(|&restart| restart != NoteRestart::EachPage || !endnote)
+                        .map(|restart| {
+                            (
+                                restart_label(restart).into(),
+                                change("numRestart", restart.ooxml()),
+                                restart == options.num_restart,
+                            )
+                        })
+                        .collect(),
+                    ))
+            });
+        property_section(
+            header,
+            "Note settings",
+            settings.open && available,
+            body.px(px(6.)),
+        )
     }
 }

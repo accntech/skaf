@@ -3,6 +3,9 @@ use super::*;
 use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
+mod background;
+mod charts;
+pub(crate) use charts::data::DataEditor as ChartWorksheet;
 mod check_boxes;
 mod crop;
 mod equation;
@@ -17,11 +20,14 @@ mod navigation;
 mod notes;
 mod page;
 mod picture;
+mod printer_paper;
 mod raster;
 mod rulers;
+mod shapes;
 mod stack;
 mod table;
 mod toolbar;
+mod watermark;
 
 use skaf_docs::doc::Pos;
 use ui::PAGES_WIDTH;
@@ -31,8 +37,14 @@ pub(crate) enum DocsPanel {
     Tools,
     Format,
     Picture,
+    Shapes,
+    Chart,
+    TextBox,
     Equation,
     Layout,
+    Watermark,
+    PageColor,
+    PageBorders,
     Review,
     Proof,
     Mail,
@@ -97,6 +109,10 @@ pub(crate) struct WordTab {
     word_count: Option<(u64, usize)>,
     panel: DocsPanel,
     picture: picture::State,
+    charts: charts::ChartState,
+    shapes: shapes::State,
+    watermark: watermark::State,
+    background: background::State,
     rulers: bool,
     ruler_drag: Option<rulers::RulerDrag>,
     underline_style: skaf_pdf_engine::UnderlineStyle,
@@ -111,6 +127,7 @@ pub(crate) struct WordTab {
     pub(super) page_input: Entity<InputState>,
     inspector: bool,
     pages: bool,
+    page_setup: inspector::PageSetup,
     paragraph_inputs: Option<inspector::ParagraphInputs>,
     link_inputs: Option<inspector::LinkInputs>,
     table: table::Picker,
@@ -127,6 +144,8 @@ pub(crate) struct WordTab {
     note_settings: inspector::NoteSettings,
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
     inspector_scroll: ScrollHandle,
+    collapsed_groups: std::collections::HashSet<&'static str>,
+    page_totals: bool,
     pub(crate) scroll: ScrollHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     caret_in_stack: Option<Bounds<Pixels>>,
@@ -141,6 +160,9 @@ pub(crate) struct WordTab {
 
 impl WordTab {
     fn command_enabled(&self, id: &str) -> bool {
+        if self.storage.read_only() && matches!(id, "insert.editHeader" | "insert.editFooter") {
+            return false;
+        }
         if id == "picture.crop" && !self.session.also_selected.is_empty() {
             return false;
         }
@@ -249,6 +271,10 @@ impl Editor {
                 word_count: None,
                 panel: DocsPanel::Tools,
                 picture: Default::default(),
+                charts: Default::default(),
+                shapes: Default::default(),
+                watermark: Default::default(),
+                background: Default::default(),
                 rulers: true,
                 ruler_drag: None,
                 underline_style: Default::default(),
@@ -263,6 +289,7 @@ impl Editor {
                 page_input,
                 inspector: wide && self.prefs.reading.show_tools,
                 pages: wide && self.prefs.reading.show_sidebar,
+                page_setup: Default::default(),
                 paragraph_inputs: None,
                 link_inputs: None,
                 table: table::Picker::new(cx),
@@ -279,6 +306,8 @@ impl Editor {
                 note_settings: Default::default(),
                 proof: None,
                 inspector_scroll: Default::default(),
+                collapsed_groups: Default::default(),
+                page_totals: false,
                 scroll: Default::default(),
                 bounds: Default::default(),
                 caret_in_stack: Default::default(),
@@ -306,6 +335,7 @@ impl Editor {
             t.equation_drag = None;
             t.cancel_crop();
             t.table.reset();
+            t.shapes.cancel();
             if let Some(inputs) = &mut t.paragraph_inputs {
                 inputs.cancel_edit();
             }
@@ -407,6 +437,7 @@ impl Editor {
             return;
         }
         let Some(t) = self.word_mut() else { return };
+        t.shapes.cancel();
         let rev = t.session.rev();
         // A plain U or keyboard shortcut reuses this tab's last choice.
         let params = if id == "format.underline"
@@ -426,13 +457,44 @@ impl Editor {
         } else {
             None
         };
-        let result = match t.session.run(id, &params) {
+        let result = if id == "insert.chart" {
+            charts::run_chart_insert(&mut t.session, &params)
+        } else {
+            t.session.run(id, &params)
+        };
+        let result = match result {
             Ok(value) => value,
             Err(e) => {
                 self.error(e, w, cx);
                 return;
             }
         };
+        if matches!(
+            id,
+            "chart.type"
+                | "chart.legend"
+                | "chart.title"
+                | "chart.dataLabels"
+                | "chart.colors"
+                | "edit.undo"
+                | "edit.redo"
+        ) {
+            t.retarget_chart_style(id, w, cx);
+        }
+        if matches!(
+            id,
+            "arrange.bounds" | "arrange.wrap" | skaf_docs::drawing::LOCK_POSITION
+        ) {
+            // Moving to another paragraph or adding a lock bookmark can change the
+            // object's offset. Keep its aspect setting through this geometry edit.
+            if let Some((pos, _)) = skaf_docs::object_selection(&t.session)
+                && let Some(inputs) = &mut t.picture.inputs
+                && t.picture.selected.as_ref() == Some(&inputs.pos)
+            {
+                inputs.pos = pos;
+            }
+            t.retarget_chart_inputs();
+        }
         if let Some((at, old_end)) = check_box_before
             && let Some(control) = t.session.doc.control_at(&at)
         {
@@ -477,10 +539,10 @@ impl Editor {
         }
         if matches!(id, "para.bullets" | "para.defineBullet" | "list.use")
             && let Some(n) = toolbar::paragraph_state(t).0.numbering
-            && let Some(level) = t.session.doc.numbering.level(n.num, n.level)
+            && let Some(level) = t.session.doc.numbering.level(n.num(), n.level())
             && level.format == skaf_docs::doc::section::NumFormat::Bullet
         {
-            t.lists.remember(level, n.level);
+            t.lists.remember(level, n.level());
         }
         if id == "insert.picture" {
             t.select_inserted_picture();
@@ -489,8 +551,9 @@ impl Editor {
         t.proof =
             (id == "review.spelling").then(|| (t.session.rev(), t.session.sel.clone(), result));
         let layout = t.session.layout();
-        if !toggle_at
-            && let Some(caret) = layout.caret_on(&t.session.sel.focus, t.session.page_hint)
+        if id != "insert.drawingAt"
+            && !toggle_at
+            && let Some(caret) = layout.caret_on(&t.session.sel.drag.end, t.session.page_hint)
         {
             t.view.page = caret.page;
             t.session.page_hint = caret.page;
@@ -519,11 +582,20 @@ impl Editor {
     }
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.dismiss_word_equation(w, cx) {
+        if self.dismiss_word_equation(w, cx) || self.finish_sampling(w, cx) {
             return true;
         }
         if let Some(tab) = self.word_mut()
-            && (tab.cancel_crop()
+            && tab.table.custom()
+        {
+            tab.table.cancel();
+            w.focus(&tab.table.focus, cx);
+            cx.notify();
+            return true;
+        }
+        if let Some(tab) = self.word_mut()
+            && (tab.shapes.cancel()
+                || tab.cancel_crop()
                 || tab.picture.drag.take().is_some()
                 || tab.equation_drag.take().is_some()
                 || tab.table.cancel())
@@ -540,6 +612,9 @@ impl Editor {
             cx.notify();
             return true;
         }
+        if self.finish_shape_text(w, cx) {
+            return true;
+        }
         if self.cancel_word_ruler(cx) {
             return true;
         }
@@ -550,7 +625,9 @@ impl Editor {
             return false;
         }
         let narrow = ui::compact_workspace(f32::from(w.viewport_size().width));
-        if t.inspector && (narrow || t.panel == DocsPanel::Find) {
+        if t.session.in_header_footer() && self.focus.is_focused(w) {
+            self.run_word("insert.closeHeader", serde_json::json!({}), w, cx);
+        } else if t.inspector && (narrow || t.panel == DocsPanel::Find) {
             self.dispatch(Command::Word(Action::ClosePanel), w, cx);
         } else if narrow && t.pages {
             self.dispatch(Command::Word(Action::Pages), w, cx);
@@ -641,10 +718,17 @@ impl Editor {
                             Word(Action::ClosePanel) => false,
                             _ => true,
                         };
+                        if !t.inspector || panel != DocsPanel::Layout {
+                            t.page_setup.dismiss();
+                        }
                         t.lists.dismiss();
                         t.table.reset();
-                        t.link_inputs = (t.inspector && panel == DocsPanel::Link)
-                            .then(|| inspector::LinkInputs::new(&t.session, w, cx));
+                        t.shapes.cancel();
+                        t.link_inputs = (t.inspector && panel == DocsPanel::Link).then(|| {
+                            // The newly focused field must be visible, including when editing an existing link.
+                            t.collapsed_groups.remove(inspector::LinkInputs::SECTION);
+                            inspector::LinkInputs::new(&t.session, w, cx)
+                        });
                         if t.panel != panel {
                             t.inspector_scroll = Default::default();
                             t.paragraph_inputs = (panel == DocsPanel::Format)

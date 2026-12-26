@@ -1,5 +1,7 @@
 //! Collect notices for native build dependencies and bundled assets.
 
+mod components;
+
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
@@ -195,16 +197,13 @@ fn notices_in(
 }
 
 // These notices are outside the crate's top-level license files.
-fn extra_notices(name: &str) -> &[&str] {
+fn extra_notices(name: &str, directory: &Path) -> &'static [&'static str] {
     match name {
         "aws-lc-sys" => &["aws-lc/LICENSE", "aws-lc/third_party/fiat/LICENSE"],
         "craft-prc" => &["../../licenses/prc-rs/LICENSE.txt"],
-        "wordcraft-fonts" => &[
-            "../../assets/fonts/OFL-Inter.txt",
-            "../../assets/fonts/OFL-JetBrainsMono.txt",
-            "../../assets/fonts/OFL-SourceSans3.txt",
-            "../../assets/fonts/OFL-SourceSerif4.txt",
-        ],
+        // The local parser delegates predefined maps to official Hayro,
+        // which has its own entry and asset license in the distribution.
+        "hayro-cmap" if directory.ends_with("vendor/skaf-cmap-compat") => &[],
         "hayro-cmap" | "hayro-jpeg2000" => &["assets/LICENSE.txt"],
         "hayro-interpret" => &["assets/LICENSE_FOXIT", "assets/CGATS_LICENSE.txt"],
         "regex-syntax" => &["src/unicode_tables/LICENSE-UNICODE"],
@@ -299,7 +298,7 @@ fn package_files(
     );
 
     paths.extend(
-        extra_notices(&package.name)
+        extra_notices(&package.name, directory)
             .iter()
             .map(|file| directory.join(file)),
     );
@@ -318,15 +317,21 @@ fn normalized_text(path: &Path) -> Result<String> {
 }
 
 fn font_notices(root: &Path, craft_fonts: Option<&Path>) -> Result<Vec<(String, PathBuf)>> {
-    let mut notices: Vec<_> = ["Inter", "DancingScript", "JetBrainsMono"]
-        .into_iter()
-        .map(|family| {
-            (
-                family.to_owned(),
-                root.join(format!("assets/fonts/OFL-{family}.txt")),
-            )
-        })
-        .collect();
+    let mut notices: Vec<_> = [
+        "Inter",
+        "DancingScript",
+        "JetBrainsMono",
+        "SourceSans3",
+        "SourceSerif4",
+    ]
+    .into_iter()
+    .map(|family| {
+        (
+            family.to_owned(),
+            root.join(format!("assets/fonts/OFL-{family}.txt")),
+        )
+    })
+    .collect();
     let Some(craft_fonts) = craft_fonts.filter(|path| !path.as_os_str().is_empty()) else {
         return Ok(notices);
     };
@@ -382,6 +387,7 @@ fn font_notices(root: &Path, craft_fonts: Option<&Path>) -> Result<Vec<(String, 
 
 #[derive(Default)]
 struct Notices {
+    components: components::Components,
     index: Vec<String>,
     texts: HashMap<String, usize>,
     paths: HashMap<PathBuf, usize>,
@@ -394,7 +400,9 @@ impl Notices {
             let number = if let Some(&number) = self.paths.get(&path) {
                 number
             } else {
-                let text = normalized_text(&path)?;
+                let text = self
+                    .components
+                    .distribution_text(&path, normalized_text(&path)?);
                 let text = text.trim();
                 ensure!(
                     !text.is_empty(),
@@ -423,7 +431,7 @@ impl Notices {
         writeln!(out, "Skaf desktop — third-party licenses and notices\n")?;
         writeln!(
             out,
-            "The index includes native build dependencies. Numbers refer to the full"
+            "The index covers the native build. Numbers refer to the applicable"
         )?;
         writeln!(
             out,
@@ -446,6 +454,24 @@ impl Notices {
     }
 }
 
+fn docs_notices(root: &Path, notices: &mut Notices) -> Result<()> {
+    notices.add(
+        "Skaf Docs engine and libraries",
+        ["LICENSE-MIT", "LICENSE-APACHE", "NOTICE"]
+            .map(|file| root.join("engines/docs").join(file)),
+    )?;
+    // A packaged application cannot follow relative paths into the source tree.
+    notices.add(
+        "Skaf Docs layout, numbering and symbol data",
+        [
+            "crates/docs-model/LICENSE-ADOBE-SYMBOL",
+            "crates/docs-model/LICENSE-UNICODE",
+            "crates/docs-layout/LICENSE-UNICODE",
+        ]
+        .map(|file| root.join(file)),
+    )
+}
+
 pub fn collect(root: &Path, output: &Path) -> Result<()> {
     let packages = dependencies(root)?;
     let dirs = packages
@@ -457,11 +483,21 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
     let apache = rust.join("licenses/Apache-2.0.txt");
     let supplements = root.join("licenses");
 
-    let mut notices = Notices::default();
+    let external_data = ["SKAF_DOCS_LANGUAGE_DIR", "CRAFT_I18N_DIR"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some_and(|v| !v.is_empty()));
+    let mut notices = Notices {
+        components: components::Components::from_graph(
+            packages.iter().map(|p| p.name.as_str()),
+            external_data,
+        ),
+        ..Default::default()
+    };
     notices.add(
-        "Engine and library crates • adapted from ArtCraft Team release 0.23.1",
+        "PDF engine and library crates • adapted from ArtCraft Team release 0.23.1",
         ["engines/pdf/LICENSE-MIT", "engines/pdf/NOTICE.md"].map(|file| root.join(file)),
     )?;
+    docs_notices(root, &mut notices)?;
     notices.add(
         "Additional source code and data notices",
         [supplements.join("source-notices.txt")],
@@ -548,6 +584,39 @@ pub fn collect(root: &Path, output: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docs_package_contains_offline_data_licenses() -> Result<()> {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
+        let mut notices = Notices::default();
+        docs_notices(root, &mut notices)?;
+        let mut output = Vec::new();
+        notices.write(&mut output)?;
+        let text = String::from_utf8(output)?;
+        for path in [
+            "crates/docs-model/LICENSE-ADOBE-SYMBOL",
+            "crates/docs-model/LICENSE-UNICODE",
+            "crates/docs-layout/LICENSE-UNICODE",
+            "crates/docs-xml/compat/LICENSE",
+        ] {
+            let license = normalized_text(&root.join(path))?;
+            if path.ends_with("/compat/LICENSE") {
+                assert_eq!(license, normalized_text(&root.join("LICENSE"))?);
+            } else {
+                assert!(text.contains(license.trim()), "{path}");
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_asset_provider_requires_the_cmap_asset_notice() {
+        assert_eq!(
+            extra_notices("hayro-cmap", Path::new("/checkout/hayro-cmap")),
+            &["assets/LICENSE.txt"]
+        );
+        assert!(extra_notices("hayro-cmap", Path::new("/skaf/vendor/skaf-cmap-compat")).is_empty());
+    }
 
     #[test]
     fn selects_matching_git_and_registry_revisions_and_excludes_dev_and_workspace() -> Result<()> {
@@ -659,9 +728,9 @@ mod tests {
             "# heading\n\nFont Family | Regular | x | y | OFL-1.1 | LICENSE | extra\n",
         )?;
         let notices = font_notices(temp.path(), Some(Path::new("craft fonts")))?;
-        assert_eq!(notices.len(), 4);
+        assert_eq!(notices.len(), 6);
         assert_eq!(
-            notices[3],
+            notices[5],
             (
                 "Font Family Regular (OFL-1.1)".to_owned(),
                 checkout.join("LICENSE").canonicalize()?

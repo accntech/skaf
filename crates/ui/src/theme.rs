@@ -235,6 +235,9 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
     let dark = c.dark;
     cx.set_global(c);
     cx.set_global(gpui_component::menu::MenuSurfaces {
+        choice_height: crate::choice::ROW_HEIGHT,
+        choice_gap: crate::choice::GAP,
+        choice_offset: crate::choice::OFFSET,
         selection: c.tint.into(),
         scrollbar: |bar, cx| {
             let c = palette(cx);
@@ -246,7 +249,15 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
                     .thumb_active(|t| t.width(px(5.)).bg(c.fg.alpha(0.60)))
             })
         },
-        panel: |cx| {
+        current: |cx| {
+            div()
+                .debug_selector(|| "menu-current".into())
+                .absolute()
+                .inset_0()
+                .squircle(px(5.), palette(cx).tint.alpha(0.65))
+                .into_any_element()
+        },
+        panel: |cx, choice| {
             let c = palette(cx);
             let raised =
                 c.bg.blend(rgb(0xffffff).alpha(if c.dark { 0.04 } else { 0.55 }));
@@ -255,13 +266,17 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
             } else {
                 c.bg
             };
-            // The menu insets its rows by 4 px. Nest the two contours.
+            let radius = if choice {
+                px(8.)
+            } else {
+                surface::CONTROL + px(4.)
+            };
             div()
                 .id("menu-panel")
                 .debug_selector(|| "menu-panel".into())
                 .absolute()
                 .inset_0()
-                .squircle_frame(surface::CONTROL + px(4.), background, c.line)
+                .squircle_frame(radius, background, c.line)
                 .shadow_md()
                 .into_any_element()
         },

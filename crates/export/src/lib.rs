@@ -44,8 +44,8 @@ impl MediaQuota {
 
 #[cfg(test)]
 use {
+    as_html::{allowed, base64},
     as_markdown::{emphasis, paragraph},
-    craft_html::standalone::{allowed, base64},
     flow::list_item,
     layout::{LOOKUP_STEPS, MAX_COLS, body_size},
 };

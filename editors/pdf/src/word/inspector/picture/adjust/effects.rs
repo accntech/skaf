@@ -33,7 +33,7 @@ pub(super) fn menu(
     let bytes = source.map(|(bytes, _)| bytes);
     editor.word_choice_menu(
         word_choice_button("word-picture-artistic-effects", "Artistic effects", label),
-        ("Artistic effects", Side::Right),
+        "Artistic effects",
         COMMAND,
         move |window, cx| {
             let previews = Rc::new(OnceCell::<Thumbnails>::new());
@@ -107,7 +107,7 @@ fn picture_source(tab: &WordTab) -> Option<(Arc<Vec<u8>>, Option<String>)> {
         .session
         .picture_looks
         .get(media)
-        .filter(|look| Arc::ptr_eq(current, &look.drawn))
+        .filter(|look| look.describes(current))
         .and_then(|look| Some((images.get(&look.base)?.clone(), look.effect.clone())));
     Some(base.unwrap_or_else(|| (current.clone(), None)))
 }
@@ -125,12 +125,8 @@ fn thumbnails(bytes: &[u8]) -> Option<Thumbnails> {
     let width = (width * EDGE / longest).max(1);
     let height = (height * EDGE / longest).max(1);
     let reduced = image::imageops::thumbnail(&source, width, height);
-    let rgba = skaf_docs::render::Rendered {
-        width,
-        height,
-        pixels: reduced.into_raw(),
-    }
-    .to_straight();
+    let rgba =
+        skaf_docs::render::Rendered::with_pixels([width, height], reduced.into_raw()).to_straight();
     let mut png = Vec::new();
     PngEncoder::new(&mut png)
         .write_image(&rgba, width, height, image::ExtendedColorType::Rgba8)

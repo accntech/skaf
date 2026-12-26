@@ -14,7 +14,6 @@ pub enum Panel {
     Studio,
     Properties,
     Edit,
-    Export,
     Files,
     Pages,
 }
@@ -30,7 +29,6 @@ impl Panel {
             Self::Fields => "Fill & sign",
             Self::Properties => "Document info",
             Self::Edit => "Edit PDF",
-            Self::Export => "Export PDF",
             Self::Files => "Attachments",
             Self::Pages => "Page tools",
         }
@@ -45,7 +43,7 @@ pub(super) fn tool_item(tool: Tool, label: &'static str) -> Item {
 }
 
 pub(super) fn add_image_tool() -> Item {
-    ("image-plus", "Add image…", Pick(crate::Pick::Image))
+    ("image-plus", "Add image", Pick(crate::Pick::Image))
 }
 
 pub(super) fn artwork_tool() -> Item {
@@ -92,16 +90,15 @@ pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
             "Convert",
             0x13866e,
             vec![
-                ("file-plus", "New…", Ask(Form::NewFile)),
-                ("printer", "Print", Ask(Form::Print)),
-                ("file-output", "Export PDF", TogglePanel(Panel::Export)),
-                ("shrink", "Compress PDF", Compress),
+                ("file-image", "Pages as images", Images),
+                ("file-text", "Plain text", Text),
             ],
         ),
         (
             "Document",
             0xc56c27,
             vec![
+                ("compress-pdf", "Compress PDF", Compress),
                 ("lock-keyhole", "Protect PDF", Ask(Form::Protect)),
                 ("layers", "Layers", TogglePanel(Panel::Layers)),
                 ("paperclip", "Attachments", TogglePanel(Panel::Files)),
@@ -187,7 +184,6 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("bookmark-plus", "Add bookmark", Ask(Form::Bookmark)),
             ("panel-left", "Toggle navigation", ToggleLeft),
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
-            ("file-image", "Export pages as images…", Images),
             ("layers-2", "Save flattened copy…", StaticCopy),
             ("folder-open", "Show last output in Finder", RevealOutput),
             ("lock-keyhole", "Remove protection", Unprotect),
@@ -195,7 +191,8 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             artwork_tool(),
             tool_item(Tool::Move, "Move components"),
             ("user", "Set comment author", Ask(Form::CommentAuthor)),
-            ("file-text", "Export plain text…", Text),
+            ("file-plus", "New…", Ask(Form::NewFile)),
+            ("printer", "Print", Ask(Form::Print)),
         ]);
         for (_, _, group) in tools() {
             list.extend(group);
@@ -215,30 +212,27 @@ fn heading(title: &str, c: Colors) -> Div {
 }
 
 impl Editor {
-    fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ui::Control {
+    fn entry(&self, (symbol, title, cmd): Item, color: Rgba, cx: &Context<Editor>) -> ui::Button {
         let selected = matches!(cmd, Mode(tool) if self.tool == tool && !self.grid);
-        let gap = match cmd {
-            TogglePanel(Panel::Studio) => 7.,
-            _ => 11.,
-        };
         let tip = match cmd {
-            Mode(Tool::Box) => Some(review::RECTANGLE_TOOLTIP),
-            Flatten => Some("Flatten PDF · Merge comments and form fields into each page."),
-            ResetForm => Some("Reset fields · Restore the PDF’s default form values."),
-            _ => None,
+            Mode(Tool::Box) => review::RECTANGLE_TOOLTIP,
+            Mode(Tool::Sign) => "Draw signature · ink only",
+            Flatten => "Flatten PDF · Merge comments and form fields into each page.",
+            ResetForm => "Reset fields · Restore the PDF’s default form values.",
+            _ => title,
         };
         let mode = matches!(cmd, Mode(_));
-        bind(title, tip.unwrap_or(title), cmd, cx)
-            .when(mode, |entry| active(entry, selected, self.colors()))
-            .when_some(tip, |entry, text| {
-                entry.tooltip(move |_, cx| ui::tooltip(text, cx))
-            })
+        button(title, title, cmd, cx)
+            .when(mode, |entry| entry.selected(selected))
+            .tip(tip)
             .w_full()
-            .gap(px(gap))
-            .px(px(10.))
-            .h(px(36.))
-            .child(icon(symbol, 17.).text_color(color))
-            .child(title)
+            .min_w_0()
+            .gap(px(6.))
+            .justify_start()
+            .px(px(4.))
+            .h(px(32.))
+            .child(icon(symbol, 16.).text_color(color))
+            .child(div().min_w_0().truncate().child(title))
     }
 }
 
@@ -287,8 +281,8 @@ impl Editor {
             cx,
         )
         .mx(px(12.))
-        .mt(px(11.))
-        .mb(px(12.));
+        .mt(px(10.))
+        .mb(px(8.));
         let mut panel = col()
             .w(px(width))
             .flex_none()
@@ -315,7 +309,8 @@ impl Editor {
                     .gap(px(7.))
                     .pl(px(8. + (depth.min(4) * 10) as f32))
                     .pr(px(6.))
-                    .h(px(35.))
+                    .h(px(32.))
+                    .text_size(px(13.))
                     .child(icon("bookmark", 14.))
                     .child(div().min_w_0().flex_1().truncate().child(label))
                     .child(div().text_size(px(11.)).child((n + 1).to_string()))
@@ -323,7 +318,7 @@ impl Editor {
             panel = panel
                 .child(self.page_list(canvas::PageList::Bookmarks, content, cx))
                 .child(
-                    row().p(px(10.)).border_t_1().border_color(c.line).child(
+                    row().px(px(10.)).h(px(49.)).flex_none().child(
                         labeled(
                             "add-bm",
                             "bookmark-plus",
@@ -333,6 +328,7 @@ impl Editor {
                         )
                         .w_full()
                         .justify_center()
+                        .h(px(32.))
                         .outline(),
                     ),
                 );
@@ -351,20 +347,21 @@ impl Editor {
                     row()
                         .flex_none()
                         .justify_between()
-                        .px(px(15.))
-                        .h(px(47.))
-                        .border_t_1()
-                        .border_color(c.line)
+                        .px(px(10.))
+                        .h(px(49.))
                         .text_color(c.muted)
                         .text_size(px(12.))
                         .child(format!("{count} page{}", if count == 1 { "" } else { "s" }))
-                        .child(btn(
-                            "nav-grid",
-                            "layout-grid",
-                            "Organize pages  ⇧⌘O",
-                            Grid,
-                            cx,
-                        )),
+                        .child(
+                            button("nav-grid", "Organize pages", Grid, cx)
+                                .tip("Organize pages  ⇧⌘O")
+                                .h(px(32.))
+                                .px(px(6.))
+                                .gap(px(5.))
+                                .outline()
+                                .child(icon("layout-grid", 15.))
+                                .child("Organize"),
+                        ),
                 );
         }
         panel
@@ -386,14 +383,18 @@ impl Editor {
                 let page = *page;
                 active(control(("result", i), text.clone(), c), i == self.result, c)
                     .w_full()
-                    .p(px(9.))
+                    .reveal_on_focus(&self.search_scroll)
+                    .px(px(6.))
+                    .py(px(7.))
                     .child(
                         col()
                             .w_full()
                             .gap(px(3.))
                             .child(
                                 div()
-                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(c.muted)
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
                                     .child(format!("Page {}", page + 1)),
                             )
                             .child(div().child(text.clone())),
@@ -450,14 +451,20 @@ impl Editor {
         };
         col()
             .flex_none()
-            .px(px(9.))
+            .mx(px(9.))
+            .gap(px(3.))
+            .mb(px(4.))
             .child(ui::field(&self.search, false, |input| {
-                input.aria_label("Find in document").cleanable(true)
+                ui::input_height(
+                    input.aria_label("Find in document").cleanable(true),
+                    px(32.),
+                )
             }))
             .child(
                 row()
-                    .pl(px(7.))
-                    .pb(px(8.))
+                    .pl(px(6.))
+                    .text_size(px(12.))
+                    .pb(px(4.))
                     .text_color(c.muted)
                     .when(self.searching, |row| {
                         row.child(
@@ -489,8 +496,10 @@ impl Editor {
 
 fn inspector_note(c: Colors, text: &str) -> Div {
     div()
-        .p(px(10.))
+        .px(px(4.))
+        .py(px(6.))
+        .line_height(px(17.))
         .text_color(c.muted)
-        .text_size(px(13.))
+        .text_size(px(12.))
         .child(text.to_string())
 }

@@ -12,17 +12,18 @@ use skaf_forms::{FieldKind, FieldValue};
 mod appearance;
 mod common;
 mod fdf;
+mod wire;
 mod xfdf;
 
 #[cfg(test)]
 use common::{MAX_DEPTH, MAX_XML_DEPTH, arr, nums_of, parse_hex, text_of, xml_nesting_depth};
 use common::{check_form_xml_depth, el_text, esc, parse_form_xml, xml_name};
-use craft_xfdf::grammar::SUBTYPES;
-pub use craft_xfdf::grammar::is_xfdf_comments;
 pub use fdf::export_fdf;
 use fdf::{ImportBudget, fdf_body, import_fdf, walk_fdf};
 #[cfg(test)]
 use fdf::{MAX_FDF_BYTES, MAX_FDF_OBJECTS};
+use wire::SUBTYPES;
+pub use wire::is_xfdf_comments;
 #[cfg(test)]
 use xfdf::{LOCKED, find_by_name};
 pub use xfdf::{Outline, comment_count, comment_outlines, comment_pages, comments_bounds, export_xfdf, export_xfdf_comments, import_comments};
@@ -162,10 +163,18 @@ pub fn data_values(bytes: &[u8]) -> Result<Values, DataError> {
     } else if bytes.starts_with(b"%PDF") || bytes.windows(5).take(1024).any(|header| header == b"%PDF-") {
         Ok(field_data(&pdf_document(bytes)?).collect())
     } else {
-        craft_xfdf::read_fields(bytes).map_err(|error| match error {
-            craft_xfdf::Error::UnknownFormat => DataError::UnknownFormat,
-            craft_xfdf::Error::Malformed(reason) => DataError::Malformed(reason),
-        })
+        let decoded = String::from_utf8_lossy(bytes);
+        let xml = decoded.trim_start_matches('\u{feff}').trim_start();
+        check_form_xml_depth(xml)?;
+        let root = parse_form_xml(xml).map_err(|_| DataError::UnknownFormat)?;
+        if root.local() != "xfdf" {
+            return Err(DataError::UnknownFormat);
+        }
+        let mut values = Vec::new();
+        if let Some(fields) = root.child(craft_xml::Local("fields")) {
+            common::walk_xfdf(fields, "", &mut values, 0, &mut 0)?;
+        }
+        Ok(values)
     }
 }
 

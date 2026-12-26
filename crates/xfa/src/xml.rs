@@ -448,7 +448,9 @@ mod tests {
 
     #[test]
     fn shared_dom_keeps_depth_policy_and_rejects_duplicate_attributes() {
-        assert_eq!(crate::MAX_XML_DEPTH, craft_xfa::MAX_XML_DEPTH);
+        let nested = |depth| "<n>".repeat(depth) + &"</n>".repeat(depth);
+        assert!(Document::parse(&nested(crate::MAX_XML_DEPTH)).is_ok());
+        assert!(Document::parse(&nested(crate::MAX_XML_DEPTH + 1)).is_err());
         assert!(Document::parse("<r a='1' a='2'/>").is_err());
         assert!(Document::parse("<r xmlns:a='u' xmlns:b='u' a:x='1' b:x='2'/>").is_err());
         let doc = Document::parse("<r xmlns='u'><field>value</field></r>").unwrap();

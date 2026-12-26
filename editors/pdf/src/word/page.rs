@@ -16,7 +16,10 @@ fn save_notice(
     cx: &Context<Editor>,
 ) -> (f32, Option<Div>) {
     let read_only = tab.storage.read_only();
-    let (symbol, title, detail) = if read_only {
+    let can_copy = tab.storage.editable_source().is_some();
+    let (symbol, title, detail) = if can_copy {
+        ("lock", "Read-only", "Copies omit macros and signatures.")
+    } else if read_only {
         ("lock", "Read-only", "Only an unchanged copy can be saved.")
     } else if !tab.save_notice_dismissed
         && tab.storage.path().is_some()
@@ -32,7 +35,7 @@ fn save_notice(
     };
 
     // Reserve the same space for the notice in the page layout and the ruler hit targets.
-    let stacked = width < 440.;
+    let stacked = width < if can_copy { 520. } else { 440. };
     let height = if stacked { 48. } else { 40. };
     let accent = FileFormat::Docs.color(c);
     let text = if stacked { col() } else { row().gap(px(6.)) };
@@ -56,6 +59,39 @@ fn save_notice(
                 .child(div().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().child(detail)),
         )
+        .when(can_copy, |bar| {
+            let label = "Edit a copy";
+            let button = ui::action_button(
+                "word-edit-copy",
+                label,
+                cx.listener(move |editor, _, w, cx| {
+                    cx.stop_propagation();
+                    if editor.words.active != Some(id) {
+                        return;
+                    }
+                    let Some(doc) = editor
+                        .word()
+                        .and_then(|tab| tab.storage.editable_source())
+                        .cloned()
+                    else {
+                        return;
+                    };
+                    editor.add_word(Storage::default(), doc, w, cx);
+                }),
+            )
+            .tip("Open a new DOCX without macros or signatures");
+            if width < 385. {
+                bar.child(button.tool_icon("copy", label))
+            } else {
+                bar.child(
+                    button
+                        .px(px(10.))
+                        .h(px(30.))
+                        .text_size(px(12.))
+                        .child(label),
+                )
+            }
+        })
         .when(!read_only, |bar| {
             let label = "Dismiss save notification";
             bar.child(
@@ -80,6 +116,35 @@ fn save_notice(
 }
 
 impl Editor {
+    fn switch_word_region(
+        &mut self,
+        page: usize,
+        x: f32,
+        y: f32,
+        command: &'static str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.run_word(command, serde_json::json!({"page":page}), w, cx);
+        let Some(tab) = self.word_mut() else { return };
+        let opening = command != "insert.closeHeader";
+        if tab.session.in_header_footer() != opening {
+            return;
+        }
+        let story = tab.session.story();
+        // Creation and pruning can reflow the page. Hit test against the new layout.
+        if let Some(pos) = tab.session.layout().hit(page, x, y, story) {
+            tab.session.set_selection(Selection::caret(pos));
+            tab.session.set_page_hint(page);
+            tab.view.page = page;
+        }
+        if opening && !ui::compact_workspace(f32::from(w.viewport_size().width)) {
+            tab.collapsed_groups.remove("word-header-edit");
+            self.dispatch(Command::Word(Action::Panel(DocsPanel::Header)), w, cx);
+        }
+        w.notify_text_selection_changed(&self.focus);
+    }
+
     pub(super) fn word_pointer(
         &mut self,
         page: usize,
@@ -143,16 +208,67 @@ impl Editor {
         if text {
             let doc = equation.map_or(&tab.session.doc, |preview| &preview.frame.doc);
             let current = tab.session.story();
+            let host = tab.drawing_host(layout);
+            if clicks == 2
+                && !modifiers.modified()
+                && !tab.storage.read_only()
+                && let Some(sheet) = layout.pages.get(page)
+                && (0. ..=sheet.w).contains(&x)
+                && (0. ..=sheet.h).contains(&y)
+            {
+                let command = match layout.header_footer_zone(page, y) {
+                    Some((story, top))
+                        if story != Some(host)
+                            && !layout
+                                .story_at(page, x, y)
+                                .is_some_and(|s| shapes::is_box(doc, s)) =>
+                    {
+                        Some(if top {
+                            "insert.editHeader"
+                        } else {
+                            "insert.editFooter"
+                        })
+                    }
+                    None if tab.session.in_header_footer()
+                        && layout.header_footer_text_box_at(page, x, y).is_none() =>
+                    {
+                        Some("insert.closeHeader")
+                    }
+                    _ => None,
+                };
+                if let Some(command) = command {
+                    self.switch_word_region(page, x, y, command, w, cx);
+                    return;
+                }
+            }
             // Crossing between the page and a note is a click, never a text drag.
             let story = if !extend
-                && (current == StoryRef::Body
+                && (host == StoryRef::Body
                     || notes::note_story(&tab.session.doc, current).is_some())
             {
                 layout
-                    .pages
-                    .get(page)
-                    .and_then(|sheet| notes::story_at(doc, sheet, x, y))
+                    .story_at(page, x, y)
+                    .filter(|s| shapes::is_box(doc, *s))
+                    .or_else(|| {
+                        layout
+                            .pages
+                            .get(page)
+                            .and_then(|sheet| notes::story_at(doc, sheet, x, y))
+                    })
                     .unwrap_or(StoryRef::Body)
+            } else if !extend
+                && let StoryRef(Some(id)) = host
+                && doc.parts.get(&id).is_some_and(|p| {
+                    matches!(
+                        p.kind,
+                        skaf_docs::doc::PartKind::Header | skaf_docs::doc::PartKind::Footer
+                    )
+                })
+            {
+                layout
+                    .header_footer_text_box_at(page, x, y)
+                    .filter(|&part| layout.text_box_story(part, page) == Some(host))
+                    .map_or(host, StoryRef::part)
             } else {
                 current
             };
@@ -175,15 +291,16 @@ impl Editor {
                 return;
             };
             let mut selection = Selection::caret(source_pos(pos));
-            if extend && tab.session.sel.anchor.story == selection.focus.story {
-                selection.anchor = tab.session.sel.anchor.clone();
+            if extend && tab.session.sel.drag.start.story == selection.drag.end.story {
+                selection.drag.start = tab.session.sel.drag.start.clone();
             }
             tab.session.also_selected.clear();
-            if selection.focus.path.cell().is_some() || tab.session.sel.anchor.path.cell().is_some()
+            if selection.drag.end.path.cell().is_some()
+                || tab.session.sel.drag.start.path.cell().is_some()
             {
                 // The engine widens drags across cells to a rectangular cell selection
                 // and clears even a single empty selected cell on the next click.
-                let params = serde_json::json!({"pos":selection.focus, "extend":extend});
+                let params = serde_json::json!({"pos":selection.drag.end, "extend":extend});
                 if tab.session.run("caret.set", &params).is_err() {
                     return;
                 }
@@ -191,13 +308,15 @@ impl Editor {
                 tab.session.set_selection(selection);
             }
             if clicks > 0 {
-                tab.restore_picture_panel();
+                if !tab.editing_shape_text() {
+                    tab.restore_picture_panel();
+                }
                 // A click in the margin can resolve to the nearest cell's text.
                 // Open the inspector only for a hit inside the actual cell.
                 if layout
                     .cell_at(page, x, y)
                     .is_some_and(|(story, ..)| story == tab.session.story())
-                    && tab.session.sel.focus.path.cell().is_some()
+                    && tab.session.sel.drag.end.path.cell().is_some()
                 {
                     tab.show_table_panel(ui::compact_workspace(f32::from(w.viewport_size().width)));
                 } else {
@@ -207,14 +326,14 @@ impl Editor {
         }
         let page = if equation.is_some() {
             committed
-                .caret_on(&tab.session.sel.focus, page)
+                .caret_on(&tab.session.sel.drag.end, page)
                 .map_or(page, |caret| caret.page)
         } else {
             page
         };
         tab.reveal = equation.is_some().then_some(stack::Reveal::Caret);
         tab.view.page = page;
-        tab.session.page_hint = page;
+        tab.session.set_page_hint(page);
         tab.session.close_typing();
         tab.input_epoch = tab.input_epoch.wrapping_add(1);
         tab.composition = None;
@@ -251,12 +370,13 @@ impl Editor {
         let Some(id) = self.words.active else {
             return div();
         };
+        let chart_preview = self.chart_preview();
         let Some(tab) = self.word_mut() else {
             return div();
         };
         w.set_window_title(&format!("{} — {APP_NAME}", tab.name));
         tab.sync_picture(compact, w, cx);
-        if tab.panel == DocsPanel::TableFormat && tab.session.sel.focus.path.cell().is_none() {
+        if tab.panel == DocsPanel::TableFormat && tab.session.sel.drag.end.path.cell().is_none() {
             tab.restore_table_panel();
         }
         let tools_width =
@@ -274,6 +394,7 @@ impl Editor {
             tab.crop_source_preview()
         } else {
             tab.picture_preview()
+                .or(chart_preview)
                 .or_else(|| tab.table_preview())
                 .or_else(|| tab.adjustment_preview())
                 .or_else(|| tab.paragraph_preview(cx))
@@ -321,7 +442,10 @@ impl Editor {
         let caret = if let Some(equation) = &equation {
             Some(equation.caret())
         } else {
-            layout.caret_on(cursor.as_ref().unwrap_or(&sel.focus), tab.session.page_hint)
+            layout.caret_on(
+                cursor.as_ref().unwrap_or(&sel.drag.end),
+                tab.session.page_hint,
+            )
         };
         let picture = if equation.is_some() {
             None
@@ -439,7 +563,7 @@ impl Editor {
         let cells = tab.session.cell_range();
         if !cropping
             && (!sel.is_collapsed() || cells.is_some())
-            && picture.is_none()
+            && (picture.is_none() || tab.editing_shape_text())
             && !multi_select
         {
             let rects = if let Some(range) = cells {
@@ -448,8 +572,8 @@ impl Editor {
                 skaf_docs::table_mouse::selection_rects(
                     &layout,
                     doc,
-                    &sel.anchor,
-                    &sel.focus,
+                    &sel.drag.start,
+                    &sel.drag.end,
                     tab.session.page_hint,
                 )
             };
@@ -469,7 +593,7 @@ impl Editor {
         }
         // Keep a single native text client even when the caret's sheet is scrolled out of view.
         let hook = tab.bounds.clone();
-        let handle_input = accepting && !cropping && preview.is_none();
+        let handle_input = accepting && !cropping && preview.is_none() && !tab.shapes.armed();
         let mut stack = div()
             .relative()
             .flex_none()
@@ -527,6 +651,10 @@ impl Editor {
                 .children(highlights.remove(&i).unwrap_or_default());
             if cropping {
                 stack = stack.child(paper);
+                continue;
+            }
+            if tab.shapes.armed() {
+                stack = stack.child(paper.child(tab.shape_overlay(i, &layout, cx)));
                 continue;
             }
             if let Some(tool) = table_tool {
@@ -693,6 +821,9 @@ impl Editor {
             )
             // The scroll handle's bounds exclude the fixed ruler above the canvas.
             .child(gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Scrolling))
+            .when(tab.shapes.armed(), |body| {
+                body.child(tab.shape_prompt(ruler_height, c, cx))
+            })
             .when(note_return && !cropping, |body| {
                 body.child(
                     div()

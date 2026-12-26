@@ -25,14 +25,29 @@ pub fn field(
     invalid: bool,
     configure: impl FnOnce(Input) -> Input,
 ) -> Div {
+    field_frame(state, invalid, configure(Input::new(state)), false)
+}
+
+/// A spreadsheet cell uses the surrounding grid for its resting outline.
+/// Selection uses a single blue edge, leaving validation in the danger color.
+pub fn grid_field(
+    state: &Entity<InputState>,
+    invalid: bool,
+    configure: impl FnOnce(Input) -> Input,
+) -> Div {
+    field_frame(state, invalid, configure(Input::new(state)), true)
+}
+
+fn field_frame(state: &Entity<InputState>, invalid: bool, input: Input, grid: bool) -> Div {
     div()
         .flex_none()
         .min_w_0()
         .p(px(FIELD_GUTTER))
         .child(Field {
             state: state.clone(),
-            input: configure(Input::new(state)),
+            input,
             invalid,
+            grid,
         })
 }
 
@@ -41,21 +56,39 @@ struct Field {
     state: Entity<InputState>,
     input: Input,
     invalid: bool,
+    grid: bool,
 }
 
 impl RenderOnce for Field {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.state.read(cx).has_selection_focus(w, cx);
         let theme = cx.theme();
-        let fill = theme.input_background();
+        let flat = self.grid && !focused && !self.invalid;
+        let fill = if flat {
+            transparent_black()
+        } else {
+            theme.input_background()
+        };
         let (edge, alpha) = if self.invalid {
             (theme.danger, if theme.is_dark() { 0.4 } else { 0.2 })
+        } else if focused && self.grid {
+            let blue = if theme.is_dark() { 0x60a5fa } else { 0x2563eb };
+            (rgb(blue).into(), 0.)
         } else if focused {
             (theme.ring, 0.5)
         } else {
-            (theme.input, 0.)
+            (
+                if flat {
+                    transparent_black()
+                } else {
+                    theme.input
+                },
+                0.,
+            )
         };
-        let ring = (focused && theme.focus_ring).then_some(edge.opacity(alpha));
+        let ring = (focused && !self.grid && theme.focus_ring).then_some(edge.opacity(alpha));
+        let radius = if self.grid { px(4.) } else { surface::CONTROL };
+        let stroke = if self.grid { px(1.5) } else { px(1.) };
         let motion = theme.motion_tokens();
         let easing = motion.easing_move.clone();
         let timing = gpui_base::Transition::new(motion.duration_fast)
@@ -67,10 +100,10 @@ impl RenderOnce for Field {
             .relative()
             .w_full()
             .min_w_0()
-            .squircle(surface::CONTROL, fill)
+            .squircle(radius, fill)
             // Let the original input own its editor, padding, hit area and focus.
             .child(self.input.appearance(false).border_1())
-            .child(surface::outline(surface::CONTROL, px(1.), border).inset_0())
+            .child(surface::outline(radius, stroke, border).inset_0())
             .when_some(ring, |s, color| {
                 s.child(surface::outline(surface::CONTROL + BAND, BAND, color))
             })

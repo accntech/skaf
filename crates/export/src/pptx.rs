@@ -1,116 +1,103 @@
-//! One slide per PDF page. Reuse the document's layout analysis so captions,
-//! styled paragraphs and grid cells appear in the same order as in Word.
+//! Emit editable slides using the same reading order as Word export.
 use crate::{
     Image, MediaQuota, Page, Table,
-    as_docx::{image_mime, rgb8},
-    layout::{Item, Run, items},
+    as_docx::{hex, image_mime},
+    layout::{Item, items},
+    zip::Zip,
 };
-use craft_pptx::{
-    ColorBase, ColorRef, Fill, Geom, Line, MediaId, MediaItem, Plain, Presentation, Rgba, Shape, ShapeId, ShapeKind, Size, Slide, SlideId, Xfrm,
-    style::PictureFill,
-    table::{self, Cell},
-    text::{self, Paragraph, RunKind, RunProps, TextBody},
+use skaf_docs_xml::{DECL, push_esc};
+use std::{
+    collections::{BTreeSet, HashMap},
+    fmt::Write,
 };
-use std::{collections::HashMap, sync::Arc};
+mod package;
+use package::{NS, Relationships, TREE};
 
-fn solid([r, g, b]: [u8; 3]) -> Fill {
-    let base = ColorBase::Rgb { rgb: Rgba::rgb(r, g, b) };
-    Fill::Solid { color: ColorRef { base, mods: vec![] } }
+fn emu(points: f64) -> u64 {
+    (points.clamp(0., 78740.) * 12700.).round() as u64
 }
-fn rich(s: String, pts: f64, bold: bool, italic: bool, rgb: [f64; 3]) -> text::Run {
-    let col = rgb8(rgb);
-    let props = RunProps {
-        fill: (col != [0; 3]).then(|| solid(col)),
-        bold: bold.then_some(true),
-        italic: italic.then_some(true),
-        size: Some(if pts.is_finite() { pts.clamp(1., 4000.) } else { 12. }),
-        ..Default::default()
-    };
-    text::Run { text: s, kind: RunKind::Text, props }
-}
-fn text_box(line: Vec<Run>) -> (Shape, f64) {
-    let mut height = 12.0_f64;
-    let runs = line
-        .into_iter()
-        .map(|r| {
-            let b = r.block;
-            height = height.max(b.size);
-            rich(r.text, b.size, b.bold, b.italic, b.color)
-        })
-        .collect();
-    let text = TextBody { paragraphs: vec![Paragraph { runs, ..Default::default() }], ..Default::default() };
-    (
-        Shape {
-            text_box: true,
-            kind: ShapeKind::Shape,
-            fill: Some(Fill::None),
-            text: Some(text),
-            geom: Geom::Preset { name: "rect".into(), adj: vec![] },
-            ..Default::default()
-        },
-        (height * 1.5).min(78740.),
-    )
-}
-fn grid(t: Table, width: f64) -> (Shape, f64) {
-    let line = Line { width: Some(1.), fill: Some(solid([153; 3])), ..Default::default() };
-    let make_cell = || Cell { borders: std::array::from_fn(|_| Some(line.clone())), ..Default::default() };
-    let mut edges = t.cols;
-    edges.push(t.rect[2]);
-    let mut cols: Vec<_> = edges.windows(2).map(|x| (x[1] - x[0]).clamp(1., 78740.)).collect();
-    let scale = (width / cols.iter().sum::<f64>()).min(1.);
-    for n in &mut cols {
-        *n *= scale;
+fn rich(out: &mut String, s: &str, pts: f64, bold: bool, italic: bool, rgb: [f64; 3]) {
+    let size = if pts.is_finite() { (pts.clamp(1., 4000.) * 100.).round() as u32 } else { 1200 };
+    let _ = write!(out, r#"<a:r><a:rPr sz="{size}" b="{}" i="{}">"#, u8::from(bold), u8::from(italic));
+    if let Some(c) = hex(rgb) {
+        let _ = write!(out, r#"<a:solidFill><a:srgbClr val="{c}"/></a:solidFill>"#);
     }
-    let mut rows = Vec::with_capacity(t.rows.len());
-    let mut total = 0.;
+    out.push_str("</a:rPr><a:t>");
+    push_esc(out, s);
+    out.push_str("</a:t></a:r>");
+}
+fn transform(out: &mut String, prefix: &str, [x, y, w, h]: [f64; 4]) {
+    let _ = write!(out, r#"<{prefix}:xfrm><a:off x="{}" y="{}"/><a:ext cx="{}" cy="{}"/></{prefix}:xfrm>"#, emu(x), emu(y), emu(w), emu(h));
+}
+fn grid(out: &mut String, mut t: Table, width: f64) {
+    out.push_str(r#"<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/table"><a:tbl><a:tblPr><a:tableStyleId>{2D5ABB26-0587-4C30-8999-92F81FD0307C}</a:tableStyleId></a:tblPr><a:tblGrid>"#);
+    t.cols.push(t.rect[2]);
+    let widths = t.cols.windows(2).map(|pair| (pair[1] - pair[0]).clamp(1., 78740.));
+    let scale = (width / widths.clone().sum::<f64>()).min(1.);
+    for col in widths {
+        let _ = write!(out, r#"<a:gridCol w="{}"/>"#, emu(col * scale).max(1));
+    }
+    out.push_str("</a:tblGrid>");
     for row in t.rows {
-        let mut cells = Vec::with_capacity(cols.len());
-        let mut height = 20.0_f64;
+        let _ = write!(out, r#"<a:tr h="{}">"#, emu(row_height(&row)));
         for info in row {
-            height = height.max((info.size * 1.6).min(78740.));
-            let mut cell = make_cell();
-            cell.grid_span = info.span as u32;
-            cell.row_span = 1;
-            let run = rich(info.text, info.size, info.bold, info.italic, info.color);
-            cell.text = TextBody { paragraphs: vec![Paragraph { runs: vec![run], ..Default::default() }], ..Default::default() };
-            cells.push(cell);
-            cells.extend((1..info.span).map(|_| Cell { h_merge: true, ..make_cell() }));
+            for offset in 0..info.span.max(1) {
+                if offset > 0 {
+                    out.push_str(r#"<a:tc hMerge="1">"#);
+                } else if info.span > 1 {
+                    let _ = write!(out, r#"<a:tc gridSpan="{}">"#, info.span);
+                } else {
+                    out.push_str("<a:tc>");
+                }
+                out.push_str("<a:txBody><a:bodyPr/><a:p>");
+                if offset == 0 {
+                    rich(out, &info.text, info.size, info.bold, info.italic, info.color);
+                }
+                out.push_str("</a:p></a:txBody><a:tcPr>");
+                for edge in ["lnL", "lnR", "lnT", "lnB"] {
+                    let _ = write!(out, r#"<a:{edge} w="12700"><a:solidFill><a:srgbClr val="999999"/></a:solidFill></a:{edge}>"#);
+                }
+                out.push_str("</a:tcPr></a:tc>");
+            }
         }
-        total += height;
-        rows.push(table::Row { height, cells });
+        out.push_str("</a:tr>");
     }
-    let table = table::Table { rows, cols, style: "none".into(), band_row: false, first_row: false, ..Default::default() };
-    (Shape { kind: ShapeKind::Table(table), ..Default::default() }, total)
+    out.push_str("</a:tbl></a:graphicData></a:graphic>");
+}
+fn row_height(row: &[crate::layout::Cell]) -> f64 {
+    row.iter().map(|c| (c.size * 1.6).min(78740.)).fold(20., f64::max)
 }
 #[derive(Default)]
 struct Gallery {
-    ids: HashMap<*const u8, u32>,
-    files: Vec<MediaItem>,
+    ids: HashMap<(*const u8, usize, &'static str), usize>,
     quota: MediaQuota,
 }
 impl Gallery {
-    fn put(&mut self, im: &Image) -> Option<MediaId> {
-        let identity = im.bytes.as_ptr();
-        if let Some(id) = self.ids.get(&identity) {
-            return Some(MediaId(*id));
-        }
-        let content_type = image_mime(im.ext);
-        if content_type == "application/octet-stream" || !self.quota.accept(im) {
+    fn put(&mut self, zip: &mut Zip, im: &Image) -> Option<(usize, String)> {
+        let key = (im.bytes.as_ptr(), im.bytes.len(), im.ext);
+        let next = self.ids.len() + 1;
+        let id = self.ids.get(&key).copied().unwrap_or(next);
+        if id == next && (image_mime(im.ext) == "application/octet-stream" || !self.quota.accept(im)) {
             return None;
         }
-        let id = self.files.len() as u32 + 1;
         let name = format!("image{id}.{}", im.ext.to_ascii_lowercase());
-        self.files.push(MediaItem { id: MediaId(id), data: Arc::new(im.bytes.to_vec()), name, content_type: content_type.into(), link: None });
-        self.ids.insert(identity, id);
-        Some(MediaId(id))
+        if id == next {
+            zip.add(&format!("ppt/media/{name}"), &im.bytes, false);
+            self.ids.insert(key, id);
+        }
+        Some((id, name))
     }
 }
-fn slide(index: u32, page: &Page, size: [f64; 2], gallery: &mut Gallery) -> Slide {
+fn slide(zip: &mut Zip, index: usize, page: &Page, size: [f64; 2], gallery: &mut Gallery) {
+    let mut out = format!("{DECL}<p:sld {NS}><p:cSld>{TREE}");
+    let mut rels = Relationships::new();
+    rels.add(1, "slideLayout", "../slideLayouts/slideLayout1.xml");
+    let mut used = BTreeSet::new();
+    let mut id = 2;
     let [w, h] = size;
     let inset = (w * 0.06).min(72.);
     let width = w - inset * 2.;
     let mut y = h / 16.;
-    let mut shapes = Vec::new();
     let mut parts: Vec<_> = items(std::slice::from_ref(page)).collect();
     let mut maximum = 0.;
     let mut title = None;
@@ -127,39 +114,60 @@ fn slide(index: u32, page: &Page, size: [f64; 2], gallery: &mut Gallery) -> Slid
         parts[..=pos].rotate_right(1);
     }
     for (pos, item) in parts.into_iter().enumerate() {
-        let mut x = inset;
-        let mut span = width;
-        let (mut shape, height, kind) = match item {
+        let height = match item {
             Item::PageBreak => continue,
             Item::Para(line, _) => {
-                let (shape, height) = text_box(line);
-                if pos == 0 && title.is_some() { (shape, height.max(36.), "Title") } else { (shape, height, "TextBox") }
+                let is_title = pos == 0 && title.is_some();
+                let kind = if is_title { "Title" } else { "TextBox" };
+                let height = (1.5 * line.iter().map(|r| r.block.size).fold(12., f64::max)).clamp(if is_title { 36. } else { 18. }, 78740.);
+                let _ = write!(out, r#"<p:sp><p:nvSpPr><p:cNvPr id="{id}" name="{kind} {id}"/><p:cNvSpPr txBox="1"/><p:nvPr/></p:nvSpPr><p:spPr>"#);
+                transform(&mut out, "a", [inset, y, width, height]);
+                out.push_str(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom><a:noFill/></p:spPr><p:txBody><a:bodyPr/><a:p>"#);
+                for run in line {
+                    let b = run.block;
+                    rich(&mut out, &run.text, b.size, b.bold, b.italic, b.color);
+                }
+                out.push_str("</a:p></p:txBody></p:sp>");
+                height
             }
             Item::Table(t) => {
-                let (shape, height) = grid(t, width);
-                (shape, height, "Table")
+                let height = t.rows.iter().map(|r| row_height(r)).sum();
+                let _ = write!(
+                    out,
+                    r#"<p:graphicFrame><p:nvGraphicFramePr><p:cNvPr id="{id}" name="Table {id}"/><p:cNvGraphicFramePr/><p:nvPr/></p:nvGraphicFramePr>"#
+                );
+                transform(&mut out, "p", [inset, y, width, height]);
+                grid(&mut out, t, width);
+                out.push_str("</p:graphicFrame>");
+                height
             }
             Item::Img(im) => {
-                let Some(media) = gallery.put(im) else { continue };
+                let Some((media, name)) = gallery.put(zip, im) else { continue };
+                let rid = media + 1;
+                if used.insert(media) {
+                    rels.add(rid, "image", &format!("../media/{name}"));
+                }
                 let [l, b, r, t] = im.rect;
                 let iw = (r - l).max(1.);
                 let ih = (t - b).max(1.);
                 let fit = (width / iw).min(h / ih).min(1.);
-                span = (iw * fit).max(1.);
-                x += (width - span) * 0.5;
-                let fill = PictureFill { media, ..Default::default() };
-                let shape = Shape { kind: ShapeKind::Picture { fill }, ..Default::default() };
-                (shape, (ih * fit).max(1.), "Picture")
+                let span = (iw * fit).max(1.);
+                let height = (ih * fit).max(1.);
+                let _ = write!(
+                    out,
+                    r#"<p:pic><p:nvPicPr><p:cNvPr id="{id}" name="Picture {id}"/><p:cNvPicPr/><p:nvPr/></p:nvPicPr><p:blipFill><a:blip r:embed="rId{rid}"/><a:stretch><a:fillRect/></a:stretch></p:blipFill><p:spPr>"#
+                );
+                transform(&mut out, "a", [inset + (width - span) * 0.5, y, span, height]);
+                out.push_str(r#"<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></p:spPr></p:pic>"#);
+                height
             }
         };
-        let id = shapes.len() as u32 + 2;
-        shape.name = format!("{kind} {id}");
-        shape.id = ShapeId(id);
-        shape.xfrm = Some(Xfrm { x, y, w: span, h: height.min(78740.), ..Default::default() });
-        shapes.push(shape);
+        id += 1;
         y = (y + height + 10.).min(78740.);
     }
-    Slide { id: SlideId(index + 256), shapes, ..Default::default() }
+    out.push_str("</p:spTree></p:cSld></p:sld>");
+    zip.add(&format!("ppt/slides/slide{index}.xml"), out.as_bytes(), true);
+    rels.save(zip, &format!("ppt/slides/_rels/slide{index}.xml.rels"));
 }
 pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
     let blank = Page { width: 720., height: 540., ..Default::default() };
@@ -167,10 +175,12 @@ pub fn pptx(pages: &[Page], title: &str) -> Vec<u8> {
     let fit = |n: f64, fallback| if n.is_finite() && n > 0. { n.clamp(72., 4032.) } else { fallback };
     let size = [fit(pages[0].width, 720.), fit(pages[0].height, 540.)];
     let mut gallery = Gallery::default();
-    let slides = pages.iter().enumerate().map(|(i, p)| Arc::new(slide(i as u32, p, size, &mut gallery))).collect();
-    let mut deck = Presentation { slides, slide_size: Size::new(size[0], size[1]), media: gallery.files, ..Default::default() };
-    deck.props.title = title.to_owned();
-    craft_pptx::export(&deck, &Plain).unwrap_or_default()
+    let mut zip = Zip::default();
+    package::write(&mut zip, pages.len(), size, title);
+    for (i, page) in pages.iter().enumerate() {
+        slide(&mut zip, i + 1, page, size, &mut gallery);
+    }
+    zip.finish()
 }
 #[cfg(test)]
 mod tests;

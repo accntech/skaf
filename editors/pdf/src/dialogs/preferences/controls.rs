@@ -82,7 +82,7 @@ impl PanelView<'_> {
                 .w(width)
                 .flex_none()
                 .h(px(32.))
-                .px(px(10.))
+                .px(px(8.))
                 .child(
                     row()
                         .w_full()
@@ -90,7 +90,7 @@ impl PanelView<'_> {
                         .child(current)
                         .child(icon("chevron-down", 14.)),
                 )
-                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                .choice_menu(move |mut menu, _, _| {
                     menu = menu.accessibility_label(label).min_w(width).max_w(width);
                     for &(v, name) in &choices {
                         let editor = editor.clone();
@@ -111,33 +111,50 @@ impl PanelView<'_> {
         &self,
         label: &'static str,
         input: &Entity<InputState>,
-        number: bool,
+        number: Option<Field>,
     ) -> Div {
         let error = self.setup.validation(input, self.cx);
-        self.line(
-            label,
-            ui::field(input, error.is_some(), |i| {
-                let i = i.aria_label(label);
-                if number { ui::numeric_input(i) } else { i }
-            })
-            .w(px(if number {
-                100.
-            } else if self.narrow {
+        let invalid = error.is_some();
+        let field = if let Some(number) = number {
+            let (min, max, fallback, unit) = match number {
+                Field::RecentLimit => (1., 100., self.setup.draft.recent_limit as f64, ""),
+                Field::Dpi => (
+                    f64::from(*crate::saving::IMAGE_DPI.start()),
+                    f64::from(*crate::saving::IMAGE_DPI.end()),
+                    f64::from(self.setup.draft.saving.dpi),
+                    "dpi",
+                ),
+                Field::Quality => (
+                    1.,
+                    100.,
+                    f64::from(self.setup.draft.saving.jpeg_quality),
+                    "%",
+                ),
+            };
+            ui::NumberControl::new(input, label, unit)
+                .invalid(invalid)
+                .range(min, max, 1.)
+                .fallback(fallback)
+                .digits_only()
+                .build()
+                .w(px(112.))
+        } else {
+            ui::field(input, invalid, |i| i.aria_label(label)).w(px(if self.narrow {
                 168.
             } else {
                 198.
             }))
-            .m(px(-6.)),
-        )
-        .when_some(error, |s, msg| {
-            s.child(
-                div()
-                    .w_full()
-                    .text_color(self.c.danger)
-                    .text_size(px(12.))
-                    .child(msg),
-            )
-        })
+        };
+        self.line(label, field.m(px(-ui::FIELD_GUTTER)))
+            .when_some(error, |s, msg| {
+                s.child(
+                    div()
+                        .w_full()
+                        .text_color(self.c.danger)
+                        .text_size(px(12.))
+                        .child(msg),
+                )
+            })
     }
 
     pub(super) fn action(

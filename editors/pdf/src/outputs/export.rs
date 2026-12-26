@@ -272,11 +272,7 @@ impl Editor {
                         .when(!compact, |s| s.flex_1()),
                 )
         };
-        let custom = |label, input: &Entity<InputState>, digits| {
-            input_field(label, input, c, digits)
-                .flex_none()
-                .when(!compact, |s| s.ml(px(100.)))
-        };
+        let inset_custom = |field: Div| field.flex_none().when(!compact, |s| s.ml(px(100.)));
         if export.format != Format::Text {
             let formats = [
                 ImageFormat::Png,
@@ -335,11 +331,11 @@ impl Editor {
                 })),
             ));
             if export.pages == Pages::Custom {
-                fields = fields.child(custom(
+                fields = fields.child(inset_custom(input_field(
                     "Pages or ranges (e.g. 1, 3-5)",
                     &export.range,
-                    false,
-                ));
+                    c,
+                )));
             }
         }
         if matches!(export.format, Format::Image(_)) {
@@ -361,11 +357,17 @@ impl Editor {
                 })),
             ));
             if export.dpi.is_none() {
-                fields = fields.child(custom(
-                    "Custom resolution (18–1,200 dpi)",
-                    &export.custom_dpi,
-                    true,
-                ));
+                let label = "Custom resolution";
+                let input = ui::NumberControl::new(&export.custom_dpi, label, "dpi")
+                    .range(
+                        f64::from(*IMAGE_DPI.start()),
+                        f64::from(*IMAGE_DPI.end()),
+                        1.,
+                    )
+                    .fallback(f64::from(self.prefs.saving.dpi))
+                    .digits_only()
+                    .build();
+                fields = fields.child(inset_custom(labeled_input(label, c, input)));
             }
         }
         fields
@@ -480,7 +482,7 @@ impl Editor {
             } else {
                 "Filename"
             };
-            preview = preview.child(input_field(label, &form.name, c, false));
+            preview = preview.child(input_field(label, &form.name, c));
             if matches!(export.format, Format::Image(_)) {
                 preview = preview.child(
                     div()

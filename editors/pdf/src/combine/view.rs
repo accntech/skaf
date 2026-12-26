@@ -117,29 +117,18 @@ impl Editor {
                 )
                 .enabled(!locked),
             )
-            .when(!compact, |s| s.child(div().flex_1()))
+            .child(div().flex_1())
             .child(
-                combine_button("combine-close", "Close", "x", cx, |editor, w, cx| {
-                    editor.combine_escape(w, cx);
-                })
-                .enabled(ws.overlay.is_none()),
-            )
-            .child(
-                combine_button(
-                    "combine-submit",
-                    if ws.merging {
-                        "Combining…"
-                    } else {
-                        "Combine"
-                    },
-                    "combine",
+                combine_icon(
+                    "combine-close",
+                    "Close Combine files",
+                    "x",
                     cx,
                     |editor, w, cx| {
-                        editor.start_combine(w, cx);
+                        editor.combine_escape(w, cx);
                     },
                 )
-                .primary()
-                .enabled(!locked && ws.can_combine()),
+                .enabled(ws.overlay.is_none()),
             );
 
         let has_open = self.session.docs().iter().any(|doc| !ws.has_open_doc(doc));
@@ -235,33 +224,57 @@ impl Editor {
             )
             .child(toolbar)
             .child(body)
-            .when(file_count > 0 || !status.is_empty(), |root| {
-                root.child(
-                    row()
-                        .flex_none()
-                        .min_h(px(37.))
-                        .py(px(9.))
-                        .px(px(INSET))
-                        .gap(px(14.))
-                        .border_t_1()
-                        .border_color(c.line)
-                        .text_size(px(12.))
-                        .text_color(c.muted)
-                        .child(div().flex_none().child(summary))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .when(ws.error.is_none(), |status| status.truncate())
-                                .text_color(if ws.error.is_some() || errors > 0 {
-                                    c.danger
+            .child(
+                row()
+                    .flex_none()
+                    .items_center()
+                    .px(px(if compact { 12. } else { INSET }))
+                    .py(px(8.))
+                    .gap(px(10.))
+                    .border_t_1()
+                    .border_color(c.line)
+                    .bg(c.footer)
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(px(12.))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(
+                                if file_count == 0 {
+                                    "No files selected".into()
                                 } else {
-                                    c.muted
-                                })
-                                .child(status),
-                        ),
-                )
-            })
+                                    summary
+                                },
+                            ))
+                            .when(!status.is_empty(), |footer| {
+                                footer.child(
+                                    div()
+                                        .when(ws.error.is_none(), |status| status.truncate())
+                                        .text_color(if ws.error.is_some() || errors > 0 {
+                                            c.danger
+                                        } else {
+                                            c.muted
+                                        })
+                                        .child(status),
+                                )
+                            }),
+                    )
+                    .child(
+                        combine_button(
+                            "combine-submit",
+                            if ws.merging {
+                                "Combining…"
+                            } else {
+                                "Combine"
+                            },
+                            "combine",
+                            cx,
+                            |editor, w, cx| editor.start_combine(w, cx),
+                        )
+                        .primary()
+                        .enabled(!locked && ws.can_combine()),
+                    ),
+            )
             .when_some(ws.overlay, |root, panel| {
                 root.child(self.combine_overlay(panel, width, c, window, cx))
             })

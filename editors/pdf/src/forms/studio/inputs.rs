@@ -283,9 +283,22 @@ impl Editor {
             .child(panel::heading(label, c).ml(px(ui::FIELD_GUTTER)));
         if let Some(inputs) = &self.studio.inputs {
             let field = &inputs.fields[index];
-            let input = ui::field(&field.input, field.error.is_some(), |input| {
-                ui::input_height(input.aria_label(label), px(32.))
-            })
+            let input = if let Property::Measure(measure) = PROPERTIES[index] {
+                let min = if matches!(measure, Measure::Width | Measure::Height) {
+                    4.
+                } else {
+                    0.
+                };
+                ui::NumberControl::new(&field.input, label, "pt")
+                    .invalid(field.error.is_some())
+                    .range(min, f64::MAX, 0.1)
+                    .fallback(field.committed.parse().unwrap_or(min))
+                    .build()
+            } else {
+                ui::field(&field.input, field.error.is_some(), |input| {
+                    ui::input_height(input.aria_label(label), px(32.))
+                })
+            }
             .id(id)
             .debug_selector(|| id.into())
             .capture_action(cx.listener(move |editor, _: &Enter, w, cx| {

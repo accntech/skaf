@@ -1,10 +1,7 @@
 //! Text flow and object selection for the Picture Format inspector.
 use super::*;
 use crate::word::{inspector::formatting::word_choice_button, picture::AlignTarget};
-use gpui_component::{
-    Side,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use skaf_docs::doc::{
     StoryRef,
     para::{Anchor, InlineObject, Wrap, WrapText},
@@ -59,8 +56,8 @@ fn align_target(editor: &Editor, target: AlignTarget, cx: &Context<Editor>) -> i
         },
     )
     .debug_selector(|| "word-picture-align-target".into())
-    .dropdown_menu(move |menu, _, _| {
-        let mut menu = menu.accessibility_label("Align to").check_side(Side::Left);
+    .choice_menu(move |menu, _, _| {
+        let mut menu = menu.accessibility_label("Align to");
         for (option, label, id) in [
             (
                 AlignTarget::Margins,
@@ -134,10 +131,8 @@ fn key_object_picker(editor: &Editor, tab: &WordTab, cx: &Context<Editor>) -> im
         .debug_selector(|| "word-picture-key-picker".into())
         .enabled(choices.len() > 1)
         .tip("Click a selected drawing or choose it from this list")
-        .dropdown_menu(move |menu, _, _| {
-            let mut menu = menu
-                .accessibility_label("Key object")
-                .check_side(Side::Left);
+        .choice_menu(move |menu, _, _| {
+            let mut menu = menu.accessibility_label("Key object");
             for (index, (pos, label, enabled)) in choices.iter().enumerate() {
                 let pos = pos.clone();
                 let text = label.clone();
@@ -146,6 +141,8 @@ fn key_object_picker(editor: &Editor, tab: &WordTab, cx: &Context<Editor>) -> im
                     PopupMenuItem::element(move |_, _| {
                         div()
                             .debug_selector(move || format!("word-picture-key-choice-{index}"))
+                            .min_w_0()
+                            .truncate()
                             .child(text.clone())
                     })
                     .accessibility_label(label.clone())
@@ -307,27 +304,162 @@ fn match_key_action(
     .tip(help)
 }
 
-pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
-    let Some((_, _, float)) =
-        skaf_docs::object_selection(&tab.session).and_then(|(_, object)| object.frame())
-    else {
-        return div();
-    };
-
+pub(super) fn wrap_choice(
+    editor: &Editor,
+    current_wrap: Wrap,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> Div {
     let (_, wrap, symbol) = WRAP_MODES
         .into_iter()
-        .find(|(mode, _, _)| *mode == float.wrap)
+        .find(|(mode, _, _)| *mode == current_wrap)
         .unwrap_or(WRAP_MODES[0]);
-    let current_wrap = float.wrap;
     let wrap_trigger = picture_choice(
         "word-picture-wrap",
         format!("Wrap text, {wrap}"),
         symbol,
         wrap,
     );
+    property(
+        "Wrap text",
+        editor.word_choice_menu_at(
+            wrap_trigger,
+            (
+                "Wrap text",
+                if editor
+                    .word()
+                    .is_some_and(|tab| tab.session.also_selected.is_empty())
+                {
+                    // Near the bottom of the inspector, opening downward can put
+                    // the first menu item directly under the pointer.
+                    gpui::Anchor::BottomRight
+                } else {
+                    gpui::Anchor::TopRight
+                },
+            ),
+            "arrange.wrap",
+            move |_, _| {
+                WRAP_MODES
+                    .into_iter()
+                    .map(|(mode, label, symbol)| {
+                        (
+                            PopupMenuItem::new(label)
+                                .icon(icon(symbol, 18.).mr(px(3.)))
+                                .checked(mode == current_wrap),
+                            json!({"wrap":mode}),
+                        )
+                    })
+                    .collect()
+            },
+            cx,
+        ),
+        c,
+    )
+}
+
+pub(super) fn wrapping(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
+    let Some((_, _, float)) =
+        skaf_docs::object_selection(&tab.session).and_then(|(_, object)| object.frame())
+    else {
+        return div();
+    };
+
     let choice = |id, label, current: &str, command, choices| {
         editor.word_choice(id, label, current.into(), command, choices, cx)
     };
+    let sides = [
+        (WrapText::BothSides, "Both sides"),
+        (WrapText::Left, "Left only"),
+        (WrapText::Right, "Right only"),
+        (WrapText::Largest, "Largest side"),
+    ];
+    let side = sides
+        .iter()
+        .find(|(value, _)| *value == float.wrap_text)
+        .map_or("Both sides", |(_, label)| *label);
+    col()
+        .gap(px(4.))
+        .child(wrap_choice(editor, float.wrap, c, cx))
+        .when(
+            matches!(float.wrap, Wrap::Square | Wrap::Tight | Wrap::Through),
+            |panel| {
+                panel.child(property(
+                    "Sides",
+                    choice(
+                        "word-picture-wrap-sides",
+                        "Wrapped sides",
+                        side,
+                        "arrange.wrapText",
+                        sides
+                            .into_iter()
+                            .map(|(mode, label)| {
+                                (
+                                    label.into(),
+                                    json!({"side":mode.ooxml()}),
+                                    mode == float.wrap_text,
+                                )
+                            })
+                            .collect(),
+                    ),
+                    c,
+                ))
+            },
+        )
+        .when(
+            tab.session.also_selected.is_empty() && !tab.only_shape_selected(),
+            |panel| panel.children(anchor(editor, tab, c, cx)),
+        )
+}
+
+fn anchor(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Option<Div> {
+    let (_, _, float) = skaf_docs::object_selection(&tab.session)?.1.frame()?;
+    if float.wrap == Wrap::Inline {
+        return None;
+    }
+    let anchored_to_page = matches!(
+        float.v_rel,
+        Anchor::Page
+            | Anchor::Margin
+            | Anchor::TopMargin
+            | Anchor::BottomMargin
+            | Anchor::InsideMargin
+            | Anchor::OutsideMargin
+    );
+    let anchor_label = if anchored_to_page {
+        "Fixed on page"
+    } else {
+        "Moves with text"
+    };
+    Some(property(
+        "Anchor",
+        editor.word_choice(
+            "word-picture-anchor",
+            "Vertical anchor",
+            anchor_label.into(),
+            "arrange.moveWithText",
+            [(true, "Moves with text"), (false, "Fixed on page")]
+                .into_iter()
+                .map(|(value, label)| {
+                    (
+                        label.into(),
+                        json!({"value":value}),
+                        value != anchored_to_page,
+                    )
+                })
+                .collect(),
+            cx,
+        ),
+        c,
+    ))
+}
+
+pub(super) fn arrange(
+    editor: &Editor,
+    tab: &WordTab,
+    c: Colors,
+    cx: &Context<Editor>,
+    include_wrap: bool,
+) -> Div {
     let target = tab.picture.align_target;
     let align_enabled = match target {
         AlignTarget::Margins => tab.command_enabled("arrange.align"),
@@ -388,80 +520,12 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
         .tip(label)
         .flex_1()
     };
-    let anchored_to_page = matches!(
-        float.v_rel,
-        Anchor::Page
-            | Anchor::Margin
-            | Anchor::TopMargin
-            | Anchor::BottomMargin
-            | Anchor::InsideMargin
-            | Anchor::OutsideMargin
-    );
-    let anchor_label = if anchored_to_page {
-        "Fixed on page"
+    let panel = if include_wrap {
+        wrapping(editor, tab, c, cx)
     } else {
-        "Moves with text"
+        col().gap(px(4.))
     };
-    let sides = [
-        (WrapText::BothSides, "Both sides"),
-        (WrapText::Left, "Left only"),
-        (WrapText::Right, "Right only"),
-        (WrapText::Largest, "Largest side"),
-    ];
-    let side = sides
-        .iter()
-        .find(|(value, _)| *value == float.wrap_text)
-        .map_or("Both sides", |(_, label)| *label);
-    col()
-        .gap(px(4.))
-        .child(property(
-            "Wrap text",
-            editor.word_choice_menu(
-                wrap_trigger,
-                ("Wrap text", Side::Right),
-                "arrange.wrap",
-                move |_, _| {
-                    WRAP_MODES
-                        .into_iter()
-                        .map(|(mode, label, symbol)| {
-                            (
-                                PopupMenuItem::new(label)
-                                    .icon(icon(symbol, 20.))
-                                    .checked(mode == current_wrap),
-                                json!({"wrap":mode}),
-                            )
-                        })
-                        .collect()
-                },
-                cx,
-            ),
-            c,
-        ))
-        .when(
-            matches!(float.wrap, Wrap::Square | Wrap::Tight | Wrap::Through),
-            |panel| {
-                panel.child(property(
-                    "Sides",
-                    choice(
-                        "word-picture-wrap-sides",
-                        "Wrapped sides",
-                        side,
-                        "arrange.wrapText",
-                        sides
-                            .into_iter()
-                            .map(|(mode, label)| {
-                                (
-                                    label.into(),
-                                    json!({"side":mode.ooxml()}),
-                                    mode == float.wrap_text,
-                                )
-                            })
-                            .collect(),
-                    ),
-                    c,
-                ))
-            },
-        )
+    panel
         .child(property(
             "Position",
             editor.word_choice_menu(
@@ -471,14 +535,14 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
                     "position",
                     "Choose position",
                 ),
-                ("Position within margins", Side::Left),
+                "Position within margins",
                 "arrange.position",
                 |_, _| {
                     POSITIONS
                         .into_iter()
                         .map(|(preset, label, symbol)| {
                             (
-                                PopupMenuItem::new(label).icon(icon(symbol, 20.)),
+                                PopupMenuItem::new(label).icon(icon(symbol, 18.).mr(px(3.))),
                                 json!({"preset":preset}),
                             )
                         })
@@ -576,7 +640,7 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
                     )),
             ).child(match_flip(tab, c, cx))
         })
-        .child(property(
+        .when(!tab.session.also_selected.is_empty() || tab.only_shape_selected(), |panel| panel.child(property(
             "Distribute",
             row().gap(px(4.)).children(
                 [
@@ -607,29 +671,8 @@ pub(super) fn arrange(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Ed
                 }),
             ),
             c,
-        ))
-        .when(float.wrap != Wrap::Inline, |panel| {
-            panel.child(property(
-                "Anchor",
-                choice(
-                    "word-picture-anchor",
-                    "Vertical anchor",
-                    anchor_label,
-                    "arrange.moveWithText",
-                    [(true, "Moves with text"), (false, "Fixed on page")]
-                        .into_iter()
-                        .map(|(value, label)| {
-                            (
-                                label.into(),
-                                json!({"value":value}),
-                                value != anchored_to_page,
-                            )
-                        })
-                        .collect(),
-                ),
-                c,
-            ))
-        })
+        )))
+        .when(include_wrap || tab.only_shape_selected(), |panel| panel.children(anchor(editor, tab, c, cx)))
 }
 
 pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Editor>) -> Div {
@@ -672,14 +715,7 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
                         let object = paragraph
                             .object_at(off)
                             .filter(|object| object.is_drawing())?;
-                        Some((
-                            Pos {
-                                story: StoryRef::Body,
-                                path: path.clone(),
-                                off,
-                            },
-                            object,
-                        ))
+                        Some((Pos::new(StoryRef::Body, path.clone(), off), object))
                     })
                 })
         })
@@ -779,8 +815,6 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
             col()
                 .debug_selector(|| "word-picture-selection-pane".into())
                 .pb(px(6.))
-                .border_b_1()
-                .border_color(c.line)
                 .children(layer_rows),
         )
         .child(
@@ -841,8 +875,6 @@ pub(super) fn layers(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<Edi
         )
         .child(
             tool_row()
-                .border_t_1()
-                .border_color(c.line)
                 .pt(px(4.))
                 .child(
                     editor

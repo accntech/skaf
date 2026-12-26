@@ -1,0 +1,16 @@
+[package]
+name = "craft-stream-codecs"
+version = "0.1.0"
+edition = "2024"
+description = "Skaf PDF stream filters and monochrome image codecs"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[dependencies]
+fax = "0.2.7"
+hayro-ccitt = { version = "0.3", default-features = false }
+hayro-jbig2 = { version = "=0.3.0", default-features = false, features = ["std"] }
+weezl = "=0.1.12"

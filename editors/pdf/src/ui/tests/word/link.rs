@@ -26,6 +26,26 @@ fn linked_text(doc: &Document) -> Vec<(&str, &str)> {
 }
 
 #[gpui::test]
+fn word_link_disclosure_keeps_the_draft_and_reopens_for_keyboard_entry(cx: &mut TestAppContext) {
+    let (_, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    draw(&mut view);
+    click(&mut view, "word-panel-link");
+    view.simulate_input("Field guide");
+    view.simulate_keystrokes("enter");
+    view.simulate_input("https://");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-link-error").is_some());
+    click(&mut view, "word-link-details");
+    assert!(view.debug_bounds("word-link-url").is_none());
+    click(&mut view, "word-link-details");
+    assert!(view.debug_bounds("word-link-error").is_some());
+    click(&mut view, "word-link-details");
+    click(&mut view, "word-panel-back");
+    click(&mut view, "word-panel-link");
+    assert!(view.debug_bounds("word-link-label").is_some());
+}
+
+#[gpui::test]
 fn word_link_inserts_a_label_and_saves_its_destination(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     view.update(|w, _| w.activate_window());

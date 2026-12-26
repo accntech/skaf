@@ -1,9 +1,9 @@
 //! Word's Reviewing Pane only lists a reply with a document reference, even
 //! when commentsExtended.xml already links its paragraph to the parent.
 use anyhow::{Result, ensure};
+use skaf_docs_engine::doc::{Document, InlineObject, Pos, StoryRef, para::OBJ};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
-use wordcraft_engine::doc::{Document, InlineObject, Pos, StoryRef, para::OBJ};
 
 #[derive(Clone, Default)]
 struct Anchor {
@@ -26,7 +26,7 @@ pub(super) fn for_write(doc: &Document) -> Result<Cow<'_, Document>> {
     // so that a response can share a range spanning multiple paragraphs.
     let mut anchors = BTreeMap::<u32, Anchor>::new();
     let stories =
-        std::iter::once(StoryRef::Body).chain(doc.parts.keys().copied().map(StoryRef::Part));
+        std::iter::once(StoryRef::Body).chain(doc.parts.keys().copied().map(StoryRef::part));
     for story in stories {
         for path in doc.para_paths(story) {
             let Some(p) = doc.para(story, &path) else {
@@ -47,7 +47,7 @@ pub(super) fn for_write(doc: &Document) -> Result<Cow<'_, Document>> {
         }
     }
 
-    // WordCraft adds only the parent link for a new reply. Propagate the
+    // Skaf Docs adds only the parent link for a new reply. Propagate the
     // nearest existing range once per descendant, even for nested replies.
     let mut queue: VecDeque<_> = anchors.keys().copied().collect();
     let mut insertions = Vec::new();

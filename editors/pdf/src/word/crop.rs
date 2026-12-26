@@ -179,7 +179,7 @@ impl WordTab {
             &opts.display,
         );
         let pixels = skaf_docs::render::render_items(doc, &items, area, density, &opts);
-        let image = ui::raster(pixels.width, pixels.height, pixels.to_straight()).ok()?;
+        let image = ui::raster(pixels.width(), pixels.height(), pixels.to_straight()).ok()?;
         draft.overflow = Some((density.to_bits(), image.clone()));
         Some(image)
     }

@@ -100,20 +100,19 @@ impl EquationPreview {
 
     pub(super) fn caret(&self) -> Caret {
         match &self.surface {
-            EquationSurface::Linear { slot, .. } => Caret {
-                page: slot.page,
-                x: slot.rect.x,
-                top: slot.rect.y,
-                width: slot.rect.w,
-                height: slot.rect.h,
-            },
-            EquationSurface::Fraction { equation, .. } => Caret {
-                page: equation.page,
-                x: equation.x,
-                top: equation.top,
-                width: equation.math.width,
-                height: equation.bottom - equation.top,
-            },
+            EquationSurface::Linear { slot, .. } => Caret::within(
+                slot.page,
+                skaf_docs::doc::geom::Rect::new(slot.rect.x, slot.rect.y, slot.rect.w, slot.rect.h),
+            ),
+            EquationSurface::Fraction { equation, .. } => Caret::within(
+                equation.page,
+                skaf_docs::doc::geom::Rect::new(
+                    equation.x,
+                    equation.top,
+                    equation.math.width,
+                    equation.bottom - equation.top,
+                ),
+            ),
         }
     }
 }
@@ -326,7 +325,7 @@ impl Editor {
         let session = &tab.session;
         let at_caret = || {
             let (start, end) = session.sel.ordered();
-            let focus = &session.sel.focus;
+            let focus = &session.sel.drag.end;
             let para = session.doc.para_at(focus)?;
             let is_equation =
                 |off| matches!(para.object_at(off), Some(InlineObject::Equation { .. }));
@@ -612,7 +611,7 @@ impl Editor {
         if let Some(caret) = tab
             .session
             .layout()
-            .caret_on(&tab.session.sel.focus, tab.session.page_hint)
+            .caret_on(&tab.session.sel.drag.end, tab.session.page_hint)
         {
             tab.view.page = caret.page;
             tab.session.page_hint = caret.page;
@@ -670,7 +669,6 @@ fn fraction_icon(side: usize, ink: Rgba, muted: Rgba) -> Div {
 
 fn fraction_tools(
     slot: &fraction::TextSlot,
-    error: Option<String>,
     scroll: &ScrollHandle,
     c: Colors,
     cx: &Context<Editor>,
@@ -691,11 +689,12 @@ fn fraction_tools(
             }),
         )
         .reveal_on_focus(scroll)
+        .outline()
         .selected(selected)
         .w_full()
-        .h(px(36.))
-        .px(px(10.))
-        .gap(px(10.))
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(8.))
         .justify_start()
         .font_weight(FontWeight::MEDIUM)
         .child(fraction_icon(
@@ -713,75 +712,24 @@ fn fraction_tools(
         })
     });
     col()
-        .px(px(8.))
-        .pt(px(4.))
-        .gap(px(10.))
-        .text_size(px(13.))
+        .gap(px(6.))
         .child(
-            row()
-                .justify_between()
+            div()
                 .text_size(px(12.))
-                .child(div().font_weight(FontWeight::MEDIUM).child("Edit on page"))
-                .child(
-                    row()
-                        .gap(px(4.))
-                        .text_color(c.muted)
-                        .child(
-                            div()
-                                .squircle_frame(px(4.), c.soft, c.line)
-                                .px(px(5.))
-                                .text_size(px(11.))
-                                .line_height(px(17.))
-                                .child("Tab"),
-                        )
-                        .child("to switch"),
-                ),
+                .text_color(c.muted)
+                .child("Edit on the page. Press Tab to switch."),
         )
-        .child(col().gap(px(4.)).children(choices))
-        .when_some(error, |panel, error| {
-            panel.child(div().text_color(c.danger).child(error))
-        })
-        .child(
-            row()
-                .border_t_1()
-                .border_color(c.line)
-                .pt(px(12.))
-                .justify_end()
-                .gap(px(8.))
-                .child(
-                    ui::action_button(
-                        "word-fraction-cancel",
-                        "Cancel equation",
-                        cx.listener(|editor, _, w, cx| {
-                            editor.dismiss_word_equation(w, cx);
-                        }),
-                    )
-                    .reveal_on_focus(scroll)
-                    .labeled("", "Cancel"),
-                )
-                .child(
-                    ui::action_button(
-                        "word-fraction-apply",
-                        "Apply equation",
-                        cx.listener(|editor, _, w, cx| {
-                            editor.finish_word_equation(true, w, cx);
-                        }),
-                    )
-                    .reveal_on_focus(scroll)
-                    .primary()
-                    .labeled("", "Done")
-                    .min_w(px(72.)),
-                ),
-        )
+        .children(choices)
 }
 
-fn structure_buttons(c: Colors, cx: &Context<Editor>) -> Div {
+fn structure_buttons(scroll: &ScrollHandle, c: Colors, cx: &Context<Editor>) -> Div {
     row()
         .gap(px(6.))
         .children(Structure::ALL.map(|(structure, id, label, _)| {
             ui::control(("word-equation-sidebar", structure as usize), label, c)
                 .surface(c.soft, Some(c.line))
                 .debug_selector(move || format!("{id}-sidebar"))
+                .reveal_on_focus(scroll)
                 .on_click(cx.listener(move |editor, _, w, cx| {
                     editor.insert_word_equation_structure(structure, w, cx);
                 }))
@@ -937,7 +885,9 @@ impl WordTab {
                     .then(|| (&para.lines[index], &para.rp))
             })?;
         let page_frame = line.1.frame.as_ref().is_some_and(|frame| {
-            frame.h_anchor == "page" && frame.v_anchor == "page" && frame.w.is_none()
+            frame.horizontal.anchor == "page"
+                && frame.vertical.anchor == "page"
+                && frame.extent.w.is_none()
         });
         let available = if page_frame {
             sheet.w
@@ -957,7 +907,10 @@ impl WordTab {
             invalid,
         };
         let height = field.height() / scale;
-        let exact_spacing = matches!(line.1.line_spacing, LineSpacing::Exactly(_));
+        let exact_spacing = matches!(
+            line.1.line_spacing,
+            LineSpacing::Physical { exact: true, .. }
+        );
         // This transparent inline drawing exists only in the preview document. Native line
         // breaking and pagination reserve its entire frame, including room for the controls.
         let slot = InlineObject::Shape {
@@ -978,8 +931,8 @@ impl WordTab {
             // The temporary editor is often wider than the equation. Keep
             // the controls on paper without changing the saved position.
             if page_frame && let Some(frame) = &mut para.props.frame {
-                frame.x = frame.x.min((sheet.w - width).max(0.));
-                frame.y = frame.y.min((sheet.h - height).max(0.05));
+                frame.horizontal.offset = frame.horizontal.offset.min((sheet.w - width).max(0.));
+                frame.vertical.offset = frame.vertical.offset.min((sheet.h - height).max(0.05));
             }
             if inserted {
                 let props = para.props_at(at.off).clone();
@@ -1007,7 +960,7 @@ impl WordTab {
                 }
             }
             if exact_spacing {
-                para.props.line_spacing = Some(LineSpacing::AtLeast(height));
+                para.props.line_spacing = Some(LineSpacing::minimum(height));
             }
             para.touch();
             copy.set_selection(Selection::caret(at.clone()));
@@ -1030,37 +983,27 @@ impl WordTab {
     }
 
     pub(super) fn equation_tools(&self, c: Colors, cx: &Context<Editor>) -> Div {
-        if let Some(draft) = &self.equation
-            && let Some(fraction) = &draft.fraction
+        let controls = crate::ui::section_list().text_size(px(13.));
+        if let Some(fraction) = self
+            .equation
+            .as_ref()
+            .and_then(|draft| draft.fraction.as_ref())
         {
-            return fraction_tools(
-                &fraction.slot,
-                draft.error.clone(),
-                &self.inspector_scroll,
-                c,
+            return controls.child(self.property_group(
+                "word-equation-operands",
+                "Fraction",
+                fraction_tools(&fraction.slot, &self.inspector_scroll, c, cx),
                 cx,
-            );
+            ));
         }
         let mono = &cx.theme().mono_font_family;
-        col()
-            .p(px(12.))
-            .gap(px(8.))
-            .text_size(px(13.))
-            .child(div().font_weight(FontWeight::MEDIUM).child("Structures"))
-            .child(structure_buttons(c, cx))
-            .child(
-                div()
-                    .mt(px(4.))
-                    .pt(px(10.))
-                    .border_t_1()
-                    .border_color(c.line)
-                    .font_weight(FontWeight::MEDIUM)
-                    .child("Linear syntax"),
-            )
+        let syntax = col()
+            .gap(px(6.))
             .children(Structure::ALL.map(|(_, _, label, example)| {
                 row()
                     .items_center()
                     .justify_between()
+                    .gap(px(8.))
                     .text_color(c.muted)
                     .child(label)
                     .child(
@@ -1069,11 +1012,63 @@ impl WordTab {
                             .px(px(6.))
                             .py(px(2.))
                             .font_family(mono.clone())
-                            .text_size(px(11.))
+                            .text_size(px(12.))
                             .text_color(c.fg)
                             .child(example),
                     )
-            }))
+            }));
+        controls
+            .child(self.property_group(
+                "word-equation-structures",
+                "Structures",
+                structure_buttons(&self.inspector_scroll, c, cx),
+                cx,
+            ))
+            .child(self.property_group("word-equation-syntax", "Linear syntax", syntax, cx))
+    }
+
+    pub(super) fn fraction_footer(&self, c: Colors, cx: &Context<Editor>) -> Option<Div> {
+        let draft = self.equation.as_ref()?;
+        draft.fraction.as_ref()?;
+        Some(
+            col()
+                .flex_none()
+                .px(px(15.))
+                .py(px(10.))
+                .gap(px(6.))
+                .text_size(px(13.))
+                .when_some(draft.error.clone(), |footer, error| {
+                    footer.child(div().text_size(px(12.)).text_color(c.danger).child(error))
+                })
+                .child(
+                    row()
+                        .justify_end()
+                        .gap(px(6.))
+                        .child(
+                            ui::action_button(
+                                "word-fraction-cancel",
+                                "Cancel equation",
+                                cx.listener(|editor, _, w, cx| {
+                                    editor.dismiss_word_equation(w, cx);
+                                }),
+                            )
+                            .outline()
+                            .labeled("", "Cancel"),
+                        )
+                        .child(
+                            ui::action_button(
+                                "word-fraction-apply",
+                                "Apply equation",
+                                cx.listener(|editor, _, w, cx| {
+                                    editor.finish_word_equation(true, w, cx);
+                                }),
+                            )
+                            .primary()
+                            .labeled("", "Done")
+                            .min_w(px(72.)),
+                        ),
+                ),
+        )
     }
 
     pub(super) fn equation_field(

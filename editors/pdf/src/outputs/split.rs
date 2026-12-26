@@ -1,7 +1,7 @@
-use super::split_plan::{Bookmarks, Rule, parse_size};
+use super::split_plan::{BYTES_PER_MIB, Bookmarks, Rule, parse_size};
 use super::*;
 use gpui_component::{
-    IndexPath,
+    IndexPath, Sizable as _,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
 };
 use skaf_pdf_engine::{SplitBy, split_ranges};
@@ -39,14 +39,11 @@ impl SelectItem for SplitMode {
 impl SplitPlan {
     pub(super) fn source_list(&self, colors: Colors) -> Option<Div> {
         (!self.sources.is_empty()).then(|| {
-            col()
-                .gap(px(3.))
-                .child(div().font_weight(FontWeight::MEDIUM).child("PDFs to split"))
-                .children(
-                    std::iter::once(self.source.clone())
-                        .chain(self.sources.iter().map(|path| document::name(path)))
-                        .map(|name| div().text_color(colors.muted).truncate().child(name)),
-                )
+            col().gap(px(3.)).children(
+                std::iter::once(self.source.clone())
+                    .chain(self.sources.iter().map(|path| document::name(path)))
+                    .map(|name| div().text_color(colors.muted).truncate().child(name)),
+            )
         })
     }
 }
@@ -232,11 +229,12 @@ impl Editor {
             .h(px(32.))
             .child(
                 Select::new(&setup.rule_select)
+                    .small()
                     .id("split-rule")
                     .accessibility_label("Split by")
                     .w_full()
                     .h(px(32.))
-                    .px(px(12.)),
+                    .text_size(px(13.)),
             );
         let ranges = setup
             .plan(cx)
@@ -257,110 +255,147 @@ impl Editor {
             Err(error) => (error.to_string(), true),
         };
 
-        let actions = col()
+        let rule = col()
             .gap(px(8.))
-            .when(!manual, |s| {
+            .child(mode)
+            .when(selected == SplitMode::Count, |s| {
+                let label = "Pages per file";
+                let input = ui::NumberControl::new(&setup.count, label, "")
+                    .range(1., setup.pages.saturating_sub(1) as f64, 1.)
+                    .fallback(1.)
+                    .height(px(32.))
+                    .digits_only()
+                    .build();
+                s.child(labeled_input(label, c, input))
+            })
+            .when(selected == SplitMode::Size, |s| {
+                let label = "File size";
+                let input = ui::NumberControl::new(&setup.size, label, "MiB")
+                    .range(0.5 / BYTES_PER_MIB, usize::MAX as f64 / BYTES_PER_MIB, 1.)
+                    .fallback(10.)
+                    .height(px(32.))
+                    .build();
+                s.child(labeled_input(label, c, input))
+            })
+            .when(manual, |s| {
+                s.child(input_field("Page ranges", &setup.ranges, c))
+            });
+        let batch_options = col()
+            .gap(px(4.))
+            .child(output_button(
+                "split-add-files",
+                if setup.sources.is_empty() {
+                    "Add PDFs…".into()
+                } else {
+                    format!("Add PDFs ({})…", setup.sources.len() + 1)
+                },
+                "files",
+                c,
+                cx,
+                |this, w, cx| this.pick_split_sources(w, cx),
+            ))
+            .when(!setup.sources.is_empty(), |s| {
                 s.child(output_button(
-                    "split-add-files",
-                    if setup.sources.is_empty() {
-                        "Split multiple files…".into()
-                    } else {
-                        format!("Split multiple files ({})…", setup.sources.len() + 1)
+                    "split-clear-files",
+                    "Clear additional files",
+                    "x",
+                    c,
+                    cx,
+                    |this, _, cx| {
+                        if let Some(setup) = &mut this.split_setup {
+                            setup.sources.clear();
+                        }
+                        cx.notify();
                     },
-                    "files",
-                    c,
-                    cx,
-                    |this, w, cx| this.pick_split_sources(w, cx),
-                ))
-                .when(!setup.sources.is_empty(), |s| {
-                    s.child(output_button(
-                        "split-clear-files",
-                        "Clear additional files",
-                        "x",
-                        c,
-                        cx,
-                        |this, _, cx| {
-                            if let Some(setup) = &mut this.split_setup {
-                                setup.sources.clear();
-                            }
-                            cx.notify();
-                        },
-                    ))
-                })
-                .child(output_button(
-                    "split-output-options",
-                    "Output options…",
-                    "settings-2",
-                    c,
-                    cx,
-                    |this, w, cx| this.show_split_options(true, false, w, cx),
                 ))
             })
-            .child(
-                ui::action_button(
-                    "split-continue",
-                    if manual { "Continue" } else { "Split" },
-                    cx.listener(move |this, _, w, cx| {
-                        this.show_split_options(false, !manual, w, cx)
-                    }),
-                )
-                .enabled(!invalid && !setup.picking)
-                .w_full()
-                .h(px(32.))
-                .px(px(12.))
-                .primary()
-                .child(if manual { "Continue" } else { "Split" }),
-            );
+            .child(output_button(
+                "split-output-options",
+                "Output options…",
+                "settings-2",
+                c,
+                cx,
+                |this, w, cx| this.show_split_options(true, false, w, cx),
+            ));
 
         col()
             .w(px(super::extract::RAIL_WIDTH))
             .flex_none()
+            .min_h_0()
             .border_r_1()
             .border_color(c.line)
             .bg(c.bg)
+            .child(
+                row()
+                    .flex_none()
+                    .h(px(42.))
+                    .px(px(7.))
+                    .gap(px(4.))
+                    .child(ui::btn(
+                        "close-split",
+                        "chevron-left",
+                        "Back to Organize pages",
+                        Command::Dismiss,
+                        cx,
+                    ))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(15.))
+                            .child("Split PDF"),
+                    ),
+            )
             .child(skaf_ui::smooth_scroll(
                 col()
                     .id("split-panel")
+                    .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px(px(14.))
-                    .py(px(10.))
-                    .gap(px(12.))
-                    .child(
-                        row()
-                            .gap(px(5.))
-                            .child(ui::btn(
-                                "close-split",
-                                "arrow-left",
-                                "Back to Organize Pages",
-                                Command::Dismiss,
-                                cx,
-                            ))
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .text_size(px(15.))
-                                    .child("Split PDF"),
-                            ),
-                    )
-                    .child(
-                        col()
-                            .gap(px(4.))
-                            .child(div().font_weight(FontWeight::MEDIUM).child("Split by"))
-                            .child(mode),
-                    )
-                    .when(selected == SplitMode::Count, |s| {
-                        s.child(input_field("Pages per file", &setup.count, c, true))
-                    })
-                    .when(selected == SplitMode::Size, |s| {
-                        s.child(input_field("Size (MiB)", &setup.size, c, false))
-                    })
-                    .when(manual, |s| {
-                        s.child(input_field("Page ranges", &setup.ranges, c, false))
-                    })
-                    .child(div().text_size(px(12.)).text_color(c.muted).child(status))
-                    .child(actions),
+                    .px(px(9.))
+                    .pb(px(12.))
+                    .gap(px(crate::ui::SECTION_GAP))
+                    .child(self.pdf_group("split-method", "Split by", rule, cx))
+                    .when(!manual, |s| {
+                        s.child(self.pdf_group(
+                            "split-setup",
+                            "Files and output",
+                            batch_options,
+                            cx,
+                        ))
+                    }),
             ))
+            .child(
+                col()
+                    .flex_none()
+                    .px(px(15.))
+                    .py(px(10.))
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(if invalid && !manual {
+                                c.danger
+                            } else {
+                                c.muted
+                            })
+                            .child(status),
+                    )
+                    .child(
+                        ui::action_button(
+                            "split-continue",
+                            if manual { "Continue" } else { "Split" },
+                            cx.listener(move |this, _, w, cx| {
+                                this.show_split_options(false, !manual, w, cx)
+                            }),
+                        )
+                        .enabled(!invalid && !setup.picking)
+                        .w_full()
+                        .h(px(32.))
+                        .px(px(12.))
+                        .primary()
+                        .child(if manual { "Continue" } else { "Split" }),
+                    ),
+            )
     }
 
     pub(crate) fn split_marks(&self, cx: &App) -> (bool, BTreeSet<usize>) {

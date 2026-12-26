@@ -2,11 +2,11 @@ use super::*;
 use crate::Block;
 use crate::tests::part;
 
-fn xml(text: &str) -> craft_xml::El {
-    craft_xml::parse(text.as_bytes()).expect("valid package XML")
+fn xml(text: &str) -> skaf_docs_xml::El {
+    skaf_docs_xml::parse(text.as_bytes()).expect("valid package XML")
 }
 
-fn relationship_target<'a>(rels: &'a craft_xml::El, id: &str) -> &'a str {
+fn relationship_target<'a>(rels: &'a skaf_docs_xml::El, id: &str) -> &'a str {
     rels.children("Relationship").find(|r| r.attr("Id") == Some(id)).and_then(|r| r.attr("Target")).expect("referenced relationship")
 }
 
@@ -411,8 +411,16 @@ fn pptx_table_cell_with_largest_font_stays_in_table_and_not_in_title() {
 
 #[test]
 fn pptx_opens_in_libreoffice() {
-    let p = sample_page();
-    let bytes = pptx(&[p], "LibreOffice Check");
+    let mut p = sample_page();
+    let mut png = std::io::Cursor::new(Vec::new());
+    image::RgbImage::from_pixel(2, 3, image::Rgb([5, 70, 160])).write_to(&mut png, image::ImageFormat::Png).unwrap();
+    p.images[0].bytes = png.into_inner().into();
+    let bytes = pptx(&[p], "Report & <Notes>\0");
+    let files = entries(&bytes);
+    let media = files.iter().find(|(name, _)| name == "ppt/media/image1.png").unwrap();
+    assert_eq!(image::load_from_memory(&media.1).unwrap().to_rgb8().get_pixel(1, 2).0, [5, 70, 160]);
+    let core = xml(&part(&bytes, "docProps/core.xml"));
+    assert_eq!(core.child_text("dc:title").as_deref(), Some("Report & <Notes>"));
     // A new folder of our own, never one left (or planted) at a guessable name.
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let dir = std::env::temp_dir().join(format!("skaf-pptx-lo-{}-{nanos:x}", std::process::id()));

@@ -33,6 +33,7 @@ impl Editor {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
         }
         match form {
+            Form::ChartData => return self.accept_chart_worksheet(w, cx),
             Form::Settings(_) => {
                 self.save_settings(w, cx);
                 return Ok(());

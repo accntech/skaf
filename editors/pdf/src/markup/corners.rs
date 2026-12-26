@@ -270,7 +270,7 @@ impl Inspector {
         col()
             .w_full()
             .gap(px(8.))
-            .child(self.number_row(Property::Radius, c, cx))
+            .child(self.number_row(Property::Radius, cx))
             .child(
                 ui::inspector::strip(c).children([(false, "Round"), (true, "Squircle")].map(
                     |(squircle, label)| {
@@ -299,6 +299,7 @@ impl Inspector {
                         .flex_1()
                         .min_w_0()
                         .px_0()
+                        .h(px(32.))
                         .justify_center()
                         .gap(px(5.))
                         .child(

@@ -7,7 +7,7 @@ pub(super) fn margins(
     index: usize,
     columns: &mut [table::RulerColumn],
 ) -> Option<[Spec; 2]> {
-    let focus = &tab.session.sel.focus;
+    let focus = &tab.session.sel.drag.end;
     let (path, row, selected) = focus.path.cell()?;
     let doc = &tab.session.doc;
     let table = doc.table(focus.story, &path)?;

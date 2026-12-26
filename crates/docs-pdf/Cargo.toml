@@ -1,0 +1,37 @@
+[package]
+name = "skaf-docs-pdf"
+version.workspace = true
+edition.workspace = true
+license = "MIT OR Apache-2.0"
+publish.workspace = true
+description = "Skaf Docs PDF export (Krilla): embedded font subsets with selectable text, links, outline, tagging"
+
+[lints]
+workspace = true
+
+[dependencies]
+skaf-docs-model.workspace = true
+skaf-docs-geom = { workspace = true, features = ["image"] }
+skaf-docs-fonts.workspace = true
+skaf-docs-layout.workspace = true
+skaf-docs-metafile = { path = "../docs-metafile" }
+kurbo = { version = "0.13", features = ["serde"] }
+image = { version = "0.25", default-features = false }
+thiserror.workspace = true
+log.workspace = true
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+krilla = { version = "=0.8.2", default-features = false, features = ["raster-images"] }
+write-fonts = { version = "=0.48.1", features = ["read"] }
+flate2.workspace = true
+
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+# The browser clock (`SystemTime::now()` panics on wasm32-unknown-unknown).
+js-sys = "0.3"
+
+[dev-dependencies]
+# Exercise the exported bytes with the original Hayro reader. Pin the
+# hayro-syntax 0.7.2 source so the workspace PDF editor patch does not
+# also replace the independent reader used by these tests.
+hayro-syntax = { git = "https://github.com/LaurenzV/hayro", rev = "34834627c0b4afa9c83c9b64d4d978b127030c77" }
+hayro-interpret = { git = "https://github.com/LaurenzV/hayro", rev = "34834627c0b4afa9c83c9b64d4d978b127030c77", default-features = false, features = ["embed-fonts"] }
+hayro-cmap = { git = "https://github.com/LaurenzV/hayro", rev = "34834627c0b4afa9c83c9b64d4d978b127030c77" }

@@ -1,7 +1,7 @@
 use serde_json::Value;
+use skaf_docs_engine::doc::{Style, StyleKind, props::ParaProps};
+use skaf_docs_engine::{CmdError, CmdResult, Session, cmd::para, doc::props::NumRef};
 use std::sync::Arc;
-use wordcraft_engine::doc::{Style, StyleKind, props::ParaProps};
-use wordcraft_engine::{CmdError, CmdResult, Session, cmd::para, doc::props::NumRef};
 
 /// Continue the chosen numbering instance, including its start overrides and
 /// marker formatting. Defining it again would change every list sharing it.
@@ -26,12 +26,9 @@ pub(super) fn use_list(session: &mut Session, params: &Value) -> CmdResult {
         let level = styles
             .resolve_para(props)
             .numbering
-            .filter(|n| n.num != 0 && numbering.level(num, n.level).is_some())
-            .map_or(0, |n| n.level);
-        props.numbering = Some(NumRef {
-            num,
-            level: chosen.unwrap_or(level),
-        });
+            .filter(|n| n.num() != 0 && numbering.level(num, n.level()).is_some())
+            .map_or(0, |n| n.level());
+        props.numbering = Some(NumRef::new(num, chosen.unwrap_or(level)));
         props.indent_left = None;
         props.indent_first = None;
         props.indent_left_chars = None;
@@ -73,7 +70,7 @@ pub(super) fn define_style(session: &mut Session, params: &Value) -> CmdResult {
         name: name.into(),
         kind: StyleKind::Numbering,
         para: ParaProps {
-            numbering: Some(NumRef { num, level: 0 }),
+            numbering: Some(NumRef::new(num, 0)),
             ..Default::default()
         },
         ..Default::default()
@@ -110,7 +107,7 @@ mod tests {
         s.run("list.use", &json!({"num":num}))?;
         let after = refs(&s.doc);
         assert_eq!(
-            after.map(|n| (n.unwrap().num, n.unwrap().level)),
+            after.map(|n| (n.unwrap().num(), n.unwrap().level())),
             [(num, 0), (num, 0), (num, 1)]
         );
         s.run("edit.undo", &json!({}))?;

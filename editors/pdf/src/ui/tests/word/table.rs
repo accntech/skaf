@@ -117,11 +117,24 @@ fn word_table_grid_previews_and_inserts_columns_first(cx: &mut TestAppContext) {
         assert_eq!(last.right() - first.left(), first.size.width * 10.);
         assert_eq!(last.bottom() - first.top(), first.size.height * 8.);
         assert!(last.bottom() < view.debug_bounds("word-table-custom").unwrap().top());
+        let end = view.debug_bounds("word-table-cell-10-6").unwrap();
+        view.simulate_mouse_move(end.center(), None, Modifiers::default());
+        draw(&mut view);
+        let range = view.debug_bounds("word-table-range").unwrap();
+        assert_eq!(range.origin, first.origin);
+        assert_eq!(range.bottom_right(), end.bottom_right());
+        assert!(view.debug_bounds("word-table-size-10-6").is_some());
     }
     let cell = view.debug_bounds("word-table-cell-3-2").unwrap();
     view.simulate_mouse_move(cell.center(), None, Modifiers::default());
     draw(&mut view);
     assert!(view.debug_bounds("word-table-size-3-2").is_some());
+    assert_eq!(
+        view.debug_bounds("word-table-range")
+            .unwrap()
+            .bottom_right(),
+        cell.bottom_right()
+    );
     assert_eq!(dimensions(&editor, &mut view), None);
     click(&mut view, "word-table-cell-3-2");
     assert_eq!(dimensions(&editor, &mut view), Some((3, 2)));
@@ -132,7 +145,17 @@ fn word_table_grid_previews_and_inserts_columns_first(cx: &mut TestAppContext) {
 #[gpui::test]
 fn word_table_keyboard_and_custom_dimensions(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
-    view.simulate_keystrokes("left up right down down enter");
+    view.simulate_keystrokes("left up right down down");
+    draw(&mut view);
+    assert_eq!(
+        view.debug_bounds("word-table-range")
+            .unwrap()
+            .bottom_right(),
+        view.debug_bounds("word-table-cell-2-3")
+            .unwrap()
+            .bottom_right()
+    );
+    view.simulate_keystrokes("enter");
     draw(&mut view);
     assert_eq!(dimensions(&editor, &mut view), Some((2, 3)));
     view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
@@ -149,6 +172,71 @@ fn word_table_keyboard_and_custom_dimensions(cx: &mut TestAppContext) {
     view.simulate_keystrokes("enter");
     draw(&mut view);
     assert_eq!(dimensions(&editor, &mut view), Some((11, 4)));
+}
+
+#[gpui::test]
+fn word_table_custom_size_updates_preview_and_preserves_selection(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.simulate_keystrokes("right right down");
+    draw(&mut view);
+    click(&mut view, "word-table-custom");
+    assert!(view.debug_bounds("word-table-custom-preview-3-2").is_some());
+    for width in [1100., 926., 390., 1100.] {
+        view.simulate_resize(size(px(width), px(740.)));
+        draw(&mut view);
+        let columns = view.debug_bounds("number-Columns").unwrap();
+        let rows = view.debug_bounds("number-Rows").unwrap();
+        let preview = view.debug_bounds("word-table-custom-preview-3-2").unwrap();
+        let insert = view.debug_bounds("word-table-insert").unwrap();
+        assert_eq!(columns.top(), rows.top());
+        assert!(columns.right() < rows.left());
+        assert_eq!(columns.left(), preview.left());
+        assert_eq!(rows.right(), preview.right());
+        assert_eq!(insert.right(), preview.right());
+        assert!(rows.bottom() < preview.top() && preview.bottom() < insert.top());
+        assert!(insert.right() < px(width));
+    }
+    click(&mut view, "Increase columns");
+    assert!(view.debug_bounds("word-table-custom-preview-4-2").is_some());
+    click(&mut view, "word-table-cancel");
+    assert!(view.debug_bounds("word-table-size-3-2").is_some());
+    view.simulate_keystrokes("right");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-table-size-4-2").is_some());
+    click(&mut view, "word-table-custom");
+    click(&mut view, "word-panel-back");
+    assert!(view.debug_bounds("word-table-grid").is_some());
+    assert_eq!(dimensions(&editor, &mut view), None);
+}
+
+#[gpui::test]
+fn word_table_custom_preview_limits_never_truncate_inserted_size(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    click(&mut view, "word-table-custom");
+    view.simulate_input("63");
+    view.simulate_keystrokes("tab");
+    view.simulate_input("1000");
+    draw(&mut view);
+    assert!(
+        view.debug_bounds("word-table-custom-preview-63-1000")
+            .is_some()
+    );
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("1001");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-table-custom-invalid").is_some());
+    click(&mut view, "word-table-insert");
+    assert_eq!(dimensions(&editor, &mut view), None);
+    click(&mut view, "number-input-Rows");
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("13");
+    draw(&mut view);
+    assert!(
+        view.debug_bounds("word-table-custom-preview-63-13")
+            .is_some()
+    );
+    click(&mut view, "word-table-insert");
+    assert_eq!(dimensions(&editor, &mut view), Some((63, 13)));
 }
 
 #[gpui::test]
@@ -193,7 +281,7 @@ fn word_table_draw_previews_cancels_and_commits(cx: &mut TestAppContext) {
 fn word_table_draw_only_previews_and_commits_lines_that_split_cells(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-2-2");
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     choose_menu_with_keys(&mut view, "word-table-border-line", "down down enter");
     choose_table_tool(&mut view, "Draw");
     let (center, next) = view.update(|_, cx| {
@@ -231,9 +319,9 @@ fn word_table_draw_only_previews_and_commits_lines_that_split_cells(cx: &mut Tes
                 let table = session.doc.body.iter().find_map(|b| b.as_table()).unwrap();
                 let borders = table.rows[0].cells[0].props.borders.unwrap();
                 let edge = if extent == across {
-                    borders.bottom
+                    borders.outer[2]
                 } else {
-                    borders.right
+                    borders.outer[1]
                 };
                 assert_eq!(
                     edge.unwrap().style,
@@ -255,7 +343,7 @@ pub(super) fn populate(session: &mut skaf_docs::Session, dark: bool, style: &str
     session
         .run("insert.table", &json!({"cols":3, "rows":5, "style":style}))
         .unwrap();
-    let (path, ..) = session.sel.focus.path.cell().unwrap();
+    let (path, ..) = session.sel.drag.end.path.cell().unwrap();
     for (r, values) in [
         ["Location", "Elevation", "Conditions"],
         ["North gate", "1,280 m", "Clear"],
@@ -300,7 +388,7 @@ fn word_table_edge_buttons_apply_individual_borders(cx: &mut TestAppContext) {
     click(&mut view, "word-table-cell-2-2");
     view.simulate_resize(size(px(1100.), px(900.)));
     draw(&mut view);
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     for (index, id) in [
         "word-table-top",
         "word-table-bottom",
@@ -314,11 +402,16 @@ fn word_table_edge_buttons_apply_individual_borders(cx: &mut TestAppContext) {
         click(&mut view, id);
         view.update(|_, cx| {
             let session = &editor.read(cx).word().unwrap().session;
-            let (path, ..) = session.sel.focus.path.cell().unwrap();
+            let (path, ..) = session.sel.drag.end.path.cell().unwrap();
             let table = session.doc.table(StoryRef::Body, &path).unwrap();
             let borders = table.props.borders.unwrap();
-            let visible = [borders.top, borders.bottom, borders.left, borders.right]
-                .map(|side| side.is_some_and(|line| line.is_visible()));
+            let visible = [
+                borders.outer[0],
+                borders.outer[2],
+                borders.outer[3],
+                borders.outer[1],
+            ]
+            .map(|side| side.is_some_and(|line| line.is_visible()));
             assert_eq!(visible, std::array::from_fn(|i| i == index), "{id}");
         });
     }
@@ -353,7 +446,7 @@ fn word_table_style_preview_and_popup_stay_compact(cx: &mut TestAppContext) {
         click(&mut view, "word-table-style");
         let popup = view.debug_bounds("menu-panel").unwrap();
         assert_eq!(popup.left(), trigger.left());
-        assert!(popup.size.width < trigger.size.width);
+        assert_eq!(popup.right(), trigger.right());
 
         view.simulate_mouse_move(popup.center(), None, Modifiers::default());
         draw(&mut view);
@@ -394,7 +487,7 @@ fn word_table_click_formats_the_active_cell_and_restores_the_previous_panel(
     click(&mut view, "word-table-Middle");
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        let (path, r, c) = session.sel.focus.path.cell().unwrap();
+        let (path, r, c) = session.sel.drag.end.path.cell().unwrap();
         assert_eq!((r, c), (1, 2));
         let table = session.doc.table(StoryRef::Body, &path).unwrap();
         assert_eq!(table.props.style.as_deref(), Some("GridTable4AccentBlue"));
@@ -406,7 +499,7 @@ fn word_table_click_formats_the_active_cell_and_restores_the_previous_panel(
             skaf_docs::doc::props::Align::Right
         );
         assert!(table.rows[0].cells[0].props.shading.is_none());
-        assert!(!table.props.borders.unwrap().between.unwrap().is_visible());
+        assert!(!table.props.borders.unwrap().seams[0].unwrap().is_visible());
     });
     click(&mut view, "word-table-insert");
     view.simulate_keystrokes("down down enter");
@@ -436,7 +529,7 @@ fn word_table_click_formats_the_active_cell_and_restores_the_previous_panel(
 fn word_table_tab_indicator_reverses_and_respects_reduced_motion(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-2");
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     view.update(|_, cx| cx.set_reduce_motion(false));
     draw(&mut view);
 
@@ -605,7 +698,7 @@ fn word_table_ruler_separates_cell_margins_from_indents_and_column_borders(
     let current = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             let session = &editor.read(cx).word().unwrap().session;
-            let (path, row, col) = session.sel.focus.path.cell().unwrap();
+            let (path, row, col) = session.sel.drag.end.path.cell().unwrap();
             assert_eq!((row, col), (0, 1));
             let table = session.doc.table(StoryRef::Body, &path).unwrap();
             let margins = skaf_docs::layout::cell_margins(&session.doc, table, row, col);
@@ -707,7 +800,7 @@ fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext)
     view.update(|_, cx| {
         let s = &editor.read(cx).word().unwrap().session;
         assert!(s.cell_range().is_none());
-        assert_eq!(s.sel.focus.off, 5);
+        assert_eq!(s.sel.drag.end.off, 5);
     });
 }
 
@@ -737,7 +830,7 @@ fn word_table_cursor_follows_tool_switches_and_escape(cx: &mut TestAppContext) {
 fn word_table_painter_previews_the_selected_pen_on_both_axes(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-2-2");
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     for (id, keys) in [
         ("word-table-border-line", "up up up enter"),   // Double
         ("word-table-border-weight", "up up up enter"), // 3 pt
@@ -835,47 +928,12 @@ fn word_table_painter_follows_the_drag_direction_at_intersections(cx: &mut TestA
         let doc = &editor.read(cx).word().unwrap().session.doc;
         let table = doc.body.iter().find_map(|b| b.as_table()).unwrap();
         for row in &table.rows {
-            assert!(
-                row.cells[0]
-                    .props
-                    .borders
-                    .unwrap_or_default()
-                    .right
-                    .is_none()
-            );
-            assert!(
-                row.cells[1]
-                    .props
-                    .borders
-                    .unwrap_or_default()
-                    .left
-                    .is_none()
-            );
+            assert!(row.cells[0].props.borders.unwrap_or_default().outer[1].is_none());
+            assert!(row.cells[1].props.borders.unwrap_or_default().outer[3].is_none());
         }
-        assert!(
-            table.rows[0].cells[0]
-                .props
-                .borders
-                .unwrap()
-                .bottom
-                .is_some()
-        );
-        assert!(
-            table.rows[0].cells[1]
-                .props
-                .borders
-                .unwrap()
-                .bottom
-                .is_some()
-        );
-        assert!(
-            table.rows[1].cells[1]
-                .props
-                .borders
-                .unwrap()
-                .right
-                .is_some()
-        );
+        assert!(table.rows[0].cells[0].props.borders.unwrap().outer[2].is_some());
+        assert!(table.rows[0].cells[1].props.borders.unwrap().outer[2].is_some());
+        assert!(table.rows[1].cells[1].props.borders.unwrap().outer[1].is_some());
     });
 }
 
@@ -922,8 +980,8 @@ fn word_table_pens_drag_across_borders_and_undo_one_stroke(cx: &mut TestAppConte
             if tool == "Eraser" {
                 assert_eq!(row.cells.len(), 1);
             } else {
-                assert!(row.cells[0].props.borders.unwrap().right.is_some());
-                assert!(row.cells[1].props.borders.unwrap().left.is_some());
+                assert!(row.cells[0].props.borders.unwrap().outer[1].is_some());
+                assert!(row.cells[1].props.borders.unwrap().outer[3].is_some());
             }
         }
         view.simulate_mouse_move(first, None, mods);
@@ -966,7 +1024,7 @@ fn word_table_gridlines_paint_and_erase_on_the_page(cx: &mut TestAppContext) {
             view.update(|_, cx| {
                 let s = &editor.read(cx).word().unwrap().session;
                 let t = s.doc.body.iter().find_map(|b| b.as_table()).unwrap();
-                assert!(t.rows[0].cells[0].props.borders.unwrap().right.is_some());
+                assert!(t.rows[0].cells[0].props.borders.unwrap().outer[1].is_some());
             });
         }
         undo(&editor, &mut view);
@@ -975,10 +1033,42 @@ fn word_table_gridlines_paint_and_erase_on_the_page(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_table_sections_preserve_state_and_follow_cell_selection(cx: &mut TestAppContext) {
+    let (_, mut view) = open(cx);
+    click(&mut view, "word-table-cell-3-2");
+    choose_table_tool(&mut view, "Table Format");
+    assert!(
+        view.debug_bounds("word-table-section-Table borders")
+            .is_some()
+    );
+    assert!(view.debug_bounds("bandedRows").is_none());
+    click(&mut view, "word-table-section-Style options");
+    assert!(view.debug_bounds("bandedRows").is_some());
+    click(&mut view, "word-table-Yellow");
+    click(&mut view, "word-table-section-Table style");
+    assert!(view.debug_bounds("word-table-style").is_none());
+    click(&mut view, "word-table-layout-tab");
+    click(&mut view, "word-table-section-Cell size");
+    choose_menu_with_keys(&mut view, "word-table-select", "down down enter");
+    click(&mut view, "word-table-appearance-tab");
+    assert!(view.debug_bounds("bandedRows").is_some());
+    assert!(view.debug_bounds("word-table-style").is_none());
+    assert!(
+        view.debug_bounds("word-table-section-Cell borders")
+            .is_some()
+    );
+    assert!(view.debug_bounds("word-table-fill-mixed").is_some());
+    click(&mut view, "word-table-Blue");
+    assert!(view.debug_bounds("word-table-fill").is_some());
+    click(&mut view, "word-table-layout-tab");
+    assert!(view.debug_bounds("word-table-measure-0").is_none());
+}
+
+#[gpui::test]
 fn word_table_layout_selects_cells_from_quick_actions(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-2");
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     click(&mut view, "word-table-layout-tab");
     let select = view.debug_bounds("word-table-select").unwrap();
     let insert = view.debug_bounds("word-table-insert").unwrap();
@@ -1009,9 +1099,9 @@ fn word_table_layout_discloses_split_and_data_controls(cx: &mut TestAppContext) 
     click(&mut view, "word-table-cell-3-2");
     view.simulate_resize(size(px(1100.), px(1200.)));
     draw(&mut view);
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     click(&mut view, "word-table-layout-tab");
-    let header = view.debug_bounds("word-table-section-Table").unwrap();
+    let header = view.debug_bounds("word-table-section-Transform").unwrap();
     for id in [
         "word-table-section-Cell alignment",
         "word-table-section-Advanced",
@@ -1059,7 +1149,7 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
     });
     view.simulate_resize(size(px(1200.), px(1720.)));
     draw(&mut view);
-    choose_table_tool(&mut view, "Table properties");
+    choose_table_tool(&mut view, "Table Format");
     click(&mut view, "word-table-layout-tab");
     assert!(view.debug_bounds("word-table-measure-8").is_none());
     click(&mut view, "word-table-section-Advanced");
@@ -1081,7 +1171,7 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
     }
     view.update(|_, cx| {
         let s = &editor.read(cx).word().unwrap().session;
-        let (path, r, c) = s.sel.focus.path.cell().unwrap();
+        let (path, r, c) = s.sel.drag.end.path.cell().unwrap();
         let table = s.doc.table(StoryRef::Body, &path).unwrap();
         assert!((table.rows[r].props.height.unwrap() - 36.).abs() < 0.001);
         assert_eq!(table.grid[c], 144.);
@@ -1095,7 +1185,7 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
     undo(&editor, &mut view);
     view.update(|_, cx| {
         let s = &editor.read(cx).word().unwrap().session;
-        let (path, r, c) = s.sel.focus.path.cell().unwrap();
+        let (path, r, c) = s.sel.drag.end.path.cell().unwrap();
         let table = s.doc.table(StoryRef::Body, &path).unwrap();
         assert!((table.rows[r].props.height.unwrap() - 36.).abs() < 0.001);
         assert_ne!(table.grid[c], 144.);

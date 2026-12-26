@@ -108,12 +108,14 @@ pub(super) fn range_pages(
     pdf::select_pages(labels.len(), Some(range), &labels, subset, reverse)
 }
 
+pub(super) const SCALE_RANGE: std::ops::RangeInclusive<f64> = 1. ..=6400.;
+
 fn scale(value: &str, field: Field) -> Result<f64, PlanError> {
     value
         .trim()
         .parse::<f64>()
         .ok()
-        .filter(|n| (1.0..=6400.).contains(n))
+        .filter(|n| SCALE_RANGE.contains(n))
         .ok_or_else(|| PlanError::Field(field, "Enter a scale from 1 to 6,400%.".into()))
 }
 

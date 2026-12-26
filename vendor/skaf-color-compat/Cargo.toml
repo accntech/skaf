@@ -1,0 +1,10 @@
+[package]
+name = "craft-color"
+version = "0.1.0"
+edition = "2024"
+description = "PQ and HLG transfer functions for Skaf image codecs"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

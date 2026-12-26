@@ -11,15 +11,14 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
-craft-markdown.workspace = true
-craft-rtf = { workspace = true, features = ["doc"] }
-craft-wordmodel.workspace = true
-craft-docx.workspace = true
-craft-html = { workspace = true, features = ["standalone"] }
+base64 = "0.23"
+skaf-docs-rtf = { path = "../docs-rtf" }
+skaf-docs-reader-model.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
-craft-pptx.workspace = true
-craft-zip.workspace = true
+skaf-docs-archive = { path = "../docs-archive" }
+skaf-docs-xml = { version = "0.1.0", path = "../docs-xml" }
+skaf-docs-docx.workspace = true
 
 [dev-dependencies]
-craft-xml.workspace = true
 flate2.workspace = true
+skaf-docs-model.workspace = true

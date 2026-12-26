@@ -239,7 +239,7 @@ fn add_image_is_the_only_image_button_in_the_toolbar_and_inspector(cx: &mut Test
         };
         assert!(view.debug_bounds("edit-images").is_none());
         let mut right = px(0.);
-        for id in [preceding, "add-image", "search", "save"] {
+        for id in [preceding, "add-image", "search", "tools"] {
             let button = view
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
@@ -541,16 +541,13 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
         }
         assert!(view.debug_bounds("open").is_none(), "{width}px");
         button_state(&mut view, "Find");
-        for id in ["search", "save"] {
-            let button = view.debug_bounds(id).unwrap();
-            if let Some(expected) = find_width {
-                assert_eq!(button.size.width, px(expected), "{id} at {width}px");
-            } else {
-                assert!(button.size.width > px(32.), "{id} at {width}px");
-            }
+        let find = view.debug_bounds("search").unwrap();
+        if let Some(expected) = find_width {
+            assert_eq!(find.size.width, px(expected), "Find at {width}px");
+        } else {
+            assert!(find.size.width > px(32.), "Find at {width}px");
         }
         assert_eq!(view.debug_bounds("add-image").is_some(), width >= 412.);
-        assert_eq!(view.debug_bounds("print").is_some(), width >= 1040.);
         if more.is_none() {
             let qr = view.debug_bounds("Add or edit QR code  Q").unwrap();
             let sign = view
@@ -578,7 +575,7 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
     view.simulate_resize(size(px(411.), px(760.)));
     draw(&mut view);
     click(&mut view, "more-tools");
-    button_state(&mut view, "Add image…");
+    button_state(&mut view, "Add image");
     view.simulate_keystrokes("escape");
     draw(&mut view);
     view.simulate_resize(size(px(412.), px(760.)));
@@ -785,13 +782,15 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
         let mut right = px(0.);
         for id in [
             "home",
+            "print",
+            "save",
             "titlebar-document",
             "commands",
             "titlebar-focus",
             "theme",
             "titlebar-settings",
         ] {
-            if width < 520. && !matches!(id, "home" | "titlebar-document" | "commands") {
+            if width < 520. && matches!(id, "titlebar-focus" | "theme" | "titlebar-settings") {
                 continue;
             }
             let bounds = view
@@ -804,6 +803,9 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
                     && bounds.bottom() < px(skaf_ui::chrome::TITLEBAR_HEIGHT),
                 "{id} at {width}: {bounds:?}"
             );
+            if matches!(id, "home" | "print" | "save") {
+                assert_eq!(bounds.size, size(px(32.), px(32.)), "{id} at {width}px");
+            }
             if id == "titlebar-document" {
                 assert!(bounds.size.width >= px(80.), "{width}: {bounds:?}");
                 if width >= 1120. {

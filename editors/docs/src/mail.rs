@@ -2,13 +2,13 @@
 //! saved template. Finishing in a separate session preserves the source history.
 use anyhow::{Context, Result, ensure};
 use serde_json::json;
-use std::path::Path;
-use wordcraft_engine::{
+use skaf_docs_engine::{
     Session,
     cmd::mailings::{MAX_TEXT_BYTES, MergeState},
     doc::Document,
     io,
 };
+use std::path::Path;
 
 pub fn read_recipients(path: &Path) -> Result<MergeState> {
     let bytes = io::read_regular_file_within(path, MAX_TEXT_BYTES as u64)

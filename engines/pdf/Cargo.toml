@@ -10,8 +10,6 @@ workspace = true
 
 [dependencies]
 craft-pdf.workspace = true
-craft-docpath.workspace = true
-craft-font-catalog.workspace = true
 craft-image-codecs.workspace = true
 # Use the upstream release tag so Craft and Boa can keep their registry ICU 2.3 data.
 icu_properties = { version = "2.4.0", git = "https://github.com/unicode-org/icu4x", tag = "icu@2.4.0" }
@@ -43,6 +41,7 @@ skaf-xfdf.workspace = true
 thiserror = "2"
 unicode-segmentation = "1.13"
 url = "2.5"
+quick-xml = "0.42"
 
 [dev-dependencies]
 craft-cms.workspace = true

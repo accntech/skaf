@@ -7,7 +7,7 @@ use crate::{
     as_html::{allowed, language_tag},
     layout::{Item, body_size, items, reading_order},
 };
-use craft_wordmodel::{
+use skaf_docs_reader_model::{
     self as wm, CharProps, Document, InlineObject, ParaProps, Paragraph, PartKind, Rgb, SectionProps, Style, StyleSheet, TextColor,
 };
 use std::sync::Arc;
@@ -27,7 +27,7 @@ fn text(p: &mut Paragraph, s: &str, size: f64, bold: bool, italic: bool, color: 
         size: Some(pts),
         bold: Some(bold),
         italic: Some(italic),
-        color: (r | g | b != 0).then_some(TextColor::Rgb(Rgb(r, g, b))),
+        color: (r | g | b != 0).then_some(TextColor::explicit(Rgb(r, g, b))),
         ..Default::default()
     };
     if s.chars().all(|c| c != '\r' && allowed(c)) {
@@ -97,9 +97,11 @@ pub(crate) fn table(t: &Table) -> wm::Table {
             ((end - x).clamp(20., 1584.) * 20.).round() as f32 / 20.
         })
         .collect();
-    let line = |enabled| Some(if enabled { Border { style: BorderStyle::Single, width: 0.5, ..Default::default() } } else { Border::default() });
+    let line = |enabled| {
+        Some(if enabled { Border { style: BorderStyle::Single, metrics: From::from((0.5, 0.)), ..Default::default() } } else { Border::default() })
+    };
     let [top, left, bottom, right] = t.ruled.unwrap_or_default().map(line);
-    let borders = Borders { top, bottom, left, right, between: line(t.ruled.is_some()), inside_v: line(t.ruled.is_some()) };
+    let borders = Borders { outer: [top, right, bottom, left], seams: [line(t.ruled.is_some()), line(t.ruled.is_some())] };
     let props = TableProps { borders: Some(borders), ..Default::default() };
     let mut rows = Vec::with_capacity(t.rows.len());
     for src in &t.rows {
@@ -191,7 +193,7 @@ struct Output {
 }
 fn minimal() -> Paragraph {
     let mut p = Paragraph::new();
-    p.props.line_spacing = Some(LineSpacing::Exactly(1.));
+    p.props.line_spacing = Some(LineSpacing::fixed(1.));
     p.props.space_before = Some(0.);
     p.props.space_after = Some(0.);
     p
@@ -219,7 +221,8 @@ impl Output {
         let mut objects = minimal();
         let layer = |i: usize| u32::try_from(i).unwrap_or(u32::MAX).min(999_999);
         let location = |rect: [f64; 4], angle: f64, z: u32, w: f32, h: f32| {
-            let [l, b, r, t] = rect;
+            // Never put a non-finite pen offset into a DrawingML frame.
+            let [l, b, r, t] = rect.map(|v| if v.is_finite() { v.clamp(-78740., 78740.) } else { 0. });
             let x = ((l + r) * 0.5 - f64::from(w) * 0.5).clamp(-78740., 78740.) as f32;
             let y = (f64::from(sec.page_h) - (b + t) * 0.5 - f64::from(h) * 0.5).clamp(-78740., 78740.) as f32;
             let rot = if angle.is_finite() { (-angle).rem_euclid(360.) as f32 } else { 0. };
@@ -284,10 +287,10 @@ impl Output {
             let p = match entry {
                 Item::PageBreak => continue,
                 Item::Table(t) => {
-                    if matches!(self.file.body.last().map(Arc::as_ref), Some(wm::Block::Table(_))) {
+                    if matches!(self.file.body.last().map(Arc::as_ref), Some(wm::Block::Grid(_))) {
                         self.file.body.push(wm::para_block(Paragraph::new()));
                     }
-                    self.file.body.push(Arc::new(wm::Block::Table(table(&t))));
+                    self.file.body.push(Arc::new(wm::Block::Grid(table(&t))));
                     continue;
                 }
                 Item::Para(runs, n) => {

@@ -42,7 +42,7 @@ fn kind(doc: &WordDocument, id: u32) -> Option<NoteKind> {
 }
 
 pub(super) fn note_story(doc: &WordDocument, story: StoryRef) -> Option<u32> {
-    let StoryRef::Part(id) = story else {
+    let StoryRef(Some(id)) = story else {
         return None;
     };
     kind(doc, id).map(|_| id)
@@ -171,7 +171,7 @@ pub(super) fn entries(tab: &WordTab, layout: &DocLayout) -> Vec<Entry> {
     references(doc, layout)
         .filter(|(_, marker)| seen.insert(marker.id))
         .map(|(page, marker)| {
-            let text = doc.shown_text(StoryRef::Part(marker.id));
+            let text = doc.shown_text(StoryRef::part(marker.id));
             let preview: String = text.trim().chars().take(160).collect();
             Entry {
                 id: marker.id,
@@ -273,7 +273,7 @@ impl Editor {
         if kind(doc, id).is_none() {
             return;
         }
-        let mut pos = doc.start_of(StoryRef::Part(id));
+        let mut pos = doc.start_of(StoryRef::part(id));
         if let Some(para) = doc.para_at(&pos)
             && matches!(para.object_at(pos.off), Some(skaf_docs::doc::para::InlineObject::NoteRef { id: mark, .. }) if *mark == id)
         {

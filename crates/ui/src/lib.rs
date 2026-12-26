@@ -8,9 +8,11 @@
 mod backdrop;
 mod button;
 mod checkbox;
+pub mod choice;
 pub mod chrome;
 pub mod color;
 mod control;
+pub mod dialog;
 mod field;
 pub mod home;
 mod icons;
@@ -31,13 +33,13 @@ pub use backdrop::dialog_backdrop;
 pub use button::{Button, action_button, tooltip};
 pub use checkbox::Checkbox;
 pub use control::{Control, control, reveal_focused};
-pub use field::{FIELD_GUTTER, digits_only, field, input_height, numeric_input};
+pub use field::{FIELD_GUTTER, digits_only, field, grid_field, input_height, numeric_input};
 pub use gpui_component::{
     Root, init,
     input::{Input, InputState},
 };
 pub use icons::{RECTANGLE_TOOL, SolarIcons};
-pub use number::{NumberControl, NumberStyle};
+pub use number::NumberControl;
 pub use raster::{raster, raster_bgra};
 pub use scroll::{ScrollArea, ScrollMotion, smooth_scroll, smooth_scroll_with};
 pub use theme::{Colors, palette};
@@ -65,7 +67,10 @@ pub fn move_handle(moving: bool) -> gpui_component::Icon {
     } else {
         (white(), blue)
     };
-    icon("move", 14.).rounded_full().bg(fill).text_color(ink)
+    icon("drag-handle", 14.)
+        .rounded_full()
+        .bg(fill)
+        .text_color(ink)
 }
 
 pub fn row() -> Div {

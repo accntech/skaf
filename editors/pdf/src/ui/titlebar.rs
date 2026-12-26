@@ -33,19 +33,33 @@ impl Editor {
         } else {
             Some(
                 btn("home", "house", "Home", Command::Home, cx)
-                    .when(compact, |b| b.w(px(TOUCH_TARGET))),
+                    .when(compact && combine, |b| b.w(px(TOUCH_TARGET))),
             )
         };
         let bar = chrome::titlebar(compact, window, c)
             .capture_any_mouse_down(cx.listener(Self::keep_text_caret));
-        let side = || {
-            row()
-                .h_full()
-                .flex_1()
-                .gap(px(if compact { 4. } else { 8. }))
+        let gap = if phone && title.is_some() {
+            0.
+        } else if compact {
+            4.
+        } else {
+            8.
         };
+        let side = || row().h_full().flex_1().gap(px(gap));
         let left = side()
             .children(navigation)
+            .when(title.is_some(), |bar| {
+                let (print_id, save_id) = if document.is_some() {
+                    ("print", "save")
+                } else {
+                    ("word-print", "word-save")
+                };
+                bar.child(
+                    btn(print_id, "printer", "Print", Command::Ask(Form::Print), cx)
+                        .enabled(document.is_some()),
+                )
+                .child(btn(save_id, "save", "Save", Command::Save(false), cx))
+            })
             .when(combine && !compact, |s| s.child(rule(c)))
             .when(combine, |bar| {
                 let mut tabs = self.ordered_tabs();
@@ -107,8 +121,8 @@ impl Editor {
             })
             .child(chrome::drag_region(compact && combine).min_w(px(8.)));
         let right = side()
-            .when(title.is_none(), |s| s.flex_none())
-            .when(title.is_some(), |s| {
+            .when(phone || title.is_none(), |s| s.flex_none())
+            .when(!phone && title.is_some(), |s| {
                 // Balance the native controls so the title lines up with the picker.
                 s.flex_basis(chrome::titlebar_inset(compact, window))
                     .child(chrome::drag_region(false).min_w(px(8.)))
@@ -152,7 +166,7 @@ impl Editor {
                         Command::Ask(Form::Commands),
                         cx,
                     )
-                    .w(px(TOUCH_TARGET)),
+                    .when(!phone || title.is_none(), |b| b.w(px(TOUCH_TARGET))),
                 )
             })
             .when(!phone && document.is_some(), |s| {

@@ -28,10 +28,8 @@ fn word_footnote_preserves_selection_and_returns_to_the_reference(cx: &mut TestA
         w.activate_window();
         editor.update(cx, |editor, _| {
             let tab = editor.word_mut().unwrap();
-            tab.session.set_selection(Selection {
-                anchor: Pos::body(0, 5),
-                focus: Pos::body(0, 0),
-            });
+            tab.session
+                .set_selection(Selection::new(Pos::body(0, 5), Pos::body(0, 0)));
             tab.session.doc.plain_text(StoryRef::Body)
         })
     });
@@ -46,7 +44,7 @@ fn word_footnote_preserves_selection_and_returns_to_the_reference(cx: &mut TestA
         else {
             panic!("selected text should be followed by a reference");
         };
-        assert_eq!(session.story(), StoryRef::Part(*id));
+        assert_eq!(session.story(), StoryRef::part(*id));
         *id
     });
     view.simulate_input("Field log.");
@@ -55,9 +53,9 @@ fn word_footnote_preserves_selection_and_returns_to_the_reference(cx: &mut TestA
     click(&mut view, "word-note-back-to-reference");
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        assert_eq!(session.sel.focus, Pos::body(0, 5 + OBJ.len_utf8()));
+        assert_eq!(session.sel.drag.end, Pos::body(0, 5 + OBJ.len_utf8()));
         assert_eq!(
-            session.doc.plain_text(StoryRef::Part(id)).trim(),
+            session.doc.plain_text(StoryRef::part(id)).trim(),
             "Field log."
         );
     });
@@ -69,7 +67,7 @@ fn word_footnote_preserves_selection_and_returns_to_the_reference(cx: &mut TestA
     view.update(|_, cx| {
         assert_eq!(
             editor.read(cx).word().unwrap().session.story(),
-            StoryRef::Part(id)
+            StoryRef::part(id)
         )
     });
     view.simulate_click(body_caret + point(px(8.), px(0.)), Modifiers::default());
@@ -85,7 +83,7 @@ fn word_footnote_preserves_selection_and_returns_to_the_reference(cx: &mut TestA
     view.update(|_, cx| {
         assert_eq!(
             editor.read(cx).word().unwrap().session.story(),
-            StoryRef::Part(id)
+            StoryRef::part(id)
         )
     });
 }
@@ -108,7 +106,7 @@ fn word_endnote_reveals_its_reference_on_another_page(cx: &mut TestAppContext) {
     click(&mut view, "word-insert-endnote");
     let id = view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        let StoryRef::Part(id) = session.story() else {
+        let StoryRef(Some(id)) = session.story() else {
             panic!("expected an endnote")
         };
         assert!(session.page_hint >= 2);
@@ -117,13 +115,13 @@ fn word_endnote_reveals_its_reference_on_another_page(cx: &mut TestAppContext) {
     click(&mut view, "word-note-back-to-reference");
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        assert_eq!(session.sel.focus, Pos::body(0, 5 + OBJ.len_utf8()));
+        assert_eq!(session.sel.drag.end, Pos::body(0, 5 + OBJ.len_utf8()));
         assert_eq!(session.page_hint, 0);
     });
     click(&mut view, "word-note-entry-1");
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        assert_eq!(session.story(), StoryRef::Part(id));
+        assert_eq!(session.story(), StoryRef::part(id));
         assert!(session.page_hint >= 2);
     });
 }
@@ -155,7 +153,7 @@ fn word_notes_keep_return_available_when_the_compact_drawer_closes(cx: &mut Test
     click(&mut view, "word-insert-footnote");
     let reference_end = view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        let StoryRef::Part(note) = session.story() else {
+        let StoryRef(Some(note)) = session.story() else {
             panic!("inserting should move the caret into the note");
         };
         session
@@ -175,6 +173,6 @@ fn word_notes_keep_return_available_when_the_compact_drawer_closes(cx: &mut Test
     assert!(view.debug_bounds("word-canvas-note-back").is_none());
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
-        assert_eq!(session.sel.focus, Pos::body(0, reference_end));
+        assert_eq!(session.sel.drag.end, Pos::body(0, reference_end));
     });
 }

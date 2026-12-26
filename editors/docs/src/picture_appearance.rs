@@ -7,16 +7,16 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::sync::{Arc, LazyLock};
-use wordcraft_engine::{
+use skaf_docs_engine::{
     CmdError, CmdResult, CommandSpec, Registry,
     cmd::objects::{
         crop_frame_offset, cropped_original_size, each_picture, edit_obj, selected,
         size_with_original,
     },
 };
+use std::sync::{Arc, LazyLock};
 
-mod bitmap;
+pub(crate) mod bitmap;
 
 const EFFECT: &str = "picture.effects";
 const RESET: &str = "picture.reset";
@@ -185,7 +185,7 @@ impl Look {
                     .and_then(crate::doc::Rgb::parse)
                     .unwrap_or(crate::doc::Rgb::BLACK);
                 self.appearance.border_color = [color.0, color.1, color.2];
-                self.appearance.border_width = wordcraft_engine::p::u64(params, "width")
+                self.appearance.border_width = skaf_docs_engine::p::u64(params, "width")
                     .unwrap_or(4)
                     .clamp(1, 200) as u16;
             }
@@ -269,7 +269,7 @@ pub struct LookJob {
     doc: Document,
     selection: Selection,
     originals: std::collections::HashMap<String, String>,
-    picture_looks: std::collections::HashMap<String, wordcraft_engine::cmd::objects::PictureLook>,
+    picture_looks: std::collections::HashMap<String, skaf_docs_engine::cmd::objects::PictureLook>,
     look: Look,
 }
 
@@ -346,10 +346,7 @@ fn sample_picture(bytes: Vec<u8>, (width, height): (u32, u32)) -> Result<Session
     let start = Pos::body(0, 0);
     let end = doc.insert_object(&start, object, &Default::default())?;
     let mut sample = Session::new(doc);
-    sample.set_selection(Selection {
-        anchor: start,
-        focus: end,
-    });
+    sample.set_selection(Selection::new(start, end));
     Ok(sample)
 }
 
@@ -394,7 +391,7 @@ pub(super) fn install(commands: &mut Vec<CommandSpec>) {
 }
 
 fn native(session: &mut Session, id: &str, params: &Value) -> CmdResult {
-    static REGISTRY: LazyLock<Registry> = LazyLock::new(wordcraft_engine::cmd::registry);
+    static REGISTRY: LazyLock<Registry> = LazyLock::new(skaf_docs_engine::cmd::registry);
     let command = REGISTRY
         .get(id)
         .ok_or_else(|| fail("Picture command is unavailable."))?;
@@ -656,6 +653,7 @@ impl Picture {
         reset: bool,
     ) -> CmdResult {
         let previous = std::cell::Cell::new(None);
+        let locked = crate::drawing::is_locked(session, &self.pos);
         let object = edit_obj(session, &self.pos, |object| {
             let InlineObject::Image {
                 media,
@@ -692,11 +690,16 @@ impl Picture {
             let (left, right, x) = axis(0, w, self.old_size.0, size.0, float.flip_h);
             let (top, bottom, y) = axis(1, h, self.old_size.1, size.1, float.flip_v);
             *crop = [left, top, right, bottom];
-            crop_frame_offset(
-                float,
-                [x, y],
-                [*w - original_size[0], *h - original_size[1]],
-            );
+            if locked {
+                // Padding and reset can change the bitmap, but the locked frame stays put.
+                [*w, *h] = original_size;
+            } else {
+                crop_frame_offset(
+                    float,
+                    [x, y],
+                    [*w - original_size[0], *h - original_size[1]],
+                );
+            }
             if reset {
                 *fx = Default::default();
             }
@@ -867,6 +870,66 @@ mod tests {
     }
 
     #[test]
+    fn picture_lock_preserves_frame_through_styling_reset_and_reopen() -> anyhow::Result<()> {
+        use crate::{Storage, drawing, editor_session};
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes).write_image(
+            &vec![255; 96 * 72 * 4],
+            96,
+            72,
+            ExtendedColorType::Rgba8,
+        )?;
+        let sample = sample_picture(bytes, (96, 72))?;
+        let mut s = editor_session(sample.doc);
+        s.set_selection(sample.sel);
+        s.run(
+            "arrange.bounds",
+            &json!({"x":120,"y":175,"width":192,"height":144}),
+        )?;
+        s.run(drawing::LOCK_POSITION, &json!({"locked":true}))?;
+        let frame = |s: &mut Session| {
+            let (pos, _) = object_selection(s).unwrap();
+            assert!(drawing::is_locked(s, &pos));
+            let r = s.layout().object(&pos, 0).unwrap().rect;
+            [r.x, r.y, r.w, r.h]
+        };
+        let expected = [120., 175., 192., 144.];
+        assert_eq!(frame(&mut s), expected);
+        s.run(
+            "picture.appearance",
+            &json!(Appearance {
+                outer: Shadow {
+                    enabled: true,
+                    x: -8,
+                    ..Shadow::default()
+                },
+                ..Appearance::default()
+            }),
+        )?;
+        assert_eq!(frame(&mut s), expected);
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("positioned-picture.docx");
+        Storage::default().save(&path, &s.doc, true)?;
+        let (_, doc) = Storage::open(&path, std::fs::read(&path)?)?;
+        let mut s = editor_session(doc);
+        s.run("select.objects", &json!({"index":0}))?;
+        assert_eq!(frame(&mut s), expected);
+        for command in ["arrange.bounds", "picture.size", "picture.change", CROP] {
+            assert!(
+                (s.registry.get(command).unwrap().enabled)(&s).is_some(),
+                "{command}"
+            );
+        }
+        s.run(RESET, &json!({}))?;
+        assert_eq!(frame(&mut s), expected);
+        s.run(drawing::LOCK_POSITION, &json!({"locked":false}))?;
+        s.run("picture.size", &json!({"width":96, "lockAspect":true}))?;
+        let (w, h, _) = object_selection(&s).unwrap().1.frame().unwrap();
+        assert_eq!((w, h), (96., 72.));
+        Ok(())
+    }
+
+    #[test]
     fn appearance_and_effect_remain_editable_after_docx_save() -> anyhow::Result<()> {
         let mut bytes = Vec::new();
         let pixels =
@@ -890,10 +953,7 @@ mod tests {
         };
         let start = Pos::body(0, 0);
         let end = doc.insert_object(&start, object, &Default::default())?;
-        let selection = Selection {
-            anchor: start,
-            focus: end,
-        };
+        let selection = Selection::new(start, end);
         let mut session = crate::editor_session(doc);
         session.set_selection(selection.clone());
         let appearance = Appearance {
@@ -967,7 +1027,7 @@ mod tests {
         let (_, object) = selected(&session).unwrap();
         session
             .doc
-            .insert_object(&selection.focus, object, &Default::default())?;
+            .insert_object(&selection.drag.end, object, &Default::default())?;
         session.set_selection(selection);
 
         let mut next = look(&session).unwrap();
@@ -1003,10 +1063,7 @@ mod tests {
         };
         let start = Pos::body(0, 0);
         let end = doc.insert_object(&start, object.clone(), &Default::default())?;
-        let selection = Selection {
-            anchor: start,
-            focus: end,
-        };
+        let selection = Selection::new(start, end);
         let crop =
             json!({"left":0.25,"top":0.125,"right":0.375,"bottom":0.25,"width":60,"height":75});
         let appearance = json!(Appearance {
@@ -1111,10 +1168,7 @@ mod tests {
         };
         let start = Pos::body(0, 0);
         let end = doc.insert_object(&start, object, &Default::default())?;
-        let selection = Selection {
-            anchor: start,
-            focus: end,
-        };
+        let selection = Selection::new(start, end);
         for style in ["simpleFrame", "thickFrame", "rounded", "custom"] {
             let mut session = crate::editor_session(doc.clone());
             session.set_selection(selection.clone());
@@ -1280,10 +1334,7 @@ mod tests {
         };
         let end = doc.insert_object(&pos, object.clone(), &Default::default())?;
         let mut session = crate::editor_session(doc);
-        session.set_selection(Selection {
-            anchor: pos.clone(),
-            focus: end,
-        });
+        session.set_selection(Selection::new(pos.clone(), end));
         session.run(
             "picture.appearance",
             &json!(Appearance {

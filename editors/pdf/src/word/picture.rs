@@ -26,8 +26,9 @@ pub(super) enum AlignTarget {
 
 #[derive(Default)]
 pub(super) struct State {
-    selected: Option<Pos>,
+    pub(super) selected: Option<Pos>,
     previous: Option<(DocsPanel, bool, ScrollHandle)>,
+    editing_text: bool,
     pub(super) view: inspector::PictureView,
     pub(super) toggled: BTreeSet<&'static str>,
     pub(super) align_target: AlignTarget,
@@ -46,6 +47,9 @@ pub(super) struct Drag {
     hit: ObjectHit,
     group: Option<Vec<ObjectHit>>,
     extras: Vec<Pos>,
+    // For pictures, charts and shapes the inspector's aspect lock applies to
+    // both side and corner grips. Other object types keep their own drag rules.
+    drawing: Option<DrawingResize>,
     control: Control,
     start: [f64; 2],
     grab: Point<Pixels>,
@@ -56,6 +60,12 @@ pub(super) struct Drag {
     preview: Option<Rc<WordPreview>>,
     settle: Option<Task<()>>,
     moved: bool,
+}
+
+struct DrawingResize {
+    picture: bool,
+    lock_aspect: bool,
+    minimum: f64,
 }
 
 fn frame(hit: &ObjectHit) -> BoxFrame {
@@ -69,7 +79,7 @@ fn frame(hit: &ObjectHit) -> BoxFrame {
 
 fn picture_selection(pos: Pos) -> Selection {
     let mut selection = Selection::caret(pos);
-    selection.focus.off += OBJ.len_utf8();
+    selection.drag.end.off += OBJ.len_utf8();
     selection
 }
 
@@ -131,7 +141,7 @@ impl WordTab {
     }
 
     pub(super) fn select_inserted_picture(&mut self) {
-        let mut pos = self.session.sel.focus.clone();
+        let mut pos = self.session.sel.drag.end.clone();
         let Some(off) = pos.off.checked_sub(OBJ.len_utf8()) else {
             return;
         };
@@ -190,10 +200,22 @@ impl WordTab {
         if self.key_object().is_none() {
             self.picture.key_object = None;
         }
-        let selected = skaf_docs::object_selection(&self.session).map(|(pos, _)| pos);
+        let selected = skaf_docs::object_selection(&self.session)
+            .map(|(pos, _)| pos)
+            .or_else(|| self.active_shape_anchor());
         if selected.is_none() {
             self.session.also_selected.clear();
         }
+        // Typing can enter a shape without changing the selected frame.
+        let editing_text = self.editing_shape_text();
+        if editing_text && !self.picture.editing_text {
+            self.picture.view = inspector::PictureView::Properties;
+            self.picture.toggled.remove("word-shape-editing-text");
+            if self.panel == DocsPanel::Picture {
+                self.inspector_scroll.set_offset(point(px(0.), px(0.)));
+            }
+        }
+        self.picture.editing_text = editing_text;
         if selected != self.picture.selected {
             self.picture.selected = selected;
             if self.picture.selected.is_none() {
@@ -206,8 +228,12 @@ impl WordTab {
                         std::mem::take(&mut self.inspector_scroll),
                     ));
                 }
+                if self.selected_word_chart().is_some() || self.selected_shape().is_some() {
+                    self.picture.view = Default::default();
+                    self.inspector_scroll = Default::default();
+                }
                 self.panel = DocsPanel::Picture;
-                self.inspector = true;
+                self.inspector = !compact || !self.editing_shape_text();
                 if compact {
                     self.pages = false;
                 }
@@ -219,13 +245,16 @@ impl WordTab {
     }
 
     pub(super) fn picture_hit(&self, layout: &DocLayout, sel: &Selection) -> Option<ObjectHit> {
+        if let Some(pos) = self.active_shape_anchor() {
+            return layout.object(&pos, self.session.page_hint);
+        }
         self.picture.selected.as_ref()?;
         layout.object(&sel.ordered().0, self.session.page_hint)
     }
 
     fn drawing_at(&self, layout: &DocLayout, page: usize, x: f32, y: f32) -> Option<ObjectHit> {
         layout
-            .object_at_in(page, x, y, 3. / self.stack.scale, self.session.story())
+            .object_at_in(page, x, y, 3. / self.stack.scale, self.drawing_host(layout))
             .filter(|hit| self.is_drawing(&hit.pos()))
     }
 
@@ -282,11 +311,19 @@ impl WordTab {
             self.picture_hit(layout, &self.session.sel)
                 .filter(|hit| hit.page == page)
                 .and_then(|hit| {
-                    let control = frame(&hit).pick(
+                    let control = frame(&hit).pick_with_rotation(
                         start,
                         1. / f64::from(scale),
-                        [sheet.w.into(), sheet.h.into()],
+                        self.selected_word_chart()
+                            .is_none()
+                            .then_some([sheet.w.into(), sheet.h.into()]),
                     )?;
+                    if control == Control::Move
+                        && hit.text_box.is_some()
+                        && hit.rect.expand(-3. / scale).contains(hit.unspin(x, y))
+                    {
+                        return None;
+                    }
                     (!shift || control != Control::Move).then_some((hit, control))
                 })
         } else {
@@ -304,7 +341,9 @@ impl WordTab {
         if !self.is_drawing(&pos) {
             return false;
         }
-        if control == Control::Move && self.panel != DocsPanel::Picture {
+        if self.editing_shape_text()
+            || (control == Control::Move && self.panel != DocsPanel::Picture)
+        {
             self.picture.selected = None;
         }
         let keep_set = !toggle
@@ -333,10 +372,29 @@ impl WordTab {
                 && self.command_enabled("arrange.bounds")
                 && (control != Control::Move || hit.path.depth() == 0))
         {
+            let picture = matches!(
+                skaf_docs::object_selection(&self.session),
+                Some((_, InlineObject::Image { .. }))
+            );
+            let drawing =
+                (picture || self.selected_word_chart().is_some() || self.only_shape_selected())
+                    .then(|| DrawingResize {
+                        picture,
+                        lock_aspect: self
+                            .picture
+                            .inputs
+                            .as_ref()
+                            .filter(|form| form.pos == hit.pos())
+                            .is_none_or(|form| form.lock),
+                        minimum: self
+                            .selected_shape()
+                            .map_or(4., |obj| f64::from(drawing::min_size(obj))),
+                    });
             self.picture.drag = Some(Drag {
                 hit,
                 group,
                 extras: self.session.also_selected.clone(),
+                drawing,
                 control,
                 start,
                 grab: at,
@@ -404,9 +462,11 @@ impl WordTab {
                 .debug_selector(|| "picture-frame".into())
                 .into_any_element(),
         ];
-        box_frame.draw(
+        box_frame.draw_with_rotation(
             self.stack.scale,
-            [page.w.into(), page.h.into()],
+            self.selected_word_chart()
+                .is_none()
+                .then_some([page.w.into(), page.h.into()]),
             rgb(0x1564d2),
             active,
             read_only,
@@ -568,7 +628,8 @@ impl Drag {
         Some(json!({"moves":moves}))
     }
 
-    fn change(&self, tab: &mut WordTab, at: Point<Pixels>, shift: bool) -> Option<Value> {
+    fn change(&self, tab: &mut WordTab, at: Point<Pixels>, modifiers: Modifiers) -> Option<Value> {
+        let shift = modifiers.shift;
         let delta = at - self.grab;
         if !self.current(tab)
             || !tab.command_enabled(self.command())
@@ -590,10 +651,15 @@ impl Drag {
             let target = tab.stack.page_at(p.y);
             let local = (p - tab.stack.sheet(target).origin) / tab.stack.scale;
             let [x, y] = [local.x, local.y].map(f32::from);
-            if !self.hit.floating() {
-                // Dropping an inline picture changes its position in the text flow.
+            // Alt/Option keeps an inline picture in the text flow when dropped.
+            if !self.hit.floating()
+                && self
+                    .drawing
+                    .as_ref()
+                    .is_none_or(|d| d.picture && modifiers.alt)
+            {
                 let to = layout.hit(target, x, y, self.hit.story)?;
-                return (to != self.selection.anchor && to != self.selection.focus)
+                return (to != self.selection.drag.start && to != self.selection.drag.end)
                     .then(|| json!({"to":to}));
             }
             // Only body pictures travel between sheets. Resolve Shift in screen
@@ -605,14 +671,24 @@ impl Drag {
         }
         let sheet = layout.pages.get(page)?;
         let original = frame(&self.hit);
-        let changed = original.drag_with_minimum(
-            self.control,
-            self.start,
-            to,
-            shift,
-            [sheet.w.into(), sheet.h.into()],
-            [4., 4.],
-        );
+        let page_size = [sheet.w.into(), sheet.h.into()];
+        let changed = match (self.control, &self.drawing) {
+            (Control::Resize(dir), Some(resize)) => original.resize(
+                dir,
+                [to[0] - self.start[0], to[1] - self.start[1]],
+                // Preserve the picture shortcut for temporarily releasing the lock.
+                if resize.picture {
+                    resize.lock_aspect ^ shift
+                } else {
+                    shift || resize.lock_aspect
+                },
+                page_size,
+                [resize.minimum; 2],
+            ),
+            (control, _) => {
+                original.drag_with_minimum(control, self.start, to, shift, page_size, [4., 4.])
+            }
+        };
         if page == self.hit.page && changed == original {
             return None;
         }
@@ -624,7 +700,9 @@ impl Drag {
         if matches!(self.control, Control::Resize(_)) {
             params = json!({"width":w, "height":h});
         }
-        if self.hit.floating() && self.hit.path.depth() == 0 {
+        if (self.hit.floating() || self.drawing.is_some() && self.control == Control::Move)
+            && self.hit.path.depth() == 0
+        {
             params["page"] = json!(page);
             params["x"] = json!(changed.center[0] - w / 2.);
             params["y"] = json!(changed.center[1] - h / 2.);
@@ -657,7 +735,7 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
             if event.pressed_button == Some(MouseButton::Left) {
                 let delta = event.position - drag.grab;
                 drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(2.);
-                let params = drag.change(tab, event.position, event.modifiers.shift);
+                let params = drag.change(tab, event.position, event.modifiers);
                 if params != drag.params {
                     drag.params = params;
                     drag.settle = None;
@@ -712,7 +790,7 @@ impl Editor {
         };
         cx.notify();
         cx.stop_propagation();
-        if let Some(params) = drag.change(tab, event.position, event.modifiers.shift) {
+        if let Some(params) = drag.change(tab, event.position, event.modifiers) {
             self.run_word(drag.command(), params, w, cx);
         } else if drag.group.is_some()
             && !drag.moved

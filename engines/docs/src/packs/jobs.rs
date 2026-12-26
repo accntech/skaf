@@ -1,0 +1,374 @@
+//! One queue per profile. A cancelled transfer retains its slot until the
+//! writer exits, so requesting the same locale again cannot race it on disk.
+use super::{
+    Arc, AtomicU64, BTreeMap, BTreeSet, Cancel, GENERATION, MAX_DOC_LANGUAGES, MAX_LOCALE_LEN, Ordering, Pack, PoisonError, Profile, RwLock,
+    Serialize, locked, normalized, pack_for_tag, profile,
+};
+
+pub type Notify = Arc<dyn Fn() + Send + Sync>;
+static NOTIFY: RwLock<Option<Notify>> = RwLock::new(None);
+static COMPLETED: AtomicU64 = AtomicU64::new(0);
+const PARALLEL: usize = 8;
+
+#[derive(Clone, Serialize, Debug, PartialEq, Eq)]
+pub struct Progress<Locale = String> {
+    pub locale: Locale,
+    #[serde(flatten)]
+    pub bytes: TransferBytes,
+}
+
+/// Distinguish a streaming response from a known file size. The UI uses zero
+/// for an unknown total and must never divide by it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TransferBytes {
+    pub done: u64,
+    pub expected: Option<std::num::NonZeroU64>,
+}
+
+impl TransferBytes {
+    fn measure(done: u64, total: u64) -> Self {
+        Self { done, expected: std::num::NonZeroU64::new(total) }
+    }
+    pub fn total(&self) -> u64 {
+        self.expected.map_or(0, std::num::NonZeroU64::get)
+    }
+}
+
+impl Serialize for TransferBytes {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut record = serializer.serialize_struct("TransferBytes", 2)?;
+        record.serialize_field("done", &self.done)?;
+        record.serialize_field("total", &self.total())?;
+        record.end()
+    }
+}
+
+#[test]
+fn streamed_and_known_download_sizes_keep_the_public_fields() {
+    for total in [0, 4096, u64::MAX] {
+        let progress = Progress { locale: "pl", bytes: TransferBytes::measure(42, total) };
+        assert_eq!(progress.expected.is_some(), total != 0);
+        assert_eq!(serde_json::to_value(progress).unwrap(), serde_json::json!({"locale":"pl", "done":42, "total":total}));
+    }
+}
+
+impl<Locale> std::ops::Deref for Progress<Locale> {
+    type Target = TransferBytes;
+
+    fn deref(&self) -> &Self::Target {
+        &self.bytes
+    }
+}
+
+struct Transfer {
+    token: Cancel,
+    status: TransferBytes,
+    again: Option<Pack>,
+}
+
+#[derive(Default)]
+pub(super) struct Queue {
+    transfers: BTreeMap<String, Transfer>,
+    failures: BTreeMap<String, String>,
+    wanted: BTreeSet<String>,
+    refresh: Option<Cancel>,
+}
+
+impl Queue {
+    pub(super) fn stop(&mut self) {
+        if let Some(token) = &self.refresh {
+            token.cancel();
+        }
+        for transfer in self.transfers.values_mut() {
+            transfer.token.cancel();
+            transfer.again = None;
+        }
+        self.wanted.clear();
+    }
+    pub(super) fn can_remove(&self, locale: &str) -> Result<(), String> {
+        match self.transfers.get(locale) {
+            None => Ok(()),
+            Some(t) if t.token.is_cancelled() => Err(format!("The {locale} download is still stopping")),
+            Some(_) => Err(format!("The {locale} pack is being installed")),
+        }
+    }
+    fn record(&mut self, id: &str, reason: Option<String>) {
+        if let Some(reason) = reason {
+            if self.failures.len() >= super::MAX_PACKS {
+                self.failures.pop_first();
+            }
+            self.failures.insert(id.into(), reason);
+        } else {
+            self.failures.remove(id);
+        }
+    }
+}
+
+pub fn set_background(notify: Option<Notify>) {
+    drop(exchange_background(notify));
+}
+
+pub(crate) fn exchange_background(notify: Option<Notify>) -> Option<Notify> {
+    let mut slot = NOTIFY.write().unwrap_or_else(PoisonError::into_inner);
+    std::mem::replace(&mut *slot, notify)
+}
+fn notifier() -> Option<Notify> {
+    if cfg!(target_arch = "wasm32") { None } else { NOTIFY.read().unwrap_or_else(PoisonError::into_inner).clone() }
+}
+pub fn runs_in_background() -> bool {
+    notifier().is_some()
+}
+pub fn installing() -> Vec<Progress> {
+    locked(&profile().queue)
+        .transfers
+        .iter()
+        .filter(|(_, transfer)| !transfer.token.is_cancelled() || transfer.again.is_some())
+        .map(|(locale, transfer)| Progress { locale: locale.clone(), bytes: transfer.status })
+        .collect()
+}
+pub fn fetching() -> bool {
+    locked(&profile().queue).refresh.is_some()
+}
+pub fn error(locale: &str) -> Option<String> {
+    locked(&profile().queue).failures.get(locale).cloned()
+}
+pub fn errors() -> Vec<(String, String)> {
+    locked(&profile().queue).failures.iter().map(|(l, e)| (l.clone(), e.clone())).collect()
+}
+pub fn finished() -> u64 {
+    COMPLETED.load(Ordering::Acquire)
+}
+pub fn cancel(locale: &str) {
+    if let Some(t) = locked(&profile().queue).transfers.get_mut(locale) {
+        t.token.cancel();
+        t.again = None;
+    }
+}
+
+fn worker(run: impl FnOnce() + Send + 'static) -> Result<(), String> {
+    let roots = crate::file_access::current();
+    std::thread::Builder::new()
+        .name("docs-language".into())
+        .spawn(move || crate::file_access::confine(roots.as_ref(), run))
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn completed(state: &Profile, notify: &Notify) {
+    if state.current() {
+        COMPLETED.fetch_add(1, Ordering::Release);
+        notify();
+    }
+}
+
+fn transfer(owner: &Profile, mut pack: Pack, notify: Notify) {
+    let locale = pack.locale.clone();
+    loop {
+        let token = {
+            let mut queue = locked(&owner.queue);
+            let Some(active) = queue.transfers.get_mut(&locale) else { return };
+            if let Some(next) = active.again.take() {
+                pack = next;
+                active.token = Cancel::new();
+            }
+            active.token.clone()
+        };
+        let result = owner.put(&pack, &token, &mut |done, total| {
+            if token.is_cancelled() {
+                return;
+            }
+            if let Some(active) = locked(&owner.queue).transfers.get_mut(&locale) {
+                active.status = TransferBytes::measure(done, total);
+            }
+            if owner.current() {
+                notify();
+            }
+        });
+        let mut queue = locked(&owner.queue);
+        if queue.transfers.get(&locale).is_some_and(|t| t.again.is_some()) {
+            continue;
+        }
+        queue.transfers.remove(&locale);
+        if !token.is_cancelled() {
+            queue.record(&locale, result.err());
+        }
+        drop(queue);
+        completed(owner, &notify);
+        return;
+    }
+}
+
+fn schedule(owner: Arc<Profile>, locale: &str) -> Result<bool, String> {
+    if !owner.current() {
+        return Err("Language profile changed during install".into());
+    }
+    let pack = owner.selected(locale)?;
+    let Some(notify) = notifier() else {
+        let result = owner.put(&pack, &Cancel::new(), &mut |_, _| {});
+        locked(&owner.queue).record(locale, result.as_ref().err().cloned());
+        return result.map(|_| false);
+    };
+    let mut queue = locked(&owner.queue);
+    queue.record(locale, None);
+    let status = TransferBytes::measure(0, pack.size);
+    if let Some(active) = queue.transfers.get_mut(locale) {
+        if active.token.is_cancelled() {
+            active.status = status;
+            active.again = Some(pack);
+        }
+        return Ok(true);
+    }
+    if queue.transfers.len() >= PARALLEL {
+        return Err("Wait for another language download to finish".into());
+    }
+    queue.transfers.insert(locale.into(), Transfer { token: Cancel::new(), status, again: None });
+    let task = owner.clone();
+    if let Err(e) = worker(move || transfer(&task, pack, notify)) {
+        queue.transfers.remove(locale);
+        return Err(e);
+    }
+    Ok(true)
+}
+pub fn start_install(locale: &str) -> Result<bool, String> {
+    schedule(profile(), locale)
+}
+
+fn retrieve(owner: &Arc<Profile>, cancel: &Cancel) -> Result<Arc<[Pack]>, String> {
+    let items = normalized(owner.connected()?.fetch_index(cancel)?);
+    cancel.check()?;
+    if !owner.current() {
+        return Err("Language profile changed during refresh".into());
+    }
+    *locked(&owner.list) = Some(items.clone());
+    GENERATION.fetch_add(1, Ordering::AcqRel);
+    owner.refreshed.store(true, Ordering::Release);
+    Ok(items)
+}
+
+fn dispatch(owner: &Arc<Profile>, items: &[Pack], wanted: BTreeSet<String>) {
+    if wanted.is_empty() {
+        return;
+    }
+    let installed = owner.service.as_ref().map(|s| s.installed()).unwrap_or_default();
+    let mut requested = BTreeSet::new();
+    for tag in wanted {
+        let Some(pack) = pack_for_tag(&tag, items) else { continue };
+        let id = pack.locale.as_str();
+        if !requested.insert(id) || installed.iter().any(|p| p.locale == id) {
+            continue;
+        }
+        if let Err(e) = schedule(owner.clone(), id) {
+            locked(&owner.queue).record(id, Some(e));
+        }
+    }
+}
+
+pub fn refresh(cancel: &Cancel) -> Result<Vec<Pack>, String> {
+    let owner = profile();
+    let items = retrieve(&owner, cancel)?;
+    let wanted = std::mem::take(&mut locked(&owner.queue).wanted);
+    dispatch(&owner, &items, wanted);
+    Ok(items.to_vec())
+}
+
+fn request(owner: Arc<Profile>, wanted: Option<&str>) -> Result<bool, String> {
+    super::writable(owner.connected()?)?;
+    let notify = notifier();
+    let asynchronous = notify.is_some();
+    let token = Cancel::new();
+    {
+        let mut queue = locked(&owner.queue);
+        if let Some(tag) = wanted {
+            if queue.wanted.len() >= MAX_DOC_LANGUAGES && !queue.wanted.contains(tag) {
+                return Err("Too many language requests".into());
+            }
+            queue.wanted.insert(tag.into());
+        }
+        if queue.refresh.is_some() {
+            return Ok(true);
+        }
+        queue.record("", None);
+        queue.refresh = Some(token.clone());
+    }
+    let task = owner.clone();
+    let run = move || {
+        let result = retrieve(&task, &token);
+        let wanted = {
+            let mut queue = locked(&task.queue);
+            queue.refresh = None;
+            queue.record("", result.as_ref().err().cloned());
+            std::mem::take(&mut queue.wanted)
+        };
+        if let Ok(items) = &result {
+            dispatch(&task, items, wanted);
+        }
+        if let Some(notify) = notify {
+            completed(&task, &notify);
+        }
+        result.map(|_| false)
+    };
+    if !asynchronous {
+        return run();
+    }
+    if let Err(reason) = worker(move || {
+        let _ = run();
+    }) {
+        let mut queue = locked(&owner.queue);
+        queue.refresh = None;
+        queue.wanted.clear();
+        return Err(reason);
+    }
+    Ok(true)
+}
+
+pub fn start_refresh() -> Result<bool, String> {
+    request(profile(), None)
+}
+pub fn start_get(tag: &str) -> Result<bool, String> {
+    let tag = tag.trim();
+    if tag.is_empty() || tag.len() > MAX_LOCALE_LEN {
+        return Err("Invalid document language tag".into());
+    }
+    let owner = profile();
+    let items = owner.catalog();
+    match pack_for_tag(tag, &items) {
+        Some(pack) => schedule(owner, &pack.locale),
+        None => request(owner, Some(tag)),
+    }
+}
+pub fn refresh_if_stale() -> bool {
+    let owner = profile();
+    owner.service.is_some()
+        && runs_in_background()
+        && !owner.attempted.swap(true, Ordering::AcqRel)
+        && owner.connected().is_ok()
+        && !owner.refreshed.load(Ordering::Acquire)
+        && owner.catalog().is_empty()
+        && locked(&owner.queue).refresh.is_none()
+        && request(owner, None).is_ok()
+}
+
+#[cfg(test)]
+impl Queue {
+    pub(super) fn pending_for_test(&mut self, token: Cancel) {
+        self.refresh = Some(token);
+        self.record("nl", Some("Old profile".into()));
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn worker_inherits_the_callers_file_permissions() {
+    use crate::file_access::{AutomationRoots, confine};
+    let roots = AutomationRoots::none();
+    let (tx, rx) = std::sync::mpsc::channel();
+    confine(Some(&roots), || {
+        worker(move || {
+            let _ = tx.send(crate::file_access::current());
+        })
+    })
+    .unwrap();
+    let inherited = rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap().unwrap();
+    assert!(Arc::ptr_eq(&inherited, &roots));
+}

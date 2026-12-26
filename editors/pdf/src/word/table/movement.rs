@@ -28,8 +28,10 @@ impl Grip {
     fn cursor(self, rtl: bool) -> CursorStyle {
         match self {
             Self::Move => CursorStyle::OpenHand,
-            Self::Resize(Edge::Column(_)) | Self::Ruler(_) => CursorStyle::ResizeLeftRight,
-            Self::Resize(Edge::Row(_)) => CursorStyle::ResizeUpDown,
+            Self::Resize(Edge::Line(table_resize::Axis::Across, _)) | Self::Ruler(_) => {
+                CursorStyle::ResizeLeftRight
+            }
+            Self::Resize(Edge::Line(table_resize::Axis::Down, _)) => CursorStyle::ResizeUpDown,
             Self::Resize(Edge::Corner) if rtl => CursorStyle::ResizeUpRightDownLeft,
             Self::Resize(Edge::Corner) => CursorStyle::ResizeUpLeftDownRight,
         }
@@ -98,7 +100,8 @@ fn grip_target(
             let start = center.unwrap_or_else(|| tab.table_point(page, e.position));
             w.prevent_default();
             cx.stop_propagation();
-            if let Grip::Resize(Edge::Column(line)) | Grip::Ruler(line) = grip
+            if let Grip::Resize(Edge::Line(table_resize::Axis::Across, line)) | Grip::Ruler(line) =
+                grip
                 && line != 0
                 && e.click_count == 2
                 && tab.command_enabled("table.fitColumn")
@@ -189,7 +192,7 @@ impl WordTab {
         let mut grips = Vec::new();
         let scale = self.stack.scale;
         let story = self.session.story();
-        let selected = self.session.sel.focus.path.cell();
+        let selected = self.session.sel.drag.end.path.cell();
         let active = self.table.transform.as_ref().map(|drag| drag.grip);
         let target = |grip, rtl, center| grip_target(grip, rtl, center, page, cx);
         for (area, t) in table_resize::borders(layout, doc, page, reach(scale)) {
@@ -197,7 +200,7 @@ impl WordTab {
                 continue;
             }
             let (name, edge) = match t.edge {
-                Edge::Column(n) => {
+                Edge::Line(table_resize::Axis::Across, n) => {
                     let line = t.grid_line(n);
                     // A merged cell may interrupt a border. Only expose the run that
                     // crosses the active row, anchored clear of its horizontal edges.
@@ -218,9 +221,12 @@ impl WordTab {
                             });
                         }
                     }
-                    (format!("word-table-column-{n}"), Edge::Column(line))
+                    (
+                        format!("word-table-column-{n}"),
+                        Edge::Line(table_resize::Axis::Across, line),
+                    )
                 }
-                Edge::Row(n) => (format!("word-table-row-{n}"), t.edge),
+                Edge::Line(table_resize::Axis::Down, n) => (format!("word-table-row-{n}"), t.edge),
                 Edge::Corner => continue,
             };
             grips.push(

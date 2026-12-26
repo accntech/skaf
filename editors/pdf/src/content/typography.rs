@@ -5,10 +5,9 @@ mod picker;
 use super::ranges::{compact, update_ranges};
 use super::*;
 use crate::color::{color_channels, color_number, hex_color, hex_value};
-use crate::ui::surface::SurfaceExt as _;
 use crate::ui::{
-    NumberControl, NumberStyle,
-    inspector::{checkbox, color_swatch, panel_control},
+    NumberControl,
+    inspector::{checkbox, hex_prefix, palette_swatch, panel_control},
 };
 use font_catalog::{FontChoice, Row};
 use gpui_base::Popover;
@@ -30,6 +29,7 @@ pub(super) struct Inspector {
     hex: Entity<InputState>,
     size: Entity<InputState>,
     picker_open: bool,
+    picker_width: std::rc::Rc<std::cell::Cell<Pixels>>,
     colors_open: bool,
     page_fonts: Option<Vec<(String, String)>>,
     scanning_page: bool,
@@ -78,6 +78,7 @@ pub(super) fn inspector(
         hex,
         size,
         picker_open: false,
+        picker_width: Default::default(),
         colors_open: false,
         page_fonts: None,
         scanning_page: false,

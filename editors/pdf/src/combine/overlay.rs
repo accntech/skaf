@@ -22,7 +22,7 @@ impl Editor {
         let max_width = width - 24.;
         let content = match overlay {
             Overlay::Sources => self.combine_sources_menu(ws, cx),
-            Overlay::Options => self.combine_options_content(ws, max_width, c, cx),
+            Overlay::Options => self.combine_options_content(ws, max_width, c, window, cx),
             Overlay::OpenFiles => self.combine_open_files_content(ws, max_width, c, cx),
             Overlay::Preview(key) => self.combine_preview_content(ws, key, c, cx),
         };
@@ -126,11 +126,48 @@ impl Editor {
         ws: &Workspace,
         max_width: f32,
         c: Colors,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> AnyElement {
         let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
             editor.dismiss_combine_overlay(w, cx);
         };
+        let output = option_row(
+            "combine-reduce",
+            "Reduce file size",
+            "Compress the new PDF after combining.",
+            ws.options.reduce_size,
+            c,
+            cx,
+            Workspace::toggle_reduce_size,
+        );
+        let source_files = option_row(
+            "combine-skip",
+            "Skip unavailable files",
+            "Combine the remaining files if an input can’t be opened.",
+            ws.options.skip_unavailable,
+            c,
+            cx,
+            Workspace::toggle_skip_unavailable,
+        );
+        let mut group = |id: &'static str, title: &'static str, body: Div| {
+            // Combine can open from Home without an active PDF tab.
+            let state = window.use_keyed_state((id, ws.id as usize), cx, |_, _| true);
+            let expanded = *state.read(cx);
+            let header = ui::action_button(
+                id,
+                title,
+                cx.listener(move |_, _, _, cx| {
+                    state.update(cx, |expanded, _| *expanded = !*expanded);
+                    cx.notify();
+                }),
+            );
+            ui::property_section(header, title, expanded, body.px(px(6.)).pb(px(8.)))
+                .border_b_1()
+                .border_color(c.line)
+        };
+        let output = group("combine-section-output", "Output", output);
+        let source_files = group("combine-section-sources", "Source files", source_files);
         col()
             .w(px(440_f32.min(max_width)))
             .child(overlay_heading("Combine options", cx))
@@ -139,26 +176,11 @@ impl Editor {
                     .id("combine-option-fields")
                     .min_h_0()
                     .overflow_y_scroll()
-                    .gap(px(10.))
-                    .p(px(20.))
-                    .child(option_row(
-                        "combine-reduce",
-                        "Reduce file size",
-                        "Compress the merged PDF after combining.",
-                        ws.options.reduce_size,
-                        c,
-                        cx,
-                        Workspace::toggle_reduce_size,
-                    ))
-                    .child(option_row(
-                        "combine-skip",
-                        "Skip unavailable files",
-                        "Combine the remaining files if an input can’t be opened.",
-                        ws.options.skip_unavailable,
-                        c,
-                        cx,
-                        Workspace::toggle_skip_unavailable,
-                    )),
+                    .px(px(10.))
+                    .pb(px(8.))
+                    .text_size(px(13.))
+                    .child(output)
+                    .child(source_files),
             ))
             .child(
                 overlay_footer(c)
@@ -209,7 +231,7 @@ impl Editor {
                                 )
                                 .w_full()
                                 .justify_start()
-                                .h(px(37.))
+                                .h(px(32.))
                                 .px(px(8.))
                                 .gap(px(8.))
                                 .selected(checked)
@@ -220,6 +242,15 @@ impl Editor {
             ))
             .child(
                 overlay_footer(c)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .truncate()
+                            .child(format!("{} selected", ws.open_selection.len())),
+                    )
                     .child(combine_button(
                         "combine-open-cancel",
                         "Cancel",
@@ -340,7 +371,7 @@ impl Editor {
 
 fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
     row()
-        .h(px(51.))
+        .h(px(42.))
         .flex_none()
         .px(px(16.))
         .gap(px(12.))
@@ -366,12 +397,13 @@ fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
 
 fn overlay_footer(c: Colors) -> Div {
     row()
-        .h(px(57.))
+        .h(px(52.))
         .flex_none()
         .justify_end()
         .gap(px(8.))
         .px(px(16.))
-        .bg(c.footer)
+        .relative()
+        .child(ui::surface::footer(c.footer))
         .border_t_1()
         .border_color(c.line)
 }
@@ -384,30 +416,29 @@ fn option_row(
     colors: Colors,
     cx: &Context<Editor>,
     update: impl Fn(&mut Workspace) + 'static,
-) -> impl IntoElement {
-    ui::action_button(
-        id,
-        label,
-        cx.listener(move |editor, _, _, cx| {
-            if let Some(ws) = editor.combine.as_mut() {
-                update(ws);
-            }
-            cx.notify();
-        }),
-    )
-    .w_full()
-    .h(px(56.))
-    .justify_start()
-    .gap(px(10.))
-    .px(px(8.))
-    .selected(checked)
-    .child(icon(if checked { "square-check" } else { "square" }, 16.))
-    .child(
-        col().items_start().child(label).child(
+) -> Div {
+    col()
+        .child(
+            ui::Checkbox::new(
+                id,
+                label,
+                checked,
+                cx.listener(move |editor, _, _, cx| {
+                    if let Some(ws) = editor.combine.as_mut() {
+                        update(ws);
+                    }
+                    cx.notify();
+                }),
+            )
+            .w_full()
+            .h(px(32.)),
+        )
+        .child(
             div()
+                .pl(px(24.))
                 .text_size(px(12.))
+                .line_height(px(17.))
                 .text_color(colors.muted)
                 .child(detail),
-        ),
-    )
+        )
 }

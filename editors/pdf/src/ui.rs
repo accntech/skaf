@@ -16,10 +16,10 @@ mod toolbar;
 pub(crate) use button::{bind, btn, button, labeled, overlap_action};
 pub(crate) use home::recent_icon;
 pub(crate) use skaf_ui::{
-    Button, Checkbox, Colors, Control, FIELD_GUTTER, NumberControl, NumberStyle, TOOL_ICON_SIZE,
-    TOUCH_TARGET, action_button, active, brand_icon, col, control, dialog_backdrop, digits_only,
-    field, icon, input_height, inspector, numeric_input, palette, raster, reveal_focused, row,
-    rule, spacer, surface, tabs, tooltip,
+    Button, Checkbox, Colors, Control, FIELD_GUTTER, NumberControl, TOOL_ICON_SIZE, TOUCH_TARGET,
+    action_button, active, brand_icon, col, control, dialog_backdrop, digits_only, field, icon,
+    input_height, inspector, palette, raster, reveal_focused, row, rule, spacer, surface, tabs,
+    tooltip,
 };
 use surface::SurfaceExt as _;
 
@@ -336,4 +336,39 @@ impl Render for Editor {
         };
         root.child(self.dialog_view(d, progress, window, cx))
     }
+}
+
+pub(crate) const SECTION_GAP: f32 = 16.;
+
+pub(crate) fn section_list() -> Div {
+    col().flex_none().gap(px(SECTION_GAP))
+}
+
+pub(crate) fn property_section(
+    header: Button,
+    title: &'static str,
+    expanded: bool,
+    body: Div,
+) -> Div {
+    let header = header
+        .expanded(expanded)
+        .flex_1()
+        .min_w_0()
+        .h(px(32.))
+        .gap(px(6.))
+        .justify_start()
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(icon(
+            if expanded {
+                "chevron-down"
+            } else {
+                "chevron-right"
+            },
+            13.,
+        ))
+        .child(title);
+    col()
+        .flex_none()
+        .child(row().child(header))
+        .when(expanded, |s| s.child(body))
 }

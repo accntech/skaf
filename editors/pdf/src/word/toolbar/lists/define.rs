@@ -218,7 +218,7 @@ impl Definition {
                     "List level",
                     format!("Level {}", active + 1),
                 )
-                .dropdown_menu(move |menu, _, _| {
+                .choice_menu(move |menu, _, _| {
                     let mut menu = menu
                         .accessibility_label("List level")
                         .max_h(px(280.))
@@ -256,7 +256,7 @@ impl Definition {
         let sample = |format: NumFormat| [1, 2, 3].map(|n| format.format(n)).join(", ");
         let selected = self.levels[self.active].format;
         controls = controls.child(
-            chooser("word-list-format", "Number style", sample(selected)).dropdown_menu(
+            chooser("word-list-format", "Number style", sample(selected)).choice_menu(
                 move |menu, _, _| {
                     let mut menu = menu.accessibility_label("Number style");
                     for format in formats {
@@ -354,7 +354,16 @@ impl Definition {
             body = body.child(self.choices(id, kind, c, cx)).child(
                 row()
                     .child(labeled("Number format", &draft.text).flex_1())
-                    .child(labeled("Start at", start).w(px(76.))),
+                    .child(
+                        col().w(px(94.)).child(caption("Start at")).child(
+                            ui::NumberControl::new(start, "Start at", "")
+                                .height(px(28.))
+                                .range(0., 32767., 1.)
+                                .fallback(1.)
+                                .build()
+                                .debug_selector(|| "word-list-start-at".into()),
+                        ),
+                    ),
             );
         } else {
             body = body.child(labeled("Bullet character", &draft.text)).child(

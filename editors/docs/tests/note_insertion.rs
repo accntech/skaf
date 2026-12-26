@@ -20,10 +20,7 @@ fn note_insertion_preserves_selection_and_uses_its_end() {
     ] {
         for (anchor, focus) in [(start, end), (end, start), (end, end)] {
             let mut session = editor_session(Document::from_text(text));
-            session.sel = Selection {
-                anchor: Pos::body(0, anchor),
-                focus: Pos::body(0, focus),
-            };
+            session.sel = Selection::new(Pos::body(0, anchor), Pos::body(0, focus));
             let before = session.doc.clone();
             let selection = session.sel.clone();
 
@@ -40,7 +37,7 @@ fn note_insertion_preserves_selection_and_uses_its_end() {
             assert_eq!(result["id"], json!(id));
             assert_eq!(
                 session.sel,
-                Selection::caret(session.doc.end_of(StoryRef::Part(*id)))
+                Selection::caret(session.doc.end_of(StoryRef::part(*id)))
             );
 
             session.run("edit.undo", &json!({})).unwrap();

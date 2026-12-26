@@ -16,6 +16,9 @@ Tesseract executable and `SKAF_SOFFICE` for LibreOffice. The OCR add-on manifest
 is named `skaf-ocr-model.txt`. Set `SKAF_SYSTEM_FONTS=0` to disable rendering
 with installed fonts. Set `SKAF_BUILD_LABEL` at compile time to label a build.
 
+Skaf Docs converts DOC and DOCX files to PDF locally, including in batch jobs
+and Combine. These conversions require no Microsoft Word or LibreOffice installation.
+
 Skaf uses its own markers for image crops, text frames, page wrappers and
 content locks. Clipboard transfers use the `urn:skaf:xfdf:1` namespace for
 private XFDF attributes. Earlier private markers and settings are no longer

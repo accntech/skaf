@@ -129,6 +129,61 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn combine_option_sections_toggle_independently_from_home(cx: &mut TestAppContext) {
+    let (_, mut view) = empty_workspace(cx);
+    click(&mut view, "combine-options-0");
+    click(&mut view, "combine-section-output");
+    draw(&mut view);
+    assert!(view.debug_bounds("combine-reduce").is_none());
+    assert!(view.debug_bounds("combine-skip").is_some());
+    click(&mut view, "combine-section-output");
+    click(&mut view, "combine-section-sources");
+    draw(&mut view);
+    assert!(view.debug_bounds("combine-reduce").is_some());
+    assert!(view.debug_bounds("combine-skip").is_none());
+    click(&mut view, "combine-options-done");
+}
+
+#[test]
+fn capture_combine_options() -> anyhow::Result<()> {
+    let Some(dir) = std::env::var_os("SKAF_PDF_SCREENSHOTS") else {
+        return Ok(());
+    };
+    for (name, width, height, dark) in [
+        ("combine-options", 926., 880., false),
+        ("combine-options-compact", 390., 740., true),
+    ] {
+        let mut cx = gpui::HeadlessAppContext::with_platform(
+            gpui_platform::current_text_system(),
+            std::sync::Arc::new(skaf_ui::SolarIcons),
+            gpui_platform::current_headless_renderer,
+        );
+        cx.update(|cx| {
+            skaf_ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let window = cx.open_window(size(px(width), px(height)), |w, cx| {
+            let prefs = Preferences {
+                follow_system: false,
+                dark,
+                ..Default::default()
+            };
+            let view = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
+            view.update(cx, |e, cx| {
+                e.dispatch(Command::Pick(Pick::Combine), w, cx);
+                e.show_combine_overlay(Overlay::Options, w, cx);
+            });
+            cx.new(|cx| Root::new(view, w, cx))
+        })?;
+        cx.run_until_parked();
+        cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        cx.capture_screenshot(window.into())?
+            .save(std::path::Path::new(&dir).join(format!("{name}.png")))?;
+    }
+    Ok(())
+}
+
+#[gpui::test]
 fn options_save_on_done_escape_and_backdrop_and_feed_the_next_merge(cx: &mut TestAppContext) {
     let (editor, mut view) = empty_workspace(cx);
     let folder = tempfile::tempdir().unwrap();

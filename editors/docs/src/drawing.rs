@@ -3,6 +3,7 @@ use crate::{
     Selection, Session,
     doc::{
         Pos,
+        graphic::GraphicKind,
         para::{Anchor, FloatAlign, InlineObject, OBJ, Wrap},
     },
     layout::hit::ObjectHit,
@@ -10,7 +11,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use wordcraft_engine::{CmdError, CmdResult, CommandSpec, Registry, cmd::objects::edit_obj};
+use skaf_docs_engine::{CmdError, CmdResult, CommandSpec, Registry, cmd::objects::edit_obj};
+
+pub use skaf_docs_engine::cmd::objects::min_size;
 
 pub const MOVE_SELECTION: &str = "arrange.moveSelection";
 pub const DISTRIBUTE_SELECTION: &str = "arrange.distribute";
@@ -44,6 +47,24 @@ pub(crate) fn install(commands: &mut Vec<CommandSpec>) {
         };
     }
     for spec in commands.iter_mut() {
+        if spec.id == "arrange.bounds" {
+            spec.enabled = bounds_refusal;
+            spec.run = arrange_bounds;
+            spec.params = r#"{"width"?: pt, "height"?: pt, "x"?: pt, "y"?: pt, "page"?: n, "to"?: Pos, "lockAspect"?: bool} (page coordinates float the drawing. With a chart, lockAspect scales both dimensions when only one is given.)"#;
+            continue;
+        }
+        if spec.id == "arrange.wrap" {
+            spec.enabled = |s| {
+                lock_refusal(s).or_else(|| {
+                    if s.member.is_none() && chart_selected(s) {
+                        None
+                    } else {
+                        (engine_command("arrange.wrap").enabled)(s)
+                    }
+                })
+            };
+            continue;
+        }
         if spec.id == "arrange.align" {
             spec.enabled = align_refusal;
             spec.run = align_drawings;
@@ -53,18 +74,17 @@ pub(crate) fn install(commands: &mut Vec<CommandSpec>) {
         }
         guard_positions!(
             spec,
-            "arrange.bounds",
             "arrange.nudge",
             "arrange.position",
             "arrange.group",
             "arrange.ungroup",
-            "arrange.wrap",
             "arrange.bringForward",
             "arrange.sendBackward",
             "arrange.rotation",
             "arrange.rotate",
             "arrange.moveWithText",
             "picture.crop",
+            "picture.change",
             "picture.size",
             "shape.size",
             "shape.rotation",
@@ -251,7 +271,7 @@ pub fn is_locked(session: &Session, pos: &Pos) -> bool {
 
 fn engine_command(id: &str) -> &'static CommandSpec {
     static ENGINE: std::sync::LazyLock<Registry> =
-        std::sync::LazyLock::new(wordcraft_engine::cmd::registry);
+        std::sync::LazyLock::new(skaf_docs_engine::cmd::registry);
     ENGINE
         .get(id)
         .expect("geometry command in the pinned engine")
@@ -260,12 +280,80 @@ fn engine_command(id: &str) -> &'static CommandSpec {
 fn lock_refusal(session: &Session) -> Option<&'static str> {
     let picked = selection(session);
     let locked = if picked.is_empty() {
-        wordcraft_engine::cmd::objects::selected_or_text_box(session)
+        skaf_docs_engine::cmd::objects::selected_or_text_box(session)
             .is_some_and(|(pos, _)| is_locked(session, &pos))
     } else {
         picked.iter().any(|pos| is_locked(session, pos))
     };
     locked.then_some("Unlock the drawing before changing its position or size.")
+}
+
+fn chart(object: &InlineObject) -> bool {
+    matches!(object, InlineObject::Graphic { graphic, .. } if graphic.kind == GraphicKind::Chart)
+}
+
+fn movable_object(object: &InlineObject) -> bool {
+    chart(object) || !matches!(object, InlineObject::Graphic { .. })
+}
+
+fn chart_selected(session: &Session) -> bool {
+    object_selection(session).is_some_and(|(_, object)| chart(object))
+}
+
+fn bounds_refusal(session: &Session) -> Option<&'static str> {
+    lock_refusal(session).or_else(|| {
+        if chart_selected(session) {
+            None
+        } else {
+            (engine_command("arrange.bounds").enabled)(session)
+        }
+    })
+}
+
+fn arrange_bounds(session: &mut Session, params: &Value) -> CmdResult {
+    let chart_frame = object_selection(session)
+        .filter(|(_, object)| chart(object))
+        .and_then(|(_, object)| object.frame());
+    let width = params["width"].as_f64().map(|v| v as f32);
+    let height = params["height"].as_f64().map(|v| v as f32);
+    let resize_chart = chart_frame.is_some() && (width.is_some() || height.is_some());
+    let mut adjusted;
+    let params = if let Some((w, h, _)) = chart_frame
+        && params["lockAspect"].as_bool() == Some(true)
+        && w > 0.
+        && h > 0.
+        && width.is_some() != height.is_some()
+    {
+        let ratio = w / h;
+        let (width, height) = width.map_or_else(
+            || (height.unwrap_or(h) * ratio, height.unwrap_or(h)),
+            |width| (width, width / ratio),
+        );
+        let (width, height) = skaf_docs_engine::cmd::objects::fit_size(width, height, true);
+        adjusted = params.clone();
+        adjusted["width"] = json!(width);
+        adjusted["height"] = json!(height);
+        &adjusted
+    } else {
+        params
+    };
+    let result = (engine_command("arrange.bounds").run)(session, params)?;
+    // Imported items scale with their frame. Rebuilding would discard their original styling.
+    // Keep the model identity so resizing a native chart does not close its open data grid.
+    if resize_chart
+        && let Some((pos, InlineObject::Graphic { graphic, .. })) = object_selection(session)
+        && (graphic.source.is_none() || graphic.items.is_empty())
+        && let Some(model) = graphic.chart.clone()
+    {
+        let theme = session.doc.settings.theme_colors.clone();
+        edit_obj(session, &pos, |obj| {
+            skaf_docs_engine::cmd::chart::redraw(obj, &theme);
+            if let InlineObject::Graphic { graphic, .. } = obj {
+                std::sync::Arc::make_mut(graphic).chart = Some(model.clone());
+            }
+        })?;
+    }
+    Ok(result)
 }
 
 pub fn can_move(session: &Session, positions: &[Pos]) -> bool {
@@ -274,7 +362,7 @@ pub fn can_move(session: &Session, positions: &[Pos]) -> bool {
             pos.path.depth() == 0
                 && match pos.story {
                     crate::doc::StoryRef::Body => true,
-                    crate::doc::StoryRef::Part(id) => {
+                    crate::doc::StoryRef(Some(id)) => {
                         session.doc.parts.get(&id).is_some_and(|part| {
                             matches!(
                                 part.kind,
@@ -283,19 +371,17 @@ pub fn can_move(session: &Session, positions: &[Pos]) -> bool {
                         })
                     }
                 }
-                && object(session, pos).is_some_and(|o| !matches!(o, InlineObject::Graphic { .. }))
+                && object(session, pos).is_some_and(movable_object)
                 && !is_locked(session, pos)
         })
 }
 
 fn select(session: &mut Session, pos: Pos) {
-    session.set_selection(Selection {
-        focus: Pos {
-            off: pos.off + OBJ.len_utf8(),
-            ..pos.clone()
-        },
-        anchor: pos,
-    });
+    let focus = Pos {
+        off: pos.off + OBJ.len_utf8(),
+        ..pos.clone()
+    };
+    session.set_selection(Selection::new(pos, focus));
 }
 
 fn same_paragraph(a: &Pos, b: &Pos) -> bool {
@@ -457,7 +543,7 @@ fn alignment_point((start, end): (f32, f32), align: FloatAlign) -> f32 {
 }
 
 fn selected_key(session: &Session, params: &Value) -> Result<Pos, CmdError> {
-    let key = wordcraft_engine::cmd::parse_pos(&params["key"]).ok_or_else(|| {
+    let key = skaf_docs_engine::cmd::parse_pos(&params["key"]).ok_or_else(|| {
         CmdError::Params("Choose a key object from the selected drawings.".into())
     })?;
     if !can_align_to_key(session, &key) {
@@ -539,14 +625,13 @@ fn match_size(session: &mut Session, params: &Value) -> CmdResult {
         .collect();
     let selection = session.sel.clone();
     let mut resized = false;
-    let bounds = engine_command("arrange.bounds");
     for &(hit, width, height) in &peers {
         let width = ((width - hit.rect.w).abs() > 0.05).then_some(width);
         let height = ((height - hit.rect.h).abs() > 0.05).then_some(height);
         if width.is_some() || height.is_some() {
             // Run the engine's resize routine inside this command's single undo transaction.
             select(session, hit.pos());
-            (bounds.run)(session, &json!({"width":width,"height":height}))?;
+            arrange_bounds(session, &json!({"width":width,"height":height}))?;
             resized = true;
         }
     }
@@ -665,12 +750,19 @@ fn match_orientation(session: &mut Session, params: &Value, mode: OrientationMat
                     horizontal,
                     vertical,
                 } => {
-                    if horizontal {
-                        spin.flip_h = original.spin.flip_h;
-                    }
-                    if vertical {
-                        spin.flip_v = original.spin.flip_v;
-                    }
+                    spin = crate::doc::geom::Spin::new(
+                        spin.deg,
+                        if horizontal {
+                            original.spin.flip_h()
+                        } else {
+                            spin.flip_h()
+                        },
+                        if vertical {
+                            original.spin.flip_v()
+                        } else {
+                            spin.flip_v()
+                        },
+                    );
                 }
             }
             (hit, spin)
@@ -692,10 +784,10 @@ fn match_orientation(session: &mut Session, params: &Value, mode: OrientationMat
                     } => {
                         // Keep imported rotation and line clearance when matching mirroring.
                         if horizontal {
-                            float.flip_h = spin.flip_h;
+                            float.flip_h = spin.flip_h();
                         }
                         if vertical {
-                            float.flip_v = spin.flip_v;
+                            float.flip_v = spin.flip_v();
                         }
                     }
                 }
@@ -861,7 +953,7 @@ fn layout_with_fixed_key(
 fn arranged_layout(session: &mut Session) -> std::sync::Arc<crate::layout::DocLayout> {
     session.touch();
     // Validate after glued connectors settle, as the command registry does after edits.
-    if wordcraft_engine::cmd::connectors::reroute(session) {
+    if skaf_docs_engine::cmd::connectors::reroute(session) {
         session.touch();
     }
     session.layout()
@@ -1051,7 +1143,7 @@ fn delete_drawings(session: &mut Session, params: &Value) -> CmdResult {
         select(session, pos);
         delete(session, params)?;
     }
-    wordcraft_engine::cmd::sel_result(session)
+    skaf_docs_engine::cmd::sel_result(session)
 }
 
 fn move_drawings(session: &mut Session, params: &Value) -> CmdResult {
@@ -1064,21 +1156,20 @@ fn move_drawings(session: &mut Session, params: &Value) -> CmdResult {
             "Select two or more movable drawings.".into(),
         ));
     }
-    let bounds = engine_command("arrange.bounds");
     let len = OBJ.len_utf8();
     for (index, change) in moves.iter().enumerate() {
         let old = positions[index].clone();
         // Resolve against the original page, including repeated headers and footers.
         select(session, old.clone());
         session.page_hint = change.source_page;
-        if let Some(reason) = (bounds.enabled)(session) {
+        if let Some(reason) = bounds_refusal(session) {
             return Err(CmdError::Disabled(reason.into()));
         }
-        let result = (bounds.run)(
+        let result = arrange_bounds(
             session,
             &json!({"page":change.page,"x":change.x,"y":change.y}),
         )?;
-        let new = wordcraft_engine::cmd::parse_pos(&result["pos"])
+        let new = skaf_docs_engine::cmd::parse_pos(&result["pos"])
             .ok_or_else(|| CmdError::Failed("The moved drawing position was lost.".into()))?;
         if old != new {
             for (other, pos) in positions.iter_mut().enumerate() {
@@ -1156,7 +1247,7 @@ fn highest_bookmark(session: &Session) -> u64 {
             .parts
             .keys()
             .copied()
-            .map(crate::doc::StoryRef::Part),
+            .map(crate::doc::StoryRef::part),
     );
     stories
         .flat_map(|story| {
@@ -1218,7 +1309,7 @@ mod tests {
                 .bare_turn = true;
             paragraph.touch();
             picks.push(pos);
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
         }
         session.touch();
         let floats: Vec<_> = picks
@@ -1282,7 +1373,7 @@ mod tests {
             session.run("arrange.bounds", &json!({"page":page,"x":x,"y":y}))?;
             session.run("arrange.rotation", &json!({"degrees":degrees}))?;
             picks.push(object_selection(&session).unwrap().0);
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
         }
         let layout = session.layout();
         let frames: Vec<_> = picks
@@ -1337,15 +1428,12 @@ mod tests {
             session.run("arrange.wrap", &json!({"wrap":"inFrontOfText"}))?;
             session.run("arrange.bounds", &json!({"page":0,"x":x,"y":180}))?;
             picks.push(object_selection(&session).unwrap().0);
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
         }
         let key = &picks[0];
         select(&mut session, key.clone());
         session.run("arrange.rotation", &json!({"degrees":26.}))?;
-        let relative = RelSize {
-            from: SizeFrom::Page,
-            pct: 18_000,
-        };
+        let relative = RelSize::new(SizeFrom::Page, 18_000);
         for pos in &picks[..2] {
             let paragraph = session.doc.para_mut(pos.story, &pos.path)?;
             let float = paragraph
@@ -1418,7 +1506,7 @@ mod tests {
             &json!({"kind":"rectangle","width":42,"height":32}),
         )?;
         let peer = object_selection(&session).unwrap().0;
-        session.set_selection(Selection::caret(session.sel.focus.clone()));
+        session.set_selection(Selection::caret(session.sel.drag.end.clone()));
         session.run(
             "insert.shape",
             &json!({"kind":"ellipse","width":63,"height":32}),
@@ -1453,7 +1541,7 @@ mod tests {
                 &json!({"kind":"rectangle","width":width,"height":32}),
             )?;
             positions.push(object_selection(&session).unwrap().0);
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
         }
         let bounds = |session: &mut Session| {
             let layout = session.layout();
@@ -1512,7 +1600,7 @@ mod tests {
         let mut session = editor_session(Document::new());
         for (kind, following_text) in [("rectangle", "between"), ("ellipse", " and after")] {
             session.run("insert.shape", &json!({"kind":kind}))?;
-            session.set_selection(Selection::caret(session.sel.focus.clone()));
+            session.set_selection(Selection::caret(session.sel.drag.end.clone()));
             session.run("text.insert", &json!({"text":following_text}))?;
         }
         session.run("insert.shape", &json!({"kind":"triangle"}))?;
@@ -1551,7 +1639,7 @@ mod tests {
             )?;
             picks.push(object_selection(&session).unwrap().0);
             if !following.is_empty() {
-                session.set_selection(Selection::caret(session.sel.focus.clone()));
+                session.set_selection(Selection::caret(session.sel.drag.end.clone()));
                 session.run("text.insert", &json!({"text":following}))?;
             }
         }

@@ -1,9 +1,6 @@
 //! Paragraph formatting and section settings.
 use super::*;
-use gpui_component::{
-    Side,
-    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 
 pub(super) fn word_choice_button(
     id: &'static str,
@@ -21,95 +18,164 @@ pub(super) fn word_choice_button(
         .child(ui::icon("chevron-down", 13.))
 }
 
+pub(in crate::word) use crate::ui::property_section;
+
 impl Editor {
     pub(super) fn word_format_controls(
         &self,
         tab: &WordTab,
         layout: &skaf_docs::layout::DocLayout,
-        compact: bool,
         c: ui::Colors,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let session = &tab.session;
         let para = layout
-            .para_props_at(&session.sel.focus, session.page_hint)
+            .para_props_at(&session.sel.drag.end, session.page_hint)
             .cloned()
             .unwrap_or_else(|| session.doc.styles.resolve_para(&Default::default()));
         let chr = session
             .doc
             .styles
             .resolve_char(Some(&para.style), &session.caret_props());
-        let toggle = |label, id, value: bool| {
-            self.word_tool(label, id, json!({"value": !value}), cx)
-                .selected(value)
-        };
-        let font = section("Font", c)
-            .when(compact, |font| {
-                let face = self.word_choice(
-                    "word-format-font",
-                    "Font family",
-                    chr.font.clone(),
-                    "format.font",
-                    [
-                        "Aptos",
-                        "Arial",
-                        "Calibri",
-                        "Georgia",
-                        "Helvetica",
-                        "Times New Roman",
-                        "Verdana",
-                    ]
-                    .into_iter()
-                    .map(|font| (font.into(), json!({"name":font}), font == chr.font))
-                    .collect(),
-                    cx,
-                );
-                let size = self.word_choice(
-                    "word-format-size",
-                    "Font size",
-                    format!("{} pt", chr.size),
-                    "format.size",
-                    [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72]
-                        .into_iter()
-                        .map(|pt| {
-                            (
-                                format!("{pt} pt"),
-                                json!({"size":pt}),
-                                (pt as f32 - chr.size).abs() < 0.05,
-                            )
-                        })
-                        .collect(),
-                    cx,
-                );
-                font.child(face).child(size)
-            })
-            .when_some(self.words.active, |font, id| {
-                font.child(toolbar::font_actions(id, tab, true, cx))
-            })
-            .when(compact, |font| {
-                font.child(
-                    tool_row()
-                        .child(toggle("Bold", "format.bold", chr.bold))
-                        .child(toggle("Italic", "format.italic", chr.italic))
-                        .when_some(self.words.active, |tools, id| {
-                            tools.child(toolbar::underline_button(id, tab, chr.underline, true, cx))
-                        }),
-                )
-            });
+        use font_color::ColorTool;
+        use skaf_docs::doc::props::VertAlign;
 
-        let alignment =
-            toolbar::alignment_buttons(para.align.visual(para.bidi), |label, id, align| {
-                action_button(
-                    (ElementId::from("word-format"), id),
-                    label,
-                    cx.listener(move |this, _, w, cx| {
-                        cx.stop_propagation();
-                        this.run_word("para.align", json!({"value":align}), w, cx);
-                    }),
-                )
-                .enabled(self.word_command_enabled("para.align"))
-            });
+        let Some(id) = self.words.active else {
+            return div();
+        };
+        let spacing_fields = tab
+            .paragraph_inputs
+            .as_ref()
+            .map(|inputs| inputs.rows(self, &para, w, cx));
+        let section = |key: &'static str, title: &'static str, body: Div| {
+            let expanded = !tab
+                .paragraph_inputs
+                .as_ref()
+                .is_some_and(|inputs| inputs.collapsed.contains(key));
+            let header = action_button(
+                key,
+                title,
+                cx.listener(move |editor, _, _, cx| {
+                    if let Some(inputs) = editor
+                        .word_mut()
+                        .and_then(|tab| tab.paragraph_inputs.as_mut())
+                    {
+                        if !inputs.collapsed.remove(key) {
+                            inputs.collapsed.insert(key);
+                        }
+                        cx.notify();
+                    }
+                }),
+            )
+            .debug_selector(move || key.into())
+            .reveal_on_focus(&tab.inspector_scroll);
+            property_section(header, title, expanded, body.px(px(6.)))
+        };
+        let label = |name: &'static str| {
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(12.))
+                .text_color(c.muted)
+                .child(name)
+        };
+        let font = word_choice_button("word-format-font", "Font family", chr.font.clone())
+            .enabled(tab.command_enabled("format.font"))
+            .reveal_on_focus(&tab.inspector_scroll)
+            .tip("Font family")
+            .w_full();
+        let font = if tab.command_enabled("format.font") {
+            fonts::popover(font, tab, chr.font.clone(), true, cx).into_any_element()
+        } else {
+            font.into_any_element()
+        };
+        let size = toolbar::font_size_menu(
+            word_choice_button("word-format-size", "Font size", format!("{} pt", chr.size))
+                .tip("Font size")
+                .reveal_on_focus(&tab.inspector_scroll)
+                .enabled(tab.command_enabled("format.size"))
+                .w_full(),
+            id,
+            chr.size,
+            cx,
+        );
+        let toggle = |key: &'static str, label, symbol, command, selected| {
+            ui::btn(key, symbol, label, Command::Word(Action::Run(command)), cx)
+                .enabled(tab.command_enabled(command))
+                .reveal_on_focus(&tab.inspector_scroll)
+                .selected(selected)
+        };
+        let character = col()
+            .gap(px(6.))
+            .child(font)
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(size))
+                    .child(toolbar::font_actions(id, tab, true, cx)),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .children(toolbar::emphasis_buttons(id, tab, &chr, true, cx))
+                    .child(toggle(
+                        "word-format-strike",
+                        "Strikethrough",
+                        "strikethrough",
+                        "format.strikethrough",
+                        chr.strike,
+                    ))
+                    .child(toggle(
+                        "word-format-super",
+                        "Superscript",
+                        "superscript",
+                        "format.superscript",
+                        chr.vert_align == VertAlign::Superscript,
+                    ))
+                    .child(toggle(
+                        "word-format-sub",
+                        "Subscript",
+                        "subscript",
+                        "format.subscript",
+                        chr.vert_align == VertAlign::Subscript,
+                    )),
+            );
+        let selected_para = skaf_docs::selection_para(session);
+        let palette = font_color::Palette::new(id, tab, &chr, &selected_para, c, cx);
+        let [spacing, shading, borders] = toolbar::paragraph_buttons(palette, &selected_para, true);
+        let appearance = col()
+            .gap(px(4.))
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(label("Text"))
+                    .child(palette.button(ColorTool::Font { panel: true }))
+                    .child(palette.button(ColorTool::Highlighter { panel: true })),
+            )
+            .child(
+                row()
+                    .gap(px(8.))
+                    .child(label("Paragraph"))
+                    .child(shading)
+                    .child(borders),
+            );
+        let active = para.align.visual(para.bidi);
+        let alignment = toolbar::alignment_buttons(active, |label, id, align| {
+            action_button(
+                (ElementId::from("word-format"), id),
+                label,
+                cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.run_word("para.align", json!({"value":align}), w, cx);
+                }),
+            )
+            .reveal_on_focus(&tab.inspector_scroll)
+            .enabled(tab.command_enabled("para.align"))
+            .when(active == align, |b| {
+                b.child(ui::surface::outline(ui::surface::CONTROL, px(1.), c.fg))
+            })
+        });
         let direction = self.word_choice(
             "word-format-direction",
             "Text direction",
@@ -126,30 +192,23 @@ impl Editor {
             ],
             cx,
         );
-        let paragraph = section("Paragraph", c)
-            .gap(px(8.))
+        let paragraph = col()
+            .gap(px(6.))
             .child(
                 row()
                     .gap(px(4.))
                     .children(alignment.map(|button| button.flex_1()))
-                    .when_some(self.words.active, |tools, id| {
-                        let paragraph = skaf_docs::selection_para(session);
-                        let palette = font_color::Palette::new(id, tab, &chr, &paragraph, c, cx);
-                        tools.children(toolbar::paragraph_buttons(palette, &paragraph, true))
-                    }),
+                    .child(ui::rule(c))
+                    .child(spacing),
             )
             .child(
                 row()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child("Text direction")
-                    .child(direction),
+                    .gap(px(6.))
+                    .child(label("Direction"))
+                    .child(div().w(px(110.)).child(direction)),
             )
-            .when_some(tab.paragraph_inputs.as_ref(), |panel, inputs| {
-                panel.child(inputs.rows(self, &para, w, cx))
-            });
-
-        let pagination = section("Pagination", c).gap_0().children(
+            .children(spacing_fields);
+        let pagination = col().children(
             [
                 ("Keep with next", "para.keepNext", para.keep_next),
                 ("Keep lines together", "para.keepLines", para.keep_lines),
@@ -179,137 +238,28 @@ impl Editor {
                 .w_full()
             }),
         );
-        col().child(font).child(paragraph).child(pagination)
-    }
-
-    pub(super) fn word_layout_controls(
-        &self,
-        tab: &WordTab,
-        layout: &skaf_docs::layout::DocLayout,
-        c: ui::Colors,
-        cx: &Context<Self>,
-    ) -> Div {
-        let Some(sec) = word_section(tab, layout) else {
-            return div();
-        };
-        let (page_w, page_h) = (sec.page_w.min(sec.page_h), sec.page_w.max(sec.page_h));
-        let presets = [
-            ("Letter", 612., 792.),
-            ("Legal", 612., 1008.),
-            ("A4", 595.28, 841.89),
-        ];
-        let match_size = |w: f32, h: f32| (page_w - w).abs() < 1. && (page_h - h).abs() < 1.;
-        let size = presets
-            .into_iter()
-            .find(|&(_, w, h)| match_size(w, h))
-            .map(|(n, _, _)| n);
-        let preset_is = |v: f32| {
-            [
-                sec.margin_top,
-                sec.margin_bottom,
-                sec.margin_left,
-                sec.margin_right,
-            ]
-            .into_iter()
-            .all(|p| (p - v).abs() < 0.1)
-        };
-        let margin_values = &[0., 18., 36., 54., 72., 90., 108., 144.];
-        col()
-            .child(
-                section("Paper size", c).child(
-                    self.word_choice(
-                        "word-layout-size",
-                        "Paper size",
-                        size.unwrap_or("Custom").into(),
-                        "layout.size",
-                        presets
-                            .into_iter()
-                            .map(|(name, w, h)| {
-                                (name.into(), json!({"name":name}), match_size(w, h))
-                            })
-                            .collect(),
-                        cx,
-                    ),
-                ),
+        let actions = col().child(
+            ui::button(
+                "word-format-clear",
+                "Clear formatting",
+                Command::Word(Action::Run("format.clear")),
+                cx,
             )
-            .child(
-                section("Orientation", c).child(
-                    tool_row()
-                        .child(
-                            self.word_tool(
-                                "Portrait",
-                                "layout.orientation",
-                                json!({"value":"portrait"}),
-                                cx,
-                            )
-                            .selected(!sec.landscape),
-                        )
-                        .child(
-                            self.word_tool(
-                                "Landscape",
-                                "layout.orientation",
-                                json!({"value":"landscape"}),
-                                cx,
-                            )
-                            .selected(sec.landscape),
-                        ),
-                ),
-            )
-            .child(
-                section("Margins", c)
-                    .child(
-                        tool_row()
-                            .child(
-                                self.word_tool(
-                                    "Normal",
-                                    "layout.margins",
-                                    json!({"preset":"normal"}),
-                                    cx,
-                                )
-                                .selected(preset_is(72.)),
-                            )
-                            .child(
-                                self.word_tool(
-                                    "Narrow",
-                                    "layout.margins",
-                                    json!({"preset":"narrow"}),
-                                    cx,
-                                )
-                                .selected(preset_is(36.)),
-                            ),
-                    )
-                    .children(
-                        [
-                            ("word-layout-margin-top", "Top", "top", sec.margin_top),
-                            (
-                                "word-layout-margin-bottom",
-                                "Bottom",
-                                "bottom",
-                                sec.margin_bottom,
-                            ),
-                            ("word-layout-margin-left", "Left", "left", sec.margin_left),
-                            (
-                                "word-layout-margin-right",
-                                "Right",
-                                "right",
-                                sec.margin_right,
-                            ),
-                        ]
-                        .into_iter()
-                        .map(|(id, label, key, value)| {
-                            row().gap(px(8.)).child(div().flex_1().child(label)).child(
-                                self.word_number(
-                                    (id, label),
-                                    ("layout.margins", key),
-                                    value,
-                                    margin_values,
-                                    "in",
-                                    cx,
-                                ),
-                            )
-                        }),
-                    ),
-            )
+            .enabled(tab.command_enabled("format.clear"))
+            .reveal_on_focus(&tab.inspector_scroll)
+            .outline()
+            .h(px(32.))
+            .gap(px(6.))
+            .child(ui::icon("clear-formatting", 16.))
+            .child("Clear formatting"),
+        );
+        crate::ui::section_list()
+            .text_size(px(13.))
+            .child(section("word-format-character", "Character", character))
+            .child(section("word-format-appearance", "Appearance", appearance))
+            .child(section("word-format-paragraph", "Paragraph", paragraph))
+            .child(section("word-format-pagination", "Pagination", pagination))
+            .child(section("word-format-actions", "Quick actions", actions))
     }
 
     pub(super) fn word_properties(
@@ -317,59 +267,61 @@ impl Editor {
         tab: &WordTab,
         layout: &skaf_docs::layout::DocLayout,
         c: ui::Colors,
+        cx: &Context<Self>,
     ) -> Div {
-        let name = tab.name.clone();
-        let page_count = layout.pages.len();
-        section("Document", c)
-            .child(div().font_weight(FontWeight::MEDIUM).child(name))
-            .child(div().text_color(c.muted).child(format!(
-                "{page_count} {}",
-                if page_count == 1 { "page" } else { "pages" }
-            )))
-            .when_some(word_section(tab, layout), |s, sec| {
-                s.child(div().text_color(c.muted).child(format!(
-                    "{:.2} × {:.2} in · {}",
-                    sec.page_w / 72.,
-                    sec.page_h / 72.,
-                    if sec.landscape {
+        let property = |label: &'static str, value: String| {
+            row()
+                .items_center()
+                .justify_between()
+                .gap(px(8.))
+                .child(div().text_size(px(12.)).text_color(c.muted).child(label))
+                .child(div().child(value))
+        };
+        let document = col()
+            .gap(px(6.))
+            .child(
+                col()
+                    .gap(px(2.))
+                    .child(div().text_size(px(12.)).text_color(c.muted).child("Name"))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(tab.name.clone()),
+                    ),
+            )
+            .child(property("Pages", layout.pages.len().to_string()));
+        crate::ui::section_list()
+            .text_size(px(13.))
+            .child(tab.property_group("word-properties-document", "Document", document, cx))
+            .when_some(
+                word_section(&tab.session, tab.view.page, layout),
+                |panel, section| {
+                    let units = tab.session.units();
+                    let measure = |value| match units.suffix().trim() {
+                        "\"" => format!("{} in", units.number(value, '.')),
+                        _ => units.format(value),
+                    };
+                    let orientation = if section.landscape {
                         "Landscape"
                     } else {
                         "Portrait"
-                    },
-                )))
-            })
+                    };
+                    let page = col()
+                        .gap(px(6.))
+                        .child(property("Width", measure(section.page_w)))
+                        .child(property("Height", measure(section.page_h)))
+                        .child(property("Orientation", orientation.into()));
+                    panel.child(tab.property_group(
+                        "word-properties-page",
+                        "Current page",
+                        page,
+                        cx,
+                    ))
+                },
+            )
     }
 
-    fn word_number(
-        &self,
-        (id, label): (&'static str, &'static str),
-        (command, key): (&'static str, &'static str),
-        value: f32,
-        options: &[f32],
-        unit: &'static str,
-        cx: &Context<Self>,
-    ) -> impl IntoElement {
-        let display = |v: f32| {
-            if unit == "in" {
-                format!("{:.2} in", v / 72.)
-            } else {
-                format!("{v} pt")
-            }
-        };
-        self.word_choice(
-            id,
-            label,
-            display(value),
-            command,
-            options
-                .iter()
-                .map(|&v| (display(v), json!({(key):v}), (v - value).abs() < 0.1))
-                .collect(),
-            cx,
-        )
-    }
-
-    pub(super) fn word_choice(
+    pub(in crate::word) fn word_choice(
         &self,
         id: &'static str,
         label: &'static str,
@@ -380,7 +332,7 @@ impl Editor {
     ) -> impl IntoElement {
         self.word_choice_menu(
             word_choice_button(id, label, current),
-            (label, Side::Left),
+            label,
             command,
             move |_, _| {
                 choices
@@ -400,7 +352,18 @@ impl Editor {
     pub(super) fn word_choice_menu(
         &self,
         trigger: Button,
-        (label, check_side): (&'static str, Side),
+        label: &'static str,
+        command: &'static str,
+        items: impl Fn(&mut Window, &mut Context<PopupMenu>) -> Vec<(PopupMenuItem, Value)> + 'static,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        self.word_choice_menu_at(trigger, (label, gpui::Anchor::TopRight), command, items, cx)
+    }
+
+    pub(super) fn word_choice_menu_at(
+        &self,
+        trigger: Button,
+        (label, anchor): (&'static str, gpui::Anchor),
         command: &'static str,
         items: impl Fn(&mut Window, &mut Context<PopupMenu>) -> Vec<(PopupMenuItem, Value)> + 'static,
         cx: &Context<Self>,
@@ -409,11 +372,10 @@ impl Editor {
         let tab_id = self.words.active;
         trigger
             .enabled(self.word_command_enabled(command))
-            .dropdown_menu(move |menu, window, cx| {
+            .choice_menu(move |menu, window, cx| {
                 let items = items(window, cx);
                 let mut menu = menu
                     .accessibility_label(label)
-                    .check_side(check_side)
                     .max_h(px(300.))
                     .scrollable(items.len() > 1);
                 for (item, params) in items {
@@ -428,18 +390,19 @@ impl Editor {
                 }
                 menu
             })
+            .anchor(anchor)
     }
 }
 
-fn word_section<'a>(
-    tab: &'a WordTab,
+pub(super) fn word_section<'a>(
+    session: &'a WordSession,
+    page: usize,
     layout: &skaf_docs::layout::DocLayout,
 ) -> Option<&'a skaf_docs::doc::SectionProps> {
-    let session = &tab.session;
     let index = layout
-        .caret_on(&session.sel.focus, session.page_hint)
+        .caret_on(&session.sel.drag.end, session.page_hint)
         .and_then(|caret| layout.pages.get(caret.page))
-        .or_else(|| layout.pages.get(tab.view.page))?
+        .or_else(|| layout.pages.get(page))?
         .section;
     session
         .doc

@@ -1,5 +1,9 @@
 //! Validation and resolution of links embedded in documents.
 
+mod path;
+
+pub use path::RemotePathRefusal;
+
 use icu_properties::props::Script;
 use std::path::{Path, PathBuf};
 
@@ -107,7 +111,7 @@ pub enum RemoteDocumentPathError {
     TooLong,
     Hidden,
     /// A URL, a network or device path, or a path that climbs above its root.
-    NotLocal(craft_docpath::Refused),
+    NotLocal(RemotePathRefusal),
     MissingSourcePath,
     /// The target doesn't end in `.pdf`.
     NotPdf,
@@ -135,17 +139,18 @@ impl std::fmt::Display for RemoteDocumentPathError {
     }
 }
 
-/// Whether the original GoToR file specification is absolute on this platform.
+/// Whether the original GoToR file specification names an absolute path.
+/// A leading backslash also specifies the root on Unix for PDF links.
 /// Check this before resolving relative paths against the source document. This does no I/O;
 /// the resolver must still reject URL/network paths and malformed file specifications.
 pub fn remote_document_path_is_absolute(raw: &str) -> bool {
-    Path::new(raw).is_absolute()
+    path::is_absolute(raw)
 }
 
 /// Resolve a PDF remote-Go-To file specification to a local path without opening it.
 /// Relative paths are based on the source document, which should be an absolute path; an
 /// in-memory source has no fallback to CWD. URLs (including `file:`), network and device paths are
-/// refused ([`craft_docpath::resolve_absolute`]).
+/// refused.
 pub fn resolve_remote_document_path(source: Option<&Path>, raw: &str) -> Result<PathBuf, RemoteDocumentPathError> {
     if raw.is_empty() || raw.trim().is_empty() {
         return Err(RemoteDocumentPathError::Empty);
@@ -163,17 +168,10 @@ pub fn resolve_remote_document_path(source: Option<&Path>, raw: &str) -> Result<
             && scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
             && scheme.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
         if is_scheme {
-            return Err(RemoteDocumentPathError::NotLocal(craft_docpath::Refused::Url));
+            return Err(RemoteDocumentPathError::NotLocal(RemotePathRefusal::Url));
         }
     }
-    craft_docpath::resolve_absolute(raw, source).map_err(|r| match r {
-        // A path that resolves but not to an absolute one needed a source with an absolute path. With
-        // such a source, it is a path this platform cannot open (`C:\x.pdf` on Unix).
-        craft_docpath::Refused::Invalid if !source.is_some_and(Path::is_absolute) && craft_docpath::resolve(raw, source).is_ok() => {
-            RemoteDocumentPathError::MissingSourcePath
-        }
-        r => RemoteDocumentPathError::NotLocal(r),
-    })
+    path::resolve(source, raw)
 }
 
 /// Largest linked PDF a GoToR link may open (1 GiB, the largest size the large-file work measures).

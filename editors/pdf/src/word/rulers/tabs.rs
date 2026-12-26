@@ -37,7 +37,7 @@ impl Track {
         let last = p
             .tabs
             .iter()
-            .filter(|t| t.align != TabAlign::Clear)
+            .filter(|t| t.appearance.align != TabAlign::Clear)
             .map(|t| t.pos)
             .fold(p.indent_left.max(0.), f32::max);
         let first = ((last - origin + 0.01) / interval).floor() as i32 + 1;
@@ -80,8 +80,7 @@ impl Track {
             self.marker(
                 TabStop {
                     pos,
-                    align,
-                    leader: TabLeader::None,
+                    appearance: From::from((align, TabLeader::None)),
                 },
                 true,
                 step,
@@ -116,6 +115,7 @@ pub(super) fn label(align: TabAlign) -> &'static str {
         TabAlign::Right => "Right tab",
         TabAlign::Decimal => "Decimal tab",
         TabAlign::Bar => "Bar tab",
+        TabAlign::Num => "List tab",
         TabAlign::Clear => "Clear tab",
     }
 }
@@ -138,7 +138,7 @@ pub(super) fn glyph(align: TabAlign, ink: Rgba) -> Div {
         .child(stroke(5., 1., 1.5, 8.))
         .when(align != TabAlign::Bar, |d| {
             let (x, width) = match align {
-                TabAlign::Left => (5., 7.),
+                TabAlign::Left | TabAlign::Num => (5., 7.),
                 TabAlign::Right => (0., 6.5),
                 _ => (0., 12.),
             };
@@ -185,7 +185,7 @@ pub(super) fn selector(tab: &WordTab, c: ui::Colors, cx: &Context<Editor>) -> St
                     cx.listener(move |editor, _: &MouseDownEvent, w, cx| {
                         let Some(tab) = editor.word_mut() else { return };
                         tab.tab_kind = match kind {
-                            TabAlign::Left => TabAlign::Center,
+                            TabAlign::Left | TabAlign::Num => TabAlign::Center,
                             TabAlign::Center => TabAlign::Right,
                             TabAlign::Right => TabAlign::Decimal,
                             TabAlign::Decimal => TabAlign::Bar,
@@ -212,16 +212,18 @@ mod tests {
         };
         let mut stop = TabStop {
             pos: 144.,
-            align: TabAlign::Decimal,
-            leader: TabLeader::Dot,
+            appearance: From::from((TabAlign::Decimal, TabLeader::Dot)),
         };
         let spec = track.marker(stop, false, 4.5);
         assert_eq!(spec.coordinate, 396.);
         assert_eq!(
-            track.place(396., stop.align, 4.5).unwrap().initial,
+            track
+                .place(396., stop.appearance.align, 4.5)
+                .unwrap()
+                .initial,
             stop.pos
         );
-        assert!(track.place(560., stop.align, 4.5).is_none());
+        assert!(track.place(560., stop.appearance.align, 4.5).is_none());
         assert!(change(stop, false, 144.1, false).is_none());
         let edit = change(stop, false, 180., false).unwrap();
         stop.pos = 180.;

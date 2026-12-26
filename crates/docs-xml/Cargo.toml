@@ -1,0 +1,14 @@
+[package]
+name = "skaf-docs-xml"
+version.workspace = true
+edition.workspace = true
+license = "MIT"
+publish.workspace = true
+description = "Resource-limited XML events, trees and serialization for Skaf Docs"
+
+[lints]
+workspace = true
+
+[dependencies]
+quick-xml = "0.41"
+thiserror = "2"

@@ -1,8 +1,9 @@
 use super::*;
+use skaf_ui::choice;
 
 impl Editor {
     pub(crate) fn form_rows(&self, cx: &Context<Self>) -> Div {
-        let mut list = col().gap(px(10.));
+        let mut list = col().gap(px(6.));
         let Some(doc) = self.doc() else { return list };
         let fields = &doc.form;
         let pages = field_pages(fields);
@@ -20,7 +21,7 @@ impl Editor {
                 .gap(px(3.))
                 .child(
                     div()
-                        .px(px(10.))
+                        .px(px(4.))
                         .text_color(c.muted)
                         .text_size(px(12.))
                         .font_weight(FontWeight::MEDIUM)
@@ -63,12 +64,13 @@ impl Editor {
                 group = if editable(field, widget) {
                     group.child(
                         bind(("field", index), aria_label, Command::Field(index), cx)
-                            .p(px(10.))
+                            .px(px(4.))
+                            .py(px(6.))
                             .w_full()
                             .child(contents),
                     )
                 } else {
-                    group.child(div().p(px(10.)).child(contents))
+                    group.child(div().px(px(4.)).py(px(6.)).child(contents))
                 };
             }
             list = list.child(group);
@@ -169,6 +171,7 @@ impl Editor {
                 }
                 _ => "Choose an answer",
             };
+            let combo = options.state.kind == ChoiceKind::Combo;
             let group_role = match options.state.kind {
                 ChoiceKind::Radio => Role::RadioGroup,
                 ChoiceKind::Checkbox => Role::Group,
@@ -180,7 +183,11 @@ impl Editor {
                 .aria_label(label)
                 .track_scroll(&options.scroll)
                 .min_h_0()
-                .max_h(px(170.))
+                .max_h(if combo {
+                    px(170.) - choice::INSET * 2.
+                } else {
+                    px(170.)
+                })
                 .overflow_y_scroll()
                 .gap(px(2.));
             if options.state.items.is_empty() {
@@ -220,13 +227,24 @@ impl Editor {
                     .when(options.state.highlighted(row_i), |s| {
                         s.surface(c.hover, Some(c.line))
                     })
-                    .w_full()
-                    .min_h(px(30.))
-                    .gap(px(9.))
-                    .px(px(8.))
-                    .py(px(4.))
-                    .child(icon(symbol, 16.).text_color(if on { c.accent } else { c.muted }))
-                    .child(div().flex_1().min_w_0().child(item.label.clone()));
+                    .when_else(
+                        combo,
+                        |s| choice::option(s, on, cx).py(px(3.)),
+                        |s| {
+                            s.w_full()
+                                .min_h(px(30.))
+                                .gap(px(9.))
+                                .px(px(8.))
+                                .py(px(4.))
+                                .child(icon(symbol, 16.).text_color(if on {
+                                    c.accent
+                                } else {
+                                    c.muted
+                                }))
+                        },
+                    )
+                    .child(div().flex_1().min_w_0().child(item.label.clone()))
+                    .when(combo, |s| s.child(choice::check(on)));
                 list = if item.selectable {
                     list.child(choice.on_click(cx.listener(move |s, _, _, cx| {
                         if let Some(d) = s.dialog.as_mut()
@@ -251,36 +269,48 @@ impl Editor {
                     .selected_row()
                     .map_or("Show choices", |row| row.label.as_str())
                     .to_owned();
-                body = body.child(
-                    control("field-combo", label, c)
-                        .without_pressed_fill()
-                        .role(Role::ComboBox)
-                        .aria_value(summary.clone())
-                        .aria_expanded(options.expanded)
-                        .surface(c.bg, Some(c.line))
-                        .min_h(px(34.))
-                        .px(px(8.))
-                        .gap(px(8.))
-                        .child(div().flex_1().min_w_0().child(summary))
-                        .child(icon(
-                            if options.expanded {
-                                "chevron-up"
-                            } else {
-                                "chevron-down"
-                            },
-                            16.,
-                        ))
-                        .on_click(cx.listener(|s, _, _, cx| {
-                            if let Some(options) =
-                                s.dialog.as_mut().and_then(|d| d.field_options.as_mut())
-                            {
-                                options.expanded = !options.expanded;
-                            }
-                            cx.notify();
-                        })),
-                );
-            }
-            if options.state.kind != ChoiceKind::Combo || options.expanded {
+                let trigger = control("field-combo", label, c)
+                    .debug_selector(|| "field-combo".into())
+                    .without_pressed_fill()
+                    .role(Role::ComboBox)
+                    .w_full()
+                    .aria_value(summary.clone())
+                    .aria_expanded(options.expanded)
+                    .surface(c.bg, Some(c.line))
+                    .min_h(px(32.))
+                    .text_size(px(13.))
+                    .px(choice::TRIGGER_PADDING)
+                    .gap(px(4.))
+                    .child(div().flex_1().min_w_0().child(summary))
+                    .child(icon(
+                        if options.expanded {
+                            "chevron-up"
+                        } else {
+                            "chevron-down"
+                        },
+                        16.,
+                    ))
+                    .on_click(cx.listener(|s, _, _, cx| {
+                        if let Some(options) =
+                            s.dialog.as_mut().and_then(|d| d.field_options.as_mut())
+                        {
+                            options.expanded = !options.expanded;
+                        }
+                        cx.notify();
+                    }));
+                body = body.child(col().min_h_0().gap(choice::OFFSET).child(trigger).when(
+                    options.expanded,
+                    |group| {
+                        group.child(
+                            choice::panel(cx)
+                                .debug_selector(|| "field-combo-menu".into())
+                                .min_h_0()
+                                .w_full()
+                                .child(skaf_ui::smooth_scroll_with(list, &options.scroll)),
+                        )
+                    },
+                ));
+            } else {
                 body = body.child(skaf_ui::smooth_scroll_with(list, &options.scroll));
             }
         }

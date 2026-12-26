@@ -140,7 +140,7 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
                     let k = layout.caret_on(pos, 0).unwrap();
                     origin + point(px(k.x * scale), px((k.top + k.height * 0.5) * scale))
                 };
-                (at(&session.sel.anchor), at(&session.sel.focus))
+                (at(&session.sel.drag.start), at(&session.sel.drag.end))
             })
         });
         assert_ne!(start, end);
@@ -1182,28 +1182,89 @@ fn capture_word() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SKAF_WORD_SCREENSHOTS") else {
         return Ok(());
     };
-    for (name, width, height, dark) in [
+    use crate::word::DocsPanel;
+    let panels = [
+        ("tools", DocsPanel::Tools),
+        ("page-color", DocsPanel::PageColor),
+        ("page-borders", DocsPanel::PageBorders),
+        ("page-art", DocsPanel::PageBorders),
+        ("header", DocsPanel::Header),
+        ("numbers", DocsPanel::Numbers),
+        ("link", DocsPanel::Link),
+        ("notes", DocsPanel::Notes),
+        ("equation", DocsPanel::Equation),
+        ("table", DocsPanel::Table),
+        ("shapes", DocsPanel::Shapes),
+        ("chart", DocsPanel::Chart),
+        ("text-box", DocsPanel::TextBox),
+        ("review", DocsPanel::Review),
+        ("proof", DocsPanel::Proof),
+        ("mail", DocsPanel::Mail),
+        ("live", DocsPanel::Live),
+        ("properties", DocsPanel::Properties),
+        ("find", DocsPanel::Find),
+    ];
+    let inspectors = panels.into_iter().flat_map(|(name, panel)| {
+        [
+            (name, 926., 880., false, Some(panel)),
+            (name, 390., 740., true, Some(panel)),
+        ]
+    });
+    let documents = [
+        ("docs-shape", 1150., 910., false),
+        ("docs-shape-text", 1150., 910., true),
+        ("docs-shape-picker", 1150., 910., true),
+        ("docs-shape-compact", 390., 740., true),
+        ("docs-chart-properties", 1150., 910., false),
+        ("docs-chart-floating", 1150., 910., true),
+        ("docs-chart-compact", 390., 740., true),
+        ("docs-chart-types", 1140., 960., true),
+        ("docs-chart-dialog-pie", 1140., 800., true),
+        ("docs-chart-dialog", 1300., 900., true),
+        ("docs-chart-dialog-compact", 390., 740., false),
+        ("docs-chart-dialog-narrow", 320., 640., false),
+        ("docs-chart-dialog-short", 926., 440., true),
         ("docs-picture", 1300., 848., false),
         ("docs-picture-adjust", 1100., 850., true),
+        ("docs-picture-floating", 1150., 910., true),
+        ("docs-picture-compact", 390., 740., true),
         ("docs-picture-crop", 1100., 760., false),
         ("docs-picture-crop-overflow", 1100., 760., false),
         ("docs-picture-crop-compact", 390., 740., false),
         ("docs-picture-layers", 390., 740., false),
+        ("pages", 926., 880., false),
+        ("outline", 926., 880., false),
+        ("pages-compact", 390., 740., true),
+        ("outline-compact", 390., 740., true),
         ("docs-link", 390., 740., false),
         ("docs-link-dark", 1100., 760., true),
         ("table-format", 1200., 900., false),
+        ("table-format-selection", 1100., 860., true),
         ("table-format-layout", 1200., 1000., false),
         ("table-format-layout-light", 926., 820., false),
         ("table-format-gridlines", 1100., 820., false),
         ("table-format-layout-dark", 926., 880., true),
         ("table-format-dark", 1100., 860., true),
+        ("table-format-layout-compact", 390., 780., true),
         ("table-format-compact", 390., 780., false),
         ("table-format-narrow", 926., 820., false),
+        ("docs-table-custom", 1300., 848., false),
+        ("docs-table-custom-dark", 926., 760., true),
+        ("docs-table-custom-compact", 390., 740., true),
         ("docs-table", 1300., 848., false),
         ("docs-table-dark", 926., 760., true),
         ("docs-table-compact", 390., 740., false),
+        ("watermark", 926., 880., false),
+        ("watermark-dark", 1300., 848., true),
+        ("watermark-compact", 390., 740., false),
+        ("watermark-picture", 1100., 800., true),
+        ("page-setup", 926., 880., false),
+        ("page-setup-landscape", 1300., 848., true),
+        ("page-setup-compact", 390., 740., false),
         ("docs-format", 926., 960., false),
+        ("docs-format-compact", 390., 780., false),
         ("docs-format-dark", 1300., 848., true),
+        ("docs-format-font-picker", 1300., 848., true),
         ("docs-wide", 1720., 1080., false),
         ("docs", 1300., 848., false),
         ("docs-continuous", 926., 1050., false),
@@ -1214,7 +1275,10 @@ fn capture_word() -> anyhow::Result<()> {
         ("notice", 1100., 760., false),
         ("notice-dark", 1100., 760., true),
         ("notice-small", 320., 640., false),
-    ] {
+    ]
+    .into_iter()
+    .map(|(name, width, height, dark)| (name, width, height, dark, None));
+    for (name, width, height, dark, panel) in inspectors.chain(documents) {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
             std::sync::Arc::new(skaf_ui::SolarIcons),
@@ -1230,6 +1294,14 @@ fn capture_word() -> anyhow::Result<()> {
             dark,
             ..Default::default()
         };
+        let navigation = matches!(
+            name,
+            "pages" | "pages-compact" | "outline" | "outline-compact"
+        );
+        if navigation {
+            prefs.reading.show_tools = false;
+            prefs.reading.show_sidebar = false;
+        }
         if name == "table-format-layout-light" {
             prefs.themes.light = skaf_ui::theme::ThemeValues {
                 background: 0xeff1f5,
@@ -1249,7 +1321,11 @@ fn capture_word() -> anyhow::Result<()> {
                     s.run("select.text",&serde_json::json!({"text":title})).unwrap();
                     s.run("para.style",&serde_json::json!({"style":"Heading 1"})).unwrap();
                 }
-                if matches!(name, "docs-continuous" | "docs-scrolled") {
+                if navigation {
+                    s.run("select.text", &serde_json::json!({"text":"Observations"})).unwrap();
+                    s.run("para.style", &serde_json::json!({"style":"Heading 2"})).unwrap();
+                }
+                if navigation || matches!(name, "docs-continuous" | "docs-scrolled") {
                     s.run("caret.docEnd", &serde_json::json!({})).unwrap();
                     s.run("insert.pageBreak", &serde_json::json!({})).unwrap();
                     s.run("text.insert", &serde_json::json!({"text": "Return route\nWe followed the stream back to the trailhead.", "paragraphs": true})).unwrap();
@@ -1261,6 +1337,40 @@ fn capture_word() -> anyhow::Result<()> {
                     table::populate(&mut s, dark, style);
                 }
                 editor.add_word(Default::default(),s.doc,w,cx);
+                if navigation {
+                    editor.dispatch(Command::Word(Action::Pages),w,cx);
+                    if name.starts_with("outline") {
+                        editor.dispatch(Command::Word(Action::Outline(true)),w,cx);
+                    }
+                }
+                if let Some(panel) = panel {
+                    let session = &mut editor.word_mut().unwrap().session;
+                    if name == "page-art" {
+                        session.run("design.pageBorders", &serde_json::json!({"art": if dark {"apples"} else {"celticKnotwork"}, "width":24.})).unwrap();
+                    } else if panel == DocsPanel::PageBorders {
+                        session.run("design.pageBorders", &serde_json::json!({"style":"triple", "width":3., "color":"ED7D31"})).unwrap();
+                    }
+                    if panel == DocsPanel::Link {
+                        session.run("select.text",&serde_json::json!({"text":"western ridge"})).unwrap();
+                    }
+                    if panel == DocsPanel::Mail && !dark {
+                        session.merge.headers = ["First name", "Last name", "Company", "City"].map(String::from).to_vec();
+                        session.merge.rows = vec![vec![String::new(); 4]; 12];
+                    }
+                    if panel == DocsPanel::Review && !dark {
+                        session.run("select.text", &serde_json::json!({"text":"western ridge"})).unwrap();
+                        session.run("review.newComment", &serde_json::json!({"text":"Confirm the route name."})).unwrap();
+                    }
+                    if panel == DocsPanel::Proof && !dark {
+                        session.run("caret.docEnd", &serde_json::json!({})).unwrap();
+                        session.run("text.insert", &serde_json::json!({"text":" The quick brwn fox."})).unwrap();
+                    }
+                    let action = if panel == DocsPanel::Equation {Action::InsertEquation} else {Action::Panel(panel)};
+                    editor.dispatch(Command::Word(action),w,cx);
+                    if panel == DocsPanel::Proof && !dark {
+                        editor.dispatch(Command::Word(Action::Run("review.spelling")),w,cx);
+                    }
+                }
                 if name == "table-format-gridlines" {
                     editor.word_mut().unwrap().session.view.table_gridlines = true;
                 }
@@ -1270,6 +1380,32 @@ fn capture_word() -> anyhow::Result<()> {
                 if name.starts_with("table-format") && width > 760. {
                     editor.word_mut().unwrap().set_zoom(crate::Zoom::Width);
                 }
+                if name.starts_with("docs-shape") {
+                    let session = &mut editor.word_mut().unwrap().session;
+                    session.run("insert.drawingAt", &serde_json::json!({
+                        "kind": if name == "docs-shape-text" { skaf_docs::doc::para::ShapeKind::TextBox } else { skaf_docs::doc::para::ShapeKind::RoundedRectangle },
+                        "page":0, "start":[100,270], "end":[280,385]
+                    })).unwrap();
+                    if name == "docs-shape-text" {
+                        session.run("text.insert", &serde_json::json!({"text":"Route notes"})).unwrap();
+                    }
+                }
+                if name.starts_with("docs-chart-") {
+                    let session = &mut editor.word_mut().unwrap().session;
+                    session.run("caret.docEnd", &serde_json::json!({})).unwrap();
+                    let kind = if name.ends_with("-pie") || name == "docs-chart-types" { "pie" } else { "column" };
+                    session.run("insert.chart", &serde_json::json!({"type":kind})).unwrap();
+                    if matches!(name, "docs-chart-properties" | "docs-chart-floating" | "docs-chart-compact") {
+                        session.run("chart.title", &serde_json::json!({"text":"Quarterly sales"})).unwrap();
+                    }
+                    if name == "docs-chart-floating" {
+                        session.run("arrange.bounds", &serde_json::json!({"page":0, "x":94., "y":285.})).unwrap();
+                        session.run("chart.colors", &serde_json::json!({"colors":["#14776d", "#67c3a4", "#d4b74e"]})).unwrap();
+                    }
+                    if name.starts_with("docs-chart-dialog") {
+                        editor.open_chart_worksheet(w, cx);
+                    }
+                }
                 if name.starts_with("docs-picture") {
                     let session = &mut editor.word_mut().unwrap().session;
                     session.run("caret.docEnd", &serde_json::json!({})).unwrap();
@@ -1277,8 +1413,11 @@ fn capture_word() -> anyhow::Result<()> {
                         "path":concat!(env!("CARGO_MANIFEST_DIR"), "/../../assets/skaf.png"), "width":245
                     })).unwrap();
                     let mut sel = session.sel.clone();
-                    sel.anchor.off -= skaf_docs::doc::para::OBJ.len_utf8();
+                    sel.drag.start.off -= skaf_docs::doc::para::OBJ.len_utf8();
                     session.set_selection(sel);
+                    if name == "docs-picture-floating" {
+                        session.run("arrange.bounds", &serde_json::json!({"page":0, "x":120., "y":210.})).unwrap();
+                    }
                     if name == "docs-picture-crop-overflow" {
                         let x = session.layout().pages[0].w - 100.;
                         session.run("arrange.bounds", &serde_json::json!({"page":0, "x":x, "y":280.})).unwrap();
@@ -1297,6 +1436,34 @@ fn capture_word() -> anyhow::Result<()> {
                 }
                 if name.starts_with("docs-table") {
                     editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Table)), w, cx);
+                    if name.starts_with("docs-table-custom") {
+                        editor.preview_custom_table(w, cx);
+                    } else if dark {
+                        editor.word_mut().unwrap().preview_table_size(10, 6);
+                    } else if name == "docs-table" {
+                        editor.word_mut().unwrap().preview_table_size(4, 3);
+                    }
+                }
+                if name.starts_with("watermark") {
+                    let session = &mut editor.word_mut().unwrap().session;
+                    if name == "watermark-picture" {
+                        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/skaf.png");
+                        session.run("watermark.picture", &serde_json::json!({
+                            "path":path, "washout":false, "transparency":43.25, "scale":35.
+                        })).unwrap();
+                    } else if name == "watermark-dark" {
+                        session.run("watermark.text", &serde_json::json!({"text":"DRAFT","diagonal":true})).unwrap();
+                    }
+                    editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Watermark)), w, cx);
+                }
+                if name.starts_with("page-setup") {
+                    if name == "page-setup-landscape" {
+                        let session = &mut editor.word_mut().unwrap().session;
+                        session.run("layout.size", &serde_json::json!({"name":"A4"})).unwrap();
+                        session.run("layout.orientation", &serde_json::json!({"value":"landscape"})).unwrap();
+                        session.run("layout.margins", &serde_json::json!({"preset":"narrow"})).unwrap();
+                    }
+                    editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Layout)), w, cx);
                 }
                 if name.starts_with("docs-format") {
                     editor.dispatch(Command::Word(Action::Panel(crate::word::DocsPanel::Format)), w, cx);
@@ -1318,12 +1485,28 @@ fn capture_word() -> anyhow::Result<()> {
         })?;
         cx.run_until_parked();
         cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
-        if name.starts_with("table-format") {
+        if name.starts_with("table-format")
+            || matches!(
+                name,
+                "docs-chart-types" | "docs-shape-picker" | "docs-format-font-picker"
+            )
+        {
             cx.update_window(window.into(), |_, w, cx| {
-                let position = handle
-                    .as_ref()
-                    .unwrap()
-                    .update(cx, |e, _| e.word_mut().unwrap().test_cell_center(2, 1));
+                let position = if name == "docs-shape-picker" {
+                    // Fill row in the expanded Appearance section at this viewport.
+                    point(px(1040.), px(451.))
+                } else if name == "docs-format-font-picker" {
+                    // Font family in the desktop toolbar.
+                    point(px(267.), px(60.))
+                } else if name == "docs-chart-types" {
+                    // Chart type in the expanded Appearance section at this viewport.
+                    point(px(1000.), px(421.))
+                } else {
+                    handle
+                        .as_ref()
+                        .unwrap()
+                        .update(cx, |e, _| e.word_mut().unwrap().test_cell_center(2, 1))
+                };
                 w.dispatch_event(
                     gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
                         position,
@@ -1345,6 +1528,21 @@ fn capture_word() -> anyhow::Result<()> {
             })?;
             cx.run_until_parked();
             cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        }
+        if name == "table-format-selection" {
+            cx.update_window(window.into(), |_, w, cx| {
+                handle.as_ref().unwrap().update(cx, |e, cx| {
+                    let tab = e.word_mut().unwrap();
+                    tab.session
+                        .run("table.shading", &serde_json::json!({"color":"C9E1FA"}))
+                        .unwrap();
+                    tab.session
+                        .run("table.selectRow", &serde_json::json!({}))
+                        .unwrap();
+                    cx.notify();
+                });
+                w.draw(cx).clear(cx);
+            })?;
         }
         if name.starts_with("docs-picture-crop") {
             cx.update_window(window.into(), |_, w, cx| {
@@ -1368,7 +1566,11 @@ fn capture_word() -> anyhow::Result<()> {
             })?;
         }
         cx.capture_screenshot(window.into())?
-            .save(std::path::Path::new(&dir).join(format!("{name}.png")))?;
+            .save(std::path::Path::new(&dir).join(if panel.is_some() && dark {
+                format!("{name}-compact.png")
+            } else {
+                format!("{name}.png")
+            }))?;
         if matches!(name, "docs" | "docs-dark") {
             cx.update_window(window.into(), |_, w, cx| {
                 handle.unwrap().update(cx, |e, cx| {
@@ -1522,7 +1724,7 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
         assert_eq!(
             session
                 .doc
-                .plain_text(StoryRef::Part(reply.part))
+                .plain_text(StoryRef::part(reply.part))
                 .trim_end(),
             "Checked the figures"
         );
@@ -2074,6 +2276,48 @@ fn word_rulers_edit_all_four_margins_and_round_trip(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_navigation_tracks_pages_and_folds_nested_headings(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        v.update(|w, cx| w.draw(cx).clear(cx));
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            for (title, style) in [
+                ("First", "Heading 1"),
+                ("Second", "Heading 2"),
+                ("Third", "Heading 1"),
+            ] {
+                session
+                    .run("select.text", &serde_json::json!({"text":title}))
+                    .unwrap();
+                session
+                    .run("para.style", &serde_json::json!({"style":style}))
+                    .unwrap();
+            }
+            e.dispatch(Command::Word(Action::Page(0)), w, cx);
+        })
+    });
+    click(&mut view, "word-nav-next");
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
+    click(&mut view, "word-nav-prev");
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 0));
+    click(&mut view, "word-nav-outline");
+    assert!(view.debug_bounds("word-heading-1").is_some());
+    click(&mut view, "word-fold-0");
+    assert!(view.debug_bounds("word-heading-1").is_none());
+    assert!(view.debug_bounds("word-heading-2").is_some());
+    click(&mut view, "word-fold-0");
+    click(&mut view, "word-heading-1");
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
+}
+
+#[gpui::test]
 fn word_outline_page_field_and_formatting_menu(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
@@ -2390,15 +2634,15 @@ fn word_paragraph_shading_and_borders_preserve_partial_selection(cx: &mut TestAp
     assert_eq!(paragraph(&mut view).shading, Some(Rgb(255, 0, 0)));
 
     click(&mut view, "word-borders");
-    assert!(paragraph(&mut view).borders.unwrap().bottom.is_some());
+    assert!(paragraph(&mut view).borders.unwrap().outer[2].is_some());
     assert!(view.debug_bounds("Bottom Border").is_none());
     click(&mut view, "word-borders-corner");
     click(&mut view, "Left Border");
     let edges = paragraph(&mut view).borders.unwrap();
-    assert!(edges.bottom.is_some() && edges.left.is_some() && edges.right.is_none());
+    assert!(edges.outer[2].is_some() && edges.outer[3].is_some() && edges.outer[1].is_none());
     click(&mut view, "word-borders");
     let bottom = paragraph(&mut view).borders.unwrap();
-    assert!(bottom.bottom.is_some() && bottom.left.is_none());
+    assert!(bottom.outer[2].is_some() && bottom.outer[3].is_none());
     click(&mut view, "word-borders");
     assert_eq!(paragraph(&mut view).borders, Some(edges));
     click(&mut view, "word-borders-corner");
@@ -2415,7 +2659,7 @@ fn word_paragraph_shading_and_borders_preserve_partial_selection(cx: &mut TestAp
     click(&mut view, "word-format-borders-corner");
     click(&mut view, "All Borders");
     let all = paragraph(&mut view).borders.unwrap();
-    assert!(all.top.is_some() && all.right.is_some() && all.between.is_some());
+    assert!(all.outer[0].is_some() && all.outer[1].is_some() && all.seams[0].is_some());
     click(&mut view, "word-format-shading-corner");
     click(&mut view, "word-color-more");
     view.simulate_input("#175AC7");
@@ -2593,7 +2837,7 @@ fn word_toolbar_lists_work_without_a_lists_panel(cx: &mut TestAppContext) {
                 .styles
                 .resolve_para(&doc.body[0].as_para().unwrap().props);
             p.numbering
-                .and_then(|n| doc.numbering.level(n.num, n.level))
+                .and_then(|n| doc.numbering.level(n.num(), n.level()))
                 .map(|l| l.format)
         })
     };
@@ -2709,7 +2953,7 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
                     && down.bottom() <= field.bottom()
             );
             assert!(field.center().x < up.left() && up.right() <= field.right());
-            assert_eq!(field.right() - up.right(), px(2.), "{id} at {width}px");
+            assert_eq!(field.right() - up.right(), px(1.), "{id} at {width}px");
             assert_eq!(up.left(), down.left());
             assert_eq!(up.right(), down.right());
             if let Some(prev) = previous {
@@ -2799,6 +3043,16 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
         skaf_docs::doc::props::LineSpacing::Multiple(1.37)
     );
     draw(&mut view);
+    click(&mut view, "word-format-line-spacing-increase");
+    assert_eq!(
+        paragraph(&mut view).line_spacing,
+        skaf_docs::doc::props::LineSpacing::Multiple(1.38)
+    );
+    click(&mut view, "word-format-line-spacing-decrease");
+    assert_eq!(
+        paragraph(&mut view).line_spacing,
+        skaf_docs::doc::props::LineSpacing::Multiple(1.37)
+    );
     click(&mut view, "word-format-before");
     view.simulate_input("3.25");
     view.simulate_keystrokes("tab");
@@ -2820,8 +3074,8 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
     view.simulate_keystrokes("up enter");
     assert_eq!(paragraph(&mut view).space_before, 4.25);
     for (key, expected) in [
-        ("exactly", skaf_docs::doc::props::LineSpacing::Exactly(14.5)),
-        ("atLeast", skaf_docs::doc::props::LineSpacing::AtLeast(14.5)),
+        ("exactly", skaf_docs::doc::props::LineSpacing::fixed(14.5)),
+        ("atLeast", skaf_docs::doc::props::LineSpacing::minimum(14.5)),
     ] {
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
@@ -2839,6 +3093,8 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
         assert_eq!(paragraph(&mut view).line_spacing, expected);
     }
     draw(&mut view);
+    assert!(view.debug_bounds("para.keepNext").is_none());
+    click(&mut view, "word-format-pagination");
     click(&mut view, "para.keepNext");
     click(&mut view, "para.widowControl");
     let changed = paragraph(&mut view);
@@ -2991,7 +3247,13 @@ fn word_ruler_places_moves_and_removes_paragraph_tabs(cx: &mut TestAppContext) {
             t.session
                 .doc
                 .styles
-                .resolve_para(&t.session.doc.para_at(&t.session.sel.focus).unwrap().props)
+                .resolve_para(
+                    &t.session
+                        .doc
+                        .para_at(&t.session.sel.drag.end)
+                        .unwrap()
+                        .props,
+                )
                 .tabs
         })
     };
@@ -3011,8 +3273,7 @@ fn word_ruler_places_moves_and_removes_paragraph_tabs(cx: &mut TestAppContext) {
     draw(&mut view);
     let center = TabStop {
         pos: 144.,
-        align: TabAlign::Center,
-        leader: TabLeader::None,
+        appearance: From::from((TabAlign::Center, TabLeader::None)),
     };
     assert_eq!(stops(&mut view), vec![center]);
     assert!(view.debug_bounds("word-default-tab-36").is_none());
@@ -3323,6 +3584,92 @@ fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_text_format_shares_toolbar_icons_and_preserves_the_selection(cx: &mut TestAppContext) {
+    use skaf_docs::doc::props::Underline;
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        let target = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(target.center(), Modifiers::default());
+        draw(v);
+    };
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            e.word_mut()
+                .unwrap()
+                .session
+                .run("select.text", &serde_json::json!({"text":"First"}))
+                .unwrap();
+            e.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Format)),
+                w,
+                cx,
+            );
+        });
+    });
+    for width in [1300., 926., 390.] {
+        view.simulate_resize(size(px(width), px(900.)));
+        draw(&mut view);
+        let panel = view.debug_bounds("word-inspector-scroll").unwrap();
+        let mut x = panel.left();
+        for id in [
+            "word-format-bold",
+            "word-format-italic",
+            "word-format-underline",
+            "word-format-strike",
+            "word-format-super",
+            "word-format-sub",
+        ] {
+            let icon = view
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert_eq!(icon.size, size(px(32.), px(32.)), "{id} at {width}");
+            assert!(
+                icon.left() >= x && icon.right() <= panel.right(),
+                "{id} at {width}"
+            );
+            x = icon.right();
+        }
+        click(&mut view, "word-format-font");
+        assert!(view.debug_bounds("word-font-search").is_some());
+        view.simulate_keystrokes("escape");
+        draw(&mut view);
+        assert!(view.debug_bounds("word-font-list").is_none());
+    }
+    click(&mut view, "word-format-bold");
+    click(&mut view, "word-format-italic");
+    click(&mut view, "word-format-underline-corner");
+    click(&mut view, "Double underline");
+    click(&mut view, "word-format-underline");
+    click(&mut view, "word-format-underline");
+    click(&mut view, "word-format-color-picker");
+    assert!(view.debug_bounds("word-color-palette").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    click(&mut view, "word-format-character");
+    assert!(view.debug_bounds("word-format-bold").is_none());
+    assert_eq!(
+        view.debug_bounds("word-format-appearance").unwrap().top()
+            - view.debug_bounds("word-format-character").unwrap().bottom(),
+        px(16.)
+    );
+    click(&mut view, "word-format-character");
+    assert!(view.debug_bounds("word-format-bold").is_some());
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        assert_eq!(session.selected_text(), "First");
+        let props = &session.doc.body[0].as_para().unwrap().runs[0].props;
+        assert_eq!(props.bold, Some(true));
+        assert_eq!(props.italic, Some(true));
+        assert_eq!(props.underline, Some(Underline::Double));
+    });
+}
+
+#[gpui::test]
 fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| {
@@ -3354,11 +3701,20 @@ fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext
     click(&mut view, "word-font");
     let search = view.debug_bounds("word-font-search").unwrap();
     let current = view.debug_bounds("word-font-active").unwrap();
+    let menu = view.debug_bounds("menu-panel").unwrap();
+    let trigger = view.debug_bounds("word-font").unwrap();
+    assert_eq!(menu.right(), trigger.right());
+    assert!(menu.size.width >= trigger.size.width);
     assert!(current.top() >= search.bottom());
     assert!(current.contains(&view.debug_bounds("word-font-check").unwrap().center()));
     view.simulate_input("a");
     draw(&mut view);
     let first = view.debug_bounds("word-font-option-0").unwrap();
+    assert_eq!(first.left(), menu.left() + px(4.));
+    assert_eq!(
+        view.debug_bounds("word-font-label-0").unwrap().left(),
+        menu.left() + px(9.)
+    );
     assert_eq!(first.top(), search.bottom());
     assert_eq!(view.debug_bounds("word-font-active"), Some(first));
     view.simulate_keystrokes("down");
@@ -3594,7 +3950,7 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-swatch-4");
     assert!(view.debug_bounds("word-color-palette").is_none());
-    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), false);
+    check(&mut view, Some(TextColor::explicit(Rgb(1, 2, 3))), false);
     click(&mut view, "word-undo");
     check(&mut view, None, false);
     // Opening the picker must not reapply the remembered color on release.
@@ -3635,16 +3991,16 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("word-color-palette").is_none());
-    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), false);
+    check(&mut view, Some(TextColor::explicit(Rgb(1, 2, 3))), false);
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-gradient");
     click(&mut view, "word-color-gradient-0");
-    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), true);
+    check(&mut view, Some(TextColor::explicit(Rgb(1, 2, 3))), true);
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-auto");
     check(&mut view, Some(TextColor::Auto), false);
     click(&mut view, "word-undo");
-    check(&mut view, Some(TextColor::Rgb(Rgb(1, 2, 3))), true);
+    check(&mut view, Some(TextColor::explicit(Rgb(1, 2, 3))), true);
     // The shades share one outline but each band remains a separate target.
     for (swatch, row) in [
         ("word-color-swatch-70", 0.),
@@ -3655,13 +4011,17 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
         click(&mut view, "word-color-more");
         click(&mut view, swatch);
         let shade = Rgb::from_hsl(0., 0.82, 0.85 - row * 0.175);
-        check(&mut view, Some(TextColor::Rgb(shade)), false);
+        check(&mut view, Some(TextColor::explicit(shade)), false);
     }
     // Remember a low-contrast color, then restore the dark shade.
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-swatch-0");
     click(&mut view, "word-undo");
-    let dark_red = Some(TextColor::Rgb(Rgb::from_hsl(0., 0.82, 0.85 - 4. * 0.175)));
+    let dark_red = Some(TextColor::explicit(Rgb::from_hsl(
+        0.,
+        0.82,
+        0.85 - 4. * 0.175,
+    )));
     check(&mut view, dark_red, false);
     view.simulate_resize(size(px(390.), px(740.)));
     click(&mut view, "word-color-picker");
@@ -3683,7 +4043,7 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
     check(&mut view, dark_red, false);
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-swatch-1");
-    check(&mut view, Some(TextColor::Rgb(Rgb::BLACK)), false);
+    check(&mut view, Some(TextColor::explicit(Rgb::BLACK)), false);
     click(&mut view, "word-color-picker");
     click(&mut view, "word-color-more");
     click(&mut view, "word-color-swatch-70");
@@ -3698,7 +4058,7 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
     view.run_until_parked();
     check(
         &mut view,
-        Some(TextColor::Rgb(Rgb(0x12, 0x3a, 0xbc))),
+        Some(TextColor::explicit(Rgb(0x12, 0x3a, 0xbc))),
         false,
     );
     click(&mut view, "word-color-picker");
@@ -3707,7 +4067,7 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
     assert!(view.debug_bounds("word-color-palette").is_none());
     check(
         &mut view,
-        Some(TextColor::Rgb(Rgb(0x12, 0x3a, 0xbc))),
+        Some(TextColor::explicit(Rgb(0x12, 0x3a, 0xbc))),
         false,
     );
 
@@ -3723,7 +4083,11 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
         assert!(view.debug_bounds("word-more-back").is_some());
     }
     click(&mut view, "word-color-swatch-68");
-    check(&mut view, Some(TextColor::Rgb(Rgb(0, 0x20, 0x60))), false);
+    check(
+        &mut view,
+        Some(TextColor::explicit(Rgb(0, 0x20, 0x60))),
+        false,
+    );
 }
 
 #[gpui::test]
@@ -3871,4 +4235,37 @@ fn formatting_menu_keeps_rows_even_and_endpoints_visible(cx: &mut TestAppContext
         draw(&mut view);
         assert!(view.debug_bounds("menu-panel").is_none());
     }
+}
+
+#[gpui::test]
+fn word_edit_copy_keeps_the_source_tab_read_only(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("source.docx");
+    skaf_docs::Storage::default()
+        .save(
+            &path,
+            &skaf_docs::doc::Document::from_text("Original"),
+            true,
+        )
+        .unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let (storage, doc) =
+        skaf_docs::Storage::open(&path.with_extension("docm"), original.clone()).unwrap();
+    let source = view.update(|w, cx| {
+        editor.update(cx, |e, cx| e.add_word(storage, doc, w, cx));
+        w.draw(cx).clear(cx);
+        editor.read(cx).words.active.unwrap()
+    });
+    let edit = view.debug_bounds("word-edit-copy").unwrap();
+    view.simulate_click(edit.center(), Modifiers::default());
+    view.update(|_, cx| {
+        let shell = editor.read(cx);
+        assert_ne!(shell.words.active, Some(source));
+        assert!(shell.words.tabs[&source].storage.read_only());
+        let copy = shell.word().unwrap();
+        assert!(!copy.storage.read_only() && copy.storage.path().is_none());
+        assert_eq!(copy.session.doc.plain_text(StoryRef::Body), "Original");
+    });
+    assert_eq!(std::fs::read(path).unwrap(), original);
 }

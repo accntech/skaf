@@ -145,8 +145,8 @@ fn document_tile(
     current: Option<NumRef>,
 ) -> Option<Tile> {
     let definition = index.abstract_of(num)?;
-    let active = current.filter(|n| n.num == num);
-    let level = active.map_or(0, |n| n.level);
+    let active = current.filter(|n| n.num() == num);
+    let level = active.map_or(0, |n| n.level());
     let marker = index.level(num, level)?;
     let mut params = json!({"num":num});
     let levels = match kind {
@@ -193,7 +193,7 @@ pub(super) fn build(tab: &WordTab, kind: Gallery) -> Library {
     let current = toolbar::paragraph_state(tab)
         .0
         .numbering
-        .filter(|n| n.num != 0);
+        .filter(|n| n.num() != 0);
     let numbering = &tab.session.doc.numbering;
     let index = NumberingIndex::new(numbering);
     let document: Vec<_> = numbering
@@ -224,7 +224,7 @@ pub(super) fn build(tab: &WordTab, kind: Gallery) -> Library {
         Gallery::Numbers => numbers(),
         Gallery::Multi => {
             let mut tile = current
-                .and_then(|n| document_tile(&index, n.num, kind, current))
+                .and_then(|n| document_tile(&index, n.num(), kind, current))
                 .unwrap_or_else(|| {
                     Tile::outline(
                         "default",
@@ -295,7 +295,7 @@ mod tests {
 
         let mut state = ListState::default();
         for (level, expected) in [(0, "•"), (1, "▪"), (3, "▪"), (4, "§")] {
-            let current = Some(NumRef { num, level });
+            let current = Some(NumRef::new(num, level));
             let tile = document_tile(&index, num, Gallery::Bullets, current).unwrap();
             assert_eq!(tile.lines.unwrap()[0], expected);
             assert_eq!(tile.command, "list.use");

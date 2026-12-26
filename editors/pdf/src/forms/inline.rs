@@ -44,13 +44,17 @@ impl FieldInput {
         }
     }
 
-    fn render(&self, label: SharedString, height: Pixels, font: Pixels) -> AnyElement {
+    fn render(&self, label: SharedString, height: Pixels, font: Pixels, combo: bool) -> AnyElement {
         match self {
             Self::Single(input) => Input::new(input)
                 .appearance(false)
                 .aria_label(label)
                 .h(height)
-                .px(px(3.))
+                .px(if combo {
+                    skaf_ui::choice::TRIGGER_PADDING
+                } else {
+                    px(3.)
+                })
                 .py_0()
                 .line_height(height)
                 .text_size(font)

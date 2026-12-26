@@ -2,7 +2,7 @@
 use super::*;
 use serde_json::json;
 use skaf_docs::{MAX_TABLE_ROWS, doc::table::MAX_COLS, table_draw};
-use ui::{action_button, field, input_height, numeric_input};
+use ui::{NumberControl, action_button, surface, surface::SurfaceExt as _};
 
 mod controls;
 mod movement;
@@ -24,6 +24,15 @@ struct Dimensions {
 
 const FIRST: Dimensions = Dimensions { cols: 1, rows: 1 };
 
+impl Dimensions {
+    fn labels(self) -> (&'static str, &'static str) {
+        (
+            if self.cols == 1 { "column" } else { "columns" },
+            if self.rows == 1 { "row" } else { "rows" },
+        )
+    }
+}
+
 enum Mode {
     Grid,
     Custom([Entity<InputState>; 2]),
@@ -36,6 +45,7 @@ pub(super) struct Picker {
     size: Dimensions,
     mode: Mode,
     pub(super) layout: bool,
+    pub(super) collapsed: std::collections::HashSet<inspector::TableSection>,
     transform: Option<movement::Transform>,
 }
 
@@ -46,6 +56,7 @@ impl Picker {
             size: FIRST,
             mode: Mode::Grid,
             layout: false,
+            collapsed: inspector::TableSection::initially_collapsed(),
             transform: None,
         }
     }
@@ -63,12 +74,28 @@ impl Picker {
         if matches!(self.mode, Mode::Grid) {
             return false;
         }
-        self.reset();
+        if self.custom() {
+            self.mode = Mode::Grid;
+        } else {
+            self.reset();
+        }
         true
     }
 
     pub(super) fn drawing(&self) -> bool {
         matches!(self.mode, Mode::Draw(_))
+    }
+
+    pub(super) fn custom(&self) -> bool {
+        matches!(self.mode, Mode::Custom(_))
+    }
+
+    pub(super) fn title(&self) -> &'static str {
+        if self.custom() {
+            "Custom size"
+        } else {
+            "Insert table"
+        }
     }
 
     pub(super) fn panel(
@@ -81,24 +108,51 @@ impl Picker {
     ) -> Div {
         let enabled = tab.command_enabled("insert.table");
         if let Mode::Custom(fields) = &self.mode {
-            return custom_panel(fields, enabled, c, cx);
+            return custom_panel(tab, fields, enabled, c, cx);
         }
-        // The inspector already reserves 9 px per side. Include half the 4 px
-        // gap in each target so moving between squares never loses the preview.
-        let pitch = ((width - 28.) / COLS as f32).floor().min(22.);
-        let inset = (width - 19. - pitch * COLS as f32) / 2.;
+        // Reserve room for the grid's focus ring and keep its cells square.
+        let pitch = ((width - 36.) / COLS as f32).floor().min(22.);
         let blue = FileFormat::Docs.color(c);
+        let fill =
+            c.bg.blend(rgb(0x367ad5).alpha(if c.dark { 0.5 } else { 0.17 }));
+        let line = c.bg.blend(c.muted.alpha(0.74));
+        let selected_line = fill.blend(blue.alpha(0.45));
         let Dimensions { cols, rows } = self.size;
+        let (columns_label, rows_label) = self.size.labels();
+        let rule = px(1. / w.scale_factor());
+        let range = || {
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .w(px(pitch * cols as f32))
+                .h(px(pitch * rows as f32))
+        };
         let grid = col()
             .id("word-table-grid")
             .debug_selector(|| "word-table-grid".into())
             .role(Role::Button)
-            .aria_label(format!("Insert table, {cols} columns, {rows} rows"))
+            .aria_label(format!(
+                "Insert table, {cols} {columns_label}, {rows} {rows_label}"
+            ))
             .flex_none()
+            .relative()
+            .w(px(pitch * COLS as f32))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .squircle_frame(px(3.), c.bg, line),
+            )
             .when(enabled, |s| {
                 s.track_focus(&self.focus)
                     .cursor_pointer()
                     .on_key_down(cx.listener(Editor::table_key))
+                    .child(range().squircle(px(3.), fill))
+                    .when(
+                        self.focus.is_focused(w) && w.last_input_was_keyboard(),
+                        |s| s.child(surface::outline(px(5.), px(2.), c.ring).inset(px(-4.))),
+                    )
             })
             .when(!enabled, |s| s.opacity(0.5))
             .children((1..=ROWS).map(|r| {
@@ -110,7 +164,19 @@ impl Picker {
                         .debug_selector(move || format!("word-table-cell-{col}-{r}"))
                         .size(px(pitch))
                         .flex_none()
-                        .p(px(2.))
+                        // Each shared edge is painted once. The range owns its perimeter.
+                        .border_color(if selected { selected_line } else { line })
+                        .when(col < COLS && !(selected && col == cols), |s| {
+                            s.border_r(rule)
+                        })
+                        .when(r < ROWS && !(selected && r == rows), |s| s.border_b(rule))
+                        .when(selected && size == self.size, |s| {
+                            s.flex()
+                                .items_center()
+                                .justify_center()
+                                .squircle(px(3.), blue)
+                                .child(icon("check", 14.).text_color(c.bg))
+                        })
                         .when(enabled, |s| {
                             s.on_mouse_move(cx.listener(move |editor, _, _, cx| {
                                 if let Some(tab) = editor.word_mut()
@@ -126,36 +192,22 @@ impl Picker {
                                 },
                             ))
                         })
-                        .child(
-                            div()
-                                .size_full()
-                                .border_1()
-                                .border_color(c.muted)
-                                .when(selected, |s| s.border_color(blue).bg(blue.alpha(0.1)))
-                                .when(
-                                    self.size == size
-                                        && self.focus.is_focused(w)
-                                        && w.last_input_was_keyboard(),
-                                    |s| s.border_2(),
-                                ),
-                        )
                 }))
-            }));
+            }))
+            .when(enabled, |s| {
+                // Paint the outline last so internal rules never interrupt it.
+                s.child(
+                    range()
+                        .debug_selector(|| "word-table-range".into())
+                        .child(surface::outline(px(3.), px(1.5), blue).inset_0()),
+                )
+            });
         let action = |id: &'static str, label, draw| {
-            let glyph = div()
-                .relative()
-                .size(px(16.))
-                .child(icon("table", 16.))
-                .when(draw, |s| {
-                    s.child(
-                        div()
-                            .absolute()
-                            .right(px(-2.))
-                            .top(px(-2.))
-                            .bg(if self.drawing() { c.tint } else { c.bg })
-                            .child(icon(cursor::TableTool::Draw.icon(), 12.).text_color(blue)),
-                    )
-                });
+            let glyph: &'static [u8] = if draw {
+                include_bytes!("../../../../assets/table-draw.svg")
+            } else {
+                include_bytes!("../../../../assets/table-custom-size.svg")
+            };
             action_button(
                 id,
                 label,
@@ -170,43 +222,77 @@ impl Picker {
                 enabled
             })
             .selected(draw && self.drawing())
+            .outline()
+            .reveal_on_focus(&tab.inspector_scroll)
             .justify_start()
             .w_full()
             .h(px(32.))
-            .px(px(inset + 2.))
+            .px(px(8.))
             .gap(px(8.))
-            .child(glyph)
-            .child(label)
-        };
-        col()
-            .flex_none()
-            .text_size(px(13.))
             .child(
-                col()
-                    .mx(px(inset))
-                    .child(
-                        div()
-                            .debug_selector(move || format!("word-table-size-{cols}-{rows}"))
-                            .pl(px(2.))
-                            .pb(px(8.))
-                            .child(format!("{cols}x{rows} Table")),
-                    )
-                    .child(grid)
-                    .child(div().mx(px(2.)).mt(px(10.)).mb(px(4.)).h(px(1.)).bg(c.line)),
+                svg()
+                    .data(glyph)
+                    .size(px(16.))
+                    .flex_none()
+                    .text_color(c.fg.blend(c.muted.alpha(0.55))),
             )
-            .child(action("word-table-custom", "Insert Table…", false))
-            .child(action("word-table-draw", "Draw Table", true))
-            .when(self.drawing(), |s| {
-                s.child(
+            .child(label)
+            .when(!draw, |s| {
+                s.child(ui::spacer()).child(
+                    svg()
+                        .data(include_bytes!("../../../../assets/table-size-chevron.svg"))
+                        .size(px(13.))
+                        .flex_none()
+                        .text_color(c.muted),
+                )
+            })
+        };
+        let count = |n: usize| {
+            div()
+                .text_size(px(13.))
+                .text_color(c.fg)
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(n.to_string())
+        };
+        let picker = col()
+            .flex_none()
+            .items_center()
+            .gap(px(8.))
+            .px(px(6.))
+            .child(
+                row()
+                    .w(px(pitch * COLS as f32))
+                    .debug_selector(move || format!("word-table-size-{cols}-{rows}"))
+                    .items_center()
+                    .gap(px(4.))
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .h(px(32.))
+                    .child(count(cols))
+                    .child(columns_label)
+                    .child("×")
+                    .child(count(rows))
+                    .child(rows_label),
+            )
+            .child(grid);
+        let actions = col()
+            .gap(px(6.))
+            .child(action("word-table-custom", "Custom size", false))
+            .child(action("word-table-draw", "Draw table", true))
+            .when(self.drawing(), |body| {
+                body.child(
                     div()
-                        .p(px(8.))
                         .text_size(px(12.))
                         .text_color(c.muted)
                         .child(
                             "Drag to draw a table. To split a cell, draw at least halfway across it, away from existing borders. Press Esc to stop.",
                         ),
                 )
-            })
+            });
+        crate::ui::section_list()
+            .text_size(px(13.))
+            .child(picker)
+            .child(tab.property_group("word-insert-table-actions", "Quick actions", actions, cx))
     }
 }
 
@@ -226,70 +312,203 @@ fn custom_size([cols, rows]: &[Entity<InputState>; 2], cx: &App) -> Option<Dimen
     })
 }
 
+fn count_label(n: usize) -> String {
+    if n < 1000 {
+        n.to_string()
+    } else {
+        format!("{},{:03}", n / 1000, n % 1000)
+    }
+}
+
+fn custom_preview(dimensions: Option<Dimensions>, c: Colors) -> Div {
+    let frame = div().relative().w_full().h(px(84.)).flex_none();
+    let panel = col()
+        .flex_none()
+        .gap(px(6.))
+        .text_size(px(12.))
+        .text_color(c.muted);
+    let Some(Dimensions { cols, rows }) = dimensions else {
+        return panel.child(
+            frame
+                .debug_selector(|| "word-table-custom-invalid".into())
+                .squircle_frame(px(3.), c.bg, c.line)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child("Check the dimensions"),
+        );
+    };
+
+    // Bound the drawing work independently of the dimensions used for insertion.
+    let visible_cols = cols.min(24);
+    let visible_rows = rows.min(12);
+    let partial = visible_cols != cols || visible_rows != rows;
+    let blue = FileFormat::Docs.color(c);
+    let background =
+        c.bg.blend(rgb(0x367ad5).alpha(if c.dark { 0.37 } else { 0.12 }));
+    let line = background.blend(blue.alpha(0.52));
+    panel
+        .child(
+            row()
+                .justify_between()
+                .child(if partial {
+                    "Partial view"
+                } else {
+                    "Table size"
+                })
+                .child(format!("{cols} × {}", count_label(rows))),
+        )
+        .child(
+            frame
+                .debug_selector(move || format!("word-table-custom-preview-{cols}-{rows}"))
+                .squircle_frame(px(3.), background, blue)
+                .child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            let scale = w.scale_factor();
+                            let rule = px(1. / scale);
+                            let snap = |v: Pixels| (v * scale).round() / scale;
+                            let Size { width, height } = bounds.size;
+                            for i in 1..visible_cols {
+                                let x =
+                                    snap(bounds.left() + width * (i as f32 / visible_cols as f32));
+                                w.paint_quad(fill(
+                                    Bounds::new(point(x, bounds.top()), size(rule, height)),
+                                    line,
+                                ));
+                            }
+                            for i in 1..visible_rows {
+                                let y =
+                                    snap(bounds.top() + height * (i as f32 / visible_rows as f32));
+                                w.paint_quad(fill(
+                                    Bounds::new(point(bounds.left(), y), size(width, rule)),
+                                    line,
+                                ));
+                            }
+                        },
+                    )
+                    .size_full(),
+                ),
+        )
+}
+
 fn custom_panel(
+    tab: &WordTab,
     fields: &[Entity<InputState>; 2],
     enabled: bool,
     c: Colors,
     cx: &Context<Editor>,
 ) -> Div {
     let size = custom_size(fields, cx);
+    let gutter = px(ui::FIELD_GUTTER);
     let entry = |index: usize, label: &'static str, max| {
         let input = &fields[index];
         let invalid = number(input, max, cx).is_none();
+        let limits = format!("1–{}", count_label(max));
         col()
+            .flex_1()
+            .min_w_0()
             .child(
                 div()
-                    .pl(px(6.))
-                    .text_color(if invalid { c.danger } else { c.fg })
-                    .child(format!("{label} (1–{max})")),
+                    .pl(gutter)
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label),
             )
-            .child(field(input, invalid, |i| {
-                input_height(numeric_input(i.aria_label(label)), px(32.))
-            }))
+            .child(
+                NumberControl::new(input, label, "")
+                    .invalid(invalid)
+                    .enabled(enabled)
+                    .height(px(32.))
+                    .digits_only()
+                    .range(1., max as f64, 1.)
+                    .fallback(1.)
+                    .build()
+                    .debug_selector(move || format!("word-table-custom-{}", label.to_lowercase())),
+            )
+            .child(
+                div()
+                    .pl(gutter)
+                    .text_size(px(11.))
+                    .text_color(if invalid { c.danger } else { c.muted })
+                    .child(if invalid {
+                        format!("Enter {limits}")
+                    } else {
+                        limits
+                    }),
+            )
     };
-    col()
-        .flex_none()
-        .gap(px(6.))
+    crate::ui::section_list()
         .text_size(px(13.))
-        .child(entry(0, "Columns", MAX_COLS))
-        .child(entry(1, "Rows", MAX_TABLE_ROWS))
         .child(
-            row()
+            col()
                 .px(px(6.))
-                .gap(px(6.))
-                .justify_end()
                 .child(
-                    action_button(
-                        "word-table-cancel",
-                        "Cancel",
-                        cx.listener(|editor, _, w, cx| {
-                            editor.word_escape(w, cx);
-                        }),
-                    )
-                    .outline()
-                    .px(px(10.))
-                    .h(px(32.))
-                    .child("Cancel"),
+                    div()
+                        .h(px(32.))
+                        .flex()
+                        .items_center()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child("Dimensions"),
                 )
                 .child(
-                    action_button(
-                        "word-table-insert",
-                        "Insert table",
-                        cx.listener(|editor, _, w, cx| {
-                            editor.submit_table(w, cx);
-                        }),
-                    )
-                    .debug_selector(|| "word-table-insert".into())
-                    .primary()
-                    .enabled(enabled && size.is_some())
-                    .px(px(10.))
-                    .h(px(32.))
-                    .child("Insert"),
+                    row()
+                        .mx(-gutter)
+                        .items_start()
+                        .child(entry(0, "Columns", MAX_COLS))
+                        .child(entry(1, "Rows", MAX_TABLE_ROWS)),
                 ),
         )
+        .child(tab.property_group(
+            "word-insert-table-preview",
+            "Preview",
+            custom_preview(size, c),
+            cx,
+        ))
 }
 
 impl Editor {
+    pub(super) fn word_custom_table_footer(&self, cx: &Context<Self>) -> Div {
+        let Some(tab) = self.word() else { return div() };
+        let Mode::Custom(fields) = &tab.table.mode else {
+            return div();
+        };
+        let enabled = tab.command_enabled("insert.table") && custom_size(fields, cx).is_some();
+        row()
+            .flex_none()
+            .px(px(15.))
+            .py(px(10.))
+            .gap(px(8.))
+            .child(
+                action_button(
+                    "word-table-cancel",
+                    "Cancel",
+                    cx.listener(|editor, _, w, cx| {
+                        editor.word_escape(w, cx);
+                    }),
+                )
+                .outline()
+                .px(px(12.))
+                .h(px(32.))
+                .child("Cancel"),
+            )
+            .child(
+                action_button(
+                    "word-table-insert",
+                    "Insert table",
+                    cx.listener(|editor, _, w, cx| editor.submit_table(w, cx)),
+                )
+                .debug_selector(|| "word-table-insert".into())
+                .primary()
+                .enabled(enabled)
+                .flex_1()
+                .min_w_0()
+                .font_weight(FontWeight::SEMIBOLD)
+                .h(px(32.))
+                .child("Insert table"),
+            )
+    }
+
     fn table_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
         let size = &mut tab.table.size;
@@ -349,6 +568,17 @@ impl Editor {
         cx.notify();
     }
 
+    #[cfg(test)]
+    pub(crate) fn preview_custom_table(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.table_action(false, w, cx);
+        let Mode::Custom(fields) = &self.word().unwrap().table.mode else {
+            unreachable!()
+        };
+        for (field, value) in fields.iter().zip(["12", "5"]) {
+            field.update(cx, |input, cx| input.set_value(value, w, cx));
+        }
+    }
+
     fn submit_table(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(tab) = self.word()
             && let Mode::Custom(fields) = &tab.table.mode
@@ -396,6 +626,11 @@ impl Drag {
 }
 
 impl WordTab {
+    #[cfg(test)]
+    pub(crate) fn preview_table_size(&mut self, cols: usize, rows: usize) {
+        self.table.size = Dimensions { cols, rows };
+    }
+
     fn table_point(&self, page: usize, position: Point<Pixels>) -> Point<f32> {
         let p = position - self.bounds.get().origin - self.stack.sheet(page).origin;
         point(

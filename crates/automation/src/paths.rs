@@ -84,11 +84,46 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     {
         std::fs::create_dir_all(dir).map_err(|err| failed(format!("{}: {err}", dir.display())))?
     }
-    craft::atomic::atomic_write(path, bytes).map_err(|err| failed(format!("{show}: {err}")))
+    skaf_docs_engine::io::write_export(path, bytes).map_err(failed)
 }
 #[cfg(test)]
 mod unused_name_tests {
-    use super::unused;
+    use super::{unused, write_atomic};
+    #[test]
+    fn publishing_creates_parents_and_replaces_only_the_named_file() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        let output = tempfile::tempdir()?;
+        let dest = output.path().join("child/report.pdf");
+        write_atomic(&dest, b"draft")?;
+        let previous = output.path().join("previous");
+        std::fs::hard_link(&dest, &previous)?;
+        write_atomic(&dest, b"new")?;
+        assert_eq!(std::fs::read(&previous)?, b"draft");
+        assert_eq!(std::fs::read(&dest)?, b"new");
+        assert!(write_atomic(output.path(), b"").is_err());
+        assert_eq!(std::fs::read_dir(output.path().join("child"))?.count(), 1);
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn publishing_follows_relative_links_and_preserves_permissions() -> std::result::Result<(), Box<dyn std::error::Error>> {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let output = tempfile::tempdir()?;
+        let link = output.path().join("current");
+        let target = output.path().join("report");
+        symlink("report", &link)?;
+        write_atomic(&link, b"first")?;
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600))?;
+        write_atomic(&link, b"second")?;
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&target)?, b"second");
+        assert_eq!(target.metadata()?.permissions().mode() & 0o777, 0o600);
+        let cycle = output.path().join("cycle");
+        symlink("cycle", &cycle)?;
+        assert!(write_atomic(&cycle, b"").is_err());
+        assert!(cycle.is_symlink());
+        Ok(())
+    }
 
     /// With every numbered name taken, there is no name to write to: an error, never the taken
     /// first name (a separate conversion wrote over it).

@@ -1,10 +1,7 @@
 //! Editable border, corner and shadow settings for a selected picture.
 use super::*;
 use crate::word::{WordId, inspector::formatting::word_choice_button};
-use gpui_component::{
-    Side,
-    menu::{DropdownMenu as _, PopupMenuItem},
-};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use skaf_docs::picture_appearance::{Appearance, Corner, REMOVE_BORDER, Shadow};
 
 const COMMAND: &str = "picture.appearance";
@@ -56,10 +53,10 @@ const FIELDS: [(&str, &str, Field); 13] = [
     ),
     (
         "word-picture-border-width",
-        "Border width (px)",
+        "Border width",
         Field::BorderWidth,
     ),
-    ("word-picture-corner-radius", "Radius (px)", Field::Radius),
+    ("word-picture-corner-radius", "Radius", Field::Radius),
     (
         "word-picture-inner-shadow-color",
         "Color",
@@ -67,22 +64,22 @@ const FIELDS: [(&str, &str, Field); 13] = [
     ),
     (
         "word-picture-inner-shadow-opacity",
-        "Opacity (%)",
+        "Opacity",
         Field::Shadow(ShadowKind::Inner, ShadowField::Opacity),
     ),
     (
         "word-picture-inner-shadow-x",
-        "X offset (px)",
+        "X offset",
         Field::Shadow(ShadowKind::Inner, ShadowField::X),
     ),
     (
         "word-picture-inner-shadow-y",
-        "Y offset (px)",
+        "Y offset",
         Field::Shadow(ShadowKind::Inner, ShadowField::Y),
     ),
     (
         "word-picture-inner-shadow-blur",
-        "Blur (px)",
+        "Blur",
         Field::Shadow(ShadowKind::Inner, ShadowField::Blur),
     ),
     (
@@ -92,22 +89,22 @@ const FIELDS: [(&str, &str, Field); 13] = [
     ),
     (
         "word-picture-outer-shadow-opacity",
-        "Opacity (%)",
+        "Opacity",
         Field::Shadow(ShadowKind::Outer, ShadowField::Opacity),
     ),
     (
         "word-picture-outer-shadow-x",
-        "X offset (px)",
+        "X offset",
         Field::Shadow(ShadowKind::Outer, ShadowField::X),
     ),
     (
         "word-picture-outer-shadow-y",
-        "Y offset (px)",
+        "Y offset",
         Field::Shadow(ShadowKind::Outer, ShadowField::Y),
     ),
     (
         "word-picture-outer-shadow-blur",
-        "Blur (px)",
+        "Blur",
         Field::Shadow(ShadowKind::Outer, ShadowField::Blur),
     ),
 ];
@@ -172,6 +169,15 @@ impl Field {
         Some(next)
     }
 
+    fn numeric_spec(self) -> Option<(&'static str, i16, i16)> {
+        match self {
+            Self::BorderColor | Self::Shadow(_, ShadowField::Color) => None,
+            Self::Shadow(_, ShadowField::Opacity) => Some(("%", 0, 100)),
+            Self::Shadow(_, ShadowField::X | ShadowField::Y) => Some(("px", -256, 256)),
+            _ => Some(("px", 0, 256)),
+        }
+    }
+
     fn accessible_label(self, label: &str) -> String {
         match self {
             Self::Shadow(ShadowKind::Inner, _) => format!("Inner shadow {}", label.to_lowercase()),
@@ -211,6 +217,16 @@ fn current(tab: &WordTab) -> Option<&Inputs> {
 }
 
 impl Inputs {
+    pub(super) fn focused_field(&self, w: &Window, cx: &App) -> Option<usize> {
+        self.fields
+            .iter()
+            .position(|field| field.focus_handle(cx).is_focused(w))
+    }
+
+    pub(super) fn focus_field(&self, index: usize, w: &mut Window, cx: &mut App) {
+        w.focus(&self.fields[index].focus_handle(cx), cx);
+    }
+
     pub(super) fn new(settings: Appearance, w: &mut Window, cx: &mut Context<Editor>) -> Self {
         let fields = std::array::from_fn(|i| {
             let (_, _, property) = FIELDS[i];
@@ -293,7 +309,34 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
             .parse(state.read(cx).value().as_str(), &form.settings)
             .is_none();
         let swatch = property.color(&form.settings);
-        column(label, c).child(
+        let input = if let Some((unit, min, max)) = property.numeric_spec() {
+            let state_for_step = state.clone();
+            ui::NumberControl::new(state, property.accessible_label(label), unit)
+                .invalid(invalid)
+                .enabled(enabled)
+                .height(px(32.))
+                .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                    let Some(form) = editor.word().and_then(current) else {
+                        return;
+                    };
+                    if state_for_step != form.fields[index] || !editor.word_command_enabled(COMMAND)
+                    {
+                        return;
+                    }
+                    let current = state_for_step.read(cx).value();
+                    let value = current
+                        .trim()
+                        .parse::<i16>()
+                        .ok()
+                        .or_else(|| property.text(&form.settings).parse().ok())
+                        .unwrap_or(0);
+                    let next = value.saturating_add(*direction as i16).clamp(min, max);
+                    if let Some(next) = property.parse(&next.to_string(), &form.settings) {
+                        editor.apply_word(COMMAND, json!(next), false, w, cx);
+                    }
+                }))
+                .build()
+        } else {
             field(state, invalid, |input| {
                 input_height(
                     input
@@ -305,8 +348,8 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
                     px(32.),
                 )
             })
-            .debug_selector(move || id.into()),
-        )
+        };
+        column(label, c).child(input.debug_selector(move || id.into()))
     };
     let corner = form.settings.corner;
     let corner_label = match corner {
@@ -319,10 +362,8 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
     let weak_editor = cx.weak_entity();
     let corner = word_choice_button("word-picture-corner-shape", "Corner shape", corner_label)
         .enabled(enabled)
-        .dropdown_menu(move |mut menu, _, _| {
-            menu = menu
-                .accessibility_label("Corner shape")
-                .check_side(Side::Right);
+        .choice_menu(move |mut menu, _, _| {
+            menu = menu.accessibility_label("Corner shape");
             for (option, label) in [(Corner::Round, "Round"), (Corner::Squircle, "Squircle")] {
                 let weak_editor = weak_editor.clone();
                 let selection = corner_selection.clone();
@@ -348,20 +389,22 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
         col()
             .gap(px(4.))
             .child(
-                ui::Checkbox::new(
-                    id,
-                    label,
-                    checked,
-                    cx.listener(move |editor, value: &bool, w, cx| {
-                        if let Some(mut next) = settings_for(editor, tab_id, &selection) {
-                            kind.get_mut(&mut next).enabled = *value;
-                            editor.apply_word(COMMAND, json!(next), false, w, cx);
-                        }
-                    }),
-                )
-                .enabled(enabled)
-                .h(px(32.))
-                .w_full(),
+                div().px(px(6.)).child(
+                    ui::Checkbox::new(
+                        id,
+                        label,
+                        checked,
+                        cx.listener(move |editor, value: &bool, w, cx| {
+                            if let Some(mut next) = settings_for(editor, tab_id, &selection) {
+                                kind.get_mut(&mut next).enabled = *value;
+                                editor.apply_word(COMMAND, json!(next), false, w, cx);
+                            }
+                        }),
+                    )
+                    .enabled(enabled)
+                    .h(px(32.))
+                    .w_full(),
+                ),
             )
             .when(checked, |group| {
                 group
@@ -372,15 +415,17 @@ pub(super) fn controls(editor: &Editor, tab: &WordTab, c: Colors, cx: &Context<E
     };
 
     col()
-        .gap(px(8.))
+        .gap(px(4.))
         .child(pair(field_at(0), field_at(1)))
         .when(
             tab.picture_look().is_some_and(|look| look.has_border()),
             |controls| {
                 controls.child(
-                    editor
-                        .word_tool("Remove border", REMOVE_BORDER, json!({}), cx)
-                        .debug_selector(|| "word-picture-remove-border".into()),
+                    div().px(px(6.)).child(
+                        editor
+                            .word_tool("Remove border", REMOVE_BORDER, json!({}), cx)
+                            .debug_selector(|| "word-picture-remove-border".into()),
+                    ),
                 )
             },
         )

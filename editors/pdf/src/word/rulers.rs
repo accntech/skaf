@@ -92,7 +92,7 @@ impl Handle {
             Self::LeftIndent => "Left indent",
             Self::RightIndent => "Right indent",
             Self::Hanging { .. } => "Hanging indent",
-            Self::Tab { stop, .. } => tabs::label(stop.align),
+            Self::Tab { stop, .. } => tabs::label(stop.appearance.align),
         }
     }
 
@@ -303,7 +303,7 @@ fn paragraph<'a>(
     index: usize,
     margins: Option<[Spec; 2]>,
 ) -> Option<(&'a ResolvedPara, tabs::Track)> {
-    let pos = &tab.session.sel.focus;
+    let pos = &tab.session.sel.drag.end;
     if pos.story != StoryRef::Body || (pos.path.depth() != 0 && margins.is_none()) {
         return None;
     }
@@ -730,7 +730,7 @@ fn ruler_handle(
             let Handle::Tab { stop, rtl, .. } = handle else {
                 return s;
             };
-            let align = match (stop.align, rtl) {
+            let align = match (stop.appearance.align, rtl) {
                 (TabAlign::Left, true) => TabAlign::Right,
                 (TabAlign::Right, true) => TabAlign::Left,
                 (align, _) => align,
@@ -911,7 +911,9 @@ fn horizontal(
                 p.tabs
                     .iter()
                     .filter(|stop| {
-                        stop.align != TabAlign::Clear && stop.pos >= 0. && stop.pos <= track.width
+                        stop.appearance.align != TabAlign::Clear
+                            && stop.pos >= 0.
+                            && stop.pos <= track.width
                     })
                     .map(|stop| {
                         ruler_handle(track.marker(*stop, false, step), index, section, tab, c, cx)
@@ -1190,8 +1192,8 @@ impl Editor {
             };
             // Page margins belong to the grabbed sheet even when scrolling has moved
             // away from the editing caret. Limit the command to that section.
-            if !belongs(&tab.session.doc, &drag.selection.anchor)
-                || !belongs(&tab.session.doc, &drag.selection.focus)
+            if !belongs(&tab.session.doc, &drag.selection.drag.start)
+                || !belongs(&tab.session.doc, &drag.selection.drag.end)
             {
                 let layout = tab.session.layout();
                 let target = layout

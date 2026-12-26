@@ -83,7 +83,7 @@ fn templates_and_imports_keep_the_original_and_save_an_editable_copy() -> Result
     for ext in ["dotx", "dotm", "docm", "rtf", "odt", "ott"] {
         let filename = format!("source.{ext}");
         let original =
-            wordcraft_engine::io::save_bytes(&filename, &source.doc).map_err(anyhow::Error::msg)?;
+            skaf_docs_engine::io::save_bytes(&filename, &source.doc).map_err(anyhow::Error::msg)?;
         check_import(dir.path(), ext, original)?;
     }
     Ok(())
@@ -210,10 +210,7 @@ fn typing_reuses_unchanged_pages_and_matches_full_pagination() -> Result<()> {
     let mut session =
         skaf_docs::editor_session(Document::from_text(&"A short line of text.\n".repeat(130)));
     let focus = Pos::body(53, 2);
-    session.set_selection(Selection {
-        anchor: focus.clone(),
-        focus,
-    });
+    session.set_selection(Selection::new(focus.clone(), focus));
     for text in ["warm ".to_owned(), "long words ".repeat(100)] {
         let initial = Arc::as_ptr(&session.layout());
         session.run("text.insert", &json!({"text": text, "paragraphs": false}))?;

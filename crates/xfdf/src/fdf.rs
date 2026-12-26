@@ -3,7 +3,6 @@
 use std::{collections::VecDeque, sync::Arc};
 
 use craft_pdf::cos::{CosError, Stream, serialize};
-use craft_xfdf::grammar::fdf_annot_skip_key;
 
 use super::common::{MAX_DEPTH, rect_strict, text_of};
 use super::xfdf::{add_popup, apply_values, find_by_name, place};
@@ -13,6 +12,16 @@ pub(crate) const MAX_FDF_OBJECTS: usize = 100_000;
 pub(crate) const MAX_FDF_BYTES: usize = 64 << 20;
 const MAX_IMPORT_OBJECTS: usize = 1_000_000;
 const MAX_IMPORT_DEPTH: usize = 256;
+
+// ISO 32000-2 §12.7.8.3.4 annotation dictionary transfer omits page and
+// relationship pointers. Application-owned appearance data is kept for stamps.
+fn fdf_annot_skip_key(key: &[u8], is_stamp: bool) -> bool {
+    match key {
+        b"P" | b"Popup" | b"IRT" | b"Parent" | b"FS" | b"Sound" => true,
+        b"AP" => !is_stamp,
+        _ => false,
+    }
+}
 
 fn known(subtype: &[u8]) -> bool {
     SUBTYPES.iter().any(|(pdf, _)| pdf.as_bytes() == subtype)

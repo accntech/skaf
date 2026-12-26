@@ -1,0 +1,210 @@
+use super::*;
+use skaf_docs_model::props::{CharProps, Rgb, Underline};
+
+#[derive(Debug)]
+struct Edge {
+    start: Point,
+    end: Point,
+}
+
+fn edges(doc: &Document, layout: &DocLayout) -> Vec<Edge> {
+    display::page_display(doc, &layout.pages[0], &Default::default())
+        .into_iter()
+        .filter_map(|piece| match piece {
+            display::Draw::Line { x0, y0, x1, y1, .. } => Some(Edge { start: Point::new(x0, y0), end: Point::new(x1, y1) }),
+            _ => None,
+        })
+        .collect()
+}
+
+fn change(doc: &mut Document, start: usize, end: usize, update: &dyn Fn(&mut CharProps)) {
+    doc.format_range(&Pos::body(0, start), &Pos::body(0, end), update).unwrap();
+}
+
+fn near(measured: f32, expected: f32) {
+    assert!((measured - expected).abs() < 0.01, "{measured} vs {expected}");
+}
+
+#[test]
+fn character_border_edges_close_around_the_decorated_run() {
+    crate::test_fonts();
+    let mut doc = Document::from_text("Start finish");
+    assert!(edges(&doc, &lay(&doc)).is_empty());
+    change(&mut doc, 0, 5, &|style| style.border = Some(Border::single(0.5)));
+    let view = lay(&doc);
+    let visible = edges(&doc, &view);
+    assert_eq!(visible.len(), 4);
+    let (horizontal, vertical): (Vec<_>, Vec<_>) = visible.iter().partition(|edge| edge.start.y == edge.end.y);
+    assert_eq!(horizontal.len(), 2);
+    assert_eq!(vertical.iter().filter(|edge| edge.start.x == edge.end.x).count(), 2);
+    let frame = view.pages[0]
+        .items
+        .iter()
+        .find_map(|item| match item {
+            Placed::Lines { x, y, para, .. } => Some((*x, *y, para)),
+            _ => None,
+        })
+        .unwrap();
+    for y in [frame.1, frame.1 + frame.2.lines[0].height] {
+        assert!(horizontal.iter().any(|edge| (edge.start.y - y).abs() < 0.01));
+    }
+    let start = frame.0 + frame.2.x_of(0, 0).unwrap();
+    let end = frame.0 + frame.2.x_of(0, 5).unwrap();
+    for edge in horizontal {
+        near(edge.start.x, start - 0.25);
+        near(edge.end.x, end + 0.25);
+    }
+}
+
+#[test]
+fn character_border_boxes_merge_identical_runs_and_split_at_each_line() {
+    crate::test_fonts();
+    let mut doc = Document::from_text("AB");
+    change(&mut doc, 0, 2, &|style| style.border = Some(Border::single(0.5)));
+    change(&mut doc, 1, 2, &|style| style.bold = Some(true));
+    assert_eq!(edges(&doc, &lay(&doc)).len(), 4);
+    change(&mut doc, 1, 2, &|style| style.border = Some(Border::single(1.0)));
+    assert_eq!(edges(&doc, &lay(&doc)).len(), 8);
+
+    let content = "boxed ".repeat(20);
+    let content = content.trim_end();
+    let mut doc = Document::from_text(content);
+    change(&mut doc, 0, content.len(), &|style| style.border = Some(Border::single(0.5)));
+    let view = lay(&doc);
+    assert_eq!(lines_of(&view), 2);
+    assert_eq!(edges(&doc, &view).len(), 8);
+}
+
+#[test]
+fn word_underlining_observes_invisible_separators_and_ignores_bookmarks_inside_words() {
+    for (condensed, bookmark) in [(false, false), (true, false), (false, true)] {
+        let mut doc = Document::from_text("ab cd");
+        if bookmark {
+            doc.insert_object(&Pos::body(0, 1), InlineObject::BookmarkStart { name: "inside".into() }, &Default::default()).unwrap();
+        }
+        let end = doc.para_at(&Pos::body(0, 0)).unwrap().len();
+        change(&mut doc, 0, end, &|style| {
+            style.underline = Some(Underline::Words);
+            if condensed {
+                style.spacing = Some(-4.0);
+            }
+        });
+        assert_eq!(edges(&doc, &lay(&doc)).len(), 2, "{condensed}/{bookmark}");
+    }
+}
+
+#[test]
+fn paragraph_rule_junctions_account_for_the_other_rules_width() {
+    let mut doc = Document::from_text("A bordered paragraph");
+    let horizontal = Some(Border::single(3.0));
+    let vertical = Some(Border::single(1.0));
+    for has_top in [true, false] {
+        doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap().props.borders = Some({
+            let mut edges = Borders::default();
+            edges.outer[0] = if has_top { horizontal } else { None };
+            edges.outer[3] = vertical;
+            edges.outer[2] = horizontal;
+            edges
+        });
+        let view = lay(&doc);
+        let lines = edges(&doc, &view);
+        let (horizontal, vertical): (Vec<_>, Vec<_>) = lines.iter().partition(|edge| edge.start.y == edge.end.y);
+        assert_eq!(vertical.len(), 1);
+        assert_eq!(horizontal.len(), 1 + usize::from(has_top));
+        let side = vertical[0];
+        assert_eq!(side.start.x, side.end.x);
+        let max_y = horizontal.iter().map(|edge| edge.start.y).fold(f32::NEG_INFINITY, f32::max);
+        near(side.end.y, max_y + 1.5);
+        let upper_edge = if has_top {
+            for edge in &horizontal {
+                near(edge.start.x, side.start.x - 0.5);
+                near(edge.end.x, doc.last_section.page_w - doc.last_section.margin_right + 1.5);
+            }
+            horizontal.iter().map(|edge| edge.start.y).fold(f32::INFINITY, f32::min) - 1.5
+        } else {
+            view.pages[0]
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    Placed::Lines { y, .. } => Some(y - 0.5),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        near(side.start.y, upper_edge);
+    }
+}
+
+#[test]
+fn draw_runs_retain_individual_links_strike_styles_and_underline_colors() {
+    crate::test_fonts();
+    let mut doc = Document::from_text("Start Link Mark Cross");
+    let links = [(0, 5, "Start", "https://start.example/"), (6, 10, "Link", "https://link.example/")];
+    for (start, end, _, url) in links {
+        change(&mut doc, start, end, &|style| style.link = Some(url.into()));
+    }
+    change(&mut doc, 11, 15, &|style| style.strike = Some(true));
+    change(&mut doc, 16, 21, &|style| style.double_strike = Some(true));
+    let items = display::page_display(&doc, &lay(&doc).pages[0], &Default::default());
+    for (_, _, word, url) in links {
+        let found = items.iter().find_map(|item| match item {
+            display::Draw::Glyphs { text, link, .. } if text.contains(word) => Some(link.as_deref()),
+            _ => None,
+        });
+        assert_eq!(found, Some(Some(url)));
+    }
+    for expected in [display::Stroke::Solid, display::Stroke::Double] {
+        assert!(items.iter().any(|item| matches!(item, display::Draw::Line { stroke, .. } if *stroke == expected)));
+    }
+
+    let mut doc = Document::from_text("Red Blue");
+    let ranges = [(0, 3, Rgb(255, 0, 0)), (4, 8, Rgb(0, 0, 255))];
+    for (start, end, color) in ranges {
+        change(&mut doc, start, end, &|style| {
+            style.underline = Some(Underline::Single);
+            style.underline_color = Some(color);
+        });
+    }
+    let items = display::page_display(&doc, &lay(&doc).pages[0], &Default::default());
+    for (_, _, expected) in ranges {
+        assert!(items.iter().any(|item| matches!(item, display::Draw::Line { color, .. } if *color == expected)));
+    }
+}
+
+#[test]
+fn web_view_grows_to_one_page_and_print_layout_can_handle_extreme_margins() {
+    crate::test_fonts();
+    let long = Document::from_text(&"text ".repeat(3000));
+    let web = layout(&long, &mut LayoutCache::new(), &LayoutOptions { view: ViewMode::Web, web_width: 800.0, ..Default::default() });
+    assert_eq!(web.pages.len(), 1);
+    assert!(web.pages[0].h > 800.0);
+
+    let mut cramped = Document::from_text("x\ny");
+    cramped.last_section.page_w = 1.0;
+    cramped.last_section.margin_left = 500.0;
+    for block in 0..2 {
+        let props = &mut cramped.para_mut(StoryRef::Body, &Path::top(block)).unwrap().props;
+        props.indent_left = Some(1e9);
+        props.indent_right = Some(1e9);
+        props.indent_first = Some(-1e9);
+    }
+    assert!(!lay(&cramped).pages.is_empty());
+}
+
+#[test]
+fn a_cached_single_edit_finishes_faster_than_initial_layout() {
+    crate::test_fonts();
+    let paragraph = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore.\n";
+    let mut doc = Document::from_text(&paragraph.repeat(3000));
+    let mut cache = LayoutCache::new();
+    let options = LayoutOptions::default();
+    let start = std::time::Instant::now();
+    let initial = layout(&doc, &mut cache, &options);
+    let cold = start.elapsed();
+    doc.insert_text(&Pos::body(1500, 0), "x", &Default::default()).unwrap();
+    let start = std::time::Instant::now();
+    let edited = layout(&doc, &mut cache, &options);
+    let warm = start.elapsed();
+    assert!(!edited.pages.is_empty());
+    assert!(warm < cold, "{} pages: initial {cold:?}, after one edit {warm:?}", initial.pages.len());
+}

@@ -4,7 +4,6 @@ pub(super) use super::geometry::{Frame, Grip};
 use super::*;
 use crate::content::handles::resize_handle;
 use crate::geometry::dimensions;
-use gpui_component::{Sizable as _, Size};
 
 type Rect = [f64; 4];
 
@@ -190,6 +189,15 @@ impl SizeFields {
             .any(|(f, n)| !same_size(&f.read(cx).value(), n))
     }
 
+    fn axis_limit(&self, axis: usize) -> f64 {
+        let frame = self.frame;
+        if frame.symbol.is_some() {
+            frame.page[0].hypot(frame.page[1])
+        } else {
+            frame.page[axis] - frame.bounds[axis]
+        }
+    }
+
     fn axis(&self, axis: usize, cx: &App) -> Option<f64> {
         let frame = self.frame;
         let initial = frame.size()[axis];
@@ -198,12 +206,7 @@ impl SizeFields {
             return Some(initial);
         }
         let n = value.trim().parse::<f64>().ok()?;
-        let max = frame.page[axis] - frame.bounds[axis];
-        let max = if frame.symbol.is_some() {
-            frame.page[0].hypot(frame.page[1])
-        } else {
-            max
-        };
+        let max = self.axis_limit(axis);
         (n.is_finite() && n >= frame.minimum[axis] && n <= max).then_some(n)
     }
 
@@ -290,13 +293,17 @@ impl SizeFields {
                     .gap(px(5.))
                     .child(div().text_size(px(12.)).text_color(c.muted).child(label))
                     .child(
-                        ui::field(input, invalid, |i| {
-                            ui::input_height(i.with_size(Size::Small), px(31.))
-                                .aria_label(label)
-                                .suffix(div().text_size(px(11.)).text_color(c.muted).child("pt"))
-                        })
-                        .p_0()
-                        .w_full(),
+                        ui::NumberControl::new(input, label, "pt")
+                            .invalid(invalid)
+                            .range(
+                                self.frame.minimum[axis],
+                                self.axis_limit(axis).max(self.frame.minimum[axis]),
+                                0.1,
+                            )
+                            .fallback(self.frame.size()[axis])
+                            .build()
+                            .p_0()
+                            .w_full(),
                     ),
             );
         }

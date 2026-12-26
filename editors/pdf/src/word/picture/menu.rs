@@ -43,7 +43,7 @@ pub(in crate::word) fn context_menu(
                             f32::from(point.x),
                             f32::from(point.y),
                             3. / tab.stack.scale,
-                            tab.session.story(),
+                            tab.drawing_host(&layout),
                         )?
                     } else {
                         tab.picture_hit(&layout, &tab.session.sel)

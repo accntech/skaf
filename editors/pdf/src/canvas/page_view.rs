@@ -235,16 +235,16 @@ impl Editor {
                                 .gap(px(8.))
                                 .child("Zoom")
                                 .child(
-                                    ui::field(input, !valid, |field| {
-                                        ui::input_height(ui::numeric_input(field), px(30.))
-                                            .aria_label("Zoom percentage, 12 to 600")
-                                            .text_center()
-                                            .px(px(4.))
-                                    })
-                                    .w(px(70.))
-                                    .mx(px(-4.)),
+                                    ui::NumberControl::new(input, "Zoom", "%")
+                                        .digits_only()
+                                        .range(12., 600., 1.)
+                                        .fallback(f64::from(percent.round()))
+                                        .invalid(!valid)
+                                        .height(px(30.))
+                                        .build()
+                                        .w(px(108.))
+                                        .mx(px(-4.)),
                                 )
-                                .child("%")
                                 .child(
                                     ui::action_button(
                                         "apply-zoom",

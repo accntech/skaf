@@ -2,13 +2,13 @@
 //! atomic rename. The session owns its own DOCX, never the input document.
 use crate::{Storage, doc::Document};
 use anyhow::{Context, Result, ensure};
+use skaf_docs_engine::io;
 use std::{
     fs::{self, File, TryLockError},
     io::Write,
     path::{Path, PathBuf},
     time::{Duration, Instant, SystemTime},
 };
-use wordcraft_engine::io;
 
 const WORKING: &str = "Working.docx";
 const MARKER: &str = ".skaf-live-v1";

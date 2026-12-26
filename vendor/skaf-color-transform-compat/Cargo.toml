@@ -1,0 +1,10 @@
+[package]
+name = "craft-color-transform"
+version = "0.1.0"
+edition = "2024"
+description = "HLG luminance transforms for Skaf image codecs"
+license = "MIT"
+publish = false
+
+[lints.rust]
+unsafe_code = "forbid"

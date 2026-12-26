@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 use super::{DataError, Dict, Document, Object};
 
 pub(crate) const MAX_DEPTH: usize = 64;
@@ -63,6 +65,10 @@ pub(crate) fn el_text(el: &craft_xml::El) -> String {
 
 pub(crate) use craft_xml::esc_attr as esc;
 
+pub(super) fn attr(output: &mut String, name: &str, value: &str) {
+    let _ = write!(output, " {name}=\"{}\"", esc(value));
+}
+
 pub(crate) fn n(value: f64) -> String {
     let mut digits = format!("{value:.4}");
     let keep = digits.trim_end_matches('0').trim_end_matches('.').len();
@@ -74,7 +80,6 @@ pub(crate) fn n(value: f64) -> String {
 }
 
 pub(crate) fn hex(color: &[f64]) -> Option<String> {
-    use std::fmt::Write;
     let mut result = String::from("#");
     let components = match *color {
         [gray] => [gray; 3],

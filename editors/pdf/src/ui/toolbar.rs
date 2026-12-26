@@ -8,7 +8,6 @@ impl Editor {
         let c = self.colors();
         let doc = self.doc();
         let compact = width < 970.;
-        let icon_actions = width < 890.;
         let modes = [
             (Tool::Select, "Select text or move marks  V"),
             (
@@ -72,7 +71,7 @@ impl Editor {
             })
             .child(spacer())
             .child(
-                if icon_actions {
+                if width < 890. {
                     btn("search", "search", "Find", Command::Search, cx)
                 } else {
                     labeled("search", "search", "Find", Command::Search, cx).px(px(6.))
@@ -104,24 +103,6 @@ impl Editor {
                     self.panel == Some(Panel::Tools)
                         && (!self.grid || self.organizer.inspector_open),
                 ),
-            )
-            .when(width >= 1040., |s| {
-                s.child(btn(
-                    "print",
-                    "printer",
-                    "Print",
-                    Command::Ask(Form::Print),
-                    cx,
-                ))
-            })
-            .child(rule(c))
-            .child(
-                if icon_actions {
-                    btn("save", "save", "Save", Command::Save(false), cx)
-                } else {
-                    labeled("save", "save", "Save", Command::Save(false), cx)
-                }
-                .primary(),
             )
     }
 
@@ -192,6 +173,5 @@ impl Editor {
                 .tip("Toggle inspector")
                 .child(icon("panel-right", TOOL_ICON_SIZE)),
             )
-            .child(action("save", "save", "Save", Command::Save(false)).primary())
     }
 }

@@ -81,13 +81,15 @@ impl EquationDrag {
             }
             let width = eq.math.width;
             let height = eq.bottom - eq.top;
-            return Some(DropTarget::Page(Caret {
+            return Some(DropTarget::Page(Caret::within(
                 page,
-                x: (x - f32::from(grab.x)).clamp(0., (sheet.w - width).max(0.)),
-                top: (y - f32::from(grab.y)).clamp(0., (sheet.h - height).max(0.)),
-                width,
-                height,
-            }));
+                skaf_docs::doc::geom::Rect::new(
+                    (x - f32::from(grab.x)).clamp(0., (sheet.w - width).max(0.)),
+                    (y - f32::from(grab.y)).clamp(0., (sheet.h - height).max(0.)),
+                    width,
+                    height,
+                ),
+            )));
         }
         let mut target = hit?;
         if target == self.source || target == end {
@@ -295,13 +297,15 @@ impl WordTab {
             };
             (
                 source,
-                Caret {
-                    page: eq.page,
-                    x: eq.x,
-                    top: eq.base - eq.math.ascent,
-                    width: eq.math.width,
-                    height: eq.math.ascent + eq.math.descent,
-                },
+                Caret::within(
+                    eq.page,
+                    skaf_docs::doc::geom::Rect::new(
+                        eq.x,
+                        eq.base - eq.math.ascent,
+                        eq.math.width,
+                        eq.math.ascent + eq.math.descent,
+                    ),
+                ),
                 true,
             )
         };
@@ -387,7 +391,7 @@ impl WordTab {
                             rgb(0xf8faff)
                         })
                         .group_hover(group, move |s| s.bg(rgb(0xe7f0fd)).border_color(accent))
-                        .child(icon("grip-vertical", 9.)),
+                        .child(icon("drag-handle", 9.)),
                 )
                 .into_any_element(),
         );
@@ -415,10 +419,8 @@ impl Editor {
         tab.session.member = None;
         tab.session.column = None;
         tab.session.also_selected.clear();
-        tab.session.set_selection(Selection {
-            anchor: source.clone(),
-            focus: equation_end(source),
-        });
+        tab.session
+            .set_selection(Selection::new(source.clone(), equation_end(source)));
         tab.session.close_typing();
         tab.session.page_hint = page;
         tab.view.page = page;

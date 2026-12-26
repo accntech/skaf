@@ -210,6 +210,19 @@ fn font_picker_overlays_the_inspector_and_preserves_shortcuts(cx: &mut TestAppCo
     let popup = view.debug_bounds("font-catalog").expect("Font popup");
     assert!(popup.top() >= trigger.bottom());
     assert_eq!(popup.right(), trigger.right());
+    assert!(popup.size.width >= trigger.size.width);
+    assert_eq!(view.debug_bounds("menu-panel"), Some(popup));
+    let first = view.debug_bounds("font-original-0").unwrap();
+    assert_eq!(first.left(), popup.left() + px(4.));
+    assert_eq!(first.size.height, px(26.));
+    assert_eq!(
+        view.debug_bounds("font-original-0-label").unwrap().left(),
+        popup.left() + px(9.)
+    );
+    assert_eq!(
+        view.debug_bounds("content-font-label").unwrap().left(),
+        trigger.left() + px(9.)
+    );
     assert_eq!(view.debug_bounds("text-size-and-color"), Some(formatting));
 
     view.simulate_keystrokes("t i m e s");
@@ -389,13 +402,26 @@ fn typing_a_format_value_creates_one_history_step_on_return(cx: &mut TestAppCont
     view.update(|w, cx| w.draw(cx).clear(cx));
     view.run_until_parked();
     view.update(|_, cx| assert_eq!(editor.read(cx).doc().unwrap().undo_depth(), depth));
+    for (key, expected) in [("up", "19"), ("up", "20"), ("down", "19")] {
+        view.simulate_keystrokes(key);
+        view.run_until_parked();
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let e = editor.read(cx);
+            let Some(Draft::Text(draft)) = e.content.draft.as_ref() else {
+                panic!("Missing paragraph")
+            };
+            assert_eq!(draft.inspector.size.read(cx).value().as_str(), expected);
+            assert_eq!(e.doc().unwrap().undo_depth(), depth);
+        });
+    }
     view.simulate_keystrokes("enter");
     view.run_until_parked();
     view.update(|w, cx| {
         w.draw(cx).clear(cx);
         let e = editor.read(cx);
         assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
-        assert_eq!(e.doc().unwrap().text_blocks(0)[0].size, 18.);
+        assert_eq!(e.doc().unwrap().text_blocks(0)[0].size, 19.);
     });
 }
 

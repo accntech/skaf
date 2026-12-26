@@ -8,18 +8,14 @@ use skaf_docs::doc::{
     resolve::{ResolvedChar, ResolvedPara},
     wordart::{GradStop, TextFill},
 };
-use skaf_ui::{
-    surface::{self, SurfaceExt as _},
-    theme::contrast_ratio,
-};
+use skaf_ui::{surface::SurfaceExt as _, theme::contrast_ratio};
 
-const CELL: Pixels = px(26.);
 const PALETTE_WIDTH: Pixels = px(260.);
-const CHIP: Pixels = px(22.);
+const CHIP: Pixels = px(21.);
 const RADIUS: Pixels = px(5.);
 const COLOR_ICON_SIZE: f32 = 15.;
 
-const STANDARD: [(&str, u32); 10] = [
+pub(super) const STANDARD: [(&str, u32); 10] = [
     ("Dark red", 0xc00000),
     ("Red", 0xff0000),
     ("Orange", 0xffc000),
@@ -32,17 +28,36 @@ const STANDARD: [(&str, u32); 10] = [
     ("Purple", 0x7030a0),
 ];
 
-fn unpack(value: u32) -> Rgb {
+pub(super) fn unpack(value: u32) -> Rgb {
     let [_, r, g, b] = value.to_be_bytes();
     Rgb(r, g, b)
 }
 
-fn ink(Rgb(r, g, b): Rgb) -> Rgba {
+pub(super) fn ink(Rgb(r, g, b): Rgb) -> Rgba {
     rgb(u32::from_be_bytes([0, r, g, b]))
 }
 
+pub(super) fn palette_heading(label: &'static str, c: Colors) -> Div {
+    div()
+        .px(px(4.))
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(13.))
+        .text_color(c.muted)
+        .child(label)
+}
+
+pub(super) fn theme_name(index: usize) -> String {
+    match index {
+        0 => "Background 1".into(),
+        1 => "Text 1".into(),
+        2 => "Background 2".into(),
+        3 => "Text 2".into(),
+        _ => format!("Accent {}", index - 3),
+    }
+}
+
 // The theme stores dark before light. Word presents the background first.
-fn theme_row(theme: &[Rgb], row: usize) -> [Rgb; 10] {
+pub(super) fn theme_row(theme: &[Rgb], row: usize) -> [Rgb; 10] {
     [1, 0, 3, 2, 4, 5, 6, 7, 8, 9].map(|index| {
         let base = theme.get(index).copied().unwrap_or(THEME_COLORS[index]);
         if row == 0 {
@@ -106,11 +121,7 @@ impl Choice {
                 end: b,
                 angle,
             } => {
-                let stop = |pos, color| GradStop {
-                    pos,
-                    color,
-                    transparency: 0.,
-                };
+                let stop = |pos, color| GradStop::new(pos, color, 0.);
                 let fill = TextFill::Gradient {
                     stops: vec![stop(0., a), stop(100., b)],
                     angle,
@@ -123,8 +134,8 @@ impl Choice {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ColorTool {
-    Font,
-    Highlighter,
+    Font { panel: bool },
+    Highlighter { panel: bool },
     Shading { panel: bool },
 }
 
@@ -222,8 +233,8 @@ impl Editor {
                 dragging: false,
                 focus: cx.focus_handle(),
                 page: match tool {
-                    ColorTool::Font | ColorTool::Shading { .. } => Page::Palette,
-                    ColorTool::Highlighter => Page::Highlights,
+                    ColorTool::Font { .. } | ColorTool::Shading { .. } => Page::Palette,
+                    ColorTool::Highlighter { .. } => Page::Highlights,
                 },
             });
             cx.notify();
@@ -335,7 +346,7 @@ impl Editor {
     }
 }
 
-fn custom_value(input: &Entity<InputState>, cx: &App) -> Option<Rgb> {
+pub(super) fn custom_value(input: &Entity<InputState>, cx: &App) -> Option<Rgb> {
     color::parse_hex(&input.read(cx).value()).map(unpack)
 }
 
@@ -354,10 +365,18 @@ impl Palette<'_, '_> {
         let shading = tab.font_color.last_shading;
         let highlight = tab.font_color.highlight;
         let (key, label, picker_key, picker_label, tip, can_apply, preview) = match kind {
-            ColorTool::Font => (
-                "word-color",
+            ColorTool::Font { panel } => (
+                if panel {
+                    "word-format-color"
+                } else {
+                    "word-color"
+                },
                 "Font color",
-                "word-color-picker",
+                if panel {
+                    "word-format-color-picker"
+                } else {
+                    "word-color-picker"
+                },
                 "Choose font color",
                 "Apply font color · Hold or right-click for colors",
                 tab.font_color.can_reapply(background),
@@ -380,10 +399,18 @@ impl Palette<'_, '_> {
                 true,
                 shading.map(ink).unwrap_or(rgba(0)).into(),
             ),
-            ColorTool::Highlighter => (
-                "word-highlight",
+            ColorTool::Highlighter { panel } => (
+                if panel {
+                    "word-format-highlight"
+                } else {
+                    "word-highlight"
+                },
                 "Text highlight color",
-                "word-highlight-picker",
+                if panel {
+                    "word-format-highlight-picker"
+                } else {
+                    "word-highlight-picker"
+                },
                 "Choose highlight color",
                 "Apply highlight · Hold or right-click for colors",
                 self.allows_highlight(highlight),
@@ -407,8 +434,10 @@ impl Palette<'_, '_> {
                     .is_some_and(|tab| tab.font_color.picker.is_none())
                 {
                     match kind {
-                        ColorTool::Font => editor.choose_color(id, last, w, cx),
-                        ColorTool::Highlighter => editor.choose_highlight(id, highlight, w, cx),
+                        ColorTool::Font { .. } => editor.choose_color(id, last, w, cx),
+                        ColorTool::Highlighter { .. } => {
+                            editor.choose_highlight(id, highlight, w, cx)
+                        }
                         ColorTool::Shading { .. } => editor.choose_shading(id, shading, w, cx),
                     }
                 }
@@ -474,11 +503,11 @@ impl Palette<'_, '_> {
                 .text_size(px(14.))
                 .font_weight(FontWeight::MEDIUM)
                 .child(match kind {
-                    ColorTool::Font => div()
+                    ColorTool::Font { .. } => div()
                         .line_height(px(COLOR_ICON_SIZE))
                         .child("A")
                         .into_any_element(),
-                    ColorTool::Highlighter => {
+                    ColorTool::Highlighter { .. } => {
                         icon("highlighter", COLOR_ICON_SIZE).into_any_element()
                     }
                     // Center the bucket with the paragraph icons without moving its swatch.
@@ -513,12 +542,17 @@ impl Palette<'_, '_> {
 
     fn popover(self, kind: ColorTool, trigger: ui::Button) -> Popover {
         let key = match kind {
-            ColorTool::Font => "word-color-menu",
-            ColorTool::Highlighter => "word-highlight-menu",
+            ColorTool::Font { panel: false } => "word-color-menu",
+            ColorTool::Font { panel: true } => "word-format-color-menu",
+            ColorTool::Highlighter { panel: false } => "word-highlight-menu",
+            ColorTool::Highlighter { panel: true } => "word-format-highlight-menu",
             ColorTool::Shading { panel: false } => "word-shading-menu",
             ColorTool::Shading { panel: true } => "word-format-shading-menu",
         };
-        let popup = Popover::new((key, self.id.0)).trigger(trigger).p(px(10.));
+        let popup = Popover::new((key, self.id.0))
+            .trigger(trigger)
+            .p(px(12.))
+            .rounded(px(14.));
         self.with_palette(kind, popup, PaletteViewport)
     }
 
@@ -684,7 +718,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         .gap(px(6.))
         .child(icon("chevron-left", 14.));
         match picker {
-            Page::Custom(input) => self.custom(body.child(back.child("More Colors")), input),
+            Page::Custom(input) => self.custom(body.child(back.child("More colors")), input),
             Page::Gradients => self.gradients(body.child(back.child("Gradient"))),
             Page::Palette | Page::Highlights => body,
         }
@@ -723,68 +757,41 @@ impl<'a, 'b> Palette<'a, 'b> {
         })
     }
 
-    fn swatch(&self, index: usize, name: String, color: Rgb, sample: Div) -> Div {
+    fn selected_color(&self) -> Option<Rgb> {
+        if self.tab.font_color.shading_open() {
+            self.shading
+        } else if let TextColor(Some(color)) = self.character.color
+            && !self.has_fill()
+        {
+            Some(color)
+        } else {
+            None
+        }
+    }
+
+    fn swatch(
+        &self,
+        index: usize,
+        name: String,
+        color: Rgb,
+        selection: &mut Option<Rgb>,
+    ) -> ui::Button {
         let shading = self.tab.font_color.shading_open();
         let allowed = shading || self.tab.font_color.allows(color, self.background);
-        let selected = if shading {
-            self.shading == Some(color)
-        } else {
-            self.character.color == TextColor::Rgb(color) && !self.has_fill()
-        };
+        let selected = selection.take_if(|value| *value == color).is_some();
         let label = format!("{name} · #{}", color.hex());
-        let button = self
-            .choose(
-                (
-                    if shading {
-                        "word-shading-swatch"
-                    } else {
-                        "word-color-swatch"
-                    },
-                    index,
-                ),
-                label.clone(),
-                Choice::Solid(color),
-            )
-            .tip(label)
-            .size(CELL);
-        Self::paint_swatch(button, sample, color, selected, allowed)
-    }
-
-    fn paint_swatch(
-        button: ui::Button,
-        sample: Div,
-        color: Rgb,
-        selected: bool,
-        allowed: bool,
-    ) -> Div {
-        let mark = if contrast_ratio(ink(color), rgb(0)) >= 4.5 {
-            rgb(0)
+        let key = if shading {
+            "word-shading-swatch"
         } else {
-            rgb(0xffffff)
+            "word-color-swatch"
         };
-        div().child(
-            button.enabled(allowed).selected(selected).child(
-                sample
-                    // The disabled button already halves opacity. Fade the ink to 16%.
-                    .when(!allowed, |s| s.opacity(0.32))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .when(selected, |s| s.child(icon("check", 15.).text_color(mark))),
-            ),
-        )
-    }
-
-    fn single(&self, index: usize, name: String, color: Rgb) -> Div {
-        self.swatch(
-            index,
-            name,
-            color,
-            div()
-                .size(CHIP)
-                .squircle_frame(RADIUS, ink(color), rgba(0x80808044)),
-        )
+        self.choose((key, index), label.clone(), Choice::Solid(color))
+            .tip(label)
+            .enabled(allowed)
+            .flex_1()
+            .min_w_0()
+            .h(px(28.))
+            .color_option(ink(color), CHIP, selected)
     }
 
     fn shade_grid(
@@ -792,32 +799,15 @@ impl<'a, 'b> Palette<'a, 'b> {
         rows: [[Rgb; 10]; 5],
         first: usize,
         name: impl Fn(usize) -> String,
+        selection: &mut Option<Rgb>,
     ) -> Div {
-        row().children((0..10).map(|i| {
-            // Each button shows its own band of the same contour. The column
-            // owns the only border, so the five shades meet without seams.
-            col()
-                .relative()
-                .w(CELL)
-                .children(rows.iter().enumerate().map(|(r, colors)| {
-                    let color = colors[i];
-                    let sample = div().relative().overflow_hidden().w(CHIP).h(CELL).child(
-                        div()
-                            .absolute()
-                            .w_full()
-                            .h(CELL * rows.len() as f32)
-                            .top(-CELL * r as f32)
-                            .squircle(RADIUS, ink(color)),
-                    );
-                    self.swatch(first + r * 10 + i, name(i), color, sample)
-                }))
-                .child(
-                    surface::outline(RADIUS, px(1.), rgba(0x80808055))
-                        .left((CELL - CHIP) * 0.5)
-                        .right((CELL - CHIP) * 0.5)
-                        .top_0()
-                        .bottom_0(),
-                )
+        col().children(rows.into_iter().enumerate().map(|(r, colors)| {
+            row().children(
+                colors
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, color)| self.swatch(first + r * 10 + i, name(i), color, selection)),
+            )
         }))
     }
 
@@ -830,7 +820,7 @@ impl<'a, 'b> Palette<'a, 'b> {
 
     fn base(&self) -> Rgb {
         match self.character.color {
-            TextColor::Rgb(rgb) => rgb,
+            TextColor(Some(rgb)) => rgb,
             TextColor::Auto => match self.tab.font_color.last {
                 Choice::Solid(rgb) | Choice::Gradient { base: rgb, .. } => rgb,
                 Choice::Automatic => Rgb::BLACK,
@@ -850,7 +840,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         };
         ui::inspector::checkbox(
             key,
-            "High Contrast Only",
+            "High contrast only",
             checked,
             self.c,
             self.cx,
@@ -873,7 +863,7 @@ impl<'a, 'b> Palette<'a, 'b> {
     fn allows_highlight(&self, color: Highlight) -> bool {
         let text = match self.character.color {
             TextColor::Auto => Rgb::BLACK,
-            TextColor::Rgb(text) => text,
+            TextColor(Some(text)) => text,
         };
         !self.tab.font_color.highlight_contrast
             || color
@@ -910,43 +900,43 @@ impl<'a, 'b> Palette<'a, 'b> {
             )
         };
         let clear = self.character.highlight.is_none();
-        body.child(self.contrast_toggle(true))
-            .child("Text Highlight Color")
-            .children(ROWS.map(|colors| {
-                row()
-                    .justify_between()
-                    .children(colors.into_iter().map(|color| {
-                        let rgb = color.rgb().expect("highlight swatch has a color");
-                        let button = choose(
-                            SharedString::from(format!("word-highlight-{}", color.ooxml())).into(),
-                            color,
-                        )
-                        .tip(color.name())
-                        .size(px(32.));
-                        let sample =
-                            div()
-                                .size(px(28.))
-                                .squircle_frame(RADIUS, ink(rgb), rgba(0x80808055));
-                        Self::paint_swatch(
-                            button,
-                            sample,
-                            rgb,
-                            self.character.highlight == Some(rgb),
-                            self.allows_highlight(color),
-                        )
-                    }))
-            }))
-            .child(
-                choose("word-highlight-none".into(), Highlight::None)
-                    .outline()
-                    .selected(clear)
-                    .when(clear, |b| {
-                        b.child(surface::outline(surface::CONTROL, px(1.), self.c.accent))
-                    })
-                    .w_full()
-                    .h(px(28.))
-                    .child(Highlight::None.name()),
-            )
+        body.child(
+            row()
+                .justify_between()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(15.))
+                        .child("Text highlight"),
+                )
+                .child(
+                    choose("word-highlight-none".into(), Highlight::None)
+                        .selected(clear)
+                        .labeled("ban", "No color")
+                        .px(px(6.)),
+                ),
+        )
+        .child(col().children(ROWS.map(|colors| {
+            row()
+                .justify_between()
+                .children(colors.into_iter().map(|color| {
+                    let rgb = color.rgb().expect("highlight swatch has a color");
+                    choose(
+                        SharedString::from(format!("word-highlight-{}", color.ooxml())).into(),
+                        color,
+                    )
+                    .tip(color.name())
+                    .size(px(32.))
+                    .enabled(self.allows_highlight(color))
+                    .color_option(
+                        ink(rgb),
+                        px(24.),
+                        self.character.highlight == Some(rgb),
+                    )
+                }))
+        })))
+        .child(div().h(px(1.)).bg(self.c.line))
+        .child(self.contrast_toggle(true))
     }
 
     fn grid(&self, body: Div) -> Div {
@@ -961,7 +951,7 @@ impl<'a, 'b> Palette<'a, 'b> {
         };
         let background = self.background;
         let (key, label, is_auto) = if shading {
-            ("word-shading-none", "No Color", self.shading.is_none())
+            ("word-shading-none", "No color", self.shading.is_none())
         } else {
             (
                 "word-color-auto",
@@ -969,39 +959,32 @@ impl<'a, 'b> Palette<'a, 'b> {
                 self.character.color == TextColor::Auto && !self.has_fill(),
             )
         };
+        let title = if shading { "Shading" } else { "Font color" };
         let automatic = self
             .choose(key, label, Choice::Automatic)
-            .outline()
             .selected(is_auto)
-            .when(is_auto, |button| {
-                button.child(surface::outline(surface::CONTROL, px(1.), c.accent))
-            })
-            .w_full()
-            .h(px(28.))
-            .child(label);
+            .labeled(if shading { "ban" } else { "" }, label)
+            .px(px(6.))
+            .when(!shading && is_auto, |button| {
+                button.child(icon("check", 14.))
+            });
         let theme = &self.tab.session.doc.settings.theme_colors;
-        let theme_name = |i| match i {
-            0 => "Background 1".to_owned(),
-            1 => "Text 1".to_owned(),
-            2 => "Background 2".to_owned(),
-            3 => "Text 2".to_owned(),
-            _ => format!("Accent {}", i - 3),
-        };
+        let mut selection = self.selected_color();
         let base_colors = row().children(
             theme_row(theme, 0)
                 .into_iter()
                 .enumerate()
-                .map(|(i, color)| self.single(i, theme_name(i), color)),
+                .map(|(i, color)| self.swatch(i, theme_name(i), color, &mut selection)),
         );
         let shades = std::array::from_fn(|r| theme_row(theme, r + 1));
         let more = ui::action_button(
             "word-color-more",
-            "More Colors…",
+            "More colors…",
             self.cx.listener(move |editor, _, w, cx| {
                 editor.custom_color(id, base, background, w, cx);
             }),
         )
-        .labeled("palette", "More Colors…")
+        .labeled("palette", "More colors…")
         .justify_start();
         let gradients = ui::action_button(
             "word-color-gradient",
@@ -1035,22 +1018,34 @@ impl<'a, 'b> Palette<'a, 'b> {
         .child("Gradient")
         .child(ui::spacer())
         .child(icon("chevron-right", 14.));
-        body.when(!shading, |body| body.child(self.contrast_toggle(false)))
-            .child(automatic)
-            .child("Theme Colors")
-            .child(base_colors)
-            .child(self.shade_grid(shades, 10, theme_name))
-            .child("Standard Colors")
-            .child(
-                row().children(
-                    STANDARD.into_iter().enumerate().map(|(i, (name, value))| {
-                        self.single(60 + i, name.to_owned(), unpack(value))
-                    }),
-                ),
-            )
-            .child(div().h(px(1.)).bg(c.line).mt(px(4.)))
-            .child(more)
-            .when(!shading, |body| body.child(gradients))
+        body.child(
+            row()
+                .justify_between()
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(15.))
+                        .child(title),
+                )
+                .child(automatic),
+        )
+        .child(palette_heading("Theme colors", c))
+        .child(col().child(base_colors).child(self.shade_grid(
+            shades,
+            10,
+            theme_name,
+            &mut selection,
+        )))
+        .child(palette_heading("Standard colors", c).mt(px(4.)))
+        .child(
+            row().children(STANDARD.into_iter().enumerate().map(|(i, (name, value))| {
+                self.swatch(60 + i, name.to_owned(), unpack(value), &mut selection)
+            })),
+        )
+        .child(div().h(px(1.)).bg(c.line).mt(px(4.)))
+        .when(!shading, |body| body.child(self.contrast_toggle(false)))
+        .child(more)
+        .when(!shading, |body| body.child(gradients))
     }
 
     fn custom(&self, body: Div, input: &Entity<InputState>) -> Div {
@@ -1061,40 +1056,38 @@ impl<'a, 'b> Palette<'a, 'b> {
         let id = self.id;
         let input = input.clone();
         let field = ui::field(&input, !allowed, |i| {
-            i.small().aria_label(if shading {
-                "Paragraph shading in hexadecimal"
-            } else {
-                "Font color in hexadecimal"
-            })
+            ui::input_height(
+                i.small()
+                    .prefix(ui::inspector::hex_prefix(color.map(ink), self.c))
+                    .aria_label(if shading {
+                        "Paragraph shading in hexadecimal"
+                    } else {
+                        "Font color in hexadecimal"
+                    }),
+                px(34.),
+            )
         });
         body.child(
-            row()
-                .child(div().size(CELL).squircle_frame(
-                    surface::CONTROL,
-                    color.map(ink).unwrap_or(rgba(0)),
-                    self.c.line,
-                ))
-                .child(field.flex_1())
-                .child(
-                    ui::action_button(
-                        "word-color-apply",
-                        if shading {
-                            "Apply paragraph shading"
-                        } else {
-                            "Apply font color"
-                        },
-                        self.cx.listener(move |editor, _, w, cx| {
-                            if let Some(value) = custom_value(&input, cx) {
-                                editor.choose_color(id, Choice::Solid(value), w, cx);
-                            }
-                        }),
-                    )
-                    .enabled(allowed)
-                    .primary()
-                    .h(px(30.))
-                    .px(px(9.))
-                    .child("Apply"),
-                ),
+            row().gap(px(4.)).child(field.flex_1()).child(
+                ui::action_button(
+                    "word-color-apply",
+                    if shading {
+                        "Apply paragraph shading"
+                    } else {
+                        "Apply font color"
+                    },
+                    self.cx.listener(move |editor, _, w, cx| {
+                        if let Some(value) = custom_value(&input, cx) {
+                            editor.choose_color(id, Choice::Solid(value), w, cx);
+                        }
+                    }),
+                )
+                .enabled(allowed)
+                .outline()
+                .h(px(34.))
+                .px(px(16.))
+                .child("Apply"),
+            ),
         )
         .when(!allowed, |s| {
             s.child(
@@ -1116,6 +1109,7 @@ impl<'a, 'b> Palette<'a, 'b> {
             }),
             70,
             |_| "Custom color".into(),
+            &mut self.selected_color(),
         ))
     }
 
@@ -1124,9 +1118,9 @@ impl<'a, 'b> Palette<'a, 'b> {
         let light = base.with_lum(|l| l + (1. - l) * 0.75);
         let dark = base.with_lum(|l| l * 0.35);
         body.child(
-            self.choose("word-color-no-gradient", "No Gradient", Choice::Solid(base))
+            self.choose("word-color-no-gradient", "No gradient", Choice::Solid(base))
                 .h(px(28.))
-                .child("No Gradient"),
+                .child("No gradient"),
         )
         .children(
             [

@@ -117,7 +117,7 @@ impl PanelView<'_> {
             .child(self.group(
                 "Canvas",
                 [
-                    self.field("Background color", &self.setup.canvas, false),
+                    self.field("Background color", &self.setup.canvas, None),
                     self.choices(
                         "Page toolbar",
                         p.reading.auto_hide_page_toolbar,
@@ -150,7 +150,7 @@ impl PanelView<'_> {
             .child(self.group(
                 "Annotations",
                 [
-                    self.field("Comment author", &self.setup.author, false),
+                    self.field("Comment author", &self.setup.author, None),
                     self.toggle(
                         "Remember tool styles",
                         self.setup.draft.editing.remember_markup_styles,
@@ -229,10 +229,10 @@ impl PanelView<'_> {
             self.choices("Format", p.saving.image_format, formats, |p, v| {
                 p.saving.image_format = v
             }),
-            self.field("Resolution (DPI)", &self.setup.dpi, true),
+            self.field("Resolution", &self.setup.dpi, Some(Field::Dpi)),
         ];
         if p.saving.image_format == ImageKind::Jpeg {
-            image_rows.push(self.field("JPEG quality (%)", &self.setup.quality, true));
+            image_rows.push(self.field("JPEG quality", &self.setup.quality, Some(Field::Quality)));
         }
         image_rows.push(self.toggle(
             "Remember last export options",
@@ -281,7 +281,11 @@ impl PanelView<'_> {
             }));
         let mut rows = vec![self.line("Remember recent files", history)];
         if p.remember_recent {
-            rows.push(self.field("Recent file limit", &self.setup.limit, true));
+            rows.push(self.field(
+                "Recent file limit",
+                &self.setup.limit,
+                Some(Field::RecentLimit),
+            ));
         }
         rows.push(
             self.line(

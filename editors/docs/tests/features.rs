@@ -300,7 +300,7 @@ fn two_authors_keep_their_thread_through_resolution_and_reopening() -> Result<()
             .context("reply detached")?;
         assert_eq!(reply.author, "Morgan");
         assert_eq!(
-            saved.plain_text(StoryRef::Part(reply.part)).trim_end(),
+            saved.plain_text(StoryRef::part(reply.part)).trim_end(),
             "Checked the figures"
         );
         let main = xml(&next, "word/document.xml")?;

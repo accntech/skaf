@@ -2,8 +2,10 @@
 #![forbid(unsafe_code)]
 
 mod benchmark;
+mod generate;
 mod guide;
 mod licenses;
+mod native_word;
 mod patches;
 mod random;
 mod upstreams;
@@ -51,6 +53,10 @@ enum Task {
     Licenses { output: PathBuf },
     /// Generate the six-page Alpine Field Notes sample document.
     Guide { output: PathBuf },
+    /// Rebuild or verify generated document data.
+    Generate(generate::Options),
+    /// Check local Word codec dependencies, builds and tests.
+    CheckNativeWord,
     /// Measure the engine, optionally against another source snapshot.
     Benchmark(benchmark::Options),
     /// Benchmark word matching and OCR against a baseline snapshot.
@@ -130,6 +136,8 @@ fn run(root: &Path, task: Task) -> Result<i32> {
         Task::Guide { output } => {
             guide::generate(&output)?;
         }
+        Task::Generate(options) => options.run(root)?,
+        Task::CheckNativeWord => native_word::check(root)?,
         Task::Benchmark(options) => {
             patches::prepare(root, offline, false)?;
             benchmark::run(root, options, false)?;

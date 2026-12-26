@@ -75,6 +75,30 @@ impl Fixture {
 }
 
 #[test]
+fn nested_includes_select_only_the_requested_path() -> Result<()> {
+    let output = tempfile::tempdir()?;
+    let mut archive = tar::Builder::new(Vec::new());
+    for name in ["data/base", "data/base-extra", "data/other", "other/base"] {
+        let mut header = tar::Header::new_gnu();
+        header.set_size(1);
+        header.set_mode(0o644);
+        archive.append_data(&mut header, format!("demo/{name}"), &b"x"[..])?;
+    }
+    let tar = archive.into_inner()?;
+    unpack(
+        tar.as_slice(),
+        output.path(),
+        "demo",
+        &["data/base".into()],
+        &[],
+    )?;
+    assert_eq!(fs::read(output.path().join("data/base"))?, b"x");
+    assert_eq!(fs::read_dir(output.path().join("data"))?.count(), 1);
+    assert!(!output.path().join("other").exists());
+    Ok(())
+}
+
+#[test]
 fn verifies_repairs_and_preserves_cached_sources() -> Result<()> {
     let f = Fixture::new()?;
     assert!(f.prepare(true).is_err());
@@ -164,7 +188,6 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
     let cargo: toml::Table = fs::read_to_string(root.join("Cargo.toml"))?.parse()?;
     let overrides = cargo["patch"].as_table().unwrap();
     let registry = overrides["crates-io"].as_table().unwrap();
-    let docs: toml::Table = fs::read_to_string(root.join("editors/docs/Cargo.toml"))?.parse()?;
     let lock: toml::Table = fs::read_to_string(root.join("Cargo.lock"))?.parse()?;
     let locked = lock["package"].as_array().unwrap();
     let manifest: Value = serde_json::from_slice(&fs::read(root.join("patches/manifest.json"))?)?;
@@ -198,7 +221,7 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
                 assert!(
                     registry
                         .values()
-                        .chain(docs["dependencies"].as_table().unwrap().values())
+                        .chain(cargo["workspace"]["dependencies"].get(&pkg.name))
                         .any(
                             |pin| pin.get("git").and_then(|s| s.as_str()) == Some(repository)
                                 && pin["rev"].as_str() == Some(rev)
@@ -249,7 +272,7 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
             );
         }
     }
-    // WordCraft and the document formats it supports use Chrono.
+    // The Docs engine and the document formats it supports use Chrono.
     for package in locked {
         if package
             .get("dependencies")
@@ -260,9 +283,9 @@ fn patch_inventory_matches_cargo_and_lockfile() -> Result<()> {
             assert!(
                 matches!(
                     name,
-                    "wordcraft-engine"
-                        | "wordcraft-formats"
-                        | "wordcraft-pdf"
+                    "skaf-docs-engine"
+                        | "skaf-docs-formats"
+                        | "skaf-docs-pdf"
                         | "craft-doc-binary"
                         | "craft-odf"
                         | "craft-docx"

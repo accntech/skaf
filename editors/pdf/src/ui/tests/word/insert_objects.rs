@@ -1,4 +1,11 @@
 use super::*;
+
+mod background;
+mod chart;
+mod drawings;
+mod page_setup;
+mod properties;
+mod watermark;
 use gpui::{Entity, Pixels};
 use gpui_component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
 use skaf_docs::{
@@ -38,6 +45,27 @@ fn open(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
 fn draw(view: &mut VisualTestContext) {
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
+}
+
+#[track_caller]
+fn reveal_in_inspector(view: &mut VisualTestContext, target: &'static str) {
+    let panel = view.debug_bounds("word-inspector-scroll").unwrap();
+    let bounds = view.debug_bounds(target).unwrap();
+    if bounds.top() < panel.top() || bounds.bottom() > panel.bottom() {
+        view.simulate_event(gpui::ScrollEvent {
+            position: panel.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), panel.center().y - bounds.center().y)),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        draw(view);
+    }
+    let visible = view.debug_bounds(target).unwrap();
+    assert!(
+        panel.contains(&visible.center()),
+        "{target} is outside the inspector"
+    );
 }
 
 #[track_caller]
@@ -664,10 +692,8 @@ fn drag_to_next_page(cx: &mut TestAppContext, continuous: bool) {
                 .run("text.insert", &serde_json::json!({"text":"Second page"}))
                 .unwrap();
             let at = Pos::body(0, 0);
-            session.set_selection(Selection {
-                focus: skaf_docs::equation_end(&at),
-                anchor: at,
-            });
+            let end = skaf_docs::equation_end(&at);
+            session.set_selection(Selection::new(at, end));
             cx.notify();
             session.doc.clone()
         })
@@ -918,7 +944,7 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
             let tab = editor.word_mut().unwrap();
             let paragraph = tab.session.doc.body[0].as_para().unwrap();
             assert!(paragraph.text.contains("Attach the final estimate"));
-            assert!(paragraph.props.numbering.is_none_or(|list| list.num == 0));
+            assert!(paragraph.props.numbering.is_none_or(|list| list.num() == 0));
             let caret = Pos::body(0, paragraph.text.len());
             let selection = Selection::caret(caret);
             tab.session.set_selection(selection.clone());

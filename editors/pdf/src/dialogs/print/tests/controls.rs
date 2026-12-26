@@ -256,12 +256,21 @@ fn print_popups_stay_anchored_and_dismiss_without_clicking_through(cx: &mut Test
             assert!(view.debug_bounds("print-back").is_none());
             assert_eq!(popup.left(), trigger.left());
             assert_eq!(popup.size.width, trigger.size.width);
+            assert_eq!(view.debug_bounds("menu-panel"), Some(popup));
+            let first = view.debug_bounds("print-option-0").unwrap();
+            assert_eq!(first.left(), popup.left() + px(4.));
+            assert!(first.size.height >= px(if width < 760. { 44. } else { 26. }));
             assert!(
                 popup.top() >= trigger.bottom() || popup.bottom() <= trigger.top(),
                 "{popup:?} {trigger:?}"
             );
             assert!(popup.top() >= px(0.) && popup.bottom() <= px(height));
-            assert!(popup.size.height >= px(if width < 760. { 88. } else { 64. }));
+            // Two complete choices, one row gap and both panel insets.
+            let row_height = if width < 760. { 44. } else { 26. };
+            assert!(
+                popup.size.height >= px(2. * row_height + 2. + 8.),
+                "{id} {popup:?}"
+            );
             click(&mut view, "cancel");
             assert!(view.debug_bounds("print-popup").is_none());
             assert_eq!(view.debug_bounds("print-settings"), Some(settings));

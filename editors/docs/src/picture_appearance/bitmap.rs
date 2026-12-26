@@ -7,7 +7,7 @@ use image::{
 const MAX_PIXELS: u64 = 24_000_000;
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 const IHDR_END: usize = 33;
-const APPEARANCE_CHUNK: &[u8] = b"skAF";
+const APPEARANCE_CHUNK: &[u8; 4] = b"skAF";
 const MAX_METADATA: usize = 64 * 1024;
 
 pub(super) fn render(
@@ -93,7 +93,7 @@ fn paint_legacy_preset(
     style: &str,
     appearance: &Appearance,
 ) -> Result<(RgbaImage, [u32; 4])> {
-    use wordcraft_engine::cmd::objects::{frame, picture_style};
+    use skaf_docs_engine::cmd::objects::{frame, picture_style};
     let core = RgbaImage::from_fn(w, h, |x, y| {
         straight_pixel(pixels[(y * w + x) as usize], 1.)
     });
@@ -317,6 +317,16 @@ pub(super) fn embed(
     source: &[u8],
     original: &[u8],
 ) -> Result<Vec<u8>> {
+    embed_chunk(APPEARANCE_CHUNK, png, metadata, source, original)
+}
+
+pub(crate) fn embed_chunk(
+    tag: &[u8; 4],
+    png: Vec<u8>,
+    metadata: &[u8],
+    source: &[u8],
+    original: &[u8],
+) -> Result<Vec<u8>> {
     ensure!(has_ihdr(&png), "Appearance data requires a PNG image.");
     ensure!(
         !metadata.is_empty() && metadata.len() <= MAX_METADATA && !source.is_empty(),
@@ -332,7 +342,7 @@ pub(super) fn embed(
     output.try_reserve_exact(png.len() + size as usize + 12)?;
     output.extend_from_slice(&png[..IHDR_END]);
     output.extend_from_slice(&size.to_be_bytes());
-    output.extend_from_slice(APPEARANCE_CHUNK);
+    output.extend_from_slice(tag);
     output.extend_from_slice(&(metadata.len() as u32).to_be_bytes());
     output.extend_from_slice(metadata);
     output.extend_from_slice(source);
@@ -344,20 +354,32 @@ pub(super) fn embed(
 }
 
 pub(super) fn embedded(png: &[u8]) -> Option<(&[u8], &[u8])> {
-    let (data, metadata, source) = appearance_chunk(png)?;
+    read_chunk(APPEARANCE_CHUNK, png)
+}
+
+pub(crate) fn read_chunk<'a>(tag: &[u8; 4], png: &'a [u8]) -> Option<(&'a [u8], &'a [u8])> {
+    let (data, metadata, source) = application_chunk(tag, png)?;
     let end = IHDR_END + 8 + data.len();
     let stored = u32::from_be_bytes(png.get(end..end + 4)?.try_into().ok()?);
     (crc32fast::hash(&png[IHDR_END + 4..end]) == stored).then_some((metadata, source))
 }
 
+/// Check the rendered PNG independently of the private source chunk.
+pub(crate) fn visible_crc(png: &[u8], metadata: &[u8], source: &[u8]) -> Option<u32> {
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(png.get(..IHDR_END)?);
+    crc.update(png.get(IHDR_END + 16 + metadata.len() + source.len()..)?);
+    Some(crc.finalize())
+}
+
 /// Read panel settings without scanning the original bitmap embedded in the chunk.
 pub(super) fn metadata(png: &[u8]) -> Option<&[u8]> {
-    let (_, metadata, _) = appearance_chunk(png)?;
+    let (_, metadata, _) = application_chunk(APPEARANCE_CHUNK, png)?;
     Some(metadata)
 }
 
-fn appearance_chunk(png: &[u8]) -> Option<(&[u8], &[u8], &[u8])> {
-    if !has_ihdr(png) || png.get(IHDR_END + 4..IHDR_END + 8)? != APPEARANCE_CHUNK {
+fn application_chunk<'a>(tag: &[u8; 4], png: &'a [u8]) -> Option<(&'a [u8], &'a [u8], &'a [u8])> {
+    if !has_ihdr(png) || png.get(IHDR_END + 4..IHDR_END + 8)? != tag {
         return None;
     }
     let length = u32::from_be_bytes(png.get(IHDR_END..IHDR_END + 4)?.try_into().ok()?);

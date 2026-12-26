@@ -1,9 +1,9 @@
 //! A toolbar button with a corner menu, also reachable by holding or right-clicking.
 use super::*;
-use gpui_component::menu::{PopupMenu, PopupMenuItem};
+use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 
 pub(crate) type Action = Box<dyn Fn(&mut Window, &mut App)>;
-type BuildMenu = Box<dyn FnOnce(PopupMenu, &Entity<Flyout>) -> PopupMenu>;
+type BuildMenu = Box<dyn Fn(PopupMenu, &Entity<Flyout>) -> PopupMenu>;
 
 pub(crate) enum Trigger {
     Tool {
@@ -92,12 +92,12 @@ impl RenderOnce for Picker {
             menu: None,
         });
         let open = state.read(cx).open;
-        let mouse = match self.trigger {
-            Trigger::Tool { .. } => MouseButton::Right,
-            Trigger::Dropdown(_) => MouseButton::Left,
-        };
         let trigger = match self.trigger {
-            Trigger::Dropdown(button) => button.expanded(open).into_any_element(),
+            Trigger::Dropdown(button) => {
+                return button
+                    .choice_menu(move |menu, _, _| (self.menu)(menu, &state))
+                    .into_any_element();
+            }
             Trigger::Tool {
                 title,
                 tip,
@@ -170,7 +170,7 @@ impl RenderOnce for Picker {
             .open(state.read(cx).open)
             .anchor(Anchor::TopLeft)
             .offset(px(4.))
-            .mouse_button(mouse)
+            .mouse_button(MouseButton::Right)
             .overlay_closable(false)
             .trigger_with(move |_, _, _| trigger)
             .on_open_change(
@@ -193,6 +193,7 @@ impl RenderOnce for Picker {
                 w.defer(cx, move |w, cx| w.focus(&focus, cx));
                 menu
             })
+            .into_any_element()
     }
 }
 

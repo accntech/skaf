@@ -17,6 +17,7 @@ pub(crate) struct View {
     pub zoom: Zoom,
     pub continuous: bool,
     pub print_range: Option<String>,
+    pub collapsed_groups: std::collections::HashSet<&'static str>,
 }
 
 impl View {

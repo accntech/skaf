@@ -1,0 +1,21 @@
+[package]
+name = "hayro-cmap"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+description = "Skaf CMap text reader and standard CMap resources"
+
+[workspace]
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[features]
+default = ["embed-cmaps"]
+std = ["adobe-assets/std"]
+embed-cmaps = ["std", "adobe-assets/embed-cmaps"]
+
+[dependencies]
+adobe-assets = { package = "hayro-cmap", git = "https://github.com/LaurenzV/hayro", rev = "34834627c0b4afa9c83c9b64d4d978b127030c77", default-features = false }
+hayro-postscript = { path = "../skaf-postscript-compat" }

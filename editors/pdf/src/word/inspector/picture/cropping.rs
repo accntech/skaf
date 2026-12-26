@@ -37,7 +37,7 @@ pub(super) fn ratio(editor: &Editor, draft: &CropSession, c: Colors, cx: &Contex
                 .justify_between()
                 .child(current)
                 .child(icon("chevron-down", 13.))
-                .dropdown_menu(move |menu, _, _| {
+                .choice_menu(move |menu, _, _| {
                     let mut menu = menu.accessibility_label("Aspect ratio");
                     for (label, ratio, enabled) in choices {
                         let weak = weak.clone();
@@ -67,14 +67,12 @@ pub(super) fn ratio(editor: &Editor, draft: &CropSession, c: Colors, cx: &Contex
 }
 
 impl Editor {
-    pub(in crate::word) fn crop_footer(&self, c: Colors, cx: &Context<Self>) -> Div {
+    pub(in crate::word) fn crop_footer(&self, cx: &Context<Self>) -> Div {
         row()
             .flex_none()
             .gap(px(6.))
             .px(px(12.))
             .py(px(8.))
-            .border_t_1()
-            .border_color(c.line)
             .child(
                 action_button(
                     "word-picture-crop-reset",

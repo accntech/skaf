@@ -1,10 +1,16 @@
 //! File identity and persistence for a single Word document tab.
 use anyhow::{Context, Result, ensure};
+use skaf_docs_engine::{doc::Document, io};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
-use wordcraft_engine::{doc::Document, io};
 use zip::ZipArchive;
+
+enum ImportMode {
+    Open,
+    EditableCopy,
+    Pdf,
+}
 
 #[derive(Default)]
 pub struct Storage {
@@ -13,6 +19,8 @@ pub struct Storage {
     stamp: Option<io::FileStamp>,
     overwrite: bool,
     copy_only: bool,
+    preview_original: Option<Box<Document>>,
+    allow_detached_copy: bool,
     protected: bool,
 }
 
@@ -31,6 +39,42 @@ fn name(path: &Path) -> Result<&str> {
     path.file_name()
         .and_then(|s| s.to_str())
         .context("Choose a Unicode document filename.")
+}
+
+// A new chart is registered after the font table. When imported, the writer
+// registers the same parts in the opposite order. Compare only this unordered
+// list of unique, empty Override elements, retaining every other byte.
+fn chart_content_types(s: &str) -> Option<String> {
+    let xml = roxmltree::Document::parse(s).ok()?;
+    let root = xml.root_element();
+    let mut names = std::collections::HashSet::new();
+    let mut entries = vec![];
+    let mut ranges = vec![];
+    let mut chart = false;
+    for node in root.children().filter(|n| n.has_tag_name("Override")) {
+        let name = node.attribute("PartName")?;
+        if node.has_children() || !names.insert(name.to_ascii_lowercase()) {
+            return None;
+        }
+        chart |= name.starts_with("/word/charts/")
+            && node.attribute("ContentType")?
+                == "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+        entries.push(&s[node.range()]);
+        ranges.push(node.range());
+    }
+    if !chart {
+        return None;
+    }
+    entries.sort_unstable();
+    let mut out = String::with_capacity(s.len());
+    let mut offset = 0;
+    for (range, entry) in ranges.into_iter().zip(entries) {
+        out.push_str(&s[offset..range.start]);
+        out.push_str(entry);
+        offset = range.end;
+    }
+    out.push_str(&s[offset..]);
+    Some(out)
 }
 
 // Use the expanded bytes of each part. ZIP timestamps and compression settings
@@ -52,10 +96,25 @@ fn same_parts(old: &[u8], new: &[u8]) -> Result<bool> {
         let Ok(mut right) = b.by_name(&name) else {
             return Ok(false);
         };
-        if left.size() > budget || left.size() != right.size() || left.crc32() != right.crc32() {
+        if left.size() > budget || left.size() != right.size() {
             return Ok(false);
         }
         budget -= left.size();
+        if left.crc32() != right.crc32() {
+            if name != "[Content_Types].xml" || left.size() > 4 * 1024 * 1024 {
+                return Ok(false);
+            }
+            let (mut a, mut b) = (String::new(), String::new());
+            left.take(4 * 1024 * 1024 + 1).read_to_string(&mut a)?;
+            right.take(4 * 1024 * 1024 + 1).read_to_string(&mut b)?;
+            if !chart_content_types(&a)
+                .zip(chart_content_types(&b))
+                .is_some_and(|(x, y)| x == y)
+            {
+                return Ok(false);
+            }
+            continue;
+        }
         let (mut x, mut y) = ([0; 8192], [0; 8192]);
         loop {
             let count = left.read(&mut x)?;
@@ -132,7 +191,7 @@ fn sensitive_package(bytes: &[u8]) -> Result<(bool, bool, bool)> {
 }
 
 fn sensitive_compound_file(bytes: &[u8]) -> Result<bool> {
-    let file = craft_cfb::CompoundFile::open(bytes)?;
+    let file = skaf_docs_compound::CompoundFile::open(bytes)?;
     Ok(file.walk().iter().any(|&id| {
         file.entry(id).is_some_and(|entry| {
             ["Macros", "VBA", "\u{5}DigitalSignature", "_VBA_PROJECT_CUR"]
@@ -163,49 +222,115 @@ fn new_file(path: &Path, bytes: &[u8]) -> Result<()> {
 impl Storage {
     pub fn open(path: &Path, bytes: Vec<u8>) -> Result<(Self, Document)> {
         let ext = extension(path);
+        let (mut storage, doc) = Self::import(path, &ext, &bytes, ImportMode::Open)?;
+        storage.overwrite = ext == "docx"
+            && !storage.copy_only
+            && crate::charts::for_write(std::borrow::Cow::Borrowed(&doc))
+                .and_then(|d| {
+                    let raw = io::save_bytes(name(path)?, &d).map_err(anyhow::Error::msg)?;
+                    // Earlier Skaf files stored picture watermarks as plain drawings.
+                    // Allow lossless upgrades on the next edit to those files too.
+                    if same_parts(&bytes, &raw)? {
+                        return Ok(true);
+                    }
+                    if !crate::watermark::has_picture(&d) {
+                        return Ok(false);
+                    }
+                    let prepared = crate::watermark::prepare(std::borrow::Cow::Borrowed(&*d))?;
+                    let raw = if matches!(prepared, std::borrow::Cow::Owned(_)) {
+                        io::save_bytes(name(path)?, &prepared).map_err(anyhow::Error::msg)?
+                    } else {
+                        raw
+                    };
+                    same_parts(&bytes, &crate::watermark::for_word(&prepared, raw)?)
+                })
+                .unwrap_or(false);
+        storage.path = Some(path.into());
+        storage.original = bytes;
+        storage.stamp = io::file_stamp(path);
+        Ok((storage, doc))
+    }
+
+    /// Use the editor's import and export rules without accessing the source path
+    /// or re-serializing a DOCX to check whether it can be overwritten.
+    pub fn convert_to_pdf(path: &Path, bytes: &[u8]) -> Result<Vec<u8>> {
+        let (storage, doc) = Self::import(path, &extension(path), bytes, ImportMode::Pdf)?;
+        storage.pdf_bytes(&doc)
+    }
+
+    /// Import the document into a detached tab. Saving requires a new DOCX.
+    /// Signatures do not transfer to the edited copy. VBA is omitted on export.
+    /// A partial preview or a document with editing restrictions cannot be detached.
+    pub fn open_editable_copy(path: &Path, bytes: &[u8]) -> Result<(Self, Document)> {
+        let ext = extension(path);
         ensure!(
-            crate::EXTENSIONS.contains(&ext.as_str()),
+            package(&ext) && bytes.starts_with(b"PK\x03\x04"),
+            "Choose an unencrypted Word package."
+        );
+        Self::import(path, &ext, bytes, ImportMode::EditableCopy)
+    }
+
+    fn import(path: &Path, ext: &str, bytes: &[u8], mode: ImportMode) -> Result<(Self, Document)> {
+        ensure!(
+            crate::EXTENSIONS.contains(&ext),
             "Unsupported Word document type."
         );
         let (sensitive, write_protection, strict) = if bytes.starts_with(b"PK\x03\x04") {
-            sensitive_package(&bytes).context("Invalid Word package.")?
-        } else if craft_cfb::sniff(&bytes) {
-            (sensitive_compound_file(&bytes)?, false, false)
-        } else if package(&ext) {
+            sensitive_package(bytes).context("Invalid Word package.")?
+        } else if skaf_docs_compound::sniff(bytes) {
+            (sensitive_compound_file(bytes)?, false, false)
+        } else if package(ext) {
             anyhow::bail!("Invalid Word package.");
         } else {
             (false, false, false)
         };
-        let preview = strict.then(|| crate::strict::preview(&bytes)).transpose()?;
-        let input = preview.as_deref().unwrap_or(&bytes);
-        let (doc, encrypted) = io::open_bytes_with(name(path)?, input, None).map_err(|error| {
-            if io::needs_password(&error) {
-                anyhow::anyhow!("Encrypted documents require a password-aware editor.")
-            } else {
-                anyhow::Error::msg(error)
+        let preview = (strict && !matches!(mode, ImportMode::EditableCopy))
+            .then(|| crate::strict::preview(bytes))
+            .transpose()?;
+        let input = preview.as_deref().unwrap_or(bytes);
+        let (mut doc, encrypted, copy_preview) = match io::open_bytes_with(name(path)?, input, None)
+        {
+            Ok((doc, encrypted)) => (doc, encrypted, false),
+            Err(error) if io::needs_password(&error) => {
+                anyhow::bail!("Encrypted documents require a password-aware editor.")
             }
-        })?;
+            Err(error) if matches!(mode, ImportMode::EditableCopy) => {
+                return Err(anyhow::Error::msg(error));
+            }
+            Err(error) => {
+                let Some(doc) = io::open_docx_copy_preview(input) else {
+                    return Err(anyhow::Error::msg(error));
+                };
+                (doc, false, true)
+            }
+        };
         ensure!(
             !encrypted,
             "Encrypted documents require a password-aware editor."
         );
+        crate::charts::load(&mut doc);
+        crate::watermark::identify_imported(&mut doc, input);
         let protected = doc.settings.protection.is_some()
             || doc.settings.protect_formatting
             || write_protection;
-        let copy_only = protected || sensitive || matches!(ext.as_str(), "docm" | "dotm");
-        let overwrite = ext == "docx"
-            && !copy_only
-            && io::save_bytes(name(path)?, &doc)
-                .ok()
-                .is_some_and(|out| same_parts(&bytes, &out).unwrap_or(false));
+        if matches!(mode, ImportMode::EditableCopy) {
+            ensure!(!protected, "Editing is restricted for this document.");
+            return Ok((Self::default(), doc));
+        }
+        let copy_only = copy_preview || protected || sensitive || matches!(ext, "docm" | "dotm");
         Ok((
             Self {
-                path: Some(path.into()),
-                original: bytes,
-                stamp: io::file_stamp(path),
-                overwrite,
                 copy_only,
                 protected,
+                allow_detached_copy: copy_only
+                    && package(ext)
+                    && !protected
+                    && !copy_preview
+                    && matches!(mode, ImportMode::Open)
+                    && bytes.starts_with(b"PK\x03\x04"),
+                preview_original: (copy_only && matches!(mode, ImportMode::Open))
+                    .then(|| Box::new(doc.clone())),
+                ..Self::default()
             },
             doc,
         ))
@@ -217,6 +342,16 @@ impl Storage {
 
     pub fn read_only(&self) -> bool {
         self.copy_only
+    }
+
+    /// A fully imported, unrestricted Office package may seed a separate tab.
+    /// The saved snapshot has no edits or transient selection from the viewer.
+    pub fn editable_source(&self) -> Option<&Document> {
+        if self.allow_detached_copy {
+            self.preview_original.as_deref()
+        } else {
+            None
+        }
     }
 
     pub fn can_overwrite(&self) -> bool {
@@ -257,7 +392,10 @@ impl Storage {
     }
 
     pub(crate) fn original_document(&self) -> Result<Document> {
-        io::open_bytes("Working.docx", &self.original).map_err(anyhow::Error::msg)
+        let mut doc = io::open_bytes("Working.docx", &self.original).map_err(anyhow::Error::msg)?;
+        crate::charts::load(&mut doc);
+        crate::watermark::identify_imported(&mut doc, &self.original);
+        Ok(doc)
     }
 
     pub(crate) fn save_live(&mut self, path: &Path, doc: &Document, limit: u64) -> Result<()> {
@@ -275,10 +413,18 @@ impl Storage {
         let same = self.path() == Some(path);
         let source_ext = self.path().map(extension).unwrap_or_default();
         let raw_copy = !dirty && self.path.is_some() && source_ext == ext;
+        if raw_copy {
+            ensure!(
+                self.preview_original
+                    .as_deref()
+                    .is_none_or(|original| original == doc),
+                "The document has changed. Only an unchanged copy of this Word package can be saved."
+            );
+        }
         ensure!(raw_copy || package(&ext), "Choose a Word package (.docx).");
         ensure!(
             raw_copy || !self.copy_only,
-            "Only an unchanged copy of this protected, signed, macro-enabled or Strict document can be saved."
+            "Only an unchanged copy of this Word package can be saved."
         );
         ensure!(
             raw_copy || ext == "docx" || (ext == "dotx" && source_ext == "dotx"),
@@ -296,8 +442,10 @@ impl Storage {
         let candidate = if raw_copy {
             self.original.clone()
         } else {
-            let output = crate::replies::for_write(doc)?;
+            let output = crate::charts::for_write(crate::replies::for_write(doc)?)?;
+            let output = crate::watermark::prepare(output)?;
             let bytes = io::save_bytes(name(path)?, &output).map_err(anyhow::Error::msg)?;
+            let bytes = crate::watermark::for_word(&output, bytes)?;
             if let Some(limit) = limit {
                 ensure!(
                     bytes.len() as u64 <= limit,

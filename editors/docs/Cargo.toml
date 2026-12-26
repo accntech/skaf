@@ -11,15 +11,16 @@ workspace = true
 
 [dependencies]
 anyhow = "1.0.105"
-craft-cfb = { git = "https://github.com/storytold/craft-libs", rev = "823197fcff9ec689f6e09abca9d6976f64f06f84", version = "0.1.0" }
 crc32fast = "1"
 image = { version = "0.25", default-features = false, features = ["png"] }
 lopdf.workspace = true
+roxmltree = "0.21.3"
 serde.workspace = true
 serde_json.workspace = true
+skaf-docs-compound = { version = "0.1.0", path = "../../crates/docs-compound" }
+skaf-docs-engine.workspace = true
+skaf-docs-fonts.workspace = true
 skrifa = "0.50"
 tempfile = "3.27.0"
-wordcraft-engine = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", version = "0.21.0" }
-wordcraft-fonts = { git = "https://github.com/storytold/wordcraft", rev = "24735d4837dda050dfe69352d37c4ce652b5b063", version = "0.21.0" }
 xmlparser = "0.13.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

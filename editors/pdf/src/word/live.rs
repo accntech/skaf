@@ -201,11 +201,11 @@ impl Editor {
                 let sel = tab.session.sel.clone();
                 tab.session.set_document(remote);
                 let doc = &tab.session.doc;
-                let anchor = doc.clamp(&sel.anchor);
-                let focus = doc.clamp(&sel.focus);
+                let anchor = doc.clamp(&sel.drag.start);
+                let focus = doc.clamp(&sel.drag.end);
                 if anchor.story == focus.story {
                     tab.session
-                        .set_selection(skaf_docs::Selection { anchor, focus });
+                        .set_selection(skaf_docs::Selection::new(anchor, focus));
                 }
                 tab.view.page = tab
                     .view

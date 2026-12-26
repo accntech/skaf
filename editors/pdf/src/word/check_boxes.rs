@@ -248,8 +248,8 @@ fn check_boxes(doc: &WordDocument, page: &Page, scale: f32) -> Vec<CheckBox> {
                 .iter()
                 .filter_map(|g| {
                     let (l, b, r, t) = skaf_docs::glyph_bounds(&style.face, g.gid)?;
-                    let origin = left + g.dx;
-                    let base = line.baseline - style.shift - g.dy;
+                    let origin = left + g.offset[0];
+                    let base = line.baseline - style.shift - g.offset[1];
                     Some(bounds(
                         (origin + l * sx, origin + r * sx),
                         base - t * sy,
