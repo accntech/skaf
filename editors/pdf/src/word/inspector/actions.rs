@@ -60,7 +60,6 @@ impl Editor {
             cx.listener(|editor, _, w, cx| editor.pick_word_picture(false, w, cx)),
         )
         .enabled(tab.command_enabled("insert.picture"));
-        let (break_start, _) = tab.session.sel.ordered();
         let gallery = col()
             .child(pair(
                 run(
@@ -291,57 +290,152 @@ impl Editor {
             .proof
             .as_ref()
             .filter(|(rev, sel, _)| *rev == session.rev() && sel == &session.sel);
+        let has_issue = current.is_some_and(|(_, _, issue)| issue["done"] != true);
         let check = crate::ui::button(
             "word-proof-check",
-            "Check spelling and grammar",
+            if has_issue {
+                "Next issue"
+            } else {
+                "Check spelling and grammar"
+            },
             Command::Word(Action::Run("review.spelling")),
             cx,
         )
         .enabled(tab.command_enabled("review.spelling"))
         .primary()
-        .labeled(
-            "list-checks",
-            if current.is_some_and(|(_, _, issue)| issue["done"] != true) {
-                "Next issue"
-            } else {
-                "Check document"
-            },
-        );
-        let mut body = crate::ui::section_list().text_size(px(13.));
+        .h(px(32.))
+        .px(px(10.))
+        .gap(px(7.))
+        .font_weight(FontWeight::MEDIUM)
+        .w_full();
+        let check = if has_issue {
+            check
+                .child("Next issue")
+                .child(::ui::icon("arrow-right", 14.))
+        } else {
+            check
+                .child(::ui::icon("list-checks", 15.))
+                .child("Check document")
+        };
+        let mut body = col().px(px(10.)).py(px(8.)).gap(px(12.)).text_size(px(13.));
         if let Some((_, _, issue)) = current {
             if issue["done"] == true {
                 body = body.child(
                     row()
-                        .px(px(6.))
-                        .h(px(36.))
-                        .gap(px(6.))
-                        .child(::ui::icon("circle-check", 16.))
-                        .child("No issues found"),
+                        .rounded(px(8.))
+                        .border_1()
+                        .border_color(c.line)
+                        .bg(c.soft)
+                        .px(px(10.))
+                        .py(px(10.))
+                        .gap(px(8.))
+                        .child(::ui::icon("circle-check", 16.).text_color(c.primary))
+                        .child(
+                            div()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child("No issues found"),
+                        ),
                 );
             } else {
-                let kind = if issue["kind"] == "spelling" {
-                    "Spelling"
-                } else {
-                    "Grammar"
-                };
+                let is_spelling = issue["kind"] == "spelling";
+                let kind = if is_spelling { "Spelling" } else { "Grammar" };
+                let issue_color = if is_spelling { c.danger } else { rgb(0x2563eb) };
                 let selection = issue["text"].as_str().unwrap_or_default().to_string();
                 let message = issue["message"]
                     .as_str()
                     .unwrap_or("Check the selection")
                     .to_string();
-                let details = col()
-                    .gap(px(4.))
-                    .when(!selection.is_empty(), |s| {
-                        s.child(
+                let progress = issue["index"]
+                    .as_u64()
+                    .zip(issue["total"].as_u64())
+                    .filter(|&(_, total)| total > 0)
+                    .map(|(index, total)| {
+                        if issue["more"] == true {
+                            format!("{index} of {total}+")
+                        } else {
+                            format!("{index} of {total}")
+                        }
+                    });
+                let before = issue["context"]["before"].as_str().unwrap_or_default();
+                let after = issue["context"]["after"].as_str().unwrap_or_default();
+                let has_context = !before.trim().is_empty() || !after.trim().is_empty();
+
+                let header = row()
+                    .justify_between()
+                    .gap(px(8.))
+                    .child(
+                        row()
+                            .gap(px(6.))
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .size(px(7.))
+                                    .rounded(px(999.))
+                                    .bg(issue_color),
+                            )
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(kind)),
+                    )
+                    .when_some(progress, |r, badge| {
+                        r.child(
                             div()
-                                .font_weight(FontWeight::MEDIUM)
-                                .truncate()
-                                .child(selection),
+                                .flex_none()
+                                .px(px(7.))
+                                .py(px(1.))
+                                .rounded(px(999.))
+                                .bg(c.tint)
+                                .text_size(px(11.))
+                                .text_color(c.muted)
+                                .child(badge),
                         )
-                    })
-                    .child(div().text_color(c.muted).child(message));
-                body = body.child(tab.property_group("word-proof-issue", kind, details, cx));
-                let mut suggestions = col().gap(px(3.));
+                    });
+
+                let mut card = col()
+                    .rounded(px(8.))
+                    .border_1()
+                    .border_color(c.line)
+                    .bg(c.soft)
+                    .px(px(10.))
+                    .py(px(8.))
+                    .gap(px(6.));
+                if !selection.is_empty() {
+                    card = card.child(
+                        div().flex().child(
+                            div()
+                                .max_w_full()
+                                .truncate()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_size(px(14.))
+                                .pb(px(1.))
+                                .border_b_2()
+                                .border_color(issue_color)
+                                .child(selection.clone()),
+                        ),
+                    );
+                }
+                if has_context && !selection.is_empty() {
+                    let snippet = format!("{before}{selection}{after}");
+                    let highlight = HighlightStyle {
+                        color: Some(c.fg.into()),
+                        font_weight: Some(FontWeight::SEMIBOLD),
+                        underline: Some(UnderlineStyle {
+                            thickness: px(1.5),
+                            color: Some(issue_color.into()),
+                            wavy: false,
+                        }),
+                        ..Default::default()
+                    };
+                    let range = before.len()..before.len() + selection.len();
+                    card = card.child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child(StyledText::new(snippet).with_highlights([(range, highlight)])),
+                    );
+                }
+                card = card.child(div().text_size(px(12.)).text_color(c.muted).child(message));
+                body = body.child(col().gap(px(6.)).child(header).child(card));
+
+                let mut chips = div().flex().flex_wrap().gap(px(6.));
                 let replacements = issue["suggestions"]
                     .as_array()
                     .into_iter()
@@ -359,15 +453,15 @@ impl Editor {
                     } else {
                         text.to_owned()
                     };
-                    let tip = if text.is_empty() {
+                    let accessible = if text.is_empty() {
                         label.clone()
                     } else {
                         format!("Replace with {text}")
                     };
-                    suggestions = suggestions.child(
+                    chips = chips.child(
                         action_button(
                             ("word-suggestion", index),
-                            tip.clone(),
+                            accessible,
                             cx.listener(move |editor, _, w, cx| {
                                 if editor.words.active == id
                                     && editor.word().is_some_and(|t| {
@@ -380,38 +474,114 @@ impl Editor {
                                         w,
                                         cx,
                                     );
+                                    editor.run_word("review.spelling", json!({}), w, cx);
                                 }
                             }),
                         )
                         .enabled(tab.command_enabled("review.applySuggestion"))
-                        .tip(tip)
                         .reveal_on_focus(&tab.inspector_scroll)
-                        .h(px(32.))
-                        .px(px(7.))
+                        .h(px(30.))
+                        .px(px(10.))
+                        .max_w_full()
                         .outline()
-                        .justify_between()
-                        .child(div().min_w_0().truncate().child(label))
-                        .child(::ui::icon("arrow-right", 14.)),
+                        .child(div().min_w_0().truncate().child(label)),
                     );
                 }
-                if empty {
-                    suggestions = suggestions
-                        .child(div().text_color(c.muted).child("No suggestions available."));
+                let suggestions = col()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(c.muted)
+                            .child("Suggestions"),
+                    )
+                    .child(if empty {
+                        div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child("No suggestions available.")
+                            .into_any_element()
+                    } else {
+                        chips.into_any_element()
+                    });
+                body = body.child(suggestions);
+
+                if is_spelling && !selection.is_empty() {
+                    let rev = session.rev();
+                    let sel = session.sel.clone();
+                    let id = self.words.active;
+                    let ignore_word = selection.clone();
+                    let ignore = action_button(
+                        "word-proof-ignore",
+                        "Ignore all occurrences",
+                        cx.listener(move |editor, _, w, cx| {
+                            if editor.words.active == id
+                                && editor
+                                    .word()
+                                    .is_some_and(|t| t.session.rev() == rev && t.session.sel == sel)
+                            {
+                                editor.run_word(
+                                    "review.ignoreAll",
+                                    json!({"word": ignore_word}),
+                                    w,
+                                    cx,
+                                );
+                                editor.run_word("review.spelling", json!({}), w, cx);
+                            }
+                        }),
+                    )
+                    .enabled(tab.command_enabled("review.ignoreAll"))
+                    .reveal_on_focus(&tab.inspector_scroll)
+                    .outline()
+                    .h(px(30.))
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .child(::ui::icon("eye-off", 14.))
+                    .child("Ignore all");
+
+                    let mut actions = div().flex().flex_wrap().gap(px(6.)).child(ignore);
+                    if !selection.trim().is_empty() && !selection.contains(char::is_whitespace) {
+                        let rev = session.rev();
+                        let sel = session.sel.clone();
+                        let id = self.words.active;
+                        let dict_word = selection.clone();
+                        let add = action_button(
+                            "word-proof-add",
+                            "Add to dictionary",
+                            cx.listener(move |editor, _, w, cx| {
+                                if editor.words.active == id
+                                    && editor.word().is_some_and(|t| {
+                                        t.session.rev() == rev && t.session.sel == sel
+                                    })
+                                {
+                                    editor.run_word(
+                                        "review.addToDictionary",
+                                        json!({"word": dict_word}),
+                                        w,
+                                        cx,
+                                    );
+                                    editor.run_word("review.spelling", json!({}), w, cx);
+                                }
+                            }),
+                        )
+                        .enabled(tab.command_enabled("review.addToDictionary"))
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .outline()
+                        .h(px(30.))
+                        .px(px(9.))
+                        .gap(px(6.))
+                        .text_size(px(12.))
+                        .child(::ui::icon("bookmark-plus", 14.))
+                        .child("Add to dictionary");
+                        actions = actions.child(add);
+                    }
+                    body = body.child(actions);
                 }
-                body = body.child(tab.property_group(
-                    "word-proof-suggestions",
-                    "Suggestions",
-                    suggestions,
-                    cx,
-                ));
             }
         }
-        body.child(
-            col()
-                .px(px(6.))
-                .py(px(8.))
-                .child(check.reveal_on_focus(&tab.inspector_scroll)),
-        )
+        body.child(check.reveal_on_focus(&tab.inspector_scroll))
     }
 
     pub(super) fn word_mail_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {

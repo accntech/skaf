@@ -197,6 +197,7 @@ impl Editor {
                                     .min_w_0()
                                     .truncate()
                                     .text_size(px(13.))
+                                    .line_height(px(18.))
                                     .font_weight(FontWeight::SEMIBOLD)
                                     .text_color(c.fg)
                                     .child(label),
@@ -309,6 +310,7 @@ impl Editor {
                 .child(
                     div()
                         .text_size(px(13.))
+                        .line_height(px(18.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )

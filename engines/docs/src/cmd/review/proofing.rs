@@ -108,8 +108,39 @@ pub(super) fn issue_at(s: &Session, at: &Pos) -> Option<(Pos, Pos, Issue)> {
 
 type SpellingSuggestions<'a> = HashMap<(ProofLang, &'a str), Vec<String>>;
 
+fn issue_context(text: &str, start: usize, end: usize) -> (String, String) {
+    const MAX_SIDE_CHARS: usize = 32;
+    let before_raw = text.get(..start).unwrap_or_default();
+    let after_raw = text.get(end..).unwrap_or_default();
+
+    let before = {
+        let chars: Vec<(usize, char)> = before_raw.char_indices().collect();
+        if chars.len() <= MAX_SIDE_CHARS {
+            before_raw.replace(['\n', '\r', '\t'], " ")
+        } else {
+            let cut = chars[chars.len() - MAX_SIDE_CHARS].0;
+            let slice = &before_raw[cut..];
+            let trimmed = slice.find(char::is_whitespace).map_or(slice, |ws| &slice[ws..]).trim_start();
+            format!("…{}", trimmed.replace(['\n', '\r', '\t'], " "))
+        }
+    };
+    let after = {
+        let chars: Vec<(usize, char)> = after_raw.char_indices().collect();
+        if chars.len() <= MAX_SIDE_CHARS {
+            after_raw.replace(['\n', '\r', '\t'], " ")
+        } else {
+            let cut = chars[MAX_SIDE_CHARS].0;
+            let slice = &after_raw[..cut];
+            let trimmed = slice.rfind(char::is_whitespace).map_or(slice, |ws| &slice[..ws]).trim_end();
+            format!("{}…", trimmed.replace(['\n', '\r', '\t'], " "))
+        }
+    };
+    (before, after)
+}
+
 fn describe_issue<'a>(para: &'a Paragraph, issue: &Issue, selection: &Selection, cache: Option<&mut SpellingSuggestions<'a>>) -> Value {
     let text = para.text.get(issue.start..issue.end).unwrap_or_default();
+    let (before, after) = issue_context(&para.text, issue.start, issue.end);
     let (kind, suggestions) = match issue.kind {
         IssueKind::Spelling => {
             let suggestions = match cache {
@@ -124,6 +155,7 @@ fn describe_issue<'a>(para: &'a Paragraph, issue: &Issue, selection: &Selection,
         "start": pos_json(&selection.drag.start),
         "end": pos_json(&selection.drag.end),
         "text": text,
+        "context": {"before": before, "after": after},
         "kind": kind,
         "message": issue.message,
         "suggestions": suggestions,
@@ -222,8 +254,47 @@ fn find_next(s: &Session, wrap: bool) -> Option<(Selection, Value)> {
     None
 }
 
+fn issue_progress(s: &Session, target: &Selection) -> (Option<usize>, usize, bool) {
+    const COUNT_LIMIT: usize = 500;
+    let Some(story) = s.doc.story(target.drag.start.story) else {
+        return (None, 0, false);
+    };
+    let checker = Checker::new(s);
+    let mut index = None;
+    let mut total = 0usize;
+    let mut capped = false;
+    let _ = visit_paragraphs(story, &mut Path::default(), &[], &mut |path, para| {
+        for issue in checker.check(para) {
+            total += 1;
+            if index.is_none()
+                && path == &target.drag.start.path
+                && issue.start == target.drag.start.off
+                && issue.end == target.drag.end.off
+            {
+                index = Some(total);
+            }
+            if total == COUNT_LIMIT {
+                capped = true;
+                return ControlFlow::Break(());
+            }
+        }
+        ControlFlow::Continue(())
+    });
+    (index, total, capped)
+}
+
 pub(super) fn next_issue(s: &mut Session, v: &Value) -> CmdResult {
-    if let Some((selection, result)) = find_next(s, p::bool(v, "wrap").unwrap_or(true)) {
+    if let Some((selection, mut result)) = find_next(s, p::bool(v, "wrap").unwrap_or(true)) {
+        let (index, total, capped) = issue_progress(s, &selection);
+        if let Some(obj) = result.as_object_mut() {
+            if let Some(index) = index {
+                obj.insert("index".into(), json!(index));
+            }
+            obj.insert("total".into(), json!(total));
+            if capped {
+                obj.insert("more".into(), json!(true));
+            }
+        }
         s.sel = selection;
         return Ok(result);
     }
@@ -379,5 +450,26 @@ mod tests {
             assert_eq!(s.sel.drag.start.path.0, expected);
             assert_eq!(s.sel.drag.start.off, 2);
         }
+    }
+
+    #[test]
+    fn next_issue_reports_context_and_progress_count() {
+        let mut doc = Document::new();
+        doc.body = vec![
+            para_block(Paragraph::with_text("The quick brwn fox jumps.", Default::default())),
+            para_block(Paragraph::with_text("Another mispeled word here.", Default::default())),
+        ];
+        let mut s = Session::new(doc);
+        let first = s.run("review.spelling", &json!({})).unwrap();
+        assert_eq!(first["text"], "brwn");
+        assert_eq!(first["index"], 1);
+        assert_eq!(first["total"], 2);
+        assert_eq!(first["context"]["before"], "The quick ");
+        assert_eq!(first["context"]["after"], " fox jumps.");
+
+        let second = s.run("review.spelling", &json!({})).unwrap();
+        assert_eq!(second["text"], "mispeled");
+        assert_eq!(second["index"], 2);
+        assert_eq!(second["total"], 2);
     }
 }

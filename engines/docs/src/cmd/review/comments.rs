@@ -307,6 +307,44 @@ pub fn comment_list(session: &Session) -> Vec<Entry> {
     collect(doc, &doc.shown_stories())
 }
 
+pub fn comment_anchor_ranges(session: &Session) -> HashMap<Id, (Pos, Pos)> {
+    let doc = &session.doc;
+    let mut starts: HashMap<Id, Pos> = HashMap::new();
+    let mut ends: HashMap<Id, Pos> = HashMap::new();
+    if doc.comments.is_empty() {
+        return HashMap::new();
+    }
+    for story in doc.shown_stories() {
+        for path in doc.para_paths(story) {
+            let Some(line) = doc.para(story, &path).filter(|p| !p.objects.is_empty()) else { continue };
+            for (off, edge) in anchors(line) {
+                let id = edge.id();
+                if !doc.comments.contains_key(&id) {
+                    continue;
+                }
+                let pos = Pos::new(story, path.clone(), off);
+                match edge {
+                    Edge::Open(_) => {
+                        starts.entry(id).or_insert(pos);
+                    }
+                    Edge::Close(_) => {
+                        ends.insert(id, pos);
+                    }
+                }
+            }
+        }
+    }
+    let mut ranges = HashMap::new();
+    for (&id, start) in &starts {
+        let end = ends.get(&id).cloned().unwrap_or_else(|| start.clone());
+        ranges.insert(id, (start.clone(), end));
+    }
+    for (id, end) in ends {
+        ranges.entry(id).or_insert_with(|| (end.clone(), end));
+    }
+    ranges
+}
+
 pub(super) fn list_comments(session: &mut Session, _: &Value) -> CmdResult {
     let doc = &session.doc;
     let data = comment_list(session).into_iter().filter_map(|(id, position)| {

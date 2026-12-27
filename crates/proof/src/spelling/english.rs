@@ -292,8 +292,11 @@ pub(super) fn supplement(word: &str) -> bool {
             | "organise"
     )
 }
+pub(super) fn in_core(s: &str) -> bool {
+    BASE.find(s).is_some()
+}
 pub(super) fn root(s: &str) -> bool {
-    supplement(s) || BASE.find(s).is_some() || en_variants::recognized(s) || ordinal(s)
+    supplement(s) || in_core(s) || en_variants::recognized(s) || ordinal(s)
 }
 
 fn ordinal(word: &str) -> bool {

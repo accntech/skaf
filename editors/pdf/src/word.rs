@@ -146,9 +146,13 @@ pub(crate) struct WordTab {
     border_pen: inspector::BorderPen,
     previous_table_panel: Option<(DocsPanel, bool, ScrollHandle)>,
     inspector_find: Entity<InputState>,
-    inspector_comment: Entity<InputState>,
+    inspector_comment: Entity<gpui_component::input::TextareaState>,
     visible_comments: usize,
+    review_filter: inspector::CommentFilter,
     reply_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
+    edit_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
+    expanded_comments: std::collections::HashSet<u32>,
+    confirm_bulk_changes: Option<bool>,
     equation: Option<equation::EquationEditor>,
     equation_drag: Option<equation::EquationDrag>,
     drop_cap_drag: Option<drop_cap::DropCapDrag>,
@@ -282,6 +286,27 @@ impl Editor {
             }
         })
         .detach();
+        let inspector_comment = cx.new(|cx| {
+            gpui_component::input::TextareaState::new(w, cx)
+                .rows(2)
+                .placeholder("Add a comment…")
+        });
+        cx.subscribe_in(&inspector_comment, w, move |this, _field, event, w, cx| {
+            if this.words.active == Some(id) {
+                match event {
+                    InputEvent::PressEnter {
+                        secondary: true, ..
+                    } => {
+                        this.submit_word_comment(w, cx);
+                    }
+                    InputEvent::Change | InputEvent::Focus | InputEvent::Blur => {
+                        cx.notify();
+                    }
+                    _ => {}
+                }
+            }
+        })
+        .detach();
         let font_size = font_size::State::new(id, w, cx);
         self.words.tabs.insert(
             id,
@@ -328,9 +353,13 @@ impl Editor {
                 border_pen: Default::default(),
                 previous_table_panel: None,
                 inspector_find,
-                inspector_comment: cx.new(|cx| InputState::new(w, cx).placeholder("Comment text")),
+                inspector_comment,
                 visible_comments: 30,
+                review_filter: inspector::CommentFilter::Open,
                 reply_drafts: BTreeMap::new(),
+                edit_drafts: BTreeMap::new(),
+                expanded_comments: std::collections::HashSet::new(),
+                confirm_bulk_changes: None,
                 equation: None,
                 equation_drag: None,
                 drop_cap_drag: None,
@@ -369,6 +398,7 @@ impl Editor {
             t.cancel_crop();
             t.table.reset();
             t.shapes.cancel();
+            t.confirm_bulk_changes = None;
             if let Some(inputs) = &mut t.paragraph_inputs {
                 inputs.cancel_edit();
             }
@@ -503,6 +533,18 @@ impl Editor {
                 return;
             }
         };
+        if t.session.rev() != rev {
+            t.confirm_bulk_changes = None;
+            let comments = &t.session.doc.comments;
+            t.reply_drafts.retain(|(id, part), _| {
+                comments
+                    .get(id)
+                    .is_some_and(|c| c.part == *part && !c.resolved)
+            });
+            t.edit_drafts
+                .retain(|(id, part), _| comments.get(id).is_some_and(|c| c.part == *part));
+            t.expanded_comments.retain(|id| comments.contains_key(id));
+        }
         if matches!(
             id,
             "chart.type"
@@ -632,6 +674,19 @@ impl Editor {
         {
             tab.table.cancel();
             w.focus(&tab.table.focus, cx);
+            cx.notify();
+            return true;
+        }
+        if let Some(tab) = self.word_mut()
+            && tab.inspector
+            && tab.panel == DocsPanel::Review
+            && (tab.confirm_bulk_changes.take().is_some()
+                || !tab.reply_drafts.is_empty()
+                || !tab.edit_drafts.is_empty())
+        {
+            tab.reply_drafts.clear();
+            tab.edit_drafts.clear();
+            w.focus(&self.focus, cx);
             cx.notify();
             return true;
         }
@@ -788,6 +843,9 @@ impl Editor {
                         };
                         if !t.inspector || panel != DocsPanel::Layout {
                             t.page_setup.dismiss();
+                        }
+                        if !t.inspector || panel != DocsPanel::Review {
+                            t.confirm_bulk_changes = None;
                         }
                         t.lists.dismiss();
                         t.table.reset();

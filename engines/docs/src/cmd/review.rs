@@ -9,10 +9,11 @@ mod proofing;
 
 pub(crate) use changes::ReviewTarget;
 pub use changes::{
-    DELETION_TEXT_CHARS, DeletionBalloon, deletion_balloons, format_changes, has_deletions, has_format_changes, move_changes, tracking_json,
+    ChangeSummary, DELETION_TEXT_CHARS, DeletionBalloon, change_summary, deletion_balloons, format_changes, has_deletions, has_format_changes,
+    local_display_date, move_changes, tracking_json,
 };
 pub(super) use comments::remove_anchors;
-pub use comments::{comment_list, comment_range_at_caret, discussion_root, resolve_comment_target};
+pub use comments::{comment_anchor_ranges, comment_list, comment_range_at_caret, discussion_root, resolve_comment_target};
 pub use proofing::thesaurus_word;
 
 type Action = fn(&mut Session, &Value) -> CmdResult;

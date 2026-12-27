@@ -21,6 +21,7 @@ pub(super) use notes::NoteSettings;
 mod numbers;
 pub(super) use numbers::ParagraphInputs;
 mod review;
+pub(super) use review::CommentFilter;
 
 use DocsPanel::*;
 
@@ -135,7 +136,7 @@ impl Editor {
             Watermark => self.word_watermark_panel(cx),
             PageColor => self.word_page_color_panel(cx),
             PageBorders => self.word_page_borders_panel(window, cx),
-            Review => self.word_review_panel(tab, cx),
+            Review => self.word_review_panel(tab, layout, window, cx),
             Proof => self.word_proof_panel(tab, cx),
             Mail => self.word_mail_panel(tab, cx),
             Live => self.live_panel(tab, cx),

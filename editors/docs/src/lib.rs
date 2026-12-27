@@ -44,6 +44,10 @@ pub use skaf_docs_engine::{
             page_setup_range, section_index_of_focus,
         },
         para::selection_para,
+        review::{
+            ChangeSummary, change_summary, comment_anchor_ranges, comment_list,
+            comment_range_at_caret, discussion_root, local_display_date,
+        },
         table::selected_cells,
         table_draw, table_mouse, table_resize,
     },

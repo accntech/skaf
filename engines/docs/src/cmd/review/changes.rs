@@ -14,6 +14,96 @@ pub use index::{format_changes, has_format_changes, move_changes};
 pub use options::tracking_json;
 pub(super) use resolve::{resolve_all_then, resolve_sel_then};
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChangeSummary {
+    pub kind_label: &'static str,
+    pub is_insertion: bool,
+    pub is_deletion: bool,
+    pub author: String,
+    pub date: String,
+    pub text: String,
+    pub placeholder: Option<&'static str>,
+}
+
+/// Convert a UTC ISO timestamp (`...Z`) to local wall-clock ISO for UI display.
+pub fn local_display_date(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.ends_with('Z') {
+        crate::io_ext::word_date(trimmed, crate::cmd::calendar::local_offset_secs)
+            .unwrap_or_else(|| trimmed.to_owned())
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+pub fn change_summary(editor: &Session) -> (usize, Option<(usize, ChangeSummary)>) {
+    let entries = index::entries(editor, false);
+    let total = entries.len();
+    if total == 0 {
+        return (0, None);
+    }
+    let current = editor.review_target.as_ref().filter(|target| target.active(editor));
+    let (left, right) = editor.sel.ordered();
+    let idx = current
+        .and_then(|target| entries.iter().position(|entry| target.identifies(entry)))
+        .or_else(|| {
+            entries.iter().position(|entry| {
+                entry.start.story == left.story
+                    && ((left == right && left >= entry.start && left <= entry.end)
+                        || (left != right && left < entry.end && right > entry.start)
+                        || (entry.start == entry.end && entry.start == left))
+            })
+        });
+    let active = idx.map(|i| {
+        let entry = &entries[i];
+        let revision = editor.doc.revisions.get(entry.revision as usize);
+        let kind_label = match entry.kind {
+            index::Kind::Insert => "Insertion",
+            index::Kind::Delete => "Deletion",
+            index::Kind::MoveSource => "Moved from",
+            index::Kind::MoveDestination => "Moved to",
+            index::Kind::Format => "Formatting",
+            index::Kind::Merge => "Cell merge",
+            index::Kind::Split => "Cell split",
+        };
+        let raw = editor.doc.copy_range(&entry.start, &entry.end).plain_text();
+        let text = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let is_insertion = matches!(entry.kind, index::Kind::Insert | index::Kind::MoveDestination);
+        let is_deletion = matches!(entry.kind, index::Kind::Delete | index::Kind::MoveSource);
+        let placeholder = if text.is_empty() && (is_insertion || is_deletion) {
+            if raw.contains('\n') || entry.start.path != entry.end.path {
+                Some("Paragraph break")
+            } else if !raw.is_empty() {
+                Some("Space")
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let date = revision
+            .map(|r| {
+                if r.timing.local.is_empty() {
+                    r.instant().to_owned()
+                } else {
+                    r.timing.local.clone()
+                }
+            })
+            .unwrap_or_default();
+        let summary = ChangeSummary {
+            kind_label,
+            is_insertion,
+            is_deletion,
+            author: revision.map(|r| r.author.clone()).unwrap_or_default(),
+            date,
+            text,
+            placeholder,
+        };
+        (i, summary)
+    });
+    (total, active)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Scope {
     Table,

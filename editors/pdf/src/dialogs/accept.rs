@@ -87,7 +87,13 @@ impl Editor {
                     self.panel = None;
                 }
             }
-            Form::CommentAuthor => self.prefs.set_comment_author(&text)?,
+            Form::CommentAuthor => {
+                self.prefs.set_comment_author(&text)?;
+                let author = self.prefs.annotation_author().to_owned();
+                for tab in self.words.tabs.values_mut() {
+                    tab.session.author.clone_from(&author);
+                }
+            }
             Form::EditNote(page, index, _) => {
                 self.edit(Edit::SetAnnotationContents { page, index, text }, cx)?
             }

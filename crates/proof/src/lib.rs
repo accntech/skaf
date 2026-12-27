@@ -380,4 +380,14 @@ mod tests {
         assert!(suggest(&"x".repeat(8192), usize::MAX).is_empty());
         assert_eq!(suggest("Exampel", 1), ["Example"]);
     }
+
+    #[test]
+    fn short_word_suggestions_prefer_common_words_over_abbreviations() {
+        let items = suggest("St", 6);
+        assert!(!items.is_empty());
+        for obscure in ["Bst", "Cst", "Dst", "Mst"] {
+            assert!(!items.iter().any(|s| s == obscure), "unexpected obscure suggestion {obscure} in {items:?}");
+        }
+        assert!(items.iter().any(|s| matches!(s.as_str(), "Sat" | "Set" | "Sit" | "At" | "It" | "So")), "expected common words in {items:?}");
+    }
 }

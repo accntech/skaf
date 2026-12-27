@@ -41,6 +41,33 @@ fn known(dict: Option<&Lexicon>, word: &str, fuel: &mut usize) -> bool {
     dict.map_or_else(|| english::root(word), |d| d.can_suggest(word, fuel))
 }
 
+fn has_vowel(word: &str) -> bool {
+    word.bytes().any(|b| matches!(b, b'a' | b'e' | b'i' | b'o' | b'u' | b'y'))
+}
+
+fn candidate_rank(source_first: Option<char>, lang: ProofLang, score: u8, s: &str) -> (u8, u8, u8) {
+    if score <= 3 {
+        return (0, score, 0);
+    }
+    let same_first = u8::from(s.chars().next() != source_first);
+    if !lang.is_english() {
+        return (1, score, same_first);
+    }
+    if score == 8 {
+        return (3, score, same_first);
+    }
+    let tier = if english::supplement(s) {
+        1
+    } else if has_vowel(s) && english::in_core(s) {
+        2
+    } else if has_vowel(s) {
+        3
+    } else {
+        4
+    };
+    (tier, same_first, score)
+}
+
 pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
     if max == 0 || word.len() > 192 || word.chars().count() > 48 || lang == ProofLang::Other {
         return Vec::new();
@@ -50,19 +77,24 @@ pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
     if source.is_empty() {
         return Vec::new();
     }
+    let source_first = source.chars().next();
     let loaded = get(lang);
     let book = loaded.book.as_deref();
     if book.is_none() && !lang.is_english() {
         return Vec::new();
     }
-    let mut scores = BTreeSet::<(u8, String)>::new();
+    let mut scores = BTreeSet::<(u8, u8, u8, String)>::new();
+    let push_score = |scores: &mut BTreeSet<(u8, u8, u8, String)>, score: u8, item: String| {
+        let (a, b, c) = candidate_rank(source_first, lang, score, &item);
+        scores.insert((a, b, c, item));
+    };
     if let Some(other) = en_variants::preferred(&source, lang) {
-        scores.insert((0, other));
+        push_score(&mut scores, 0, other);
     }
     if lang.is_english()
         && let Some(fix) = common(&source)
     {
-        scores.insert((1, fix.to_owned()));
+        push_score(&mut scores, 1, fix.to_owned());
     }
     // The cost of a suggestion search includes all intermediate forms.
     // After the shared budget runs out, direct stem lookups remain available.
@@ -72,13 +104,13 @@ pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
     if let Some(dict) = book {
         alphabet.extend(dict.alphabet.iter().take(80));
         for spelling in dict.accent_matches(&source) {
-            scores.insert((2, spelling.to_owned()));
+            push_score(&mut scores, 2, spelling.to_owned());
         }
         for (old, new) in dict.replacements.iter().take(1024) {
             if !old.is_empty() && source.contains(old) {
                 let option = source.replacen(old, new, 1);
                 if !option.trim().is_empty() && option.split_whitespace().all(|piece| dict.can_suggest(piece, &mut fuel)) {
-                    scores.insert((3, option));
+                    push_score(&mut scores, 3, option);
                 }
             }
         }
@@ -93,7 +125,7 @@ pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
         }
         budget -= 1;
         if known(book, s, &mut fuel) {
-            scores.insert((score, s.to_owned()));
+            push_score(&mut scores, score, s.to_owned());
         }
     };
     for (idx, ch) in source.char_indices() {
@@ -135,11 +167,11 @@ pub fn suggest_in(word: &str, max: usize, lang: ProofLang) -> Vec<String> {
             continue;
         }
         if known(book, a, &mut fuel) && known(book, b, &mut fuel) {
-            scores.insert((8, format!("{a} {b}")));
+            push_score(&mut scores, 8, format!("{a} {b}"));
         }
     }
     let mut result = Vec::new();
-    for (_, item) in scores {
+    for (_, _, _, item) in scores {
         let rendered = if let Some(dict) = book { dict.display(&item) } else { item };
         let rendered = restore_case(&normalized, rendered);
         if rendered != normalized && !result.contains(&rendered) {
