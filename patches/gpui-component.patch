@@ -695,6 +695,23 @@ index 142a75d..0c85bf7 100644
                                  )
                                  .on_mouse_down_out(cx.listener(|this, _, window, cx| {
                                      this.escape(&Cancel, window, cx);
+diff --git a/src/switch.rs b/src/switch.rs
+--- a/src/switch.rs
++++ b/src/switch.rs
+@@ -199,6 +199,10 @@
+         // compositing the subtree as one group, so fading the whole control
+-        // would let the track show through the thumb. Fading the track alone
+-        // lands on the pixels a grouped fade would: the thumb is `background`.
++        // would let the track show through the thumb. Only fade the track.
+         let disabled_bg = if checked { checked_bg } else { unchecked_bg }.opacity(0.5);
+-        let toggle_bg: Background = cx.theme().tokens.switch_thumb.into();
++        let toggle_bg: Background =
++            if checked && !self.disabled && self.color.is_none() && cx.theme().mode.is_dark() {
++                cx.theme().primary_foreground.into()
++            } else {
++                cx.theme().tokens.switch_thumb.into()
++            };
+         let disabled_label_color = cx.theme().muted_foreground;
 diff --git a/src/theme/color.rs b/src/theme/color.rs
 index 2e98390..68ac6b7 100644
 --- a/src/theme/color.rs

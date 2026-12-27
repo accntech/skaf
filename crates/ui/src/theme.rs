@@ -329,6 +329,9 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
         t.scrollbar_thumb_hover = c.accent.into();
         t.accent = c.hover.into();
         t.accent_foreground = c.accent.into();
+        if dark {
+            t.switch_thumb = rgb(0x8c8c8c).into();
+        }
         theme.radius = surface::CONTROL;
     });
 }
@@ -343,8 +346,47 @@ pub fn palette(cx: &App) -> Colors {
 #[cfg(test)]
 mod tests {
     use super::{ThemeValues, set_theme};
-    use gpui::{Context, IntoElement, Modifiers, Render, Styled, Window, point, px};
-    use gpui_component::list::ListItem;
+    use gpui::{
+        Context, IntoElement, Modifiers, ParentElement, Render, Styled, Window, div, point, px, rgb,
+    };
+    use gpui_component::{list::ListItem, switch::Switch};
+
+    #[gpui::test]
+    fn dark_switch_thumb_contrasts_with_each_track(cx: &mut gpui::TestAppContext) {
+        struct Switches;
+
+        impl Render for Switches {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(Switch::new("off"))
+                    .child(Switch::new("on").checked(true))
+            }
+        }
+
+        cx.update(crate::init);
+        let (_, view) = cx.add_window_view(|_, _| Switches);
+        for (accent, checked_thumb) in [(0x479ef5, 0x000000), (0x687000, 0xffffff)] {
+            let colors = ThemeValues {
+                accent,
+                ..ThemeValues::base(true)
+            }
+            .colors(true);
+            view.update(|w, cx| {
+                set_theme(colors, w, cx);
+                w.draw(cx).clear(cx);
+                for (track, thumb) in [(0x404040, 0x8c8c8c), (accent, checked_thumb)] {
+                    assert!(super::contrast_ratio(rgb(track), rgb(thumb)) >= 3.);
+                    for color in [track, thumb] {
+                        assert!(
+                            w.rendered_scene().quads.iter().any(|quad| {
+                                quad.background.as_solid() == Some(rgb(color).into())
+                            })
+                        );
+                    }
+                }
+            });
+        }
+    }
 
     #[gpui::test]
     fn list_hover_follows_theme_changes(cx: &mut gpui::TestAppContext) {
