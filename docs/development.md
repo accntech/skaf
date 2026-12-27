@@ -83,17 +83,7 @@ Document JavaScript starts disabled in desktop, CLI and automation sessions. Tru
 
 This is a GPUI desktop implementation of core document workflows. Advanced prepress, certificate signing, OCR review, rich text reflow, and true redaction have no dedicated GUI here. The reader shows one page at a time. The CLI provides additional automation workflows.
 
-```sh
-cargo fmt --manifest-path xtask/Cargo.toml --check
-cargo test --locked --manifest-path xtask/Cargo.toml
-cargo xtask cargo fmt --all --check
-cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
-cargo test --locked --workspace
-cargo test --locked --manifest-path cli/Cargo.toml --workspace
-cargo test --locked --manifest-path cli/verification/Cargo.toml
-cargo run --locked --manifest-path cli/verification/Cargo.toml -- --help
-cargo audit --deny unmaintained  # requires cargo-audit
-```
+Run `cargo xtask check` for desktop package boundaries and the bootstrap workspace checks. Run `cargo xtask check --full` for desktop formatting, Clippy and tests, plus tests in the standalone CLI and qualification workspaces. Add `--offline` to use cached sources for preparation and these checks. Run `cargo audit --deny unmaintained` separately when reviewing dependency advisories.
 
 Run `cargo xtask --help` for the full task list. On macOS or Linux, `cargo xtask benchmark` measures the engine and writes `target/benchmark.json`. Use `cargo xtask focused --baseline /path/to/previous/source` to compare word matching and OCR against a prepared source snapshot. Both commands use `/usr/bin/time` to measure peak memory.
 

@@ -83,6 +83,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn missing_output_preserves_operation_and_io_cause() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("table");
+        let error = write(&path, b"new", true).unwrap_err();
+        assert_eq!(error.to_string(), format!("Cannot read {}", path.display()));
+        let cause = error
+            .source()
+            .and_then(|source| source.downcast_ref::<std::io::Error>());
+        assert_eq!(
+            cause.map(std::io::Error::kind),
+            Some(std::io::ErrorKind::NotFound)
+        );
+        Ok(())
+    }
+
+    #[test]
     fn checking_never_creates_or_replaces_files() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let file = dir.path().join("table");

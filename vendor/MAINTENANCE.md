@@ -145,11 +145,8 @@ With `--fail-on-updates`, candidates exit 1 and an unchanged set exits 0.
    cargo xtask hash patches/name.patch /path/to/b
    ```
 
-3. Run the automation tests and prepare again. Inspect
-   `cargo tree --locked --workspace --target all` and run
-   `cargo audit --deny unmaintained`, `cargo fmt --all --check`,
-   `cargo clippy --locked --workspace --all-targets --all-features -- -D warnings`
-   and `cargo test --locked --workspace --no-fail-fast`.
+3. Run `cargo xtask check --full` and `cargo audit --deny unmaintained`.
+   Inspect `cargo tree --locked --workspace --target all`.
 4. Check printing and signing on Windows, plus portals and accessibility on
    Linux. Regenerate notices with `cargo xtask licenses <output-directory>`.
    Update the inventory after verification.

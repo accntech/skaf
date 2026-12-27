@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 mod benchmark;
+mod check;
 mod generate;
 mod guide;
 mod licenses;
@@ -55,6 +56,15 @@ enum Task {
     Guide { output: PathBuf },
     /// Rebuild or verify generated document data.
     Generate(generate::Options),
+    /// Check desktop package boundaries, formatting and tests.
+    Check {
+        /// Also format, lint and test the desktop workspace, and test the CLI and its qualification workspace.
+        #[arg(long)]
+        full: bool,
+        /// Only use existing source caches.
+        #[arg(long)]
+        offline: bool,
+    },
     /// Check local Word codec dependencies, builds and tests.
     CheckNativeWord,
     /// Measure the engine, optionally against another source snapshot.
@@ -137,6 +147,10 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             guide::generate(&output)?;
         }
         Task::Generate(options) => options.run(root)?,
+        Task::Check {
+            full,
+            offline: flag,
+        } => check::run(root, full, flag || offline)?,
         Task::CheckNativeWord => native_word::check(root)?,
         Task::Benchmark(options) => {
             patches::prepare(root, offline, false)?;
