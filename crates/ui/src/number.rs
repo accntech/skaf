@@ -49,6 +49,7 @@ pub struct NumberControl {
     enabled: bool,
     height: Pixels,
     range: Range,
+    show_step_buttons: bool,
     buttons: [bool; 2],
     labels: Option<[String; 2]>,
     selectors: Option<[String; 2]>,
@@ -90,6 +91,7 @@ impl NumberControl {
                 step: 1.,
                 fallback: 0.,
             },
+            show_step_buttons: true,
             buttons: [true; 2],
             labels: None,
             selectors: None,
@@ -155,6 +157,12 @@ impl NumberControl {
 
     pub fn step_enabled(mut self, increase: bool, decrease: bool) -> Self {
         self.buttons = [increase, decrease];
+        self
+    }
+
+    /// Hide the step buttons while keeping keyboard stepping available.
+    pub fn hide_step_buttons(mut self) -> Self {
+        self.show_step_buttons = false;
         self
     }
 
@@ -319,15 +327,17 @@ impl RenderOnce for NumberControl {
                         .child(self.unit),
                 )
             })
-            .child(
-                col()
-                    .flex_none()
-                    .w(px(22.))
-                    .h_full()
-                    .border_l_1()
-                    .border_color(c.line)
-                    .children(buttons),
-            )
+            .when(self.show_step_buttons, |s| {
+                s.child(
+                    col()
+                        .flex_none()
+                        .w(px(22.))
+                        .h_full()
+                        .border_l_1()
+                        .border_color(c.line)
+                        .children(buttons),
+                )
+            })
             .when_some(self.trailing, |s, trailing| {
                 s.child(
                     row()

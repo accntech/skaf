@@ -33,7 +33,9 @@ pub use backdrop::dialog_backdrop;
 pub use button::{Button, action_button, tooltip};
 pub use checkbox::Checkbox;
 pub use control::{Control, control, reveal_focused};
-pub use field::{FIELD_GUTTER, digits_only, field, grid_field, input_height, numeric_input};
+pub use field::{
+    FIELD_GUTTER, compact_field, digits_only, field, grid_field, input_height, numeric_input,
+};
 pub use gpui_component::{
     Root, init,
     input::{Input, InputState},
@@ -48,16 +50,10 @@ pub const TOOL_ICON_SIZE: f32 = 17.;
 pub const TOUCH_TARGET: f32 = 44.;
 
 pub fn icon(name: &str, size: f32) -> gpui_component::Icon {
-    let icon = gpui_component::Icon::default();
-    let icon = if name == RECTANGLE_TOOL {
-        icon.data(include_bytes!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../assets/rectangle-tool.svg"
-        )))
-    } else {
-        icon.path(format!("icons/{name}.svg"))
-    };
-    icon.size(px(size)).flex_none()
+    gpui_component::Icon::default()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_none()
 }
 
 pub fn move_handle(moving: bool) -> gpui_component::Icon {

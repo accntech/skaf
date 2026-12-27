@@ -25,7 +25,22 @@ pub fn field(
     invalid: bool,
     configure: impl FnOnce(Input) -> Input,
 ) -> Div {
-    field_frame(state, invalid, configure(Input::new(state)), false)
+    field_frame(
+        state,
+        invalid,
+        configure(Input::new(state)),
+        FieldChrome::Standard,
+    )
+}
+
+/// An inline field beside row actions uses a single focus outline.
+pub fn compact_field(state: &Entity<InputState>, configure: impl FnOnce(Input) -> Input) -> Div {
+    field_frame(
+        state,
+        false,
+        configure(Input::new(state)),
+        FieldChrome::Compact,
+    )
 }
 
 /// A spreadsheet cell uses the surrounding grid for its resting outline.
@@ -35,10 +50,27 @@ pub fn grid_field(
     invalid: bool,
     configure: impl FnOnce(Input) -> Input,
 ) -> Div {
-    field_frame(state, invalid, configure(Input::new(state)), true)
+    field_frame(
+        state,
+        invalid,
+        configure(Input::new(state)),
+        FieldChrome::Grid,
+    )
 }
 
-fn field_frame(state: &Entity<InputState>, invalid: bool, input: Input, grid: bool) -> Div {
+#[derive(PartialEq, Eq)]
+enum FieldChrome {
+    Standard,
+    Compact,
+    Grid,
+}
+
+fn field_frame(
+    state: &Entity<InputState>,
+    invalid: bool,
+    input: Input,
+    chrome: FieldChrome,
+) -> Div {
     div()
         .flex_none()
         .min_w_0()
@@ -47,7 +79,7 @@ fn field_frame(state: &Entity<InputState>, invalid: bool, input: Input, grid: bo
             state: state.clone(),
             input,
             invalid,
-            grid,
+            chrome,
         })
 }
 
@@ -56,14 +88,15 @@ struct Field {
     state: Entity<InputState>,
     input: Input,
     invalid: bool,
-    grid: bool,
+    chrome: FieldChrome,
 }
 
 impl RenderOnce for Field {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         let focused = self.state.read(cx).has_selection_focus(w, cx);
         let theme = cx.theme();
-        let flat = self.grid && !focused && !self.invalid;
+        let grid = self.chrome == FieldChrome::Grid;
+        let flat = grid && !focused && !self.invalid;
         let fill = if flat {
             transparent_black()
         } else {
@@ -71,7 +104,7 @@ impl RenderOnce for Field {
         };
         let (edge, alpha) = if self.invalid {
             (theme.danger, if theme.is_dark() { 0.4 } else { 0.2 })
-        } else if focused && self.grid {
+        } else if focused && grid {
             let blue = if theme.is_dark() { 0x60a5fa } else { 0x2563eb };
             (rgb(blue).into(), 0.)
         } else if focused {
@@ -86,9 +119,10 @@ impl RenderOnce for Field {
                 0.,
             )
         };
-        let ring = (focused && !self.grid && theme.focus_ring).then_some(edge.opacity(alpha));
-        let radius = if self.grid { px(4.) } else { surface::CONTROL };
-        let stroke = if self.grid { px(1.5) } else { px(1.) };
+        let ring = (focused && self.chrome == FieldChrome::Standard && theme.focus_ring)
+            .then_some(edge.opacity(alpha));
+        let radius = if grid { px(4.) } else { surface::CONTROL };
+        let stroke = if grid { px(1.5) } else { px(1.) };
         let motion = theme.motion_tokens();
         let easing = motion.easing_move.clone();
         let timing = gpui_base::Transition::new(motion.duration_fast)

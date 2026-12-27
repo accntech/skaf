@@ -1,4 +1,4 @@
-//! Maps the app and GPUI Component's icon paths to bundled Solar artwork.
+//! Maps app and GPUI Component icon paths to Solar artwork or local SVGs.
 
 use gpui::{AssetSource, Result, SharedString};
 use rust_embed::RustEmbed;
@@ -32,6 +32,12 @@ impl AssetSource for SolarIcons {
 const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/accessibility.svg", "accessibility-linear.svg"),
     ("icons/actual-size.svg", "actual-size-linear.svg"),
+    ("icons/align-bottom.svg", "align-bottom-linear.svg"),
+    ("icons/align-top.svg", "align-top-linear.svg"),
+    (
+        "icons/align-vertical-center.svg",
+        "align-vertical-center-linear.svg",
+    ),
     ("icons/anchor.svg", "anchor-linear.svg"),
     ("icons/arrow-down.svg", "arrow-down-linear.svg"),
     ("icons/arrow-left.svg", "arrow-left-linear.svg"),
@@ -53,7 +59,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/calendar.svg", "calendar-linear.svg"),
     ("icons/case-sensitive.svg", "text-format-linear.svg"),
     ("icons/change-case.svg", "change-case-linear.svg"),
-    ("icons/chart-column.svg", "chart-column-linear.svg"),
+    ("icons/chart-column.svg", "chart-linear.svg"),
     ("icons/check.svg", "check-linear.svg"),
     ("icons/chevron-down.svg", "alt-arrow-down-linear.svg"),
     ("icons/chevron-left.svg", "alt-arrow-left-linear.svg"),
@@ -86,7 +92,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/crop.svg", "crop-linear.svg"),
     ("icons/delete.svg", "backspace-linear.svg"),
     ("icons/download.svg", "download-linear.svg"),
-    ("icons/drag-handle.svg", "drag-handle-linear.svg"),
+    ("icons/drag-handle.svg", "grip-vertical-linear.svg"),
     ("icons/drop-cap.svg", "drop-cap-linear.svg"),
     ("icons/ellipsis.svg", "menu-dots-linear.svg"),
     ("icons/equation.svg", "equation-linear.svg"),
@@ -95,9 +101,10 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/external-link.svg", "arrow-to-top-right-linear.svg"),
     ("icons/eye-off.svg", "eye-closed-linear.svg"),
     ("icons/eye.svg", "eye-linear.svg"),
-    ("icons/eyedropper.svg", "eyedropper-linear.svg"),
+    ("icons/eyedropper.svg", "pipette-linear.svg"),
     ("icons/file-image.svg", "file-image-linear.svg"),
     ("icons/file-input.svg", "file-left-linear.svg"),
+    ("icons/file-lock.svg", "file-lock-linear.svg"),
     ("icons/file-output.svg", "file-send-linear.svg"),
     ("icons/file-pen-line.svg", "file-pen-linear.svg"),
     ("icons/file-plus.svg", "file-plus-linear.svg"),
@@ -115,26 +122,32 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/font-size.svg", "font-size-linear.svg"),
     ("icons/grid-2x2.svg", "widget-linear.svg"),
     ("icons/grid-3x3.svg", "grid-3x3-linear.svg"),
-    ("icons/grip-vertical.svg", "menu-dots-vertical-linear.svg"),
+    ("icons/grip-vertical.svg", "grip-vertical-linear.svg"),
     ("icons/group.svg", "layers-linear.svg"),
     ("icons/hand.svg", "hand-linear.svg"),
     ("icons/highlighter.svg", "highlighter-linear.svg"),
     ("icons/home.svg", "home-linear.svg"),
-    ("icons/house.svg", "home-angle-linear.svg"),
+    ("icons/house.svg", "home-linear.svg"),
     ("icons/image-plus.svg", "gallery-plus-linear.svg"),
     ("icons/image.svg", "gallery-linear.svg"),
     ("icons/inbox.svg", "inbox-in-linear.svg"),
-    ("icons/indent-decrease.svg", "indent-decrease-linear.svg"),
-    ("icons/indent-increase.svg", "indent-increase-linear.svg"),
+    (
+        "icons/indent-decrease.svg",
+        "list-indent-decrease-linear.svg",
+    ),
+    (
+        "icons/indent-increase.svg",
+        "list-indent-increase-linear.svg",
+    ),
     ("icons/info.svg", "info-circle-linear.svg"),
     ("icons/inspector.svg", "panel-right-linear.svg"),
     ("icons/italic.svg", "text-italic-linear.svg"),
     ("icons/layers-2.svg", "layers-minimalistic-linear.svg"),
     ("icons/layers.svg", "layers-linear.svg"),
     ("icons/layout-grid.svg", "widget-linear.svg"),
-    ("icons/line-spacing.svg", "line-spacing-linear.svg"),
+    ("icons/line-spacing.svg", "paragraph-spacing-linear.svg"),
     ("icons/link-2.svg", "link-minimalistic-2-linear.svg"),
-    ("icons/link-broken.svg", "link-broken-linear.svg"),
+    ("icons/link-broken.svg", "unlink-linear.svg"),
     ("icons/list-checks.svg", "list-check-linear.svg"),
     ("icons/list-filter.svg", "filters-linear.svg"),
     ("icons/list-multilevel.svg", "list-multilevel-linear.svg"),
@@ -166,17 +179,12 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/move.svg", "move-linear.svg"),
     (
         "icons/object-align-center.svg",
-        "object-align-center-linear.svg",
+        "align-horizontal-center-linear.svg",
     ),
-    (
-        "icons/object-align-left.svg",
-        "object-align-left-linear.svg",
-    ),
-    (
-        "icons/object-align-right.svg",
-        "object-align-right-linear.svg",
-    ),
+    ("icons/object-align-left.svg", "align-left-linear.svg"),
+    ("icons/object-align-right.svg", "align-right-linear.svg"),
     ("icons/page-borders.svg", "page-borders-linear.svg"),
+    ("icons/paint-brush.svg", "paint-brush-linear.svg"),
     ("icons/palette.svg", "palette-linear.svg"),
     (
         "icons/panel-bottom-open.svg",
@@ -197,23 +205,20 @@ const ICON_PATHS: &[(&str, &str)] = &[
         "icons/paragraph-borders.svg",
         "paragraph-borders-linear.svg",
     ),
-    (
-        "icons/paragraph-shading.svg",
-        "paragraph-shading-linear.svg",
-    ),
+    ("icons/paragraph-shading.svg", "paint-bucket-linear.svg"),
     ("icons/pen.svg", "pen-linear.svg"),
     ("icons/pencil.svg", "pen-linear.svg"),
     ("icons/percent.svg", "percent-linear.svg"),
     ("icons/phone.svg", "phone-linear.svg"),
     (
         "icons/picture-rotate-left.svg",
-        "picture-rotate-left-linear.svg",
+        "rotate-anticlockwise-linear.svg",
     ),
     (
         "icons/picture-rotate-right.svg",
-        "picture-rotate-right-linear.svg",
+        "rotate-clockwise-linear.svg",
     ),
-    ("icons/pilcrow.svg", "pilcrow-linear.svg"),
+    ("icons/pilcrow.svg", "paragraph-linear.svg"),
     ("icons/pin-off.svg", "pin-off-linear.svg"),
     ("icons/pin.svg", "pin-linear.svg"),
     ("icons/plus.svg", "add-linear.svg"),
@@ -258,18 +263,19 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/qr-code.svg", "qr-code-linear.svg"),
     ("icons/radio.svg", "record-circle-linear.svg"),
     ("icons/rectangle-horizontal.svg", "rectangle-linear.svg"),
+    ("icons/rectangle-tool.svg", "selection-linear.svg"),
     (
         "icons/rectangle-vertical.svg",
         "rectangle-vertical-linear.svg",
     ),
     ("icons/redo-2.svg", "undo-right-linear.svg"),
-    ("icons/redo.svg", "undo-right-round-linear.svg"),
+    ("icons/redo.svg", "undo-right-linear.svg"),
     ("icons/refresh-cw.svg", "refresh-linear.svg"),
     ("icons/replace.svg", "transfer-horizontal-linear.svg"),
     ("icons/reply.svg", "undo-left-linear.svg"),
     ("icons/rotate-ccw.svg", "rotate-anticlockwise-linear.svg"),
     ("icons/rotate-cw.svg", "rotate-clockwise-linear.svg"),
-    ("icons/rotate-handle.svg", "rotate-handle-linear.svg"),
+    ("icons/rotate-handle.svg", "restart-linear.svg"),
     ("icons/save-all.svg", "file-download-linear.svg"),
     ("icons/save.svg", "diskette-linear.svg"),
     ("icons/scale.svg", "ruler-linear.svg"),
@@ -305,6 +311,10 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/subscript.svg", "subscript-linear.svg"),
     ("icons/sun.svg", "sun-linear.svg"),
     ("icons/superscript.svg", "superscript-linear.svg"),
+    (
+        "icons/table-minimalistic.svg",
+        "table-minimalistic-linear.svg",
+    ),
     ("icons/table.svg", "table-linear.svg"),
     ("icons/tablet.svg", "tablet-linear.svg"),
     (
@@ -323,13 +333,13 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/type.svg", "text-format-linear.svg"),
     ("icons/underline.svg", "text-underline-linear.svg"),
     ("icons/undo-2.svg", "undo-left-linear.svg"),
-    ("icons/undo.svg", "undo-left-round-linear.svg"),
+    ("icons/undo.svg", "undo-left-linear.svg"),
     ("icons/user-round.svg", "user-rounded-linear.svg"),
     ("icons/user.svg", "user-linear.svg"),
     ("icons/whole-word.svg", "text-selection-linear.svg"),
     ("icons/window-close.svg", "close-linear.svg"),
     ("icons/window-maximize.svg", "stop-linear.svg"),
-    ("icons/window-minimize.svg", "subtract-linear.svg"),
+    ("icons/window-minimize.svg", "minus-linear.svg"),
     ("icons/window-restore.svg", "copy-linear.svg"),
     ("icons/wrap-behind.svg", "wrap-behind-linear.svg"),
     ("icons/wrap-front.svg", "wrap-front-linear.svg"),
@@ -338,6 +348,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/wrap-through.svg", "wrap-through-linear.svg"),
     ("icons/wrap-tight.svg", "wrap-tight-linear.svg"),
     ("icons/wrap-top-bottom.svg", "wrap-top-bottom-linear.svg"),
+    ("icons/wrench.svg", "wrench-linear.svg"),
     ("icons/x.svg", "close-linear.svg"),
     ("icons/zoom-in.svg", "magnifier-zoom-in-linear.svg"),
     ("icons/zoom-out.svg", "magnifier-zoom-out-linear.svg"),
@@ -347,30 +358,36 @@ const ICON_PATHS: &[(&str, &str)] = &[
 mod tests {
     use super::*;
     use gpui::{SvgRenderer, TestAppContext};
-    use std::sync::Arc;
+    use std::{
+        collections::{HashMap, HashSet},
+        sync::Arc,
+    };
 
     #[gpui::test]
     fn every_icon_path_resolves_and_renders(cx: &mut TestAppContext) {
         assert!(ICON_PATHS.windows(2).all(|pair| pair[0].0 < pair[1].0));
         let renderer = SvgRenderer::new(Arc::new(SolarIcons), Arc::clone(cx.text_system()));
-        for path in SolarIcons.list("icons/").unwrap() {
+        let mut rendered = HashSet::new();
+        let mut pixels = HashMap::new();
+        for &(path, asset) in ICON_PATHS {
             let svg = SolarIcons
-                .load(&path)
+                .load(path)
                 .unwrap()
                 .unwrap_or_else(|| panic!("missing {path}"));
+            if !rendered.insert(asset) {
+                continue;
+            }
             let image = renderer
                 .render_single_frame(&svg, 1.)
                 .unwrap_or_else(|error| panic!("{path}: {error}"));
+            let bytes = image.as_bytes(0).unwrap();
             assert!(
-                image
-                    .as_bytes(0)
-                    .unwrap()
-                    .as_chunks::<4>()
-                    .0
-                    .iter()
-                    .any(|pixel| pixel[3] != 0),
+                bytes.as_chunks::<4>().0.iter().any(|pixel| pixel[3] != 0),
                 "{path}"
             );
+            if let Some(other) = pixels.insert((image.size(0), bytes.to_vec()), asset) {
+                panic!("{asset} and {other} render identically. Use one SVG for both.");
+            }
         }
     }
 }

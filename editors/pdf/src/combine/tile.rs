@@ -274,38 +274,20 @@ impl FileLogo {
     }
 }
 
-// Tabler UI file-icon proportions. GPUI tints SVGs as masks, so draw the paper
-// and its outline separately and keep the extension as native text.
 pub(super) fn file_extension_icon(extension: &str, accent: u32, list: bool, c: Colors) -> Div {
     let side = if list { 30. } else { 49. };
     let long = extension.chars().count() > 4;
     let font_size = side * if long { 0.21 } else { 0.25 };
-    let layer = |data: &'static [u8], color| {
-        svg()
-            .data(data)
-            .absolute()
-            .inset_0()
-            .size_full()
-            .text_color(color)
-    };
     div()
         .relative()
         .flex_none()
         .size(px(side))
-        .child(layer(
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/tabler/file-paper.svg"
-            )),
-            c.bg,
-        ))
-        .child(layer(
-            include_bytes!(concat!(
-                env!("CARGO_MANIFEST_DIR"),
-                "/../../assets/tabler/file-outline.svg"
-            )),
-            c.muted.alpha(0.55),
-        ))
+        .child(
+            icon("file", side)
+                .absolute()
+                .inset_0()
+                .text_color(c.muted.alpha(0.55)),
+        )
         .child(
             row()
                 .absolute()

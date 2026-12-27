@@ -1,14 +1,13 @@
 Solar Icon Set by 480 Design and Damir Tuarshe
 Source: https://github.com/480-Design/Solar-Icon-Set
 SVG distribution: https://github.com/iconify/icon-sets/blob/16d968e69a767fca8d0fccc173f025819b477e59/json/solar.json
+Additional SVGs: https://solar-icons.dev/ (@solar-icons/static 2.8.0)
 Licensed under CC BY 4.0: https://creativecommons.org/licenses/by/4.0/
 
 Skaf bundles selected Solar SVGs. The vertical rectangle is rotated from
 Solar's rectangle. Native cursors recolor the artwork for contrast and add an
 underline indicator. Some icons are converted to vector paths for PDF
 annotation and signature appearances.
-
-The paired up and down chevrons combine Solar's Alt Arrow Up and Alt Arrow Down.
 
 Attribution 4.0 International
 

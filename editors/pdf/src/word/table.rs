@@ -203,10 +203,10 @@ impl Picker {
                 )
             });
         let action = |id: &'static str, label, draw| {
-            let glyph: &'static [u8] = if draw {
-                include_bytes!("../../../../assets/table-draw.svg")
+            let glyph = if draw {
+                svg().data(include_bytes!("../../../../assets/table-draw.svg"))
             } else {
-                include_bytes!("../../../../assets/table-custom-size.svg")
+                svg().path("icons/table-minimalistic.svg")
             };
             action_button(
                 id,
@@ -230,21 +230,15 @@ impl Picker {
             .px(px(8.))
             .gap(px(8.))
             .child(
-                svg()
-                    .data(glyph)
+                glyph
                     .size(px(16.))
                     .flex_none()
                     .text_color(c.fg.blend(c.muted.alpha(0.55))),
             )
             .child(label)
             .when(!draw, |s| {
-                s.child(::ui::spacer()).child(
-                    svg()
-                        .data(include_bytes!("../../../../assets/table-size-chevron.svg"))
-                        .size(px(13.))
-                        .flex_none()
-                        .text_color(c.muted),
-                )
+                s.child(::ui::spacer())
+                    .child(::ui::icon("chevron-right", 13.).text_color(c.muted))
             })
         };
         let count = |n: usize| {

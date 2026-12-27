@@ -1278,7 +1278,7 @@ pub(super) fn writing_bar(
             bar.child(
                 btn(
                     "word-styles",
-                    "case-sensitive",
+                    "paint-brush",
                     "Styles",
                     Command::Word(Action::Run("styles.pane")),
                     cx,
@@ -1292,7 +1292,7 @@ pub(super) fn writing_bar(
                     "word-review",
                     "message-square",
                     "Review",
-                    Command::Word(Action::Panel(DocsPanel::Review)),
+                    Command::Word(Action::TogglePanel(DocsPanel::Review)),
                     cx,
                 )
                 .selected(open(DocsPanel::Review)),
@@ -1301,9 +1301,9 @@ pub(super) fn writing_bar(
         .child(
             btn(
                 "word-inspector",
-                "panel-right",
+                "wrench",
                 "All tools",
-                Command::Word(Action::Inspector),
+                Command::Word(Action::TogglePanel(DocsPanel::Tools)),
                 cx,
             )
             .selected(open(DocsPanel::Tools)),
