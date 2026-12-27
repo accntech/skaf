@@ -2361,9 +2361,12 @@ fn word_navigation_tracks_pages_and_folds_nested_headings(cx: &mut TestAppContex
             e.dispatch(Command::Word(Action::Page(0)), w, cx);
         })
     });
-    click(&mut view, "word-nav-next");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-nav-prev").is_none());
+    assert!(view.debug_bounds("word-nav-next").is_none());
+    click(&mut view, "word-next");
     view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
-    click(&mut view, "word-nav-prev");
+    click(&mut view, "word-previous");
     view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 0));
     click(&mut view, "word-nav-outline");
     assert!(view.debug_bounds("word-heading-1").is_some());

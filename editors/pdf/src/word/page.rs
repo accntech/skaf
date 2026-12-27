@@ -233,6 +233,19 @@ impl Editor {
             return;
         }
         let committed = tab.session.layout();
+        if clicks > 0
+            && !modifiers.modified()
+            && tab.session.view.mode == skaf_docs::layout::ViewMode::Outline
+            && let Some(block) = committed.outline_symbol_at(page, x, y)
+        {
+            let cmd = if clicks >= 2 {
+                "outline.selectSubtree"
+            } else {
+                "outline.toggle"
+            };
+            self.run_word(cmd, serde_json::json!({"block": block}), w, cx);
+            return;
+        }
         let layout = equation.map_or(&committed, |preview| &preview.frame.layout);
         let unchanged = revision == tab.session.rev();
         let source_pos = |pos| match equation {
@@ -446,8 +459,9 @@ impl Editor {
         let canvas_width = if compact { width } else { width - left - right };
         let resizing = !compact && (left != left_target || right != right_target);
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
+        let (outline_bar_height, outline_bar) = navigation::outline_bar(tab, c, cx);
         let chrome = ::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT;
-        let body_top = chrome + crate::ui::documents::HEIGHT + notice_height;
+        let body_top = chrome + crate::ui::documents::HEIGHT + notice_height + outline_bar_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
         let crop_height = if bottom_crop {
@@ -929,6 +943,7 @@ impl Editor {
             .min_h_0()
             .child(self.document_strip(px(canvas_width), cx))
             .children(notice)
+            .children(outline_bar)
             .child(body)
             .when(bottom_crop, |column| {
                 column.child(

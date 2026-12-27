@@ -18,6 +18,7 @@ mod indent;
 mod lists;
 pub mod live;
 pub mod mail;
+pub mod outline;
 mod pdf;
 mod picture;
 pub mod picture_appearance;
@@ -94,6 +95,7 @@ pub fn editor_session(document: doc::Document) -> Session {
     drawing::install(&mut commands);
     placement::install(&mut commands);
     watermark::install(&mut commands);
+    outline::install(&mut commands);
     picture_appearance::install(&mut commands);
     session.registry = Registry::new(commands).into();
     session

@@ -3,14 +3,22 @@ use super::*;
 use crate::canvas::{THUMB, Thumbnail};
 use crate::ui::{btn, button, rule};
 use gpui_base::Positioner;
-use gpui_component::scroll::{Scrollbar, ScrollbarMode};
-use skaf_docs::{doc::StoryRef, layout::DocLayout};
+use gpui_component::{
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
+    scroll::{Scrollbar, ScrollbarMode},
+};
+use serde_json::json;
+use skaf_docs::{
+    doc::StoryRef,
+    layout::{DocLayout, ViewMode, outline as layout_outline},
+};
 
-const HEADER: f32 = 92.;
+const PAGES_HEADER: f32 = 56.;
+const OUTLINE_HEADER: f32 = 92.;
 const FOOTER: f32 = 36.;
-// Keep the virtualized page range in sync with the two fixed rows above the list.
+// Keep the virtualized page range in sync with the fixed header and footer around the list.
 pub(super) const PAGE_ROW: f32 = THUMB + 28.;
-pub(super) const RAIL_CHROME: f32 = HEADER + FOOTER;
+pub(super) const RAIL_CHROME: f32 = PAGES_HEADER + FOOTER;
 
 pub(super) struct Heading {
     pos: Pos,
@@ -54,34 +62,389 @@ fn headings<'a>(tab: &'a mut WordTab, layout: &DocLayout) -> &'a [Heading] {
     &tab.headings.as_ref().unwrap().1
 }
 
+fn run_heading_command(
+    editor: &mut Editor,
+    pos: Pos,
+    command: &'static str,
+    w: &mut Window,
+    cx: &mut Context<Editor>,
+) {
+    if let Some(tab) = editor.word_mut() {
+        tab.session.set_selection(skaf_docs::Selection::caret(pos));
+    }
+    editor.run_word(command, json!({}), w, cx);
+}
+
+fn select_heading_section(editor: &mut Editor, pos: Pos, w: &mut Window, cx: &mut Context<Editor>) {
+    let focus = editor.focus.clone();
+    if let Some(tab) = editor.word_mut()
+        && let Some(&block) = pos.path.0.first()
+    {
+        let start_idx = block as usize;
+        let depths = layout_outline::levels(&tab.session.doc);
+        let end_idx = layout_outline::subtree_end(&depths, start_idx)
+            .saturating_sub(1)
+            .max(start_idx);
+        let end_pos = tab
+            .session
+            .doc
+            .body
+            .get(end_idx)
+            .and_then(|b| b.as_para())
+            .map(|p| Pos::body(end_idx, p.text.len()))
+            .unwrap_or_else(|| tab.session.doc.clamp(&Pos::body(end_idx + 1, 0)));
+        let start_pos = tab.session.doc.clamp(&Pos::body(start_idx, 0));
+        tab.session
+            .set_selection(skaf_docs::Selection::new(start_pos, end_pos));
+        tab.reveal = Some(stack::Reveal::Caret);
+        w.focus(&focus, cx);
+        w.notify_text_selection_changed(&focus);
+        cx.notify();
+    }
+}
+
+fn suggested_outline_ui(
+    tab: &WordTab,
+    rev: u64,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> Option<(Div, Div)> {
+    let (saved_rev, items) = tab.suggested_headings.as_ref()?;
+    if *saved_rev != rev {
+        return None;
+    }
+    let checked_count = items.iter().filter(|(_, on)| *on).count();
+    let summary = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(format!("{checked_count} suggested"))
+        .child(
+            ::ui::action_button(
+                "word-suggest-close",
+                "Cancel heading detection",
+                cx.listener(|editor, _, _, cx| {
+                    if let Some(tab) = editor.word_mut() {
+                        tab.suggested_headings = None;
+                        cx.notify();
+                    }
+                }),
+            )
+            .size(px(24.))
+            .tip("Cancel")
+            .child(::ui::icon("x", 13.)),
+        );
+
+    let mut list = col().flex_none().px(px(8.)).py(px(6.)).gap(px(4.));
+    list = list.child(
+        col()
+            .p(px(8.))
+            .gap(px(6.))
+            .rounded(px(7.))
+            .bg(c.soft)
+            .border_1()
+            .border_color(c.line)
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(16.))
+                    .text_color(c.muted)
+                    .child("Detected from font size and weight. Uncheck any line to skip."),
+            )
+            .child(
+                row()
+                    .gap(px(6.))
+                    .child(
+                        ::ui::action_button(
+                            "word-suggest-apply",
+                            "Apply heading styles",
+                            cx.listener(|editor, _, w, cx| {
+                                let payload = editor.word().and_then(|tab| {
+                                    let (saved_rev, items) = tab.suggested_headings.as_ref()?;
+                                    if *saved_rev != tab.session.rev() {
+                                        return None;
+                                    }
+                                    let selected: Vec<_> = items
+                                        .iter()
+                                        .filter(|(_, on)| *on)
+                                        .map(|(h, _)| json!({"block": h.block, "level": h.level}))
+                                        .collect();
+                                    (!selected.is_empty()).then_some(selected)
+                                });
+                                if let Some(headings) = payload {
+                                    if let Some(tab) = editor.word_mut() {
+                                        tab.suggested_headings = None;
+                                    }
+                                    editor.run_word(
+                                        "outline.applySuggested",
+                                        json!({"headings": headings}),
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            }),
+                        )
+                        .primary()
+                        .flex_1()
+                        .h(px(28.))
+                        .text_size(px(12.))
+                        .enabled(checked_count > 0)
+                        .child("Apply styles"),
+                    )
+                    .child(
+                        ::ui::action_button(
+                            "word-suggest-cancel",
+                            "Cancel",
+                            cx.listener(|editor, _, _, cx| {
+                                if let Some(tab) = editor.word_mut() {
+                                    tab.suggested_headings = None;
+                                    cx.notify();
+                                }
+                            }),
+                        )
+                        .outline()
+                        .h(px(28.))
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .child("Cancel"),
+                    ),
+            ),
+    );
+
+    let scroll = tab.nav_scroll.clone();
+    for (i, (item, checked)) in items.iter().enumerate() {
+        let indent = f32::from(item.level.saturating_sub(1).min(3)) * 10.;
+        let checked = *checked;
+        let tag = format!("H{}", item.level);
+        list = list.child(
+            ::ui::action_button(
+                ("word-suggest-item", i),
+                item.title.clone(),
+                cx.listener(move |editor, _, _, cx| {
+                    if let Some(tab) = editor.word_mut()
+                        && let Some((saved_rev, items)) = &mut tab.suggested_headings
+                        && *saved_rev == tab.session.rev()
+                        && let Some((_, on)) = items.get_mut(i)
+                    {
+                        *on = !*on;
+                        cx.notify();
+                    }
+                }),
+            )
+            .reveal_on_focus(&scroll)
+            .w_full()
+            .h(px(30.))
+            .pl(px(4. + indent))
+            .pr(px(6.))
+            .gap(px(6.))
+            .justify_start()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .flex_none()
+                    .size(px(14.))
+                    .rounded(px(3.))
+                    .border_1()
+                    .border_color(if checked { c.accent } else { c.line })
+                    .bg(if checked { c.accent } else { c.bg })
+                    .when(checked, |d| {
+                        d.text_color(c.bg).child(::ui::icon("check", 10.))
+                    }),
+            )
+            .child(
+                div()
+                    .flex_none()
+                    .px(px(4.))
+                    .py(px(1.))
+                    .rounded(px(4.))
+                    .bg(c.soft)
+                    .text_size(px(10.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(c.muted)
+                    .child(tag),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .text_size(px(12.5))
+                    .child(item.title.clone()),
+            ),
+        );
+    }
+
+    Some((summary, list))
+}
+
 fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor>) -> (Div, Div) {
+    let rev = tab.session.rev();
+    if let Some(suggested) = suggested_outline_ui(tab, rev, c, cx) {
+        return suggested;
+    }
     let scroll = tab.nav_scroll.clone();
     let focus = tab.session.sel.drag.end.clone();
     let page = tab.view.page;
+    let read_only = tab.storage.read_only();
+    let outline_view = tab.session.view.mode == ViewMode::Outline;
+    let no_visual_found = tab.suggested_none_rev == Some(rev);
     let headings = headings(tab, layout);
     let count = headings.len();
-    let summary = row().child(format!(
-        "{count} {}",
-        if count == 1 { "heading" } else { "headings" }
-    ));
+    let has_branches = headings
+        .windows(2)
+        .any(|pair| pair[1].level > pair[0].level);
+    let mut summary = row()
+        .w_full()
+        .items_center()
+        .justify_between()
+        .child(format!(
+            "{count} {}",
+            if count == 1 { "heading" } else { "headings" }
+        ));
+    let mut header_actions = row().items_center().gap(px(2.));
+    if has_branches {
+        header_actions = header_actions
+            .child(
+                ::ui::action_button(
+                    "word-outline-expand-all",
+                    "Expand all headings",
+                    cx.listener(|editor, _, _, cx| {
+                        if let Some(tab) = editor.word_mut()
+                            && let Some((_, rows)) = &mut tab.headings
+                        {
+                            for h in rows {
+                                h.folded = false;
+                            }
+                            cx.notify();
+                        }
+                    }),
+                )
+                .size(px(24.))
+                .tip("Expand all")
+                .child(::ui::icon("maximize-2", 12.)),
+            )
+            .child(
+                ::ui::action_button(
+                    "word-outline-collapse-all",
+                    "Collapse all headings",
+                    cx.listener(|editor, _, _, cx| {
+                        if let Some(tab) = editor.word_mut()
+                            && let Some((_, rows)) = &mut tab.headings
+                        {
+                            for i in 0..rows.len() {
+                                let branch = rows
+                                    .get(i + 1)
+                                    .is_some_and(|next| next.level > rows[i].level);
+                                rows[i].folded = branch;
+                            }
+                            cx.notify();
+                        }
+                    }),
+                )
+                .size(px(24.))
+                .tip("Collapse all")
+                .child(::ui::icon("minimize-2", 12.)),
+            );
+    }
+    header_actions = header_actions.child(
+        ::ui::action_button(
+            "word-outline-view-toggle",
+            if outline_view {
+                "Close Outline View"
+            } else {
+                "Open Outline View"
+            },
+            cx.listener(move |editor, _, w, cx| {
+                let cmd = if outline_view {
+                    "outline.close"
+                } else {
+                    "view.outline"
+                };
+                editor.run_word(cmd, json!({}), w, cx);
+            }),
+        )
+        .size(px(24.))
+        .selected(outline_view)
+        .tip(if outline_view {
+            "Close Outline View"
+        } else {
+            "Outline View"
+        })
+        .child(::ui::icon("list-multilevel", 13.)),
+    );
+    summary = summary.child(header_actions);
+
     let mut list = col().flex_none().px(px(8.)).py(px(6.));
     if headings.is_empty() {
-        return (
-            summary,
-            list.child(
-                col()
-                    .p(px(6.))
-                    .gap(px(6.))
-                    .child(div().font_weight(FontWeight::MEDIUM).child("No headings"))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .line_height(px(17.))
-                            .text_color(c.muted)
-                            .child("Apply a heading style to show a section here."),
-                    ),
-            ),
-        );
+        let mut empty = col()
+            .p(px(6.))
+            .gap(px(8.))
+            .child(div().font_weight(FontWeight::MEDIUM).child("No headings"))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(c.muted)
+                    .child("Apply a heading style to show a section here, or detect sections from text formatting."),
+            );
+        if !read_only {
+            empty = empty
+                .child(
+                    ::ui::action_button(
+                        "word-outline-detect",
+                        "Detect headings",
+                        cx.listener(|editor, _, _, cx| {
+                            if let Some(tab) = editor.word_mut() {
+                                let rev = tab.session.rev();
+                                let detected =
+                                    skaf_docs::outline::suggest_headings(&tab.session.doc);
+                                if detected.is_empty() {
+                                    tab.suggested_headings = None;
+                                    tab.suggested_none_rev = Some(rev);
+                                } else {
+                                    tab.suggested_none_rev = None;
+                                    tab.suggested_headings = Some((
+                                        rev,
+                                        detected.into_iter().map(|h| (h, true)).collect(),
+                                    ));
+                                }
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .primary()
+                    .w_full()
+                    .h(px(30.))
+                    .text_size(px(12.))
+                    .child("Detect headings"),
+                )
+                .child(
+                    ::ui::action_button(
+                        "word-outline-make-h1",
+                        "Make selection Heading 1",
+                        cx.listener(|editor, _, w, cx| {
+                            editor.run_word("outline.level", json!({"level": 1}), w, cx);
+                        }),
+                    )
+                    .outline()
+                    .w_full()
+                    .h(px(30.))
+                    .text_size(px(12.))
+                    .child("Make selection Heading 1"),
+                );
+            if no_visual_found {
+                empty = empty.child(
+                    div()
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(c.muted)
+                        .child("No visual headings were detected in this document."),
+                );
+            }
+        }
+        return (summary, list.child(empty));
     }
 
     // Highlight the enclosing section even when the caret is in a body paragraph.
@@ -108,6 +471,7 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
             .find(|(i, _, _)| *i <= index)
             .map(|v| v.0)
     });
+    let editor_handle = cx.weak_entity();
     for (i, h, branch) in visible {
         let selected = current == Some(i);
         let mut line = row()
@@ -182,7 +546,51 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
                 .text_size(px(12.))
                 .child((h.page + 1).to_string()),
         );
-        list = list.child(line.child(target));
+        let row_el = if read_only {
+            line.child(target).into_any_element()
+        } else {
+            let pos = h.pos.clone();
+            let level = h.level;
+            let editor = editor_handle.clone();
+            line.child(target)
+                .context_menu(move |menu, _, _| {
+                    let cmd_item = |label: &'static str, cmd: &'static str, enabled: bool| {
+                        let editor = editor.clone();
+                        let pos = pos.clone();
+                        PopupMenuItem::new(label)
+                            .disabled(!enabled)
+                            .on_click(move |_, w, cx| {
+                                let _ = editor.update(cx, |ed, cx| {
+                                    run_heading_command(ed, pos.clone(), cmd, w, cx);
+                                });
+                            })
+                    };
+                    let sel_editor = editor.clone();
+                    let sel_pos = pos.clone();
+                    menu.accessibility_label("Heading actions")
+                        .min_w(px(184.))
+                        .item(cmd_item("Promote", "outline.promote", level > 0))
+                        .item(cmd_item("Demote", "outline.demote", level < 8))
+                        .separator()
+                        .item(cmd_item("Move section up", "outline.moveUp", true))
+                        .item(cmd_item("Move section down", "outline.moveDown", true))
+                        .separator()
+                        .item(
+                            PopupMenuItem::new("Select section").on_click(move |_, w, cx| {
+                                let _ = sel_editor.update(cx, |ed, cx| {
+                                    select_heading_section(ed, sel_pos.clone(), w, cx);
+                                });
+                            }),
+                        )
+                        .item(cmd_item(
+                            "Remove from outline",
+                            "outline.demoteToBody",
+                            true,
+                        ))
+                })
+                .into_any_element()
+        };
+        list = list.child(row_el);
     }
     (summary, list)
 }
@@ -224,34 +632,9 @@ pub(super) fn rail(
     )
     .mx(px(10.));
     let (summary, list) = if tab.outline {
-        outline(tab, layout, c, cx)
+        let (summary, list) = outline(tab, layout, c, cx);
+        (Some(summary), list)
     } else {
-        let page = tab.view.page;
-        let summary = row()
-            .child(format!("Page {} of {count}", (page + 1).min(count)))
-            .child(::ui::spacer())
-            .child(
-                btn(
-                    "word-nav-prev",
-                    "chevron-up",
-                    "Previous page",
-                    Command::Word(Action::Page(page.saturating_sub(1))),
-                    cx,
-                )
-                .size(px(28.))
-                .enabled(page > 0),
-            )
-            .child(
-                btn(
-                    "word-nav-next",
-                    "chevron-down",
-                    "Next page",
-                    Command::Word(Action::Page(page + 1)),
-                    cx,
-                )
-                .size(px(28.))
-                .enabled(page + 1 < count),
-            );
         let list = col()
             .flex_none()
             .h(px(count as f32 * PAGE_ROW + 12.))
@@ -283,15 +666,52 @@ pub(super) fn rail(
                     && layout
                         .page_body_start(i)
                         .is_some_and(|pos| pos.path.depth() == 0);
+                let can_remove =
+                    target.section > 0 && tab.command_enabled("layout.removeSectionBreak");
                 let boundary = row()
                     .h(px(28.))
                     .flex_none()
                     .justify_center()
                     .items_center()
+                    .gap(px(2.))
                     .text_size(px(12.))
                     .text_color(c.muted)
                     .when(starts_section, |row| {
-                        row.child(format!("Section {}", target.section + 1))
+                        let section = target.section;
+                        let number = section + 1;
+                        let title = format!("Section {number}");
+                        let edit_tip = format!("Edit Section {number} page setup");
+                        row.child(
+                            ui::button(
+                                ("word-edit-section", section),
+                                edit_tip.clone(),
+                                Command::Word(Action::EditSection(i)),
+                                cx,
+                            )
+                            .reveal_on_focus(&tab.nav_scroll)
+                            .h(px(24.))
+                            .px(px(7.))
+                            .text_size(px(12.))
+                            .child(title)
+                            .tip(edit_tip),
+                        )
+                        .when(can_remove, |row| {
+                            let remove_label = format!("Remove Section {number}");
+                            let remove_tip =
+                                format!("Merge Section {number} into Section {section}");
+                            row.child(
+                                ui::button(
+                                    ("word-remove-section", section),
+                                    remove_label,
+                                    Command::Word(Action::RemoveSection(section)),
+                                    cx,
+                                )
+                                .reveal_on_focus(&tab.nav_scroll)
+                                .size(px(24.))
+                                .child(::ui::icon("x", 12.))
+                                .tip(remove_tip),
+                            )
+                        })
                     })
                     .when(!starts_section && can_split, |row| {
                         row.child(
@@ -301,6 +721,7 @@ pub(super) fn rail(
                                 Command::Word(Action::StartSectionOnPage(i)),
                                 cx,
                             )
+                            .reveal_on_focus(&tab.nav_scroll)
                             .h(px(24.))
                             .px(px(7.))
                             .text_size(px(12.))
@@ -314,7 +735,7 @@ pub(super) fn rail(
                     .child(boundary)
                     .child(thumbnail)
             }));
-        (summary, list)
+        (None, list)
     };
     let label = if tab.outline { "Outline" } else { "Pages" };
     let unit = if words == 1 { "word" } else { "words" };
@@ -337,19 +758,26 @@ pub(super) fn rail(
         .child(
             col()
                 .flex_none()
-                .h(px(HEADER))
+                .h(px(if summary.is_some() {
+                    OUTLINE_HEADER
+                } else {
+                    PAGES_HEADER
+                }))
                 .bg(c.bg)
                 .pt(px(10.))
+                .when(summary.is_none(), |header| header.pb(px(8.)))
                 .child(top)
-                .child(
-                    summary
-                        .flex_1()
-                        .min_h_0()
-                        .pl(px(14.))
-                        .pr(px(8.))
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD),
-                ),
+                .when_some(summary, |header, summary| {
+                    header.child(
+                        summary
+                            .flex_1()
+                            .min_h_0()
+                            .pl(px(14.))
+                            .pr(px(8.))
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::SEMIBOLD),
+                    )
+                }),
         )
         .child(
             col()
@@ -382,6 +810,218 @@ pub(super) fn rail(
         )
 }
 
+pub(super) fn outline_bar(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> (f32, Option<Div>) {
+    if tab.session.view.mode != ViewMode::Outline {
+        return (0., None);
+    }
+    const HEIGHT: f32 = 40.;
+    let read_only = tab.storage.read_only();
+    let editor = cx.weak_entity();
+    let current_level = skaf_docs::selection_para(&tab.session)
+        .outline_level
+        .filter(|&d| d < 9)
+        .map(|d| d + 1);
+    let level_label = match current_level {
+        Some(n) => format!("Level {n}"),
+        None => "Body text".into(),
+    };
+    let show_level = tab.session.view.outline.show_level;
+    let show_label = if (1..=9).contains(&show_level) {
+        format!("Show: Level {show_level}")
+    } else {
+        "Show: All levels".into()
+    };
+    let first_line = tab.session.view.outline.first_line_only;
+    let show_formatting = !tab.session.view.outline.hide_formatting;
+
+    let mut bar = row()
+        .flex_none()
+        .h(px(HEIGHT))
+        .px(px(10.))
+        .gap(px(4.))
+        .items_center()
+        .bg(c.soft)
+        .border_b_1()
+        .border_color(c.line);
+
+    if !read_only {
+        let lvl_editor = editor.clone();
+        let level_picker = ::ui::Button::new("word-outline-level", level_label.clone())
+            .outline()
+            .h(px(28.))
+            .px(px(8.))
+            .gap(px(4.))
+            .text_size(px(12.))
+            .child(level_label)
+            .child(::ui::icon("chevron-down", 12.))
+            .dropdown_menu(move |mut menu, _, _| {
+                menu = menu.accessibility_label("Outline level").min_w(px(136.));
+                for lvl in 1..=9_u8 {
+                    let ed = lvl_editor.clone();
+                    menu = menu.item(
+                        PopupMenuItem::new(format!("Level {lvl}"))
+                            .checked(current_level == Some(lvl))
+                            .on_click(move |_, w, cx| {
+                                let _ = ed.update(cx, |editor, cx| {
+                                    editor.run_word("outline.level", json!({"level": lvl}), w, cx);
+                                });
+                            }),
+                    );
+                }
+                let ed = lvl_editor.clone();
+                menu.separator().item(
+                    PopupMenuItem::new("Body text")
+                        .checked(current_level.is_none())
+                        .on_click(move |_, w, cx| {
+                            let _ = ed.update(cx, |editor, cx| {
+                                editor.run_word("outline.demoteToBody", json!({}), w, cx);
+                            });
+                        }),
+                )
+            });
+
+        bar = bar
+            .child(
+                ::ui::action_button(
+                    "word-outline-promote",
+                    "Promote heading",
+                    cx.listener(|editor, _, w, cx| {
+                        editor.run_word("outline.promote", json!({}), w, cx);
+                    }),
+                )
+                .size(px(28.))
+                .tip("Promote")
+                .child(::ui::icon("arrow-left", 14.)),
+            )
+            .child(
+                ::ui::action_button(
+                    "word-outline-demote",
+                    "Demote heading",
+                    cx.listener(|editor, _, w, cx| {
+                        editor.run_word("outline.demote", json!({}), w, cx);
+                    }),
+                )
+                .size(px(28.))
+                .tip("Demote")
+                .child(::ui::icon("arrow-right", 14.)),
+            )
+            .child(level_picker)
+            .child(rule(c))
+            .child(
+                ::ui::action_button(
+                    "word-outline-move-up",
+                    "Move section up",
+                    cx.listener(|editor, _, w, cx| {
+                        editor.run_word("outline.moveUp", json!({}), w, cx);
+                    }),
+                )
+                .size(px(28.))
+                .tip("Move up")
+                .child(::ui::icon("arrow-up", 14.)),
+            )
+            .child(
+                ::ui::action_button(
+                    "word-outline-move-down",
+                    "Move section down",
+                    cx.listener(|editor, _, w, cx| {
+                        editor.run_word("outline.moveDown", json!({}), w, cx);
+                    }),
+                )
+                .size(px(28.))
+                .tip("Move down")
+                .child(::ui::icon("arrow-down", 14.)),
+            )
+            .child(rule(c));
+    }
+
+    let show_editor = editor.clone();
+    let show_picker = ::ui::Button::new("word-outline-show-level", show_label.clone())
+        .outline()
+        .h(px(28.))
+        .px(px(8.))
+        .gap(px(4.))
+        .text_size(px(12.))
+        .child(show_label)
+        .child(::ui::icon("chevron-down", 12.))
+        .dropdown_menu(move |mut menu, _, _| {
+            menu = menu
+                .accessibility_label("Show outline levels")
+                .min_w(px(148.));
+            let all_ed = show_editor.clone();
+            menu = menu.item(
+                PopupMenuItem::new("All levels")
+                    .checked(show_level == 0)
+                    .on_click(move |_, w, cx| {
+                        let _ = all_ed.update(cx, |editor, cx| {
+                            editor.run_word("outline.showAll", json!({}), w, cx);
+                        });
+                    }),
+            );
+            menu = menu.separator();
+            for lvl in 1..=9_u8 {
+                let ed = show_editor.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("Level {lvl}"))
+                        .checked(show_level == lvl)
+                        .on_click(move |_, w, cx| {
+                            let _ = ed.update(cx, |editor, cx| {
+                                editor.run_word("outline.showLevel", json!({"level": lvl}), w, cx);
+                            });
+                        }),
+                );
+            }
+            menu
+        });
+
+    bar = bar
+        .child(show_picker)
+        .child(
+            ::ui::action_button(
+                "word-outline-first-line",
+                "Show first line only",
+                cx.listener(|editor, _, w, cx| {
+                    editor.run_word("outline.firstLineOnly", json!({}), w, cx);
+                }),
+            )
+            .h(px(28.))
+            .px(px(8.))
+            .text_size(px(12.))
+            .selected(first_line)
+            .child("First line only"),
+        )
+        .child(
+            ::ui::action_button(
+                "word-outline-formatting",
+                "Show text formatting",
+                cx.listener(|editor, _, w, cx| {
+                    editor.run_word("outline.showFormatting", json!({}), w, cx);
+                }),
+            )
+            .h(px(28.))
+            .px(px(8.))
+            .text_size(px(12.))
+            .selected(show_formatting)
+            .child("Formatting"),
+        )
+        .child(::ui::spacer())
+        .child(
+            ::ui::action_button(
+                "word-outline-close",
+                "Close Outline View",
+                cx.listener(|editor, _, w, cx| {
+                    editor.run_word("outline.close", json!({}), w, cx);
+                }),
+            )
+            .outline()
+            .h(px(28.))
+            .px(px(8.))
+            .text_size(px(12.))
+            .child("Close Outline View"),
+        );
+
+    (HEIGHT, Some(bar))
+}
+
 pub(super) fn page_bar(
     editor: &Editor,
     tab: &WordTab,
@@ -407,6 +1047,12 @@ pub(super) fn page_bar(
     let jump = ::ui::NumberControl::new(&tab.page_input, format!("Page number, 1 to {count}"), "")
         .step_enabled(step_from < count, step_from > 1)
         .height(px(26.))
+        .configure(|input| {
+            input
+                .text_center()
+                .font_weight(FontWeight::MEDIUM)
+                .px(px(4.))
+        })
         .digits_only()
         .on_first_press(cx.listener(|editor, _: &MouseDownEvent, w, cx| {
             editor.dispatch(Command::GoToPage, w, cx);
