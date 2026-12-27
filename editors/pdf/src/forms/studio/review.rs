@@ -286,7 +286,7 @@ impl Editor {
                             .child(
                                 div()
                                     .font_weight(FontWeight::MEDIUM)
-                                    .line_height(px(17.))
+                                    .line_height(px(18.))
                                     .line_clamp(2)
                                     .child(name.to_owned()),
                             )

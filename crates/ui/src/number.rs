@@ -54,6 +54,7 @@ pub struct NumberControl {
     selectors: Option<[String; 2]>,
     handler: Option<Step>,
     first_press: Option<FirstPress>,
+    trailing: Option<AnyElement>,
 }
 
 impl NumberControl {
@@ -74,7 +75,8 @@ impl NumberControl {
             input: Input::new(field)
                 .small()
                 .aria_label(aria)
-                .px(px(6.))
+                .pl(choice::TRIGGER_PADDING)
+                .pr(px(6.))
                 .py_0()
                 .text_size(px(13.)),
             label,
@@ -93,6 +95,7 @@ impl NumberControl {
             selectors: None,
             handler: None,
             first_press: None,
+            trailing: None,
         }
     }
 
@@ -167,6 +170,12 @@ impl NumberControl {
         handler: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.first_press = Some(Box::new(handler));
+        self
+    }
+
+    /// Attach an inline trailing control (such as a preset menu trigger) inside the same frame.
+    pub fn trailing(mut self, element: impl IntoElement) -> Self {
+        self.trailing = Some(element.into_any_element());
         self
     }
 
@@ -276,8 +285,9 @@ impl RenderOnce for NumberControl {
             .min_w_0()
             .w_full()
             .h(self.height)
+            .rounded(surface::CONTROL)
             .border_1()
-            .squircle(surface::CONTROL, cx.theme().input_background())
+            .child(surface::fill(surface::CONTROL, cx.theme().input_background()).inset(px(-1.)))
             .capture_action(move |_: &MoveUp, w, cx| up(0, w, cx))
             .capture_action(move |_: &MoveDown, w, cx| step(1, w, cx))
             .child(
@@ -318,12 +328,20 @@ impl RenderOnce for NumberControl {
                     .border_color(c.line)
                     .children(buttons),
             )
-            .child(surface::outline(radius, width, edge).inset(px(1.) - width))
-            .when(focused && cx.theme().focus_ring, |s| {
+            .when_some(self.trailing, |s, trailing| {
                 s.child(
-                    surface::outline(surface::CONTROL + px(3.), px(3.), ring)
-                        .inset(-width - px(2.)),
+                    row()
+                        .flex_none()
+                        .h_full()
+                        .items_center()
+                        .border_l_1()
+                        .border_color(c.line)
+                        .child(trailing),
                 )
+            })
+            .child(surface::outline(radius, width, edge))
+            .when(focused && cx.theme().focus_ring, |s| {
+                s.child(surface::outline(radius + px(3.), px(3.), ring).inset(-width - px(3.)))
             })
     }
 }

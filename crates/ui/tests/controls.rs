@@ -127,6 +127,73 @@ fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
+fn number_control_aligns_left_padding_with_choice_triggers(cx: &mut TestAppContext) {
+    use gpui::{Entity, Styled as _, div};
+    use ui::{Button, InputState, NumberControl, choice};
+
+    struct PrintLike {
+        copies: Entity<InputState>,
+    }
+
+    impl Render for PrintLike {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            col()
+                .w(px(200.))
+                .p(px(16.))
+                .gap(px(8.))
+                .child(
+                    NumberControl::new(&self.copies, "Copies", "")
+                        .height(px(32.))
+                        .build()
+                        .m(px(-ui::FIELD_GUTTER)),
+                )
+                .child(
+                    Button::new("sides", "Sides")
+                        .outline()
+                        .w_full()
+                        .h(px(32.))
+                        .px(choice::TRIGGER_PADDING)
+                        .justify_between()
+                        .child(
+                            div()
+                                .debug_selector(|| "sides-value".into())
+                                .child("One-sided"),
+                        ),
+                )
+        }
+    }
+
+    cx.update(ui::init);
+    let mut host = None;
+    let window = cx.open_window(size(px(260.), px(160.)), |w, cx| {
+        theme::set_theme(Colors::new(false), w, cx);
+        let copies = cx.new(|cx| InputState::new(w, cx).default_value("2"));
+        let view = cx.new(|_| PrintLike { copies });
+        host = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let host = host.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+
+    let number = view.debug_bounds("number-Copies").unwrap();
+    let sides = view.debug_bounds("sides").unwrap();
+    let sides_value = view.debug_bounds("sides-value").unwrap();
+    let number_text = view.update(|_, cx| host.read(cx).copies.read(cx).text_bounds().unwrap());
+
+    assert_eq!(number.left(), sides.left());
+    assert_eq!(number.right(), sides.right());
+    assert_eq!(number.size.height, sides.size.height);
+    assert_eq!(
+        number_text.left(),
+        sides_value.left(),
+        "number text ({:?}) should align with choice trigger text ({:?})",
+        number_text,
+        sides_value,
+    );
+}
+
+#[gpui::test]
 fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAppContext) {
     use gpui::{Styled as _, div};
     use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
@@ -207,5 +274,65 @@ fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAp
         view.simulate_keystrokes("escape");
         draw(&mut view);
         assert!(view.debug_bounds("menu-panel").is_none());
+    }
+}
+
+#[gpui::test]
+fn truncated_button_labels_keep_room_for_descenders(cx: &mut TestAppContext) {
+    use gpui::{Styled as _, div};
+    use ui::Button;
+
+    struct Labels;
+
+    impl Render for Labels {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let entry = |id: &'static str, font_size: f32, label: &'static str| {
+                Button::new(id, label)
+                    .w(px(140.))
+                    .h(px(32.))
+                    .px(px(4.))
+                    .justify_start()
+                    .text_size(px(font_size))
+                    .child(
+                        div()
+                            .debug_selector(move || format!("{id}-label"))
+                            .min_w_0()
+                            .truncate()
+                            .child(label),
+                    )
+            };
+            col()
+                .child(entry("twelve", 12., "Blank page"))
+                .child(entry("thirteen", 13., "Page Setup"))
+                .child(entry("fourteen", 14., "Page numbers"))
+        }
+    }
+
+    cx.update(ui::init);
+    let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
+        theme::set_theme(Colors::new(false), w, cx);
+        Root::new(cx.new(|_| Labels), w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| w.draw(cx).clear(cx));
+
+    for (id, font_size, text) in [
+        ("twelve-label", 12., "Blank page"),
+        ("thirteen-label", 13., "Page Setup"),
+        ("fourteen-label", 14., "Page numbers"),
+    ] {
+        let bounds = view.debug_bounds(id).unwrap();
+        let glyph_height = view.update(|w, _| {
+            let run = w.text_style().to_run(text.len());
+            let line = w
+                .text_system()
+                .layout_line(text, px(font_size), &[run], None);
+            line.ascent + line.descent
+        });
+        assert!(
+            bounds.size.height >= px(font_size * 1.35) && bounds.size.height >= glyph_height,
+            "{id}: truncated label height {:?} (font_size={font_size}, glyph_height={glyph_height:?})",
+            bounds.size.height,
+        );
     }
 }

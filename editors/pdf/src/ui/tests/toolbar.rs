@@ -31,7 +31,7 @@ fn pdf_and_docs_share_the_strip_above_the_canvas(cx: &mut TestAppContext) {
         let tab = view.debug_bounds("active-tab").unwrap();
         let close = view.debug_bounds("pdf-document-close-1").unwrap();
         assert_eq!(tab.left(), strip.left());
-        assert!(close.center().x < tab.center().x);
+        assert!(close.center().x > tab.center().x);
         assert!(strip.contains(&tab.center()));
     }
     view.update(|w, cx| {

@@ -26,7 +26,7 @@ impl Format {
         match self {
             Self::Pdf => "file-text",
             Self::Docs => "file-pen-line",
-            Self::Sheets => "grid-3x3",
+            Self::Sheets => "sheet",
             Self::Slides => "monitor",
         }
     }

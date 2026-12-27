@@ -93,7 +93,7 @@ impl Editor {
         let inline_organizer = self.grid && !compact_organizer(width);
         // Preserve ordinary panel transitions underneath the workspace fade.
         let show_left = self.show_navigation(width);
-        let nav_width = if self.bookmarks { 226. } else { PAGES_WIDTH };
+        let nav_width = if compact { 226. } else { PAGES_WIDTH };
         let inspector_width = inspector_width(width);
         let left = if show_left && !compact { nav_width } else { 0. };
         let right =

@@ -259,19 +259,23 @@ impl Editor {
     ) -> Div {
         let c = self.colors();
         let document = self.active.map_or(0, |id| id.0 as usize);
-        let triggers = [("Pages", false), ("Bookmarks", true)].map(|(label, bookmarks)| {
-            ::ui::action_button(
-                label,
-                label,
-                cx.listener(move |this, _, _, cx| {
-                    this.bookmarks = bookmarks;
-                    this.reveal_page(this.page());
-                    cx.notify();
-                }),
-            )
-            .child(label)
-        });
-        let top = ::ui::tabs::segmented(
+        let triggers =
+            [("Pages", false, 0.8), ("Bookmarks", true, 1.2)].map(|(label, bookmarks, weight)| {
+                (
+                    ::ui::action_button(
+                        label,
+                        label,
+                        cx.listener(move |this, _, _, cx| {
+                            this.bookmarks = bookmarks;
+                            this.reveal_page(this.page());
+                            cx.notify();
+                        }),
+                    )
+                    .child(label),
+                    weight,
+                )
+            });
+        let top = ::ui::tabs::weighted_segmented_static(
             ("pdf-navigator-tabs", document),
             "PDF navigation",
             usize::from(self.bookmarks),
@@ -280,7 +284,7 @@ impl Editor {
             window,
             cx,
         )
-        .mx(px(12.))
+        .mx(px(10.))
         .mt(px(10.))
         .mb(px(8.));
         let mut panel = col()

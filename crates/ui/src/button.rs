@@ -32,10 +32,11 @@ impl Interpolate for PaintColor {
 enum Variant {
     Ghost,
     RowAction,
+    TabAction,
     Outline,
     Primary,
     Danger,
-    DangerOnHover,
+    DangerOnHover { outlined: bool },
     Selected,
     Tab { selected: bool },
 }
@@ -68,15 +69,31 @@ impl Variant {
                 text,
                 c.fg.opacity(0.14),
             ),
+            Self::TabAction => {
+                let fill = rgb(0x000000).opacity(if c.dark { 0.42 } else { 0.10 });
+                let pressed = rgb(0x000000).opacity(if c.dark { 0.56 } else { 0.16 });
+                (if over { fill } else { fill.alpha(0.) }, text, pressed)
+            }
             Self::Ghost => {
                 let accent = c.hover.opacity(if c.dark { 0.5 } else { 1. });
                 (if over { accent } else { accent.alpha(0.) }, text, c.tint)
             }
-            Self::DangerOnHover => (
-                c.danger.alpha(if over { 0.1 } else { 0. }),
-                if over { c.danger.into() } else { idle },
-                c.danger.alpha(0.2),
-            ),
+            Self::DangerOnHover { outlined } => {
+                let bg = if over {
+                    c.danger.alpha(0.1)
+                } else if outlined && c.dark {
+                    rgb(0xffffff).alpha(0.15).opacity(0.3)
+                } else if outlined {
+                    c.bg
+                } else {
+                    c.danger.alpha(0.)
+                };
+                (
+                    bg,
+                    if over { c.danger.into() } else { idle },
+                    c.danger.alpha(0.2),
+                )
+            }
             Self::Danger => {
                 let rest = if c.dark { 0.2 } else { 0.1 };
                 let hover = c.danger.alpha(rest + 0.1);
@@ -160,11 +177,14 @@ pub fn action_button(
 impl Button {
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         let id = id.into();
+        // Override `gpui_base::Button`'s `relative(1.)` line height so truncated
+        // labels inside buttons do not clip glyph descenders or ascenders.
         let base = gpui_base::Button::new(id.clone())
             .debug_selector(|| id.to_string())
             .accessibility_label(label)
             .flex_none()
-            .border_1();
+            .border_1()
+            .line_height(relative(1.4));
         Button {
             id,
             base,
@@ -271,6 +291,12 @@ impl Button {
         self
     }
 
+    /// A compact action nested inside a hovered tab surface.
+    pub fn tab_action(mut self) -> Self {
+        self.variant = Variant::TabAction;
+        self
+    }
+
     /// Fill a flush toolbar cell up to its dividers.
     pub fn square(mut self) -> Self {
         self.base = self.base.rounded_none().border_0();
@@ -284,13 +310,21 @@ impl Button {
     }
 
     pub fn outline(mut self) -> Self {
-        self.variant = Variant::Outline;
+        self.variant = match self.variant {
+            Variant::DangerOnHover { .. } => Variant::DangerOnHover { outlined: true },
+            _ => Variant::Outline,
+        };
         self
     }
 
     /// Keep repeated removal actions quiet until the pointer is over them.
     pub fn danger_on_hover(mut self) -> Self {
-        self.variant = Variant::DangerOnHover;
+        self.variant = Variant::DangerOnHover {
+            outlined: matches!(
+                self.variant,
+                Variant::Outline | Variant::DangerOnHover { outlined: true }
+            ),
+        };
         self
     }
 
@@ -370,15 +404,18 @@ impl RenderOnce for Button {
         let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
         let row_action = matches!(self.variant, Variant::RowAction);
         let idle_text = self.base.text_style().color.unwrap_or(c.button_fg.into());
-        let outline = match self.variant {
-            Variant::Outline if c.dark => white().alpha(0.15),
-            Variant::Outline => c.line.into(),
-            _ => transparent_black(),
-        };
         let (hover, background, foreground, border, pressed) =
             window.with_element_namespace(self.id.clone(), |w| {
                 let hover = w.use_state(cx, |_, _| false);
                 let over = !disabled && (*hover.read(cx) || (row_action && focus_visible));
+                let outline = match self.variant {
+                    Variant::Outline if c.dark => white().alpha(0.15),
+                    Variant::Outline => c.line.into(),
+                    Variant::DangerOnHover { outlined: true } if over => c.danger.alpha(0.4).into(),
+                    Variant::DangerOnHover { outlined: true } if c.dark => white().alpha(0.15),
+                    Variant::DangerOnHover { outlined: true } => c.line.into(),
+                    _ => transparent_black(),
+                };
                 let (fill, text, pressed) = self.variant.colors(c, over, idle_text);
                 // Separate theme channels so switching themes never fades through gray-on-gray.
                 let timing =

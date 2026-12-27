@@ -116,7 +116,7 @@ pub(super) fn paint_frame(window: &mut Window, bounds: Bounds<Pixels>, fill: Rgb
     paint(window, bounds, CONTROL, false, px(1.), edge);
 }
 
-fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
+pub fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
     let color = color.into();
     canvas(
         |_, _, _| (),

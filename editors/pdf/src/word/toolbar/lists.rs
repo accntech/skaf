@@ -468,7 +468,7 @@ impl Picker {
                     tile.button(id, label, cx)
                         .w(tile_width)
                         .flex_col()
-                        .h(px(height + if self.show_document { 18. } else { 0. }))
+                        .h(px(height + if self.show_document { 19. } else { 0. }))
                         .when(self.kind == Gallery::Bullets, |b| b.outline())
                         .selected(tile.selected)
                         .when(tile.selected, |b| {
@@ -486,7 +486,7 @@ impl Picker {
                                     .px(px(6.))
                                     .pb(px(4.))
                                     .text_size(px(11.))
-                                    .line_height(px(14.))
+                                    .line_height(px(15.))
                                     .text_color(c.muted)
                                     .truncate()
                                     .child(tile.label.clone()),

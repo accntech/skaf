@@ -327,14 +327,12 @@ impl WordTab {
             px((frame.x + frame.width) * scale) + gap
         };
         let top = px((frame.top + frame.height / 2.) * scale) - hit_size / 2.;
-        let group = "word-equation-grip";
-        let id = (group, page);
+        let id = ("word-equation-grip", page);
         let focus = ::ui::surface::focus_handle(id.into(), w, cx).tab_stop(true);
         let clicked = source.clone();
         overlays.push(
             div()
                 .id(id)
-                .group(group)
                 .debug_selector(|| "word-equation-grip".into())
                 .role(Role::Button)
                 .aria_label("Select or move equation")
@@ -379,21 +377,11 @@ impl WordTab {
                 .child(
                     div()
                         .debug_selector(|| "word-equation-grip-icon".into())
-                        .w(px(11.))
-                        .h(px(14.))
+                        .size(px(14.))
                         .flex()
                         .items_center()
                         .justify_center()
-                        .rounded(px(3.))
-                        .border_1()
-                        .border_color(accent.alpha(if selected { 0.55 } else { 0.24 }))
-                        .bg(if selected {
-                            rgb(0xe7f0fd)
-                        } else {
-                            rgb(0xf8faff)
-                        })
-                        .group_hover(group, move |s| s.bg(rgb(0xe7f0fd)).border_color(accent))
-                        .child(icon("drag-handle", 9.)),
+                        .child(::ui::move_handle(selected)),
                 )
                 .into_any_element(),
         );

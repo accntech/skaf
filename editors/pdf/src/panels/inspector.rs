@@ -46,6 +46,7 @@ impl Editor {
                     .truncate()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(15.))
+                    .line_height(relative(1.4))
                     .child(if p == Panel::Studio {
                         self.studio_title()
                     } else {

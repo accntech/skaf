@@ -1,19 +1,40 @@
 use super::*;
 use ::ui::chrome::{self, DocumentTab};
 
+const TITLEBAR_ICON_SIZE: f32 = 14.;
+
+fn titlebar_icon(button: Button, symbol: &str, tip: SharedString, compact: bool) -> Button {
+    if compact {
+        button.tool_icon(symbol, tip)
+    } else {
+        button
+            .size(px(24.))
+            .child(icon(symbol, TITLEBAR_ICON_SIZE))
+            .tip(tip)
+    }
+}
+
 impl Editor {
-    fn theme_button(&self, cx: &Context<Self>) -> Button {
+    fn theme_button(&self, compact: bool, cx: &Context<Self>) -> Button {
         let current = self.prefs.theme_mode();
         let next = current.next();
         let (label, symbol) = current.presentation();
         let (next_label, _) = next.presentation();
         let tip = SharedString::from(format!("Theme, {label}. Switch to {next_label}"));
-        button("theme", tip.clone(), Command::SetTheme(next), cx).tool_icon(symbol, tip)
+        titlebar_icon(
+            button("theme", tip.clone(), Command::SetTheme(next), cx),
+            symbol,
+            tip,
+            compact,
+        )
     }
 
     pub(super) fn titlebar(&self, width: f32, window: &Window, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let compact = compact_workspace(width);
+        let action = |id, symbol, tip: &'static str, command| {
+            titlebar_icon(button(id, tip, command, cx), symbol, tip.into(), compact)
+        };
         let phone = width < 520.;
         let combine = self.combine_open();
         let document = self.doc().filter(|_| !combine);
@@ -27,12 +48,18 @@ impl Editor {
                     btn("home-back", "arrow-left", "Back to document", command, cx)
                         .w(px(TOUCH_TARGET))
                 } else {
-                    labeled("home-back", "arrow-left", "Back", command, cx)
+                    button("home-back", "Back", command, cx)
+                        .h(px(24.))
+                        .px(px(10.))
+                        .gap(px(7.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(icon("arrow-left", TITLEBAR_ICON_SIZE))
+                        .child("Back")
                 }
             })
         } else {
             Some(
-                btn("home", "house", "Home", Command::Home, cx)
+                action("home", "home", "Home", Command::Home)
                     .when(compact && combine, |b| b.w(px(TOUCH_TARGET))),
             )
         };
@@ -54,14 +81,13 @@ impl Editor {
                 } else {
                     ("word-print", "word-save")
                 };
-                bar.child(btn(
+                bar.child(action(
                     print_id,
                     "printer",
                     "Print",
                     Command::Ask(Form::Print),
-                    cx,
                 ))
-                .child(btn(save_id, "save", "Save", Command::Save(false), cx))
+                .child(action(save_id, "save", "Save", Command::Save(false)))
             })
             .when(combine && !compact, |s| s.child(rule(c)))
             .when(combine, |bar| {
@@ -173,7 +199,7 @@ impl Editor {
                 )
             })
             .when(!phone && document.is_some(), |s| {
-                s.child(btn(
+                s.child(action(
                     "titlebar-focus",
                     "focus",
                     if cfg!(target_os = "macos") {
@@ -182,16 +208,14 @@ impl Editor {
                         "Focus mode  Ctrl+Shift+F"
                     },
                     Command::ToggleFocusMode,
-                    cx,
                 ))
             })
             .when(!phone, |s| {
-                s.child(self.theme_button(cx)).child(btn(
+                s.child(self.theme_button(compact, cx)).child(action(
                     "titlebar-settings",
                     "settings",
                     "Settings",
                     Command::Ask(Form::Settings(SettingsSection::General)),
-                    cx,
                 ))
             });
         bar.child(left)

@@ -383,6 +383,7 @@ fn overlay_heading(title: &str, cx: &Context<Editor>) -> Div {
                 .truncate()
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_size(px(15.))
+                .line_height(relative(1.4))
                 .child(title.to_string()),
         )
         .child(combine_icon(

@@ -97,10 +97,12 @@ impl OpenDocument {
                 }),
             )
             .tip("Unpin tab")
+            .tab_action()
             .debug_selector(move || format!("{kind}-document-unpin-{number}"))
             .child(icon("pin", 15.))
         } else {
             button((close_key, number), tip, close, cx)
+                .tab_action()
                 .debug_selector(move || format!("{kind}-document-close-{number}"))
                 .child(icon("x", 12.))
         };
@@ -208,27 +210,32 @@ impl Editor {
                 // so showing the menu doesn't change the overflow threshold.
                 .map(|tab| {
                     if show_menu && index + 1 == tab_count {
-                        tab.pr(px(14.))
+                        tab.pr(px(4.))
                     } else {
-                        tab.pr(px(13.)).border_r_1().border_color(c.line)
+                        tab.pr(px(3.)).border_r_1().border_color(c.line)
                     }
                 })
                 .h_full()
                 .when(pinned, |d| d.w(pin_width))
                 .when(!pinned, |d| d.max_w(px(290.).min(viewport)))
-                .pl(px(3.))
+                .pl(px(13.))
                 .gap(px(3.))
                 .bg(if selected { c.bg } else { c.soft })
                 .text_size(px(12.))
                 .text_color(if selected { c.fg } else { c.muted })
                 .when(selected, |d| d.debug_selector(|| "active-tab".into()))
                 .tooltip(move |_, cx| tooltip(label.clone(), cx))
-                .child(action.size(px(24.)).justify_center())
                 .child(text().min_w_0().truncate().child(name))
                 .when(dirty, |d| d.child(text().flex_none().child("*")))
                 .when(!suffix.is_empty(), |d| {
                     d.child(text().flex_none().child(suffix))
-                });
+                })
+                .child(
+                    action
+                        .size(px(24.))
+                        .when(pinned, |b| b.ml_auto())
+                        .justify_center(),
+                );
             tab.with_menu(select, cx)
         };
         let regular = tabs.split_off(pins);

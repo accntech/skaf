@@ -67,10 +67,7 @@ pub fn move_handle(moving: bool) -> gpui_component::Icon {
     } else {
         (white(), blue)
     };
-    icon("drag-handle", 14.)
-        .rounded_full()
-        .bg(fill)
-        .text_color(ink)
+    icon("move", 14.).rounded_full().bg(fill).text_color(ink)
 }
 
 pub fn row() -> Div {

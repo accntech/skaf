@@ -867,3 +867,41 @@ fn pdf_sections_remember_each_open_documents_layout(cx: &mut TestAppContext) {
     draw(&mut view);
     assert!(view.debug_bounds("Edit title").is_some());
 }
+
+#[gpui::test]
+fn pdf_pages_and_bookmarks_keep_same_layout_without_sliding(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        cx.set_reduce_motion(false);
+    });
+    let window = cx.open_window(size(px(1100.), px(640.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        Root::new(view, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let advance = |view: &mut VisualTestContext, ms| {
+        view.executor().advance_clock(Duration::from_millis(ms));
+        draw(view);
+    };
+    draw(&mut view);
+
+    let tabs_pages = view.debug_bounds("pdf-navigator-tabs").unwrap();
+    assert!(view.debug_bounds("nav-page-0").is_some());
+
+    let bookmarks_btn = view.debug_bounds("Bookmarks").unwrap().center();
+    view.simulate_click(bookmarks_btn, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("add-bm").is_some());
+    assert_eq!(view.debug_bounds("pdf-navigator-tabs").unwrap(), tabs_pages);
+    advance(&mut view, 50);
+    assert_eq!(view.debug_bounds("pdf-navigator-tabs").unwrap(), tabs_pages);
+    advance(&mut view, 250);
+    assert_eq!(view.debug_bounds("pdf-navigator-tabs").unwrap(), tabs_pages);
+
+    let pages_btn = view.debug_bounds("Pages").unwrap().center();
+    view.simulate_click(pages_btn, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("nav-page-0").is_some());
+    assert_eq!(view.debug_bounds("pdf-navigator-tabs").unwrap(), tabs_pages);
+}

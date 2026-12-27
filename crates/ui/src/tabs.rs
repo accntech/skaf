@@ -21,6 +21,20 @@ pub fn segmented<const N: usize>(
     )
 }
 
+/// Allocate space by relative weight when the tab labels have different widths,
+/// switching the active indicator immediately without sliding.
+pub fn weighted_segmented_static<const N: usize>(
+    id: (&'static str, usize),
+    label: &'static str,
+    selected: usize,
+    triggers: [(Button, f32); N],
+    c: Colors,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    segmented_inner(id, label, selected, triggers, false, c, window, cx)
+}
+
 /// Allocate space by relative weight when the tab labels have different widths.
 pub fn weighted_segmented<const N: usize>(
     id: (&'static str, usize),
@@ -31,10 +45,28 @@ pub fn weighted_segmented<const N: usize>(
     window: &mut Window,
     cx: &mut App,
 ) -> Stateful<Div> {
+    segmented_inner(id, label, selected, triggers, true, c, window, cx)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn segmented_inner<const N: usize>(
+    id: (&'static str, usize),
+    label: &'static str,
+    selected: usize,
+    triggers: [(Button, f32); N],
+    animate: bool,
+    c: Colors,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
     assert!(selected < N, "the selected tab must be in the tab list");
-    let progress = window.with_element_namespace(id, |window| {
-        motion::tween("tab-indicator", selected as f32, 195, window, cx)
-    });
+    let progress = if animate {
+        window.with_element_namespace(id, |window| {
+            motion::tween("tab-indicator", selected as f32, 195, window, cx)
+        })
+    } else {
+        selected as f32
+    };
     let inset = px(3.);
     let gap = px(2.);
     let total: f32 = triggers.iter().map(|(_, weight)| weight).sum();
