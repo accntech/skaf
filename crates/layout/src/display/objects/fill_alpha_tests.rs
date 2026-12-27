@@ -29,6 +29,18 @@ fn compound_line_uses_separate_parallel_strokes() {
     assert!(matches!(upper.as_slice(), [PathSeg::Move(1., 8.), PathSeg::Line(41., 8.)]));
     assert!(matches!(lower.as_slice(), [PathSeg::Move(1., 13.), PathSeg::Line(41., 13.)]));
     assert_eq!((*thick, *thin), (4., 2.));
+
+    let mut connector_draws = Vec::new();
+    line_draws(
+        bounds,
+        ShapeKind::StraightConnector,
+        Some(OUTLINE),
+        8.,
+        Default::default(),
+        &ShapeExtra { compound: LineCompound::Double, ..Default::default() },
+        &mut connector_draws,
+    );
+    assert_eq!(connector_draws.len(), 2);
 }
 
 fn commands(form: &Freeform, percent: f32) -> Vec<Draw> {

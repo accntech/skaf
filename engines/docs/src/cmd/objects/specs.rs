@@ -149,7 +149,7 @@ fn shape_commands() -> impl IntoIterator<Item = CommandSpec> {
     [
         canvas_command(
             "shape.outline", "Set shape stroke", "Shape Format › Shape Styles", shape_outline,
-            r#"{"color"?: "RRGGBB" | null, "width"?: pt, "dash"?: "solid|dot|dash|lgDash|dashDot|lgDashDot|lgDashDotDot|sysDash|sysDot|sysDashDot|sysDashDotDot", "cap"?: "flat|rnd|sq", "arrow"?: "none|start|end|both", "startArrow"?: "none|triangle|stealth|diamond|oval|arrow"|{"kind": string, "width"?: "sm|med|lg", "length"?: "sm|med|lg"}|null, "endArrow"?: "none|triangle|stealth|diamond|oval|arrow"|{"kind": string, "width"?: "sm|med|lg", "length"?: "sm|med|lg"}|null}  (Edit the outline of the selected shapes or the border of a canvas.)"#,
+            r#"{"color"?: "RRGGBB" | null, "width"?: pt, "compound"?: "sng|dbl|thickThin|thinThick|tri", "dash"?: "solid|dot|dash|lgDash|dashDot|lgDashDot|lgDashDotDot|sysDash|sysDot|sysDashDot|sysDashDotDot", "cap"?: "flat|rnd|sq", "arrow"?: "none|start|end|both", "startArrow"?: "none|triangle|stealth|diamond|oval|arrow"|{"kind": string, "width"?: "sm|med|lg", "length"?: "sm|med|lg"}|null, "endArrow"?: "none|triangle|stealth|diamond|oval|arrow"|{"kind": string, "width"?: "sm|med|lg", "length"?: "sm|med|lg"}|null}  (Edit the outline of the selected shapes or the border of a canvas.)"#,
         ),
         canvas_command(
             "shape.size", "Size", "Shape Format › Size",

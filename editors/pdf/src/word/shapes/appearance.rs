@@ -7,15 +7,15 @@ use gpui_component::{
 };
 use serde_json::Value;
 use skaf_docs::doc::{
-    connector::{ArrowKind, LineCap},
+    connector::{ArrowKind, ArrowSize, ArrowStyle, LineCap, LineCompound},
     fill::Fill,
     line_dash::LineDash,
     props::Rgb,
 };
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const CONTROL_WIDTH: Pixels = px(180.);
-const PRESET_WIDTH: Pixels = px(32.);
+const CONTROL_WIDTH: Pixels = px(154.);
+const PRESET_WIDTH: Pixels = px(26.);
 const RECENT_LIMIT: usize = 6;
 const DEFAULT_OUTLINE: Rgb = Rgb(0x0E, 0x40, 0x5A);
 const WEIGHT_PRESETS: [f32; 9] = [0.25, 0.5, 0.75, 1., 1.5, 2.25, 3., 4.5, 6.];
@@ -173,6 +173,41 @@ const ARROW_PRESETS: [ArrowPreset; 11] = [
         start: Some(ArrowKind::Diamond),
         end: Some(ArrowKind::Diamond),
     },
+];
+
+const COMPOUND_PRESETS: [(LineCompound, &str); 5] = [
+    (LineCompound::Single, "Single"),
+    (LineCompound::Double, "Double"),
+    (LineCompound::ThickThin, "Thick thin"),
+    (LineCompound::ThinThick, "Thin thick"),
+    (LineCompound::Triple, "Triple"),
+];
+
+const CAP_PRESETS: [(LineCap, &str); 3] = [
+    (LineCap::Flat, "Flat"),
+    (LineCap::Round, "Round"),
+    (LineCap::Square, "Square"),
+];
+
+const ARROW_END_KINDS: [(Option<ArrowKind>, &str); 6] = [
+    (None, "None"),
+    (Some(ArrowKind::Triangle), "Arrow"),
+    (Some(ArrowKind::Arrow), "Open arrow"),
+    (Some(ArrowKind::Stealth), "Stealth arrow"),
+    (Some(ArrowKind::Diamond), "Diamond"),
+    (Some(ArrowKind::Oval), "Oval"),
+];
+
+const ARROW_SIZES: [(ArrowSize, ArrowSize, &str); 9] = [
+    (ArrowSize::Small, ArrowSize::Small, "Small"),
+    (ArrowSize::Small, ArrowSize::Medium, "Narrow · Medium"),
+    (ArrowSize::Small, ArrowSize::Large, "Narrow · Long"),
+    (ArrowSize::Medium, ArrowSize::Small, "Medium · Short"),
+    (ArrowSize::Medium, ArrowSize::Medium, "Medium"),
+    (ArrowSize::Medium, ArrowSize::Large, "Medium · Long"),
+    (ArrowSize::Large, ArrowSize::Small, "Wide · Short"),
+    (ArrowSize::Large, ArrowSize::Medium, "Wide · Medium"),
+    (ArrowSize::Large, ArrowSize::Large, "Large"),
 ];
 
 const COLORS: [(&str, u32); 30] = [
@@ -630,9 +665,11 @@ fn outline_presets(
     let editor = cx.weak_entity();
     ::ui::Button::new("word-shape-outline-presets", "Outline weight presets")
         .debug_selector(|| "word-shape-outline-presets".into())
-        .outline()
         .tip("Outline weight presets")
-        .size(PRESET_WIDTH)
+        .w(PRESET_WIDTH)
+        .h_full()
+        .rounded_none()
+        .rounded_r(::ui::surface::CONTROL)
         .enabled(enabled)
         .child(icon("chevron-down", 12.).text_color(c.muted))
         .choice_menu(move |mut menu, _, _| {
@@ -667,6 +704,150 @@ fn outline_presets(
                         });
                     }),
                 );
+            }
+            menu
+        })
+}
+
+fn compound_label(compound: LineCompound) -> &'static str {
+    COMPOUND_PRESETS
+        .iter()
+        .find(|&&(value, _)| value == compound)
+        .map_or("Single", |&(_, label)| label)
+}
+
+fn compound_sample(compound: LineCompound, ink: Rgba) -> Div {
+    let bands: &[f32] = match compound {
+        LineCompound::Single => &[2.],
+        LineCompound::Double => &[1.5, 1.5],
+        LineCompound::ThickThin => &[3., 1.25],
+        LineCompound::ThinThick => &[1.25, 3.],
+        LineCompound::Triple => &[1., 2.5, 1.],
+    };
+    let gap = if bands.len() >= 3 { px(1.5) } else { px(2.) };
+    col()
+        .flex_none()
+        .w(px(30.))
+        .h(px(14.))
+        .justify_center()
+        .gap(gap)
+        .children(
+            bands
+                .iter()
+                .map(|&height| div().w_full().h(px(height)).bg(ink)),
+        )
+}
+
+fn compound_picker(
+    target: Target,
+    current: LineCompound,
+    restore_color: Option<Rgb>,
+    enabled: bool,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    let label = compound_label(current);
+    let editor = cx.weak_entity();
+    ::ui::Button::new("word-shape-compound", format!("Outline compound, {label}"))
+        .debug_selector(|| "word-shape-compound".into())
+        .outline()
+        .tip("Outline compound type")
+        .w_full()
+        .h(px(32.))
+        .px(px(7.))
+        .gap(px(6.))
+        .justify_between()
+        .enabled(enabled)
+        .child(compound_sample(current, c.fg))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(icon("chevron-down", 12.).text_color(c.muted))
+        .choice_menu(move |mut menu, _, _| {
+            menu = menu.accessibility_label("Outline compound type");
+            for (compound, name) in COMPOUND_PRESETS {
+                let editor = editor.clone();
+                let target = target.clone();
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        row()
+                            .flex_1()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(compound_sample(compound, c.fg))
+                            .child(name)
+                    })
+                    .accessibility_label(name)
+                    .checked(compound == current)
+                    .on_click(move |_, w, cx| {
+                        let command = Paint::Outline.command();
+                        _ = editor.update(cx, |editor, cx| {
+                            if target.matches(editor, command) {
+                                editor.run_word(
+                                    command,
+                                    outline_params(
+                                        json!({"compound": compound.ooxml()}),
+                                        restore_color,
+                                    ),
+                                    w,
+                                    cx,
+                                );
+                            }
+                        });
+                    }),
+                );
+            }
+            menu
+        })
+}
+
+fn cap_label(cap: LineCap) -> &'static str {
+    CAP_PRESETS
+        .iter()
+        .find(|&&(value, _)| value == cap)
+        .map_or("Flat", |&(_, label)| label)
+}
+
+fn cap_picker(
+    target: Target,
+    current: LineCap,
+    restore_color: Option<Rgb>,
+    enabled: bool,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    let label = cap_label(current);
+    let editor = cx.weak_entity();
+    ::ui::Button::new("word-shape-cap", format!("Outline cap, {label}"))
+        .debug_selector(|| "word-shape-cap".into())
+        .outline()
+        .tip("Outline cap type")
+        .w_full()
+        .h(px(32.))
+        .px(px(7.))
+        .gap(px(6.))
+        .justify_between()
+        .enabled(enabled)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(icon("chevron-down", 12.).text_color(c.muted))
+        .choice_menu(move |mut menu, _, _| {
+            menu = menu.accessibility_label("Outline cap type");
+            for (cap, name) in CAP_PRESETS {
+                let editor = editor.clone();
+                let target = target.clone();
+                menu = menu.item(PopupMenuItem::new(name).checked(cap == current).on_click(
+                    move |_, w, cx| {
+                        let command = Paint::Outline.command();
+                        _ = editor.update(cx, |editor, cx| {
+                            if target.matches(editor, command) {
+                                editor.run_word(
+                                    command,
+                                    outline_params(json!({"cap": cap.ooxml()}), restore_color),
+                                    w,
+                                    cx,
+                                );
+                            }
+                        });
+                    },
+                ));
             }
             menu
         })
@@ -890,6 +1071,173 @@ fn arrow_label(start: Option<ArrowKind>, end: Option<ArrowKind>) -> &'static str
         .map_or("Custom", |preset| preset.label)
 }
 
+fn arrow_end_label(kind: Option<ArrowKind>) -> &'static str {
+    ARROW_END_KINDS
+        .iter()
+        .find(|&&(value, _)| value == kind)
+        .map_or("None", |&(_, label)| label)
+}
+
+fn arrow_size_label(style: Option<ArrowStyle>) -> &'static str {
+    let Some(style) = style else {
+        return "Medium";
+    };
+    ARROW_SIZES
+        .iter()
+        .find(|&&(width, length, _)| width == style.width() && length == style.length())
+        .map_or("Medium", |&(_, _, label)| label)
+}
+
+fn arrow_end_param(kind: Option<ArrowKind>, width: ArrowSize, length: ArrowSize) -> Value {
+    match kind {
+        None => json!("none"),
+        Some(kind) => json!({
+            "kind": kind.ooxml(),
+            "width": width.ooxml(),
+            "length": length.ooxml(),
+        }),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct ArrowEnd {
+    id: &'static str,
+    title: &'static str,
+    key: &'static str,
+    is_start: bool,
+    current: Option<ArrowStyle>,
+}
+
+fn arrow_end_picker(
+    end: ArrowEnd,
+    target: Target,
+    restore_color: Option<Rgb>,
+    enabled: bool,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    let current_kind = end.current.map(ArrowStyle::kind);
+    let current_width = end.current.map_or(ArrowSize::Medium, ArrowStyle::width);
+    let current_length = end.current.map_or(ArrowSize::Medium, ArrowStyle::length);
+    let label = arrow_end_label(current_kind);
+    let fg = c.fg;
+    let preview = move |kind| {
+        if end.is_start {
+            arrow_sample(kind, None, fg)
+        } else {
+            arrow_sample(None, kind, fg)
+        }
+    };
+    let editor = cx.weak_entity();
+    ::ui::Button::new(end.id, format!("{}, {label}", end.title))
+        .debug_selector(move || end.id.into())
+        .outline()
+        .tip(end.title)
+        .w_full()
+        .h(px(32.))
+        .px(px(7.))
+        .gap(px(6.))
+        .justify_between()
+        .enabled(enabled)
+        .child(preview(current_kind))
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(icon("chevron-down", 12.).text_color(c.muted))
+        .choice_menu(move |mut menu, _, _| {
+            menu = menu.accessibility_label(end.title);
+            for (kind, name) in ARROW_END_KINDS {
+                let editor = editor.clone();
+                let target = target.clone();
+                menu = menu.item(
+                    PopupMenuItem::element(move |_, _| {
+                        row()
+                            .flex_1()
+                            .gap(px(8.))
+                            .items_center()
+                            .child(preview(kind))
+                            .child(name)
+                    })
+                    .accessibility_label(name)
+                    .checked(kind == current_kind)
+                    .on_click(move |_, w, cx| {
+                        let command = Paint::Outline.command();
+                        _ = editor.update(cx, |editor, cx| {
+                            if target.matches(editor, command) {
+                                let params = json!({
+                                    (end.key): arrow_end_param(kind, current_width, current_length),
+                                });
+                                editor.run_word(
+                                    command,
+                                    outline_params(
+                                        params,
+                                        kind.is_some().then_some(restore_color).flatten(),
+                                    ),
+                                    w,
+                                    cx,
+                                );
+                            }
+                        });
+                    }),
+                );
+            }
+            menu
+        })
+}
+
+fn arrow_size_picker(
+    end: ArrowEnd,
+    target: Target,
+    restore_color: Option<Rgb>,
+    enabled: bool,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> impl IntoElement {
+    let label = arrow_size_label(end.current);
+    let editor = cx.weak_entity();
+    let active = enabled && end.current.is_some();
+    ::ui::Button::new(end.id, format!("{}, {label}", end.title))
+        .debug_selector(move || end.id.into())
+        .outline()
+        .tip(end.title)
+        .w_full()
+        .h(px(32.))
+        .px(px(7.))
+        .gap(px(6.))
+        .justify_between()
+        .enabled(active)
+        .child(div().flex_1().min_w_0().truncate().child(label))
+        .child(icon("chevron-down", 12.).text_color(c.muted))
+        .choice_menu(move |mut menu, _, _| {
+            menu = menu.accessibility_label(end.title);
+            let Some(style) = end.current else {
+                return menu;
+            };
+            for (width, length, name) in ARROW_SIZES {
+                let editor = editor.clone();
+                let target = target.clone();
+                let checked = style.width() == width && style.length() == length;
+                menu = menu.item(PopupMenuItem::new(name).checked(checked).on_click(
+                    move |_, w, cx| {
+                        let command = Paint::Outline.command();
+                        _ = editor.update(cx, |editor, cx| {
+                            if target.matches(editor, command) {
+                                let params = json!({
+                                    (end.key): arrow_end_param(Some(style.kind()), width, length),
+                                });
+                                editor.run_word(
+                                    command,
+                                    outline_params(params, restore_color),
+                                    w,
+                                    cx,
+                                );
+                            }
+                        });
+                    },
+                ));
+            }
+            menu
+        })
+}
+
 fn arrow_picker(
     target: Target,
     current_start: Option<ArrowKind>,
@@ -983,7 +1331,7 @@ impl WordTab {
         &self,
         c: Colors,
         cx: &Context<Editor>,
-        weight: Div,
+        weight: ::ui::NumberControl,
         opacity: Option<Div>,
         tab: Option<WordId>,
     ) -> Div {
@@ -1033,8 +1381,10 @@ impl WordTab {
         });
         let has_interior = skaf_docs::placement::shape_has_interior(object);
         let supports_arrows = self.selection_supports_arrows(object);
-        let current_start_arrow = extra.arrow_start.then_some(extra.start_style.kind());
-        let current_end_arrow = extra.arrow_end.then_some(extra.end_style.kind());
+        let current_start_style = extra.arrow_start.then_some(extra.start_style);
+        let current_end_style = extra.arrow_end.then_some(extra.end_style);
+        let current_start_arrow = current_start_style.map(ArrowStyle::kind);
+        let current_end_arrow = current_end_style.map(ArrowStyle::kind);
         let toggle = |id, label, key: &'static str, active, default_value: serde_json::Value| {
             let target = target.clone();
             ::ui::Checkbox::new(
@@ -1101,29 +1451,65 @@ impl WordTab {
                     ))),
             )
             .child(
-                row().pr(px(6.)).child(property_label("Weight")).child(
-                    row()
-                        .w(CONTROL_WIDTH + px(6.))
-                        .items_center()
-                        .child(weight.flex_1())
-                        .child(outline_presets(
-                            target.clone(),
-                            *stroke_width,
-                            restore_outline,
-                            outline_enabled,
-                            c,
-                            cx,
-                        )),
-                ),
+                row()
+                    .gap(px(6.))
+                    .pr(px(6.))
+                    .child(property_label("Weight"))
+                    .child(
+                        div().w(CONTROL_WIDTH).min_w_0().child(
+                            weight
+                                .trailing(outline_presets(
+                                    target.clone(),
+                                    *stroke_width,
+                                    restore_outline,
+                                    outline_enabled,
+                                    c,
+                                    cx,
+                                ))
+                                .build()
+                                .mx(px(-::ui::FIELD_GUTTER))
+                                .debug_selector(|| "word-shape-weight".into()),
+                        ),
+                    ),
             )
             .child(
                 row()
+                    .gap(px(6.))
+                    .pr(px(6.))
+                    .child(property_label("Compound"))
+                    .child(div().w(CONTROL_WIDTH).min_w_0().child(compound_picker(
+                        target.clone(),
+                        extra.compound,
+                        restore_outline,
+                        outline_enabled,
+                        c,
+                        cx,
+                    ))),
+            )
+            .child(
+                row()
+                    .pt(px(6.))
                     .gap(px(6.))
                     .pr(px(6.))
                     .child(property_label("Dashes"))
                     .child(div().w(CONTROL_WIDTH).min_w_0().child(dash_picker(
                         target.clone(),
                         extra.dash.clone(),
+                        extra.cap,
+                        restore_outline,
+                        outline_enabled,
+                        c,
+                        cx,
+                    ))),
+            )
+            .child(
+                row()
+                    .pt(px(6.))
+                    .gap(px(6.))
+                    .pr(px(6.))
+                    .child(property_label("Cap"))
+                    .child(div().w(CONTROL_WIDTH).min_w_0().child(cap_picker(
+                        target.clone(),
                         extra.cap,
                         restore_outline,
                         outline_enabled,
@@ -1142,6 +1528,90 @@ impl WordTab {
                             target.clone(),
                             current_start_arrow,
                             current_end_arrow,
+                            restore_outline,
+                            outline_enabled,
+                            c,
+                            cx,
+                        ))),
+                )
+                .child(
+                    row()
+                        .pt(px(6.))
+                        .gap(px(6.))
+                        .pr(px(6.))
+                        .child(property_label("Begin arrow"))
+                        .child(div().w(CONTROL_WIDTH).min_w_0().child(arrow_end_picker(
+                            ArrowEnd {
+                                id: "word-shape-begin-arrow",
+                                title: "Begin arrow type",
+                                key: "startArrow",
+                                is_start: true,
+                                current: current_start_style,
+                            },
+                            target.clone(),
+                            restore_outline,
+                            outline_enabled,
+                            c,
+                            cx,
+                        ))),
+                )
+                .child(
+                    row()
+                        .pt(px(6.))
+                        .gap(px(6.))
+                        .pr(px(6.))
+                        .child(property_label("Begin size"))
+                        .child(div().w(CONTROL_WIDTH).min_w_0().child(arrow_size_picker(
+                            ArrowEnd {
+                                id: "word-shape-begin-arrow-size",
+                                title: "Begin arrow size",
+                                key: "startArrow",
+                                is_start: true,
+                                current: current_start_style,
+                            },
+                            target.clone(),
+                            restore_outline,
+                            outline_enabled,
+                            c,
+                            cx,
+                        ))),
+                )
+                .child(
+                    row()
+                        .pt(px(6.))
+                        .gap(px(6.))
+                        .pr(px(6.))
+                        .child(property_label("End arrow"))
+                        .child(div().w(CONTROL_WIDTH).min_w_0().child(arrow_end_picker(
+                            ArrowEnd {
+                                id: "word-shape-end-arrow",
+                                title: "End arrow type",
+                                key: "endArrow",
+                                is_start: false,
+                                current: current_end_style,
+                            },
+                            target.clone(),
+                            restore_outline,
+                            outline_enabled,
+                            c,
+                            cx,
+                        ))),
+                )
+                .child(
+                    row()
+                        .pt(px(6.))
+                        .gap(px(6.))
+                        .pr(px(6.))
+                        .child(property_label("End size"))
+                        .child(div().w(CONTROL_WIDTH).min_w_0().child(arrow_size_picker(
+                            ArrowEnd {
+                                id: "word-shape-end-arrow-size",
+                                title: "End arrow size",
+                                key: "endArrow",
+                                is_start: false,
+                                current: current_end_style,
+                            },
+                            target.clone(),
                             restore_outline,
                             outline_enabled,
                             c,
@@ -1191,7 +1661,9 @@ impl WordTab {
 #[cfg(test)]
 mod tests {
     use super::{
-        ArrowKind, DEFAULT_OUTLINE, LineCap, LineDash, arrow_label, dash_face, outline_params,
+        ArrowKind, ArrowSize, ArrowStyle, DEFAULT_OUTLINE, LineCap, LineCompound, LineDash,
+        arrow_end_label, arrow_end_param, arrow_label, arrow_size_label, cap_label, compound_label,
+        dash_face, outline_params,
     };
     use serde_json::json;
 
@@ -1235,6 +1707,35 @@ mod tests {
         assert_eq!(
             outline_params(json!({"width": 2.25}), None),
             json!({"width": 2.25})
+        );
+    }
+
+    #[test]
+    fn compound_cap_and_arrow_end_helpers_match_word_options() {
+        assert_eq!(compound_label(LineCompound::Single), "Single");
+        assert_eq!(compound_label(LineCompound::ThickThin), "Thick thin");
+        assert_eq!(compound_label(LineCompound::Triple), "Triple");
+        assert_eq!(cap_label(LineCap::Flat), "Flat");
+        assert_eq!(cap_label(LineCap::Round), "Round");
+        assert_eq!(cap_label(LineCap::Square), "Square");
+        assert_eq!(arrow_end_label(None), "None");
+        assert_eq!(arrow_end_label(Some(ArrowKind::Stealth)), "Stealth arrow");
+        assert_eq!(arrow_size_label(None), "Medium");
+        assert_eq!(
+            arrow_size_label(Some(ArrowStyle::new(
+                ArrowKind::Triangle,
+                ArrowSize::Large,
+                ArrowSize::Small
+            ))),
+            "Wide · Short"
+        );
+        assert_eq!(
+            arrow_end_param(None, ArrowSize::Large, ArrowSize::Large),
+            json!("none")
+        );
+        assert_eq!(
+            arrow_end_param(Some(ArrowKind::Oval), ArrowSize::Small, ArrowSize::Large),
+            json!({"kind": "oval", "width": "sm", "length": "lg"})
         );
     }
 }

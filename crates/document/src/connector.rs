@@ -259,6 +259,14 @@ impl ArrowStyle {
         self.tip
     }
 
+    pub const fn width(self) -> ArrowSize {
+        self.dimensions[1]
+    }
+
+    pub const fn length(self) -> ArrowSize {
+        self.dimensions[0]
+    }
+
     pub fn attributes(self) -> [(&'static str, &'static str); 3] {
         let [length, width] = self.dimensions;
         [("type", self.tip.ooxml()), ("w", width.ooxml()), ("len", length.ooxml())]

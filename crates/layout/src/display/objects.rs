@@ -477,14 +477,24 @@ fn line_draws(
             }
         }
         shorten_ends(&mut segs, ends);
-        out.push(Draw::Path {
-            segs,
-            fill: None,
-            stroke,
-            stroke_width: draw_width,
-            dash: extra.dash.pattern_with_cap(draw_width, extra.cap),
-            cap: extra.cap,
-        });
+        let straight = match segs.as_slice() {
+            [a @ PathSeg::Move(..), b @ PathSeg::Line(..)] => Some([*a, *b]),
+            _ => None,
+        };
+        if extra.compound.is_single()
+            || stroke.is_none()
+            || !effects.is_empty()
+            || !straight.is_some_and(|line| compound_line(line, stroke, draw_width, extra, out))
+        {
+            out.push(Draw::Path {
+                segs,
+                fill: None,
+                stroke,
+                stroke_width: draw_width,
+                dash: extra.dash.pattern_with_cap(draw_width, extra.cap),
+                cap: extra.cap,
+            });
+        }
     } else {
         let (a, b) = (tips[0].0, tips[1].0);
         let mut line = [PathSeg::Move(a.0, a.1), PathSeg::Line(b.0, b.1)];

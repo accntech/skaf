@@ -238,7 +238,7 @@ fn parse_arrow_end(value: &Value, key: &str) -> Result<Option<document::connecto
 
 pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
     use document::{
-        connector::{ArrowStyle, LineCap, supports_arrows},
+        connector::{ArrowStyle, LineCap, LineCompound, supports_arrows},
         line_dash::LineDash,
     };
 
@@ -253,6 +253,15 @@ pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
         })
         .transpose()?;
     let width = p::f32(args, "width").map(|width| width.clamp(0., 72.));
+    let compound = args
+        .get("compound")
+        .map(|value| {
+            let label = value
+                .as_str()
+                .ok_or_else(|| CmdError::Params("Choose sng, dbl, thickThin, thinThick or tri for `compound`.".into()))?;
+            LineCompound::from_ooxml(label).ok_or_else(|| CmdError::Params(format!("unknown `compound` style `{label}`")))
+        })
+        .transpose()?;
     let dash = args
         .get("dash")
         .map(|value| {
@@ -309,6 +318,9 @@ pub(super) fn shape_outline(editor: &mut Session, args: &Value) -> CmdResult {
                 }
                 if let Some(width) = width {
                     *stroke_width = width;
+                }
+                if let Some(compound) = compound {
+                    extra.compound = compound;
                 }
                 if let Some(dash) = &dash {
                     extra.dash.clone_from(dash);

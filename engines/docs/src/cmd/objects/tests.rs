@@ -1813,6 +1813,37 @@ mod formatting {
     }
 
     #[test]
+    fn shape_outline_sets_compound_line_styles_and_round_trips_docx() {
+        use document::connector::LineCompound;
+
+        let mut ed = Editor::with_text("");
+        ed.do_("insert.shape", json!({"kind":"line","width":120,"height":0}));
+        for (token, expected) in [
+            ("sng", LineCompound::Single),
+            ("dbl", LineCompound::Double),
+            ("thickThin", LineCompound::ThickThin),
+            ("thinThick", LineCompound::ThinThick),
+            ("tri", LineCompound::Triple),
+        ] {
+            ed.do_("shape.outline", json!({"compound": token}));
+            let InlineObject::Shape { extra, .. } = &all_objects(&ed)[0].1 else {
+                panic!("expected shape");
+            };
+            assert_eq!(extra.compound, expected);
+        }
+        for bad in [json!({"compound": "quad"}), json!({"compound": 2})] {
+            assert!(matches!(ed.run("shape.outline", &bad), Err(CmdError::Params(_))), "{bad}");
+        }
+        let bytes = crate::io::save_bytes("compound.docx", &ed.doc).unwrap();
+        let mut reopened = Editor::with_text("");
+        reopened.do_("file.open", json!({"path":"compound.docx","data":crate::cmd::insert::base64_encode(&bytes)}));
+        let InlineObject::Shape { extra, .. } = &all_objects(&reopened)[0].1 else {
+            panic!("expected shape");
+        };
+        assert_eq!(extra.compound, LineCompound::Triple);
+    }
+
+    #[test]
     fn mixed_selections_route_shape_and_picture_commands_to_compatible_members() {
         let mut ed = Editor::with_text("");
         ed.picture(60.0);

@@ -1206,7 +1206,23 @@ impl Editor {
                 }),
             ))
             .when(shape, |body| {
-                let weight = entry(SHAPE_WEIGHT, "word-shape-weight", "Outline width");
+                let weight_input = &form.fields[SHAPE_WEIGHT].input;
+                let weight_text = weight_input.read(cx).value();
+                let weight_invalid = weight_text.as_str() != form.fields[SHAPE_WEIGHT].original
+                    && form.fields[SHAPE_WEIGHT]
+                        .property
+                        .parse(&weight_text, form)
+                        .is_none();
+                let weight_enabled =
+                    tab.command_enabled(form.fields[SHAPE_WEIGHT].property.command(form.chart));
+                let weight_state = weight_input.clone();
+                let weight = ::ui::NumberControl::new(weight_input, "Outline width", "pt")
+                    .invalid(weight_invalid)
+                    .enabled(weight_enabled)
+                    .height(px(32.))
+                    .on_step(cx.listener(move |editor, direction: &f64, w, cx| {
+                        editor.step_picture_field(SHAPE_WEIGHT, &weight_state, *direction, w, cx);
+                    }));
                 let opacity = form.opacity_slider.as_ref().map(|slider| {
                     row()
                         .gap(px(4.))
@@ -1224,7 +1240,7 @@ impl Editor {
                                 ),
                         )
                         .child(
-                            entry(SHAPE_OPACITY, "word-shape-opacity", "Fill opacity").w(px(102.)),
+                            entry(SHAPE_OPACITY, "word-shape-opacity", "Fill opacity").w(px(90.)),
                         )
                 });
                 body.child(section(

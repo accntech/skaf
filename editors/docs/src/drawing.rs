@@ -868,8 +868,12 @@ fn match_style(session: &mut Session, params: &Value) -> CmdResult {
         ) => {
             let (key_fill, key_stroke, key_width, key_effects) =
                 (fill.clone(), *stroke, *stroke_width, *effects);
-            let (key_dash, key_cap, key_outline) =
-                (extra.dash.clone(), extra.cap, extra.outline_fill.clone());
+            let (key_dash, key_compound, key_cap, key_outline) = (
+                extra.dash.clone(),
+                extra.compound,
+                extra.cap,
+                extra.outline_fill.clone(),
+            );
             let key_arrows = crate::doc::connector::supports_arrows(key_object).then_some((
                 extra.arrow_start,
                 extra.arrow_end,
@@ -893,6 +897,7 @@ fn match_style(session: &mut Session, params: &Value) -> CmdResult {
                         *stroke = key_stroke;
                         *stroke_width = key_width;
                         extra.dash.clone_from(&key_dash);
+                        extra.compound = key_compound;
                         extra.cap = key_cap;
                         extra.outline_fill.clone_from(&key_outline);
                         if can_arrow && let Some((start, end, start_style, end_style)) = key_arrows
