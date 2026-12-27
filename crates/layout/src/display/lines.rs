@@ -16,7 +16,7 @@ use crate::{
     para::{ClKind, Cluster, Line, LineEnd, ParaLayout, StyleRun},
 };
 use document::{
-    Document, InlineObject, Paragraph, Path, StoryRef,
+    Document, InlineObject, Paragraph, Path, Pos, StoryRef,
     graphic::PathSeg,
     para::ShapeKind,
     props::{Border, Rgb, TextColor, Underline},
@@ -35,6 +35,7 @@ pub(super) struct LineRender<'a, 'authors, 'author_doc> {
     pub origin: (f32, f32),
     pub opts: &'a DisplayOptions,
     pub authors: &'authors Authors<'author_doc>,
+    pub comments: &'a [Range<Pos>],
     pub alpha: f32,
     pub down: bool,
 }
@@ -101,7 +102,6 @@ pub(super) fn lines(pass: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
         StoryRef::Body => None,
         StoryRef(Some(part)) => pass.doc.parts.get(&part).and_then(|part| part.body.auto_color),
     };
-    let comments = annotations::comment_intervals(paragraph.filter(|_| pass.opts.markup && pass.opts.revisions.comments));
     let issue_max_end: Vec<_> = pass
         .pl
         .issues
@@ -114,7 +114,7 @@ pub(super) fn lines(pass: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
     for (index, line) in rows.iter().enumerate() {
         let top = pass.origin.1 + (line.top - origin.top);
         let row = Row { pass: &pass, paragraph, line, number: first + index, baseline: top + (line.baseline - line.top), top, auto_color };
-        annotations::comments(&row, &comments, out);
+        annotations::comments(&row, out);
         annotations::backgrounds(&row, out);
         text::marker(&row, out);
         text::glyphs(&row, out);

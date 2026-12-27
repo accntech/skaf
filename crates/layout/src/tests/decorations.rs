@@ -25,6 +25,59 @@ fn near(measured: f32, expected: f32) {
     assert!((measured - expected).abs() < 0.01, "{measured} vs {expected}");
 }
 
+fn comment_highlights(doc: &Document, view: &DocLayout) -> Vec<Rect> {
+    view.pages
+        .iter()
+        .flat_map(|page| display::page_layers(doc, page, &Default::default()))
+        .flat_map(|(_, draws)| draws)
+        .filter_map(|draw| match draw {
+            display::Draw::Fill { rect, color: Rgb(239, 227, 247), .. } => Some(rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_point_comment_does_not_highlight_preceding_text() {
+    let mut doc = Document::from_text("Earlier text. Later text.");
+    doc.comments.insert(1, document::Comment::default());
+    doc.insert_object(&Pos::body(0, 14), InlineObject::CommentEnd { id: 1 }, &Default::default()).unwrap();
+    assert!(comment_highlights(&doc, &lay(&doc)).is_empty());
+}
+
+#[test]
+fn comment_highlights_follow_overlapping_ranges_across_paragraphs_and_pages() {
+    let mut doc = Document::from_text("Before Start text\nMiddle paragraph\nEnd text After");
+    doc.para_mut(StoryRef::Body, &Path::top(1)).unwrap().props.page_break_before = Some(true);
+    for id in 1..=3 {
+        doc.comments.insert(id, document::Comment::default());
+    }
+    // A point comment and the end of the shorter range both fall inside the longer range.
+    for (block, off, marker) in [
+        (2, 8, InlineObject::CommentEnd { id: 1 }),
+        (0, 15, InlineObject::CommentEnd { id: 2 }),
+        (0, 13, InlineObject::CommentEnd { id: 3 }),
+        (0, 9, InlineObject::CommentStart { id: 2 }),
+        (0, 7, InlineObject::CommentStart { id: 1 }),
+    ] {
+        doc.insert_object(&Pos::body(block, off), marker, &Default::default()).unwrap();
+    }
+    let view = lay(&doc);
+    assert_eq!(view.pages.len(), 2);
+    let marks = comment_highlights(&doc, &view);
+    assert_eq!(marks.len(), 3);
+    for (block, rect) in marks.into_iter().enumerate() {
+        let para = doc.para_at(&Pos::body(block, 0)).unwrap();
+        let start = if block == 0 { para.text.find("St").unwrap() } else { 0 };
+        let end = if block == 2 { 8 } else { para.len() };
+        let left = view.caret(&Pos::body(block, start)).unwrap();
+        let right = view.caret(&Pos::body(block, end)).unwrap();
+        near(rect.x, left.x);
+        near(rect.right(), right.x);
+        near(rect.y, left.top);
+    }
+}
+
 #[test]
 fn character_border_edges_close_around_the_decorated_run() {
     crate::test_fonts();

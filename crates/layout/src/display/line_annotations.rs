@@ -1,42 +1,18 @@
 use super::*;
 use document::props::{Shading, ShadingPattern};
 
-pub(super) struct CommentRanges {
-    ends: Vec<(usize, usize)>,
-    ordered: bool,
-}
-
-pub(super) fn comment_intervals(p: Option<&Paragraph>) -> CommentRanges {
-    let mut opened = None;
-    let mut ends = Vec::new();
-    if let Some(p) = p {
-        for (offset, object) in p.objects_with_offsets() {
-            match object {
-                InlineObject::CommentStart { .. } => {
-                    opened.get_or_insert(offset);
-                }
-                InlineObject::CommentEnd { .. } => ends.push((opened.take().unwrap_or_default(), offset)),
-                _ => {}
-            }
-        }
-        if let Some(last) = opened {
-            ends.push((last, p.len()));
-        }
-    }
-    let ordered = ends.is_sorted_by_key(|&(start, _)| start);
-    CommentRanges { ends, ordered }
-}
-
-pub(super) fn comments(row: &Row<'_, '_, '_, '_>, ranges: &CommentRanges, out: &mut Vec<Draw>) {
+pub(super) fn comments(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
     let line = row.line;
-    let from = ranges.ends.partition_point(|&(_, end)| end <= line.start);
-    let relevant = &ranges.ends[from..];
-    let count = if ranges.ordered { relevant.partition_point(|&(start, _)| start < line.stop) } else { relevant.len() };
-    for &(start, end) in &relevant[..count] {
-        if start >= line.stop {
+    let path = row.pass.path;
+    let ranges = row.pass.comments;
+    let first = ranges.partition_point(|range| (&range.end.path, range.end.off) <= (path, line.start));
+    for range in ranges[first..].iter().take_while(|range| (&range.start.path, range.start.off) < (path, line.stop)) {
+        let start = if &range.start.path == path { range.start.off.max(line.start) } else { line.start };
+        let end = if &range.end.path == path { range.end.off.min(line.stop) } else { line.stop };
+        if start >= end {
             continue;
         }
-        for (left, right) in row.layout().x_spans(row.number, start.max(line.start), end.min(line.stop)) {
+        for (left, right) in row.layout().x_spans(row.number, start, end) {
             if right > left {
                 out.push(Draw::Fill {
                     rect: row.rect((row.x() + left, row.x() + right)),

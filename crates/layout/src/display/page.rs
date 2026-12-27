@@ -9,7 +9,7 @@ use super::objects::{ShapeLook, effects_in, graphic_draws, object_draws, shape_d
 use super::options::{DisplayOptions, Hidden};
 use super::paint::Stroke;
 use super::{Border, BorderStyle, ChangeBar, Document, Draw, InlineObject, Rect, Rgb, Spin, StoryRef, TextDirection, Underline};
-use crate::{Page, Placed, para::LineEnd};
+use crate::{CommentRanges, Page, Placed, para::LineEnd};
 
 /// Shared colour for both ends of a tracked move.
 pub const MOVE_COLOR: Rgb = Rgb(26, 127, 55);
@@ -38,17 +38,21 @@ pub fn page_display(doc: &Document, page: &Page, opts: &DisplayOptions) -> Vec<D
     let authors = Authors::new(doc);
     let mut drawing = Vec::new();
     for (body, items) in [(false, page.header.as_slice()), (false, page.footer.as_slice()), (true, page.items.as_slice())] {
-        let painter = Painter { doc, authors: &authors, opts, alpha: opacity(opts, body) };
+        let painter = Painter { doc, authors: &authors, opts, alpha: opacity(opts, body), comments: page.comment_ranges.as_deref() };
         painter.story(items, &mut drawing);
     }
-    Painter { doc, authors: &authors, opts, alpha: opacity(opts, true) }.change_bars(page, &page.items, &mut drawing);
+    Painter { doc, authors: &authors, opts, alpha: opacity(opts, true), comments: page.comment_ranges.as_deref() }.change_bars(
+        page,
+        &page.items,
+        &mut drawing,
+    );
     drawing
 }
 
 /// Each layer is drawn at full opacity so compositing does not darken overlapping borders.
 pub fn page_layers(doc: &Document, page: &Page, opts: &DisplayOptions) -> [(f32, Vec<Draw>); 2] {
     let authors = Authors::new(doc);
-    let painter = Painter { doc, authors: &authors, opts, alpha: 1.0 };
+    let painter = Painter { doc, authors: &authors, opts, alpha: 1.0, comments: page.comment_ranges.as_deref() };
     let [mut margins, mut body] = std::array::from_fn(|_| Vec::new());
     for part in [&page.header, &page.footer] {
         painter.story(part, &mut margins);
@@ -90,7 +94,8 @@ impl<'a> ItemDisplay<'a> {
 
     pub fn draws(&self, placed: &Placed, opts: &DisplayOptions) -> Vec<Draw> {
         let mut output = Vec::new();
-        let painter = Painter { doc: self.doc, authors: &self.authors, opts, alpha: opacity(opts, true) };
+        let painter =
+            Painter { doc: self.doc, authors: &self.authors, opts, alpha: opacity(opts, true), comments: self.page.comment_ranges.as_deref() };
         if let Some(warp) = self.warps.for_line(placed) {
             if warp.lines.first().is_some_and(|first| std::ptr::eq(*first, placed)) {
                 painter.warp(warp.frame, warp.transform, warp.lines.iter().copied(), &mut output);
@@ -117,7 +122,7 @@ pub fn object_display(doc: &Document, page: &Page, object: &InlineObject, rect: 
     object_draws(object, rect, Spin::default(), 1.0, opts, None, &mut output);
     let Some(story) = text_box else { return output };
     let authors = Authors::new(doc);
-    let painter = Painter { doc, authors: &authors, opts, alpha: 1.0 };
+    let painter = Painter { doc, authors: &authors, opts, alpha: 1.0, comments: page.comment_ranges.as_deref() };
     for part in [&page.items, &page.header, &page.footer] {
         let matching = || part.iter().filter(|placed| text_story(placed) == Some(story));
         let selected = find_warps(doc, part).into_iter().find(|warp| warp.story == story);
@@ -137,6 +142,7 @@ struct Painter<'a, 'authors> {
     authors: &'authors Authors<'a>,
     opts: &'a DisplayOptions,
     alpha: f32,
+    comments: Option<&'a CommentRanges>,
 }
 
 impl Painter<'_, '_> {
@@ -519,6 +525,10 @@ impl Painter<'_, '_> {
                     origin: if is_turned { (0.0, 0.0) } else { (*x, *y) },
                     opts: self.opts,
                     authors: self.authors,
+                    comments: self
+                        .comments
+                        .filter(|_| self.opts.markup && self.opts.revisions.comments)
+                        .map_or(&[], |ranges| ranges.in_story(*story)),
                     alpha,
                     down,
                 };

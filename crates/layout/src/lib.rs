@@ -49,6 +49,7 @@ pub mod wordart;
 
 // Output, diagnostics and editor navigation.
 pub mod balloons;
+mod comment_ranges;
 pub mod display;
 pub mod hit;
 mod metafile;
@@ -58,6 +59,7 @@ mod substituted;
 
 pub use self::{
     cache::LayoutCache,
+    comment_ranges::CommentRanges,
     fields::FieldCtx,
     floats::{is_floating, shape_figure_alt},
     hit::VisualStep,
@@ -111,6 +113,8 @@ pub struct Page {
     pub reading: Vec<usize>,
     pub float_tables: Vec<Path>,
     pub sect_frames: Vec<(usize, Arc<SectionProps>)>,
+    /// Document-wide comment ranges shared by all pages in the layout.
+    pub comment_ranges: Option<Arc<CommentRanges>>,
 }
 
 #[derive(Default, Debug, Clone)]
@@ -212,6 +216,12 @@ pub fn layout(doc: &Document, cache: &mut LayoutCache, options: &LayoutOptions) 
                 remaining.chains -= 1;
                 remaining.restart_numbers();
                 continue;
+            }
+        }
+        if !doc.comments.is_empty() {
+            let ranges = Arc::new(CommentRanges::new(doc));
+            for page in &mut candidate.pages {
+                page.comment_ranges = Some(Arc::clone(&ranges));
             }
         }
         candidate.ms = now_ms() - started;
