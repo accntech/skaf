@@ -179,6 +179,9 @@ impl Editor {
                 .placeholder(placeholder)
                 .default_value(text)
         });
+        if !matches!(pending, Pending::QrCode(_)) {
+            crate::autocorrect::attach(&input, w, cx);
+        }
         cx.subscribe(&input, |editor, input, event, cx| {
             if matches!(event, InputEvent::Change)
                 && let Some(draft) = &mut editor.comment

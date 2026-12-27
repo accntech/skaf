@@ -51,6 +51,7 @@ pub use skaf_docs_engine::{
         },
         table::selected_cells,
         table_draw, table_mouse, table_resize,
+        tools::plain_autocorrect,
     },
     doc, layout, paper_name, parse_measure, render,
 };

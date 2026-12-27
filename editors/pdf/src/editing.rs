@@ -70,6 +70,7 @@ impl Paper {
 pub(crate) struct Settings {
     pub paper: Paper,
     pub landscape: bool,
+    pub autocorrect: bool,
     pub remember_markup_styles: bool,
     pub(crate) markup_styles: BTreeMap<String, SavedAppearance>,
 }
@@ -79,6 +80,7 @@ impl Default for Settings {
         Self {
             paper: Paper::default(),
             landscape: false,
+            autocorrect: true,
             remember_markup_styles: true,
             markup_styles: BTreeMap::new(),
         }
@@ -86,6 +88,13 @@ impl Default for Settings {
 }
 
 impl Settings {
+    pub(crate) fn apply_autocorrect(&self, session: &mut skaf_docs::Session) {
+        let options = &mut session.prefs.autocorrect;
+        options.replace_text = self.autocorrect;
+        options.bullets = self.autocorrect;
+        options.numbering = self.autocorrect;
+    }
+
     pub(crate) fn clear_markup_styles(&mut self) {
         self.markup_styles.clear();
     }

@@ -148,6 +148,13 @@ impl PanelView<'_> {
         col()
             .flex_none()
             .child(self.group(
+                "Typing",
+                [self.toggle("Auto correct", p.editing.autocorrect, |p, v| {
+                    p.editing.autocorrect = v
+                })],
+            ))
+            .child(self.hint("Also starts bulleted and numbered lists as you type in Docs."))
+            .child(self.group(
                 "Annotations",
                 [
                     self.field("Comment author", &self.setup.author, None),

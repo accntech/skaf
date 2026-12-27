@@ -326,6 +326,7 @@ impl Editor {
                 .rows(3)
                 .default_value(previous.clone())
         });
+        crate::autocorrect::attach(&input, w, cx);
         let observer = cx.subscribe_in(&input, w, |editor, field, ev: &InputEvent, w, cx| {
             let Some(Draft::Text(d)) = editor.content.draft.as_mut() else {
                 return;

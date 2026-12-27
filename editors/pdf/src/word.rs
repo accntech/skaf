@@ -260,6 +260,7 @@ impl Editor {
         self.words.next += 1;
         let id = WordId(self.words.next);
         let mut session = skaf_docs::editor_session(doc);
+        self.prefs.editing.apply_autocorrect(&mut session);
         session.author = self.prefs.annotation_author().to_owned();
         let view = self
             .prefs
@@ -302,6 +303,7 @@ impl Editor {
                 .rows(2)
                 .placeholder("Add a comment…")
         });
+        crate::autocorrect::attach(&inspector_comment, w, cx);
         cx.subscribe_in(&inspector_comment, w, move |this, _field, event, w, cx| {
             if this.words.active == Some(id) {
                 match event {

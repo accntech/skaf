@@ -490,6 +490,12 @@ impl DocLayout {
         selection::pieces(self, pos.story, &pos.path, page_hint).first().map(|(_, f)| &f.text.rp)
     }
 
+    /// Return the generated list label at this paragraph, if it has one.
+    pub fn paragraph_label_at(&self, pos: &Pos, page_hint: usize) -> Option<&str> {
+        let (_, fragment, _, _) = self.line_fragment(pos, page_hint)?;
+        Some(&fragment.text.label.as_ref()?.text)
+    }
+
     pub fn caret(&self, pos: &Pos) -> Option<Caret> {
         self.caret_on(pos, 0)
     }

@@ -244,6 +244,35 @@ fn substitution(prefs: &AutoCorrectPrefs, word: &str, english: bool, keep: bool)
     }
 }
 
+fn phrase_substitution(prefs: &AutoCorrectPrefs, prefix: &str, word_start: usize) -> Option<(usize, String)> {
+    // The English defaults contain phrases of up to three words. Try the
+    // longest match first, without walking the entire paragraph.
+    let before_word = prefix[..word_start].strip_suffix(' ')?;
+    let mut prior = before_word.rsplitn(3, char::is_whitespace);
+    let first = prior.next().filter(|word| !word.is_empty())?;
+    let two_words = before_word.len() - first.len();
+    if let Some(second) = prior.next().filter(|word| !word.is_empty()) {
+        let separator = prefix[..two_words].chars().next_back()?;
+        let three_words = two_words - separator.len_utf8() - second.len();
+        if let Some(replacement) = prefs.replacement(&prefix[three_words..]) {
+            return Some((three_words, replacement));
+        }
+    }
+    prefs.replacement(&prefix[two_words..]).map(|replacement| (two_words, replacement))
+}
+
+/// Find a built-in English replacement immediately before a separator in a plain-text field.
+pub fn plain_autocorrect(prefix: &str) -> Option<(usize, String)> {
+    let word = prefix.rsplit(char::is_whitespace).next()?;
+    if word.is_empty() {
+        return None;
+    }
+    let start = prefix.len() - word.len();
+    let prefs = AutoCorrectPrefs::default();
+    phrase_substitution(&prefs, prefix, start)
+        .or_else(|| substitution(&prefs, word, true, false).map(|(offset, value)| (start + offset, value)))
+}
+
 fn ordinal(word: &str) -> bool {
     let Some((digits, suffix)) = word.split_at_checked(word.len().saturating_sub(2)) else { return false };
     if !(1..=9).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
@@ -328,10 +357,10 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
     if token.is_empty() {
         return Ok(());
     }
-    let boundary = prefix.len() - token.len();
+    let mut boundary = prefix.len() - token.len();
     let unpaired =
         s.prefs.autocorrect.bold_italic && token.len() > 1 && token.starts_with(['_', '*']) && !token.as_bytes()[1..].contains(&token.as_bytes()[0]);
-    let start = boundary + usize::from(unpaired);
+    let mut start = boundary + usize::from(unpaired);
     let language = s.doc.styles.resolve_char(para.props.style.as_deref(), para.props_of_char(start)).lang;
     let tag = language.as_deref().or(s.editing_lang.as_deref());
     let turkic = is_turkic(tag);
@@ -341,13 +370,33 @@ pub fn autocorrect_word(s: &mut Session, on_enter: bool) -> Result<(), CmdError>
         apply_case_edit(s, &mut at, start, edit, turkic)?;
     }
     let prefs = &s.prefs.autocorrect;
-    let Some(token) = s.doc.para_at(&at).and_then(|p| p.text.get(start..at.off - trigger)) else { return Ok(()) };
+    let Some(para) = s.doc.para_at(&at) else { return Ok(()) };
+    let Some(prefix) = para.text.get(..at.off - trigger) else { return Ok(()) };
+    let token = &prefix[start..];
     let skip = AutoCap::take_backspaced_pronoun(&mut s.autocap, english, token, &at, start);
-    let replace_with = substitution(prefs, token, english, skip);
+    let phrase = if english && prefs.replace_text && !skip && !unpaired {
+        phrase_substitution(prefs, prefix, start).filter(|(begin, _)| {
+            let style = para.props_of_char(*begin);
+            !prefix[*begin..].contains(OBJ)
+                && para
+                    .run_ranges()
+                    .take_while(|(range, _)| range.start < prefix.len())
+                    .all(|(range, props)| range.end <= *begin || props == style)
+        })
+    } else {
+        None
+    };
+    let replace_with = if let Some((begin, replacement)) = phrase {
+        boundary = begin;
+        start = begin;
+        Some((0, replacement))
+    } else {
+        substitution(prefs, token, english, skip)
+    };
     let replaced = replace_with.is_some();
     if let Some((index, value)) = replace_with {
-        let pronoun = english && token == "i" && value == "I";
-        let range = start + index..start + token.len();
+        let pronoun = english && &prefix[start..] == "i" && value == "I";
+        let range = start + index..prefix.len();
         replace(&mut s.doc, &mut at, range, &value)?;
         s.sel = Selection::caret(at.clone());
         if pronoun {

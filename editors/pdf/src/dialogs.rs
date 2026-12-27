@@ -391,6 +391,16 @@ impl Editor {
                     state
                 }
             });
+            let prose = matches!(
+                form,
+                Form::Bookmark | Form::EditNote(..) | Form::Reply(..) | Form::Watermark
+            ) || matches!(form, Form::Field(i) if self.form_field_at(i).is_some_and(|(field, _)| {
+                field.kind == skaf_pdf_engine::FormFieldKind::Text
+                    && !field.has(skaf_pdf_engine::field_flags::FILE_SELECT)
+            }));
+            if prose && !masked {
+                crate::autocorrect::attach(&input, w, cx);
+            }
             cx.subscribe_in(&input, w, |this, input, event, w, cx| match event {
                 InputEvent::PressEnter { .. } => this.dispatch(Command::Accept, w, cx),
                 InputEvent::Change => {

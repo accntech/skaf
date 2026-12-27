@@ -3,6 +3,7 @@
 #![cfg_attr(test, recursion_limit = "256")]
 
 mod alignment;
+mod autocorrect;
 mod canvas;
 mod combine;
 mod commands;

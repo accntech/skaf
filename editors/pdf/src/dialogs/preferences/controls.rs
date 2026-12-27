@@ -52,12 +52,16 @@ impl PanelView<'_> {
     ) -> Div {
         self.line(
             label,
-            Switch::new(label)
-                .accessibility_label(label)
-                .checked(checked)
-                .on_change(self.cx.listener(move |e, checked: &bool, w, cx| {
-                    change(e, w, cx, |s, _| set(&mut s.draft, *checked))
-                })),
+            div()
+                .when(cfg!(test), |d| d.debug_selector(|| label.into()))
+                .child(
+                    Switch::new(label)
+                        .accessibility_label(label)
+                        .checked(checked)
+                        .on_change(self.cx.listener(move |e, checked: &bool, w, cx| {
+                            change(e, w, cx, |s, _| set(&mut s.draft, *checked))
+                        })),
+                ),
         )
     }
 

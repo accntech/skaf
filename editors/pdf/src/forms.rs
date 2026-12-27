@@ -53,7 +53,7 @@ impl Editor {
         Some((field, target))
     }
 
-    fn form_field_at(&self, index: usize) -> Option<(&FormField, Option<usize>)> {
+    pub(super) fn form_field_at(&self, index: usize) -> Option<(&FormField, Option<usize>)> {
         let (field, target) = self.form_entry_at(index)?;
         Some((field, target.widget))
     }

@@ -11,6 +11,8 @@ use crate::{
 use document::{
     Paragraph,
     cluster::{cluster_count, is_cluster_boundary, next_cluster, prev_cluster},
+    numbering::{Counters, Level, NumberingIndex},
+    section::NumFormat,
 };
 use std::sync::Arc;
 
@@ -140,7 +142,9 @@ fn after_separator(s: &mut Session, space: bool, collapsed: bool) -> Result<bool
     let listed = space && s.prefs.autocorrect.enabled && start_list(s)?;
     let mut changed = listed;
     if !listed {
-        tools::autocorrect(s).inspect_err(|_| s.autocap = None)?;
+        if !waiting_for_list_marker(s) {
+            tools::autocorrect(s).inspect_err(|_| s.autocap = None)?;
+        }
         if space && s.prefs.autocorrect.enabled {
             if s.prefs.autocorrect.dashes {
                 changed = punctuation(s, false).inspect_err(|_| s.autocap = None)?
@@ -170,10 +174,38 @@ fn after_separator(s: &mut Session, space: bool, collapsed: bool) -> Result<bool
     Ok(changed)
 }
 
-fn marker(input: &str) -> Option<ListKind> {
-    Some(match input.strip_suffix(' ')? {
-        "1." => ListKind::Numbered,
-        "1)" => ListKind::NumberedParen,
+fn waiting_for_list_marker(s: &mut Session) -> bool {
+    if !s.prefs.autocorrect.enabled {
+        return false;
+    }
+    let caret = s.sel.drag.end.clone();
+    let Some((prefix, current)) = list_marker_input(s, &caret) else { return false };
+    // Keep a lowercase Roman starter intact until the following space.
+    if prefix == "i." && current.is_none() && s.prefs.autocorrect.numbering {
+        return true;
+    }
+    matching_list(s, &caret, current, &prefix, true).is_some()
+}
+
+fn list_marker_input(s: &Session, caret: &Pos) -> Option<(String, Option<NumRef>)> {
+    let flags = &s.prefs.autocorrect;
+    if !flags.bullets && !flags.numbering {
+        return None;
+    }
+    let paragraph = s.doc.para_at(caret)?;
+    let prefix = paragraph.text.get(..caret.off)?;
+    if prefix.is_empty() || prefix.len() > 256 {
+        return None;
+    }
+    let current = s.doc.styles.resolve_para(&paragraph.props).numbering.filter(|reference| reference.num() != 0);
+    if current.is_some() && paragraph.len() != caret.off {
+        return None;
+    }
+    Some((prefix.to_owned(), current))
+}
+
+fn marker(input: &str) -> Option<(ListKind, Option<u32>)> {
+    let kind = match input {
         "A." => ListKind::UpperLetter,
         "a)" => ListKind::LowerLetter,
         "a." => ListKind::LowerLetterDot,
@@ -184,28 +216,180 @@ fn marker(input: &str) -> Option<ListKind> {
         ">" => ListKind::marker('➢'),
         "-" => ListKind::marker('-'),
         "*" => ListKind::Bullet,
-        _ => return None,
-    })
+        _ => {
+            let (digits, kind) = if let Some(digits) = input.strip_suffix('.') {
+                (digits, ListKind::Numbered)
+            } else {
+                (input.strip_suffix(')')?, ListKind::NumberedParen)
+            };
+            if !digits.bytes().all(|byte| byte.is_ascii_digit()) || (digits.len() > 1 && digits.starts_with('0')) {
+                return None;
+            }
+            let start: u32 = digits.parse().ok()?;
+            return (start <= 100_000).then_some((kind, Some(start)));
+        }
+    };
+    Some((kind, None))
 }
 fn start_list(s: &mut Session) -> Result<bool, CmdError> {
-    let caret = &s.sel.drag.end;
-    let Some(p) = s.doc.para_at(caret) else { return Ok(false) };
-    let Some(kind) = p.text.get(..caret.off).and_then(marker) else { return Ok(false) };
-    let flags = &s.prefs.autocorrect;
-    let enabled = if kind.is_bullet() { flags.bullets } else { flags.numbering };
-    if !enabled || s.doc.styles.resolve_para(&p.props).numbering.is_some_and(|n| n.num() != 0) {
-        return Ok(false);
-    }
-    let existing = if kind.is_bullet() { s.doc.numbering.find_kind(kind) } else { None };
-    let id = if let Some(num) = existing { num } else { Arc::make_mut(&mut s.doc.numbering).try_add_list(kind)? };
+    let caret = s.sel.drag.end.clone();
+    let Some((typed, existing)) = list_marker_input(s, &caret) else { return Ok(false) };
+    let Some(label) = typed.strip_suffix(' ').filter(|label| !label.trim().is_empty()) else { return Ok(false) };
+    let reference = if let Some(reference) = matching_list(s, &caret, existing, label, false) {
+        reference
+    } else {
+        if existing.is_some() {
+            return Ok(false);
+        }
+        let Some((kind, start)) = marker(label) else { return Ok(false) };
+        let flags = &s.prefs.autocorrect;
+        if !(if kind.is_bullet() { flags.bullets } else { flags.numbering }) {
+            return Ok(false);
+        }
+        let numbering = Arc::make_mut(&mut s.doc.numbering);
+        let id = numbering.try_add_list(kind)?;
+        if let Some(start) = start.filter(|&start| start != 1)
+            && let Some(instance) = numbering.nums.last_mut()
+        {
+            instance.start_overrides.push((0, start));
+        }
+        NumRef::new(id, 0)
+    };
     let target = s.doc.para_mut(caret.story, &caret.path)?;
     target.delete(0, caret.off)?;
-    target.props.numbering = Some(NumRef::new(id, 0));
-    if matches!(target.props.style.as_deref(), None | Some("Normal")) {
-        target.props.style = Some("ListParagraph".into())
+    if existing != Some(reference) {
+        target.props.numbering = Some(reference);
+        if existing.is_none() && matches!(target.props.style.as_deref(), None | Some("Normal")) {
+            target.props.style = Some("ListParagraph".into())
+        }
     }
-    s.sel = Selection::caret(Pos { off: 0, ..caret.clone() });
+    s.sel = Selection::caret(Pos { off: 0, ..caret });
     Ok(true)
+}
+
+fn preceding_list(s: &Session, caret: &Pos) -> Option<(Pos, NumRef)> {
+    let siblings = s.doc.container(caret.story, &caret.path)?;
+    let (index, reference) = siblings
+        .get(..caret.path.last())?
+        .iter()
+        .enumerate()
+        .rev()
+        .map_while(|(index, block)| block.as_para().filter(|p| p.section.is_none()).map(|p| (index, p)))
+        .find_map(|(index, p)| s.doc.styles.resolve_para(&p.props).numbering.filter(|n| n.num() != 0).map(|n| (index, n)))?;
+    let mut anchor = Pos { off: 0, ..caret.clone() };
+    *anchor.path.0.last_mut()? = u32::try_from(index).ok()?;
+    Some((anchor, reference))
+}
+
+fn label_enabled(s: &Session, level: &Level) -> bool {
+    let flags = &s.prefs.autocorrect;
+    match level.format {
+        NumFormat::Bullet => flags.bullets && level.picture.is_none(),
+        NumFormat::None => false,
+        _ => flags.numbering,
+    }
+}
+
+fn label_matches(label: &str, typed: &str, prefix: bool) -> bool {
+    if prefix { label.starts_with(typed) } else { label == typed }
+}
+
+// Check the literal parts of each template before replaying the counters.
+fn possible_label(level: &Level, typed: &str, prefix: bool) -> bool {
+    if level.format == NumFormat::Bullet {
+        return label_matches(&level.text, typed, prefix);
+    }
+    // Numbered labels render at most 64 characters of template text.
+    let end = level.text.char_indices().nth(64).map_or(level.text.len(), |(offset, _)| offset);
+    let template = &level.text[..end];
+    let placeholders =
+        || template.as_bytes().windows(2).enumerate().filter_map(|(offset, pair)| matches!(pair, [b'%', b'1'..=b'9']).then_some(offset));
+    let Some(first) = placeholders().next() else {
+        return label_matches(template, typed, prefix);
+    };
+    let before = &template[..first];
+    if prefix && before.starts_with(typed) {
+        return true;
+    }
+    if !typed.starts_with(before) {
+        return false;
+    }
+    let after = &template[placeholders().last().unwrap_or(first) + 2..];
+    if typed.contains(char::is_whitespace)
+        && !template.contains(char::is_whitespace)
+        && level.custom_format.is_none()
+        && matches!(
+            level.format,
+            NumFormat::Decimal | NumFormat::UpperLetter | NumFormat::LowerLetter | NumFormat::UpperRoman | NumFormat::LowerRoman
+        )
+    {
+        return false;
+    }
+    prefix || (typed.len() >= before.len() + after.len() && typed.ends_with(after))
+}
+
+fn matching_list(s: &mut Session, caret: &Pos, existing: Option<NumRef>, typed: &str, prefix: bool) -> Option<NumRef> {
+    if typed.trim().is_empty() || (!s.prefs.autocorrect.bullets && !s.prefs.autocorrect.numbering) || s.doc.numbering.nums.is_empty() {
+        return None;
+    }
+    if let Some(reference) = existing
+        && let Some(level) = s.doc.numbering.level(reference.num(), reference.level())
+        && label_enabled(s, level)
+        && (possible_label(level, typed, prefix) || (level.format == NumFormat::Bullet && typed.chars().count() <= level.text.chars().count()))
+    {
+        let anchor = Pos { off: 0, ..caret.clone() };
+        if s.layout().paragraph_label_at(&anchor, s.page_hint).is_some_and(|label| label_matches(label, typed, prefix)) {
+            return Some(reference);
+        }
+    }
+    let (anchor, prior) = preceding_list(s, caret)?;
+    if existing.is_some_and(|reference| reference.num() != prior.num()) {
+        return None;
+    }
+    if let Some(level) = s.doc.numbering.level(prior.num(), prior.level())
+        && level.format == NumFormat::Bullet
+        && label_enabled(s, level)
+        && (possible_label(level, typed, prefix) || typed.chars().count() == 1)
+        && s.layout().paragraph_label_at(&anchor, s.page_hint).is_some_and(|label| label_matches(label, typed, prefix))
+    {
+        return Some(prior);
+    }
+    // Standard starters may restart a list. Only the current level can
+    // claim them unless the new paragraph already displays that marker.
+    let allow_level_change = marker(typed).is_none();
+    let candidates: Vec<_> = std::iter::once(prior.level())
+        .chain((0..9).filter(|&level| level != prior.level()))
+        .filter(|&level| level == prior.level() || allow_level_change)
+        .filter(|&depth| {
+            s.doc.numbering.level(prior.num(), depth).is_some_and(|level| label_enabled(s, level) && possible_label(level, typed, prefix))
+        })
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let numbering = &s.doc.numbering;
+    let definitions = NumberingIndex::new(numbering);
+    let template = definitions.abstract_of(prior.num())?.id;
+    let mut counters = Counters::default();
+    s.doc.visit_paragraphs(caret.story, |path, paragraph| {
+        if path >= caret.path.0.as_slice() {
+            return;
+        }
+        if let Some(reference) = s.doc.styles.resolve_para(&paragraph.props).numbering.filter(|n| n.num() != 0)
+            && definitions.abstract_of(reference.num()).is_some_and(|record| record.id == template)
+        {
+            counters.next_label_indexed(&definitions, reference.num(), reference.level());
+        }
+        if paragraph.section.is_some() {
+            counters.section_break(numbering);
+        }
+    });
+    candidates
+        .into_iter()
+        .find(|&level| {
+            counters.clone().next_label_indexed(&definitions, prior.num(), level).is_some_and(|(label, _)| label_matches(&label, typed, prefix))
+        })
+        .map(|level| NumRef::new(prior.num(), level))
 }
 
 fn dash(prefix: &str) -> Option<(usize, usize, &'static str)> {

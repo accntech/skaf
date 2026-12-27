@@ -27,6 +27,73 @@ fn click(view: &mut VisualTestContext, id: &'static str) {
 }
 
 #[gpui::test]
+fn autocorrect_setting_applies_to_open_and_new_docs(cx: &mut gpui::TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let add_doc = |view: &mut VisualTestContext| {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.add_word(Default::default(), skaf_docs::doc::Document::new(), w, cx);
+            });
+        });
+    };
+    let assert_tabs = |view: &mut VisualTestContext, count, enabled| {
+        view.update(|_, cx| {
+            let tabs = &editor.read(cx).words.tabs;
+            assert_eq!(tabs.len(), count);
+            for tab in tabs.values() {
+                let options = &tab.session.prefs.autocorrect;
+                assert_eq!(options.replace_text, enabled);
+                assert_eq!(options.bullets, enabled);
+                assert_eq!(options.numbering, enabled);
+            }
+        });
+    };
+    let toggle = |view: &mut VisualTestContext| {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                e.show(Form::Settings(super::Editing), w, cx);
+            });
+        });
+        click(view, "Auto correct");
+    };
+    add_doc(&mut view);
+    toggle(&mut view);
+    assert!(!Preferences::load().editing.autocorrect);
+    assert_tabs(&mut view, 1, false);
+    click(&mut view, "close-settings");
+    add_doc(&mut view);
+    assert_tabs(&mut view, 2, false);
+
+    toggle(&mut view);
+    assert!(Preferences::load().editing.autocorrect);
+    assert_tabs(&mut view, 2, true);
+}
+
+#[gpui::test]
+fn autocorrect_setting_applies_to_pdf_prose(cx: &mut gpui::TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let check = |view: &mut VisualTestContext, form, expected| {
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.show(form, w, cx));
+            w.draw(cx).clear(cx);
+        });
+        view.simulate_input("teh");
+        view.simulate_input(" ");
+        view.update(|_, cx| {
+            let dialog = editor.read(cx).dialog.as_ref().unwrap();
+            assert_eq!(dialog.input.as_ref().unwrap().read(cx).value(), expected);
+        });
+    };
+    check(&mut view, Form::EditNote(0, 0, String::new()), "the ");
+    check(&mut view, Form::QrCode, "teh ");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| e.show(Form::Settings(super::Editing), w, cx));
+    });
+    click(&mut view, "Auto correct");
+    check(&mut view, Form::EditNote(0, 0, String::new()), "teh ");
+}
+
+#[gpui::test]
 fn about_opens_settings_and_reuses_the_current_draft(cx: &mut gpui::TestAppContext) {
     let (editor, mut view) = workspace(cx);
     let assert_about = |view: &mut VisualTestContext| {

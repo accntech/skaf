@@ -405,6 +405,139 @@ mod list_keystrokes {
     }
 
     #[test]
+    fn autocorrect_numbered_lists_follow_the_typed_start() {
+        use document::numbering::Counters;
+
+        for (marker, labels) in [("2. ", ["2.", "3."]), ("10) ", ["10)", "11)"])] {
+            let edit = typed(&format!("{marker}teh\nrecieve "));
+            assert_eq!(paras(&edit), [para("The", Some(0)), para("Receive ", Some(0))]);
+            let mut counters = Counters::default();
+            for (block, label) in edit.doc.body.iter().zip(labels) {
+                let list = block.as_para().unwrap().props.numbering.unwrap();
+                assert_eq!(counters.next_label(&edit.doc.numbering, list.num(), list.level()).unwrap().0, label);
+            }
+            let mut edit = typed(marker);
+            run(&mut edit, "edit.undo", json!({}));
+            assert_eq!(paras(&edit), [para(marker, None)]);
+        }
+        for literal in ["01. ", "2.5 ", "100001. "] {
+            assert_eq!(paras(&typed(literal)), [para(literal, None)]);
+        }
+    }
+
+    #[test]
+    fn autocorrect_continues_matching_numbering_from_the_existing_layout() {
+        for (first, second, third) in [("2.", "3.", "4."), ("8)", "9)", "10)")] {
+            let edit = typed(&format!("{first} First\n{second} Second\n\nInterlude\n{third} teh "));
+            let refs: Vec<_> = edit.doc.body.iter().filter_map(|block| block.as_para()?.props.numbering).collect();
+            assert_eq!(refs.len(), 3);
+            assert!(refs.iter().all(|reference| *reference == refs[0]));
+            assert_eq!(paras(&edit).iter().map(|row| row.text).collect::<Vec<_>>(), ["First", "Second", "Interlude", "The "]);
+        }
+        let edit = typed("1. First\n7. Keep this text\n\n8. Start a new list");
+        let refs: Vec<_> = edit.doc.body.iter().filter_map(|block| block.as_para()?.props.numbering).collect();
+        assert_eq!(refs.len(), 3);
+        assert_eq!(refs[0], refs[1]);
+        assert_ne!(refs[1], refs[2]);
+        assert_eq!(paras(&edit)[1].text, "7. Keep this text");
+    }
+
+    #[test]
+    fn autocorrect_matches_compound_labels_and_reuses_their_levels() {
+        use document::{ListKind, Path, props::NumRef};
+
+        for (typed_labels, levels) in [(["1.2.", "1.3."], [1, 1]), (["1.1.1.", "1.1.2."], [2, 2])] {
+            let mut edit = typed("Root\nChild\nInterlude\n");
+            let id = Arc::make_mut(&mut edit.doc.numbering).try_add_list(ListKind::Legal).unwrap();
+            for (index, level) in [0, 1].into_iter().enumerate() {
+                edit.doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap().props.numbering = Some(NumRef::new(id, level));
+            }
+            edit.relayout();
+
+            typ(&mut edit, &format!("{} teh\n{} recieve ", typed_labels[0], typed_labels[1]));
+            for (i, level) in levels.into_iter().enumerate() {
+                assert_eq!(edit.doc.para_at(&Pos::body(i + 3, 0)).unwrap().props.numbering, Some(NumRef::new(id, level)));
+            }
+            assert_eq!(paras(&edit)[3].text, "The");
+            assert_eq!(paras(&edit)[4].text, "Receive ");
+            assert_eq!(
+                numbers(&mut edit).iter().filter_map(|(label, _)| label.as_deref()).collect::<Vec<_>>(),
+                ["1.", "1.1.", typed_labels[0], typed_labels[1]]
+            );
+
+            typ(&mut edit, "\n9.4. Literal");
+            assert_eq!(paras(&edit)[5].text, "9.4. Literal");
+        }
+        assert_eq!(paras(&typed("1.2. ")), [para("1.2. ", None)]);
+    }
+
+    #[test]
+    fn autocorrect_continues_lettered_and_roman_lists() {
+        for labels in [["A.", "B.", "C."], ["a)", "b)", "c)"], ["I.", "II.", "III."], ["i.", "ii.", "iii."]] {
+            let [first, second, third] = labels;
+            let mut edit = typed(&format!("{first} First\n{second} Second\n\nInterlude\n{third} teh "));
+            let refs: Vec<_> = edit.doc.body.iter().filter_map(|block| block.as_para()?.props.numbering).collect();
+            assert_eq!(refs.len(), 3, "{labels:?}");
+            assert!(refs.iter().all(|reference| *reference == refs[0]), "{labels:?}");
+            assert_eq!(paras(&edit)[3].text, "The ");
+            assert_eq!(numbers(&mut edit).iter().filter_map(|(label, _)| label.as_deref()).collect::<Vec<_>>(), labels);
+        }
+        let mut edit = typed("A. First\nB\nC\nD\nE\nF\nG\nH\nI. Last");
+        assert_eq!(paras(&edit)[8].text, "Last");
+        assert_eq!(numbers(&mut edit)[8].0.as_deref(), Some("I."));
+        for literal in ["Dr. ", "II. ", "A.ii. "] {
+            assert_eq!(paras(&typed(literal)), [para(literal, None)]);
+        }
+        let mut edit = s();
+        run(&mut edit, "tools.autocorrect", json!({"numbering":false}));
+        typ(&mut edit, "i. ");
+        assert_eq!(paras(&edit), [para("I. ", None)]);
+    }
+
+    #[test]
+    fn autocorrect_matches_mixed_lettered_and_roman_levels() {
+        use document::{ListKind, Path, numbering::levels_for, props::NumRef, section::NumFormat};
+
+        let mut edit = typed("Root\nChild\nInterlude\n");
+        let mut levels = levels_for(ListKind::UpperLetter);
+        levels[1].format = NumFormat::LowerRoman;
+        levels[1].text = "%1.%2.".into();
+        let id = Arc::make_mut(&mut edit.doc.numbering).try_add_levels(None, levels).unwrap();
+        for (index, level) in [0, 1].into_iter().enumerate() {
+            edit.doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap().props.numbering = Some(NumRef::new(id, level));
+        }
+        edit.relayout();
+        typ(&mut edit, "A.ii. teh\nA.iii. recieve ");
+        assert_eq!(paras(&edit)[3..], [para("The", Some(1)), para("Receive ", Some(1))]);
+        assert_eq!(numbers(&mut edit).iter().filter_map(|(label, _)| label.as_deref()).collect::<Vec<_>>(), ["A.", "A.i.", "A.ii.", "A.iii."]);
+    }
+
+    #[test]
+    fn autocorrect_matches_custom_bullets_and_numbering() {
+        for (format, template, labels, option) in [
+            ("bullet", "◆", ["◆", "◆", "◆"], json!({"bullets":false})),
+            ("decimal", "step %1:", ["step 1:", "step 2:", "step 3:"], json!({"numbering":false})),
+        ] {
+            let mut edit = typed("First");
+            run(&mut edit, "list.define", json!({"levels":[{"format":format,"text":template}]}));
+            let id = edit.doc.para_at(&Pos::body(0, 0)).unwrap().props.numbering.unwrap();
+            typ(&mut edit, &format!("\n{} Second\n\nordinary prose\n{} teh ", labels[1], labels[2]));
+            assert_eq!(paras(&edit).iter().map(|row| row.text).collect::<Vec<_>>(), ["First", "Second", "Ordinary prose", "The "]);
+            for index in [0, 1, 3] {
+                assert_eq!(edit.doc.para_at(&Pos::body(index, 0)).unwrap().props.numbering, Some(id));
+            }
+            assert_eq!(numbers(&mut edit).iter().filter_map(|(label, _)| label.as_deref()).collect::<Vec<_>>(), labels);
+
+            typ(&mut edit, "\n\n");
+            run(&mut edit, "tools.autocorrect", option);
+            let next = if format == "bullet" { "◆ " } else { "Step 4: " };
+            typ(&mut edit, next);
+            assert_eq!(paras(&edit).last(), Some(&para(next, None)));
+        }
+        assert_eq!(paras(&typed("◆ ")), [para("◆ ", None)]);
+    }
+
+    #[test]
     fn automatic_bullets_borders_and_tables_do_not_replace_a_style_numbered_heading() {
         let mut edit = typed("Start");
         run(&mut edit, "para.heading1", json!({}));
@@ -440,6 +573,29 @@ mod autocorrect_rules {
     use super::*;
 
     use crate::tests::text as body;
+
+    #[test]
+    fn autocorrect_applies_inside_bulleted_and_numbered_items() {
+        for marker in ["* ", "1. "] {
+            let edit = typed(&format!("{marker}teh first\nteh second "));
+            assert_eq!(paras(&edit), [para("The first", Some(0)), para("The second ", Some(0))]);
+
+            let mut edit = s();
+            run(&mut edit, "tools.autocorrect", json!({"replaceText":false,"bullets":false,"numbering":false,"capSentences":false}));
+            typ(&mut edit, &format!("{marker}teh "));
+            assert_eq!(paras(&edit), [para(&format!("{marker}teh "), None)]);
+        }
+    }
+
+    #[test]
+    fn english_defaults_cover_phrases_mixed_case_and_smart_quotes() {
+        assert_eq!(body(&typed("deja vu. Ameria could of been right. I\"m sure (e) ")), "Déjà vu. America could have been right. I’m sure € ");
+        assert_eq!(body(&typed("they're are options ")), "There are options ");
+        let mut edit = s();
+        run(&mut edit, "review.language", json!({"lang":"pl-PL","default":true}));
+        typ(&mut edit, "Ameria could of been I\"m (e) ");
+        assert_eq!(body(&edit), "Ameria could of been I”m € ");
+    }
 
     #[test]
     fn replacements_apply_at_word_boundaries_while_exempt_spellings_remain_literal() {

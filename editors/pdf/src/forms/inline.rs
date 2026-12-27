@@ -172,6 +172,9 @@ impl Editor {
         {
             let text = field.value.first().cloned().unwrap_or_default();
             let input = cx.new(|cx| TextareaState::new(w, cx).default_value(text));
+            if !field.has(field_flags::FILE_SELECT) {
+                crate::autocorrect::attach(&input, w, cx);
+            }
             input_events = Some(cx.subscribe_in(&input, w, Self::on_inline_input));
             Some(FieldInput::Multiple(input))
         } else if field.kind == FormFieldKind::Text
@@ -189,6 +192,10 @@ impl Editor {
                 .map(str::to_owned)
                 .unwrap_or_default();
             let input = cx.new(|cx| InputState::new(w, cx).default_value(text).masked(masked));
+            if field.kind == FormFieldKind::Text && !masked && !field.has(field_flags::FILE_SELECT)
+            {
+                crate::autocorrect::attach(&input, w, cx);
+            }
             input_events = Some(cx.subscribe_in(&input, w, Self::on_inline_input));
             Some(FieldInput::Single(input))
         } else {

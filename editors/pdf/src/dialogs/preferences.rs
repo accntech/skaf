@@ -170,6 +170,7 @@ impl Setup {
             }
             Editing => {
                 p.alignment = defaults.alignment;
+                p.editing.autocorrect = defaults.editing.autocorrect;
                 p.editing.remember_markup_styles = defaults.editing.remember_markup_styles;
                 self.reset_styles = true;
                 set(&self.author, "");
@@ -277,6 +278,7 @@ impl Editor {
         }
         let recovery_changed = prefs.recovery_minutes != self.prefs.recovery_minutes;
         let alignment_changed = prefs.alignment != self.prefs.alignment;
+        let autocorrect_changed = prefs.editing.autocorrect != self.prefs.editing.autocorrect;
         let recents_changed = prefs.recent != self.prefs.recent;
         let theme_changed = prefs.follow_system != self.prefs.follow_system
             || prefs.dark != self.prefs.dark
@@ -291,6 +293,11 @@ impl Editor {
         setup.reset_styles = false;
         dialog.error = None;
         self.prefs = prefs;
+        if autocorrect_changed {
+            for tab in self.words.tabs.values_mut() {
+                self.prefs.editing.apply_autocorrect(&mut tab.session);
+            }
+        }
         if reset_styles {
             self.markup.reload_preferences(&self.prefs.editing, w, cx);
         }

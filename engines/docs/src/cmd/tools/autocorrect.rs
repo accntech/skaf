@@ -10,53 +10,7 @@ const MAX_RULES: usize = 10_000;
 const KEY_LIMIT: usize = 255;
 const OUTPUT_LIMIT: usize = 2000;
 
-// Keep command spellings and output characters stable. Sorted by key, so
-// checking the built-ins never requires scanning a user's exception list
-// once for each unrelated rule.
-pub const AUTOCORRECT: &[(&str, &str)] = &[
-    ("(c)", "©"),
-    ("(r)", "®"),
-    ("(tm)", "™"),
-    ("-->", "→"),
-    ("->", "→"),
-    ("...", "…"),
-    ("1/2", "½"),
-    ("1/4", "¼"),
-    ("3/4", "¾"),
-    (":(", "☹"),
-    (":)", "☺"),
-    (":-(", "☹"),
-    (":-)", "☺"),
-    (":|", "😐"),
-    ("<-", "←"),
-    ("=>", "⇒"),
-    ("accomodate", "accommodate"),
-    ("acheive", "achieve"),
-    ("adn", "and"),
-    ("alot", "a lot"),
-    ("becuase", "because"),
-    ("beleive", "believe"),
-    ("calender", "calendar"),
-    ("cant", "can't"),
-    ("definately", "definitely"),
-    ("didnt", "didn't"),
-    ("doesnt", "doesn't"),
-    ("dont", "don't"),
-    ("goverment", "government"),
-    ("i", "I"),
-    ("isnt", "isn't"),
-    ("occured", "occurred"),
-    ("recieve", "receive"),
-    ("recieved", "received"),
-    ("seperate", "separate"),
-    ("teh", "the"),
-    ("thier", "their"),
-    ("tommorow", "tomorrow"),
-    ("untill", "until"),
-    ("wich", "which"),
-    ("wierd", "weird"),
-    ("wont", "won't"),
-];
+pub const AUTOCORRECT: &[(&str, &str)] = include!("autocorrect_defaults.rs");
 
 pub(super) fn lookup(key: &str) -> Option<&'static str> {
     let i = AUTOCORRECT.binary_search_by(|pair| pair.0.cmp(key)).ok()?;
@@ -134,22 +88,24 @@ impl AutoCorrectPrefs {
         if let Some((_, value)) = self.entries.iter().find(|(key, _)| key == text) {
             return Some(value.to_owned());
         }
-        let capital = text.starts_with(char::is_uppercase);
         let normalized;
-        let key = if capital {
-            if !english || text.len() > 4 * KEY_LIMIT {
-                return None;
-            }
-            normalized = text.to_lowercase();
-            if !normalized.chars().all(char::is_lowercase) {
-                return None;
-            }
+        let text = if text.contains(['’', '“', '”']) {
+            normalized = text.replace('’', "'").replace(['“', '”'], "\"");
             normalized.as_str()
         } else {
             text
         };
-        let value = lookup(key)?;
-        if (!english && key.bytes().all(|b| b.is_ascii_alphabetic()))
+        let lowercase;
+        let (key, value, capital) = if let Some(value) = lookup(text) {
+            (text, value, false)
+        } else {
+            if !english || !text.starts_with(char::is_uppercase) || text.len() > 4 * KEY_LIMIT {
+                return None;
+            }
+            lowercase = text.to_lowercase();
+            (lowercase.as_str(), lookup(&lowercase)?, true)
+        };
+        if (!english && key.chars().any(char::is_alphabetic) && !matches!(key, "(c)" | "(e)" | "(r)" | "(tm)"))
             || (!self.fractions && matches!(key, "1/2" | "1/4" | "3/4"))
             || self.removed.iter().any(|removed| removed == key)
             || (capital && self.entries.iter().any(|(custom, _)| custom == key))
