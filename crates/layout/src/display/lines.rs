@@ -116,6 +116,7 @@ pub(super) fn lines(pass: LineRender<'_, '_, '_>, out: &mut Vec<Draw>) {
         let row = Row { pass: &pass, paragraph, line, number: first + index, baseline: top + (line.baseline - line.top), top, auto_color };
         annotations::comments(&row, out);
         annotations::backgrounds(&row, out);
+        annotations::autofill_fields(&row, out);
         text::marker(&row, out);
         text::glyphs(&row, out);
         annotations::proof(&row, &issue_max_end, out);

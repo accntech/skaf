@@ -87,6 +87,8 @@ pub(super) fn table_frame(ctx: &mut Ctx, table: &Table, available: f32, depth: u
     let margins_def = default_margins(table, theme);
     let borders = table_borders(table, theme);
     let anchor = Anchors::resolve(table, borders, margins_def);
+    let start = anchor.start(table, old_mode, nested, theme.is_some());
+    let auto_align = !matches!(table.props.align, Some(Align::Center | Align::Right));
     let ncols = grid_cols(table);
     let mut grid = grid_with_columns(table, available, ncols);
     let grid_total = grid.iter().copied().sum::<f32>();
@@ -116,9 +118,11 @@ pub(super) fn table_frame(ctx: &mut Ctx, table: &Table, available: f32, depth: u
         let measured = column_content(ctx, table, theme, depth, &grid);
         ctx.eq_count = equations;
         if let Some(requested) = measured {
-            autofit(&mut grid, &requested, table, available);
+            let automatic = super::width::automatic(table);
+            let fit_width = if automatic && auto_align { (available - start.max(0.)).max(1.) } else { available };
+            autofit(&mut grid, &requested, table, fit_width);
             let fitted = grid.iter().sum::<f32>();
-            let capacity = available.max(total);
+            let capacity = if automatic { fit_width } else { available.max(total) };
             if fitted > capacity {
                 resize_grid(&mut grid, fitted, capacity, true);
             }
@@ -133,8 +137,6 @@ pub(super) fn table_frame(ctx: &mut Ctx, table: &Table, available: f32, depth: u
         Some(*x)
     }));
     let mut acc = colx.last().copied().unwrap_or(0.);
-    let start = anchor.start(table, old_mode, nested, theme.is_some());
-    let auto_align = !matches!(table.props.align, Some(Align::Center | Align::Right));
     let room = (available - start.max(0.)).max(acc.min(available) * 0.5).max(1.);
     if read && auto_align && acc > room {
         let shrink = room / acc;

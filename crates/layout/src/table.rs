@@ -16,7 +16,7 @@ mod measure;
 mod style;
 pub(crate) use frame::float_offset_shift;
 use frame::{TableFrame, row_alignment_shift, table_frame};
-pub use style::{CellBorders, cell_borders, cell_margins};
+pub use style::{CellBorders, cell_borders, cell_margins, cell_spacing};
 use style::{
     Region, RegionLook, default_margins, region_look, region_of, region_properties, region_text, resolved_cell_borders, row_cell_spacing,
     table_borders,

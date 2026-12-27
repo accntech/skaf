@@ -24,6 +24,12 @@ pub fn cell_margins(doc: &Document, table: &Table, row: usize, cell: usize) -> [
     }
 }
 
+/// Horizontal space between adjacent cells in a laid-out row.
+pub fn cell_spacing(doc: &Document, table: &Table, row: usize) -> f32 {
+    let style = theme(doc, table);
+    table.rows.get(row).map_or(0., |source| row_cell_spacing(table, style.as_ref(), source, effective_style_row(table, style.as_ref(), row)))
+}
+
 #[derive(Default)]
 pub(super) struct RegionLook {
     pub(super) fill: Option<Rgb>,

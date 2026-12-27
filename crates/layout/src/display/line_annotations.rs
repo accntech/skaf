@@ -14,13 +14,72 @@ pub(super) fn comments(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
         }
         for (left, right) in row.layout().x_spans(row.number, start, end) {
             if right > left {
-                out.push(Draw::Fill {
-                    rect: row.rect((row.x() + left, row.x() + right)),
-                    color: Rgb(239, 227, 247),
-                    alpha: row.pass.alpha,
-                    text_bg: false,
-                });
+                let rect = row.rect((row.x() + left, row.x() + right));
+                if row.pass.opts.comment_selectors {
+                    comment_selector(rect, row.pass.alpha, out);
+                } else {
+                    out.push(Draw::Fill { rect, color: Rgb(239, 227, 247), alpha: row.pass.alpha, text_bg: false });
+                }
             }
+        }
+    }
+}
+
+fn comment_selector(rect: Rect, alpha: f32, out: &mut Vec<Draw>) {
+    const SIDE_PADDING: f32 = 2.0;
+    const ACCENT_HEIGHT: f32 = 1.4;
+    let bounds = Rect::new(rect.x - SIDE_PADDING, rect.y, rect.w + 2.0 * SIDE_PADDING, rect.h);
+    let (x0, x1, y0, y1) = (bounds.x, bounds.right(), bounds.y, bounds.bottom());
+    let r = 3.0_f32.min(bounds.w * 0.5).min(bounds.h * 0.5);
+    // Long control handles keep the corners tangent to the straight sides
+    // and give the shape a squarer profile than a circular radius.
+    let d = r * 0.2;
+    let outline = vec![
+        PathSeg::Move(x0 + r, y0),
+        PathSeg::Line(x1 - r, y0),
+        PathSeg::Cubic(x1 - d, y0, x1, y0 + d, x1, y0 + r),
+        PathSeg::Line(x1, y1 - r),
+        PathSeg::Cubic(x1, y1 - d, x1 - d, y1, x1 - r, y1),
+        PathSeg::Line(x0 + r, y1),
+        PathSeg::Cubic(x0 + d, y1, x0, y1 - d, x0, y1 - r),
+        PathSeg::Line(x0, y0 + r),
+        PathSeg::Cubic(x0, y0 + d, x0 + d, y0, x0 + r, y0),
+        PathSeg::Close,
+    ];
+    let path = |segs, color, opacity| Draw::Path {
+        segs,
+        fill: Some(Paint::Solid(color, opacity * alpha)),
+        stroke: None,
+        stroke_width: 0.0,
+        cap: Default::default(),
+        dash: Vec::new(),
+    };
+    out.push(path(outline.clone(), Rgb(149, 108, 200), 0.2));
+    let height = ACCENT_HEIGHT.min(bounds.h);
+    out.push(Draw::Clip {
+        rect: Rect::new(x0, y1 - height, bounds.w, height),
+        items: vec![path(outline, Rgb(149, 108, 200), 1.0)],
+    });
+}
+
+pub(super) fn autofill_fields(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
+    if !row.pass.opts.autofill_fields {
+        return;
+    }
+    let Some(para) = row.paragraph else { return };
+    let clusters = row.slots();
+    let layout = row.layout();
+    let first = layout.shown.partition_point(|(slot, _, _)| *slot < clusters.start);
+    for (slot, _, _) in layout.shown[first..].iter().take_while(|(slot, _, _)| *slot < clusters.end) {
+        let Some(document::InlineObject::Field { instr, .. }) = para.object_at(layout.clusters[*slot].start) else { continue };
+        let keyword = crate::fields::keyword(instr);
+        if !["MERGEFIELD", "ADDRESSBLOCK", "GREETINGLINE"].iter().any(|field| keyword.eq_ignore_ascii_case(field)) {
+            continue;
+        }
+        let (left, right) = row.edges(*slot);
+        if right > left {
+            let rect = row.rect((left, right));
+            out.push(Draw::Fill { rect, color: Rgb(219, 234, 254), alpha: row.pass.alpha, text_bg: true });
         }
     }
 }

@@ -79,6 +79,38 @@ fn comment_highlights_follow_overlapping_ranges_across_paragraphs_and_pages() {
 }
 
 #[test]
+fn editor_comment_highlights_pad_the_range_and_follow_the_rounded_accent() {
+    use kurbo::Shape as _;
+    let mut doc = Document::from_text("Before following words");
+    doc.comments.insert(1, document::Comment::default());
+    doc.insert_object(&Pos::body(0, 16), InlineObject::CommentEnd { id: 1 }, &Default::default()).unwrap();
+    doc.insert_object(&Pos::body(0, 7), InlineObject::CommentStart { id: 1 }, &Default::default()).unwrap();
+
+    let view = lay(&doc);
+    let [original] = comment_highlights(&doc, &view)[..] else { panic!("expected one comment range") };
+    let mut options = display::DisplayOptions { comment_selectors: true, ..Default::default() };
+    let draws = display::page_display(&doc, &view.pages[0], &options);
+    let body = draws.iter().position(|draw| matches!(draw, display::Draw::Path {
+        fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), ..
+    })).unwrap();
+    let [display::Draw::Path { segs: body, .. }, display::Draw::Clip { items, rect }] = &draws[body..body + 2]
+    else { panic!("the accent should follow the filled selector") };
+    let [display::Draw::Path { segs: accent, .. }] = items.as_slice() else { panic!("expected the clipped accent path") };
+    assert_eq!(body, accent);
+    assert!(body.iter().any(|seg| matches!(seg, document::graphic::PathSeg::Cubic(..))));
+    let bounds = display::seg_path(body).bounding_box();
+    near(bounds.x0 as f32, original.x - 2.0);
+    near(bounds.x1 as f32, original.right() + 2.0);
+    near(rect.bottom(), original.bottom());
+    near(rect.h, 1.4);
+
+    options.markup = false;
+    assert!(!display::page_display(&doc, &view.pages[0], &options).iter().any(|draw| matches!(
+        draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. }
+    )));
+}
+
+#[test]
 fn character_border_edges_close_around_the_decorated_run() {
     crate::test_fonts();
     let mut doc = Document::from_text("Start finish");
@@ -260,4 +292,37 @@ fn a_cached_single_edit_finishes_faster_than_initial_layout() {
     let warm = start.elapsed();
     assert!(!edited.pages.is_empty());
     assert!(warm < cold, "{} pages: initial {cold:?}, after one edit {warm:?}", initial.pages.len());
+}
+
+#[test]
+fn autofill_shading_only_paints_merge_fields_in_editor_mode() {
+    let mut doc = Document::from_text("Dear reader ");
+    for (offset, instr, result) in [(12, "PAGEREF no_bookmark", "2"), (5, "MERGEFIELD Name", "«Name»")] {
+        let object = InlineObject::Field {
+            instr: instr.into(),
+            result: result.into(),
+            locked: false,
+            dirty: false,
+            code: false,
+            form: String::new(),
+        };
+        doc.insert_object(&Pos::body(0, offset), object, &Default::default()).unwrap();
+    }
+    let layout = lay(&doc);
+    let options = display::DisplayOptions { autofill_fields: true, ..Default::default() };
+    let highlights = |options| {
+        display::page_display(&doc, &layout.pages[0], options)
+            .into_iter()
+            .filter_map(|draw| match draw {
+                display::Draw::Fill { color: Rgb(219, 234, 254), rect, .. } => Some(rect),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let rects = highlights(&options);
+    assert_eq!(rects.len(), 1);
+    let position = layout.caret(&Pos::body(0, 5)).unwrap();
+    near(rects[0].x, position.x);
+    assert!(rects[0].w > 1.);
+    assert!(highlights(&Default::default()).is_empty());
 }

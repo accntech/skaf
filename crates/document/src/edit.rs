@@ -1258,16 +1258,28 @@ impl Document {
                 _ => None,
             })
             .collect();
+        self.convert_note_parts(&selected)
+    }
+
+    /// Convert only the given note, retaining its part ID and references.
+    pub fn convert_note(&mut self, id: u32) -> bool {
+        if !self.parts.get(&id).is_some_and(|part| matches!(part.kind, PartKind::Footnote | PartKind::Endnote)) {
+            return false;
+        }
+        self.convert_note_parts(&HashSet::from([id])) == 1
+    }
+
+    fn convert_note_parts(&mut self, selected: &HashSet<u32>) -> usize {
         if selected.is_empty() {
             return 0;
         }
-        patch_note_blocks(&mut self.body, &selected, false);
+        patch_note_blocks(&mut self.body, selected, false);
         for (&id, part) in &mut self.parts {
             let self_note = selected.contains(&id);
             if self_note {
                 part.kind = if part.kind == PartKind::Footnote { PartKind::Endnote } else { PartKind::Footnote };
             }
-            patch_note_blocks(&mut part.blocks, &selected, self_note);
+            patch_note_blocks(&mut part.blocks, selected, self_note);
         }
         selected.len()
     }

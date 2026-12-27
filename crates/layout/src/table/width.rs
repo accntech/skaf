@@ -339,7 +339,7 @@ fn child_width(ctx: &mut Ctx, block: &Block, text: Option<&CellText>, depth: usi
     }
 }
 
-fn automatic(table: &Table) -> bool {
+pub(super) fn automatic(table: &Table) -> bool {
     table.props.width.is_none()
         && table.props.width_pct.is_none()
         && !table.rows.iter().flat_map(|row| &row.cells).any(|c| c.props.width.is_some() || c.props.width_pct.is_some())

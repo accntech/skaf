@@ -149,6 +149,10 @@ fn border(s: &str) -> Option<Border> {
     }
     if out.metrics.width == 0. {
         out.style = BorderStyle::None;
+    } else if out.style == BorderStyle::Double {
+        // CSS specifies the full band. A document double border draws two
+        // 0.6-width rails with a 1.2-width gap between them.
+        out.metrics.width /= 2.4;
     }
     Some(out)
 }

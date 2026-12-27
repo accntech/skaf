@@ -592,6 +592,12 @@ fn sample_ink(item: &Draw, point: DocPoint, opts: &RenderOptions) -> Option<(Rgb
             let color = if *text_bg { opts.ink_bg(*rgb) } else { opts.ink(*rgb) };
             Some((color, *alpha))
         }
+        Draw::Path { segs, fill: Some(fill), stroke: None, .. }
+            if layout::display::seg_path(segs).contains(Point::new(point.x.into(), point.y.into())) =>
+        {
+            let (rgb, alpha) = fill.at(point.x, point.y);
+            Some((opts.ink(rgb), alpha))
+        }
         Draw::TextShade { rect, shading, alpha } if rect.contains(point) => {
             let sample = |axis: f32| (axis / Shading::SAMPLE_SIZE).floor().rem_euclid(Shading::TILE_SIZE as f32) as usize;
             shading.color_at(sample(point.x), sample(point.y)).map(|c| (opts.ink_bg(c), *alpha))

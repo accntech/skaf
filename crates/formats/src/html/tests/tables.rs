@@ -70,7 +70,7 @@ fn edge_and_vertical_styles_reach_the_editor_and_markup() {
     assert!(row[0].borders.is_none());
     let edges = row[2].borders.expect("cell borders");
     assert_eq!(edges.outer[0], Some(Border::single(0.75)));
-    assert_eq!(edges.outer[2], Some(Border { style: BorderStyle::Double, metrics: (3.0, 0.0).into(), color: Some(Rgb(0x34, 0x56, 0x78)) }));
+    assert_eq!(edges.outer[2], Some(Border { style: BorderStyle::Double, metrics: (1.25, 0.0).into(), color: Some(Rgb(0x34, 0x56, 0x78)) }));
     for edge in [edges.outer[3], edges.outer[1]] {
         assert_eq!(edge.map(|b| b.style), Some(BorderStyle::None));
     }

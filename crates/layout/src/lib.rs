@@ -68,7 +68,7 @@ pub use self::{
     pass::{now_ms, refresh_body_paragraph, share_base_on},
     placed::{HfSlot, Placed, turn_point, turn_rect, unturn_point},
     settings::{HideDeleted, LayoutOptions, NumeralMode, ProofOptions, TypingWord, ViewMode},
-    table::{CellBorders, autofit_widths, cell_borders, cell_margins, measure_table_columns},
+    table::{CellBorders, autofit_widths, cell_borders, cell_margins, cell_spacing, measure_table_columns},
 };
 pub use self::{
     metafile::{MAX_METAFILE_DASHES, crop_sides, crop_window, metafile_average_color, metafile_dashes, metafile_miter_limit},

@@ -95,6 +95,10 @@ pub struct DisplayOptions {
     pub dim_header: bool,
     pub dim_body: bool,
     pub markup: bool,
+    /// On-screen comment highlights with a padded rounded edge and accent.
+    pub comment_selectors: bool,
+    /// Highlight merge fields in the editor while Autofill is open.
+    pub autofill_fields: bool,
     /// On-screen prompts and equation placeholders.
     pub placeholders: bool,
     pub hide_ink: bool,
@@ -110,6 +114,8 @@ impl Default for DisplayOptions {
         Self {
             dim_header: true,
             markup: true,
+            comment_selectors: false,
+            autofill_fields: false,
             marks: false,
             dim_body: false,
             placeholders: false,
