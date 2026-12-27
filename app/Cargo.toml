@@ -1,0 +1,22 @@
+[package]
+name = "skaf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+hot-reload = ["gpui/hot-reload", "dep:env_logger"]
+
+[dependencies]
+gpui.workspace = true
+gpui_platform.workspace = true
+async-channel.workspace = true
+url = "2"
+env_logger = { version = "0.11", default-features = false, optional = true }
+skaf-pdf-engine.workspace = true
+skaf-pdf.workspace = true
+ui.workspace = true

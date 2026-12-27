@@ -36,7 +36,7 @@ enum Task {
     },
     /// Build the desktop workspace and the independently locked CLI.
     Build {
-        /// Only build the desktop workspace (the macOS packager stages the CLI separately).
+        /// Build only the desktop app and its dependencies.
         #[arg(long)]
         desktop_only: bool,
         #[arg(long)]
@@ -118,23 +118,26 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             release,
             offline: flag,
         } => {
-            let mut args = vec!["build".into(), "--locked".into(), "--workspace".into()];
+            let mut args = vec!["build".into(), "--locked".into()];
             if release {
                 args.push("--release".into());
             }
             if flag {
                 args.push("--offline".into());
             }
-            if !desktop_only {
-                // The CLI has its own lockfile and must never pick up the desktop patches.
-                let status = Command::new("cargo")
-                    .current_dir(root.join("cli"))
-                    .args(&args)
-                    .status()
-                    .context("Cannot start standalone CLI build")?;
-                if !status.success() {
-                    return Ok(status.code().unwrap_or(1));
-                }
+            if desktop_only {
+                args.extend(["-p".into(), "skaf".into()]);
+                return run_cargo(root, &args, offline);
+            }
+            // The CLI has its own lockfile and must never pick up the desktop patches.
+            args.push("--workspace".into());
+            let status = Command::new("cargo")
+                .current_dir(root.join("cli"))
+                .args(&args)
+                .status()
+                .context("Cannot start standalone CLI build")?;
+            if !status.success() {
+                return Ok(status.code().unwrap_or(1));
             }
             return run_cargo(root, &args, offline);
         }

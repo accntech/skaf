@@ -1,26 +1,3 @@
-[package]
-name = "skaf"
-version = "0.1.0"
-edition = "2024"
-license = "MIT"
-publish = false
-
-[lints]
-workspace = true
-
-[features]
-hot-reload = ["gpui/hot-reload", "dep:env_logger"]
-
-[dependencies]
-gpui.workspace = true
-gpui_platform.workspace = true
-async-channel.workspace = true
-url = "2"
-env_logger = { version = "0.11", default-features = false, optional = true }
-skaf-pdf-engine.workspace = true
-skaf-pdf.workspace = true
-ui.workspace = true
-
 [profile.dev]
 debug = 0
 
@@ -120,9 +97,9 @@ craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 craft-xml = { path = "vendor/compat/xml" }
 
 [workspace]
-members = ["engines/*", "crates/*", "editors/*"]
+members = ["app", "engines/*", "crates/*", "editors/*"]
 exclude = ["vendor", "cli"]
-default-members = [".", "engines/*", "crates/ui", "editors/*"]
+default-members = ["app", "engines/*", "crates/ui", "editors/*"]
 resolver = "3"
 
 [workspace.package]
