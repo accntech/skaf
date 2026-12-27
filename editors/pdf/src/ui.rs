@@ -22,6 +22,39 @@ pub(crate) use button::{bind, btn, button, labeled, overlap_action};
 pub(crate) use home::recent_icon;
 use surface::SurfaceExt as _;
 
+pub(crate) fn vertical_scroll_fades(scroll: &ScrollHandle, bg: Rgba) -> gpui::Canvas<()> {
+    use gpui::{linear_color_stop, linear_gradient};
+
+    let scroll = scroll.clone();
+    gpui::canvas(
+        |_, _, _| (),
+        move |bounds, _, window, _| {
+            // Read the current scroll range after the viewport has been laid out.
+            let above = -scroll.offset().y;
+            let below = scroll.max_offset().y - above;
+            let height = px(16.).min(bounds.size.height / 4.);
+            for (distance, y, angle) in [
+                (above, bounds.top(), 180.),
+                (below, bounds.bottom() - height, 0.),
+            ] {
+                if distance <= px(0.) || height <= px(0.) {
+                    continue;
+                }
+                let edge = bg.opacity((distance / height).min(1.));
+                let gradient = linear_gradient(
+                    angle,
+                    linear_color_stop(edge, 0.),
+                    linear_color_stop(bg.opacity(0.), 1.),
+                );
+                let strip = Bounds::new(point(bounds.left(), y), size(bounds.size.width, height));
+                window.paint_quad(fill(strip, gradient));
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
 fn overflow_tool(tool: Tool) -> bool {
     matches!(
         tool,
