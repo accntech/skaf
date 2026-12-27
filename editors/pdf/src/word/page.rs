@@ -677,14 +677,19 @@ impl Editor {
         let show_header_footer = tab.session.in_header_footer() && !cropping;
         for i in visible {
             let bounds = tab.stack.sheet(i);
-            let image = tab.rasters.image(i).or_else(|| {
-                tab.thumbnails
-                    .get(&i)
-                    .filter(|preview| {
-                        preview.key == (rev, tab.session.view.marks, tab.session.view.show_markup)
-                    })
-                    .map(|preview| &preview.image)
-            });
+            let bands = tab.rasters.bands(i);
+            let fallback = bands
+                .is_empty()
+                .then(|| {
+                    tab.thumbnails
+                        .get(&i)
+                        .filter(|preview| {
+                            preview.key
+                                == (rev, tab.session.view.marks, tab.session.view.show_markup)
+                        })
+                        .map(|preview| &preview.image)
+                })
+                .flatten();
             let mut paper = div()
                 .id(("word-paper", i))
                 .debug_selector(|| {
@@ -702,7 +707,17 @@ impl Editor {
                 .bg(white())
                 .shadow_md()
                 .overflow_hidden()
-                .when_some(image, |s, image| {
+                .children(bands.into_iter().map(|band| {
+                    let top = px(band.top * scale);
+                    let bottom = px(band.bottom * scale);
+                    img(band.image.clone())
+                        .absolute()
+                        .left(px(0.))
+                        .top(top)
+                        .w(bounds.size.width)
+                        .h(bottom - top)
+                }))
+                .when_some(fallback, |s, image| {
                     s.child(img(image.clone()).absolute().size_full())
                 })
                 .when(alignment.grid, |paper| {

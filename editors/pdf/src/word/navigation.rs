@@ -279,10 +279,15 @@ fn suggested_outline_ui(
     Some((summary, list))
 }
 
-fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor>) -> (Div, Div) {
+fn outline(
+    tab: &mut WordTab,
+    layout: &DocLayout,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> (Option<Div>, Div) {
     let rev = tab.session.rev();
-    if let Some(suggested) = suggested_outline_ui(tab, rev, c, cx) {
-        return suggested;
+    if let Some((summary, list)) = suggested_outline_ui(tab, rev, c, cx) {
+        return (Some(summary), list);
     }
     let scroll = tab.nav_scroll.clone();
     let focus = tab.session.sel.drag.end.clone();
@@ -295,6 +300,91 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
     let has_branches = headings
         .windows(2)
         .any(|pair| pair[1].level > pair[0].level);
+
+    let mut list = col().flex_none().px(px(8.)).py(px(6.));
+    if headings.is_empty() {
+        let mut empty = col().px(px(6.)).py(px(10.)).gap(px(12.)).child(
+            col()
+                .gap(px(4.))
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child("No headings yet"),
+                )
+                .child(
+                    div()
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(c.muted)
+                        .child("Apply a heading style or detect sections from your document."),
+                ),
+        );
+        if !read_only {
+            let mut actions = col()
+                .gap(px(4.))
+                .child(
+                    ::ui::action_button(
+                        "word-outline-detect",
+                        "Detect headings",
+                        cx.listener(|editor, _, _, cx| {
+                            if let Some(tab) = editor.word_mut() {
+                                let rev = tab.session.rev();
+                                let detected =
+                                    skaf_docs::outline::suggest_headings(&tab.session.doc);
+                                if detected.is_empty() {
+                                    tab.suggested_headings = None;
+                                    tab.suggested_none_rev = Some(rev);
+                                } else {
+                                    tab.suggested_none_rev = None;
+                                    tab.suggested_headings = Some((
+                                        rev,
+                                        detected.into_iter().map(|h| (h, true)).collect(),
+                                    ));
+                                }
+                                cx.notify();
+                            }
+                        }),
+                    )
+                    .outline()
+                    .w_full()
+                    .h(px(32.))
+                    .gap(px(6.))
+                    .justify_center()
+                    .text_size(px(12.5))
+                    .child(::ui::icon("list-filter", 14.))
+                    .child("Detect headings"),
+                )
+                .child(
+                    ::ui::action_button(
+                        "word-outline-make-h1",
+                        "Add heading at cursor",
+                        cx.listener(|editor, _, w, cx| {
+                            editor.run_word("outline.level", json!({"level": 1}), w, cx);
+                        }),
+                    )
+                    .w_full()
+                    .h(px(28.))
+                    .justify_center()
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .child("Add heading at cursor"),
+                );
+            if no_visual_found {
+                actions = actions.child(
+                    div()
+                        .pt(px(2.))
+                        .text_size(px(11.5))
+                        .line_height(px(16.))
+                        .text_color(c.muted)
+                        .child("No visual headings found."),
+                );
+            }
+            empty = empty.child(actions);
+        }
+        return (None, list.child(empty));
+    }
+
     let mut summary = row()
         .w_full()
         .items_center()
@@ -375,77 +465,6 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
         .child(::ui::icon("list-multilevel", 13.)),
     );
     summary = summary.child(header_actions);
-
-    let mut list = col().flex_none().px(px(8.)).py(px(6.));
-    if headings.is_empty() {
-        let mut empty = col()
-            .p(px(6.))
-            .gap(px(8.))
-            .child(div().font_weight(FontWeight::MEDIUM).child("No headings"))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .line_height(px(17.))
-                    .text_color(c.muted)
-                    .child("Apply a heading style to show a section here, or detect sections from text formatting."),
-            );
-        if !read_only {
-            empty = empty
-                .child(
-                    ::ui::action_button(
-                        "word-outline-detect",
-                        "Detect headings",
-                        cx.listener(|editor, _, _, cx| {
-                            if let Some(tab) = editor.word_mut() {
-                                let rev = tab.session.rev();
-                                let detected =
-                                    skaf_docs::outline::suggest_headings(&tab.session.doc);
-                                if detected.is_empty() {
-                                    tab.suggested_headings = None;
-                                    tab.suggested_none_rev = Some(rev);
-                                } else {
-                                    tab.suggested_none_rev = None;
-                                    tab.suggested_headings = Some((
-                                        rev,
-                                        detected.into_iter().map(|h| (h, true)).collect(),
-                                    ));
-                                }
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .primary()
-                    .w_full()
-                    .h(px(30.))
-                    .text_size(px(12.))
-                    .child("Detect headings"),
-                )
-                .child(
-                    ::ui::action_button(
-                        "word-outline-make-h1",
-                        "Make selection Heading 1",
-                        cx.listener(|editor, _, w, cx| {
-                            editor.run_word("outline.level", json!({"level": 1}), w, cx);
-                        }),
-                    )
-                    .outline()
-                    .w_full()
-                    .h(px(30.))
-                    .text_size(px(12.))
-                    .child("Make selection Heading 1"),
-                );
-            if no_visual_found {
-                empty = empty.child(
-                    div()
-                        .text_size(px(11.5))
-                        .line_height(px(16.))
-                        .text_color(c.muted)
-                        .child("No visual headings were detected in this document."),
-                );
-            }
-        }
-        return (summary, list.child(empty));
-    }
 
     // Highlight the enclosing section even when the caret is in a body paragraph.
     let active = if focus.story == StoryRef::Body {
@@ -592,7 +611,7 @@ fn outline(tab: &mut WordTab, layout: &DocLayout, c: Colors, cx: &Context<Editor
         };
         list = list.child(row_el);
     }
-    (summary, list)
+    (Some(summary), list)
 }
 
 pub(super) fn rail(
@@ -632,8 +651,7 @@ pub(super) fn rail(
     )
     .mx(px(10.));
     let (summary, list) = if tab.outline {
-        let (summary, list) = outline(tab, layout, c, cx);
-        (Some(summary), list)
+        outline(tab, layout, c, cx)
     } else {
         let list = col()
             .flex_none()
@@ -1007,7 +1025,7 @@ pub(super) fn outline_bar(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> (f3
         .child(
             ::ui::action_button(
                 "word-outline-close",
-                "Close Outline View",
+                "Close outline view",
                 cx.listener(|editor, _, w, cx| {
                     editor.run_word("outline.close", json!({}), w, cx);
                 }),
@@ -1016,7 +1034,8 @@ pub(super) fn outline_bar(tab: &WordTab, c: Colors, cx: &Context<Editor>) -> (f3
             .h(px(28.))
             .px(px(8.))
             .text_size(px(12.))
-            .child("Close Outline View"),
+            .tip("Close outline view")
+            .child("Close"),
         );
 
     (HEIGHT, Some(bar))

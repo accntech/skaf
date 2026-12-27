@@ -4,6 +4,8 @@ use skaf_docs::{doc::props::Rgb, layout::DocLayout, render};
 use std::sync::Weak;
 
 const LINK_BLUE: Rgb = Rgb(0x05, 0x63, 0xc1);
+const MAX_RASTER_SIDE: f32 = 3600.;
+const BAND_PIXELS: f32 = 1024.;
 
 pub(super) fn screen_options(markup: bool, marks: bool) -> render::RenderOptions {
     let mut options = render::RenderOptions::default();
@@ -23,6 +25,19 @@ pub(super) enum PaintMode<'a> {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+enum BandArea {
+    Full,
+    Strip { top: u32, bottom: u32 },
+}
+
+#[derive(Clone)]
+pub(super) struct RasterBand {
+    pub top: f32,
+    pub bottom: f32,
+    pub image: Arc<RenderImage>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     revision: u64,
     density: u32,
@@ -30,20 +45,50 @@ struct Key {
     show_page_numbers: bool,
     markup: bool,
     marks: bool,
+    area: BandArea,
 }
 
 impl Key {
-    fn render(
-        self,
-        doc: &WordDocument,
-        sheet: &skaf_docs::layout::Page,
-    ) -> Option<Arc<RenderImage>> {
+    fn same_content(self, other: Self) -> bool {
+        self.revision == other.revision
+            && self.header == other.header
+            && self.show_page_numbers == other.show_page_numbers
+            && self.markup == other.markup
+            && self.marks == other.marks
+    }
+
+    fn render(self, doc: &WordDocument, sheet: &skaf_docs::layout::Page) -> Option<RasterBand> {
         let mut options = screen_options(self.markup, self.marks);
         options.display.dim_header = !self.header && !self.show_page_numbers;
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
-        let bitmap = render::render_page(doc, sheet, f32::from_bits(self.density), &options);
-        ::ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()
+        let density = f32::from_bits(self.density);
+        let (top, bottom, bitmap) = match self.area {
+            BandArea::Full => (
+                0.,
+                sheet.h,
+                render::render_page(doc, sheet, density, &options),
+            ),
+            BandArea::Strip { top, bottom } => {
+                let top = f32::from_bits(top);
+                let bottom = f32::from_bits(bottom);
+                let area = skaf_docs::doc::geom::Rect {
+                    x: 0.,
+                    y: top,
+                    w: sheet.w,
+                    h: (bottom - top).max(1e-3),
+                };
+                let w = (sheet.w * density).round().max(1.) as u32;
+                let h = ((bottom - top) * density).round().max(1.) as u32;
+                (
+                    top,
+                    bottom,
+                    render::render_area_to(doc, sheet, area, w, h, &options),
+                )
+            }
+        };
+        let image = ::ui::raster(bitmap.width(), bitmap.height(), bitmap.pixels).ok()?;
+        Some(RasterBand { top, bottom, image })
     }
 }
 
@@ -52,35 +97,70 @@ pub(super) struct Rasters {
     preview: Weak<DocLayout>,
     parked: Option<Instant>,
     thumbnails: Option<(ThumbRequest, Task<()>)>,
-    ready: BTreeMap<usize, (Key, Option<Arc<RenderImage>>)>,
-    pending: BTreeMap<usize, (Key, Task<()>)>,
+    ready: BTreeMap<(usize, usize), (Key, Option<RasterBand>)>,
+    pending: BTreeMap<(usize, usize), (Key, Task<()>)>,
 }
 
 impl Rasters {
     pub fn image(&self, page: usize) -> Option<&Arc<RenderImage>> {
-        self.ready.get(&page)?.1.as_ref()
+        let (key, band) = self.ready.get(&(page, 0))?;
+        (key.area == BandArea::Full).then_some(&band.as_ref()?.image)
+    }
+
+    pub fn bands(&self, page: usize) -> Vec<&RasterBand> {
+        self.ready
+            .range((page, 0)..(page + 1, 0))
+            .filter_map(|(_, (_, band))| band.as_ref())
+            .collect()
     }
 
     pub fn retain(&mut self, keep: Range<usize>, cx: &mut App) {
         if keep.is_empty() {
             self.thumbnails = None;
         }
-        self.pending.retain(|i, _| keep.contains(i));
-        self.ready.retain(|i, (_, image)| {
-            if keep.contains(i) {
+        self.pending.retain(|&(page, _), _| keep.contains(&page));
+        self.ready.retain(|&(page, _), (_, band)| {
+            if keep.contains(&page) {
                 return true;
             }
-            if let Some(image) = image.take() {
+            if let Some(band) = band.take() {
+                let image = band.image;
                 cx.defer(move |cx| cx.drop_image(image, None));
             }
             false
         });
     }
 
-    fn replace(&mut self, i: usize, key: Key, image: Option<Arc<RenderImage>>, cx: &mut App) {
-        self.pending.remove(&i);
-        if let Some((_, Some(old))) = self.ready.insert(i, (key, image)) {
-            cx.defer(move |cx| cx.drop_image(old, None));
+    fn retain_bands(&mut self, page: usize, keep: Range<usize>, cx: &mut App) {
+        self.pending
+            .retain(|&(p, b), _| p != page || keep.contains(&b));
+        self.ready.retain(|&(p, b), (_, band)| {
+            if p != page || keep.contains(&b) {
+                return true;
+            }
+            if let Some(band) = band.take() {
+                let image = band.image;
+                cx.defer(move |cx| cx.drop_image(image, None));
+            }
+            false
+        });
+    }
+
+    fn has_page_for_resize(&self, page: usize, key: Key) -> bool {
+        self.ready
+            .range((page, 0)..(page + 1, 0))
+            .any(|(_, (old, band))| band.is_some() && old.same_content(key))
+    }
+
+    fn clear_pending_page(&mut self, page: usize) {
+        self.pending.retain(|&(p, _), _| p != page);
+    }
+
+    fn replace(&mut self, slot: (usize, usize), key: Key, band: Option<RasterBand>, cx: &mut App) {
+        self.pending.remove(&slot);
+        if let Some((_, Some(old))) = self.ready.insert(slot, (key, band)) {
+            let image = old.image;
+            cx.defer(move |cx| cx.drop_image(image, None));
         }
     }
 }
@@ -120,7 +200,7 @@ impl Words {
                 .rasters
                 .ready
                 .values()
-                .filter_map(|(_, image)| image.as_ref()?.as_bytes(0))
+                .filter_map(|(_, band)| band.as_ref()?.image.as_bytes(0))
                 .map(<[u8]>::len)
                 .sum::<usize>();
             if let Some(left) = remaining.checked_sub(cost) {
@@ -299,105 +379,144 @@ impl WordTab {
         self.rasters.retain(keep.clone(), cx);
         for i in keep {
             let sheet = &layout.pages[i];
-            let density = (self.stack.scale * backing).min(3600. / sheet.w.max(sheet.h));
-            let key = Key {
+            let density = (self.stack.scale * backing).min(MAX_RASTER_SIDE / sheet.w.max(1.));
+            let base_key = Key {
                 revision: self.session.rev(),
                 density: density.to_bits(),
                 header: self.session.in_header_footer(),
                 show_page_numbers: self.inspector && self.panel == super::DocsPanel::Numbers,
                 markup: self.session.view.show_markup,
                 marks: self.session.view.marks,
+                area: BandArea::Full,
             };
             // Rescale the cached bitmap during zoom and sidebar motion, then sharpen it at rest.
-            if self.rasters.ready.get(&i).is_some_and(|(old, _)| {
-                *old == key
-                    || (resizing
-                        && *old
-                            == Key {
-                                density: old.density,
-                                ..key
-                            })
-            }) {
-                self.rasters.pending.remove(&i);
+            if resizing && self.rasters.has_page_for_resize(i, base_key) {
+                self.rasters.clear_pending_page(i);
                 continue;
             }
-            let on_screen = visible.contains(&i);
-            if (resizing && !on_screen)
-                || self
+            let page_on_screen = visible.contains(&i);
+            let banded = sheet.h * density > MAX_RASTER_SIDE;
+            let (band_pt, keep_bands, on_screen_bands) = if banded {
+                let band_pt = (BAND_PIXELS / density).max(1.);
+                let band_count = (sheet.h / band_pt).ceil().max(1.) as usize;
+                let vis = self.stack.visible_vertical(i, sheet.h);
+                let first_vis =
+                    ((vis.start / band_pt).floor().max(0.) as usize).min(band_count - 1);
+                let last_vis = ((vis.end / band_pt).ceil() as usize)
+                    .max(first_vis + 1)
+                    .min(band_count);
+                let on_screen = if page_on_screen {
+                    first_vis..last_vis
+                } else {
+                    0..0
+                };
+                let keep_bands = first_vis.saturating_sub(1)..(last_vis + 1).min(band_count);
+                (band_pt, keep_bands, on_screen)
+            } else {
+                let on_screen = if page_on_screen { 0..1 } else { 0..0 };
+                (sheet.h, 0..1, on_screen)
+            };
+            self.rasters.retain_bands(i, keep_bands.clone(), cx);
+            for b in keep_bands {
+                let area = if banded {
+                    let top = (b as f32 * band_pt).min(sheet.h);
+                    let bottom = ((b + 1) as f32 * band_pt).min(sheet.h);
+                    BandArea::Strip {
+                        top: top.to_bits(),
+                        bottom: bottom.to_bits(),
+                    }
+                } else {
+                    BandArea::Full
+                };
+                let key = Key { area, ..base_key };
+                let slot = (i, b);
+                if self
                     .rasters
-                    .pending
-                    .get(&i)
-                    .is_some_and(|(old, _)| *old == key)
-            {
-                continue;
-            }
-            if on_screen && !background {
-                // Opening a document or typing must paint the new text immediately.
-                let image = key.render(doc, sheet);
-                self.rasters.replace(i, key, image, cx);
-                continue;
-            }
-            let layout = Arc::downgrade(layout);
-            let task = cx.spawn(async move |editor, cx| {
-                // Don't start speculative work for each intermediate keystroke.
-                if !on_screen {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(65))
-                        .await;
+                    .ready
+                    .get(&slot)
+                    .is_some_and(|(old, _)| *old == key || (resizing && old.same_content(key)))
+                {
+                    self.rasters.pending.remove(&slot);
+                    continue;
                 }
-                let Some(layout) = layout.upgrade() else {
+                let on_screen = on_screen_bands.contains(&b);
+                if (resizing && !on_screen)
+                    || self
+                        .rasters
+                        .pending
+                        .get(&slot)
+                        .is_some_and(|(old, _)| *old == key)
+                {
+                    continue;
+                }
+                if on_screen && !background {
+                    // Opening a document or typing must paint the new text immediately.
+                    let band = key.render(doc, sheet);
+                    self.rasters.replace(slot, key, band, cx);
+                    continue;
+                }
+                let layout = Arc::downgrade(layout);
+                let task = cx.spawn(async move |editor, cx| {
+                    // Don't start speculative work for each intermediate keystroke.
+                    if !on_screen {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(65))
+                            .await;
+                    }
+                    let Some(layout) = layout.upgrade() else {
+                        let _ = editor.update(cx, |editor, cx| {
+                            if let Some(tab) = editor.words.tabs.get_mut(&id)
+                                && tab
+                                    .rasters
+                                    .pending
+                                    .get(&slot)
+                                    .is_some_and(|(old, _)| *old == key)
+                            {
+                                tab.rasters.pending.remove(&slot);
+                                cx.notify();
+                            }
+                        });
+                        return;
+                    };
+                    let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
+                        let tab = editor.words.tabs.get(&id)?;
+                        (tab.session.rev() == key.revision).then(|| tab.session.doc.clone())
+                    }) else {
+                        return;
+                    };
+                    let band = cx
+                        .background_spawn(async move { key.render(&doc, &layout.pages[i]) })
+                        .await;
                     let _ = editor.update(cx, |editor, cx| {
-                        if let Some(tab) = editor.words.tabs.get_mut(&id)
+                        let Some(tab) = editor.words.tabs.get_mut(&id) else {
+                            return;
+                        };
+                        if tab.session.rev() == key.revision
                             && tab
                                 .rasters
                                 .pending
-                                .get(&i)
-                                .is_some_and(|(old, _)| *old == key)
+                                .get(&slot)
+                                .is_some_and(|(requested, _)| *requested == key)
                         {
-                            tab.rasters.pending.remove(&i);
-                            cx.notify();
+                            tab.rasters.replace(slot, key, band, cx);
+                            if tab.picture.raster_revision == Some(key.revision)
+                                && tab.stack.visible().all(|page| {
+                                    tab.rasters
+                                        .ready
+                                        .range((page, 0)..(page + 1, 0))
+                                        .any(|(_, (ready, _))| ready.revision == key.revision)
+                                })
+                            {
+                                tab.picture.raster_revision = None;
+                            }
+                            if editor.words.active == Some(id) && tab.stack.visible().contains(&i) {
+                                cx.notify();
+                            }
                         }
                     });
-                    return;
-                };
-                let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
-                    let tab = editor.words.tabs.get(&id)?;
-                    (tab.session.rev() == key.revision).then(|| tab.session.doc.clone())
-                }) else {
-                    return;
-                };
-                let image = cx
-                    .background_spawn(async move { key.render(&doc, &layout.pages[i]) })
-                    .await;
-                let _ = editor.update(cx, |editor, cx| {
-                    let Some(tab) = editor.words.tabs.get_mut(&id) else {
-                        return;
-                    };
-                    if tab.session.rev() == key.revision
-                        && tab
-                            .rasters
-                            .pending
-                            .get(&i)
-                            .is_some_and(|(requested, _)| *requested == key)
-                    {
-                        tab.rasters.replace(i, key, image, cx);
-                        if tab.picture.raster_revision == Some(key.revision)
-                            && tab.stack.visible().all(|page| {
-                                tab.rasters
-                                    .ready
-                                    .get(&page)
-                                    .is_some_and(|(ready, _)| ready.revision == key.revision)
-                            })
-                        {
-                            tab.picture.raster_revision = None;
-                        }
-                        if editor.words.active == Some(id) && tab.stack.visible().contains(&i) {
-                            cx.notify();
-                        }
-                    }
                 });
-            });
-            self.rasters.pending.insert(i, (key, task));
+                self.rasters.pending.insert(slot, (key, task));
+            }
         }
     }
 }
@@ -517,5 +636,67 @@ mod tests {
         let items = draw(&mut session);
         assert_eq!(ink(&items, "Guide"), Some(original));
         assert!(!items.iter().any(|item| matches!(item, Draw::Line { .. })));
+    }
+
+    #[gpui::test]
+    fn tall_outline_view_bands_render_at_full_display_density(cx: &mut gpui::TestAppContext) {
+        use crate::{Editor, Root};
+        use gpui::{AppContext as _, VisualTestContext, px, size};
+        use serde_json::json;
+        cx.update(|cx| {
+            ::ui::init(cx);
+            cx.set_reduce_motion(true);
+        });
+        let long_text = (0..320)
+            .map(|i| format!("Section {i}: financial statement note body paragraph."))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut editor = None;
+        let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
+            let e = cx.new(|cx| Editor::new(vec![], Default::default(), w, cx));
+            e.update(cx, |e, cx| {
+                e.add_word(
+                    Default::default(),
+                    WordDocument::from_text(&long_text),
+                    w,
+                    cx,
+                );
+                e.run_word("view.outline", json!({}), w, cx);
+            });
+            editor = Some(e.clone());
+            Root::new(e, w, cx)
+        });
+        let e = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.run_until_parked();
+        view.update(|w, cx| {
+            e.update(cx, |e, _| {
+                let tab = e.word_mut().unwrap();
+                let layout = tab.session.layout();
+                assert_eq!(layout.pages.len(), 1);
+                let sheet = &layout.pages[0];
+                let expected_density = tab.stack.scale * w.scale_factor();
+                assert!(
+                    sheet.h * expected_density > super::MAX_RASTER_SIDE,
+                    "test document should exceed full-page raster limit (h={}, density={})",
+                    sheet.h,
+                    expected_density
+                );
+                let bands = tab.rasters.bands(0);
+                assert!(!bands.is_empty(), "visible outline bands should be rendered");
+                let first = bands[0];
+                let rendered_width = first.image.size(0).width.0 as f32;
+                let expected_width = (sheet.w * expected_density).round();
+                assert!(
+                    (rendered_width - expected_width).abs() <= 2.,
+                    "outline band should render at full density width {expected_width}, got {rendered_width}"
+                );
+                assert!(
+                    first.bottom < sheet.h,
+                    "tall outline page should be split into bands rather than one full-page raster"
+                );
+            })
+        });
     }
 }

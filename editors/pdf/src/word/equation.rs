@@ -836,9 +836,13 @@ impl WordTab {
             draft.preview = Some(preview.clone());
             return Some(preview);
         }
+        let continuous_sheet = matches!(
+            self.session.view.mode,
+            skaf_docs::layout::ViewMode::Reflow(_)
+        );
         let scale = self
             .stack
-            .destination(viewport, self.view.zoom, self.rulers);
+            .destination(viewport, self.view.zoom, self.rulers, continuous_sheet);
         let invalid = draft.error.is_some();
         if let Some(preview) = &draft.preview
             && let EquationSurface::Linear { field, .. } = preview.surface

@@ -75,14 +75,20 @@ impl PageStack {
         if rulers { px(rulers::GUTTER + 8.) } else { GAP }
     }
 
-    pub(super) fn destination(&self, viewport: Size<Pixels>, zoom: Zoom, rulers: bool) -> f32 {
+    pub(super) fn destination(
+        &self,
+        viewport: Size<Pixels>,
+        zoom: Zoom,
+        rulers: bool,
+        continuous: bool,
+    ) -> f32 {
         let fit = f32::from(viewport.width - Self::inset(rulers) * 2.) / self.largest.width;
         match zoom {
-            Zoom::Fit => fit.min(
+            Zoom::Fit if !continuous => fit.min(
                 f32::from(viewport.height - PAGE_TOOLBAR_CLEARANCE - GAP * 2.)
                     / self.largest.height,
             ),
-            Zoom::Width => fit,
+            Zoom::Fit | Zoom::Width => fit,
             Zoom::Scale(ratio) => ratio * 4. / 3.,
         }
         .clamp(0.08, 8.)
@@ -168,6 +174,15 @@ impl PageStack {
         });
         start..end
     }
+
+    /// Visible vertical span on `page` in page points (`0.0..=sheet_height`).
+    pub(super) fn visible_vertical(&self, page: usize, sheet_height: f32) -> Range<f32> {
+        let sheet = self.sheet(page);
+        let top = (f32::from(self.last_top - sheet.top()) / self.scale).clamp(0., sheet_height);
+        let bottom = (f32::from(self.last_top + self.viewport.height - sheet.top()) / self.scale)
+            .clamp(top, sheet_height);
+        top..bottom
+    }
 }
 
 impl WordTab {
@@ -250,7 +265,12 @@ impl WordTab {
                     });
             stack.layout = Arc::downgrade(layout);
         }
-        let destination = stack.destination(viewport, self.view.zoom, self.rulers);
+        let continuous_sheet = matches!(
+            self.session.view.mode,
+            skaf_docs::layout::ViewMode::Reflow(_)
+        );
+        let destination =
+            stack.destination(viewport, self.view.zoom, self.rulers, continuous_sheet);
         let scale = motion::page_zoom(
             (id.0, "word-page-zoom"),
             destination,
