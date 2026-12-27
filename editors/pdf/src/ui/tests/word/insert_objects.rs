@@ -3,6 +3,7 @@ use super::*;
 mod background;
 mod chart;
 mod drawings;
+mod drop_cap;
 mod page_setup;
 mod properties;
 mod watermark;
@@ -494,7 +495,7 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
     let grip_hit = view.debug_bounds("word-equation-grip").unwrap();
     let grip_icon = view.debug_bounds("word-equation-grip-icon").unwrap();
     assert_eq!(grip_hit.size, size(px(20.), px(20.)));
-    assert_eq!(grip_icon.size, size(px(11.), px(14.)));
+    assert_eq!(grip_icon.size, size(px(14.), px(14.)));
     view.simulate_click(
         point(
             (grip_hit.left() + grip_icon.left()) / 2.,

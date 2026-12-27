@@ -11,6 +11,7 @@ pub mod macos;
 mod background;
 mod charts;
 pub mod drawing;
+mod drop_cap;
 mod equation;
 mod font_color;
 mod indent;
@@ -35,7 +36,7 @@ pub use font_store::math::glyph_bounds;
 pub use skaf_docs_engine::{
     CmdError, PAPER_SIZES, Selection, Session,
     cmd::{
-        insert::{MAX_TABLE_ROWS, selection_is_one_line},
+        insert::{DropCapState, MAX_TABLE_ROWS, drop_cap_state, selection_is_one_line},
         objects::object_selection,
         page::{
             MARGIN_PRESETS, MAX_PAGE_SIDE, MIN_PAGE_SIDE, margins_fit, margins_preset_at,
@@ -88,6 +89,7 @@ pub fn editor_session(document: doc::Document) -> Session {
     commands.extend(table::commands());
     commands.push(picture::order_command());
     commands.push(picture::correction_command());
+    commands.push(drop_cap::move_command());
     commands.push(equation::move_command());
     drawing::install(&mut commands);
     placement::install(&mut commands);

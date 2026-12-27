@@ -191,7 +191,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word() else { return };
-        if tab.equation_drag.is_some() {
+        if tab.equation_drag.is_some() || tab.drop_cap_drag.is_some() {
             return;
         }
         let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
@@ -739,6 +739,8 @@ impl Editor {
             }
             paper = if let Some(drag) = &tab.equation_drag {
                 paper.cursor(drag.cursor())
+            } else if let Some(drag) = &tab.drop_cap_drag {
+                paper.cursor(drag.cursor())
             } else {
                 paper.cursor_text()
             }
@@ -794,6 +796,9 @@ impl Editor {
                 paper = paper.children(tab.equation_field(equation, w, cx));
             }
             paper = paper.children(tab.equation_grip(i, &layout, equation.as_ref(), w, cx));
+            if equation.is_none() && picture.is_none() && !multi_select {
+                paper = paper.children(tab.drop_cap_overlay(i, &layout, cx));
+            }
             if equation.is_some() {
                 stack = stack.child(paper);
             } else {
@@ -903,8 +908,11 @@ impl Editor {
         let body = body.when(tab.rulers, |s| {
             rulers::frame(s, tab, &layout, canvas_size, columns, c, cx)
         });
-        let body = equation::track(
-            table::track(picture::track(rulers::track(body, cx), cx), cx),
+        let body = drop_cap::track(
+            equation::track(
+                table::track(picture::track(rulers::track(body, cx), cx), cx),
+                cx,
+            ),
             cx,
         );
         let mut nav = (pages || left > 0.)

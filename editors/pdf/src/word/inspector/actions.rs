@@ -126,7 +126,9 @@ impl Editor {
             .child(group(
                 "word-tools-write",
                 "Write",
-                col().child(entry(Format, "word-panel-format", "type", 0x2a66dd)),
+                col()
+                    .child(entry(Format, "word-panel-format", "type", 0x2a66dd))
+                    .child(entry(DropCap, "word-panel-drop-cap", "drop-cap", 0x2a66dd)),
             ))
             .child(group("word-tools-insert", "Insert", gallery))
             .child(group(

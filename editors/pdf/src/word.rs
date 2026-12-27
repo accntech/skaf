@@ -8,6 +8,7 @@ mod charts;
 pub(crate) use charts::data::DataEditor as ChartWorksheet;
 mod check_boxes;
 mod crop;
+mod drop_cap;
 mod equation;
 mod font_color;
 mod font_size;
@@ -41,6 +42,7 @@ pub(crate) enum DocsPanel {
     Shapes,
     Chart,
     TextBox,
+    DropCap,
     Equation,
     Layout,
     Watermark,
@@ -115,6 +117,7 @@ pub(crate) struct WordTab {
     picture: picture::State,
     charts: charts::ChartState,
     shapes: shapes::State,
+    drop_cap: drop_cap::State,
     watermark: watermark::State,
     background: background::State,
     rulers: bool,
@@ -145,6 +148,7 @@ pub(crate) struct WordTab {
     reply_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
     equation: Option<equation::EquationEditor>,
     equation_drag: Option<equation::EquationDrag>,
+    drop_cap_drag: Option<drop_cap::DropCapDrag>,
     note_origin: Option<notes::Origin>,
     note_settings: inspector::NoteSettings,
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
@@ -190,6 +194,19 @@ impl WordTab {
     pub(super) fn set_zoom(&mut self, zoom: Zoom) {
         self.animate_zoom = matches!(zoom, Zoom::Scale(_));
         self.view.zoom = zoom;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn caret_window_point(&mut self, pos: &Pos) -> Option<Point<Pixels>> {
+        let caret = self.session.layout().caret_on(pos, 0)?;
+        let origin = self.bounds.get().origin + self.stack.sheet(caret.page).origin;
+        Some(
+            origin
+                + point(
+                    px(caret.x * self.stack.scale),
+                    px((caret.top + caret.height * 0.5) * self.stack.scale),
+                ),
+        )
     }
 }
 
@@ -280,6 +297,7 @@ impl Editor {
                 picture: Default::default(),
                 charts: Default::default(),
                 shapes: Default::default(),
+                drop_cap: Default::default(),
                 watermark: Default::default(),
                 background: Default::default(),
                 rulers: true,
@@ -310,6 +328,7 @@ impl Editor {
                 reply_drafts: BTreeMap::new(),
                 equation: None,
                 equation_drag: None,
+                drop_cap_drag: None,
                 note_origin: None,
                 note_settings: Default::default(),
                 proof: None,

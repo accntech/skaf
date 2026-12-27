@@ -66,6 +66,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         Shapes => "Shapes",
         Chart => "Chart",
         TextBox => "Text Box",
+        DropCap => "Drop Cap",
         Equation => "Equation",
         Layout => "Page Setup",
         Watermark => "Watermark",
@@ -97,6 +98,7 @@ impl Editor {
         self.sync_page_setup(layout, window, cx);
         self.sync_table_layout_fields(window, cx);
         self.sync_word_chart_inputs(window, cx);
+        self.sync_drop_cap_inputs(window, cx);
         self.sync_watermark_inputs(window, cx);
         if let Some(tab) = self.word_mut()
             && tab.panel == Link
@@ -123,6 +125,7 @@ impl Editor {
                 .as_ref()
                 .map_or_else(div, |inputs| inputs.panel(tab, c, cx)),
             Notes => self.word_notes_panel(tab, layout, c, cx),
+            DropCap => self.word_drop_cap_panel(cx),
             Equation => tab.equation_tools(c, cx),
             Header => self.header_panel(tab, layout, cx),
             Numbers => self.page_numbers_panel(tab, c, cx),

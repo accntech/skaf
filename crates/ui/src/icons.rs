@@ -32,6 +32,7 @@ impl AssetSource for SolarIcons {
 const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/accessibility.svg", "accessibility-linear.svg"),
     ("icons/actual-size.svg", "actual-size-linear.svg"),
+    ("icons/anchor.svg", "anchor-linear.svg"),
     ("icons/arrow-down.svg", "arrow-down-linear.svg"),
     ("icons/arrow-left.svg", "arrow-left-linear.svg"),
     ("icons/arrow-right.svg", "arrow-right-linear.svg"),
@@ -86,6 +87,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/delete.svg", "backspace-linear.svg"),
     ("icons/download.svg", "download-linear.svg"),
     ("icons/drag-handle.svg", "drag-handle-linear.svg"),
+    ("icons/drop-cap.svg", "drop-cap-linear.svg"),
     ("icons/ellipsis.svg", "menu-dots-linear.svg"),
     ("icons/eraser.svg", "eraser-linear.svg"),
     ("icons/expand.svg", "full-screen-linear.svg"),

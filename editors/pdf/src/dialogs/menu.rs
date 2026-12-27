@@ -54,6 +54,11 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 "Insert check box",
                 Command::Word(word::Action::InsertCheckBox),
             ),
+            (
+                "drop-cap",
+                "Drop Cap",
+                Command::Word(word::Action::Panel(DocsPanel::DropCap)),
+            ),
         ]);
     }
     commands
@@ -85,6 +90,9 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::Word(word::Action::InsertEquation) => "add math formula fraction",
                 Command::Word(word::Action::EditEquation) => "change math formula",
                 Command::Word(word::Action::InsertCheckBox) => "add checkbox checklist field",
+                Command::Word(word::Action::Panel(word::DocsPanel::DropCap)) => {
+                    "enlarge first letter dropped margin"
+                }
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
                 Command::Ask(Form::Protect) => "password encrypt security",
                 Command::Unprotect => "remove password unlock decrypt security",
