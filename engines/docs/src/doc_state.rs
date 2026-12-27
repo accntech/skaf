@@ -74,12 +74,13 @@ impl Selection {
     }
 }
 
-/// Rectangular selection projected onto the laid-out lines.
+/// Disjoint text ranges from a rectangle, cell range, or style match.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ColumnBlock<Segments = Vec<(Pos, Pos)>, Endpoints = Selection, Grid = CellRange> {
     /// Stream selection at the time the rectangle was formed.
     pub sel: Endpoints,
-    pub axes: ColumnAxes,
+    /// Text matched by style has no rectangular gesture.
+    pub axes: Option<ColumnAxes>,
     /// Ranges in document order. Each range stays in a single paragraph.
     pub segments: Segments,
     pub cells: Option<Grid>,

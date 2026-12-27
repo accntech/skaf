@@ -28,12 +28,16 @@ impl Editor {
         if d.input.is_some()
             && !form.requires_number()
             && !form.is_menu()
-            && !matches!(form, Form::Info(_) | Form::Field(_) | Form::CommentAuthor)
+            && !matches!(
+                form,
+                Form::Info(_) | Form::Field(_) | Form::CommentAuthor | Form::WordStyle(_)
+            )
         {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
         }
         match form {
             Form::ChartData => return self.accept_chart_worksheet(w, cx),
+            Form::WordStyle(id) => return self.accept_word_style(id.as_deref(), &text, w, cx),
             Form::Settings(_) => {
                 self.save_settings(w, cx);
                 return Ok(());

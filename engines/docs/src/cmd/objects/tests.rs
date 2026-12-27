@@ -266,8 +266,12 @@ mod chain {
                 "column" => {
                     let sel = crate::Selection::new(first.clone(), last.clone());
                     ed.sel = sel.clone();
-                    ed.column =
-                        Some(crate::ColumnBlock { sel, axes: crate::doc_state::ColumnAxes(0.0, 1.0), segments: vec![(first, last)], cells: None });
+                    ed.column = Some(crate::ColumnBlock {
+                        sel,
+                        axes: Some(crate::doc_state::ColumnAxes(0.0, 1.0)),
+                        segments: vec![(first, last)],
+                        cells: None,
+                    });
                     assert_eq!(ed.column_segments().unwrap().len(), 1);
                     ed.action("text.delete");
                 }

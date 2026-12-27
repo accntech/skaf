@@ -111,7 +111,7 @@ pub(crate) fn select_range(s: &mut Session, story: StoryRef, table: &Path, rows:
     let focus = last_direct.map_or(&last.1, |index| &segments[index].1);
     let sel = Selection::new(first.0.clone(), focus.clone());
     s.sel = sel.clone();
-    s.column = Some(ColumnBlock { sel, axes: crate::doc_state::ColumnAxes(0.0, 0.0), segments, cells: Some(range) });
+    s.column = Some(ColumnBlock { sel, axes: Some(crate::doc_state::ColumnAxes(0.0, 0.0)), segments, cells: Some(range) });
     s.column_mode = false;
     s.widened = None;
     s.goal_x = None;

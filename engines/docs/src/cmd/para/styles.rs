@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
+use document::{CharProps, Paragraph, Path, Pos, Style, StyleKind, StyleSheet, props::ParaProps};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value, json};
-use document::{CharProps, Paragraph, Style, StyleKind, StyleSheet, props::ParaProps};
 
 use crate::{
     CmdError, CmdResult, Session,
@@ -35,6 +35,48 @@ pub(super) fn apply_styles(session: &mut Session, request: &Value) -> CmdResult 
     }
     session.view.styles_pane = true;
     Ok(json!({"pane": true}))
+}
+
+pub(super) fn select_style(session: &mut Session, request: &Value) -> CmdResult {
+    let id = style_id(session, p::req_str(request, "style")?)?;
+    let style = session.doc.styles.get(&id).ok_or_else(|| missing(&id))?;
+    let story = session.story();
+    let mut segments = Vec::<(Pos, Pos)>::new();
+    session.doc.visit_paragraphs(story, |route, paragraph| {
+        let mut add = |start, end| {
+            if let Some((_, previous_end)) = segments.last_mut()
+                && previous_end.path.0 == route
+                && previous_end.off == start
+            {
+                previous_end.off = end;
+            } else {
+                let path = Path(route.to_vec());
+                segments.push((Pos::new(story, path.clone(), start), Pos::new(story, path, end)));
+            }
+        };
+        match style.kind {
+            StyleKind::Paragraph if !paragraph.is_empty() && paragraph.props.style.as_deref().unwrap_or("Normal") == id => {
+                add(0, paragraph.len());
+            }
+            StyleKind::Character => {
+                for (range, props) in paragraph.run_ranges() {
+                    if props.style.as_deref() == Some(&id) {
+                        add(range.start, range.end);
+                    }
+                }
+            }
+            _ => {}
+        }
+    });
+    if let Some((start, end)) = segments.first() {
+        let sel = crate::Selection::new(start.clone(), end.clone());
+        session.set_selection(sel.clone());
+        session.pending = None;
+        session.also_selected.clear();
+        session.column_mode = false;
+        session.column = Some(crate::ColumnBlock { sel, axes: None, segments, cells: None });
+    }
+    sel_result(session)
 }
 
 pub(super) fn apply_style(session: &mut Session, request: &Value) -> CmdResult {
@@ -210,6 +252,7 @@ pub(super) fn create_style(session: &mut Session, request: &Value) -> CmdResult 
     if session.doc.styles.find(name).is_some() {
         return Err(duplicate(name));
     }
+    let patch = request.get("chr").map(|value| checked_value::read::<CharProps>(value, "chr")).transpose()?;
     let id = session.doc.styles.new_id(name);
     let inheritance =
         p::str(request, "basedOn").and_then(|base| session.doc.styles.find(base)).map_or_else(|| "Normal".into(), |base| base.id.clone());
@@ -224,11 +267,17 @@ pub(super) fn create_style(session: &mut Session, request: &Value) -> CmdResult 
         ..Default::default()
     };
     if p::bool(request, "fromSelection").unwrap_or(true)
-        && let Some(source) = session.doc.para_at(&session.sel.drag.end)
+        && let Some(source) = session.doc.para_at(session.sel.ordered_refs().0)
     {
         definition.para = ParaProps { style: None, numbering: None, ..source.props.formatting() };
-        let run = source.props_at(session.sel.drag.end.off).clone().without_symbol();
-        definition.chr = CharProps { style: None, link: None, ins: None, del: None, fmt_change: None, ..run };
+        let run = session.typing_props().without_symbol();
+        overlay_character_style(&session.doc.styles, run.style.as_deref(), &mut definition.chr);
+        definition.chr.overlay(&CharProps { style: None, ..run.formatting() });
+    }
+    if let Some(mut patch) = patch {
+        let base = definition.based_on.as_deref().unwrap_or("Normal");
+        preserve_script_distinctions(&session.doc.styles, base, &mut patch);
+        definition.chr.overlay(&patch);
     }
     Arc::make_mut(&mut session.doc.styles).upsert(definition);
     apply_named(session, &id, StyleApplication::AllowLinked)?;

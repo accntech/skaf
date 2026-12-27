@@ -9,12 +9,12 @@ mod tools;
 
 use std::sync::Arc;
 
-use serde_json::{Value, json};
 use document::{
     numbering::ListKind,
     props::{Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, Rgb, TabAlign, TabLeader, TabStop},
     styles::{Style, StyleKind},
 };
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, cmd::sel_result, p};
 
@@ -24,7 +24,10 @@ use self::{
     format::{align, asian_typography, cancel_line_spacing, cur, direction, line_spacing, set_align, set_line_spacing, set_props, tog},
     lists::{list, restart_numbering},
     outline::{move_paras, outline_step, sort},
-    styles::{apply_paragraph_style, apply_style, apply_styles, create_style, delete_style, modify_style, set_visibility, style_id, update_to_match},
+    styles::{
+        apply_paragraph_style, apply_style, apply_styles, create_style, delete_style, modify_style, select_style, set_visibility, style_id,
+        update_to_match,
+    },
     tabs_borders::{borders, tabs},
     tools::{
         blank_between, convert_breaks, indent_to_spaces, remove_blank, remove_extra_spaces, remove_line_breaks, separate_paragraphs,
@@ -131,7 +134,7 @@ pub fn specs() -> Vec<CommandSpec> {
         ),
         Command::new("para.dialog", "Paragraph Settings", HOME, open_paragraph)
         .pure(),
-        Command::new("styles.create", "Create style from text", STYLES, create_style).params(r#"Name the style with "name". Optionally set the parent style in "basedOn" or enable "fromSelection" to use the selected formatting."#),
+        Command::new("styles.create", "Create style from text", STYLES, create_style).params(r#"Name the style with "name". Optionally set the parent style in "basedOn" or enable "fromSelection" to use the selected formatting. Use "chr" to override character properties."#),
         Command::new("styles.modify", "Edit named style", STYLES, modify_style).params(r#"{"style": string, "chr"?: CharProps, "para"?: ParaProps (spell property names in camelCase. Examples include pageBreakBefore and spaceBefore in points), "name"?: string, "next"?: string}"#),
         Command::new("styles.updateToMatch", "Apply Selection Formatting to Style", STYLES, update_to_match).params(r#"{"style"?: string}"#),
         Command::new("styles.delete", "Remove named style", STYLES, delete_style).params(r#"{"style": string (identify a custom style by ID or display name)}"#),
@@ -142,6 +145,9 @@ pub fn specs() -> Vec<CommandSpec> {
             .params(r#"{"style": string, "gallery"?: bool (include in the style gallery via w:qFormat), "hidden"?: bool (apply w:semiHidden to omit this style from lists)}"#),
         Command::new("styles.list", "Styles", STYLES, list_styles)
         .pure(),
+        Command::new("select.style", "Select all text with this style", STYLES, select_style)
+            .params(r#"{"style": string (supply a style ID or display name in the active story)}"#)
+            .pure(),
         Command::new("styles.pane", "Show style list", STYLES, toggle_styles_pane)
         .key("Mod+Alt+Shift+S")
         .pure(),

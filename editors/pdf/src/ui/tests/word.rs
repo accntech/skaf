@@ -323,10 +323,66 @@ fn word_sidebars_slide_on_desktop_and_over_compact_pages(cx: &mut TestAppContext
     assert!(view.debug_bounds("left-drawer").is_none());
     assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), px(390.));
     assert!(view.debug_bounds("word-panel-format").is_some());
-    assert!(view.debug_bounds("word-panel-styles").is_none());
+    assert!(view.debug_bounds("word-panel-styles").is_some());
     view.update(|_, cx| cx.set_reduce_motion(true));
     click(&mut view, "word-inspector");
     assert!(view.debug_bounds("right-drawer").is_none());
+}
+
+#[gpui::test]
+fn word_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitWidth);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let canvas = |v: &mut VisualTestContext| v.debug_bounds("word-canvas").unwrap();
+    let drag = |v: &mut VisualTestContext, divider, x| {
+        let from = v.debug_bounds(divider).unwrap().center();
+        let to = point(px(x), from.y);
+        let modifiers = Modifiers::default();
+        v.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        v.simulate_mouse_move(
+            point((from.x + to.x) / 2., from.y),
+            MouseButton::Left,
+            modifiers,
+        );
+        draw(v);
+        v.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        draw(v);
+        v.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        draw(v);
+    };
+
+    draw(&mut view);
+    let initial = canvas(&mut view);
+    let selection = view.update(|_, cx| editor.read(cx).word().unwrap().session.sel.clone());
+    drag(&mut view, "word-navigation-divider", 250.);
+    assert_eq!(canvas(&mut view).left(), px(250.));
+    assert_eq!(canvas(&mut view).right(), initial.right());
+    drag(&mut view, "word-inspector-divider", 780.);
+    assert_eq!(canvas(&mut view).left(), px(250.));
+    assert_eq!(canvas(&mut view).right(), px(780.));
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().session.sel, selection));
+
+    for toggle in ["word-pages", "word-inspector"] {
+        for _ in 0..2 {
+            let at = view.debug_bounds(toggle).unwrap().center();
+            view.simulate_click(at, Modifiers::default());
+            draw(&mut view);
+        }
+    }
+    assert_eq!(canvas(&mut view).left(), px(250.));
+    assert_eq!(canvas(&mut view).right(), px(780.));
+
+    view.simulate_resize(size(px(760.), px(760.)));
+    draw(&mut view);
+    assert!(canvas(&mut view).size.width >= px(260.));
+    view.simulate_resize(size(px(390.), px(740.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("word-navigation-divider").is_none());
+    assert!(view.debug_bounds("word-inspector-divider").is_none());
+    view.simulate_resize(size(px(1100.), px(760.)));
+    draw(&mut view);
+    assert_eq!(canvas(&mut view).left(), px(250.));
+    assert_eq!(canvas(&mut view).right(), px(780.));
 }
 
 fn three_page_doc(
@@ -1241,8 +1297,11 @@ fn capture_word() -> anyhow::Result<()> {
     let Some(dir) = std::env::var_os("SKAF_WORD_SCREENSHOTS") else {
         return Ok(());
     };
+    let only = std::env::var("SKAF_WORD_SCREENSHOT_PREFIX").unwrap_or_default();
     use crate::word::DocsPanel;
     let panels = [
+        ("styles-dialog-new", DocsPanel::Styles),
+        ("styles-dialog-edit", DocsPanel::Styles),
         ("tools", DocsPanel::Tools),
         ("page-color", DocsPanel::PageColor),
         ("page-borders", DocsPanel::PageBorders),
@@ -1338,6 +1397,9 @@ fn capture_word() -> anyhow::Result<()> {
     .into_iter()
     .map(|(name, width, height, dark)| (name, width, height, dark, None));
     for (name, width, height, dark, panel) in inspectors.chain(documents) {
+        if !name.starts_with(&only) {
+            continue;
+        }
         let _proofing_guard = (panel == Some(DocsPanel::Proof)).then(proofing_test_lock);
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
@@ -1427,6 +1489,10 @@ fn capture_word() -> anyhow::Result<()> {
                     }
                     let action = if panel == DocsPanel::Equation {Action::InsertEquation} else {Action::Panel(panel)};
                     editor.dispatch(Command::Word(action),w,cx);
+                    if name.starts_with("styles-dialog-") {
+                        let id = (name == "styles-dialog-edit").then(|| "Heading2".to_owned());
+                        editor.show(Form::WordStyle(id), w, cx);
+                    }
                 }
                 if name == "table-format-gridlines" {
                     editor.word_mut().unwrap().session.view.table_gridlines = true;
@@ -4923,4 +4989,178 @@ fn word_edit_copy_keeps_the_source_tab_read_only(cx: &mut TestAppContext) {
         assert_eq!(copy.session.doc.plain_text(StoryRef::Body), "Original");
     });
     assert_eq!(std::fs::read(path).unwrap(), original);
+}
+
+#[gpui::test]
+fn word_styles_pane_applies_creates_and_clears_styles(cx: &mut TestAppContext) {
+    use serde_json::json;
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id| {
+        draw(v);
+        let position = v
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        v.simulate_click(position, Modifiers::default());
+        v.run_until_parked();
+        draw(v);
+    };
+    let expect_style = |v: &mut VisualTestContext, id: Option<&str>| {
+        v.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            let paragraph = session.doc.para_at(&session.sel.drag.end).unwrap();
+            assert_eq!(paragraph.props.style.as_deref(), id);
+        });
+    };
+    click(&mut view, "word-styles");
+    assert!(view.debug_bounds("word-current-style").is_some());
+    click(&mut view, "word-style-Heading1");
+    expect_style(&mut view, Some("Heading1"));
+    click(&mut view, "word-current-style-edit");
+    assert!(view.debug_bounds("word-style-dialog").is_some());
+    click(&mut view, "cancel");
+    expect_style(&mut view, Some("Heading1"));
+    let heading = view.debug_bounds("word-style-Heading2").unwrap().center();
+    view.simulate_mouse_move(heading, None, Modifiers::default());
+    draw(&mut view);
+    click(&mut view, "word-style-edit-Heading2");
+    click(&mut view, "word-style-edit-italic");
+    click(&mut view, "accept");
+    expect_style(&mut view, Some("Heading1"));
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        assert_eq!(
+            session.doc.styles.get("Heading2").unwrap().chr.italic,
+            Some(true)
+        );
+    });
+    click(&mut view, "word-style-guides");
+    assert!(view.debug_bounds("word-page-style-guide").is_some());
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let tab = editor
+                .words
+                .tabs
+                .get_mut(&editor.words.active.unwrap())
+                .unwrap();
+            tab.session
+                .run("select.text", &json!({"text": "First"}))
+                .unwrap();
+            editor.dispatch(Command::Word(Action::Run("format.bold")), w, cx);
+        });
+    });
+    click(&mut view, "word-direct-formatting-guides");
+    assert!(
+        view.debug_bounds("word-page-direct-formatting-guide")
+            .is_some()
+    );
+    let undo_before = view.update(|_, cx| editor.read(cx).word().unwrap().session.undo_depth());
+    click(&mut view, "word-style-new");
+    assert!(view.debug_bounds("word-style-dialog").is_some());
+    view.simulate_input("Report heading");
+    let select_all = if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    };
+    click(&mut view, "word-style-font");
+    assert!(view.debug_bounds("word-font-search").is_some());
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-style-dialog").is_some());
+    assert!(view.debug_bounds("word-font-search").is_none());
+    click(&mut view, "word-style-font");
+    view.simulate_input("Georgia");
+    click(&mut view, "word-font-option-0");
+    assert!(view.debug_bounds("word-font-search").is_none());
+    click(&mut view, "word-style-size");
+    view.simulate_keystrokes(select_all);
+    view.simulate_input("22");
+    click(&mut view, "accept");
+    draw(&mut view);
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        let new = session.doc.styles.find("Report heading").unwrap();
+        assert_eq!(new.based_on.as_deref(), Some("Heading1"));
+        assert_eq!(new.chr.bold, Some(true));
+        assert_eq!(new.chr.font.as_deref(), Some("Georgia"));
+        assert_eq!(session.undo_depth(), undo_before + 1);
+        assert_eq!(new.chr.size, Some(22.));
+        assert_eq!(
+            session
+                .doc
+                .para_at(&session.sel.drag.end)
+                .unwrap()
+                .props
+                .style
+                .as_deref(),
+            Some(new.id.as_str())
+        );
+    });
+    click(&mut view, "word-styles-clear");
+    expect_style(&mut view, None);
+    click(&mut view, "word-styles");
+    assert!(view.debug_bounds("word-current-style").is_none());
+    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session.view.styles_pane));
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Run("styles.apply")), w, cx);
+        });
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("word-current-style").is_some());
+
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let tab = editor
+                .words
+                .tabs
+                .get_mut(&editor.words.active.unwrap())
+                .unwrap();
+            tab.session
+                .run("select.text", &json!({"text": "First"}))
+                .unwrap();
+            cx.notify();
+        });
+    });
+    click(&mut view, "word-styles-select-all");
+    view.update(|_, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session
+                .has_style_selection()
+        )
+    });
+
+    for (width, height) in [(1100., 530.), (320., 640.)] {
+        view.simulate_resize(size(px(width), px(height)));
+        draw(&mut view);
+        let add = view.debug_bounds("word-style-new").unwrap();
+        let filter = view.debug_bounds("word-style-filter").unwrap();
+        assert!(add.right() <= filter.left());
+        assert_eq!(add.center().y, filter.center().y);
+        let list = view.debug_bounds("word-style-list").unwrap();
+        assert!(list.size.height > px(36.));
+        for id in [
+            "word-styles-clear",
+            "word-style-guides",
+            "word-direct-formatting-guides",
+        ] {
+            let bounds = view
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                bounds.top() >= list.bottom(),
+                "{id} overlaps the style list"
+            );
+            assert!(
+                bounds.bottom() <= px(height),
+                "{id} is outside the viewport"
+            );
+        }
+    }
 }

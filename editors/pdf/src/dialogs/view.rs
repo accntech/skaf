@@ -18,6 +18,7 @@ impl Editor {
         let printing = d.print.is_some();
         let protecting = matches!(d.form, Form::Protect);
         let stamped = d.stamp.is_some();
+        let style_dialog = d.style.is_some();
         let compressed = match &d.form {
             Form::Compressed(bytes, original) => Some((bytes.len(), *original)),
             _ => None,
@@ -38,6 +39,8 @@ impl Editor {
             (printing || suggestion.is_some() || d.chart.is_some()) && viewport.height < px(460.);
         let padding = px(if documents {
             10.
+        } else if style_dialog {
+            14.
         } else if d.chart.is_some() && width < 360. {
             8.
         } else if d.chart.is_some() && compact {
@@ -68,7 +71,10 @@ impl Editor {
             print::PreviewLayout::Below
         };
         let inset = preview_layout == print::PreviewLayout::Inset;
-        let title = || dialog::title(d.title.clone());
+        let title = || {
+            dialog::title(d.title.clone())
+                .when(style_dialog, |s| s.text_size(px(16.)).line_height(px(22.)))
+        };
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
                 self.doc()
@@ -166,6 +172,7 @@ impl Editor {
             && ((compact && !palette && !printing)
                 || suggestion.is_some()
                 || stamped
+                || style_dialog
                 || matches!(d.form, Form::QrCode));
         let header = if let Some(chart) = d.chart.as_deref() {
             chart.dialog.handle(
@@ -224,8 +231,8 @@ impl Editor {
                         .overflow_y_scroll()
                         .mt(px(8.))
                         .text_color(c.muted)
-                        .text_size(px(14.))
-                        .line_height(px(21.))
+                        .text_size(px(if style_dialog { 12. } else { 14. }))
+                        .line_height(px(if style_dialog { 17. } else { 21. }))
                         .child(d.detail.clone()),
                 ))
             })
@@ -248,6 +255,10 @@ impl Editor {
                         .child("Images may lose detail. Choose a name and location for the copy.")))
             })
             .when_some(d.input.as_ref().filter(|_| !stamped), |s, i| {
+                if let Some(style) = &d.style {
+                    enabled = style.ready(i, cx);
+                    return s.child(style.view(i, c, cx));
+                }
                 if documents {
                     let close = button("dismiss", "Close document search", Command::Dismiss, cx)
                         .tip("Close document search")
@@ -470,7 +481,9 @@ impl Editor {
         .debug_selector(|| "dialog-card".into())
         .top(px((1. - progress) * 12.))
         .w_full()
-        .max_w(px(if printing && !compact {
+        .max_w(px(if style_dialog {
+            330.
+        } else if printing && !compact {
             920.
         } else if suggestion.is_some() || matches!(d.form, Form::NewFile | Form::ComingSoon(_)) {
             416.
@@ -495,11 +508,13 @@ impl Editor {
                     .px(px(if inset { 8. } else { 12. }))
                     .when(printing, |b| b.w(px(if inset { 82. } else { 92. })))
                     .when(printing && compact, |b| b.h(px(44.)))
+                    .when(style_dialog, |b| b.h(px(30.)).text_size(px(13.)))
             };
-            let mut footer = dialog::footer(c, padding, short || (printing && compact))
-                .when(d.chart.is_some(), |footer| {
-                    footer.debug_selector(|| "word-chart-worksheet-footer".into())
-                });
+            let mut footer =
+                dialog::footer(c, padding, short || style_dialog || (printing && compact))
+                    .when(d.chart.is_some(), |footer| {
+                        footer.debug_selector(|| "word-chart-worksheet-footer".into())
+                    });
             if let Form::MissingRecent(path) = &d.form {
                 footer = footer.child(
                     labeled(

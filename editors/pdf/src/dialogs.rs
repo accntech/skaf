@@ -23,6 +23,7 @@ pub(super) use print::PrintDefaults;
 #[derive(Clone)]
 pub enum Form {
     ChartData,
+    WordStyle(Option<String>),
     Settings(SettingsSection),
     NewFile,
     ComingSoon(FileFormat),
@@ -92,6 +93,7 @@ impl Form {
 
 pub struct Dialog {
     pub(crate) chart: Option<Box<word::ChartWorksheet>>,
+    pub(crate) style: Option<Box<word::StyleDraft>>,
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
@@ -160,6 +162,15 @@ pub(super) fn document_summary(name: SharedString, details: SharedString, c: Col
 impl Editor {
     pub fn modal_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
+        if key == "escape"
+            && let Some(style) = self.dialog.as_mut().and_then(|d| d.style.as_mut())
+            && style.dismiss_font_picker(w, cx)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.print_key(key, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
@@ -213,10 +224,37 @@ impl Editor {
         } else {
             None
         };
+        let style = if let Form::WordStyle(id) = &form {
+            let Some(draft) = self.make_word_style_draft(id.as_deref(), w, cx) else {
+                return;
+            };
+            Some(Box::new(draft))
+        } else {
+            None
+        };
         self.closing = None;
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
             Form::ChartData => ("Chart data", String::new(), "Apply data", None),
+            Form::WordStyle(id) => (
+                if id.is_some() {
+                    "Edit Style"
+                } else {
+                    "New Style"
+                },
+                if id.is_some() {
+                    "Changes apply to text that uses this style."
+                } else {
+                    "Starts with the selected text’s formatting."
+                }
+                .into(),
+                if id.is_some() {
+                    "Save Style"
+                } else {
+                    "Create Style"
+                },
+                style.as_ref().map(|draft| draft.name.clone()),
+            ),
             Form::Settings(_) => ("Settings", String::new(), "Done", None),
             Form::QrCode => (
                 "QR code",
@@ -340,6 +378,8 @@ impl Editor {
                         "Search open and recent documents"
                     } else if matches!(form, Form::QrCode) {
                         "https://example.com"
+                    } else if matches!(form, Form::WordStyle(None)) {
+                        "Enter a style name"
                     } else {
                         ""
                     })
@@ -398,8 +438,13 @@ impl Editor {
         if input.is_none() && chart.is_none() && !matches!(form, Form::Settings(_)) {
             w.focus(&submit, cx);
         }
+        let title = match (&form, &style) {
+            (Form::WordStyle(Some(_)), Some(draft)) => format!("Edit {}", draft.name),
+            _ => title.to_owned(),
+        };
         self.dialog = Some(Dialog {
             chart,
+            style,
             field_options: if let Form::Field(i) = &form {
                 self.field_options(*i, None)
             } else {
@@ -444,7 +489,7 @@ impl Editor {
             scroll: ScrollHandle::new(),
             form,
             input,
-            title: title.into(),
+            title,
             detail,
             action,
             error: None,

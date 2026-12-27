@@ -2,7 +2,7 @@
 use super::*;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 
-pub(super) fn word_choice_button(
+pub(in crate::word) fn word_choice_button(
     id: &'static str,
     label: &str,
     current: impl Into<SharedString>,

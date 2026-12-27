@@ -11,7 +11,7 @@ use unicode_segmentation::UnicodeSegmentation as _;
 
 const INSET: Pixels = choice::INSET;
 const ROW_HEIGHT: Pixels = px(36.);
-const SEARCH_HEIGHT: Pixels = px(32.);
+const SEARCH_HEIGHT: Pixels = px(26.);
 const SAMPLE: &str = "Aa";
 const SAMPLE_WIDTH: Pixels = px(36.);
 
@@ -400,6 +400,24 @@ pub(super) fn panel(picker: &Picker, back: Option<::ui::Button>, cx: &App) -> Di
     toolbar::picker_panel(col().child(header).child(picker.clone()), INSET, None, cx)
 }
 
+pub(super) fn picker_popover(
+    id: &'static str,
+    trigger: ::ui::Button,
+    picker: Option<&Picker>,
+    cx: &App,
+) -> Popover {
+    Popover::new(id)
+        .anchor(gpui::Anchor::TopRight)
+        .trigger(trigger)
+        .open(picker.is_some())
+        .appearance(false)
+        .when_some(picker, |popup, picker| {
+            popup
+                .track_focus(&picker.focus_handle(cx))
+                .child(panel(picker, None, cx))
+        })
+}
+
 // The toolbar and inspector can both be visible. Only the opener owns the popup.
 pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<&'a Picker> {
     tab.font_picker
@@ -415,15 +433,16 @@ pub(super) fn popover(
     cx: &Context<Editor>,
 ) -> Popover {
     let picker = picker_for(tab, in_panel, cx);
-    Popover::new(if in_panel {
-        "word-format-font-picker"
-    } else {
-        "word-font-picker"
-    })
-    .anchor(gpui::Anchor::TopRight)
-    .trigger(trigger)
-    .open(picker.is_some())
-    .appearance(false)
+    picker_popover(
+        if in_panel {
+            "word-format-font-picker"
+        } else {
+            "word-font-picker"
+        },
+        trigger,
+        picker,
+        cx,
+    )
     .on_open_change(cx.listener(move |editor, open: &bool, w, cx| {
         if *open {
             editor.show_word_fonts(current.clone(), in_panel, w, cx);
@@ -437,11 +456,6 @@ pub(super) fn popover(
             cx.notify();
         }
     }))
-    .when_some(picker, |popup, picker| {
-        popup
-            .track_focus(&picker.focus_handle(cx))
-            .child(panel(picker, None, cx))
-    })
 }
 
 #[cfg(test)]

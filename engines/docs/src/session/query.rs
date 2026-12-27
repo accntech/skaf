@@ -155,6 +155,10 @@ impl Session {
         if column.cells.is_some_and(|range| range.stream) { None } else { Some(column.segments) }
     }
 
+    pub fn has_style_selection(&self) -> bool {
+        self.selected_column_block().is_some_and(|block| block.axes.is_none())
+    }
+
     pub fn cell_range(&self) -> Option<&CellRange> {
         self.selected_column_block()?.cells.as_ref()
     }

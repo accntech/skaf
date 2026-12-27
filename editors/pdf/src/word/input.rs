@@ -392,6 +392,7 @@ impl Editor {
             "tab" if !shortcut => "text.tab",
             "escape" if !tab.session.sel.is_collapsed() => "select.collapse",
             "a" if shortcut && !mods.shift && !mods.alt => "select.all",
+            "s" if shortcut && mods.alt && mods.shift => "styles.pane",
             "b" if shortcut && !mods.shift && !mods.alt => "format.bold",
             "i" if shortcut && !mods.shift && !mods.alt => "format.italic",
             "u" if shortcut && !mods.shift && !mods.alt => "format.underline",

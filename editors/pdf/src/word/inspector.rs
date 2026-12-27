@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 mod actions;
 mod formatting;
 mod placement;
-pub(super) use formatting::property_section;
+pub(super) use formatting::{property_section, word_choice_button};
 pub(super) use placement::PageNumbers;
 mod page_setup;
 pub(super) use page_setup::PageSetup;
@@ -20,6 +20,8 @@ mod notes;
 pub(super) use notes::NoteSettings;
 mod numbers;
 pub(super) use numbers::ParagraphInputs;
+mod styles;
+pub(super) use styles::{Styles, paragraph_style, style_run};
 mod review;
 pub(super) use review::CommentFilter;
 
@@ -86,6 +88,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         Notes => "Notes",
         Header => "Header & footer",
         Numbers => "Page numbers",
+        DocsPanel::Styles => "Styles",
     }
 }
 
@@ -120,6 +123,7 @@ impl Editor {
             Chart => self.word_chart_panel(cx),
             Picture => self.word_picture_controls(tab, c, cx),
             Format => self.word_format_controls(tab, layout, c, window, cx),
+            DocsPanel::Styles => self.word_styles_panel(tab, c, window, cx),
             Table => tab.table.panel(tab, width, c, window, cx),
             TableFormat if tab.table.layout => self.table_layout_controls(tab, c, window, cx),
             TableFormat => self.word_table_format(tab, c, cx),
@@ -186,6 +190,9 @@ impl Editor {
                         .pl(px(if panel == Tools { 15. } else { 7. }))
                         .pr(px(if long_title { 6. } else { 10. }))
                         .gap(px(if long_title { 2. } else { 4. }))
+                        .when(panel == DocsPanel::Styles, |header| {
+                            header.border_b_1().border_color(c.line)
+                        })
                         .when(panel != Tools, |row| {
                             if panel == Table && tab.table.custom() {
                                 return row.child(
@@ -284,7 +291,7 @@ impl Editor {
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
             })
-            .child(if panel == Proof {
+            .child(if matches!(panel, DocsPanel::Styles | Proof) {
                 col().flex_1().min_h_0().child(contents)
             } else {
                 col()

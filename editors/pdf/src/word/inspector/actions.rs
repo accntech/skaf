@@ -112,6 +112,12 @@ impl Editor {
                 "Write",
                 col()
                     .child(entry(Format, "word-panel-format", "type", 0x2a66dd))
+                    .child(entry(
+                        DocsPanel::Styles,
+                        "word-panel-styles",
+                        "case-sensitive",
+                        0x2a66dd,
+                    ))
                     .child(entry(DropCap, "word-panel-drop-cap", "drop-cap", 0x2a66dd)),
             ))
             .child(group("word-tools-insert", "Insert", gallery))

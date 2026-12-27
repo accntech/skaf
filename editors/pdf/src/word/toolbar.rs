@@ -1272,6 +1272,18 @@ pub(super) fn writing_bar(
         .child(more)
         .child(spacer())
         .child(find.selected(open(DocsPanel::Find)))
+        .when(width >= 720., |bar| {
+            bar.child(
+                btn(
+                    "word-styles",
+                    "case-sensitive",
+                    "Styles",
+                    Command::Word(Action::Run("styles.pane")),
+                    cx,
+                )
+                .selected(open(DocsPanel::Styles)),
+            )
+        })
         .when(width >= 540., |bar| {
             bar.child(
                 btn(

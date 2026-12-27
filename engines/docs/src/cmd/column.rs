@@ -1,9 +1,9 @@
 //! Rectangular text selection and its interaction with whole-cell selection.
 
 use crate::{CmdError, CmdResult, ColumnBlock, CommandSpec, Selection, Session, p};
-use serde_json::{Value, json};
-use layout::hit::ColumnSelection;
 use document::{Block, Document, Paragraph, Pos, edit::Fragment};
+use layout::hit::ColumnSelection;
+use serde_json::{Value, json};
 
 const LINE_LIMIT: usize = 100_000;
 
@@ -82,7 +82,7 @@ fn install(session: &mut Session, ends: Selection, (anchor_x, focus_x): (f32, f3
     let selection = ColumnSelection::new([&ends.drag.start, &ends.drag.end], [anchor_x, focus_x], session.page_hint, LINE_LIMIT);
     let segments = session.layout().column_segments(&session.doc, selection);
     session.sel = ends.clone();
-    session.column = Some(ColumnBlock { sel: ends, axes: crate::doc_state::ColumnAxes(anchor_x, focus_x), segments, cells: None });
+    session.column = Some(ColumnBlock { sel: ends, axes: Some(crate::doc_state::ColumnAxes(anchor_x, focus_x)), segments, cells: None });
     session.pending = None;
 }
 
@@ -161,7 +161,7 @@ pub(crate) fn dispatch(
     }
     let places_caret = matches!(id, "caret.set" | "select.collapse");
     let moves_caret = id.starts_with("caret.");
-    if places_caret {
+    if places_caret || (session.has_style_selection() && id.starts_with("select.") && id != "select.style") {
         session.column = None;
     }
     if session.column_mode && moves_caret && !places_caret {
@@ -233,7 +233,7 @@ fn extend_rectangle(session: &mut Session) {
     let Some(block) = &session.column else { return };
     let focus = session.sel.drag.end.clone();
     let ends = Selection::new(block.sel.drag.start.clone(), focus);
-    let crate::doc_state::ColumnAxes(anchor_x, fallback_x) = block.axes;
+    let Some(crate::doc_state::ColumnAxes(anchor_x, fallback_x)) = block.axes else { return };
     let focus_x = session.goal_x.unwrap_or_else(|| session.layout().caret_on(&ends.drag.end, session.page_hint).map_or(fallback_x, |caret| caret.x));
     install(session, ends, (anchor_x, focus_x));
 }

@@ -28,6 +28,8 @@ mod raster;
 mod rulers;
 mod shapes;
 mod stack;
+mod style_dialog;
+pub(crate) use style_dialog::StyleDraft;
 mod table;
 mod toolbar;
 mod watermark;
@@ -61,6 +63,7 @@ pub(crate) enum DocsPanel {
     Notes,
     Header,
     Numbers,
+    Styles,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Ord, PartialOrd, Debug, Hash)]
@@ -97,6 +100,8 @@ pub(crate) struct Words {
     next: usize,
     pub restored: Vec<PathBuf>,
     proof: proofing::Panel,
+    navigation_width: Option<f32>,
+    inspector_width: Option<f32>,
 }
 
 struct WordPreview {
@@ -161,6 +166,7 @@ pub(crate) struct WordTab {
     note_origin: Option<notes::Origin>,
     note_settings: inspector::NoteSettings,
     inspector_scroll: ScrollHandle,
+    styles: inspector::Styles,
     collapsed_groups: std::collections::HashSet<&'static str>,
     page_numbers: inspector::PageNumbers,
     pub(crate) scroll: ScrollHandle,
@@ -367,6 +373,7 @@ impl Editor {
                 note_origin: None,
                 note_settings: Default::default(),
                 inspector_scroll: Default::default(),
+                styles: Default::default(),
                 collapsed_groups: Default::default(),
                 page_numbers: Default::default(),
                 scroll: Default::default(),
@@ -522,6 +529,9 @@ impl Editor {
         }
         let Some(t) = self.word_mut() else { return };
         t.shapes.cancel();
+        if matches!(id, "styles.pane" | "view.stylesPane") {
+            t.session.view.styles_pane = t.inspector && t.panel == DocsPanel::Styles;
+        }
         let rev = t.session.rev();
         // A plain U or keyboard shortcut reuses this tab's last choice.
         let params = if id == "format.underline"
@@ -593,6 +603,21 @@ impl Editor {
                 return;
             }
         };
+        if matches!(id, "styles.pane" | "view.stylesPane" | "styles.apply")
+            && (id != "styles.apply" || params.get("style").is_none())
+        {
+            let show = t.session.view.styles_pane;
+            let showing = t.inspector && t.panel == DocsPanel::Styles;
+            if show != showing {
+                let action = if show {
+                    Action::Panel(DocsPanel::Styles)
+                } else {
+                    Action::ClosePanel
+                };
+                self.dispatch(Command::Word(action), w, cx);
+            }
+            return;
+        }
         if sidebar_action && result["stale"] == true {
             self.refresh_word_proof(cx);
             return;
@@ -909,6 +934,7 @@ impl Editor {
                             Word(Action::ClosePanel) => false,
                             _ => true,
                         };
+                        t.session.view.styles_pane = t.inspector && panel == DocsPanel::Styles;
                         if !t.inspector || panel != DocsPanel::Layout {
                             t.page_setup.dismiss();
                         }

@@ -91,8 +91,12 @@ pub fn sel_result(editor: &Session) -> CmdResult {
     Ok(json!({"focus":pos_json(&selection.drag.end),"anchor":pos_json(&selection.drag.start)}))
 }
 pub fn selected_paths(editor: &Session) -> Vec<Path> {
-    if let Some(parts) = editor.cell_range().and_then(|_| editor.column_segments()) {
-        return parts.iter().map(|pair| pair.0.path.clone()).collect();
+    if (editor.cell_range().is_some() || editor.has_style_selection())
+        && let Some(parts) = editor.column_segments()
+    {
+        let mut paths: Vec<_> = parts.iter().map(|pair| pair.0.path.clone()).collect();
+        paths.dedup();
+        return paths;
     }
     let (first, last) = editor.sel.ordered();
     editor.doc.para_paths_in(&first, &last)

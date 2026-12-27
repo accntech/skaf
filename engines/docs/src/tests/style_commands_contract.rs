@@ -675,3 +675,39 @@ fn style_gallery_visibility_round_trips_and_can_be_undone() {
     action(&mut edit, "edit.undo");
     assert!(!edit.doc.styles.get("Heading4").unwrap().quick);
 }
+
+#[test]
+fn style_selection_formats_disjoint_matches_in_one_edit() {
+    let mut edit = edit("First\nBetween\nThird");
+    for text in ["First", "Third"] {
+        run(&mut edit, "select.text", json!({"text": text}));
+        apply(&mut edit, "Quote");
+    }
+    run(&mut edit, "select.style", json!({"style": "Quote"}));
+    let rows = edit.column_segments().unwrap();
+    assert_eq!(rows, &[(Pos::body(0, 0), Pos::body(0, 5)), (Pos::body(2, 0), Pos::body(2, 5))]);
+    action(&mut edit, "format.bold");
+    for (index, expected) in [(0, Some(true)), (1, None), (2, Some(true))] {
+        assert_eq!(edit.doc.para_at(&Pos::body(index, 0)).unwrap().props_of_char(0).bold, expected);
+    }
+    action(&mut edit, "edit.undo");
+    assert!((0..3).all(|index| edit.doc.para_at(&Pos::body(index, 0)).unwrap().props_of_char(0).bold.is_none()));
+    run(&mut edit, "select.style", json!({"style": "Quote"}));
+    apply(&mut edit, "Heading 1");
+    assert_eq!(para_style(&edit, 0).as_deref(), Some("Heading1"));
+    assert_eq!(para_style(&edit, 1), None);
+    assert_eq!(para_style(&edit, 2).as_deref(), Some("Heading1"));
+}
+
+#[test]
+fn style_selection_matches_character_runs_without_intervening_text() {
+    let mut edit = edit("Keep this. Also keep that.");
+    for text in ["this", "that"] {
+        run(&mut edit, "select.text", json!({"text": text}));
+        apply(&mut edit, "Strong");
+    }
+    run(&mut edit, "select.style", json!({"style": "Strong"}));
+    assert_eq!(edit.column_segments().unwrap(), &[(Pos::body(0, 5), Pos::body(0, 9)), (Pos::body(0, 21), Pos::body(0, 25))]);
+    action(&mut edit, "select.all");
+    assert!(!edit.has_style_selection());
+}
