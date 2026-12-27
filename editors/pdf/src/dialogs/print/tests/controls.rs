@@ -318,6 +318,32 @@ fn paper_popup_flips_above_a_low_trigger_and_keeps_settings_scrolled(cx: &mut Te
 }
 
 #[gpui::test]
+fn subset_popup_opens_below_at_full_height_when_space_allows(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    let scroll = view.update(|_, cx| setup(editor.read(cx)).scroll.clone());
+    scroll.scroll_to_bottom();
+    click(&mut view, "print-more");
+    scroll.scroll_to_bottom();
+    draw(&mut view);
+    let area = view.debug_bounds("print-settings").unwrap();
+    let subset = view.debug_bounds("Subset").unwrap();
+    // Position Subset with 82 px left inside the scroll area; the viewport still has room below.
+    let delta = (area.bottom() - px(86.)) - subset.bottom();
+    let offset = scroll.offset();
+    scroll.set_offset(gpui::point(offset.x, offset.y + delta));
+    draw(&mut view);
+    let trigger = view.debug_bounds("Subset").unwrap();
+    click(&mut view, "Subset");
+    let popup = view.debug_bounds("print-popup").unwrap();
+    let last = view.debug_bounds("print-option-2").unwrap();
+    assert!(popup.top() >= trigger.bottom(), "{popup:?} {trigger:?}");
+    assert!(
+        last.bottom() <= popup.bottom() - ::ui::choice::INSET,
+        "last option must not clip: {last:?} inside {popup:?}"
+    );
+}
+
+#[gpui::test]
 fn print_picker_and_preview_return_to_trigger(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx);
     for width in [1100., 320.] {
@@ -366,4 +392,127 @@ fn preview_returns_to_invalid_input_on_mobile(cx: &mut TestAppContext) {
     view.simulate_input("1-3");
     settle(&mut view);
     view.update(|_, cx| assert!(setup(editor.read(cx)).action(cx).1));
+}
+
+#[gpui::test]
+fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx);
+    // Changing a setting retains the previous displayed image during refresh (no flicker).
+    click(&mut view, "grayscale");
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert!(s.image.is_none());
+        assert!(s.displayed_image.is_some());
+    });
+    settle(&mut view);
+    click(&mut view, "grayscale");
+    settle(&mut view);
+
+    click(&mut view, "print-expand");
+    settle(&mut view);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert!(s.expanded);
+        assert!(s.continuous);
+        assert_eq!(s.preview_zoom, super::super::PreviewZoom::Fit);
+        assert!(s.show_thumbs);
+    });
+
+    // Stepped zoom controls and toggle.
+    click(&mut view, "print-zoom-in");
+    view.update(|_, cx| {
+        assert_eq!(
+            setup(editor.read(cx)).preview_zoom,
+            super::super::PreviewZoom::Percent(125)
+        );
+    });
+    click(&mut view, "print-zoom-in");
+    view.update(|_, cx| {
+        assert_eq!(
+            setup(editor.read(cx)).preview_zoom,
+            super::super::PreviewZoom::Percent(150)
+        );
+    });
+    click(&mut view, "print-zoom");
+    view.update(|_, cx| {
+        assert_eq!(
+            setup(editor.read(cx)).preview_zoom,
+            super::super::PreviewZoom::Fit
+        );
+    });
+    click(&mut view, "print-zoom-out");
+    view.update(|_, cx| {
+        assert_eq!(
+            setup(editor.read(cx)).preview_zoom,
+            super::super::PreviewZoom::Percent(75)
+        );
+    });
+    view.simulate_keystrokes("0");
+    draw(&mut view);
+    view.update(|_, cx| {
+        assert_eq!(
+            setup(editor.read(cx)).preview_zoom,
+            super::super::PreviewZoom::Fit
+        );
+    });
+
+    // Continuous scroll advances to the next sheet as you scroll down.
+    let pan_center = view.debug_bounds("print-pan").unwrap().center();
+    view.simulate_event(gpui::ScrollEvent {
+        position: pan_center,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-480.))),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    settle(&mut view);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert!(s.preview_scroll.offset().y < px(0.));
+        assert!(s.index >= 1);
+    });
+
+    // Switching off continuous scroll turns single-side gesture flipping on.
+    click(&mut view, "print-continuous");
+    draw(&mut view);
+    view.update(|_, cx| assert!(!setup(editor.read(cx)).continuous));
+    view.simulate_keystrokes("left");
+    settle(&mut view);
+    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 0));
+    view.simulate_event(gpui::ScrollEvent {
+        position: pan_center,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
+        touch_phase: gpui::TouchPhase::Started,
+        ..Default::default()
+    });
+    settle(&mut view);
+    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 1));
+    click(&mut view, "print-continuous");
+    draw(&mut view);
+    view.update(|_, cx| assert!(setup(editor.read(cx)).continuous));
+
+    // Pinch gesture zooms smoothly.
+    view.simulate_event(gpui::PinchEvent {
+        position: pan_center,
+        delta: 0.35,
+        phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    draw(&mut view);
+    view.update(|_, cx| assert!(setup(editor.read(cx)).preview_zoom.is_zoomed()));
+    view.simulate_keystrokes("0");
+    draw(&mut view);
+
+    // Page strip toggle lives in the floating HUD.
+    click(&mut view, "print-thumbs");
+    view.update(|_, cx| assert!(!setup(editor.read(cx)).show_thumbs));
+    click(&mut view, "print-thumbs");
+    view.update(|_, cx| assert!(setup(editor.read(cx)).show_thumbs));
+
+    // Escape returns to the print dialog trigger.
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    view.update(|w, cx| {
+        let s = setup(editor.read(cx));
+        assert!(!s.expanded && s.trigger("Enlarge preview", cx).is_focused(w));
+    });
 }

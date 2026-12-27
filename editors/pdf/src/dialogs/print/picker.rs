@@ -40,6 +40,39 @@ impl Editor {
             self.choose_print_option(i, w, cx);
             return true;
         }
+        if s.expanded && s.picker.is_none() {
+            match key {
+                "left" | "pageup" => {
+                    let prev = s.index.saturating_sub(1);
+                    self.preview_side(prev, cx);
+                    return true;
+                }
+                "right" | "pagedown" => {
+                    let next = s.index + 1;
+                    self.preview_side(next, cx);
+                    return true;
+                }
+                "+" | "=" => {
+                    s.preview_zoom = s.preview_zoom.zoom_in();
+                    s.preview_pan = None;
+                    cx.notify();
+                    return true;
+                }
+                "-" => {
+                    s.preview_zoom = s.preview_zoom.zoom_out();
+                    s.preview_pan = None;
+                    cx.notify();
+                    return true;
+                }
+                "0" => {
+                    s.preview_zoom = PreviewZoom::Fit;
+                    s.preview_pan = None;
+                    cx.notify();
+                    return true;
+                }
+                _ => {}
+            }
+        }
         s.handle_key(key, w, cx)
     }
 
@@ -79,6 +112,7 @@ impl Setup {
     pub(super) fn back(&mut self, w: &mut Window, cx: &mut Context<Editor>) {
         let label = self.picker.take().map_or("Enlarge preview", |p| p.label);
         self.expanded = false;
+        self.preview_pan = None;
         w.focus(&self.trigger(label, cx), cx);
         cx.notify();
     }
@@ -150,29 +184,32 @@ impl Setup {
         let bounds = self.trigger_info(picker.label, cx).bounds.get();
         let gap = choice::OFFSET;
         let margin = px(8.);
-        // Keep the footer clear when the menu can show at least two complete rows.
+        let cap = px(if compact { 284. } else { 280. });
         let row = if compact {
             px(::ui::TOUCH_TARGET)
         } else {
             choice::ROW_HEIGHT
         };
-        let minimum = row * 2. + choice::GAP + choice::INSET * 2.;
-        let below = self.scroll.bounds().bottom() - bounds.bottom() - gap;
-        let above = bounds.top() - margin - gap;
-        let (side, space) = if below >= minimum {
-            (Placement::Bottom, below)
-        } else if above >= minimum {
-            (Placement::Top, above)
+        let rows = picker.names.len();
+        let needed =
+            (row * rows as f32 + choice::GAP * rows.saturating_sub(1) as f32 + choice::INSET * 2.)
+                .min(cap);
+        let minimum = (row * 2. + choice::GAP + choice::INSET * 2.).min(needed);
+        // Dialog body bottom padding sits between the scroll list and the footer divider.
+        let body_pb = if compact || viewport.height < px(460.) {
+            px(8.)
         } else {
-            (
-                Placement::Bottom,
-                above.max(viewport.height - bounds.bottom() - margin - gap),
-            )
+            px(24.)
         };
+        let footer_limit = self.scroll.bounds().bottom() + body_pb - margin;
+        let viewport_below = viewport.height - bounds.bottom() - margin - gap;
+        let below = (footer_limit - bounds.bottom() - gap).min(viewport_below);
+        let above = bounds.top() - margin - gap;
+        let (side, space) = popup_placement(below, above, viewport_below, needed, minimum);
         let menu = picker
             .view(compact, self.printers.len(), cx)
             .w(bounds.size.width)
-            .max_h(space.clamp(px(54.), px(if compact { 284. } else { 280. })));
+            .max_h(space.clamp(px(54.), cap));
         let popup = Positioner::side(bounds)
             .placement(side)
             .align(Align::End)
@@ -257,6 +294,74 @@ impl Picker {
         choice::panel(cx)
             .debug_selector(|| "print-popup".into())
             .child(::ui::smooth_scroll_with(list, &self.scroll))
-            .child(super::view::scrollbar(&self.scroll))
+            .child(
+                super::view::scrollbar(&self.scroll)
+                    .top(choice::INSET)
+                    .bottom(choice::INSET),
+            )
+    }
+}
+
+/// Prefer opening below without covering the footer; flip above when the full menu fits
+/// there instead of clipping rows below.
+fn popup_placement(
+    below: Pixels,
+    above: Pixels,
+    viewport_below: Pixels,
+    needed: Pixels,
+    minimum: Pixels,
+) -> (Placement, Pixels) {
+    if below >= needed {
+        (Placement::Bottom, below)
+    } else if above >= needed {
+        (Placement::Top, above)
+    } else if below >= minimum && below >= above {
+        (Placement::Bottom, below)
+    } else if above >= minimum {
+        (Placement::Top, above)
+    } else if viewport_below >= above {
+        (Placement::Bottom, viewport_below)
+    } else {
+        (Placement::Top, above)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::popup_placement;
+    use gpui::px;
+    use gpui_base::Placement;
+
+    #[test]
+    fn popup_opens_below_when_full_menu_fits_above_footer() {
+        // Three-row Subset menu (90 px) with 98 px left above the footer divider.
+        let (side, space) = popup_placement(px(98.), px(450.), px(210.), px(90.), px(62.));
+        assert_eq!(side, Placement::Bottom);
+        assert_eq!(space, px(98.));
+    }
+
+    #[test]
+    fn popup_flips_above_when_below_would_clip_short_menu() {
+        let (side, space) = popup_placement(px(60.), px(450.), px(160.), px(90.), px(62.));
+        assert_eq!(side, Placement::Top);
+        assert_eq!(space, px(450.));
+    }
+
+    #[test]
+    fn popup_uses_larger_side_when_neither_fits_full_menu() {
+        let (side, space) = popup_placement(px(100.), px(200.), px(180.), px(280.), px(62.));
+        assert_eq!(side, Placement::Top);
+        assert_eq!(space, px(200.));
+
+        let (side, space) = popup_placement(px(180.), px(120.), px(260.), px(280.), px(62.));
+        assert_eq!(side, Placement::Bottom);
+        assert_eq!(space, px(180.));
+    }
+
+    #[test]
+    fn popup_falls_back_to_viewport_when_both_sides_are_too_tight() {
+        let (side, space) = popup_placement(px(20.), px(40.), px(120.), px(90.), px(62.));
+        assert_eq!(side, Placement::Bottom);
+        assert_eq!(space, px(120.));
     }
 }

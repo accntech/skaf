@@ -17,8 +17,6 @@ impl Controls<'_> {
                 .flex_none()
                 .pt(px(6.))
                 .gap(px(6.))
-                .border_t_1()
-                .border_color(self.c.line)
                 .child(heading(name))
                 .child(content)
         };
@@ -327,9 +325,7 @@ impl Controls<'_> {
             .child(
                 col()
                     .flex_none()
-                    .when(is_docs, |c| {
-                        c.pt(px(6.)).border_t_1().border_color(self.c.line)
-                    })
+                    .when(is_docs, |c| c.pt(px(6.)))
                     .child(more_toggle),
             )
             .when(s.more, |fields| {

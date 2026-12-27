@@ -34,7 +34,7 @@ fn docs_print_opens_from_shortcut_and_word_command_and_uses_docs_layout(cx: &mut
     let (mut view, editor) = open_docs(cx, doc, |_, _, _| {});
 
     assert!(view.debug_bounds("word-print").is_some());
-    view.update(|_, cx| {
+    view.update(|_, _| {
         let matches = crate::dialogs::menu::matching_tools(false, true, "print");
         assert!(
             matches.iter().any(

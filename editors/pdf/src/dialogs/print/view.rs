@@ -3,7 +3,7 @@ mod destination;
 mod header;
 mod preview;
 mod settings;
-use gpui_component::{live_region::LiveRegion, slider::Slider};
+use gpui_component::live_region::LiveRegion;
 
 pub(super) fn scrollbar(scroll: &ScrollHandle) -> Div {
     use gpui_component::scroll::{Scrollbar, ScrollbarMode};
@@ -427,26 +427,23 @@ impl Setup {
         c: Colors,
         compact: bool,
         layout: PreviewLayout,
-        cx: &Context<Editor>,
+        window: &mut Window,
+        cx: &mut Context<Editor>,
     ) -> Div {
-        let controls = Controls {
-            setup: self,
-            cx,
-            c,
-            compact,
-        };
         let mut content = col()
             .min_h_0()
             .flex_1()
             .mt(px(if compact { 8. } else { 16. }))
             .gap(px(8.));
         if self.expanded {
-            return content
-                .child(self.expanded_preview(c))
-                .when(layout == PreviewLayout::Inset, |s| {
-                    s.child(self.dimensions(c))
-                });
+            return content.child(self.expanded_preview(c, compact, layout, window, cx));
         }
+        let controls = Controls {
+            setup: self,
+            cx,
+            c,
+            compact,
+        };
         if self.submitting {
             return content
                 .items_center()

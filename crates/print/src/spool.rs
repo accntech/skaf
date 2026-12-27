@@ -615,13 +615,120 @@ pub(crate) fn parse_ppd_papers(ppd: &str) -> Vec<PpdPaper> {
     dimensions
         .into_iter()
         .map(|(key, label, size)| {
-            let label = if label == key { names.get(key).copied().unwrap_or(label) } else { label };
-            PpdPaper { key: key.to_owned(), label: label.to_owned(), size, default: default == Some(key) }
+            let label = if label == key {
+                names.get(key).map(|&name| name.to_owned()).unwrap_or_else(|| format_ppd_label(key, size))
+            } else {
+                label.to_owned()
+            };
+            PpdPaper { key: key.to_owned(), label, size, default: default == Some(key) }
         })
         .collect()
 }
 
-#[cfg(any(windows, test, all(unix, not(target_arch = "wasm32"))))]
+/// Turn an untranslated CUPS/AirPrint PPD media keyword into a readable label.
+pub fn format_ppd_label(key: &str, size: (f64, f64)) -> String {
+    let (base, variant) = match key.rsplit_once('.') {
+        Some((prefix, suffix)) if !prefix.is_empty() => match suffix.to_ascii_lowercase().as_str() {
+            "fullbleed" | "borderless" | "fb" => (prefix, Some("Borderless")),
+            "transverse" => (prefix, Some("Transverse")),
+            "smallmargins" => (prefix, Some("Small margins")),
+            "extra" => (prefix, Some("Extra")),
+            "duplex" => (prefix, Some("Duplex")),
+            _ => (key, None),
+        },
+        _ => (key, None),
+    };
+    let name = format_ppd_base(base, size);
+    match variant {
+        Some(variant) => format!("{name} ({variant})"),
+        None => name,
+    }
+}
+
+fn format_ppd_base(base: &str, size: (f64, f64)) -> String {
+    let known = match base.to_ascii_lowercase().as_str() {
+        "letter" => Some("US Letter"),
+        "legal" => Some("US Legal"),
+        "tabloid" => Some("Tabloid"),
+        "ledger" => Some("Ledger"),
+        "executive" => Some("Executive"),
+        "statement" => Some("Statement"),
+        "folio" => Some("Folio"),
+        "fanfoldgermanlegal" => Some("Folio (8.5 × 13 in)"),
+        "fanfoldus" => Some("US Fanfold"),
+        "superb" => Some("Super B"),
+        "postcard" => Some("Postcard"),
+        "doublepostcard" | "doublepostcardrotated" => Some("Double Postcard"),
+        "env10" | "comm10" | "com10" => Some("Envelope #10"),
+        "env9" => Some("Envelope #9"),
+        "envmonarch" | "monarch" => Some("Envelope Monarch"),
+        "envdl" | "dl" => Some("Envelope DL"),
+        "envc5" | "c5" => Some("Envelope C5"),
+        "envc6" | "c6" => Some("Envelope C6"),
+        "envb5" => Some("Envelope B5"),
+        "envpersonal" => Some("Envelope Personal"),
+        "envchou3" => Some("Envelope Chou 3"),
+        "envchou4" => Some("Envelope Chou 4"),
+        "envyou4" => Some("Envelope You 4"),
+        "isob4" => Some("ISO B4"),
+        "isob5" => Some("ISO B5"),
+        "isob6" => Some("ISO B6"),
+        "jisb4" => Some("JIS B4"),
+        "jisb5" => Some("JIS B5"),
+        "jisb6" => Some("JIS B6"),
+        "archa" => Some("ARCH A"),
+        "archb" => Some("ARCH B"),
+        "archc" => Some("ARCH C"),
+        "archd" => Some("ARCH D"),
+        "arche" => Some("ARCH E"),
+        "arche1" => Some("ARCH E1"),
+        _ => None,
+    };
+    if let Some(known) = known {
+        return known.to_owned();
+    }
+    if let Some(formatted) = format_dimension_keyword(base, size) {
+        return formatted;
+    }
+    if let Some((_, dims)) = base.rsplit_once('_')
+        && base.matches('_').count() >= 2
+        && let Some(formatted) = format_dimension_keyword(dims, size)
+    {
+        return formatted;
+    }
+    base.to_owned()
+}
+
+fn format_dimension_keyword(text: &str, size: (f64, f64)) -> Option<String> {
+    let (body, unit) = if let Some(body) = text.strip_suffix("mm").or_else(|| text.strip_suffix("MM")) {
+        (body, Some("mm"))
+    } else if let Some(body) = text.strip_suffix("in").or_else(|| text.strip_suffix("IN")) {
+        (body, Some("in"))
+    } else {
+        (text, None)
+    };
+    let (raw_w, raw_h) = body.split_once(['x', 'X'])?;
+    let w = raw_w.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)?;
+    let h = raw_h.parse::<f64>().ok().filter(|n| n.is_finite() && *n > 0.0)?;
+    let unit = unit.or_else(|| {
+        let matches_unit = |factor: f64| {
+            let candidate = (w * factor, h * factor);
+            distance(candidate, size, 2.0).is_some() || distance((candidate.1, candidate.0), size, 2.0).is_some()
+        };
+        if matches_unit(72.0) {
+            Some("in")
+        } else if matches_unit(72.0 / 25.4) {
+            Some("mm")
+        } else {
+            None
+        }
+    });
+    match unit {
+        Some(unit) => Some(format!("{raw_w} × {raw_h} {unit}")),
+        None => Some(format!("{raw_w} × {raw_h}")),
+    }
+}
+
 fn distance(a: (f64, f64), b: (f64, f64), threshold: f64) -> Option<f64> {
     let (x, y) = ((a.0 - b.0).abs(), (a.1 - b.1).abs());
     (x <= threshold && y <= threshold).then_some(x + y)

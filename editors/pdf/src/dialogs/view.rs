@@ -7,8 +7,8 @@ impl Editor {
         &self,
         d: &Dialog,
         progress: f32,
-        window: &Window,
-        cx: &Context<Self>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
     ) -> Stateful<Div> {
         let viewport = window.viewport_size();
         let c = self.colors();
@@ -213,7 +213,8 @@ impl Editor {
             })
             .when_some(d.print.as_deref(), |s, setup| {
                 (action, enabled) = setup.action(cx);
-                s.flex_1().child(setup.view(c, compact, preview_layout, cx))
+                s.flex_1()
+                    .child(setup.view(c, compact, preview_layout, window, cx))
             })
             .when(!unlocking && !protecting && !stamped && compressed.is_none() && !d.detail.is_empty(), |s| {
                 s.child(::ui::smooth_scroll(

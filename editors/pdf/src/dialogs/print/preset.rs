@@ -152,12 +152,15 @@ pub(super) fn paper_choices(
                     .position(|paper| same_paper_size(paper.size, choice.size))
             })
     };
+    let default_choice = default.map(PaperChoice::from);
     let no_reported_papers = papers.is_empty();
     if no_reported_papers {
         papers.extend(PAPERS.iter().map(|&(label, size)| PaperChoice {
             label: label.into(),
             size,
         }));
+    } else {
+        papers.sort_by_key(|paper| paper_order_key(paper, default_choice.as_ref()));
     }
     let add_if_missing = |papers: &mut Vec<PaperChoice>, choice: PaperChoice| {
         find_paper(papers, &choice).unwrap_or_else(|| {
@@ -166,7 +169,7 @@ pub(super) fn paper_choices(
             index
         })
     };
-    let default = default.map(|paper| add_if_missing(&mut papers, PaperChoice::from(paper)));
+    let default = default_choice.map(|paper| add_if_missing(&mut papers, paper));
     let explicit = explicit.and_then(|paper| {
         if no_reported_papers {
             Some(add_if_missing(&mut papers, paper.clone()))
@@ -182,6 +185,11 @@ pub(super) fn paper_choices(
             .iter()
             .position(|paper| paper.label == label)
             .or_else(|| {
+                papers.iter().position(|paper| {
+                    pdf::spool::format_ppd_label(label, paper.size) == paper.label
+                })
+            })
+            .or_else(|| {
                 let &(_, size) = PAPERS.iter().find(|&&(name, _)| name == label)?;
                 papers
                     .iter()
@@ -192,6 +200,71 @@ pub(super) fn paper_choices(
         papers,
         explicit.or(letter).or(saved).or(default).unwrap_or(0),
     )
+}
+
+fn paper_order_key(
+    paper: &PaperChoice,
+    default: Option<&PaperChoice>,
+) -> (u8, usize, u32, u32, bool) {
+    if default.is_some_and(|choice| {
+        paper.label == choice.label && same_paper_size(paper.size, choice.size)
+    }) {
+        return (0, 0, 0, 0, false);
+    }
+    const COMMON: &[&str] = &[
+        "US Letter",
+        "Letter",
+        "A4",
+        "US Legal",
+        "Legal",
+        "Folio",
+        "Long Bond",
+        "F4",
+        "A3",
+        "A5",
+        "A6",
+        "Tabloid",
+        "Ledger",
+        "Executive",
+        "Statement",
+        "B4",
+        "ISO B4",
+        "JIS B4",
+        "B5",
+        "ISO B5",
+        "JIS B5",
+        "B6",
+        "ISO B6",
+        "JIS B6",
+        "Postcard",
+        "Double Postcard",
+    ];
+    let label = paper.label.trim();
+    let (base, is_variant) = match label.strip_suffix(" (Borderless)") {
+        Some(base) => (base, true),
+        None => (label, false),
+    };
+    let head = base.split(" (").next().unwrap_or(base);
+    if let Some(rank) = COMMON
+        .iter()
+        .position(|&name| name.eq_ignore_ascii_case(head))
+    {
+        return (1, rank, 0, 0, is_variant);
+    }
+    if base.starts_with("Envelope") || base.contains("Envelope") {
+        return (4, 0, 0, 0, false);
+    }
+    let dims = (
+        (paper.size.0.min(paper.size.1) * 10.).round().max(0.) as u32,
+        (paper.size.0.max(paper.size.1) * 10.).round().max(0.) as u32,
+    );
+    if base.ends_with(" in") && base.contains('×') {
+        return (3, 0, dims.0, dims.1, is_variant);
+    }
+    if base.ends_with(" mm") && base.contains('×') {
+        return (5, 0, dims.0, dims.1, is_variant);
+    }
+    (2, 0, 0, 0, false)
 }
 
 impl Setup {

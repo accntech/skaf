@@ -74,7 +74,20 @@ impl Setup {
                 .child(name)
         };
         if self.expanded {
-            return row()
+            let spec = (!narrow)
+                .then(|| self.sheet_spec(true))
+                .flatten()
+                .map(|text| {
+                    div()
+                        .min_w_0()
+                        .flex_1()
+                        .text_size(px(12.))
+                        .line_height(px(18.))
+                        .text_color(c.muted)
+                        .truncate()
+                        .child(text)
+                });
+            let mut bar = row()
                 .flex_none()
                 .gap(px(10.))
                 .child(
@@ -91,29 +104,13 @@ impl Setup {
                     .size(px(if compact { 44. } else { 32. }))
                     .child(icon("arrow-left", 18.)),
                 )
-                .child(title("Preview"))
-                .child(spacer())
-                .child(
-                    ::ui::action_button(
-                        "print-zoom",
-                        "Toggle preview zoom",
-                        cx.listener(|e, _, _, cx| {
-                            if let Some(s) = e.print_setup() {
-                                s.enlarged ^= true;
-                                cx.notify();
-                            }
-                        }),
-                    )
-                    .min_h(px(if compact { 44. } else { 32. }))
-                    .px(px(10.))
-                    .gap(px(6.))
-                    .outline()
-                    .child(icon(
-                        if self.enlarged { "zoom-out" } else { "zoom-in" },
-                        16.,
-                    ))
-                    .child(if self.enlarged { "Fit" } else { "Zoom in" }),
-                );
+                .child(title("Preview"));
+            if let Some(spec) = spec {
+                bar = bar.child(spec);
+            } else {
+                bar = bar.child(spacer());
+            }
+            return bar;
         }
         let file = div()
             .id("print-file")

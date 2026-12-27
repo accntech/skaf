@@ -149,3 +149,43 @@ fn driver_choices_follow_the_advertised_value_after_reordering() {
     tray.restore(&saved);
     assert_eq!(tray.selected, None);
 }
+
+#[test]
+fn paper_choices_order_common_sizes_before_dimensions_and_keep_variants_paired() {
+    let reported = vec![
+        paper("101.6 × 180.6 mm", (288., 511.94)),
+        paper("101.6 × 180.6 mm (Borderless)", (288., 511.94)),
+        paper("3.5 × 5 in", (252., 360.)),
+        paper("3.5 × 5 in (Borderless)", (252., 360.)),
+        paper("4 × 6 in", (288., 432.)),
+        paper("4 × 6 in (Borderless)", (288., 432.)),
+        paper("A4", (595.28, 841.89)),
+        paper("Envelope #10", (297., 684.)),
+        paper("Folio (8.5 × 13 in)", (612., 936.)),
+        paper("US Letter", (612., 792.)),
+    ];
+    let (choices, index) = paper_choices(
+        reported,
+        Some(paper("A4", (595.28, 841.89))),
+        None,
+        Some("4x6.Fullbleed"),
+        false,
+    );
+    let labels: Vec<&str> = choices.iter().map(|c| c.label.as_str()).collect();
+    assert_eq!(
+        labels,
+        [
+            "A4",
+            "US Letter",
+            "Folio (8.5 × 13 in)",
+            "3.5 × 5 in",
+            "3.5 × 5 in (Borderless)",
+            "4 × 6 in",
+            "4 × 6 in (Borderless)",
+            "Envelope #10",
+            "101.6 × 180.6 mm",
+            "101.6 × 180.6 mm (Borderless)",
+        ]
+    );
+    assert_eq!(choices[index].label, "4 × 6 in (Borderless)");
+}

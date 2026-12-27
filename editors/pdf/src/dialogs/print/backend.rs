@@ -213,12 +213,20 @@ impl Prepared {
     }
 
     pub(super) fn preview(&self, index: usize) -> Result<Arc<RenderImage>> {
+        self.render_side(index, 960.)
+    }
+
+    pub(super) fn thumbnail(&self, index: usize) -> Result<Arc<RenderImage>> {
+        self.render_side(index, 160.)
+    }
+
+    fn render_side(&self, index: usize, max_side: f64) -> Result<Arc<RenderImage>> {
         let &(width, height) = &self
             .sheets
             .get(index)
             .context("This print side is unavailable.")?
             .size;
-        let scale = (960. / width.max(height)) as f32;
+        let scale = (max_side / width.max(height)) as f32;
         let config = RenderConfig {
             for_print: true,
             ..Default::default()

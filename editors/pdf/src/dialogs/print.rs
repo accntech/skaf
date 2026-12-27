@@ -4,7 +4,6 @@ mod preset;
 mod printer;
 mod submission;
 mod validation;
-use gpui_component::slider::{SliderEvent, SliderState, SliderValue};
 use preset::{is_letter, paper_choices};
 use serde::{Deserialize, Serialize};
 use skaf_pdf_engine::print::{
@@ -24,6 +23,124 @@ pub(super) enum PreviewLayout {
     Below,
     Beside,
     Inset,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+enum PreviewZoom {
+    #[default]
+    Fit,
+    Percent(u16),
+}
+
+impl PreviewZoom {
+    const STEPS: &[u16] = &[75, 100, 125, 150, 200];
+
+    fn factor(self) -> f32 {
+        match self {
+            Self::Fit => 1.0,
+            Self::Percent(percent) => f32::from(percent) / 100.,
+        }
+    }
+
+    fn label(self) -> SharedString {
+        match self {
+            Self::Fit => "Fit".into(),
+            Self::Percent(percent) => format!("{percent}%").into(),
+        }
+    }
+
+    fn is_zoomed(self) -> bool {
+        matches!(self, Self::Percent(percent) if percent > 100)
+    }
+
+    fn toggle(self) -> Self {
+        match self {
+            Self::Fit => Self::Percent(150),
+            Self::Percent(_) => Self::Fit,
+        }
+    }
+
+    fn zoom_in(self) -> Self {
+        match self {
+            Self::Fit => Self::Percent(125),
+            Self::Percent(percent) => Self::STEPS
+                .iter()
+                .copied()
+                .find(|&step| step > percent)
+                .map_or(Self::Percent(200), Self::Percent),
+        }
+    }
+
+    fn zoom_out(self) -> Self {
+        match self {
+            Self::Fit => Self::Percent(75),
+            Self::Percent(100 | 125) => Self::Fit,
+            Self::Percent(percent) => Self::STEPS
+                .iter()
+                .rev()
+                .copied()
+                .find(|&step| step < percent)
+                .map_or(Self::Percent(75), Self::Percent),
+        }
+    }
+
+    fn zoom_by(self, scale: f32) -> Self {
+        let current = match self {
+            Self::Fit => 100.,
+            Self::Percent(percent) => f32::from(percent),
+        };
+        let next = (current * scale).round().clamp(50., 300.) as u16;
+        if (98..=102).contains(&next) {
+            Self::Fit
+        } else {
+            Self::Percent(next)
+        }
+    }
+
+    fn can_zoom_in(self) -> bool {
+        !matches!(self, Self::Percent(percent) if percent >= 200)
+    }
+
+    fn can_zoom_out(self) -> bool {
+        !matches!(self, Self::Percent(percent) if percent <= 75)
+    }
+}
+
+#[derive(Default)]
+struct PreviewWheel {
+    last: Option<Instant>,
+    distance: f32,
+    turned: bool,
+}
+
+impl PreviewWheel {
+    fn turn(&mut self, event: &ScrollEvent) -> i32 {
+        let delta = event.delta.pixel_delta(px(48.));
+        let travel = if delta.y.abs() >= delta.x.abs() {
+            f32::from(delta.y)
+        } else {
+            f32::from(delta.x)
+        };
+        if travel == 0. {
+            return 0;
+        }
+        if self
+            .last
+            .is_none_or(|last| last.elapsed() > Duration::from_millis(170))
+            || event.touch_phase == TouchPhase::Started
+            || self.distance.signum() != travel.signum()
+        {
+            self.distance = 0.;
+            self.turned = false;
+        }
+        self.last = Some(Instant::now());
+        self.distance += travel;
+        if !self.turned && self.distance.abs() >= 38. {
+            self.turned = true;
+            return if self.distance < 0. { 1 } else { -1 };
+        }
+        0
+    }
 }
 
 // Remember reusable printer settings only. Never carry a range or copy count to another PDF.
@@ -193,13 +310,34 @@ pub(super) struct Setup {
     picker: Option<picker::Picker>,
     triggers: std::cell::RefCell<HashMap<&'static str, picker::Trigger>>,
     expanded: bool,
-    enlarged: bool,
+    continuous: bool,
+    preview_zoom: PreviewZoom,
+    show_thumbs: bool,
     preview_scroll: ScrollHandle,
+    inline_scroll: ScrollHandle,
+    thumbs_scroll: ScrollHandle,
+    preview_viewport: std::rc::Rc<Cell<Bounds<Pixels>>>,
+    inline_viewport: std::rc::Rc<Cell<Bounds<Pixels>>>,
+    expanded_sheet_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
+    inline_sheet_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
+    expanded_scroll_y: std::rc::Rc<Cell<Pixels>>,
+    inline_scroll_y: std::rc::Rc<Cell<Pixels>>,
+    pending_scroll: Cell<Option<usize>>,
+    preview_pan: Option<(Point<Pixels>, Point<Pixels>)>,
+    preview_wheel: PreviewWheel,
+    displayed_image: Option<Arc<RenderImage>>,
+    displayed_sides: usize,
+    displayed_spec: Option<String>,
+    side_images: HashMap<usize, Arc<RenderImage>>,
+    sheet_worker: Option<Task<()>>,
+    sheet_request: std::rc::Rc<()>,
+    thumbs: HashMap<usize, Arc<RenderImage>>,
+    thumb_worker: Option<Task<()>>,
+    thumb_request: std::rc::Rc<()>,
     invalid: Option<Entity<InputState>>,
     reveal_error: std::rc::Rc<std::cell::Cell<bool>>,
     scroll: ScrollHandle,
     pub(super) show_preview: bool,
-    slider: Entity<SliderState>,
     index: usize,
     prepared: Option<backend::Prepared>,
     image: Option<Arc<RenderImage>>,
@@ -292,10 +430,172 @@ impl Setup {
         self.selected_paper().size
     }
 
-    fn clear_image(&mut self, cx: &mut Context<Editor>) {
-        if let Some(image) = self.image.take() {
+    fn drop_if_unused(image: Arc<RenderImage>, cx: &mut Context<Editor>) {
+        if Arc::strong_count(&image) == 1 {
             cx.defer(move |cx| cx.drop_image(image, None));
         }
+    }
+
+    fn set_current_image(
+        &mut self,
+        index: usize,
+        image: Arc<RenderImage>,
+        cx: &mut Context<Editor>,
+    ) {
+        if let Some(old) = self.image.replace(image.clone()) {
+            Self::drop_if_unused(old, cx);
+        }
+        if let Some(old) = self.displayed_image.replace(image.clone()) {
+            Self::drop_if_unused(old, cx);
+        }
+        if let Some(job) = &self.prepared {
+            self.displayed_sides = job.sheets().len();
+            self.displayed_spec = self.sheet_spec(false);
+        }
+        if let Some(old) = self.side_images.insert(index, image) {
+            Self::drop_if_unused(old, cx);
+        }
+        self.prune_side_images(cx);
+    }
+
+    fn prune_side_images(&mut self, cx: &mut Context<Editor>) {
+        const MAX_CACHED_SIDES: usize = 12;
+        while self.side_images.len() > MAX_CACHED_SIDES {
+            let Some(&farthest) = self
+                .side_images
+                .keys()
+                .max_by_key(|&&i| i.abs_diff(self.index))
+            else {
+                break;
+            };
+            if let Some(old) = self.side_images.remove(&farthest) {
+                Self::drop_if_unused(old, cx);
+            }
+        }
+    }
+
+    fn clear_image(&mut self, cx: &mut Context<Editor>) {
+        if let Some(image) = self.image.take() {
+            // Keep the last painted image visible until the new raster arrives so the stage never flickers.
+            if let Some(old) = self.displayed_image.replace(image) {
+                Self::drop_if_unused(old, cx);
+            }
+        }
+    }
+
+    fn clear_displayed(&mut self, cx: &mut Context<Editor>) {
+        self.displayed_sides = 0;
+        self.displayed_spec = None;
+        if let Some(old) = self.displayed_image.take() {
+            Self::drop_if_unused(old, cx);
+        }
+    }
+
+    fn clear_side_images(&mut self, cx: &mut Context<Editor>) {
+        self.sheet_worker = None;
+        self.sheet_request = std::rc::Rc::new(());
+        let old: Vec<_> = self.side_images.drain().map(|(_, image)| image).collect();
+        for image in old {
+            Self::drop_if_unused(image, cx);
+        }
+    }
+
+    fn clear_thumbs(&mut self, cx: &mut Context<Editor>) {
+        self.thumb_worker = None;
+        self.thumb_request = std::rc::Rc::new(());
+        let old: Vec<_> = self.thumbs.drain().map(|(_, image)| image).collect();
+        for image in old {
+            Self::drop_if_unused(image, cx);
+        }
+    }
+
+    fn displayed_for(&self, index: usize) -> Option<&Arc<RenderImage>> {
+        self.side_images
+            .get(&index)
+            .or_else(|| {
+                (index == self.index)
+                    .then_some(self.image.as_ref())
+                    .flatten()
+            })
+            .or_else(|| self.thumbs.get(&index))
+    }
+
+    fn fallback_image(&self) -> Option<&Arc<RenderImage>> {
+        self.image
+            .as_ref()
+            .or_else(|| self.side_images.get(&self.index))
+            .or_else(|| self.thumbs.get(&self.index))
+            .or(self.displayed_image.as_ref())
+    }
+
+    fn continuous_window(&self, total: usize) -> std::ops::Range<usize> {
+        let start = self.index.saturating_sub(2);
+        let end = (self.index + 4).min(total);
+        start..end
+    }
+
+    fn scroll_continuous_to(&self, index: usize) {
+        if !self.continuous {
+            return;
+        }
+        let (scroll, offsets, last_y) = if self.expanded {
+            (
+                &self.preview_scroll,
+                &self.expanded_sheet_offsets,
+                &self.expanded_scroll_y,
+            )
+        } else {
+            (
+                &self.inline_scroll,
+                &self.inline_sheet_offsets,
+                &self.inline_scroll_y,
+            )
+        };
+        if let Some(&(top, _)) = offsets.borrow().get(index) {
+            let current = scroll.offset();
+            scroll.set_offset(point(current.x, px(-top)));
+            last_y.set(px(-top));
+        }
+    }
+
+    fn visible_continuous_index(&self, expanded: bool) -> Option<usize> {
+        let (scroll, offsets, viewport) = if expanded {
+            (
+                &self.preview_scroll,
+                &self.expanded_sheet_offsets,
+                self.preview_viewport.get().size.height,
+            )
+        } else {
+            (
+                &self.inline_scroll,
+                &self.inline_sheet_offsets,
+                self.inline_viewport.get().size.height,
+            )
+        };
+        let offsets = offsets.borrow();
+        if offsets.is_empty() {
+            return None;
+        }
+        let scroll_y = (-f32::from(scroll.offset().y)).max(0.);
+        let probe = scroll_y + f32::from(viewport).max(80.) * 0.35;
+        offsets
+            .iter()
+            .enumerate()
+            .find(|(_, (top, height))| probe <= *top + *height)
+            .map(|(i, _)| i)
+            .or_else(|| Some(offsets.len() - 1))
+    }
+
+    fn thumb_window(&self, total: usize) -> std::ops::Range<usize> {
+        const MAX_RENDERED_THUMBS: usize = 24;
+        if total <= MAX_RENDERED_THUMBS {
+            return 0..total;
+        }
+        let start = self
+            .index
+            .saturating_sub(MAX_RENDERED_THUMBS / 2)
+            .min(total - MAX_RENDERED_THUMBS);
+        start..(start + MAX_RENDERED_THUMBS)
     }
 }
 
@@ -455,13 +755,6 @@ impl Editor {
             sheets: field("", "All sheets", false),
             copies: field("1", "1", true),
         };
-        let slider = cx.new(|_| SliderState::new().max(1.));
-        cx.subscribe_in(&slider, w, |editor, _, event, w, cx| {
-            if let SliderEvent::Change(SliderValue::Single(value)) = event {
-                editor.preview_side(*value as usize, w, cx);
-            }
-        })
-        .detach();
         let search = cx.background_spawn(async { backend::discover() });
         let discovering = cx.spawn_in(w, async move |editor, cx| {
             let printers = search.await;
@@ -521,13 +814,34 @@ impl Editor {
             picker: None,
             triggers: Default::default(),
             expanded: false,
-            enlarged: false,
+            continuous: true,
+            preview_zoom: PreviewZoom::Fit,
+            show_thumbs: true,
             preview_scroll: Default::default(),
+            inline_scroll: Default::default(),
+            thumbs_scroll: ScrollHandle::new(),
+            preview_viewport: Default::default(),
+            inline_viewport: Default::default(),
+            expanded_sheet_offsets: Default::default(),
+            inline_sheet_offsets: Default::default(),
+            expanded_scroll_y: Default::default(),
+            inline_scroll_y: Default::default(),
+            pending_scroll: Cell::new(None),
+            preview_pan: None,
+            preview_wheel: PreviewWheel::default(),
+            displayed_image: None,
+            displayed_sides: 0,
+            displayed_spec: None,
+            side_images: HashMap::new(),
+            sheet_worker: None,
+            sheet_request: std::rc::Rc::new(()),
+            thumbs: HashMap::new(),
+            thumb_worker: None,
+            thumb_request: std::rc::Rc::new(()),
             invalid: None,
             reveal_error: Default::default(),
             scroll: ScrollHandle::new(),
             show_preview: false,
-            slider,
             index: 0,
             prepared: None,
             image: None,
@@ -624,6 +938,9 @@ impl Editor {
         setup.worker = None;
         let request = setup.next_preview_request();
         setup.clear_image(cx);
+        setup.clear_side_images(cx);
+        setup.clear_thumbs(cx);
+        setup.preview_pan = None;
         setup.prepared = None;
         setup.problem = None;
         setup.invalid = None;
@@ -632,6 +949,7 @@ impl Editor {
         let (plan, snapshot) = match plan {
             Ok(plan) => plan,
             Err(error) => {
+                setup.clear_displayed(cx);
                 setup.invalid = error
                     .downcast_ref::<plan::PlanError>()
                     .and_then(plan::PlanError::field)
@@ -660,7 +978,7 @@ impl Editor {
                     Ok::<_, anyhow::Error>((job, index, image))
                 })
                 .await;
-            let _ = cx.update(|w, cx| {
+            let _ = cx.update(|_, cx| {
                 editor.update(cx, |editor, cx| {
                     let Some(setup) = editor
                         .print_setup()
@@ -671,18 +989,21 @@ impl Editor {
                     match result {
                         Ok((job, index, image)) => {
                             setup.index = index;
-                            setup.slider.update(cx, |slider, cx| {
-                                slider.set_max(
-                                    job.sheets().len().saturating_sub(1).max(1) as f32,
-                                    w,
-                                    cx,
-                                );
-                                slider.set_value(index as f32, w, cx);
-                            });
-                            setup.image = Some(image);
                             setup.prepared = Some(job);
+                            setup.set_current_image(index, image, cx);
+                            let should_thumbs = setup.expanded && setup.show_thumbs;
+                            let should_continuous = setup.continuous;
+                            if should_thumbs {
+                                editor.ensure_print_thumbs(cx);
+                            }
+                            if should_continuous {
+                                editor.ensure_continuous_sheets(cx);
+                            }
                         }
-                        Err(err) => setup.problem = Some(err.to_string()),
+                        Err(err) => {
+                            setup.clear_displayed(cx);
+                            setup.problem = Some(err.to_string());
+                        }
                     }
                     cx.notify();
                 })
@@ -740,6 +1061,9 @@ impl Editor {
         setup.worker = None;
         let request = setup.next_preview_request();
         setup.clear_image(cx);
+        setup.clear_side_images(cx);
+        setup.clear_thumbs(cx);
+        setup.preview_pan = None;
         setup.prepared = None;
         setup.problem = None;
         setup.invalid = None;
@@ -748,6 +1072,7 @@ impl Editor {
         let (cached_job, source_to_render) = match cached_plan {
             Ok(pair) => pair,
             Err(error) => {
+                setup.clear_displayed(cx);
                 setup.invalid = error
                     .downcast_ref::<plan::PlanError>()
                     .and_then(plan::PlanError::field)
@@ -796,7 +1121,7 @@ impl Editor {
                     Ok((Ok((job, index, image)), rendered))
                 })
                 .await;
-            let _ = cx.update(|w, cx| {
+            let _ = cx.update(|_, cx| {
                 editor.update(cx, |editor, cx| {
                     let Some(setup) = editor
                         .print_setup()
@@ -815,18 +1140,19 @@ impl Editor {
                             match outcome {
                                 Ok((job, index, image)) => {
                                     setup.index = index;
-                                    setup.slider.update(cx, |slider, cx| {
-                                        slider.set_max(
-                                            job.sheets().len().saturating_sub(1).max(1) as f32,
-                                            w,
-                                            cx,
-                                        );
-                                        slider.set_value(index as f32, w, cx);
-                                    });
-                                    setup.image = Some(image);
                                     setup.prepared = Some(job);
+                                    setup.set_current_image(index, image, cx);
+                                    let should_thumbs = setup.expanded && setup.show_thumbs;
+                                    let should_continuous = setup.continuous;
+                                    if should_thumbs {
+                                        editor.ensure_print_thumbs(cx);
+                                    }
+                                    if should_continuous {
+                                        editor.ensure_continuous_sheets(cx);
+                                    }
                                 }
                                 Err(err) => {
+                                    setup.clear_displayed(cx);
                                     setup.invalid = err
                                         .downcast_ref::<plan::PlanError>()
                                         .and_then(plan::PlanError::field)
@@ -835,7 +1161,10 @@ impl Editor {
                                 }
                             }
                         }
-                        Err(err) => setup.problem = Some(err.to_string()),
+                        Err(err) => {
+                            setup.clear_displayed(cx);
+                            setup.problem = Some(err.to_string());
+                        }
                     }
                     cx.notify();
                 })
@@ -843,7 +1172,7 @@ impl Editor {
         }));
     }
 
-    fn preview_side(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+    fn preview_side(&mut self, index: usize, cx: &mut Context<Self>) {
         let Some(setup) = self.print_setup() else {
             return;
         };
@@ -854,19 +1183,28 @@ impl Editor {
             return;
         }
         setup.index = index;
-        setup
-            .slider
-            .update(cx, |slider, cx| slider.set_value(index as f32, w, cx));
-        setup.clear_image(cx);
+        setup.preview_pan = None;
         setup.problem = None;
-        let request = setup.next_preview_request();
+        setup.scroll_continuous_to(index);
+        let should_thumbs = setup.expanded && setup.show_thumbs;
+        let should_continuous = setup.continuous;
         #[cfg(test)]
         let gate = setup.preview_gate.take();
+        #[cfg(not(test))]
+        let gate: Option<()> = None;
+        let cached = gate
+            .is_none()
+            .then(|| setup.side_images.get(&index).cloned())
+            .flatten();
+        setup.clear_image(cx);
+        let request = setup.next_preview_request();
         let timer = cx.background_executor().timer(Duration::from_millis(45));
         setup.worker = Some(cx.spawn(async move |editor, cx| {
             timer.await;
-            let result = cx
-                .background_spawn(async move {
+            let result = if let Some(image) = cached {
+                Ok(image)
+            } else {
+                cx.background_spawn(async move {
                     let image = job.preview(index)?;
                     #[cfg(test)]
                     if let Some(gate) = gate {
@@ -874,7 +1212,8 @@ impl Editor {
                     }
                     Ok::<_, anyhow::Error>(image)
                 })
-                .await;
+                .await
+            };
             let _ = editor.update(cx, |editor, cx| {
                 let Some(setup) = editor
                     .print_setup()
@@ -883,13 +1222,163 @@ impl Editor {
                     return;
                 };
                 match result {
-                    Ok(image) => setup.image = Some(image),
-                    Err(err) => setup.problem = Some(err.to_string()),
+                    Ok(image) => {
+                        setup.set_current_image(index, image, cx);
+                        if setup.continuous {
+                            editor.ensure_continuous_sheets(cx);
+                        }
+                    }
+                    Err(err) => {
+                        setup.clear_displayed(cx);
+                        setup.problem = Some(err.to_string());
+                    }
                 }
                 cx.notify();
             });
         }));
+        if should_thumbs {
+            self.ensure_print_thumbs(cx);
+        }
+        if should_continuous {
+            self.ensure_continuous_sheets(cx);
+        }
         cx.notify();
+    }
+
+    fn sync_continuous_index(&mut self, expanded: bool, cx: &mut Context<Self>) {
+        let Some(setup) = self.print_setup() else {
+            return;
+        };
+        if !setup.continuous {
+            return;
+        }
+        let Some(visible) = setup.visible_continuous_index(expanded) else {
+            return;
+        };
+        if visible == setup.index {
+            return;
+        }
+        setup.index = visible;
+        if let Some(cached) = setup.side_images.get(&visible).cloned() {
+            setup.set_current_image(visible, cached, cx);
+        }
+        let should_thumbs = setup.expanded && setup.show_thumbs;
+        if should_thumbs {
+            self.ensure_print_thumbs(cx);
+        }
+        self.ensure_continuous_sheets(cx);
+        cx.notify();
+    }
+
+    fn ensure_continuous_sheets(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.print_setup() else {
+            return;
+        };
+        if !setup.continuous {
+            return;
+        }
+        #[cfg(test)]
+        if setup.preview_gate.is_some() {
+            return;
+        }
+        let Some(job) = setup.prepared.clone() else {
+            return;
+        };
+        let total = job.sheets().len();
+        if total <= 1 {
+            return;
+        }
+        let missing: Vec<usize> = setup
+            .continuous_window(total)
+            .filter(|i| !setup.side_images.contains_key(i))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        setup.sheet_request = std::rc::Rc::new(());
+        let request = setup.sheet_request.clone();
+        setup.sheet_worker = Some(cx.spawn(async move |editor, cx| {
+            for index in missing {
+                let job = job.clone();
+                let rendered = cx.background_spawn(async move { job.preview(index) }).await;
+                let keep_going = editor
+                    .update(cx, |editor, cx| {
+                        let Some(setup) = editor
+                            .print_setup()
+                            .filter(|s| std::rc::Rc::ptr_eq(&s.sheet_request, &request))
+                        else {
+                            return false;
+                        };
+                        if let Ok(image) = rendered {
+                            if index == setup.index && setup.image.is_none() {
+                                setup.set_current_image(index, image, cx);
+                            } else {
+                                if let Some(old) = setup.side_images.insert(index, image) {
+                                    Setup::drop_if_unused(old, cx);
+                                }
+                                setup.prune_side_images(cx);
+                            }
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
+    }
+
+    fn ensure_print_thumbs(&mut self, cx: &mut Context<Self>) {
+        let Some(setup) = self.print_setup() else {
+            return;
+        };
+        if !setup.expanded || !setup.show_thumbs {
+            return;
+        }
+        let Some(job) = setup.prepared.clone() else {
+            return;
+        };
+        let total = job.sheets().len();
+        if total <= 1 {
+            return;
+        }
+        let missing: Vec<usize> = setup
+            .thumb_window(total)
+            .filter(|i| !setup.thumbs.contains_key(i))
+            .collect();
+        if missing.is_empty() {
+            return;
+        }
+        setup.thumb_request = std::rc::Rc::new(());
+        let request = setup.thumb_request.clone();
+        setup.thumb_worker = Some(cx.spawn(async move |editor, cx| {
+            for index in missing {
+                let job = job.clone();
+                let rendered = cx
+                    .background_spawn(async move { job.thumbnail(index) })
+                    .await;
+                let keep_going = editor
+                    .update(cx, |editor, cx| {
+                        let Some(setup) = editor
+                            .print_setup()
+                            .filter(|s| std::rc::Rc::ptr_eq(&s.thumb_request, &request))
+                        else {
+                            return false;
+                        };
+                        if let Ok(image) = rendered {
+                            setup.thumbs.insert(index, image);
+                            cx.notify();
+                        }
+                        true
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    break;
+                }
+            }
+        }));
     }
 }
 

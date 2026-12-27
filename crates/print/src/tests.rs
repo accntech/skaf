@@ -869,6 +869,42 @@ fn ppd_papers_come_from_the_ppd() {
     assert_eq!(spool::parse_ppd_papers(&many).len(), 400, "capped");
 }
 
+#[test]
+fn untranslated_airprint_ppd_keywords_get_readable_labels() {
+    let ppd = "*DefaultPageSize: A4\n\
+*PaperDimension 101.6x180.6mm: \"288.0000 511.9370\"\n\
+*PaperDimension 101.6x180.6mm.Fullbleed: \"288.0000 511.9370\"\n\
+*PaperDimension 3.5x5: \"252.0000 360.0000\"\n\
+*PaperDimension 3.5x5.Fullbleed: \"252.0000 360.0000\"\n\
+*PaperDimension 4x6: \"288.0000 432.0000\"\n\
+*PaperDimension 4x6.Fullbleed: \"288.0000 432.0000\"\n\
+*PaperDimension A4: \"595.2756 841.8898\"\n\
+*PaperDimension Env10: \"296.9858 684.0000\"\n\
+*PaperDimension EnvDL: \"311.8110 623.6220\"\n\
+*PaperDimension FanFoldGermanLegal: \"612.0000 936.0000\"\n\
+*PaperDimension Legal: \"612.0000 1008.0000\"\n\
+*PaperDimension Letter: \"612.0000 792.0000\"\n";
+    let papers = spool::parse_ppd_papers(ppd);
+    let labels: Vec<(&str, &str)> = papers.iter().map(|p| (p.key.as_str(), p.label.as_str())).collect();
+    assert_eq!(
+        labels,
+        [
+            ("101.6x180.6mm", "101.6 × 180.6 mm"),
+            ("101.6x180.6mm.Fullbleed", "101.6 × 180.6 mm (Borderless)"),
+            ("3.5x5", "3.5 × 5 in"),
+            ("3.5x5.Fullbleed", "3.5 × 5 in (Borderless)"),
+            ("4x6", "4 × 6 in"),
+            ("4x6.Fullbleed", "4 × 6 in (Borderless)"),
+            ("A4", "A4"),
+            ("Env10", "Envelope #10"),
+            ("EnvDL", "Envelope DL"),
+            ("FanFoldGermanLegal", "Folio (8.5 × 13 in)"),
+            ("Legal", "US Legal"),
+            ("Letter", "US Letter"),
+        ]
+    );
+}
+
 /// A CUPS job on one of the PPD's papers, as the Print dialog and `doc_print` name it (by its
 /// label, or as custom points of its size), is fed it under the PPD's keyword; anything else
 /// goes as it is.
