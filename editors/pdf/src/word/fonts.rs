@@ -400,27 +400,6 @@ pub(super) fn panel(picker: &Picker, back: Option<::ui::Button>, cx: &App) -> Di
     toolbar::picker_panel(col().child(header).child(picker.clone()), INSET, None, cx)
 }
 
-pub(super) fn in_menu(
-    popup: Popover,
-    picker: &Picker,
-    back: ::ui::Button,
-    cx: &Context<Editor>,
-) -> Popover {
-    popup
-        .open(true)
-        .appearance(false)
-        .track_focus(&picker.focus_handle(cx))
-        .on_open_change(cx.listener(|editor, open: &bool, w, cx| {
-            // The shared popover would otherwise restore focus to More.
-            if !*open && let Some(tab) = editor.word_mut() {
-                tab.font_picker = None;
-                w.focus(&editor.focus, cx);
-                cx.notify();
-            }
-        }))
-        .child(panel(picker, Some(back), cx))
-}
-
 // The toolbar and inspector can both be visible. Only the opener owns the popup.
 pub(super) fn picker_for<'a>(tab: &'a WordTab, panel: bool, cx: &App) -> Option<&'a Picker> {
     tab.font_picker

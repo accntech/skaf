@@ -48,9 +48,6 @@ const ALIGNMENT: [(&str, &str, &str, Align); 4] = [
         Align::Justify,
     ),
 ];
-const SIZES: &[f32] = &[
-    8., 9., 10., 11., 12., 13., 14., 16., 18., 20., 24., 28., 32., 36., 48., 72.,
-];
 const CASE_MODES: [(&str, &str); 5] = [
     ("Sentence case.", "sentence"),
     ("lowercase", "lower"),
@@ -130,42 +127,6 @@ fn dropdown_button(
         .justify_between()
         .child(div().truncate().min_w_0().child(value))
         .child(icon("chevron-down", 13.).flex_none())
-}
-
-pub(super) fn font_size_menu(
-    trigger: ::ui::Button,
-    id: WordId,
-    size: f32,
-    cx: &Context<Editor>,
-) -> impl IntoElement {
-    let target = MenuTarget {
-        editor: cx.weak_entity(),
-        tab: id,
-    };
-    trigger.choice_menu(move |menu, _, _| {
-        size_options(
-            menu.accessibility_label("Font size").min_w(px(72.)),
-            &target,
-            size,
-        )
-    })
-}
-
-fn size_options(menu: PopupMenu, target: &MenuTarget, current: f32) -> PopupMenu {
-    let mut sizes = SIZES.to_vec();
-    if current.is_finite() && !sizes.contains(&current) {
-        sizes.push(current);
-        sizes.sort_unstable_by(f32::total_cmp);
-    }
-    sizes.into_iter().fold(menu.scrollable(true), |menu, size| {
-        menu.item(target.format(
-            format!("{size} pt"),
-            "format.size",
-            json!({"size": size}),
-            current == size,
-            true,
-        ))
-    })
 }
 
 impl MenuTarget {
@@ -579,6 +540,7 @@ fn more_menu(
     state: FormatState,
     wide: bool,
     medium: bool,
+    show_emphasis: bool,
     show_color: bool,
 ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu {
     move |menu, window, cx| {
@@ -595,34 +557,52 @@ fn more_menu(
             .min_w(if wide { px(220.) } else { MORE_WIDTH })
             .max_h(max_height)
             .scrollable(true);
-        if !wide && enabled {
-            if !medium {
-                let (font_target, font) = (target.clone(), state.character.font.clone());
-                menu = menu.item(
-                    PopupMenuItem::new("Font family…")
-                        .icon(menu_icon("type"))
-                        .on_click(move |_, w, cx| {
-                            let _ = font_target.editor.update(cx, |editor, cx| {
-                                if editor.words.active == Some(font_target.tab) {
-                                    editor.show_word_fonts(font.clone(), false, w, cx);
-                                }
-                            });
-                        }),
-                );
-                let (size_target, size) = (target.clone(), state.character.size);
-                menu = menu.submenu_with_icon(
-                    Some(menu_icon("font-size")),
-                    "Font size",
+        if enabled {
+            let style_target = target.clone();
+            let current_style = state.paragraph.style.clone();
+            let has_title = state.has_title_style;
+            menu = menu
+                .submenu_with_icon(
+                    Some(menu_icon("case-sensitive")),
+                    "Paragraph style",
                     window,
                     cx,
-                    move |menu, _, _| {
-                        size_options(
-                            menu.check_side(Side::Right).max_h(max_height),
-                            &size_target,
-                            size,
-                        )
+                    move |mut menu, _, _| {
+                        menu = menu.check_side(Side::Right).item(style_target.format(
+                            "Normal",
+                            "para.normal",
+                            json!({}),
+                            current_style == "Normal",
+                            true,
+                        ));
+                        if has_title {
+                            menu = menu.item(style_target.format(
+                                "Title",
+                                "para.style",
+                                json!({"style": "Title"}),
+                                current_style == "Title",
+                                true,
+                            ));
+                        }
+                        menu = menu.separator();
+                        for level in 1..=6_u8 {
+                            let id = format!("Heading{level}");
+                            let label = format!("Heading {level}");
+                            menu = menu.item(style_target.format(
+                                label,
+                                "outline.level",
+                                json!({"level": level}),
+                                current_style == id,
+                                true,
+                            ));
+                        }
+                        menu
                     },
-                );
+                )
+                .separator();
+        }
+        if !wide && enabled {
+            if !medium {
                 let case_target = target.clone();
                 menu = menu
                     .item(run(
@@ -645,6 +625,22 @@ fn more_menu(
                         move |menu, _, _| case_options(menu, &case_target, state.last_case, None),
                     )
                     .separator();
+            }
+            if !show_emphasis {
+                menu = menu
+                    .item(run("Bold", "bold", "format.bold", state.character.bold))
+                    .item(run(
+                        "Italic",
+                        "italic",
+                        "format.italic",
+                        state.character.italic,
+                    ))
+                    .item(run(
+                        "Underline",
+                        "underline",
+                        "format.underline",
+                        state.character.underline != Underline::None,
+                    ));
             }
             menu = menu.item(run(
                 "Strikethrough",
@@ -789,6 +785,14 @@ fn more_menu(
                 )
                 .icon(menu_icon("settings-2")),
         )
+        .item(
+            target
+                .command(
+                    "Drop cap…",
+                    Command::Word(Action::Panel(DocsPanel::DropCap)),
+                )
+                .icon(menu_icon("drop-cap")),
+        )
         .separator()
         .item(
             target
@@ -807,6 +811,21 @@ fn more_menu(
                 .icon(menu_icon("scale"))
                 .checked(state.rulers),
         )
+        .item(
+            target
+                .format(
+                    "Outline view",
+                    if state.outline_view {
+                        "outline.close"
+                    } else {
+                        "view.outline"
+                    },
+                    json!({}),
+                    state.outline_view,
+                    true,
+                )
+                .icon(menu_icon("list-multilevel")),
+        )
     }
 }
 
@@ -821,6 +840,7 @@ struct MoreState {
 struct CompactMore {
     target: MenuTarget,
     medium: bool,
+    show_emphasis: bool,
     show_color: bool,
     state: Entity<MoreState>,
 }
@@ -835,11 +855,10 @@ impl CompactMore {
             self.state.update(cx, |state, cx| {
                 // Preserve the menu's scroll position on Back. A new menu would
                 // scroll to the first checked command under the stationary pointer.
-                let returning = tab.font_picker.is_some()
-                    || tab.font_color.open_tool().is_some()
-                    || tab.lists.picker.is_some();
+                let returning = tab.font_color.open_tool().is_some() || tab.lists.picker.is_some();
                 tab.lists.dismiss();
                 tab.font_picker = None;
+                tab.font_size.dismiss();
                 tab.font_color.dismiss();
                 if !returning || state.viewport != w.viewport_size() {
                     state.menu = None;
@@ -851,6 +870,7 @@ impl CompactMore {
                         FormatState::read(tab),
                         false,
                         self.medium,
+                        self.show_emphasis,
                         self.show_color,
                     );
                     let menu = PopupMenu::build(w, cx, build);
@@ -920,6 +940,8 @@ struct FormatState {
     enabled: bool,
     marks: bool,
     rulers: bool,
+    outline_view: bool,
+    has_title_style: bool,
 }
 
 pub(super) fn paragraph_state(tab: &WordTab) -> (ResolvedPara, Option<bool>) {
@@ -953,6 +975,8 @@ impl FormatState {
             enabled: !tab.storage.read_only(),
             marks: session.view.marks,
             rulers: tab.rulers,
+            outline_view: session.view.mode == skaf_docs::layout::ViewMode::Outline,
+            has_title_style: session.doc.styles.find("Title").is_some(),
         }
     }
 
@@ -1086,6 +1110,7 @@ pub(super) fn writing_bar(
     cx: &mut Context<Editor>,
 ) -> Div {
     let state = FormatState::read(tab);
+    tab.font_size.sync(false, state.character.size, w, cx);
     // Each icon consumes a 32-point target plus toolbar spacing. Keep the
     // complete desktop groups together once the file and view controls fit.
     let wide = width >= FULL_WIDTH;
@@ -1097,10 +1122,12 @@ pub(super) fn writing_bar(
         tab: id,
     };
     let table_tools = tab.table_tools(target.clone());
-    let show_color = width >= 390.;
+    let show_emphasis = width >= 620.;
+    let show_color = width >= 660.;
     let compact = (!wide).then(|| CompactMore {
         target: target.clone(),
         medium,
+        show_emphasis,
         show_color,
         state: w.use_keyed_state(("word-more-menu", id.0), cx, |_, _| MoreState::default()),
     });
@@ -1140,38 +1167,42 @@ pub(super) fn writing_bar(
                 )
         })
         .child(spacer());
-    if medium {
-        let font = state.character.font.clone();
-        let trigger = dropdown_button(
-            "word-font",
-            "Font family",
-            font.clone(),
-            if width >= 980. { 126. } else { 96. },
-            state.enabled,
-        );
-        bar = bar.child(if state.enabled {
+    let font = state.character.font.clone();
+    let font_width = if width >= 980. {
+        126.
+    } else if width >= 390. {
+        96.
+    } else {
+        72.
+    };
+    let trigger = dropdown_button(
+        "word-font",
+        "Font family",
+        font.clone(),
+        font_width,
+        state.enabled,
+    );
+    bar = bar
+        .child(if state.enabled {
             fonts::popover(trigger, tab, font, false, cx).into_any_element()
         } else {
             trigger.into_any_element()
-        });
-        let size = state.character.size;
-        bar = bar
-            .child(font_size_menu(
-                dropdown_button(
-                    "word-font-size",
-                    "Font size",
-                    format!("{size} pt"),
-                    72.,
-                    state.enabled,
-                ),
-                id,
-                size,
-                cx,
-            ))
-            .child(font_actions(id, tab, false, cx))
-            .child(rule(c));
+        })
+        .child(font_size::control(
+            id,
+            tab,
+            state.character.size,
+            false,
+            state.enabled,
+            w,
+            cx,
+        ));
+    if medium {
+        bar = bar.child(font_actions(id, tab, false, cx)).child(rule(c));
     }
-    bar = bar.children(emphasis_buttons(id, tab, &state.character, false, cx));
+    if show_emphasis {
+        bar = bar.children(emphasis_buttons(id, tab, &state.character, false, cx));
+    }
     if wide {
         bar = bar.child(action(
             "word-strike",
@@ -1221,20 +1252,20 @@ pub(super) fn writing_bar(
             picker.in_menu(tab, popup, compact, c, w, cx)
         } else if let Some(kind) = overflow_color {
             palette.in_menu(kind, popup, compact.back(), w)
-        } else if !medium && let Some(picker) = fonts::picker_for(tab, false, cx) {
-            fonts::in_menu(
-                popup,
-                picker,
-                compact.back_button().tip("Back to More formatting"),
-                cx,
-            )
         } else {
             compact.menu(popup, cx)
         }
         .into_any_element()
     } else {
         more_button()
-            .dropdown_menu(more_menu(target, state, wide, medium, show_color))
+            .dropdown_menu(more_menu(
+                target,
+                state,
+                wide,
+                medium,
+                show_emphasis,
+                show_color,
+            ))
             .into_any_element()
     };
     bar.children(table_tools)

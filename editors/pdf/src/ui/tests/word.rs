@@ -2474,7 +2474,7 @@ fn word_font_actions_keep_the_selection_and_support_undo(cx: &mut TestAppContext
     click(&mut view, "word-inspector");
     view.simulate_resize(size(px(390.), px(740.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down enter");
+    view.simulate_keystrokes("down enter");
     check(&mut view, "Two Words. Next", 16.);
     click(&mut view, "word-inspector");
     click(&mut view, "word-panel-format");
@@ -3131,14 +3131,31 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
 fn word_toolbar_fits_across_responsive_breakpoints(cx: &mut TestAppContext) {
     let (_editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     for width in [
-        320., 390., 540., 580., 760., 860., 890., 930., 965., 980., 1060., 1100., 1280., 1380.,
-        1420., 1720.,
+        320., 390., 540., 580., 620., 660., 760., 860., 890., 930., 965., 980., 1060., 1100.,
+        1280., 1380., 1420., 1720.,
     ] {
         view.simulate_resize(size(px(width), px(800.)));
         view.update(|w, cx| w.draw(cx).clear(cx));
         assert!(view.debug_bounds("word-open").is_none(), "{width}px");
         assert!(view.debug_bounds("word-style").is_none());
+        assert!(view.debug_bounds("word-font").is_some(), "font at {width}");
+        assert!(
+            view.debug_bounds("word-font-size").is_some(),
+            "font size at {width}"
+        );
         assert!(view.debug_bounds("word-more").is_some());
+        for control in ["format.bold", "format.italic", "format.underline"] {
+            assert_eq!(
+                view.debug_bounds(control).is_some(),
+                width >= 620.,
+                "{control} at {width}"
+            );
+        }
+        assert_eq!(
+            view.debug_bounds("word-color").is_some(),
+            width >= 660.,
+            "word-color at {width}"
+        );
         for control in ["word-grow", "word-shrink", "word-case"] {
             assert_eq!(
                 view.debug_bounds(control).is_some(),
@@ -3524,14 +3541,12 @@ fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
     for (width, height, reduced, row, selector, inset) in [
-        (390., 740., false, 1, "word-font-list", 4.),
-        (640., 460., true, 1, "word-font-list", 4.),
-        (320., 640., false, 7, "word-color-palette", 6.),
-        (360., 420., true, 7, "word-color-palette", 6.),
-        (320., 640., true, 8, "word-highlight-palette", 6.),
-        (640., 460., false, 7, "word-highlight-palette", 6.),
+        (320., 640., false, 8, "word-color-palette", 6.),
+        (360., 420., true, 8, "word-color-palette", 6.),
+        (320., 640., true, 9, "word-highlight-palette", 6.),
+        (640., 460., false, 6, "word-highlight-palette", 6.),
         (900., 740., false, 2, "word-highlight-palette", 6.),
-        (390., 740., false, 11, "word-list-gallery", 6.),
+        (390., 740., false, 13, "word-list-gallery", 6.),
         (926., 740., true, 7, "word-list-gallery", 6.),
         (926., 740., false, 8, "word-list-gallery", 6.),
     ] {
@@ -3787,17 +3802,17 @@ fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext
         );
     });
     view.simulate_resize(size(px(390.), px(740.)));
-    click(&mut view, "word-more");
-    view.simulate_keystrokes("down enter");
-    draw(&mut view);
+    click(&mut view, "word-font");
+    let menu = view.debug_bounds("menu-panel").unwrap();
+    assert!(menu.left() >= px(0.) && menu.right() <= px(390.));
     assert!(view.debug_bounds("word-font-list").is_some());
     view.simulate_keystrokes("escape");
     draw(&mut view);
     assert!(view.debug_bounds("word-font-list").is_none());
-    view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
-    click(&mut view, "word-more");
-    view.simulate_keystrokes("down enter");
-    draw(&mut view);
+    view.simulate_resize(size(px(320.), px(640.)));
+    click(&mut view, "word-font");
+    let menu = view.debug_bounds("menu-panel").unwrap();
+    assert!(menu.left() >= px(0.) && menu.right() <= px(320.));
     view.simulate_input("grgia");
     click(&mut view, "word-font-option-0");
     assert!(view.debug_bounds("word-font-list").is_none());
@@ -3811,6 +3826,92 @@ fn word_font_picker_filters_without_editing_the_document(cx: &mut TestAppContext
             Some("Georgia")
         );
     });
+}
+
+#[gpui::test]
+fn word_font_size_allows_typing_and_popup_selection(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, id| {
+        draw(v);
+        let position = v
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"))
+            .center();
+        v.simulate_click(position, Modifiers::default());
+        draw(v);
+    };
+    let current_run_size = |v: &mut VisualTestContext| {
+        v.update(|_, cx| {
+            editor.read(cx).word().unwrap().session.doc.body[0]
+                .as_para()
+                .unwrap()
+                .runs[0]
+                .props
+                .size
+        })
+    };
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            e.words
+                .tabs
+                .get_mut(&e.words.active.unwrap())
+                .unwrap()
+                .session
+                .run("select.text", &serde_json::json!({"text":"First"}))
+                .unwrap();
+        })
+    });
+    draw(&mut view);
+
+    // Click inside the editable number field (left of the toggle button) and type a custom size.
+    let trigger = view.debug_bounds("word-font-size").unwrap();
+    let input_pos = point(trigger.left() + px(16.), trigger.center().y);
+    view.simulate_click(input_pos, Modifiers::default());
+    draw(&mut view);
+    view.simulate_input("15");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert_eq!(current_run_size(&mut view), Some(15.));
+    view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
+
+    // Escape discards the typed draft without editing the document.
+    view.simulate_click(input_pos, Modifiers::default());
+    draw(&mut view);
+    view.simulate_input("44");
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
+    assert_eq!(current_run_size(&mut view), Some(15.));
+    view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
+
+    // Clicking the chevron opens the preset popup below the trigger.
+    click(&mut view, "word-font-size-toggle");
+    let popup = view.debug_bounds("word-font-size-list").unwrap();
+    assert!(popup.top() >= trigger.bottom());
+    // Index 13 in SIZES is 20 pt.
+    click(&mut view, "word-font-size-option-13");
+    assert!(view.debug_bounds("word-font-size-list").is_none());
+    assert_eq!(current_run_size(&mut view), Some(20.));
+    view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
+
+    // Reopening shows the check on 20 pt, and ArrowDown + Enter selects 22 pt.
+    click(&mut view, "word-font-size-toggle");
+    assert!(view.debug_bounds("word-font-size-check").is_some());
+    view.simulate_keystrokes("down enter");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-font-size-list").is_none());
+    assert_eq!(current_run_size(&mut view), Some(22.));
+
+    // Out-of-range input is ignored and leaves the document size unchanged.
+    view.simulate_click(input_pos, Modifiers::default());
+    draw(&mut view);
+    view.simulate_input("0");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert_eq!(current_run_size(&mut view), Some(22.));
 }
 
 #[gpui::test]
@@ -3905,11 +4006,16 @@ fn word_underline_flyout_applies_the_sample_and_remembers_it(cx: &mut TestAppCon
     view.run_until_parked();
     click(&mut view, "Dashed underline");
     check(&mut view, Underline::Dash);
-    view.simulate_resize(size(px(390.), px(740.)));
+    view.simulate_resize(size(px(620.), px(740.)));
     click(&mut view, "format.underline-corner");
     view.simulate_keystrokes("down down enter");
     view.run_until_parked();
     check(&mut view, Underline::Double);
+    view.simulate_resize(size(px(390.), px(740.)));
+    click(&mut view, "word-more");
+    view.simulate_keystrokes("down down down down down down enter");
+    view.run_until_parked();
+    check(&mut view, Underline::None);
 }
 
 #[gpui::test]
@@ -4043,10 +4149,10 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
         0.85 - 4. * 0.175,
     )));
     check(&mut view, dark_red, false);
-    view.simulate_resize(size(px(390.), px(740.)));
+    view.simulate_resize(size(px(660.), px(740.)));
     click(&mut view, "word-color-picker");
     let bounds = view.debug_bounds("word-color-palette").unwrap();
-    assert!(bounds.left() >= px(0.) && bounds.right() <= px(390.));
+    assert!(bounds.left() >= px(0.) && bounds.right() <= px(660.));
     let white = view.debug_bounds("word-color-swatch-0").unwrap();
     let gradient = view.debug_bounds("word-color-gradient").unwrap();
     click(&mut view, "word-color-contrast");
@@ -4093,7 +4199,7 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
 
     view.simulate_resize(size(px(320.), px(640.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down down down down down enter");
+    view.simulate_keystrokes("down down down down down down down down enter");
     // Turn off the contrast filter to make gradients available again.
     click(&mut view, "word-color-contrast");
     for page in ["word-color-more", "word-color-gradient"] {
@@ -4211,7 +4317,7 @@ fn word_highlight_palette_applies_only_native_highlights(cx: &mut TestAppContext
     check(&mut view, Highlight::None);
     view.simulate_resize(size(px(320.), px(640.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down down down down down down enter");
+    view.simulate_keystrokes("down down down down down down down down down enter");
     draw(&mut view);
     let palette = view.debug_bounds("word-highlight-palette").unwrap();
     assert!(palette.left() >= px(0.) && palette.right() <= px(320.));

@@ -10,6 +10,7 @@ mod check_boxes;
 mod crop;
 mod equation;
 mod font_color;
+mod font_size;
 mod fonts;
 mod input;
 mod inspector;
@@ -125,6 +126,7 @@ pub(crate) struct WordTab {
     outline: bool,
     headings: Option<(u64, Vec<navigation::Heading>)>,
     font_picker: Option<fonts::Picker>,
+    font_size: font_size::State,
     font_color: font_color::State,
     lists: toolbar::ListState,
     pub(super) page_input: Entity<InputState>,
@@ -260,6 +262,7 @@ impl Editor {
             }
         })
         .detach();
+        let font_size = font_size::State::new(id, w, cx);
         self.words.tabs.insert(
             id,
             WordTab {
@@ -288,6 +291,7 @@ impl Editor {
                 outline: false,
                 headings: None,
                 font_picker: None,
+                font_size,
                 font_color: Default::default(),
                 lists: Default::default(),
                 page_input,
@@ -332,6 +336,7 @@ impl Editor {
     pub(crate) fn end_word_input(&mut self) {
         if let Some(t) = self.word_mut() {
             t.font_picker = None;
+            t.font_size.dismiss();
             t.font_color.dismiss();
             t.lists.dismiss();
             t.ruler_drag = None;

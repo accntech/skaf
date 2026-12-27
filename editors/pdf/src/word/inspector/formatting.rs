@@ -44,6 +44,7 @@ impl Editor {
         let Some(id) = self.words.active else {
             return div();
         };
+        tab.font_size.sync(true, chr.size, w, cx);
         let spacing_fields = tab
             .paragraph_inputs
             .as_ref()
@@ -90,14 +91,13 @@ impl Editor {
         } else {
             font.into_any_element()
         };
-        let size = toolbar::font_size_menu(
-            word_choice_button("word-format-size", "Font size", format!("{} pt", chr.size))
-                .tip("Font size")
-                .reveal_on_focus(&tab.inspector_scroll)
-                .enabled(tab.command_enabled("format.size"))
-                .w_full(),
+        let size = font_size::control(
             id,
+            tab,
             chr.size,
+            true,
+            tab.command_enabled("format.size"),
+            w,
             cx,
         );
         let toggle = |key: &'static str, label, symbol, command, selected| {
