@@ -296,17 +296,17 @@ fn updated_preedit(tab: &WordTab, range: Option<Range<usize>>, text: &str) -> Op
 impl Editor {
     pub(crate) fn word_key(
         &mut self,
-        event: &KeyDownEvent,
+        keystroke: &Keystroke,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word() else { return };
-        let key = event.keystroke.key.as_str();
+        let key = keystroke.key.as_str();
         if tab.shapes.armed() {
             if key == "escape" {
                 self.word_escape(w, cx);
             } else if key == "enter" {
-                self.finish_shape(event.keystroke.modifiers.shift, w, cx);
+                self.finish_shape(keystroke.modifiers.shift, w, cx);
             }
             w.prevent_default();
             cx.stop_propagation();
@@ -331,7 +331,7 @@ impl Editor {
             return;
         }
 
-        let mods = event.keystroke.modifiers;
+        let mods = keystroke.modifiers;
         let shortcut = mods.secondary(cx);
         let mac = cx.platform_info().is_mac();
         if shortcut && !mods.alt {
@@ -376,6 +376,12 @@ impl Editor {
             "end" => "caret.end",
             "pageup" => "caret.pageUp",
             "pagedown" => "caret.pageDown",
+            "backspace" | "delete" if tab.selected_list_marker.is_some() => {
+                self.word_escape(w, cx);
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             "backspace" | "delete" if skaf_docs::drawing::whole_drawing_selected(&tab.session) => {
                 skaf_docs::drawing::DELETE_SELECTION
             }
@@ -412,6 +418,13 @@ impl Editor {
     }
 
     pub(crate) fn word_clipboard(&mut self, action: &str, w: &mut Window, cx: &mut Context<Self>) {
+        if matches!(action, "copy" | "cut")
+            && self
+                .word()
+                .is_some_and(|tab| tab.selected_list_marker.is_some())
+        {
+            return;
+        }
         match action {
             "copy" | "cut" => {
                 let cmd = if action == "copy" {

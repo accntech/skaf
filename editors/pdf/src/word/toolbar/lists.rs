@@ -246,6 +246,25 @@ fn with_gallery(
 }
 
 impl Editor {
+    pub(in crate::word) fn open_marker_gallery(
+        &mut self,
+        numbered: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_list_gallery(
+            if numbered {
+                Gallery::Numbers
+            } else {
+                Gallery::Bullets
+            },
+            cx,
+        );
+        if let Some(picker) = self.word().and_then(|tab| tab.lists.picker.as_ref()) {
+            w.focus(&picker.focus, cx);
+        }
+    }
+
     fn open_list_gallery(&mut self, kind: Gallery, cx: &mut Context<Self>) {
         if let Some(tab) = self
             .word_mut()

@@ -2,12 +2,12 @@
 
 use std::{collections::HashSet, fmt::Write, sync::Arc};
 
-use serde_json::{Value, json};
 use document::{
     numbering::{Level, LevelSuffix, ListKind, levels_for},
     props::{Align, NumRef, ParaProps, Rgb, TextColor},
     section::NumFormat,
 };
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -27,9 +27,50 @@ pub fn specs() -> Vec<CommandSpec> {
         CommandSpec::new("list.get", "List Definition", LIBRARY, query)
             .params(r#"{"num"?: non-negative 32-bit integer (defaults to the caret's list)} → list ID and levels"#)
             .pure(),
+        CommandSpec::new("list.formatLevel", "Format list markers", LIBRARY, format_level)
+            .params(r#"{"num": integer, "level": 0-8, "format"?: string, "text"?: string, "font"?: string, "size"?: points, "bold"?: bool, "italic"?: bool, "color"?: string}"#),
         CommandSpec::new("list.multilevelPreset", "Choose list hierarchy", LIBRARY, preset)
             .params(r#"{"preset": "headings|article|outlineHeadings|chapter"}. Links the nine Heading styles and promotes selected body paragraphs to Heading 1."#),
     ]
+}
+
+fn format_level(session: &mut Session, args: &Value) -> CmdResult {
+    let num = requested_list(args)?.ok_or_else(no_such_list)?;
+    let depth = p::u64(args, "level")
+        .filter(|&value| value < LEVELS as u64)
+        .ok_or_else(|| CmdError::Params("Choose a list level from 0 to 8.".into()))? as u8;
+    let original = session.doc.numbering.level(num, depth).ok_or_else(no_such_list)?;
+    let mut level = level_from(original.clone(), usize::from(depth), args);
+    if args.get("size").is_some() {
+        let size = p::req_f32(args, "size")?;
+        if !(1. ..=1638.).contains(&size) {
+            return Err(CmdError::Params("Choose a size from 1 to 1638 points.".into()));
+        }
+        let size = (size * 2.).round() / 2.;
+        (level.chr.size, level.chr.size_cs) = (Some(size), Some(size));
+    }
+    if p::str(args, "color") == Some("auto") {
+        level.chr.color = Some(TextColor(None));
+    }
+    if let Some(value) = p::bool(args, "strike") {
+        level.chr.strike = Some(value);
+    }
+    if let Some(value) = p::str(args, "underline") {
+        level.chr.underline = Some(document::props::Underline::from_ooxml(value));
+    }
+    if let Some(value) = p::bool(args, "bold") {
+        level.chr.bold_cs = Some(value);
+    }
+    if let Some(value) = p::bool(args, "italic") {
+        level.chr.italic_cs = Some(value);
+    }
+    if &level != original {
+        let numbering = Arc::make_mut(&mut session.doc.numbering);
+        let record = numbering.nums.iter_mut().find(|record| record.id == num).ok_or_else(no_such_list)?;
+        record.level_overrides.retain(|(index, _)| *index != depth);
+        record.level_overrides.push((depth, level));
+    }
+    super::sel_result(session)
 }
 
 pub fn level_json(level: &Level) -> Value {
@@ -416,8 +457,8 @@ fn preset(session: &mut Session, args: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use layout::Placed;
     use document::{Document, Path, Pos, StoryRef};
+    use layout::Placed;
 
     fn run(session: &mut Session, id: &str, input: Value) -> Value {
         session.run(id, &input).unwrap()

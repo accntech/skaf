@@ -86,8 +86,7 @@ pub(super) fn list(session: &mut Session, args: &Value, default: ListKind) -> Cm
         .and_then(|p| p.props.numbering)
         .filter(|n| preset.matches(&numbers, NumRef::new(n.num(), 0)))
         .map(|n| n.num());
-    let reusable = previous.or_else(|| kind.is_bullet().then(|| doc.numbering.find_kind(kind)).flatten());
-    let num = match reusable {
+    let num = match previous {
         Some(id) => id,
         None => Arc::make_mut(&mut session.doc.numbering).try_add_levels(None, preset.levels)?,
     };
@@ -105,18 +104,44 @@ pub(super) fn list(session: &mut Session, args: &Value, default: ListKind) -> Cm
 }
 
 pub(super) fn restart_numbering(session: &mut Session, _: &Value) -> CmdResult {
+    change_numbering(session, true)
+}
+
+pub(super) fn continue_numbering(session: &mut Session, _: &Value) -> CmdResult {
+    change_numbering(session, false)
+}
+
+fn change_numbering(session: &mut Session, restart: bool) -> CmdResult {
     let focus = &session.sel.drag.end;
-    let Some(original) = session.doc.para_at(focus).and_then(|p| p.props.numbering.filter(|n| n.num() > 0)) else {
+    let Some(original) = super::selection_para(session).numbering.filter(|n| n.num() > 0) else {
         return Err(CmdError::Failed("Place the caret in a numbered list item.".into()));
     };
-    let id = Arc::make_mut(&mut session.doc.numbering).restart(original.num()).ok_or_else(|| CmdError::Failed("bad list".into()))?;
-    for path in session.doc.para_paths(focus.story).into_iter().filter(|path| path >= &focus.path) {
+    let paths = session.doc.para_paths(focus.story);
+    let doc = &session.doc;
+    let target = if restart {
+        Arc::make_mut(&mut session.doc.numbering).restart(original.num())
+    } else {
+        let current = doc.numbering.level(original.num(), original.level());
+        paths
+            .iter()
+            .rev()
+            .filter(|path| *path < &focus.path)
+            .filter_map(|path| doc.para(focus.story, path).and_then(|para| doc.styles.resolve_para(&para.props).numbering))
+            .find(|item| {
+                item.level() == original.level() && current.zip(doc.numbering.level(item.num(), item.level())).is_some_and(|(a, b)| same_marker(a, b))
+            })
+            .map(NumRef::num)
+    };
+    let id = target.ok_or_else(|| CmdError::Failed("No matching list to continue.".into()))?;
+    if id == original.num() {
+        return sel_result(session);
+    }
+    let styles = Arc::clone(&session.doc.styles);
+    for path in paths.into_iter().filter(|path| path >= &focus.path) {
         let para = session.doc.para_mut(focus.story, &path)?;
-        if let Some(reference) = &mut para.props.numbering {
-            if reference.num() == original.num() {
-                reference.set_definition(id);
-                para.touch();
-            }
+        if let Some(reference) = styles.resolve_para(&para.props).numbering.filter(|item| item.num() == original.num()) {
+            para.props.numbering = Some(NumRef::new(id, reference.level()));
+            para.touch();
         } else if !para.is_empty() {
             break;
         }

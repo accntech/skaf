@@ -120,10 +120,19 @@ pub fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
     let color = color.into();
     canvas(
         |_, _, _| (),
-        move |b, _, w, _| paint(w, b, radius, false, px(0.), color),
+        move |b, _, w, _| paint_fill(w, b, radius, color),
     )
     .absolute()
     .inset_0()
+}
+
+pub fn paint_fill(
+    window: &mut Window,
+    bounds: Bounds<Pixels>,
+    radius: Pixels,
+    color: impl Into<Background>,
+) {
+    paint(window, bounds, radius, false, px(0.), color);
 }
 
 pub fn footer(color: Rgba) -> Canvas<()> {

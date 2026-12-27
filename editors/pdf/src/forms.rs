@@ -269,10 +269,21 @@ impl Editor {
                 return;
             }
             let _ = editor.update(cx, |editor, cx| {
-                // Handle Return once before the field or a default button can
-                // consume or propagate it. Keep modified shortcuts untouched.
                 let key = &ev.keystroke;
                 let m = key.modifiers;
+                // Let the document handle Tab before the window moves focus.
+                if key.key == "tab"
+                    && !(m.platform || m.alt || m.control || m.function)
+                    && editor.dialog.is_none()
+                    && !editor.combine_open()
+                    && editor.word().is_some()
+                    && editor.focus.is_focused(w)
+                {
+                    editor.word_key(key, w, cx);
+                    return;
+                }
+                // Handle Return once before the field or a default button can
+                // consume or propagate it. Keep modified shortcuts untouched.
                 // An open popup owns Enter and Escape ahead of drafts on the page.
                 if (editor.comment.is_some() || editor.inline_field.is_some())
                     && gpui_base::GlobalState::is_in_deferred_context(cx)

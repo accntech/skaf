@@ -270,15 +270,19 @@ impl Editor {
                 ToggleGridSnap => Command::Alignment(alignment::Change::SnapGrid),
             );
             root.when(self.focus.is_focused(window), |root| {
-                bind!(
+                let marker_selected = self.word().is_some_and(|tab| tab.selected_list_marker.is_some());
+                let root = bind!(
                     root,
                     Undo => Command::Undo,
                     Redo => Command::Redo,
                     SelectAll => Command::SelectAll,
+                    Paste => Command::Word(Action::Clipboard("paste")),
+                );
+                root.when(!marker_selected, |root| bind!(
+                    root,
                     Copy => Command::Copy,
                     Cut => Command::Word(Action::Clipboard("cut")),
-                    Paste => Command::Word(Action::Clipboard("paste")),
-                )
+                ))
             })
         })
         .when(ready && self.session.docs().len() + self.words.tabs.len() > usize::from(self.active.is_some() || self.words.active.is_some()), |root| {

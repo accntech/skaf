@@ -300,6 +300,10 @@ impl Editor {
         let shortcut = modifiers.secondary(cx);
         let extend = clicks == 0 || modifiers.shift;
         let Some(tab) = self.word_mut() else { return };
+        if clicks == 0 && tab.selected_list_marker.is_some() {
+            return;
+        }
+        tab.selected_list_marker = None;
         if tab.crop_active()
             || tab.ruler_drag.is_some()
             || tab.picture.drag.is_some()
@@ -413,11 +417,27 @@ impl Editor {
                 self.edit_word_equation(source_pos(pos), Some(hit), clicks == 2, w, cx);
                 return;
             }
-            let Some(pos) = layout.hit(page, x, y, story).or_else(|| {
-                (story != current)
-                    .then(|| layout.hit(page, x, y, current))
-                    .flatten()
-            }) else {
+            let marker = (clicks > 0 && !modifiers.modified() && equation.is_none())
+                .then(|| {
+                    layout
+                        .list_markers(page, story)
+                        .find(|(_, rect, _)| {
+                            (rect.x..=rect.x + rect.w).contains(&x)
+                                && (rect.y..=rect.y + rect.h).contains(&y)
+                        })
+                        .map(|(pos, _, numbering)| (pos, numbering))
+                })
+                .flatten();
+            let Some(pos) = marker
+                .as_ref()
+                .map(|(pos, _)| pos.clone())
+                .or_else(|| layout.hit(page, x, y, story))
+                .or_else(|| {
+                    (story != current)
+                        .then(|| layout.hit(page, x, y, current))
+                        .flatten()
+                })
+            else {
                 return;
             };
             let mut selection = Selection::caret(source_pos(pos));
@@ -425,7 +445,10 @@ impl Editor {
                 selection.drag.start = tab.session.sel.drag.start.clone();
             }
             tab.session.also_selected.clear();
-            if selection.drag.end.path.cell().is_some()
+            if let Some((pos, numbering)) = marker {
+                tab.session.set_selection(selection);
+                tab.selected_list_marker = Some((pos.story, numbering));
+            } else if selection.drag.end.path.cell().is_some()
                 || tab.session.sel.drag.start.path.cell().is_some()
             {
                 // The engine widens drags across cells to a rectangular cell selection
@@ -470,7 +493,7 @@ impl Editor {
         tab.input_epoch = tab.input_epoch.wrapping_add(1);
         tab.composition = None;
         tab.preedit.clear();
-        if text && clicks >= 2 {
+        if text && clicks >= 2 && tab.selected_list_marker.is_none() {
             self.run_word(
                 if clicks == 2 {
                     "select.word"
@@ -723,6 +746,29 @@ impl Editor {
             None => (&tab.session.doc, &tab.session.sel),
         };
         let mut highlights = BTreeMap::<usize, Vec<Div>>::new();
+        if !cropping
+            && preview.is_none()
+            && let Some((story, numbering)) = tab.selected_list_marker
+        {
+            for page in visible.clone() {
+                for (index, (_, parts, _)) in layout
+                    .list_marker_highlights(page, story)
+                    .enumerate()
+                    .filter(|(_, (_, _, item))| *item == numbering)
+                {
+                    let [marker, gap] = parts.map(|rect| {
+                        Bounds::new(
+                            point(px(rect.x * scale), px(rect.y * scale)),
+                            size(px(rect.w * scale), px(rect.h * scale)),
+                        )
+                    });
+                    highlights
+                        .entry(page)
+                        .or_default()
+                        .push(list_marker::selection_band(marker, gap, page, index, scale));
+                }
+            }
+        }
         let cells = tab.session.cell_range();
         if !cropping
             && (!sel.is_collapsed() || cells.is_some() || tab.session.has_style_selection())
@@ -951,6 +997,7 @@ impl Editor {
                 if accepting
                     && equation.is_none()
                     && sel.is_collapsed()
+                    && tab.selected_list_marker.is_none()
                     && cells.is_none()
                     && !tab.transforming_table()
                 {

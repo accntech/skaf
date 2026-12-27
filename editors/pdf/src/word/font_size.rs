@@ -45,6 +45,9 @@ fn preset_index(size: f32) -> Option<usize> {
 }
 
 fn current_size(tab: &WordTab) -> f32 {
+    if let Some(marker) = tab.marker_character() {
+        return marker.size;
+    }
     let session = &tab.session;
     let paragraph = skaf_docs::selection_para(session);
     session

@@ -963,10 +963,12 @@ impl FormatState {
     fn read(tab: &WordTab) -> Self {
         let session = &tab.session;
         let (paragraph, bullets) = paragraph_state(tab);
-        let character = session
-            .doc
-            .styles
-            .resolve_char(Some(&paragraph.style), &session.caret_props());
+        let character = tab.marker_character().unwrap_or_else(|| {
+            session
+                .doc
+                .styles
+                .resolve_char(Some(&paragraph.style), &session.caret_props())
+        });
         Self {
             paragraph,
             character,

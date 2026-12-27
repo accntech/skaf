@@ -478,6 +478,57 @@ fn list_markers_follow_alignment_in_both_paragraph_directions() {
 }
 
 #[test]
+fn list_marker_highlights_fit_between_wrapped_text_and_adjacent_lines() {
+    use document::numbering::LevelSuffix;
+
+    for (text, rtl) in [("A long item wraps onto a second line. ", false), ("عنوان القائمة يمتد إلى السطر التالي. ", true)]
+    {
+        for (kind, suffix) in [
+            (ListKind::Numbered, LevelSuffix::Nothing),
+            (ListKind::Numbered, LevelSuffix::Tab),
+            (ListKind::Bullet, LevelSuffix::Nothing),
+            (ListKind::Bullet, LevelSuffix::Tab),
+        ] {
+            let text = text.repeat(10);
+            let mut doc = document(&[(&text, rtl), (&text, rtl)]);
+            let mut levels = document::numbering::levels_for(kind);
+            levels[0].suffix = suffix;
+            let id = Arc::make_mut(&mut doc.numbering).try_add_levels(None, levels).unwrap();
+            number(&mut doc, 0..2, id);
+            let page = Example::load(doc);
+            let bounds: Vec<_> = page.pages.list_marker_highlights(0, StoryRef::Body).collect();
+            assert_eq!(bounds.len(), 2);
+            for ((pos, [highlight, gap], _), (_, ink, _)) in bounds.iter().zip(page.pages.list_markers(0, StoryRef::Body)) {
+                let row = pos.path.0[0] as usize;
+                let (layout, origin) = page.block(row);
+                let first = &layout.lines[0];
+                assert!(layout.lines.len() > 1);
+                near(highlight.w, ink.w + if suffix == LevelSuffix::Tab { 6. } else { 3. }, 0.01);
+                assert!(highlight.h >= ink.h);
+                assert!(highlight.h <= first.height + 0.01);
+                near(highlight.y, gap.y, 0.01);
+                near(highlight.h, gap.h, 0.01);
+                let text_edges = (first.c0..first.c1).filter_map(|i| if rtl { first.cl_right(i) } else { first.cl_left(i) });
+                if rtl {
+                    let edge = origin + text_edges.reduce(f32::max).unwrap();
+                    near(highlight.right(), ink.right() + 3., 0.01);
+                    near(gap.x, edge + if suffix == LevelSuffix::Tab { 2. } else { 0. }, 0.01);
+                    near(gap.right(), highlight.x, 0.01);
+                } else {
+                    let edge = origin + text_edges.reduce(f32::min).unwrap();
+                    near(highlight.x, ink.x - 3., 0.01);
+                    near(gap.x, highlight.right(), 0.01);
+                    near(gap.right(), edge - if suffix == LevelSuffix::Tab { 2. } else { 0. }, 0.01);
+                }
+                assert_eq!(gap.w > 0.01, suffix == LevelSuffix::Tab);
+            }
+            let band = |i: usize| bounds[i].1[0].union(&bounds[i].1[1]);
+            assert!(!band(0).intersects(&band(1)));
+        }
+    }
+}
+
+#[test]
 fn a_list_after_an_opening_page_break_keeps_the_alignment_of_its_text() {
     for (heading, rtl) in [("SUMMER FIELD NOTES ARCHIVE", false), ("عنوان القسم", true)] {
         for kind in [ListKind::Numbered, ListKind::Bullet] {

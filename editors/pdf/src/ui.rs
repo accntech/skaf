@@ -75,7 +75,7 @@ impl Editor {
                 return;
             }
             if self.focus.is_focused(w) {
-                self.word_key(ev, w, cx);
+                self.word_key(&ev.keystroke, w, cx);
             }
             return;
         }

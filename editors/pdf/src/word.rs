@@ -16,6 +16,7 @@ mod fonts;
 mod input;
 mod inspector;
 mod links;
+mod list_marker;
 mod live;
 mod look;
 mod navigation;
@@ -142,6 +143,8 @@ pub(crate) struct WordTab {
     font_size: font_size::State,
     font_color: font_color::State,
     lists: toolbar::ListState,
+    pub(super) selected_list_marker:
+        Option<(skaf_docs::doc::StoryRef, skaf_docs::doc::props::NumRef)>,
     pub(super) page_input: Entity<InputState>,
     inspector: bool,
     pages: bool,
@@ -349,6 +352,7 @@ impl Editor {
                 font_size,
                 font_color: Default::default(),
                 lists: Default::default(),
+                selected_list_marker: None,
                 page_input,
                 inspector: wide && self.prefs.reading.show_tools,
                 pages: wide && self.prefs.reading.show_sidebar,
@@ -399,6 +403,7 @@ impl Editor {
             t.font_size.dismiss();
             t.font_color.dismiss();
             t.lists.dismiss();
+            t.selected_list_marker = None;
             t.ruler_drag = None;
             t.picture.drag = None;
             t.equation_drag = None;
@@ -491,6 +496,8 @@ impl Editor {
             self.end_word_input();
         }
         let Some(t) = self.word_mut() else { return };
+        let marker_format = t.list_marker_format(id, &params);
+        let (id, params) = marker_format.map_or((id, params), |patch| ("list.formatLevel", patch));
         if t.storage.read_only()
             && (t.session.registry.get(id).is_some_and(|s| s.mutates)
                 || matches!(id, "edit.undo" | "edit.redo"))
@@ -513,6 +520,9 @@ impl Editor {
         } else {
             None
         };
+        if id != "list.formatLevel" || params["format"].as_str() == Some("none") {
+            t.selected_list_marker = None;
+        }
         let cancelled_only = id == "edit.undo" && pending.as_ref().is_some_and(|p| p.current(t));
         let save_after = pending.and_then(|p| p.save);
         if cancelled_only {
@@ -759,6 +769,12 @@ impl Editor {
     }
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(tab) = self.word_mut()
+            && tab.selected_list_marker.take().is_some()
+        {
+            cx.notify();
+            return true;
+        }
         if self.dismiss_word_equation(w, cx) || self.finish_sampling(w, cx) {
             return true;
         }

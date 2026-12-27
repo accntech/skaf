@@ -13,7 +13,11 @@ use crate::{
     DocLayout, Page, Placed,
     para::{ClKind, Line, LineEnd, ParaLayout, StyleRun},
 };
-use document::{Path, Pos, StoryRef, props::TextDirection, resolve::ResolvedPara};
+use document::{
+    Path, Pos, StoryRef,
+    props::{NumRef, TextDirection},
+    resolve::ResolvedPara,
+};
 use std::{ops::Range, sync::Arc};
 use units::{Point, Rect};
 
@@ -376,6 +380,65 @@ impl Direction {
 }
 
 impl DocLayout {
+    /// Generated list labels, in page coordinates, and their paragraph anchors.
+    pub fn list_markers(&self, page: usize, story: StoryRef) -> impl Iterator<Item = (Pos, Rect, NumRef)> {
+        self.list_marker_rows(page, story).map(|(chunk, line, label, number)| {
+            let baseline = line.baseline - chunk.anchor;
+            let ink = Rect::new(label.x, baseline - label.ascent, label.width, label.ascent);
+            (chunk.pos(0), chunk.rect(ink), number)
+        })
+    }
+
+    /// The label and its following gap, in page coordinates.
+    pub fn list_marker_highlights(&self, page: usize, story: StoryRef) -> impl Iterator<Item = (Pos, [Rect; 2], NumRef)> {
+        const MARKER_PADDING: f32 = 3.;
+        const TEXT_CLEARANCE: f32 = 2.;
+        self.list_marker_rows(page, story).map(|(chunk, line, label, number)| {
+            let top = chunk.line_top(line);
+            let baseline = line.baseline - chunk.anchor;
+            let descent = if label.picture.is_some() {
+                0.
+            } else {
+                label
+                    .runs
+                    .iter()
+                    .filter_map(|run| chunk.text.styles.get(run.style as usize))
+                    .map(|style| style.descent - style.shift)
+                    .fold(0., f32::max)
+            };
+            let upper = (baseline - label.ascent - 1.).max(top);
+            let lower = (baseline + descent + 1.).min(top + line.height);
+            let left = label.x;
+            let right = left + label.width;
+            let text_edge = if line.rtl {
+                line.vis.iter().map(|cluster| cluster.x + cluster.w).reduce(f32::max).or_else(|| line.xs.first().copied())
+            } else {
+                line.vis.iter().map(|cluster| cluster.x).reduce(f32::min).or_else(|| line.xs.first().copied())
+            };
+            // Take the inner padding from the existing gap so the highlight
+            // can never grow into the item text, even with no list suffix.
+            let available = if line.rtl { left - text_edge.unwrap_or(left) } else { text_edge.unwrap_or(right) - right }.max(0.);
+            let usable = (available - TEXT_CLEARANCE).max(0.);
+            let inner = usable.min(MARKER_PADDING);
+            let gap_width = usable - inner;
+            let (marker_x, gap_x) = if line.rtl { (left - inner, left - usable) } else { (left - MARKER_PADDING, right + inner) };
+            let marker = chunk.rect(Rect::new(marker_x, upper, label.width + MARKER_PADDING + inner, lower - upper));
+            let gap = chunk.rect(Rect::new(gap_x, upper, gap_width, lower - upper));
+            (chunk.pos(0), [marker, gap], number)
+        })
+    }
+
+    fn list_marker_rows(&self, page: usize, story: StoryRef) -> impl Iterator<Item = (Fragment<'_>, &Line, &crate::para::Label, NumRef)> {
+        self.pages.get(page).into_iter().flat_map(move |sheet| fragments(sheet, story)).filter_map(|chunk| {
+            let label = chunk.text.label.as_ref()?;
+            let index = chunk.text.label_line();
+            if !(chunk.start..chunk.end).contains(&index) || label.width <= 0. || label.ascent <= 0. {
+                return None;
+            }
+            Some((chunk, &chunk.text.lines[index], label, chunk.text.rp.numbering?))
+        })
+    }
+
     pub fn hit(&self, page: usize, x: f32, y: f32, story: StoryRef) -> Option<Pos> {
         let sheet = self.pages.get(page)?;
         let point = Point::new(x, y);

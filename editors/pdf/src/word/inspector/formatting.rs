@@ -34,10 +34,12 @@ impl Editor {
             .para_props_at(&session.sel.drag.end, session.page_hint)
             .cloned()
             .unwrap_or_else(|| session.doc.styles.resolve_para(&Default::default()));
-        let chr = session
-            .doc
-            .styles
-            .resolve_char(Some(&para.style), &session.caret_props());
+        let chr = tab.marker_character().unwrap_or_else(|| {
+            session
+                .doc
+                .styles
+                .resolve_char(Some(&para.style), &session.caret_props())
+        });
         use font_color::ColorTool;
         use skaf_docs::doc::props::VertAlign;
 

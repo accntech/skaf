@@ -29,6 +29,184 @@ fn marker(
 }
 
 #[gpui::test]
+fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(740.)));
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let mut session = skaf_docs::Session::new(skaf_docs::doc::Document::from_text(
+                "First\nNested\nThird\nSeparator\nDelta\nEcho\nSeparator\nFoxtrot",
+            ));
+            use skaf_docs::doc::Pos;
+            session
+                .run(
+                    "select.range",
+                    &serde_json::json!({
+                        "anchor":Pos::body(0,0), "focus":Pos::body(2,5)
+                    }),
+                )
+                .unwrap();
+            session
+                .run("para.numbering", &serde_json::json!({}))
+                .unwrap();
+            session
+                .run(
+                    "caret.set",
+                    &serde_json::json!({"pos":skaf_docs::doc::Pos::body(1, 0)}),
+                )
+                .unwrap();
+            session
+                .run("para.listLevel", &serde_json::json!({"level":1}))
+                .unwrap();
+            session
+                .run(
+                    "select.range",
+                    &serde_json::json!({
+                        "anchor":Pos::body(4,0), "focus":Pos::body(5,4)
+                    }),
+                )
+                .unwrap();
+            session.run("para.bullets", &serde_json::json!({})).unwrap();
+            session
+                .run("caret.set", &serde_json::json!({"pos":Pos::body(7,0)}))
+                .unwrap();
+            session.run("para.bullets", &serde_json::json!({})).unwrap();
+            editor.add_word(Default::default(), session.doc, w, cx);
+        })
+    });
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let paper = view.debug_bounds("word-paper").unwrap();
+    let target = |view: &mut VisualTestContext, index| {
+        view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let layout = editor.word_mut().unwrap().session.layout();
+                let (_, rect, _) = layout.list_markers(0, StoryRef::Body).nth(index).unwrap();
+                let scale = paper.size.width / layout.pages[0].w;
+                paper.origin
+                    + point(
+                        scale * (rect.x + rect.w / 2.),
+                        scale * (rect.y + rect.h / 2.),
+                    )
+            })
+        })
+    };
+    let number = target(&mut view, 0);
+    view.simulate_click(number, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-selected-list-marker-0-0").is_some());
+    assert!(view.debug_bounds("word-selected-list-marker-0-1").is_none());
+    assert!(view.debug_bounds("word-selected-list-marker-0-2").is_some());
+    assert!(view.debug_bounds("word-caret").is_none());
+    view.update(|w, cx| {
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("unchanged".into()));
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Copy, w, cx);
+            editor.dispatch(Command::Word(Action::Run("format.bold")), w, cx);
+        });
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("unchanged")
+        );
+        let session = &editor.read(cx).word().unwrap().session;
+        let number = session.doc.body[0]
+            .as_para()
+            .unwrap()
+            .props
+            .numbering
+            .unwrap();
+        assert_eq!(
+            session
+                .doc
+                .numbering
+                .level(number.num(), 0)
+                .unwrap()
+                .chr
+                .bold,
+            Some(true)
+        );
+        assert_ne!(
+            session
+                .doc
+                .numbering
+                .level(number.num(), 1)
+                .unwrap()
+                .chr
+                .bold,
+            Some(true)
+        );
+        assert_ne!(session.doc.body[0].as_para().unwrap().mark.bold, Some(true));
+    });
+
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-selected-list-marker-0-0").is_none());
+    assert!(view.debug_bounds("word-caret").is_some());
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert_eq!(doc.body[0].as_para().unwrap().text, "First");
+    });
+    let bullet = target(&mut view, 3);
+    view.simulate_click(bullet, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-selected-list-marker-0-0").is_none());
+    assert!(view.debug_bounds("word-selected-list-marker-0-3").is_some());
+    assert!(view.debug_bounds("word-selected-list-marker-0-4").is_some());
+    assert!(view.debug_bounds("word-selected-list-marker-0-5").is_none());
+    let number = target(&mut view, 0);
+    view.simulate_mouse_down(number, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(number, MouseButton::Right, Modifiers::default());
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("menu-panel").is_some());
+    assert!(view.debug_bounds("word-selected-list-marker-0-2").is_some());
+}
+
+#[gpui::test]
+fn word_lists_numbering_can_be_selected_with_the_keyboard(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, _| w.activate_window());
+    view.simulate_resize(size(px(1300.), px(740.)));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.simulate_keystrokes("right tab");
+    view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        assert_eq!(tab.session.doc.body[0].as_para().unwrap().text, "F\tirst");
+    });
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+    click(&mut view, "word-number-picker");
+
+    // Move past None and the lettered preset to Decimal, then back from
+    // the next tile. The gallery should keep the document selection intact.
+    for key in ["tab", "tab", "tab", "tab", "shift-tab"] {
+        view.simulate_keystrokes(key);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    view.simulate_keystrokes("enter");
+    view.simulate_event(gpui::KeyUpEvent {
+        keystroke: gpui::Keystroke::parse("enter").unwrap(),
+    });
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.".into()))
+    );
+    assert!(view.debug_bounds("word-list-gallery").is_none());
+
+    // The same keys edit the document after applying a preset returns focus.
+    view.simulate_keystrokes("home tab");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%2.".into()))
+    );
+    view.simulate_keystrokes("shift-tab");
+    assert_eq!(
+        marker(&editor, &mut view),
+        Some((NumFormat::Decimal, "%1.".into()))
+    );
+}
+
+#[gpui::test]
 fn word_lists_galleries_apply_clear_and_nest(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     view.update(|w, _| w.activate_window());
@@ -80,14 +258,14 @@ fn word_lists_galleries_apply_clear_and_nest(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-current-list").is_some());
     click(&mut view, "word-list-legal");
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up enter");
+    view.simulate_keystrokes("up up up up up up enter");
     view.run_until_parked();
     assert_eq!(
         marker(&editor, &mut view),
         Some((NumFormat::Decimal, "%1.%2.".into()))
     );
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up up enter");
+    view.simulate_keystrokes("up up up up up up up enter");
     view.run_until_parked();
     assert_eq!(
         marker(&editor, &mut view),

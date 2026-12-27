@@ -22,7 +22,7 @@ pub(super) use self::format::drop_direct_indents;
 pub(crate) use self::outline::{ensure_builtin_style, ensure_heading_style, set_heading};
 use self::{
     format::{align, asian_typography, cancel_line_spacing, cur, direction, line_spacing, set_align, set_line_spacing, set_props, tog},
-    lists::{list, restart_numbering},
+    lists::{continue_numbering, list, restart_numbering},
     outline::{move_paras, outline_step, sort},
     styles::{
         apply_paragraph_style, apply_style, apply_styles, create_style, delete_style, modify_style, select_style, set_visibility, style_id,
@@ -98,6 +98,7 @@ pub fn specs() -> Vec<CommandSpec> {
         Command::new("para.listLevel", "Choose list depth", "Home › Paragraph › Bullets", set_list_level)
         .params(r#"{"level": 0-8}"#),
         Command::new("para.restartNumbering", "Restart at 1", "Home › Paragraph › Numbering", restart_numbering),
+        Command::new("para.continueNumbering", "Continue Numbering", "Home › Paragraph › Numbering", continue_numbering),
         Command::new("para.moveUp", "Shift paragraph up", HOME, |s, _| move_paras(s, true))
             .key(if cfg!(target_os = "macos") { "Ctrl+Shift+Up" } else { "Alt+Shift+Up" }),
         Command::new("para.moveDown", "Shift paragraph down", HOME, |s, _| move_paras(s, false))

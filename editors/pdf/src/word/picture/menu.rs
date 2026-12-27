@@ -24,6 +24,12 @@ pub(in crate::word) fn context_menu(
         })
         .context_menu(move |menu, w, cx| {
             let clicked = pointer.take();
+            if let Some(clicked) = clicked
+                && let Some(target) =
+                    crate::word::list_marker::context_target(&editor, id, page, clicked, w, cx)
+            {
+                return crate::word::list_marker::context_menu(menu, &editor, id, target);
+            }
             let Some((revision, selection, actions)) = editor
                 .update(cx, |editor, cx| {
                     if editor.words.active != Some(id) || editor.dialog.is_some() {
