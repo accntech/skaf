@@ -28,6 +28,10 @@ impl PageSetup {
         self.discovery = None;
     }
 
+    pub(in crate::word) fn target_section(&mut self) {
+        self.document = false;
+    }
+
     fn params(&self, mut args: Value) -> Value {
         if self.document {
             args["apply"] = json!("document");

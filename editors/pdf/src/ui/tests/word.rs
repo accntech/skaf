@@ -388,21 +388,59 @@ fn word_blank_page_precedes_page_break_and_inserts_in_one_undo_step(cx: &mut Tes
 }
 
 #[gpui::test]
-fn word_section_break_starts_a_new_section_and_page(cx: &mut TestAppContext) {
+fn word_pages_panel_adds_edits_and_removes_sections(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |view: &mut VisualTestContext| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
     view.update(|w, _| w.activate_window());
-    view.run_until_parked();
-    view.update(|w, cx| w.draw(cx).clear(cx));
-    let button = view.debug_bounds("word-insert-section-break").unwrap();
-    view.simulate_click(button.center(), Modifiers::default());
-    view.run_until_parked();
+    draw(&mut view);
+    assert!(view.debug_bounds("word-insert-section-break").is_none());
+    assert!(view.debug_bounds("word-edit-section-0").is_some());
+    assert!(view.debug_bounds("word-remove-section-0").is_none());
+
+    let start = view.debug_bounds("word-start-section-1").unwrap();
+    view.simulate_click(start.center(), Modifiers::default());
+    draw(&mut view);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            let session = &mut editor.word_mut().unwrap().session;
+            assert_eq!(session.doc.sections().len(), 2);
+            assert_eq!(session.layout().pages.len(), 3);
+        });
+    });
+    assert!(view.debug_bounds("word-remove-section-0").is_none());
+    assert!(view.debug_bounds("word-remove-section-1").is_some());
+
+    let edit = view.debug_bounds("word-edit-section-1").unwrap();
+    view.simulate_click(edit.center(), Modifiers::default());
+    draw(&mut view);
+    view.update(|_, cx| {
+        assert_eq!(editor.read(cx).word().unwrap().view.page, 1);
+    });
+    let landscape = view.debug_bounds("word-layout-landscape").unwrap();
+    view.simulate_click(landscape.center(), Modifiers::default());
+    draw(&mut view);
+    view.update(|_, cx| {
+        let sections = editor.read(cx).word().unwrap().session.doc.sections();
+        assert!(!sections[0].1.landscape);
+        assert!(sections[1].1.landscape);
+    });
+
+    let remove = view.debug_bounds("word-remove-section-1").unwrap();
+    view.simulate_click(remove.center(), Modifiers::default());
+    draw(&mut view);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             let session = &mut editor.word_mut().unwrap().session;
-            assert_eq!(session.doc.sections().len(), 2);
-            assert_eq!(session.layout().pages.len(), 4);
+            assert_eq!(session.doc.sections().len(), 1);
+            assert!(!session.doc.sections()[0].1.landscape);
+            assert_eq!(session.layout().pages.len(), 3);
             editor.dispatch(Command::Undo, w, cx);
-            assert_eq!(editor.word_mut().unwrap().session.doc.sections().len(), 1);
+            let sections = editor.word().unwrap().session.doc.sections();
+            assert_eq!(sections.len(), 2);
+            assert!(sections[1].1.landscape);
         });
     });
 }

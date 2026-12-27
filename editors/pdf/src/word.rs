@@ -84,8 +84,9 @@ pub(crate) enum Action {
     Page(usize),
     Clipboard(&'static str),
     Run(&'static str),
-    InsertSectionBreak,
     StartSectionOnPage(usize),
+    EditSection(usize),
+    RemoveSection(usize),
 }
 
 #[derive(Default)]
@@ -154,7 +155,7 @@ pub(crate) struct WordTab {
     proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
     inspector_scroll: ScrollHandle,
     collapsed_groups: std::collections::HashSet<&'static str>,
-    page_totals: bool,
+    page_numbers: inspector::PageNumbers,
     pub(crate) scroll: ScrollHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     caret_in_stack: Option<Bounds<Pixels>>,
@@ -334,7 +335,7 @@ impl Editor {
                 proof: None,
                 inspector_scroll: Default::default(),
                 collapsed_groups: Default::default(),
-                page_totals: false,
+                page_numbers: Default::default(),
                 scroll: Default::default(),
                 bounds: Default::default(),
                 caret_in_stack: Default::default(),
@@ -687,7 +688,13 @@ impl Editor {
             cmd,
             Search
                 | Next(_)
-                | Word(Action::Heading(_) | Action::Page(_) | Action::Panel(_) | Action::Inspector)
+                | Word(
+                    Action::Heading(_)
+                        | Action::Page(_)
+                        | Action::EditSection(_)
+                        | Action::Panel(_)
+                        | Action::Inspector
+                )
         ) && self.word().is_some()
             && !self.commit_word_equation(w, cx)
         {
@@ -707,9 +714,17 @@ impl Editor {
                 w,
                 cx,
             ),
-            Word(Action::InsertSectionBreak) => self.run_word(
-                "layout.break",
-                serde_json::json!({"kind":"nextPage"}),
+            Word(Action::EditSection(page)) => {
+                let page = *page;
+                self.word_command(&Word(Action::Page(page)), w, cx)?;
+                if let Some(tab) = self.word_mut() {
+                    tab.page_setup.target_section();
+                }
+                self.word_command(&Word(Action::Panel(DocsPanel::Layout)), w, cx)?;
+            }
+            Word(Action::RemoveSection(section)) => self.run_word(
+                "layout.removeSectionBreak",
+                serde_json::json!({"section": section}),
                 w,
                 cx,
             ),

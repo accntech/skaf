@@ -112,7 +112,7 @@ fn focus_page(s: &mut Session) -> Option<usize> {
     s.layout().page_of(&focus)
 }
 
-fn focus_slot(s: &mut Session) -> HfSlot {
+pub(super) fn focus_slot(s: &mut Session) -> HfSlot {
     let page = if s.sel.drag.end.story == StoryRef::Body { focus_page(s) } else { Some(s.page_hint) };
     page.and_then(|index| s.layout().pages.get(index).map(|page| page.hf_slot)).unwrap_or_default()
 }
@@ -153,6 +153,26 @@ pub(super) fn shown_or_create_hf_part(s: &mut Session, header: bool) -> u32 {
     let slot = focus_slot(s);
     let side = Side::pick(header);
     inherited(&s.doc, side, section, slot).or_else(|| own_story(&mut s.doc, section, side, slot).ok().map(|(id, _)| id)).unwrap_or(0)
+}
+
+pub(super) fn section_hf_slots(s: &mut Session, params: &Value, header: bool) -> Result<(usize, Vec<(HfSlot, u32)>), CmdError> {
+    let side = Side::pick(header);
+    let section = if let Some(index) = requested_page(params) {
+        PageTarget::read(s, index, side)?.section
+    } else {
+        let count = s.layout().pages.len();
+        let page = (s.sel.drag.end.story == StoryRef::Body)
+            .then(|| focus_page(s))
+            .flatten()
+            .unwrap_or(s.page_hint)
+            .min(count.saturating_sub(1));
+        PageTarget::read(s, page, side)?.section
+    };
+    let slots = [HfSlot::Default, HfSlot::First, HfSlot::Even]
+        .into_iter()
+        .filter_map(|slot| inherited(&s.doc, side, section, slot).map(|id| (slot, id)))
+        .collect();
+    Ok((section, slots))
 }
 
 fn editing_reply(s: &mut Session, id: u32, at_end: bool) -> CmdResult {
@@ -280,24 +300,8 @@ pub(super) fn create_hf(s: &mut Session, params: &Value, header: bool) -> CmdRes
     editing_reply(s, id, true)
 }
 
-/// A page-scoped removal affects just the displayed section and variant.
-/// Keep the legacy no-page commands for document cleanup and first-page editing.
-pub(super) fn remove_page_hf(s: &mut Session, params: &Value, header: bool) -> Result<bool, CmdError> {
+pub(super) fn remove_slot_hf(s: &mut Session, section: usize, header: bool, slot: HfSlot, id: u32) -> Result<(), CmdError> {
     let side = Side::pick(header);
-    let page = if let Some(value) = params.get("page") {
-        let index = value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| CmdError::Params("expected a page index".into()))?;
-        PageTarget::read(s, index, side)?
-    } else {
-        let StoryRef(Some(current)) = s.story() else { return Ok(false) };
-        let Ok(page) = PageTarget::read(s, s.page_hint, side) else { return Ok(false) };
-        if page.slot != HfSlot::First || page.story != Some(current) {
-            return Ok(false);
-        }
-        page
-    };
-    let Some(id) = page.story else { return Ok(true) };
-    let section = page.section;
-    let slot = page.slot;
     let sections = s.doc.sections();
     let linked_next = sections.get(section + 1).is_some_and(|(_, props)| part_at(side.references(props), slot).is_none());
     // A missing even part falls back to the default. Keep that content on
@@ -334,6 +338,26 @@ pub(super) fn remove_page_hf(s: &mut Session, params: &Value, header: bool) -> R
     if s.story() == StoryRef::part(id) {
         s.sel = s.hf_return.take().unwrap_or_else(|| Selection::caret(s.doc.start_of(StoryRef::Body)));
     }
+    Ok(())
+}
+
+/// A page-scoped removal affects just the displayed section and variant.
+/// Keep the legacy no-page commands for document cleanup and first-page editing.
+pub(super) fn remove_page_hf(s: &mut Session, params: &Value, header: bool) -> Result<bool, CmdError> {
+    let side = Side::pick(header);
+    let page = if let Some(value) = params.get("page") {
+        let index = value.as_u64().and_then(|n| usize::try_from(n).ok()).ok_or_else(|| CmdError::Params("expected a page index".into()))?;
+        PageTarget::read(s, index, side)?
+    } else {
+        let StoryRef(Some(current)) = s.story() else { return Ok(false) };
+        let Ok(page) = PageTarget::read(s, s.page_hint, side) else { return Ok(false) };
+        if page.slot != HfSlot::First || page.story != Some(current) {
+            return Ok(false);
+        }
+        page
+    };
+    let Some(id) = page.story else { return Ok(true) };
+    remove_slot_hf(s, page.section, header, page.slot, id)?;
     Ok(true)
 }
 

@@ -27,6 +27,7 @@ struct Key {
     revision: u64,
     density: u32,
     header: bool,
+    show_page_numbers: bool,
     markup: bool,
     marks: bool,
 }
@@ -38,7 +39,7 @@ impl Key {
         sheet: &skaf_docs::layout::Page,
     ) -> Option<Arc<RenderImage>> {
         let mut options = screen_options(self.markup, self.marks);
-        options.display.dim_header = !self.header;
+        options.display.dim_header = !self.header && !self.show_page_numbers;
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
         let bitmap = render::render_page(doc, sheet, f32::from_bits(self.density), &options);
@@ -303,6 +304,7 @@ impl WordTab {
                 revision: self.session.rev(),
                 density: density.to_bits(),
                 header: self.session.in_header_footer(),
+                show_page_numbers: self.inspector && self.panel == super::DocsPanel::Numbers,
                 markup: self.session.view.show_markup,
                 marks: self.session.view.marks,
             };

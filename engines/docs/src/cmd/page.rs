@@ -2,8 +2,6 @@
 
 use std::ops::RangeInclusive;
 
-use serde::Deserialize;
-use serde_json::{Value, json};
 use document::{
     InlineObject, PartKind, Pos, StoryRef,
     props::{TextDirection, TextVert},
@@ -12,6 +10,8 @@ use document::{
         PageVAlign, SectionProps, SectionStart,
     },
 };
+use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 
@@ -34,6 +34,7 @@ pub fn specs() -> Vec<CommandSpec> {
         setup!("size", "Choose paper size", size, r#"{"name"?: paper name, "width"?: pt, "height"?: pt, "landscape"?: bool, "apply"?: "section|document"} (7.2–1584 pt per side)"#),
         setup!("columns", "Set column layout", columns, r#"{"count"?: 1–12, "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width, space after], …], "apply"?: "section|document|forward|selection"}"#),
         setup!("break", "Insert layout break", breaks, r#"Choose a break "kind" of page, column or textWrapping. Section options are nextPage, continuous, evenPage and oddPage. Pass zero-based "beforePage" to start a section at a rendered page boundary."#),
+        setup!("removeSectionBreak", "Remove section break", remove_section_break, r#"{"section"?: number (zero-based section index after the first section; defaults to the active section)}"#),
         setup!("lineNumbers", "Number document lines", line_numbers, r#"{"value"?: "none|continuous|restartPage|restartSection", "start"?: 1–32767, "countBy"?: 1–100, "distance"?: pt (0 automatic)}"#),
         setup!("hyphenation", "Set word breaks", hyphenation, r#"{"value"?: bool (automatic), "zone"?: pt, "caps"?: bool, "limit"?: n (0 unlimited)}"#),
         CommandSpec::new("layout.manualHyphenation", "Manual Hyphenation", "Layout › Page Setup › Hyphenation", manual_hyphenation)
@@ -772,13 +773,16 @@ fn border_selection(session: &mut Session) -> Result<(), CmdError> {
 fn breaks(session: &mut Session, args: &Value) -> CmdResult {
     let kind = p::str(args, "kind").unwrap_or("page");
     if let Some(page) = args.get("beforePage") {
-        let index = page.as_u64().and_then(|index| usize::try_from(index).ok())
+        let index = page
+            .as_u64()
+            .and_then(|index| usize::try_from(index).ok())
             .filter(|index| *index > 0)
             .ok_or_else(|| CmdError::Params("Choose a page after the first page.".into()))?;
         let layout = session.layout();
-        let already_starts_section = layout.pages.get(index).zip(layout.pages.get(index - 1))
-            .is_some_and(|(page, previous)| page.section != previous.section);
-        let anchor = layout.page_body_start(index)
+        let already_starts_section =
+            layout.pages.get(index).zip(layout.pages.get(index - 1)).is_some_and(|(page, previous)| page.section != previous.section);
+        let anchor = layout
+            .page_body_start(index)
             .filter(|pos| !already_starts_section && pos.path.depth() == 0)
             .ok_or_else(|| CmdError::Failed("A section cannot start at this page boundary.".into()))?;
         // Reuse the preceding paragraph at a block boundary to avoid adding
@@ -817,6 +821,41 @@ fn breaks(session: &mut Session, args: &Value) -> CmdResult {
         }
     };
     if let Some(run) = session.registry.get(id).map(|action| action.run) { run(session, args) } else { super::sel_result(session) }
+}
+
+fn remove_section_break(session: &mut Session, args: &Value) -> CmdResult {
+    let sections = session.doc.sections();
+    let index = if let Some(section) = args.get("section") {
+        section
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n >= 1 && n < sections.len())
+            .ok_or_else(|| CmdError::Params("Choose a section after the first section.".into()))?
+    } else {
+        let active = section_index_of_focus(session);
+        if active == 0 || active >= sections.len() {
+            return Err(CmdError::Failed("The first section cannot be removed.".into()));
+        }
+        active
+    };
+    let block = sections[index - 1].0;
+    let Some(entry) = session.doc.body.get_mut(block) else {
+        return Err(CmdError::Failed("Section break not found.".into()));
+    };
+    let document::Block::Text(para) = std::sync::Arc::make_mut(entry) else {
+        return Err(CmdError::Failed("Section break not found.".into()));
+    };
+    let Some(preceding) = para.section.take() else {
+        return Err(CmdError::Failed("Section break not found.".into()));
+    };
+    para.touch();
+    *session.doc.section_mut(block) = *preceding;
+    if let Some(hf) = &mut session.hf_section
+        && *hf >= index
+    {
+        *hf = hf.saturating_sub(1);
+    }
+    super::sel_result(session)
 }
 
 fn insert_section_break(session: &mut Session, kind: SectionStart) -> Result<(), CmdError> {

@@ -7,6 +7,7 @@ mod actions;
 mod formatting;
 mod placement;
 pub(super) use formatting::property_section;
+pub(super) use placement::PageNumbers;
 mod page_setup;
 pub(super) use page_setup::PageSetup;
 mod picture;
@@ -96,6 +97,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         self.sync_page_setup(layout, window, cx);
+        self.sync_page_numbers(layout, window, cx);
         self.sync_table_layout_fields(window, cx);
         self.sync_word_chart_inputs(window, cx);
         self.sync_drop_cap_inputs(window, cx);
@@ -128,7 +130,7 @@ impl Editor {
             DropCap => self.word_drop_cap_panel(cx),
             Equation => tab.equation_tools(c, cx),
             Header => self.header_panel(tab, layout, cx),
-            Numbers => self.page_numbers_panel(tab, c, cx),
+            Numbers => self.page_numbers_panel(tab, layout, c, window, cx),
             Layout => self.word_layout_controls(tab, layout, c, window, cx),
             Watermark => self.word_watermark_panel(cx),
             PageColor => self.word_page_color_panel(cx),
@@ -224,6 +226,7 @@ impl Editor {
                                 } else {
                                     15.
                                 }))
+                                .line_height(relative(1.4))
                                 .flex_1()
                                 .min_w_0()
                                 .truncate()
@@ -273,6 +276,9 @@ impl Editor {
             .when(panel == Picture && tab.editing_shape_text(), |root| {
                 root.child(tab.shape_text_header(c, cx))
             })
+            .when(panel == Header && tab.session.in_header_footer(), |root| {
+                root.child(self.header_edit_bar(tab, layout, c, cx))
+            })
             .children(tabs)
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
@@ -304,19 +310,6 @@ impl Editor {
                             .mode(ScrollbarMode::Always),
                     ),
             )
-            .when(panel == Header && tab.session.in_header_footer(), |root| {
-                root.child(
-                    col().flex_none().px(px(15.)).py(px(10.)).child(
-                        self.word_tool(
-                            "Close header and footer",
-                            "insert.closeHeader",
-                            json!({}),
-                            cx,
-                        )
-                        .primary(),
-                    ),
-                )
-            })
             .when(panel == Table && tab.table.custom(), |root| {
                 root.child(self.word_custom_table_footer(cx))
             })

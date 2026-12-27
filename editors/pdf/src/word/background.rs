@@ -24,7 +24,7 @@ pub(super) struct State {
     custom: Option<CustomColor>,
     pen: Option<(u64, usize, Border, Option<PageBorderArt>)>,
     gallery: Option<Gallery>,
-    scope: Scope,
+    scope: Option<Scope>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -61,7 +61,7 @@ struct CustomColor {
     input: Entity<InputState>,
 }
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Scope {
     #[default]
     Section,
@@ -96,6 +96,7 @@ enum BorderEdit {
     Browse(Gallery),
     Width(f32),
     Color(Option<Rgb>),
+    Scope(Scope),
 }
 
 #[derive(Clone, Copy)]
@@ -162,7 +163,62 @@ const SIDES: [(&str, &str); 4] = [
     ("left", "Left"),
 ];
 
+fn inferred_scope(sections: &[&skaf_docs::doc::section::SectionProps], current: usize) -> Scope {
+    if sections.len() <= 1 {
+        return Scope::Section;
+    }
+    let Some(active) = sections.get(current) else {
+        return Scope::Section;
+    };
+    if !active.page_borders.is_some_and(|b| b.any_visible()) {
+        return Scope::Section;
+    }
+    let art = |section: &skaf_docs::doc::section::SectionProps| {
+        section.page_border_settings.effects.map(|fx| fx.art)
+    };
+    let active_art = art(active);
+    if sections
+        .iter()
+        .all(|section| section.page_borders == active.page_borders && art(section) == active_art)
+    {
+        Scope::Document
+    } else {
+        Scope::Section
+    }
+}
+
+fn scope_parameters(preset: Preset, scope: Scope, multi_section: bool) -> Option<Value> {
+    if !multi_section || preset.sides.iter().all(Option::is_none) {
+        return None;
+    }
+    let mut parameters = preset.parameters(scope);
+    if let Some(art) = preset.art.and_then(PageBorderArt::ooxml) {
+        parameters["art"] = json!(art);
+    } else {
+        parameters["replaceArt"] = json!(true);
+    }
+    if scope == Scope::Section {
+        parameters["clearOthers"] = json!(true);
+    }
+    Some(parameters)
+}
+
 impl WordTab {
+    fn border_scope(&self) -> Scope {
+        if let Some(scope) = self.background.scope {
+            return scope;
+        }
+        let section = skaf_docs::section_index_of_focus(&self.session);
+        let sections: Vec<_> = self
+            .session
+            .doc
+            .sections()
+            .into_iter()
+            .map(|(_, props)| props)
+            .collect();
+        inferred_scope(&sections, section)
+    }
+
     fn border_preset(&self) -> (usize, Preset) {
         let section = skaf_docs::section_index_of_focus(&self.session);
         let sections = self.session.doc.sections();
@@ -199,7 +255,25 @@ impl Editor {
             }
             return;
         }
+        if let BorderEdit::Scope(scope) = edit {
+            let Some(tab) = self.word() else { return };
+            let previous = tab.border_scope();
+            let (_, preset) = tab.border_preset();
+            let multi_section = tab.session.doc.sections().len() > 1;
+            if let Some(tab) = self.word_mut() {
+                tab.background.scope = Some(scope);
+            }
+            if previous != scope
+                && let Some(parameters) = scope_parameters(preset, scope, multi_section)
+            {
+                self.apply_word(PAGE_BORDERS, parameters, false, w, cx);
+            } else {
+                cx.notify();
+            }
+            return;
+        }
         let Some(tab) = self.word() else { return };
+        let scope = tab.border_scope();
         let (section, mut preset) = tab.border_preset();
         match edit {
             BorderEdit::Box => preset.sides.fill(Some(preset.pen)),
@@ -225,7 +299,7 @@ impl Editor {
                     }
                 });
             }
-            BorderEdit::Browse(_) => return,
+            BorderEdit::Browse(_) | BorderEdit::Scope(_) => return,
             BorderEdit::Width(width) => preset.change_pen(|p| p.metrics.width = width),
             BorderEdit::Color(color) => preset.change_pen(|p| p.color = color),
         }
@@ -235,7 +309,7 @@ impl Editor {
             BorderEdit::Box | BorderEdit::Clear | BorderEdit::Toggle(_)
         ) || preset.sides.iter().any(Option::is_some)
         {
-            let mut parameters = preset.parameters(tab.background.scope);
+            let mut parameters = preset.parameters(scope);
             if let Some(art) = preset.art.and_then(PageBorderArt::ooxml) {
                 parameters["art"] = json!(art);
             } else if matches!(
@@ -733,7 +807,7 @@ impl Editor {
         let id = self.words.active;
         let enabled = tab.command_enabled(PAGE_BORDERS);
         let section = skaf_docs::section_index_of_focus(&tab.session);
-        let scope = tab.background.scope;
+        let scope = tab.border_scope();
         let triggers = [
             (Scope::Section, "file-text", "This section".to_string()),
             (Scope::Document, "files", "All pages".into()),
@@ -743,13 +817,8 @@ impl Editor {
             ::ui::action_button(
                 SharedString::from(key.clone()),
                 label.clone(),
-                cx.listener(move |editor, _, _, cx| {
-                    if editor.background_target(id, ColorTarget::Border)
-                        && let Some(tab) = editor.word_mut()
-                    {
-                        tab.background.scope = s;
-                        cx.notify();
-                    }
+                cx.listener(move |editor, _, w, cx| {
+                    editor.edit_page_border(id, BorderEdit::Scope(s), w, cx);
                 }),
             )
             .debug_selector(move || key.clone())
@@ -770,7 +839,7 @@ impl Editor {
                 row()
                     .justify_between()
                     .child(heading("Apply to", c))
-                    .child(heading(&format!("Section {}", section + 1), c)),
+                    .child(heading(format!("Section {}", section + 1), c)),
             )
             .child(::ui::tabs::segmented(
                 ("word-page-border-scope", id.map_or(0, |id| id.0)),
@@ -1168,5 +1237,61 @@ fn add_segments(path: &mut PathBuilder, segments: Vec<PathSeg>) {
             ),
             PathSeg::Close => path.close(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Preset, Scope, inferred_scope, scope_parameters};
+    use skaf_docs::doc::{
+        props::{Border, Borders},
+        section::{PageBorderArt, SectionProps},
+    };
+
+    #[test]
+    fn inferred_scope_detects_uniform_multi_section_borders() {
+        let mut with_border = SectionProps::default();
+        with_border.page_borders = Some(Borders::box_(Border::single(1.)));
+        let plain = SectionProps::default();
+
+        assert_eq!(inferred_scope(&[&with_border], 0), Scope::Section);
+        assert_eq!(inferred_scope(&[&plain, &plain], 0), Scope::Section);
+        assert_eq!(inferred_scope(&[&with_border, &plain], 0), Scope::Section);
+        assert_eq!(
+            inferred_scope(&[&with_border, &with_border], 0),
+            Scope::Document
+        );
+    }
+
+    #[test]
+    fn scope_parameters_apply_current_border_and_clear_others_on_section_scope() {
+        let plain = Preset::from_section(&SectionProps::default());
+        assert!(scope_parameters(plain, Scope::Document, true).is_none());
+
+        let mut section = SectionProps::default();
+        section.page_borders = Some(Borders::box_(Border::single(1.5)));
+        let line = Preset::from_section(&section);
+        assert!(scope_parameters(line, Scope::Document, false).is_none());
+
+        let doc_params = scope_parameters(line, Scope::Document, true).expect("document params");
+        assert_eq!(doc_params["applyTo"], "document");
+        assert_eq!(doc_params["replaceArt"], true);
+        assert!(doc_params.get("clearOthers").is_none());
+
+        let sec_params = scope_parameters(line, Scope::Section, true).expect("section params");
+        assert_eq!(sec_params["applyTo"], "section");
+        assert_eq!(sec_params["clearOthers"], true);
+        assert_eq!(sec_params["replaceArt"], true);
+
+        let art = PageBorderArt::from_ooxml("birdsFlight").expect("art");
+        for effect in &mut section.page_border_settings.effects {
+            effect.art = Some(art);
+        }
+        let decorative = Preset::from_section(&section);
+        let art_params =
+            scope_parameters(decorative, Scope::Section, true).expect("decorative params");
+        assert_eq!(art_params["art"], "birdsFlight");
+        assert_eq!(art_params["clearOthers"], true);
+        assert!(art_params.get("replaceArt").is_none());
     }
 }

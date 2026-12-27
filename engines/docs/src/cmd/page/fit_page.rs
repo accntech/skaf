@@ -4,10 +4,10 @@ mod profile;
 
 use crate::{CmdError, CmdResult, Session, cmd::sel_result, p};
 use budget::{Budget, EPS};
+use document::{Document, PartKind, StoryRef, shrink::fit_document_typography};
+use layout::{DECOR_STORY, LayoutCache, LayoutOptions, Page, Placed, ViewMode, layout};
 use profile::{Mode, Profile};
 use serde_json::Value;
-use layout::{DECOR_STORY, LayoutCache, LayoutOptions, Page, Placed, ViewMode, layout};
-use document::{Document, PartKind, StoryRef, shrink::fit_document_typography};
 
 pub const MAX_FINE_STEPS: usize = 20;
 pub const MIN_COMFORTABLE_BODY_FONT_SIZE: f32 = 8.5;

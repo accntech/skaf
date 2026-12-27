@@ -23,7 +23,7 @@ pub(crate) fn install(commands: &mut [CommandSpec]) {
             "thinThickSmallGap|thickThinSmallGap|thinThickThinSmallGap|",
             "thinThickMediumGap|thickThinMediumGap|thinThickThinMediumGap|",
             "thinThickLargeGap|thickThinLargeGap|thinThickThinLargeGap|wave|doubleWave|threeDEmboss|threeDEngrave|inset|outset",
-            r#"", "sides"?: {"top"|"left"|"bottom"|"right": {"style"?, "width"?: pt, "color"?: "RRGGBB", "space"?: pt} | null}, "applyTo"?: "section|document", "art"?: OOXML art identifier, "replaceArt"?: bool}"#,
+            r#"", "sides"?: {"top"|"left"|"bottom"|"right": {"style"?, "width"?: pt, "color"?: "RRGGBB", "space"?: pt} | null}, "applyTo"?: "section|document", "clearOthers"?: bool, "art"?: OOXML art identifier, "replaceArt"?: bool}"#,
         );
     }
 }
@@ -413,6 +413,69 @@ mod tests {
         assert!(after.effects.iter().all(|effect| effect.frame));
         session.run("edit.undo", &json!({}))?;
         assert_eq!(session.doc.last_section.page_border_settings, before);
+        Ok(())
+    }
+
+    #[test]
+    fn switching_page_border_scope_updates_other_sections_in_one_undo_step() -> anyhow::Result<()> {
+        let mut session = editor_session(Document::from_text("First section"));
+        session.run("layout.break", &json!({"kind": "nextPage"}))?;
+        let art = PageBorderArt::from_ooxml("birdsFlight").expect("known art name");
+        let side = json!({"style": "dotted", "width": 12., "color": null, "space": 24.});
+        let sides = json!({"top": side, "right": side, "bottom": side, "left": side});
+
+        // Apply decorative border to all pages.
+        session.run(
+            "design.pageBorders",
+            &json!({"sides": sides, "applyTo": "document", "art": "birdsFlight"}),
+        )?;
+        assert_eq!(session.doc.sections().len(), 2);
+        for (_, section) in session.doc.sections() {
+            assert!(section.page_borders.is_some_and(|b| b.any_visible()));
+            assert_eq!(
+                section.page_border_settings.effects.map(|fx| fx.art),
+                [Some(art); 4]
+            );
+        }
+
+        // Restrict to the focused section only (section 2), clearing section 1 in one step.
+        session.run(
+            "design.pageBorders",
+            &json!({"sides": sides, "applyTo": "section", "clearOthers": true, "art": "birdsFlight"}),
+        )?;
+        assert!(session.doc.sections()[0].1.page_borders.is_none());
+        assert_eq!(
+            session.doc.sections()[0]
+                .1
+                .page_border_settings
+                .effects
+                .map(|fx| fx.art),
+            [None; 4]
+        );
+        assert!(
+            session.doc.sections()[1]
+                .1
+                .page_borders
+                .is_some_and(|b| b.any_visible())
+        );
+        assert_eq!(
+            session.doc.sections()[1]
+                .1
+                .page_border_settings
+                .effects
+                .map(|fx| fx.art),
+            [Some(art); 4]
+        );
+
+        // Single undo restores section 1's border and art.
+        session.run("edit.undo", &json!({}))?;
+        for (_, section) in session.doc.sections() {
+            assert!(section.page_borders.is_some_and(|b| b.any_visible()));
+            assert_eq!(
+                section.page_border_settings.effects.map(|fx| fx.art),
+                [Some(art); 4]
+            );
+        }
         Ok(())
     }
 }

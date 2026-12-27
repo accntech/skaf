@@ -19,7 +19,9 @@ fn tools_disclosure_and_page_number_placement(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-panel-chart").is_none());
     assert_eq!(gap_before_layout(&mut view, "word-tools-insert"), px(16.));
     click(&mut view, "word-panel-numbers");
-    click(&mut view, "word-number-format-1");
+    reveal_in_inspector(&mut view, "word-number-template-x-of-y");
+    click(&mut view, "word-number-template-x-of-y");
+    reveal_in_inspector(&mut view, "word-number-bottom-right");
     click(&mut view, "word-number-bottom-right");
     view.update(|_, cx| {
         let doc = &editor.read(cx).word().unwrap().session.doc;
@@ -36,12 +38,104 @@ fn tools_disclosure_and_page_number_placement(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.simulate_resize(size(px(960.), px(900.)));
+    draw(&mut view);
+    click(&mut view, "word-panel-numbers");
+
+    assert!(view.debug_bounds("word-number-custom-input").is_none());
+
+    // 1. Built-in dashed template inserts `- 1 -` into footer.
+    click(&mut view, "word-number-template-dashed");
+    click(&mut view, "word-number-bottom-center");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let id = doc.sections()[0].1.footers.default.unwrap();
+        let para = doc.story(StoryRef::part(id)).unwrap()[0].as_para().unwrap();
+        assert_eq!(para.text, "- \u{fffc} -");
+        assert_eq!(para.props.align, Some(Align::Center));
+    });
+
+    // 2. Custom template reveals input, inserts into header, and works at cursor.
+    click(&mut view, "word-number-template-custom");
+    assert!(view.debug_bounds("word-number-custom-input").is_some());
+    assert!(view.debug_bounds("word-number-template-dashed").is_none());
+    click(&mut view, "word-number-top-right");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert!(doc.sections()[0].1.footers.default.is_none());
+        let id = doc.sections()[0].1.headers.default.unwrap();
+        let para = doc.story(StoryRef::part(id)).unwrap()[0].as_para().unwrap();
+        assert_eq!(para.text, "Page \u{fffc} / \u{fffc}");
+        assert_eq!(para.props.align, Some(Align::Right));
+        assert_eq!(para.objects.len(), 2);
+    });
+    reveal_in_inspector(&mut view, "word-number-insert-cursor");
+    click(&mut view, "word-number-insert-cursor");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let para = doc.story(StoryRef::Body).unwrap()[0].as_para().unwrap();
+        assert_eq!(para.text, "Page \u{fffc} / \u{fffc}");
+        assert_eq!(para.objects.len(), 2);
+    });
+
+    // 3. Numbering controls update start number and first-page visibility.
+    reveal_in_inspector(&mut view, "word-number-start-custom");
+    click(&mut view, "word-number-start-custom");
+    reveal_in_inspector(&mut view, "word-number-start-input");
+    click(&mut view, "word-number-start-input");
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("5");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert_eq!(doc.sections()[0].1.page_num_start, Some(5));
+    });
+    reveal_in_inspector(&mut view, "word-number-start-continue");
+    click(&mut view, "word-number-start-continue");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert_eq!(doc.sections()[0].1.page_num_start, None);
+    });
+    reveal_in_inspector(&mut view, "word-number-show-first");
+    click(&mut view, "word-number-show-first");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        assert!(doc.sections()[0].1.title_page);
+    });
+
+    // 4. Remove page numbers clears both header and footer page numbers.
+    reveal_in_inspector(&mut view, "word-number-remove");
+    click(&mut view, "word-number-remove");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let sec = doc.sections()[0].1;
+        assert!(sec.headers.default.is_none());
+        assert!(sec.footers.default.is_none());
+    });
+}
+
+#[gpui::test]
 fn header_options_and_return_to_body(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-panel-header");
+    assert!(view.debug_bounds("word-tool-Remove header").is_none());
+    assert!(view.debug_bounds("word-tool-Remove footer").is_none());
+    assert!(
+        view.debug_bounds("word-tool-Close header and footer")
+            .is_none()
+    );
     click(&mut view, "word-header-first");
     click(&mut view, "word-header-even");
     click(&mut view, "word-tool-Edit header");
+    assert!(view.debug_bounds("word-tool-Remove header").is_some());
+    assert!(view.debug_bounds("word-tool-Remove footer").is_none());
+    assert!(
+        view.debug_bounds("word-tool-Close header and footer")
+            .is_some()
+    );
     view.update(|_, cx| {
         let session = &editor.read(cx).word().unwrap().session;
         assert!(session.doc.settings.even_odd_headers);
@@ -49,6 +143,10 @@ fn header_options_and_return_to_body(cx: &mut TestAppContext) {
         assert!(session.in_header_footer());
     });
     click(&mut view, "word-tool-Close header and footer");
+    assert!(
+        view.debug_bounds("word-tool-Close header and footer")
+            .is_none()
+    );
     view.update(|_, cx| {
         assert_eq!(
             editor.read(cx).word().unwrap().session.sel.drag.end.story,
@@ -135,6 +233,8 @@ fn double_click_edits_page_regions_and_remove_keeps_the_other_region(cx: &mut Te
     double_click(&mut view, top);
     assert_eq!(story(&mut view), header);
     click(&mut view, "word-tool-Remove header");
+    assert!(view.debug_bounds("word-tool-Remove header").is_none());
+    assert!(view.debug_bounds("word-tool-Remove footer").is_some());
     assert_eq!(story(&mut view), StoryRef::Body);
     view.update(|_, cx| {
         let doc = &editor.read(cx).word().unwrap().session.doc;

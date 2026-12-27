@@ -461,3 +461,146 @@ fn gallery_actions_keep_reopened_field_results_and_the_paragraph_mark() {
         }
     }
 }
+
+#[test]
+fn built_in_and_custom_templates_replace_cleanly_in_margins() {
+    let mut view = session();
+    let part = Margin::Footer.create(&mut view, "Running footer");
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "center", "format": "dashed" }));
+    let para = view.doc.story(part).unwrap()[1].as_para().unwrap();
+    assert_eq!(para.text, "- \u{fffc} -");
+    assert_eq!(para.props.align, Some(Align::Center));
+    assert_numbers(&view.doc, part, false);
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "left", "format": "page" }));
+    assert_eq!(view.doc.story(part).unwrap().len(), 2);
+    let para = view.doc.story(part).unwrap()[1].as_para().unwrap();
+    assert_eq!(para.text, "Page \u{fffc}");
+    assert_eq!(para.props.align, Some(Align::Left));
+    assert_numbers(&view.doc, part, false);
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "right", "format": "1 of n" }));
+    assert_eq!(view.doc.story(part).unwrap().len(), 2);
+    let para = view.doc.story(part).unwrap()[1].as_para().unwrap();
+    assert_eq!(para.text, "\u{fffc} of \u{fffc}");
+    assert_eq!(para.props_at(0).bold, None);
+    assert_numbers(&view.doc, part, true);
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "right", "format": "x of y" }));
+    assert_eq!(view.doc.story(part).unwrap().len(), 2);
+    let para = view.doc.story(part).unwrap()[1].as_para().unwrap();
+    assert_eq!(para.text, "Page \u{fffc} of \u{fffc}");
+    assert_eq!(para.runs[1].props.bold, Some(true));
+    assert_numbers(&view.doc, part, true);
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "left", "template": "Page {page} / {total}" }));
+    assert_eq!(view.doc.story(part).unwrap().len(), 2);
+    let para = view.doc.story(part).unwrap()[1].as_para().unwrap();
+    assert_eq!(para.text, "Page \u{fffc} / \u{fffc}");
+    assert_eq!(para.props.align, Some(Align::Left));
+    assert_numbers(&view.doc, part, true);
+
+    // Moving a custom template updates its alignment without duplicating.
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "right", "template": "Page {page} / {total}" }));
+    assert_eq!(view.doc.story(part).unwrap().len(), 2);
+    assert_eq!(view.doc.story(part).unwrap()[1].as_para().unwrap().props.align, Some(Align::Right));
+
+    // Reject empty or overly long custom templates.
+    assert!(view.run("insert.pageNumber", &json!({ "position": "bottom", "template": "   " })).is_err());
+    assert!(view.run("insert.pageNumber", &json!({ "position": "bottom", "template": "x".repeat(201) })).is_err());
+}
+
+#[test]
+fn inline_page_number_uses_selected_format_or_template() {
+    let mut view = Session::new(Document::from_text("See "));
+    view.sel = Selection::caret(view.doc.end_of(StoryRef::Body));
+    let before = view.doc.clone();
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "current", "format": "dashed" }));
+    let para = view.doc.para(StoryRef::Body, &Path::top(0)).unwrap();
+    assert_eq!(para.text, "See - \u{fffc} -");
+    assert_numbers(&view.doc, StoryRef::Body, false);
+
+    command(&mut view, "edit.undo", json!({}));
+    assert_eq!(view.doc, before);
+
+    command(&mut view, "insert.pageNumber", json!({ "position": "current", "template": "Page {page} / {total}" }));
+    let para = view.doc.para(StoryRef::Body, &Path::top(0)).unwrap();
+    assert_eq!(para.text, "See Page \u{fffc} / \u{fffc}");
+    assert_numbers(&view.doc, StoryRef::Body, true);
+}
+
+#[test]
+fn remove_page_number_clears_only_number_paragraphs_and_prunes_empty_bands() {
+    // 1. Standalone footer page number removes the footer slot completely.
+    let mut view = session();
+    command(&mut view, "insert.pageNumber", json!({ "position": "bottom", "align": "right", "format": "x of y" }));
+    assert!(view.doc.last_section.footers.default.is_some());
+    let before_remove = view.doc.clone();
+    command(&mut view, "insert.removePageNumber", json!({ "page": 0 }));
+    assert!(view.doc.last_section.footers.default.is_none());
+    command(&mut view, "edit.undo", json!({}));
+    assert_eq!(view.doc, before_remove);
+
+    // 2. Mixed header keeps letterhead text while removing the page number paragraph.
+    let mut view = session();
+    let header = Margin::Header.create(&mut view, "Letterhead");
+    command(&mut view, "insert.pageNumber", json!({ "position": "top", "align": "right", "template": "p. {page}" }));
+    assert_eq!(view.doc.story(header).unwrap().len(), 2);
+    command(&mut view, "insert.removePageNumber", json!({ "page": 0 }));
+    assert_eq!(view.doc.last_section.headers.default, Some(header.0.unwrap()));
+    assert_eq!(view.doc.story(header).unwrap().len(), 1);
+    assert_eq!(view.doc.plain_text(header), "Letterhead");
+    assert_eq!(field_count(&view.doc, header, "PAGE"), 0);
+}
+
+#[test]
+fn moving_a_gallery_number_keeps_other_footer_content() {
+    let mut view = session();
+    let footer = Margin::Footer.create(&mut view, "Keep this footer");
+    Margin::Footer.number(&mut view, true, Some(Align::Right));
+    let header = story(command(&mut view, "insert.pageNumber", json!({"position": "top", "align": "center", "format": "page", "move": true})));
+    assert_eq!(field_count(&view.doc, footer, "PAGE"), 0);
+    assert_eq!(view.doc.story(footer).unwrap()[0].as_para().unwrap().text, "Keep this footer");
+    assert_numbers(&view.doc, header, false);
+}
+
+#[test]
+fn inspector_updates_a_standalone_imported_footer_number() {
+    let mut view = session();
+    let footer = Margin::Footer.create(&mut view, "");
+    append_object(update_first(&mut view, footer), inline_field("PAGE"));
+    command(&mut view, "insert.pageNumber", json!({"position": "bottom", "align": "right", "format": "x of y", "move": true}));
+    assert_numbers(&view.doc, footer, true);
+    assert_eq!(view.doc.story(footer).unwrap()[0].as_para().unwrap().props.align, Some(Align::Right));
+}
+
+#[test]
+fn inspector_updates_and_moves_imported_labeled_page_numbers() {
+    // 1. Imported "Page 1" using a complex OOXML field (FieldStart + cached result + FieldEnd).
+    let mut view = session();
+    let footer = Margin::Footer.create(&mut view, "Page ");
+    let para = update_first(&mut view, footer);
+    para.props.align = Some(Align::Center);
+    append_object(para, InlineObject::FieldStart { instr: " PAGE \\* MERGEFORMAT ".into(), locked: false, dirty: false });
+    para.insert_text(para.len(), "1", &CharProps::default()).unwrap();
+    append_object(para, InlineObject::FieldEnd);
+
+    command(&mut view, "insert.pageNumber", json!({"position": "bottom", "align": "center", "format": "1 of n", "move": true}));
+    assert_numbers(&view.doc, footer, true);
+    assert_eq!(view.doc.story(footer).unwrap()[0].as_para().unwrap().text, "\u{fffc} of \u{fffc}");
+
+    // Moving it to the header removes the old footer cleanly.
+    let header = story(command(&mut view, "insert.pageNumber", json!({"position": "top", "align": "right", "format": "page", "move": true})));
+    assert_numbers(&view.doc, header, false);
+    assert!(view.doc.last_section.footers.default.is_none());
+
+    // 2. A genuinely complex footer with non-page-number text on the same line is still protected.
+    let mut view = session();
+    let footer = Margin::Footer.create(&mut view, "Confidential — Page ");
+    append_object(update_first(&mut view, footer), inline_field("PAGE"));
+    let before = view.doc.clone();
+    assert!(view.run("insert.pageNumber", &json!({"position": "bottom", "align": "center", "format": "1 of n", "move": true})).is_err());
+    assert_eq!(view.doc, before);
+}

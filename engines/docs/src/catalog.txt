@@ -368,6 +368,7 @@ Insert|New content|Open footer|insert.editFooter
 Insert|New content|Open header|insert.editHeader
 Insert|New content|Refer to another item|insert.crossReference
 Insert|New content|Remove Hyperlink|insert.removeLink
+Insert|New content|Remove page numbers|insert.removePageNumber
 Insert|New content|Spreadsheet Table|insert.spreadsheet
 Insert|New content|Start next page|insert.pageBreak
 Insert|New content|Table|insert.table
@@ -406,6 +407,7 @@ Layout|Page geometry|Insert layout break|layout.break
 Layout|Page geometry|Manual Hyphenation|layout.manualHyphenation
 Layout|Page geometry|Number document lines|layout.lineNumbers
 Layout|Page geometry|Page Setup|layout.pageSetup
+Layout|Page geometry|Remove section break|layout.removeSectionBreak
 Layout|Page geometry|Right-to-Left Section|layout.sectionRtl
 Layout|Page geometry|Section Properties|layout.section
 Layout|Page geometry|Save Page Setup Defaults|layout.setDefault

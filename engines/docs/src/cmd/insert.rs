@@ -21,7 +21,7 @@ pub(crate) use self::{
 };
 use self::{
     header_footer::{create_hf, edit_hf, header_footer, new_empty_headers, remove_page_hf, strip_headers},
-    items::{cover_page, date_time, drop_cap, drop_cap_off, field, page_number, symbol},
+    items::{cover_page, date_time, drop_cap, drop_cap_off, field, page_number, remove_page_number, symbol},
     links::{bookmark, delete_bookmark, link, link_targets},
     objects::{icon, shape, table, text_box},
 };
@@ -81,14 +81,16 @@ fn links_and_bookmarks() -> [CommandSpec; 5] {
     ]
 }
 
-fn page_bands() -> [CommandSpec; 11] {
+fn page_bands() -> [CommandSpec; 12] {
     [
         CommandSpec::new("insert.header", "Insert header", PAGE_BANDS, insert_band::<true>)
             .params(r#"Supply header "text" or select a "preset" of blank, blankThree or title. Both fields are optional."#),
         CommandSpec::new("insert.footer", "Insert footer", PAGE_BANDS, insert_band::<false>)
             .params(r#"Supply footer "text" or select a "preset" of blank, blankThree or pageNumber. Both fields are optional."#),
         CommandSpec::new("insert.pageNumber", "Insert page number", PAGE_BANDS, page_number)
-            .params(r#"Optional "position" accepts top, bottom or current. For "align" choose left, center or right. Use "x of y" as the "format" to show the total."#),
+            .params(r#"Optional "position" accepts top, bottom or current. For "align" choose left, center or right. Choose a "format" of plain, dashed, page, 1 of n or x of y, or supply a "template" containing {page} and {total}."#),
+        CommandSpec::new("insert.removePageNumber", "Remove page numbers", PAGE_BANDS, remove_page_number)
+            .params(r#"{"page"?: number (0-based: remove page numbers from this section and page variant)}"#),
         // Opening an existing story is navigation. Creating one must go
         // through a mutating command so protection and undo still apply.
         CommandSpec::new("insert.editHeader", "Open header", HEADER, open_band::<true>)

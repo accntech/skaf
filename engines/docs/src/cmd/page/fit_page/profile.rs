@@ -1,5 +1,4 @@
 //! One style resolution per text run. Only the pre-fit snapshot needs path keys.
-use layout::LayoutOptions;
 use document::{
     Block, CharProps, Document, FitState, ParaProps, Paragraph, PartKind, StoryRef,
     para::PAGE_BREAK,
@@ -8,6 +7,7 @@ use document::{
     shrink::header_footer_text_boxes,
     styles::PartSet,
 };
+use layout::LayoutOptions;
 use std::{fmt::Write, sync::Arc};
 
 #[derive(Clone, Copy, PartialEq)]

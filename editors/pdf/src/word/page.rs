@@ -10,7 +10,7 @@ pub(super) struct CachedPage {
 
 fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] {
     let rule = rgb(0x8fb5ff);
-    let label_height = 24.;
+    let label_height = 18.;
     [
         ("Header", page.body.y, true),
         ("Footer", page.body.bottom(), false),
@@ -32,13 +32,15 @@ fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] 
                     .h(px(label_height))
                     .flex()
                     .items_center()
-                    .px(px(9.))
-                    .rounded(px(3.))
+                    .px(px(6.))
+                    .when(header, |d| d.rounded_b(px(3.)))
+                    .when(!header, |d| d.rounded_t(px(3.)))
                     .border_1()
                     .border_color(rule)
                     .bg(rgb(0xd7e5f5))
                     .text_color(rgb(0x174585))
-                    .text_size(px(14.))
+                    .text_size(px(11.))
+                    .font_weight(FontWeight::MEDIUM)
                     .child(label),
             )
     })

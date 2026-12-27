@@ -3,12 +3,12 @@ use super::{
     text_direction_at,
 };
 use crate::{Selection, Session, layout::Placed};
-use serde_json::{Value, json};
 use document::{
     Document, InlineObject, Pos, StoryRef,
     props::TextDirection,
     section::{self, LineNumberRestart, NumFormat},
 };
+use serde_json::{Value, json};
 
 fn page(text: &str) -> Session {
     Session::new(Document::from_text(text))
@@ -771,4 +771,46 @@ fn page_boundaries_isolate_a_page_without_adding_pages() {
     simple(&mut file, "edit.undo");
     assert_eq!(file.doc.sections().len(), 2);
     assert_eq!(file.layout().pages.len(), 4);
+}
+
+#[test]
+fn removing_a_section_break_merges_into_preceding_section_and_undoes() {
+    let mut file = page("");
+    for text in ["First", "Second", "Third", "Fourth"] {
+        if text != "First" {
+            simple(&mut file, "insert.pageBreak");
+        }
+        command(&mut file, "text.insert", json!({"text": text}));
+    }
+
+    for before_page in [2, 3] {
+        command(&mut file, "layout.break", json!({"beforePage": before_page}));
+    }
+    // Select page 2 (Section 2, index 1) and make it landscape.
+    let anchor = file.layout().page_body_start(2).unwrap();
+    file.set_selection(Selection::caret(anchor));
+    command(&mut file, "layout.orientation", json!({"value": "landscape"}));
+    assert!(!file.doc.sections()[0].1.landscape);
+    assert!(file.doc.sections()[1].1.landscape);
+    assert!(!file.doc.sections()[2].1.landscape);
+
+    assert!(file.run("layout.removeSectionBreak", &json!({"section": 0})).is_err());
+    assert!(file.run("layout.removeSectionBreak", &json!({"section": 9})).is_err());
+
+    // Remove Section 2 (index 1); pages merge into Section 1 and keep its portrait setup.
+    command(&mut file, "layout.removeSectionBreak", json!({"section": 1}));
+    assert_eq!(file.doc.sections().len(), 2);
+    assert!(!file.doc.sections()[0].1.landscape);
+    assert_eq!(file.layout().pages.iter().map(|p| p.section).collect::<Vec<_>>(), [0, 0, 0, 1]);
+
+    // Undo restores Section 2 with its landscape orientation.
+    simple(&mut file, "edit.undo");
+    assert_eq!(file.doc.sections().len(), 3);
+    assert!(file.doc.sections()[1].1.landscape);
+
+    // Calling without "section" removes the active section (Section 2).
+    command(&mut file, "layout.removeSectionBreak", json!({}));
+    assert_eq!(file.doc.sections().len(), 2);
+    assert!(!file.doc.sections()[0].1.landscape);
+    assert!(file.run("layout.removeSectionBreak", &json!({})).is_err());
 }

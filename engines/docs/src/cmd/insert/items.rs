@@ -19,7 +19,7 @@ pub use calendar::{
 };
 pub use caps::{DropCapState, drop_cap_state};
 pub(super) use caps::{drop_cap, drop_cap_off};
-pub(super) use page_number::page_number;
+pub(super) use page_number::{page_number, remove_page_number};
 
 const MAX_CONTENT_BYTES: usize = 1 << 20;
 

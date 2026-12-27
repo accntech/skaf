@@ -2,12 +2,12 @@
 //! remains attached to runs and paragraphs when a design changes.
 use super::sel_result;
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
-use serde_json::Value;
 use document::{
     Align, Document, StyleKind, StyleSheet, THEME_COLORS,
     props::{Border, BorderStyle, Borders, CharProps, DEFAULT_FONT_SIZE, LineSpacing, ParaProps, Rgb, TextColor},
     styles,
 };
+use serde_json::Value;
 use std::sync::Arc;
 
 type Preset = (&'static str, &'static str, &'static str, [Rgb; 6]);
@@ -68,7 +68,7 @@ pub fn specs() -> Vec<CommandSpec> {
         })
         .params(r#"{"color"?: "RRGGBB"}"#),
         CommandSpec::new("design.pageBorders", "Set page border", PAGE, borders).params(
-            r#"{"applyTo"?: "section|document", "sides"?: object, "kind"?: "none|box", "style"?: string, "width"?: number, "color"?: string}"#,
+            r#"{"applyTo"?: "section|document", "clearOthers"?: bool, "sides"?: object, "kind"?: "none|box", "style"?: string, "width"?: number, "color"?: string}"#,
         ),
         CommandSpec::new("design.setDefault", "Use as document defaults", DESIGN, super::defaults::design_default)
             .params(r#"{"scope"?: "document|new"}"#)
@@ -298,16 +298,45 @@ fn borders(s: &mut Session, args: &Value) -> CmdResult {
             metrics: From::from((p::f32(args, "width").unwrap_or(1.).clamp(0.25, 6.), 24.)),
         }))
     };
+    let clear_others = p::bool(args, "clearOthers") == Some(true);
+    let clear_section = |section: &mut document::SectionProps| {
+        section.page_borders = None;
+        for effect in &mut section.page_border_settings.effects {
+            effect.art = None;
+        }
+    };
     match p::str(args, "applyTo") {
         Some("document") => {
             let ends: Vec<_> = s.doc.sections().into_iter().map(|(index, _)| index).collect();
             for index in ends {
-                s.doc.section_mut(index).page_borders = frame;
+                let section = s.doc.section_mut(index);
+                if frame.is_some() {
+                    section.page_borders = frame;
+                } else {
+                    clear_section(section);
+                }
             }
         }
         Some("section") | None => {
-            let index = super::page::section_end_of_focus(s);
-            s.doc.section_mut(index).page_borders = frame;
+            let focus = super::page::section_end_of_focus(s);
+            if clear_others {
+                let ends: Vec<_> = s.doc.sections().into_iter().map(|(index, _)| index).collect();
+                for index in ends {
+                    let section = s.doc.section_mut(index);
+                    if index == focus && frame.is_some() {
+                        section.page_borders = frame;
+                    } else {
+                        clear_section(section);
+                    }
+                }
+            } else {
+                let section = s.doc.section_mut(focus);
+                if frame.is_some() {
+                    section.page_borders = frame;
+                } else {
+                    clear_section(section);
+                }
+            }
         }
         Some(target) => return Err(CmdError::Params(format!("Unknown page border scope {target:?}"))),
     }
@@ -317,8 +346,8 @@ fn borders(s: &mut Session, args: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use document::Style;
+    use serde_json::json;
 
     #[test]
     fn inherited_spacing_is_cancelled_without_changing_ancestors() {

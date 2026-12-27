@@ -80,19 +80,7 @@ impl Editor {
                     Action::Run("insert.pageBreak"),
                     "insert.pageBreak",
                 ),
-                run(
-                    "word-insert-section-break",
-                    "Section break",
-                    "files",
-                    Action::InsertSectionBreak,
-                    "layout.break",
-                )
-                .tip("Starts a new section on the next page")
-                .enabled(
-                    tab.command_enabled("layout.break")
-                        && break_start.story == skaf_docs::doc::StoryRef::Body
-                        && break_start.path.depth() == 0,
-                ),
+                open(Shapes, "word-panel-shapes", "grid-2x2"),
             ))
             .child(pair(
                 open(Table, "word-panel-table", "table"),
@@ -112,16 +100,13 @@ impl Editor {
                     "insert.equation",
                 ),
             ))
-            .child(pair(
-                run(
-                    "word-tools-check-box",
-                    "Check box",
-                    "square-check",
-                    Action::InsertCheckBox,
-                    "developer.checkBox",
-                ),
-                open(Shapes, "word-panel-shapes", "grid-2x2"),
-            ));
+            .child(row().child(run(
+                "word-tools-check-box",
+                "Check box",
+                "square-check",
+                Action::InsertCheckBox,
+                "developer.checkBox",
+            )));
         crate::ui::section_list()
             .child(group(
                 "word-tools-write",
