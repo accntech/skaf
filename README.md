@@ -63,7 +63,7 @@ See the [editor guide](docs/editor.md) for step-by-step instructions and [keyboa
 
 [Report a bug or suggest a feature](https://github.com/accntech/skaf/issues). For bugs, include your operating system, the steps to reproduce the problem and what you expected to happen. Use a sample file without personal information.
 
-The [desktop launcher](src), [shared UI](docs/development.md#using-the-shared-ui), [four editor packages](docs/development.md#editor-packages), [PDF engine](engine) and [backend crates](crates) share a Cargo workspace. The [CLI](cli) builds separately.
+The [desktop launcher](src), [shared UI](crates/ui), [four editor packages](docs/development.md#editor-packages), [PDF engine](engines/pdf) and [backend crates](crates) share a Cargo workspace. The [CLI](cli) builds separately.
 
 For a pull request, describe the change and how you tested it. See the [development guide](docs/development.md#scope-and-verification) for formatting, tests and other checks.
 

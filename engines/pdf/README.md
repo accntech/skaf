@@ -2,10 +2,8 @@
 
 The [desktop launcher](../../src), [PDF editor](../../editors/pdf) and
 [local automation](../../crates/automation) depend directly on `skaf-pdf-engine`.
-The [standalone CLI](../../cli) builds independently. The [backend crates](../../crates)
-in the desktop workspace share the parser, codecs and font support from the pinned `craft-libs`
-revision. The [workspace manifest](../../Cargo.toml) also selects local patches for
-`lopdf`, `vello_common` and `vello_cpu` under `vendor/forks/`. Use
+The [standalone CLI](../../cli) builds independently. The [workspace manifest](../../Cargo.toml)
+selects the desktop backend and local dependency patches. Use
 `cargo tree --locked --workspace -i skaf-pdf-engine` to inspect the dependency graph.
 See the [source and license notice](NOTICE.md).
 

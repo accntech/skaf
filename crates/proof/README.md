@@ -6,8 +6,8 @@ lookups. Custom dictionary file access and Review commands live in the engine.
 
 ## English data
 
-The default build works offline. The two compressed indexes contain 160,495
-words with the same ordering. Hyphenation loads the second index on demand.
+The default build works offline. The spelling and hyphenation indexes share
+the same ordering. Hyphenation loads its index on demand.
 The source is Grady Ward’s [Moby Hyphenator II](https://www.gutenberg.org/ebooks/3204),
 released into the public domain in January 2001. To rebuild both indexes,
 download [files.zip](https://www.gutenberg.org/files/3204/files.zip) and run
@@ -17,10 +17,8 @@ the following command from the workspace root.
 cargo xtask generate english /path/to/files.zip
 ```
 
-The generator verifies the uncompressed input size and SHA-256 digest. It
-selects single ASCII words, keeps apostrophes, and intersects break positions
-when a word has several entries. The spelling module also handles common
-inflections, modern vocabulary and regional alternatives.
+The [generator and its tests](../../xtask/src/generate/english.rs) define the
+accepted input and how repeated words contribute hyphenation positions.
 
 ## Optional dictionaries and patterns
 

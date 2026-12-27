@@ -20,12 +20,9 @@ before rust-analyzer or plain Cargo reads [Cargo.toml](../Cargo.toml). Cargo
 resolves path dependencies before it runs any build script.
 
 The [manifest](../patches/manifest.json) selects sources and files to keep.
-Preparation reads Cargo's local caches when available. Otherwise it downloads
-five checksum-pinned crates and fetches the pinned Craft revision.
-Downloads go to `vendor/.patch-cache/`. It verifies each patch,
-applies it in staging and verifies every output tree before replacing the
-generated `vendor/.prepared/` directory. Both directories are ignored by Git.
-Changes made inside a generated package can be overwritten.
+Preparation reads Cargo's local caches when available. It caches missing inputs under `vendor/.patch-cache/` and verifies the staged
+output before replacing `vendor/.prepared/`. Edit the patches and manifest
+to make durable changes.
 
 - `CARGO_NET_OFFLINE=true cargo xtask prepare` uses only cached sources for both
   xtask and the patches. Use `cargo xtask prepare --offline` to restrict just
@@ -124,11 +121,9 @@ Preserve their signature, parser and rendering fixes when updating them.
 
 ## Checking upstreams
 
-Run `cargo xtask upstreams` for a human-readable report
-or add `--json` for tooling. It compares stable, non-yanked registry versions
-and default-branch Git heads against the manifest. A different head can be
-unrelated to the patch. The command never updates pins. Lookup errors exit 2.
-With `--fail-on-updates`, candidates exit 1 and an unchanged set exits 0.
+Run `cargo xtask upstreams` to check pins. Lookup errors exit 2. With
+`--fail-on-updates`, candidates exit 1 and an unchanged set exits 0.
+Check whether an upstream change replaces the local patch before updating the pin.
 
 1. Check the candidate's dependency declarations, enabled features and API.
    Remove its override and corresponding manifest entry and patch together

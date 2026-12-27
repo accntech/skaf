@@ -10,90 +10,15 @@ engine and its supporting crates. The [MIT license](LICENSE-MIT) and
 [Apache license](LICENSE-APACHE) accompany the source. The [bundled fonts](../../assets/fonts)
 include their Open Font License texts.
 
-## Defaults for new and reset profiles
+## Defaults and compatibility
 
-**Ribbon.** The default order is File, Home, Insert, Draw, Layout, Design,
-References, Citations, Review, Mailings, View, Developer and Help. File
-stays fixed. Saved tab order, hidden tabs, custom groups and toolbar
-entries still apply. Resetting the ribbon restores the order above.
+The [typing tests](src/tests/typing.rs) cover default AutoCorrect and stored exceptions. The [font store](../../crates/font-store) owns discovery, fallback and cache limits. Missing fonts can change line breaks, page counts and equation sizes when opening a document.
 
-**AutoCorrect.** With initial-capital correction on, two uppercase ASCII
-letters followed by a lowercase `s` stay as typed. This protects `IDs` and
-`QRs` and also preserves ambiguous words such as `ASs`. A word such as
-`TEst` still becomes `Test`. The exceptions list shows user and learned
-entries. The rule runs independently of that list.
+For Rust callers, `MATH_SUBSTITUTES` and `INITIAL_CAPS_EXCEPTIONS` remain available as empty slices. Use `resolve_math` for font selection and the AutoCorrect options for stored exceptions. Older macros can select the default Skaf Docs theme using its previous identifier.
 
-**Fonts and pagination.** For missing fonts, Skaf checks named alternatives
-and metric-compatible families before falling back to bundled Source Sans 3,
-Source Serif 4 or JetBrains Mono. Symbol selection depends on the platform
-and glyph coverage. When the requested math font is unavailable or lacks a
-usable MATH table, Skaf compares the proportions of available math fonts.
-Missing fonts can therefore change line breaks, page counts and equation
-sizes when reopening existing documents. Installed, explicitly requested
-fonts keep priority. System font files larger than 128 MiB are skipped
-during discovery. Two consecutive glyph hinting runs over one 60 Hz frame
-disable hinting for that face.
+Persist command IDs, equation preset IDs and symbol characters for automation. Complete `\form{...}` input creates editable equation nodes. The recipe belongs to the editor. File interchange uses the document math representation.
 
-For Rust callers, `MATH_SUBSTITUTES` and `INITIAL_CAPS_EXCEPTIONS` remain
-available as empty slices. Use `resolve_math` to resolve math fonts and the
-AutoCorrect options to read stored exceptions.
-
-## Implementation status
-
-The default theme is Skaf Docs. Older macros can still select it using the
-previous identifier. Five optional themes retain their fonts and first
-accent with new secondary colors. Selecting a full theme applies its palette.
-Existing stored colors are preserved when opening a file.
-
-The current Docs dependency tree uses local readers, layout and export crates.
-The migration began with adapted source. Keep the [source and data credits](NOTICE)
-with distributions. Run `cargo xtask licenses <output-directory>` at the
-workspace root to generate the desktop notice index. It also covers other
-desktop modules and may include their upstream projects' optional components.
-
-The [proofing library](../../crates/proof) now belongs to this workspace.
-It uses a local English word list and hyphenation index generated from the
-public-domain Moby Hyphenator II. Optional language packs, dictionaries and
-patterns have their own credits.
-
-### Command and equation compatibility
-
-Use command IDs for automation. The editor now shows Skaf captions for 438
-commands, including their undo history entries. Command search also indexes
-the words in the ID. A saved script that compares translated labels as text
-may need an update. The registered command IDs and locations are unchanged.
-
-The equation picker still has 222 presets. Use the preset ID for insertion.
-The linear input changed for 204 presets. The editor recognizes complete
-`\form{...}` recipes and constructs editable equation nodes directly. This
-syntax is local to the editor. File interchange continues to use the document
-math representation. A client that displays the raw recipe may now show a
-constructor instead of a Unicode placeholder.
-
-Five symbol groups now use Unicode ranges and additional individual symbols.
-Letter-Like Symbols, Operators, Arrows, Negated Relations and Geometry retain
-every earlier character. The groups contain 818 additional entries in total.
-Use the character itself to remember a choice because grid positions changed.
-A font may lack a glyph for a newly available character.
-
-To compare the picker with a saved Skaf catalog, run these commands at the
-workspace root. Keep the earlier snapshot separately. The comparison reads
-at most four MiB and checks IDs, labels, order and the equation tree for
-each entry using the current limit placement setting.
-
-```sh
-cargo xtask generate catalog --check
-cargo run --locked --offline --quiet -p skaf-docs-engine --example check_equation_recipes < earlier-catalog.json
-```
-
-Create a snapshot for a future comparison with
-`cargo run --locked --offline --quiet -p skaf-docs-engine --example catalog_snapshot > current-catalog.json`.
-
-Rust consumers should rebuild against the matching model and editor versions.
-Several constructor arguments, fields and enum payloads changed. For example,
-read reflections with `Spin::flip_h()` and `Spin::flip_v()`, and use
-`Template::nodes()` for the parsed equation. The command and saved-document
-compatibility checks do not establish authorship.
+Use `cargo xtask generate catalog --check` to verify the generated catalog. To compare picker compatibility against a previous build, save the earlier `catalog_snapshot` example output and feed it to the `check_equation_recipes` example in `skaf-docs-engine`.
 
 ### Command help and bibliographies
 
@@ -122,66 +47,9 @@ continue to write the existing names for block kinds, colors and list styles.
 | Choose a list | Use `ListKind::marker(c)` for a custom glyph. `ListKind::Bullet` still picks the default for each level. |
 | Use a compact choice | Qualify constants such as `Align::Left`. Call `native_name()` for the saved spelling and `ordinal()` for the numeric index. |
 
-### Package review
+### Local Word codecs
 
-| Package | Local implementation | Remaining dependencies or inherited code |
-| --- | --- | --- |
-| `archive` | ZIP directory checks, read budgets, part access and output | zip and flate2 |
-| `compound` | Compound storage preflight, bounded stream access and writing | cfb and uuid |
-| `office` | Password-protected Word files, package integrity checks and editing restrictions | RustCrypto and local compound storage |
-| `opc` | Office package parts, relationships and content types | Local archive and XML readers |
-| `xml-tree` | Namespace handling, limited pull and tree readers, streaming and XML output | quick-xml tokenizer |
-| `proof` | Spelling, grammar, language packs, dictionary loading and hyphenation | Optional language data, Unicode and encoding libraries |
-| `docbin` | Word 6, 95 and 97–2003 streams, text boxes, tables, sections, fields, tracked changes, drawings and embedded objects | The local import model and compound storage. Unsupported records return an error. |
-| `docx` | WordprocessingML, styles, fields, controls, review markup, charts, diagrams, Word 2003 XML and Flat OPC | The local import model. Some packages support only an unchanged copy. |
-| `drawing` | DrawingML colors, geometry formulas and paths | Shared directly by the editor and the Word reader |
-| `flow` | Shared paragraphs, tables, lists, inline content, images and conversion to and from reader records | Local reader schema |
-| `metafile` | WMF, EMF and EMF+ decoding for document rendering | Some composite paths, embedded files and image effects have limited support |
-| `odf` | OpenDocument package handling, text import and export, and password protection | Local Flow records, RustCrypto, and limited support for custom extensions |
-| `rtf` | RTF text, formatting, pictures, lists, notes and nested tables | Partial support for drawing shapes and dynamic fields |
-| `units` | Geometry, regions, image probing, DIB handling and raster budgets | Third-party decoders and image assets |
-| `formats` | Text, Markdown, LaTeX, HTML, web archives, spreadsheet recipient lists, media sizing, colors and list helpers | Local Flow, RTF and OpenDocument crates |
-| `font-store` | Face ownership, catalog, user fonts, shaping, bounded font caches, OpenType math and color | Font assets and third-party font libraries |
-| `equations` | Office Math, MathML and LaTeX text conversion | Uses the editor’s equation types and linear notation parser |
-| `document` | Character, paragraph and table properties, SmartArt, WordArt, settings, storage preflight, table operations, review data, IME mapping, EQ fields, graphics, charts, connectors, collation, content controls, fills, image effects, style inheritance, locale numbering and symbol fonts | Document schema, font and Unicode data, and third-party libraries |
-| `layout` | Pagination loop, display records, missing glyph tracking, paragraph proofing, style index lifetime, equation wrapping, East Asian line breaks and spacing, tabs, font handling, vertical sections, fills, justified text, note placement, style fields, text box placement, table layout and page hit testing | Public records, short methods and font preferences still need review |
-| `page-render` | Raster painting, media cache, color glyphs and a redrawn icon catalog | Visual fidelity of the new artwork needs review |
-| `pdf-export` | Direct Krilla output, drawing, glyph positioning, media and font caching, imposition, metadata, navigation and tagging | Local metafile reader, registry Krilla 0.8.2 and font fixtures |
-| `skaf-docs-engine` | Sessions, undo, table and drawing commands, recovery, safe saves, protection, comparison, revision navigation, citations, mail merge, bookmark extraction, numbered and relative references, property fields, object insertion, attachment extraction, layout caching, keyboard shortcuts, language packs, Read Aloud, search, replacement, printing, template defaults and typing | Shared interfaces, command names and language resources |
-
-The editor and the host and WebAssembly engines use the local DOC and DOCX
-codecs. Neither upstream Word reader is a build option. The
-`document-reader` package builds the import schema from Skaf Docs model
-sources. The standalone PDF converter uses Skaf's DOCX, XML and ZIP packages
-and writes HTML and Markdown directly from its page records.
-The import and editor schemas share character formatting, paragraph formatting
-and equation nodes. They still differ in some document and drawing records.
-The PDF backend uses Krilla 0.8.2 from crates.io. The Docs PDF tests use
-Hayro directly from LaurenzV/hayro at the revision pinned in the manifest.
-Prepare that dependency with `cargo fetch --locked` before working offline.
-
-Check the resolved package sources with
-`cargo tree --locked -p skaf-docs-engine -e normal`. Use the same command
-with `--target wasm32-unknown-unknown` for the WebAssembly build.
-For the standalone converter use `cargo tree --locked -p export -e normal,dev`.
-Other PDF editor dependencies fall outside these graphs.
-
-### Checking the local Word codecs
-
-Run this check from the workspace root after preparing dependencies.
-
-```sh
-cargo xtask check-native-word
-```
-
-It checks the lockfile for retired codecs and verifies the local source paths
-in the normal dependency trees. It compiles the host editor and engine
-and the WebAssembly engine, then runs the Word codec and DOCX integration tests.
-It also checks the standalone converter’s runtime and development dependencies
-for local codec paths and runs its export tests. It also checks the combined host build,
-runtime and development dependencies for Docs and its support packages.
-The checks reject `craft`, `wordcraft`, `craft-*` and packages sourced from the original
-WordCraft and Craft Libraries Git repositories, including renamed forks.
+Run `cargo xtask check-native-word` for the local codec dependency, build and test checks. The [check implementation](../../xtask/src/native_word.rs) owns the package lists and supported targets. The [workspace manifest](../../Cargo.toml) and `cargo tree --locked -p skaf-docs-engine` show current dependencies.
 
 For external samples, set `SKAF_DOCBIN_CORPUS` to the binary Word fixture
 directory and `SKAF_WORD_CORPUS` to the Apache POI and Open XML SDK package
@@ -238,22 +106,15 @@ rebuilds its files. Add `--check` to compare the result without writing files.
 Normal builds use the existing tables. Only the catalog command compiles the
 Docs engine, so prepare its dependencies before running that command offline.
 
-| Command after `cargo xtask generate` | Input |
-| --- | --- |
-| `catalog` | Local command registry, alternate entry points and unavailable host actions |
-| `code-pages` | Windows, Mac Roman and DOS tables from the locked Rust dependencies |
-| `english files.zip` | [Moby Hyphenator II](../../crates/proof/README.md#english-data) |
-| `vertical-orientation VerticalOrientation.txt` | [Unicode 18 vertical orientation](https://www.unicode.org/Public/18.0.0/ucd/VerticalOrientation.txt) |
-| `twin-metrics times.ttf Blocks.txt` | Licensed regular Times New Roman from Word for macOS and [Unicode 18 blocks](https://www.unicode.org/Public/18.0.0/ucd/Blocks.txt) |
-| `cjk-symbols styles.html` | [CSS Counter Styles Level 3, July 2021](https://www.w3.org/TR/2021/CR-css-counter-styles-3-20210727/) |
-| `hindi-numbers hi.xml` | [CLDR 48 Hindi numbering rules](https://raw.githubusercontent.com/unicode-org/cldr/release-48/common/rbnf/hi.xml) |
-| `math-keywords utn28.pdf` | [Unicode Technical Note 28, version 3.3](https://www.unicode.org/notes/tn28/UTN28-PlainTextMath-v3.3.pdf) and the [keyword list](../../crates/document/tools/math-keywords.txt) |
-| `symbol-fonts symbol.txt n4384.pdf` | [Adobe Symbol](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt) and [Unicode N4384](https://www.unicode.org/wg2/docs/n4384.pdf) |
+The [generator help](../../xtask/src/generate.rs) lists arguments. Obtain the source data before running a generator:
 
-Supply local paths for the inputs. The two PDF commands use Poppler’s
-`pdftotext` on the command line. The line-height generator reads the font’s
-character map with Rust and combines it with Unicode block rules. Keep the
-font file outside the repository.
+- [Moby Hyphenator II](../../crates/proof/README.md#english-data) for English.
+- [Unicode vertical orientation](https://www.unicode.org/Public/18.0.0/ucd/VerticalOrientation.txt) for vertical layout and [Unicode blocks](https://www.unicode.org/Public/18.0.0/ucd/Blocks.txt) for twin metrics. The latter also needs a licensed regular Times New Roman font from Word for macOS. Keep the font outside the repository.
+- [CSS Counter Styles](https://www.w3.org/TR/2021/CR-css-counter-styles-3-20210727/) for CJK symbols and [CLDR Hindi numbering rules](https://raw.githubusercontent.com/unicode-org/cldr/release-48/common/rbnf/hi.xml) for Hindi.
+- [Unicode Technical Note 28](https://www.unicode.org/notes/tn28/UTN28-PlainTextMath-v3.3.pdf) and the [keyword list](../../crates/document/tools/math-keywords.txt) for math keywords.
+- [Adobe Symbol mapping](https://www.unicode.org/Public/MAPPINGS/VENDORS/ADOBE/symbol.txt) and [Unicode N4384](https://www.unicode.org/wg2/docs/n4384.pdf) for symbol fonts.
+
+The PDF inputs require Poppler's `pdftotext`.
 
 ### Language downloads
 
@@ -343,8 +204,7 @@ family and style, the first available face wins.
   Base64 output. File imports also enforce the limit while reading.
 - Embedded fonts share a 256 MiB decoded budget per document. When the next
   font exceeds the remaining budget, the reader skips it and any later fonts.
-- Spreadsheet recipient imports count gaps when enforcing the limit of two
-  million cell positions. They allow up to 64 MiB of text.
+- [Recipient import limits and sparse-workbook tests](src/cmd/mailings/recipients.rs) define how cell positions and text are counted.
 - The Word 97–2003 adapter checks the declared character counts of unencrypted
   files before decoding. It rejects totals beyond twice the WordDocument stream
   size or 67,108,864 characters, whichever is smaller. The codec handles encrypted
@@ -405,19 +265,7 @@ The engine uses `SKAF_DOCS_REGION` for a locale override and
 absolute directory to keep recovery files under its `recovery` subdirectory.
 Changing the profile does not move existing recovery files.
 
-## Local changes
-
-- The [model](../../crates/document) and [commands](src/cmd) support
-  editable 3D charts and preserve embedded workbook references. The
-  [DOCX adapter](../../editors/docs/src/charts.rs) writes native chart
-  groups and synchronizes workbook values with chart caches.
-- The engine supports crop-aware picture edits, generated image cleanup,
-  layout previews and prepared edits with undo. Layout can refresh a
-  single body paragraph and reflow text around floating objects.
-- The [layout](../../crates/layout) and [PDF writer](../../crates/pdf-export)
-  distinguish dot-dash and dot-dot-dash underlines. The editor uses
-  `DisplayOptions::link_color` for on-screen links without changing saved
-  documents or exported PDFs.
+## Verification
 
 After [preparing dependencies](../../vendor/MAINTENANCE.md), run the engine,
 format and editor tests from the workspace root.
