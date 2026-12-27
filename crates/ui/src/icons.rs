@@ -89,6 +89,7 @@ const ICON_PATHS: &[(&str, &str)] = &[
     ("icons/drag-handle.svg", "drag-handle-linear.svg"),
     ("icons/drop-cap.svg", "drop-cap-linear.svg"),
     ("icons/ellipsis.svg", "menu-dots-linear.svg"),
+    ("icons/equation.svg", "equation-linear.svg"),
     ("icons/eraser.svg", "eraser-linear.svg"),
     ("icons/expand.svg", "full-screen-linear.svg"),
     ("icons/external-link.svg", "arrow-to-top-right-linear.svg"),

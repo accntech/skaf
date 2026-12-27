@@ -40,12 +40,12 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::Word(word::Action::Panel(DocsPanel::PageBorders)),
             ),
             (
-                "superscript",
+                "equation",
                 "Insert equation",
                 Command::Word(word::Action::InsertEquation),
             ),
             (
-                "superscript",
+                "equation",
                 "Edit equation",
                 Command::Word(word::Action::EditEquation),
             ),

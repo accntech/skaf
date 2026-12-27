@@ -94,7 +94,7 @@ impl Editor {
                 run(
                     "word-tools-equation",
                     "Equation",
-                    "superscript",
+                    "equation",
                     Action::InsertEquation,
                     "insert.equation",
                 ),
