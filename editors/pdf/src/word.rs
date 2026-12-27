@@ -23,6 +23,7 @@ mod notes;
 mod page;
 mod picture;
 mod printer_paper;
+mod proofing;
 mod raster;
 mod rulers;
 mod shapes;
@@ -95,6 +96,7 @@ pub(crate) struct Words {
     pub active: Option<WordId>,
     next: usize,
     pub restored: Vec<PathBuf>,
+    proof: proofing::Panel,
 }
 
 struct WordPreview {
@@ -158,7 +160,6 @@ pub(crate) struct WordTab {
     drop_cap_drag: Option<drop_cap::DropCapDrag>,
     note_origin: Option<notes::Origin>,
     note_settings: inspector::NoteSettings,
-    proof: Option<(u64, skaf_docs::Selection, serde_json::Value)>,
     inspector_scroll: ScrollHandle,
     collapsed_groups: std::collections::HashSet<&'static str>,
     page_numbers: inspector::PageNumbers,
@@ -365,7 +366,6 @@ impl Editor {
                 drop_cap_drag: None,
                 note_origin: None,
                 note_settings: Default::default(),
-                proof: None,
                 inspector_scroll: Default::default(),
                 collapsed_groups: Default::default(),
                 page_numbers: Default::default(),
@@ -417,6 +417,9 @@ impl Editor {
     }
 
     pub(crate) fn close_word(&mut self, id: WordId, quit: bool, cx: &mut Context<Self>) {
+        if self.words.active == Some(id) {
+            self.close_word_proof();
+        }
         self.remove_tab_pin(OpenDocument::Word(id), quit, cx);
         if let Some(mut tab) = self.words.tabs.remove(&id) {
             tab.rasters.retain(0..0, cx);
@@ -453,6 +456,23 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.apply_word_operation((id, params), None, focus_document, w, cx);
+    }
+
+    fn apply_word_operation(
+        &mut self,
+        (id, params): (&str, serde_json::Value),
+        proof_action: Option<proofing::CommandTarget>,
+        focus_document: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let sidebar_action = proof_action.is_some();
+        let original = self.words.proof.detail.as_ref().and_then(|detail| {
+            proof_action.as_ref()?;
+            detail["text"].as_str().map(str::to_owned)
+        });
+        let track_proof_f7 = self.words.proof.request.is_some();
         let toggle_at = id == "developer.toggleCheckBox" && params.get("at").is_some();
         if !toggle_at && !self.commit_word_equation(w, cx) {
             return;
@@ -521,10 +541,50 @@ impl Editor {
         } else {
             None
         };
-        let result = if id == "insert.chart" {
-            charts::run_chart_insert(&mut t.session, &params)
-        } else {
-            t.session.run(id, &params)
+        use proofing::CommandTarget;
+        use skaf_docs::proofing as engine_proof;
+        let mut f7 = None;
+        let result = match proof_action {
+            Some(CommandTarget::Replace(selected, replacement)) => {
+                let Some(original) = original else { return };
+                engine_proof::apply_suggestion(
+                    &mut t.session,
+                    selected.report.key,
+                    &selected.issue,
+                    &original,
+                    &replacement,
+                )
+            }
+            Some(CommandTarget::Dictionary(selected, save)) => {
+                let Some(original) = original else { return };
+                engine_proof::apply_dictionary(
+                    &mut t.session,
+                    selected.report.key,
+                    &selected.issue,
+                    &original,
+                    save,
+                )
+            }
+            Some(CommandTarget::Continue(selected)) => {
+                if engine_proof::ProofKey::current(&t.session) == selected.report.key {
+                    engine_proof::run_next(&mut t.session, &params, Some(&selected.issue)).map(
+                        |(result, issue)| {
+                            f7 = Some(issue);
+                            result
+                        },
+                    )
+                } else {
+                    Ok(serde_json::json!({"stale": true}))
+                }
+            }
+            None if id == "review.spelling" && track_proof_f7 => {
+                engine_proof::run_next(&mut t.session, &params, None).map(|(result, issue)| {
+                    f7 = Some(issue);
+                    result
+                })
+            }
+            None if id == "insert.chart" => charts::run_chart_insert(&mut t.session, &params),
+            None => t.session.run(id, &params),
         };
         let result = match result {
             Ok(value) => value,
@@ -533,6 +593,10 @@ impl Editor {
                 return;
             }
         };
+        if sidebar_action && result["stale"] == true {
+            self.refresh_word_proof(cx);
+            return;
+        }
         if t.session.rev() != rev {
             t.confirm_bulk_changes = None;
             let comments = &t.session.doc.comments;
@@ -624,10 +688,9 @@ impl Editor {
             t.select_inserted_picture();
         }
         let link_warning = id == "insert.link" && result.get("warning").is_some();
-        t.proof =
-            (id == "review.spelling").then(|| (t.session.rev(), t.session.sel.clone(), result));
         let layout = t.session.layout();
         if id != "insert.drawingAt"
+            && !(sidebar_action && matches!(id, "review.ignoreAll" | "review.addToDictionary"))
             && !toggle_at
             && let Some(caret) = layout.caret_on(&t.session.sel.drag.end, t.session.page_hint)
         {
@@ -650,6 +713,11 @@ impl Editor {
         }
         if focus_document {
             w.focus(find.as_ref().unwrap_or(&self.focus), cx);
+        }
+        if let Some(issue) = f7 {
+            self.show_proof_f7(issue, result, cx);
+        } else {
+            self.sync_word_proof(cx);
         }
         if link_warning {
             self.message("Linked the selection using its original text.", cx);
@@ -934,6 +1002,7 @@ impl Editor {
             }
             _ => return Ok(false),
         }
+        self.sync_word_proof(cx);
         Ok(true)
     }
 

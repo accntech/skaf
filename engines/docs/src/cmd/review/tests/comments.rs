@@ -340,8 +340,12 @@ fn spelling_wrap_and_implicit_lookup_in_both_selection_directions() {
             std::mem::swap(&mut s.sel.drag.start, &mut s.sel.drag.end);
         }
         let before = s.sel.clone();
+        let mut details = second.clone();
+        let fields = details.as_object_mut().unwrap();
+        assert_eq!(fields.remove("index"), Some(json!(3)));
+        assert_eq!(fields.remove("total"), Some(json!(3)));
         for args in [json!({}), json!({"pos":null}), json!({"pos":{"off":"bad"}})] {
-            assert_eq!(run(&mut s, "review.suggestions", args), second);
+            assert_eq!(run(&mut s, "review.suggestions", args), details);
         }
         let off = s.sel.drag.end.off;
         let explicit = run(&mut s, "review.suggestions", json!({"pos":Pos::body(0,off)}));

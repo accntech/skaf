@@ -1,11 +1,11 @@
 //! Review commands use the same selection and command state as the desktop editor.
 use super::{fmt_revisions, pos_json, sel_result};
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
-use serde_json::{Value, json};
 use document::{Pos, StoryRef};
+use serde_json::{Value, json};
 mod changes;
 mod comments;
-mod proofing;
+pub mod proofing;
 
 pub(crate) use changes::ReviewTarget;
 pub use changes::{
@@ -68,6 +68,10 @@ fn word_action<const SAVE: bool>(s: &mut Session, args: &Value) -> CmdResult {
 }
 
 fn replace_issue(s: &mut Session, args: &Value) -> CmdResult {
+    if args["displayedFinding"] == true {
+        // A replay has no live sidebar finding whose identity can be validated.
+        return Err(CmdError::Disabled("Select a current finding to apply this correction.".into()));
+    }
     let replacement = p::req_str(args, "text")?;
     if let Some((anchor, focus, _)) = proofing::issue_at(s, &s.sel.drag.end) {
         s.sel = Selection::new(anchor, focus);

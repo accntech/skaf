@@ -1,5 +1,6 @@
 use super::*;
 use crate::{FileFormat, Form, word::Action};
+use gpui::Entity;
 use skaf_docs::doc::StoryRef;
 
 mod insert_objects;
@@ -1337,6 +1338,7 @@ fn capture_word() -> anyhow::Result<()> {
     .into_iter()
     .map(|(name, width, height, dark)| (name, width, height, dark, None));
     for (name, width, height, dark, panel) in inspectors.chain(documents) {
+        let _proofing_guard = (panel == Some(DocsPanel::Proof)).then(proofing_test_lock);
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
             std::sync::Arc::new(::ui::SolarIcons),
@@ -1419,15 +1421,12 @@ fn capture_word() -> anyhow::Result<()> {
                         session.run("select.text", &serde_json::json!({"text":"western ridge"})).unwrap();
                         session.run("review.newComment", &serde_json::json!({"text":"Confirm the route name."})).unwrap();
                     }
-                    if panel == DocsPanel::Proof && !dark {
+                    if panel == DocsPanel::Proof {
                         session.run("caret.docEnd", &serde_json::json!({})).unwrap();
-                        session.run("text.insert", &serde_json::json!({"text":" The quick brwn fox."})).unwrap();
+                        session.run("text.insert", &serde_json::json!({"text":" The quick brwn fox ran accross the feild. We chekced the weahter and packed supllies for tomorow."})).unwrap();
                     }
                     let action = if panel == DocsPanel::Equation {Action::InsertEquation} else {Action::Panel(panel)};
                     editor.dispatch(Command::Word(action),w,cx);
-                    if panel == DocsPanel::Proof && !dark {
-                        editor.dispatch(Command::Word(Action::Run("review.spelling")),w,cx);
-                    }
                 }
                 if name == "table-format-gridlines" {
                     editor.word_mut().unwrap().session.view.table_gridlines = true;
@@ -1543,6 +1542,10 @@ fn capture_word() -> anyhow::Result<()> {
         })?;
         cx.run_until_parked();
         cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        if panel == Some(DocsPanel::Proof) {
+            cx.run_until_parked();
+            cx.update_window(window.into(), |_, w, cx| w.draw(cx).clear(cx))?;
+        }
         if name.starts_with("table-format")
             || matches!(
                 name,
@@ -1629,6 +1632,20 @@ fn capture_word() -> anyhow::Result<()> {
             } else {
                 format!("{name}.png")
             }))?;
+        if panel == Some(DocsPanel::Proof) {
+            cx.update_window(window.into(), |_, w, cx| {
+                handle.as_ref().unwrap().update(cx, |editor, cx| {
+                    editor.dispatch(Command::Word(Action::Run("review.spelling")), w, cx);
+                });
+                w.draw(cx).clear(cx);
+            })?;
+            cx.capture_screenshot(window.into())?
+                .save(std::path::Path::new(&dir).join(if dark {
+                    "proof-selected-compact.png"
+                } else {
+                    "proof-selected.png"
+                }))?;
+        }
         if matches!(name, "docs" | "docs-dark") {
             cx.update_window(window.into(), |_, w, cx| {
                 handle.unwrap().update(cx, |e, cx| {
@@ -1650,6 +1667,7 @@ fn capture_word() -> anyhow::Result<()> {
 
 #[gpui::test]
 fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
+    let _proofing_guard = proofing_test_lock();
     cx.update(|cx| {
         ::ui::init(cx);
         cx.set_reduce_motion(true);
@@ -1675,12 +1693,20 @@ fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
     };
     draw(&mut view);
     view.simulate_input("The quick brwn fox.");
-    click(&mut view, "word-panel-proof");
-    view.update(|w, cx| {
-        e.update(cx, |s, cx| {
-            s.dispatch(Command::Word(Action::Run("review.spelling")), w, cx)
-        })
+    draw(&mut view);
+    let before = view.update(|_, cx| {
+        let tab = e.read(cx).word().unwrap();
+        (tab.session.sel.clone(), tab.scroll.offset().y)
     });
+    click(&mut view, "word-panel-proof");
+    view.run_until_parked();
+    draw(&mut view);
+    view.update(|_, cx| {
+        let tab = e.read(cx).word().unwrap();
+        assert_eq!((tab.session.sel.clone(), tab.scroll.offset().y), before);
+    });
+    click(&mut view, "word-proof-issue-0");
+    view.run_until_parked();
     draw(&mut view);
     view.update(|_, cx| assert_eq!(e.read(cx).word().unwrap().session.selected_text(), "brwn"));
     click(&mut view, "word-suggestion-0");
@@ -1729,6 +1755,298 @@ fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
                 .contains("Ravi")
         );
         assert_eq!(template.session.merge.rows.len(), 2);
+    });
+}
+
+fn proofing_test_lock() -> std::sync::MutexGuard<'static, ()> {
+    // The cross-window dictionary test changes the same generation used by
+    // each test's in-flight proofing requests.
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn open_proofing_test(
+    cx: &mut TestAppContext,
+    paragraphs: &[&str],
+) -> (Entity<Editor>, VisualTestContext) {
+    use skaf_docs::doc::{Document, Paragraph, para_block};
+
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1300.), px(900.)), |w, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        entity.update(cx, |editor, cx| {
+            let mut doc = Document::new();
+            doc.body = paragraphs
+                .iter()
+                .map(|text| para_block(Paragraph::with_text(*text, Default::default())))
+                .collect();
+            editor.add_word(Default::default(), doc, w, cx);
+            let session = &mut editor.word_mut().unwrap().session;
+            session
+                .run("file.options", &serde_json::json!({"checkSpelling":false}))
+                .unwrap();
+        });
+        editor = Some(entity.clone());
+        Root::new(entity, w, cx)
+    });
+    (
+        editor.unwrap(),
+        VisualTestContext::from_window(window.into(), cx),
+    )
+}
+
+fn draw_proofing_test(view: &mut VisualTestContext) {
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+}
+
+fn click_proofing_test(view: &mut VisualTestContext, id: &'static str) {
+    let position = view
+        .debug_bounds(id)
+        .unwrap_or_else(|| panic!("missing {id}"))
+        .center();
+    view.simulate_click(position, Modifiers::default());
+    draw_proofing_test(view);
+}
+
+fn proofing_panel(view: &mut VisualTestContext, editor: &Entity<Editor>, action: Action) {
+    view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Word(action), w, cx)));
+    draw_proofing_test(view);
+}
+
+#[gpui::test]
+fn proofing_suggestions_stay_with_the_displayed_finding(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+    use skaf_docs::{Selection, doc::Pos};
+
+    let _proofing_guard = proofing_test_lock();
+    let (editor, mut view) = open_proofing_test(cx, &["The quick brwn fox.", "The quik dog."]);
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    let second_row = view.debug_bounds("word-proof-issue-1").unwrap();
+
+    let release_a = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_details()));
+    click_proofing_test(&mut view, "word-proof-issue-0");
+    assert!(view.debug_bounds("word-suggestion-0").is_none());
+    assert_eq!(view.debug_bounds("word-proof-issue-1"), Some(second_row));
+
+    let release_b = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_details()));
+    click_proofing_test(&mut view, "word-proof-issue-1");
+    release_a.try_send(()).unwrap();
+    draw_proofing_test(&mut view);
+    assert!(view.debug_bounds("word-suggestion-0").is_none());
+
+    release_b.try_send(()).unwrap();
+    draw_proofing_test(&mut view);
+    assert!(view.debug_bounds("word-proof-detail").is_some());
+    assert_eq!(view.debug_bounds("word-proof-issue-1"), Some(second_row));
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            assert_eq!(session.selected_text(), "quik");
+            session.set_selection(Selection::caret(Pos::body(0, 12)));
+            cx.notify();
+        });
+    });
+    draw_proofing_test(&mut view);
+    click_proofing_test(&mut view, "word-suggestion-0");
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        let text = session.doc.plain_text(StoryRef::Body);
+        assert!(text.starts_with("The quick brwn fox.\n"));
+        assert!(!text.contains("quik"), "{text:?}");
+    });
+}
+
+#[gpui::test]
+fn proofing_restarts_only_after_the_previous_scan_exits(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+
+    let _proofing_guard = proofing_test_lock();
+    let (editor, mut view) = open_proofing_test(cx, &["The quick brwn fox."]);
+    let release_old = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    proofing_panel(&mut view, &editor, Action::ClosePanel);
+
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            let session = &mut e.word_mut().unwrap().session;
+            session
+                .run("select.text", &serde_json::json!({"text":"brwn"}))
+                .unwrap();
+            session
+                .run("text.insert", &serde_json::json!({"text":"quik"}))
+                .unwrap();
+            cx.notify();
+        });
+    });
+    let release_current = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    // Release the pending worker's gate first. A second worker running in
+    // parallel would now publish while the old one is still held.
+    release_current.try_send(()).unwrap();
+    draw_proofing_test(&mut view);
+    assert!(view.debug_bounds("word-proof-issue-0").is_none());
+
+    release_old.try_send(()).unwrap();
+    draw_proofing_test(&mut view);
+    click_proofing_test(&mut view, "word-proof-issue-0");
+    view.update(|_, cx| {
+        assert_eq!(
+            editor.read(cx).word().unwrap().session.selected_text(),
+            "quik"
+        );
+    });
+}
+
+#[gpui::test]
+fn proofing_refreshes_after_undo_redo_and_dictionary_changes(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+
+    let _proofing_guard = proofing_test_lock();
+    let (editor, mut view) = open_proofing_test(cx, &["The xqzfrumblatq fox.", "The brwn dog."]);
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    click_proofing_test(&mut view, "word-proof-issue-1");
+    click_proofing_test(&mut view, "word-suggestion-0");
+
+    let finish_refresh = |view: &mut VisualTestContext| {
+        draw_proofing_test(view);
+        view.executor().advance_clock(Duration::from_millis(150));
+        draw_proofing_test(view);
+    };
+    let dispatch = |view: &mut VisualTestContext, command| {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(command, w, cx)));
+        finish_refresh(view);
+    };
+    finish_refresh(&mut view);
+    assert!(view.debug_bounds("word-proof-issue-0").is_some());
+    assert!(view.debug_bounds("word-proof-issue-1").is_none());
+
+    dispatch(&mut view, Command::Undo);
+    assert!(view.debug_bounds("word-proof-issue-1").is_some());
+    dispatch(&mut view, Command::Redo);
+    assert!(view.debug_bounds("word-proof-issue-0").is_some());
+    assert!(view.debug_bounds("word-proof-issue-1").is_none());
+
+    // Model a dictionary change from outside this editor window. Use a word
+    // unique to this test because ignored words are shared across windows.
+    skaf_docs::Session::new(skaf_docs::doc::Document::new())
+        .run(
+            "review.ignoreAll",
+            &serde_json::json!({"word":"xqzfrumblatq"}),
+        )
+        .unwrap();
+    view.executor().advance_clock(Duration::from_millis(500));
+    finish_refresh(&mut view);
+    assert!(view.debug_bounds("word-proof-status").is_some());
+    assert!(view.debug_bounds("word-proof-issue-0").is_none());
+    assert!(view.debug_bounds("word-proof-next").is_none());
+}
+
+#[gpui::test]
+fn proofing_next_distinguishes_grammar_findings_at_the_same_range(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+
+    let _proofing_guard = proofing_test_lock();
+    let (editor, mut view) = open_proofing_test(cx, &["a apple."]);
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    click_proofing_test(&mut view, "word-proof-issue-0");
+    click_proofing_test(&mut view, "word-proof-next");
+    view.update(|_, cx| {
+        assert_eq!(editor.read(cx).word().unwrap().session.selected_text(), "a");
+    });
+    click_proofing_test(&mut view, "word-suggestion-0");
+    view.update(|_, cx| {
+        assert_eq!(
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session
+                .doc
+                .plain_text(StoryRef::Body),
+            "an apple."
+        );
+    });
+}
+
+#[gpui::test]
+fn proofing_f7_shows_and_replaces_an_issue_beyond_the_list(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+    use skaf_docs::{Selection, doc::Pos};
+
+    let _proofing_guard = proofing_test_lock();
+    let text = format!("{}The quik dog.", "The brwn fox. ".repeat(500));
+    let tail = text.rfind("quik").unwrap();
+    let (editor, mut view) = open_proofing_test(cx, &[&text]);
+    let release = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    view.update(|_, cx| {
+        editor.update(cx, |e, cx| {
+            e.word()
+                .unwrap()
+                .scroll
+                .set_offset(point(px(0.), px(-300.)));
+            cx.notify();
+        });
+    });
+    draw_proofing_test(&mut view);
+    let snapshot = view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        (tab.session.sel.clone(), tab.scroll.offset().y)
+    });
+    assert!(snapshot.1 < px(0.));
+    release.try_send(()).unwrap();
+    draw_proofing_test(&mut view);
+    view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        assert_eq!((tab.session.sel.clone(), tab.scroll.offset().y), snapshot);
+    });
+    let go_to_tail = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |e, cx| {
+                e.word_mut()
+                    .unwrap()
+                    .session
+                    .set_selection(Selection::caret(Pos::body(0, tail)));
+                cx.notify();
+            });
+        });
+        proofing_panel(view, &editor, Action::Run("review.spelling"));
+    };
+    go_to_tail(&mut view);
+    view.update(|_, cx| {
+        assert_eq!(
+            editor.read(cx).word().unwrap().session.selected_text(),
+            "quik"
+        );
+    });
+    click_proofing_test(&mut view, "word-proof-next");
+    view.update(|_, cx| {
+        assert_eq!(
+            editor.read(cx).word().unwrap().session.selected_text(),
+            "brwn"
+        );
+    });
+    go_to_tail(&mut view);
+    click_proofing_test(&mut view, "word-suggestion-0");
+    view.update(|_, cx| {
+        let text = editor
+            .read(cx)
+            .word()
+            .unwrap()
+            .session
+            .doc
+            .plain_text(StoryRef::Body);
+        assert!(!text.contains("quik"));
+        assert!(text.ends_with(" dog."));
+        assert_eq!(text.matches("brwn").count(), 500);
     });
 }
 

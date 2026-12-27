@@ -409,6 +409,7 @@ impl Editor {
     }
 
     pub(crate) fn word_body(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        self.sync_word_proof(cx);
         let c = self.colors();
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);

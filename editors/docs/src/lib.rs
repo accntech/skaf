@@ -46,7 +46,7 @@ pub use skaf_docs_engine::{
         para::selection_para,
         review::{
             ChangeSummary, change_summary, comment_anchor_ranges, comment_list,
-            comment_range_at_caret, discussion_root, local_display_date,
+            comment_range_at_caret, discussion_root, local_display_date, proofing,
         },
         table::selected_cells,
         table_draw, table_mouse, table_resize,

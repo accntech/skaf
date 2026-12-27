@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::ops::Range;
 
-use document::para::OBJ;
+use document::{para::OBJ, styles::StyleSheet};
 use proof::{Issue, IssueKind, Options, ProofLang};
 
 use super::{CharProps, Document, ParaEnv, Paragraph, ResolvedChar};
@@ -26,9 +26,14 @@ impl ProofRun {
 /// Get the paragraph's runs after applying the same character styles as layout.
 /// For a table cell, pass its table style's character properties.
 pub fn proof_runs(doc: &Document, p: &Paragraph, table: Option<&CharProps>) -> Vec<ProofRun> {
+    proof_runs_in(&doc.styles, p, table)
+}
+
+/// Resolve proofing runs with shared styles from a document snapshot.
+pub fn proof_runs_in(styles: &StyleSheet, p: &Paragraph, table: Option<&CharProps>) -> Vec<ProofRun> {
     p.run_ranges()
         .map(|(range, direct)| {
-            let props = doc.styles.resolve_char_in(p.props.style.as_deref(), table, direct);
+            let props = styles.resolve_char_in(p.props.style.as_deref(), table, direct);
             ProofRun::of(range, &props)
         })
         .collect()
@@ -108,9 +113,14 @@ impl Unchecked {
 
 /// Detect list membership using direct numbering first and paragraph styles as fallback.
 pub fn is_list_item(doc: &Document, p: &Paragraph) -> bool {
+    is_list_item_in(&doc.styles, p)
+}
+
+/// Detect list membership with shared styles from a document snapshot.
+pub fn is_list_item_in(styles: &StyleSheet, p: &Paragraph) -> bool {
     let numbering = match p.props.numbering {
         Some(direct) => Some(direct),
-        None => doc.styles.resolve_para(&p.props).numbering,
+        None => styles.resolve_para(&p.props).numbering,
     };
     numbering.is_some_and(|numbering| numbering.num() != 0)
 }

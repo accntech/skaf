@@ -1,13 +1,160 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::ops::ControlFlow;
+use std::sync::Arc;
 
+use document::{Block, Blocks, PARA_WALK_DEPTH, Paragraph, Path, count_chars, count_chars_no_spaces, count_words, styles::StyleSheet};
 use layout::Placed;
-use layout::para::{is_list_item, paragraph_issues, proof_runs};
-use document::{Block, Document, PARA_WALK_DEPTH, Paragraph, Path, count_chars, count_chars_no_spaces, count_words};
+use layout::para::{is_list_item_in, paragraph_issues, proof_runs_in};
 use proof::{Issue, IssueKind, Options, ProofLang, suggest_in};
 
 use super::{CmdError, CmdResult, Pos, Selection, Session, StoryRef, Value, json, p, pos_json};
+
+pub use proof::IssueKind as ProofKind;
+
+/// The live inputs that determine the findings in the current story.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProofKey {
+    pub story: StoryRef,
+    document: u64,
+    revision: u64,
+    options: Options,
+    dictionary: u64,
+}
+
+impl ProofKey {
+    pub fn current(session: &Session) -> Self {
+        Self {
+            story: session.story(),
+            document: session.document_id(),
+            revision: session.rev(),
+            options: session.prefs.spelling(),
+            dictionary: proof::dictionary_generation(),
+        }
+    }
+}
+
+/// A finding's identity within one set of proofing inputs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProofIssueId {
+    pub path: Arc<Path>,
+    pub start: usize,
+    pub end: usize,
+    pub kind: ProofKind,
+    pub occurrence: usize,
+}
+
+impl ProofIssueId {
+    fn new(path: Arc<Path>, issue: &Issue, occurrence: usize) -> Self {
+        Self { path, start: issue.start, end: issue.end, kind: issue.kind, occurrence }
+    }
+
+    fn matches(&self, issue: &Issue) -> bool {
+        (self.start, self.end, self.kind) == (issue.start, issue.end, issue.kind)
+    }
+
+    pub fn selection(&self, story: StoryRef) -> Selection {
+        Selection::new(Pos::new(story, (*self.path).clone(), self.start), Pos::new(story, (*self.path).clone(), self.end))
+    }
+}
+
+#[derive(Debug)]
+pub struct ProofReport {
+    pub issues: Vec<ProofIssueId>,
+    pub more: bool,
+}
+
+enum ProofSource {
+    Story(Blocks),
+    Paragraph { path: Arc<Path>, block: Arc<Block> },
+}
+
+/// The immutable story roots or a single paragraph needed by a background job.
+pub struct ProofSnapshot {
+    key: ProofKey,
+    styles: Arc<StyleSheet>,
+    source: ProofSource,
+}
+
+impl ProofSnapshot {
+    pub fn new(session: &Session, key: ProofKey) -> Option<Self> {
+        if key != ProofKey::current(session) {
+            return None;
+        }
+        let source = ProofSource::Story(session.doc.story(key.story).cloned().unwrap_or_default());
+        Some(Self { key, styles: session.doc.styles.clone(), source })
+    }
+
+    pub fn for_issue(session: &Session, key: ProofKey, issue: &ProofIssueId) -> Option<Self> {
+        if key != ProofKey::current(session) || !valid_path(&issue.path) {
+            return None;
+        }
+        let block = session.doc.container(key.story, &issue.path)?.get(issue.path.last())?.clone();
+        let source = ProofSource::Paragraph { path: issue.path.clone(), block };
+        Some(Self { key, styles: session.doc.styles.clone(), source })
+    }
+
+    /// Read findings in source order. Return no report when cancelled or superseded by a dictionary change.
+    pub fn scan(&self, cancelled: impl Fn() -> bool) -> Option<ProofReport> {
+        const LIMIT: usize = 500;
+        let ProofSource::Story(blocks) = &self.source else { return None };
+        let checker = Checker { styles: &self.styles, options: self.key.options };
+        let mut report = ProofReport { issues: Vec::new(), more: false };
+        let outcome = visit_paragraphs(blocks, &mut Path::default(), &[], &|| cancelled().then_some(true), &mut |path, para| {
+            let mut range = None;
+            let mut spelling = 0;
+            let mut grammar = 0;
+            let mut shared_path = None;
+            for issue in checker.check(para) {
+                if report.issues.len() == LIMIT {
+                    report.more = true;
+                    return ControlFlow::Break(false);
+                }
+                if range != Some((issue.start, issue.end)) {
+                    range = Some((issue.start, issue.end));
+                    spelling = 0;
+                    grammar = 0;
+                }
+                let occurrence = match issue.kind {
+                    IssueKind::Spelling => &mut spelling,
+                    IssueKind::Grammar => &mut grammar,
+                };
+                let path = shared_path.get_or_insert_with(|| Arc::new(path.clone()));
+                report.issues.push(ProofIssueId::new(path.clone(), &issue, *occurrence));
+                *occurrence += 1;
+            }
+            ControlFlow::Continue(())
+        });
+        (outcome != ControlFlow::Break(true) && !cancelled() && proof::dictionary_generation() == self.key.dictionary).then_some(report)
+    }
+
+    /// Describe one exact finding in the snapshot.
+    pub fn details(&self, id: &ProofIssueId) -> Option<Value> {
+        if proof::dictionary_generation() != self.key.dictionary || !valid_path(&id.path) {
+            return None;
+        }
+        let para = match &self.source {
+            ProofSource::Story(blocks) => paragraph_in(blocks, &id.path)?,
+            ProofSource::Paragraph { path, block } if *path == id.path => block.as_para()?,
+            ProofSource::Paragraph { .. } => return None,
+        };
+        let checker = Checker { styles: &self.styles, options: self.key.options };
+        let issue = checker.exact(para, id)?;
+        let details = describe_issue(para, &issue, &id.selection(self.key.story), None);
+        (proof::dictionary_generation() == self.key.dictionary).then_some(details)
+    }
+}
+
+fn valid_path(path: &Path) -> bool {
+    !path.0.is_empty() && path.depth() <= PARA_WALK_DEPTH && path.parent().len().is_multiple_of(3)
+}
+
+fn paragraph_in<'a>(mut blocks: &'a [Arc<Block>], path: &Path) -> Option<&'a Paragraph> {
+    for &[table, row, cell] in path.parent().as_chunks::<3>().0 {
+        blocks = &blocks.get(table as usize)?.as_table()?.rows.get(row as usize)?.cells.get(cell as usize)?.blocks;
+    }
+    blocks.get(path.last())?.as_para()
+}
 
 #[derive(Default)]
 struct TextCounts {
@@ -67,27 +214,30 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
 }
 
 struct Checker<'a> {
-    doc: &'a Document,
+    styles: &'a StyleSheet,
     options: Options,
 }
 
 impl<'a> Checker<'a> {
     fn new(session: &'a Session) -> Self {
-        Self { doc: &session.doc, options: session.prefs.spelling() }
+        Self { styles: &session.doc.styles, options: session.prefs.spelling() }
     }
 
     fn check(&self, para: &Paragraph) -> Vec<Issue> {
-        let runs = proof_runs(self.doc, para, None);
-        paragraph_issues(para, &runs, &self.options, true, is_list_item(self.doc, para))
+        let runs = proof_runs_in(self.styles, para, None);
+        paragraph_issues(para, &runs, &self.options, true, is_list_item_in(self.styles, para))
     }
 
-    fn at(&self, pos: &Pos, exact: Option<(usize, usize)>) -> Option<(&'a Paragraph, Issue)> {
-        let para = self.doc.para_at(pos)?;
+    fn exact(&self, para: &Paragraph, id: &ProofIssueId) -> Option<Issue> {
+        self.check(para).into_iter().filter(|issue| id.matches(issue)).nth(id.occurrence)
+    }
+
+    fn at(&self, para: &Paragraph, pos: &Pos, exact: Option<(usize, usize)>) -> Option<Issue> {
         let issues = self.check(para);
         let index = exact
             .and_then(|range| issues.iter().position(|issue| (issue.start, issue.end) == range))
             .or_else(|| issues.iter().position(|issue| (issue.start..=issue.end).contains(&pos.off)))?;
-        Some((para, issues.into_iter().nth(index)?))
+        issues.into_iter().nth(index)
     }
 }
 
@@ -101,7 +251,7 @@ fn issue_selection(story: StoryRef, path: &Path, issue: &Issue) -> Selection {
 }
 
 pub(super) fn issue_at(s: &Session, at: &Pos) -> Option<(Pos, Pos, Issue)> {
-    let (_, issue) = Checker::new(s).at(at, selected_range(s, at))?;
+    let issue = Checker::new(s).at(s.doc.para_at(at)?, at, selected_range(s, at))?;
     let sel = issue_selection(at.story, &at.path, &issue);
     Some((sel.drag.start, sel.drag.end, issue))
 }
@@ -113,27 +263,21 @@ fn issue_context(text: &str, start: usize, end: usize) -> (String, String) {
     let before_raw = text.get(..start).unwrap_or_default();
     let after_raw = text.get(end..).unwrap_or_default();
 
-    let before = {
-        let chars: Vec<(usize, char)> = before_raw.char_indices().collect();
-        if chars.len() <= MAX_SIDE_CHARS {
-            before_raw.replace(['\n', '\r', '\t'], " ")
-        } else {
-            let cut = chars[chars.len() - MAX_SIDE_CHARS].0;
+    let before = match before_raw.char_indices().rev().nth(MAX_SIDE_CHARS - 1) {
+        Some((cut, _)) if cut > 0 => {
             let slice = &before_raw[cut..];
             let trimmed = slice.find(char::is_whitespace).map_or(slice, |ws| &slice[ws..]).trim_start();
             format!("…{}", trimmed.replace(['\n', '\r', '\t'], " "))
         }
+        _ => before_raw.replace(['\n', '\r', '\t'], " "),
     };
-    let after = {
-        let chars: Vec<(usize, char)> = after_raw.char_indices().collect();
-        if chars.len() <= MAX_SIDE_CHARS {
-            after_raw.replace(['\n', '\r', '\t'], " ")
-        } else {
-            let cut = chars[MAX_SIDE_CHARS].0;
+    let after = match after_raw.char_indices().nth(MAX_SIDE_CHARS) {
+        Some((cut, _)) => {
             let slice = &after_raw[..cut];
             let trimmed = slice.rfind(char::is_whitespace).map_or(slice, |ws| &slice[..ws]).trim_end();
             format!("{}…", trimmed.replace(['\n', '\r', '\t'], " "))
         }
+        None => after_raw.replace(['\n', '\r', '\t'], " "),
     };
     (before, after)
 }
@@ -169,6 +313,7 @@ fn visit_paragraphs<'a, T>(
     blocks: &'a [std::sync::Arc<Block>],
     path: &mut Path,
     after: &[u32],
+    stop: &impl Fn() -> Option<T>,
     visit: &mut impl FnMut(&Path, &'a Paragraph) -> ControlFlow<T>,
 ) -> ControlFlow<T> {
     let depth = path.0.len();
@@ -178,6 +323,9 @@ fn visit_paragraphs<'a, T>(
 
     let skip = after.first().copied().unwrap_or_default() as usize;
     for (index, block) in blocks.iter().enumerate().skip(skip) {
+        if let Some(result) = stop() {
+            return ControlFlow::Break(result);
+        }
         path.0.push(index as u32);
         let tail = if index == skip && !after.is_empty() { &after[1..] } else { &[] };
         match block.as_ref() {
@@ -186,11 +334,17 @@ fn visit_paragraphs<'a, T>(
             Block::Grid(table) => {
                 let first_row = tail.first().copied().unwrap_or_default() as usize;
                 for (r, row) in table.rows.iter().enumerate().skip(first_row) {
+                    if let Some(result) = stop() {
+                        return ControlFlow::Break(result);
+                    }
                     let first_col = if r == first_row { tail.get(1).copied().unwrap_or_default() as usize } else { 0 };
                     for (c, cell) in row.cells.iter().enumerate().skip(first_col) {
+                        if let Some(result) = stop() {
+                            return ControlFlow::Break(result);
+                        }
                         path.0.extend([r as u32, c as u32]);
                         let cell_bound = if r == first_row && c == first_col { tail.get(2..).unwrap_or_default() } else { &[] };
-                        visit_paragraphs(&cell.blocks, path, cell_bound, visit)?;
+                        visit_paragraphs(&cell.blocks, path, cell_bound, stop, visit)?;
                         path.0.truncate(depth + 1);
                     }
                 }
@@ -201,10 +355,18 @@ fn visit_paragraphs<'a, T>(
     ControlFlow::Continue(())
 }
 
-fn find_next(s: &Session, wrap: bool) -> Option<(Selection, Value)> {
-    let caret = (&s.sel.drag.start).max(&s.sel.drag.end);
+fn find_next(s: &Session, selection: &Selection, wrap: bool) -> Option<(Selection, ProofIssueId, Value)> {
+    let caret = (&selection.drag.start).max(&selection.drag.end);
     let checker = Checker::new(s);
     let story = s.doc.story(caret.story)?;
+    // Eligibility depends on the start offset, so F7 always takes the first
+    // occurrence among findings with the same range and kind.
+    let describe = |path: &Path, para: &Paragraph, issue: &Issue| {
+        let id = ProofIssueId::new(Arc::new(path.clone()), issue, 0);
+        let selection = id.selection(caret.story);
+        let result = describe_issue(para, issue, &selection, None);
+        (selection, id, result)
+    };
     let mut from_caret = None;
     if !caret.path.0.is_empty()
         && caret.path.depth() <= PARA_WALK_DEPTH
@@ -213,9 +375,7 @@ fn find_next(s: &Session, wrap: bool) -> Option<(Selection, Value)> {
         let mut first = None;
         for issue in checker.check(para) {
             if issue.start >= caret.off {
-                let selected = issue_selection(caret.story, &caret.path, &issue);
-                let result = describe_issue(para, &issue, &selected, None);
-                return Some((selected, result));
+                return Some(describe(&caret.path, para, &issue));
             }
             if wrap && first.is_none() {
                 first = Some(issue);
@@ -228,27 +388,23 @@ fn find_next(s: &Session, wrap: bool) -> Option<(Selection, Value)> {
     let mut path = Path(Vec::new());
     let mut first_issue = |path: &Path, para: &'_ Paragraph| {
         if let Some(issue) = checker.check(para).into_iter().next() {
-            let selected = issue_selection(caret.story, path, &issue);
-            let result = describe_issue(para, &issue, &selected, None);
-            ControlFlow::Break(Some((selected, result)))
+            ControlFlow::Break(Some(describe(path, para, &issue)))
         } else {
             ControlFlow::Continue(())
         }
     };
-    if let ControlFlow::Break(found) = visit_paragraphs(story, &mut path, after, &mut first_issue) {
+    if let ControlFlow::Break(found) = visit_paragraphs(story, &mut path, after, &|| None, &mut first_issue) {
         return found;
     }
     if wrap && let Some((para, earlier)) = from_caret {
         let mut before_caret = |path: &Path, para: &Paragraph| {
             if path >= &caret.path { ControlFlow::Break(None) } else { first_issue(path, para) }
         };
-        if let ControlFlow::Break(Some(found)) = visit_paragraphs(story, &mut path, &[], &mut before_caret) {
+        if let ControlFlow::Break(Some(found)) = visit_paragraphs(story, &mut path, &[], &|| None, &mut before_caret) {
             return Some(found);
         }
         if let Some(issue) = earlier {
-            let selected = issue_selection(caret.story, &caret.path, &issue);
-            let result = describe_issue(para, &issue, &selected, None);
-            return Some((selected, result));
+            return Some(describe(&caret.path, para, &issue));
         }
     }
     None
@@ -263,14 +419,10 @@ fn issue_progress(s: &Session, target: &Selection) -> (Option<usize>, usize, boo
     let mut index = None;
     let mut total = 0usize;
     let mut capped = false;
-    let _ = visit_paragraphs(story, &mut Path::default(), &[], &mut |path, para| {
+    let _ = visit_paragraphs(story, &mut Path::default(), &[], &|| None, &mut |path, para| {
         for issue in checker.check(para) {
             total += 1;
-            if index.is_none()
-                && path == &target.drag.start.path
-                && issue.start == target.drag.start.off
-                && issue.end == target.drag.end.off
-            {
+            if index.is_none() && path == &target.drag.start.path && issue.start == target.drag.start.off && issue.end == target.drag.end.off {
                 index = Some(total);
             }
             if total == COUNT_LIMIT {
@@ -284,7 +436,11 @@ fn issue_progress(s: &Session, target: &Selection) -> (Option<usize>, usize, boo
 }
 
 pub(super) fn next_issue(s: &mut Session, v: &Value) -> CmdResult {
-    if let Some((selection, mut result)) = find_next(s, p::bool(v, "wrap").unwrap_or(true)) {
+    Ok(advance(s, v, None).0)
+}
+
+fn advance(s: &mut Session, v: &Value, from: Option<&Selection>) -> (Value, Option<ProofIssueId>) {
+    if let Some((selection, id, mut result)) = find_next(s, from.unwrap_or(&s.sel), p::bool(v, "wrap").unwrap_or(true)) {
         let (index, total, capped) = issue_progress(s, &selection);
         if let Some(obj) = result.as_object_mut() {
             if let Some(index) = index {
@@ -296,10 +452,74 @@ pub(super) fn next_issue(s: &mut Session, v: &Value) -> CmdResult {
             }
         }
         s.sel = selection;
-        return Ok(result);
+        return (result, Some(id));
     }
     s.status = "Finished checking spelling and grammar.".into();
-    Ok(json!({"done": true}))
+    (json!({"done": true}), None)
+}
+
+/// Run the F7 command and retain the exact finding for the desktop inspector.
+pub fn run_next(s: &mut Session, params: &Value, from: Option<&ProofIssueId>) -> Result<(Value, Option<ProofIssueId>), CmdError> {
+    let mut selection = None;
+    if let Some(from) = from {
+        let key = ProofKey::current(s);
+        if exact_finding(s, key, from).is_none() {
+            return Ok((json!({"stale": true}), None));
+        }
+        selection = Some(from.selection(key.story));
+    }
+    let mut found = None;
+    let result = s.run_prepared_edit("review.spelling", params, |s| {
+        let (result, id) = advance(s, params, selection.as_ref());
+        found = id;
+        Ok(result)
+    })?;
+    Ok((result, found))
+}
+
+fn exact_finding(s: &Session, key: ProofKey, id: &ProofIssueId) -> Option<()> {
+    if key != ProofKey::current(s) || !valid_path(&id.path) {
+        return None;
+    }
+    let para = s.doc.para(key.story, &id.path)?;
+    Checker::new(s).exact(para, id)?;
+    (key == ProofKey::current(s)).then_some(())
+}
+
+fn original_matches(s: &Session, key: ProofKey, id: &ProofIssueId, original: &str) -> bool {
+    valid_path(&id.path) && s.doc.para(key.story, &id.path).and_then(|para| para.text.get(id.start..id.end)) == Some(original)
+}
+
+/// Replace the displayed finding as one normal editing transaction.
+pub fn apply_suggestion(s: &mut Session, key: ProofKey, id: &ProofIssueId, original: &str, replacement: &str) -> CmdResult {
+    if !original_matches(s, key, id, original) || exact_finding(s, key, id).is_none() {
+        return Ok(json!({"stale": true}));
+    }
+    // The transaction checks protection and captures undo using its entry selection.
+    let target = id.selection(key.story);
+    let previous = std::mem::replace(&mut s.sel, target.clone());
+    let mut invalidated = false;
+    let result = s.run_prepared_edit("review.applySuggestion", &json!({"text": replacement, "displayedFinding": true}), |s| {
+        if key != ProofKey::current(s) || !original_matches(s, key, id, original) || s.sel != target {
+            invalidated = true;
+            return Err(CmdError::Failed("The proofing finding has changed.".into()));
+        }
+        crate::cmd::type_text(s, replacement)?;
+        crate::cmd::sel_result(s)
+    });
+    if result.is_err() {
+        s.set_selection(previous);
+    }
+    if invalidated { Ok(json!({"stale": true})) } else { result }
+}
+
+/// Apply a dictionary action to the displayed spelling finding.
+pub fn apply_dictionary(s: &mut Session, key: ProofKey, id: &ProofIssueId, original: &str, save: bool) -> CmdResult {
+    if id.kind != IssueKind::Spelling || !original_matches(s, key, id, original) || exact_finding(s, key, id).is_none() {
+        return Ok(json!({"stale": true}));
+    }
+    let command = if save { "review.addToDictionary" } else { "review.ignoreAll" };
+    s.run(command, &json!({"word": original}))
 }
 
 pub(super) fn all_issues(s: &mut Session, _: &Value) -> CmdResult {
@@ -308,7 +528,7 @@ pub(super) fn all_issues(s: &mut Session, _: &Value) -> CmdResult {
     if let Some(body) = s.doc.story(StoryRef::Body) {
         let checker = Checker::new(s);
         let mut cache = HashMap::new();
-        let _ = visit_paragraphs(body, &mut Path::default(), &[], &mut |path, para| {
+        let _ = visit_paragraphs(body, &mut Path::default(), &[], &|| None, &mut |path, para| {
             for issue in checker.check(para) {
                 let selected = issue_selection(StoryRef::Body, path, &issue);
                 results.push(describe_issue(para, &issue, &selected, Some(&mut cache)));
@@ -326,7 +546,10 @@ pub(super) fn suggestions(s: &mut Session, v: &Value) -> CmdResult {
     let explicit = v.get("pos").and_then(crate::cmd::parse_pos);
     let pos = explicit.as_ref().unwrap_or(&s.sel.drag.end);
     let exact = if explicit.is_none() { selected_range(s, pos) } else { None };
-    let Some((para, issue)) = Checker::new(s).at(pos, exact) else {
+    let Some(para) = s.doc.para_at(pos) else {
+        return Ok(Value::Null);
+    };
+    let Some(issue) = Checker::new(s).at(para, pos, exact) else {
         return Ok(Value::Null);
     };
     let selected = issue_selection(pos.story, &pos.path, &issue);
@@ -418,7 +641,7 @@ mod tests {
     use super::*;
     use std::sync::Arc;
 
-    use document::{Table, para_block};
+    use document::{Document, Table, para_block};
 
     #[test]
     fn thesaurus_links_senses_in_both_directions_without_duplicates() {
@@ -471,5 +694,112 @@ mod tests {
         assert_eq!(second["text"], "mispeled");
         assert_eq!(second["index"], 2);
         assert_eq!(second["total"], 2);
+    }
+
+    #[test]
+    fn background_proofing_distinguishes_two_grammar_findings_at_the_same_range() {
+        let mut session = Session::new(Document::from_text("a apple."));
+        let key = ProofKey::current(&session);
+        let snapshot = ProofSnapshot::new(&session, key).unwrap();
+        let report = snapshot.scan(|| false).unwrap();
+        let ids: Vec<_> = report.issues.iter().filter(|id| (id.start, id.end, id.kind) == (0, 1, ProofKind::Grammar)).collect();
+        assert_eq!(ids.len(), 2);
+        assert_eq!((ids[0].occurrence, ids[1].occurrence), (0, 1));
+        assert_eq!(snapshot.details(ids[0]).unwrap()["suggestions"][0], "A");
+        assert_eq!(ProofSnapshot::for_issue(&session, key, ids[1]).unwrap().details(ids[1]).unwrap()["suggestions"][0], "an");
+        let (result, chosen) = run_next(&mut session, &json!({}), None).unwrap();
+        assert_eq!(chosen.as_ref(), Some(ids[0]));
+        assert_eq!(result["suggestions"][0], "A");
+    }
+
+    #[test]
+    fn background_proofing_caps_results_and_cancels_during_a_clean_story() {
+        for count in [499, 500, 501] {
+            let session = Session::new(Document::from_text(&"A brwn fox.\n".repeat(count)));
+            let report = ProofSnapshot::new(&session, ProofKey::current(&session)).unwrap().scan(|| false).unwrap();
+            assert_eq!(report.issues.len(), count.min(500));
+            assert_eq!(report.more, count > 500);
+            for (index, issue) in report.issues.iter().enumerate() {
+                assert_eq!(*issue.path, Path(vec![index as u32]));
+            }
+        }
+        let session = Session::new(Document::from_text(&"A brown fox.\n".repeat(100)));
+        let snapshot = ProofSnapshot::new(&session, ProofKey::current(&session)).unwrap();
+        let visited = std::cell::Cell::new(0);
+        assert!(
+            snapshot
+                .scan(|| {
+                    visited.set(visited.get() + 1);
+                    visited.get() >= 10
+                })
+                .is_none()
+        );
+        assert!(visited.get() < 20);
+        assert!(snapshot.scan(|| false).unwrap().issues.is_empty());
+    }
+
+    #[test]
+    fn background_proofing_checks_only_the_active_story_including_nested_cells() {
+        let mut document = Document::from_text("A brwn fox.");
+        let mut inner = Table::new(1, 1, 100.0);
+        inner.rows[0].cells[0].blocks = vec![para_block(Paragraph::with_text("A blak cat.", Default::default()))];
+        let mut outer = Table::new(1, 1, 200.0);
+        outer.rows[0].cells[0].blocks = vec![Arc::new(Block::Grid(inner))];
+        let story = StoryRef::part(document.add_part(document::PartKind::Header, vec![Arc::new(Block::Grid(outer))]));
+        let mut session = Session::new(document);
+        session.set_selection(Selection::caret(Pos::new(story, Path(vec![0, 0, 0, 0, 0, 0, 0]), 0)));
+        let selection = session.sel.clone();
+        let doc = session.doc.clone();
+        let snapshot = ProofSnapshot::new(&session, ProofKey::current(&session)).unwrap();
+        let report = snapshot.scan(|| false).unwrap();
+        assert_eq!(report.issues.len(), 1);
+        assert_eq!(*report.issues[0].path, selection.drag.start.path);
+        assert_eq!(snapshot.details(&report.issues[0]).unwrap()["text"], "blak");
+        assert_eq!(session.sel, selection);
+        assert_eq!(session.doc, doc);
+    }
+
+    #[test]
+    fn background_proofing_reports_no_issues_when_the_story_has_no_blocks() {
+        let mut session = Session::new(Document::from_text("A brwn fox."));
+        session.set_selection(Selection::caret(Pos::new(StoryRef::part(10), Path(vec![0]), 0)));
+        let snapshot = ProofSnapshot::new(&session, ProofKey::current(&session)).unwrap();
+        let report = snapshot.scan(|| false).unwrap();
+        assert!(report.issues.is_empty());
+        assert!(!report.more);
+    }
+
+    #[test]
+    fn displayed_correction_targets_its_original_range_after_caret_movement() {
+        let mut session = Session::new(Document::from_text("A brwn fox.\nA blak cat."));
+        let key = ProofKey::current(&session);
+        let report = ProofSnapshot::new(&session, key).unwrap().scan(|| false).unwrap();
+        let id = &report.issues[0];
+        session.set_selection(Selection::caret(Pos::body(1, 3)));
+        apply_suggestion(&mut session, key, id, "brwn", "brown").unwrap();
+        assert_eq!(session.doc.plain_text(StoryRef::Body), "A brown fox.\nA blak cat.");
+        let selection = session.sel.clone();
+        assert_eq!(apply_suggestion(&mut session, key, id, "brwn", "blue").unwrap()["stale"], true);
+        assert_eq!(session.sel, selection);
+        session.run("edit.undo", &json!({})).unwrap();
+        assert_eq!(session.doc.plain_text(StoryRef::Body), "A brwn fox.\nA blak cat.");
+    }
+
+    #[test]
+    fn displayed_correction_obeys_protection_at_the_target() {
+        let mut session = Session::new(Document::from_text("A brwn fox.\nA blak cat."));
+        session.set_selection(Selection::new(Pos::body(1, 0), Pos::body(1, 11)));
+        session.run("review.restrict", &json!({"exception": "add"})).unwrap();
+        session.run("review.restrict", &json!({"mode": "readOnly"})).unwrap();
+        session.set_selection(Selection::caret(Pos::body(1, 3)));
+        let selection = session.sel.clone();
+        let key = ProofKey::current(&session);
+        let report = ProofSnapshot::new(&session, key).unwrap().scan(|| false).unwrap();
+        assert!(matches!(apply_suggestion(&mut session, key, &report.issues[0], "brwn", "brown"), Err(CmdError::Disabled(_))));
+        assert_eq!(session.sel, selection);
+        assert_eq!(session.doc.plain_text(StoryRef::Body), "A brwn fox.\nA blak cat.");
+        session.set_selection(Selection::caret(Pos::body(0, 3)));
+        apply_suggestion(&mut session, key, &report.issues[1], "blak", "black").unwrap();
+        assert_eq!(session.doc.plain_text(StoryRef::Body), "A brwn fox.\nA black cat.");
     }
 }

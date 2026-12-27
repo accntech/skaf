@@ -39,7 +39,7 @@ pub use self::{
     grid::{Exclusion, Grid, is_east_asian},
     model::{CellText, ClKind, Cluster, Enclosed, Glyph, Label, LabelRun, Line, LineEnd, PARA_MARK_WIDTH, ParaEnv, RubyLayout, StyleRun, VisCl},
     paragraph::layout_para,
-    proof::{ProofRun, is_list_item, paragraph_issues, proof_runs, proof_text},
+    proof::{ProofRun, is_list_item, is_list_item_in, paragraph_issues, proof_runs, proof_runs_in, proof_text},
 };
 pub(crate) use self::{
     builder::{cluster_face, draws_all, left_out},
