@@ -459,7 +459,7 @@ impl Setup {
         }
         if compact {
             content = content.child(if self.show_preview {
-                self.preview(&controls, layout)
+                self.preview(&controls, layout, window)
             } else {
                 controls.settings()
             });
@@ -471,7 +471,7 @@ impl Setup {
                     .min_h_0()
                     .gap(px(24.))
                     .child(controls.settings())
-                    .child(self.preview(&controls, layout)),
+                    .child(self.preview(&controls, layout, window)),
             );
         }
         let validation = self.validation(cx);

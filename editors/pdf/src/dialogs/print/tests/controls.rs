@@ -456,7 +456,8 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
         );
     });
 
-    // Continuous scroll advances to the next sheet as you scroll down.
+    // Continuous scroll advances to the next sheet as you scroll down,
+    // and the thumbnail sidebar follows into view when reaching distant sides.
     let pan_center = view.debug_bounds("print-pan").unwrap().center();
     view.simulate_event(gpui::ScrollEvent {
         position: pan_center,
@@ -471,13 +472,43 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
         assert!(s.index >= 1);
     });
 
+    // Scroll all the way to the last side: sidebar follows so side 6 is scrolled into view.
+    view.simulate_event(gpui::ScrollEvent {
+        position: pan_center,
+        delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-4000.))),
+        touch_phase: gpui::TouchPhase::Moved,
+        ..Default::default()
+    });
+    settle(&mut view);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.index, 5);
+        assert!(s.thumbs_scroll.offset().y < px(0.));
+    });
+
+    // Clicking a thumbnail in the sidebar scrolls the main preview back to that side.
+    click(&mut view, "print-thumb-2");
+    settle(&mut view);
+    let side_2_y = view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.index, 2);
+        s.preview_scroll.offset().y
+    });
+    click(&mut view, "print-thumb-5");
+    settle(&mut view);
+    view.update(|_, cx| {
+        let s = setup(editor.read(cx));
+        assert_eq!(s.index, 5);
+        assert!(s.preview_scroll.offset().y < side_2_y);
+    });
+
     // Switching off continuous scroll turns single-side gesture flipping on.
     click(&mut view, "print-continuous");
     draw(&mut view);
     view.update(|_, cx| assert!(!setup(editor.read(cx)).continuous));
     view.simulate_keystrokes("left");
     settle(&mut view);
-    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 0));
+    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 4));
     view.simulate_event(gpui::ScrollEvent {
         position: pan_center,
         delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(-60.))),
@@ -485,7 +516,7 @@ fn enlarged_preview_supports_stepped_zoom_gestures_and_thumbs(cx: &mut TestAppCo
         ..Default::default()
     });
     settle(&mut view);
-    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 1));
+    view.update(|_, cx| assert_eq!(setup(editor.read(cx)).index, 5));
     click(&mut view, "print-continuous");
     draw(&mut view);
     view.update(|_, cx| assert!(setup(editor.read(cx)).continuous));

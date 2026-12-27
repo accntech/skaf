@@ -1,4 +1,7 @@
 use super::*;
+use gpui_base::{Spring, spring};
+
+const THUMB_SCROLL: Spring = Spring::new(Duration::from_millis(185)).with_epsilon(0.25);
 
 fn stage_bg(c: Colors) -> Rgba {
     if c.dark {
@@ -209,20 +212,18 @@ impl Setup {
         };
         let sheets = job.sheets();
         let rail_bg = c.bg.blend(c.fg.alpha(if c.dark { 0.02 } else { 0.025 }));
-        let list = col()
-            .id("print-thumbs-list")
-            .min_h_0()
-            .size_full()
-            .overflow_y_scroll()
-            .track_scroll(&self.thumbs_scroll)
-            .items_center()
-            .gap(px(12.))
-            .pt(px(14.))
-            .pb(px(72.))
-            .px(px(10.))
-            .children(sheets.iter().enumerate().map(|(i, sheet)| {
+        let mut offsets = Vec::with_capacity(sheets.len());
+        let mut y = 14.;
+        let items: Vec<_> = sheets
+            .iter()
+            .enumerate()
+            .map(|(i, sheet)| {
                 let selected = i == self.index;
                 let dims = thumb_dimensions(sheet.size);
+                // Match button padding (4*2) + gap (4) + 11px label line (~15px).
+                let item_h = f32::from(dims.height) + 27.;
+                offsets.push((y, item_h));
+                y += item_h + 12.;
                 let mut page = div()
                     .w(dims.width)
                     .h(dims.height)
@@ -252,6 +253,7 @@ impl Setup {
                         e.preview_side(i, cx);
                     }),
                 )
+                .debug_selector(move || format!("print-thumb-{i}"))
                 .flex_col()
                 .h_auto()
                 .p(px(4.))
@@ -268,7 +270,21 @@ impl Setup {
                         .text_color(if selected { c.fg } else { c.muted })
                         .child(format!("{}", i + 1)),
                 )
-            }));
+            })
+            .collect();
+        *self.thumb_offsets.borrow_mut() = offsets;
+        let list = col()
+            .id("print-thumbs-list")
+            .min_h_0()
+            .size_full()
+            .overflow_y_scroll()
+            .track_scroll(&self.thumbs_scroll)
+            .items_center()
+            .gap(px(12.))
+            .pt(px(14.))
+            .pb(px(72.))
+            .px(px(10.))
+            .children(items);
         div()
             .relative()
             .flex_none()
@@ -277,7 +293,15 @@ impl Setup {
             .bg(rail_bg)
             .border_r_1()
             .border_color(c.line)
-            .child(::ui::smooth_scroll_with(list, &self.thumbs_scroll))
+            .child(
+                ::ui::smooth_scroll_with(list, &self.thumbs_scroll).on_input(cx.listener(
+                    |e, _, _, _| {
+                        if let Some(s) = e.print_setup() {
+                            s.following_thumb.set(None);
+                        }
+                    },
+                )),
+            )
             .child(scrollbar(&self.thumbs_scroll))
     }
 
@@ -481,10 +505,14 @@ impl Setup {
                 );
             }
             *self.expanded_sheet_offsets.borrow_mut() = offsets;
-            if let Some(target) = self.pending_scroll.take() {
-                self.scroll_continuous_to(target);
-            }
             let total_h = (pad_top + y - gap + pad_bottom).max(f32::from(box_size.height));
+            let max_scroll = (total_h - f32::from(box_size.height)).max(0.);
+            if let Some(target) = self.pending_scroll.take()
+                && target == self.index
+            {
+                self.start_continuous_jump(false, cx);
+            }
+            self.apply_continuous_jump(true, max_scroll, window, cx);
             viewport = viewport.child(
                 col()
                     .w(px(max_w))
@@ -562,6 +590,9 @@ impl Setup {
                                 if let Some(s) = e.print_setup() {
                                     s.show_thumbs ^= true;
                                     let should_load = s.show_thumbs;
+                                    if should_load {
+                                        s.follow_thumbnail();
+                                    }
                                     cx.notify();
                                     if should_load {
                                         e.ensure_print_thumbs(cx);
@@ -706,7 +737,15 @@ impl Setup {
                     cx.weak_entity(),
                 ))
             })
-            .child(::ui::smooth_scroll_with(viewport, &self.preview_scroll))
+            .child(
+                ::ui::smooth_scroll_with(viewport, &self.preview_scroll).on_input(cx.listener(
+                    |e, _, _, _| {
+                        if let Some(s) = e.print_setup() {
+                            s.cancel_continuous_jump(true);
+                        }
+                    },
+                )),
+            )
             .when(zoomed_in || continuous, |d| {
                 d.child(gpui_base::Scrollbar::new(&self.preview_scroll).viewport_from_layout())
             })
@@ -750,10 +789,33 @@ impl Setup {
                     .child(hud),
             );
 
+        let rail = (rail_space > 0.).then(|| self.thumbnails_rail(c, cx));
+        if rail.is_some() {
+            let following = self.following_thumb.take() == Some(self.thumbs_scroll.offset().y);
+            let offset = self.thumbs_scroll.offset().y;
+            let target = if following {
+                self.thumbnail_offset(self.index)
+            } else {
+                offset
+            };
+            let y = spring(
+                "print-thumbs-scroll",
+                target,
+                THUMB_SCROLL.with_travel(rail_space > 0. && following),
+                window,
+                cx,
+            );
+            if y != offset {
+                self.thumbs_scroll.set_offset(point(px(0.), y));
+            }
+            if y != target {
+                self.following_thumb.set(Some(y));
+            }
+        }
         let inner = row()
             .size_full()
             .items_stretch()
-            .when(rail_space > 0., |r| {
+            .when_some(rail, |r, rail| {
                 r.child(
                     row()
                         .items_stretch()
@@ -761,7 +823,7 @@ impl Setup {
                         .justify_end()
                         .overflow_hidden()
                         .w(px(rail_space))
-                        .child(self.thumbnails_rail(c, cx)),
+                        .child(rail),
                 )
             })
             .child(stage_area);
@@ -779,6 +841,9 @@ impl Setup {
                     s.preview_pan = None;
                     if s.continuous {
                         s.pending_scroll.set(Some(s.index));
+                    }
+                    if s.show_thumbs {
+                        s.follow_thumbnail();
                     }
                     w.focus(&s.trigger("Back", cx), cx);
                     cx.notify();
@@ -807,7 +872,12 @@ impl Setup {
             .child(spec)
     }
 
-    pub(super) fn preview(&self, controls: &Controls<'_>, layout: PreviewLayout) -> Div {
+    pub(super) fn preview(
+        &self,
+        controls: &Controls<'_>,
+        layout: PreviewLayout,
+        window: &Window,
+    ) -> Div {
         let inset = layout == PreviewLayout::Inset;
         let horizontal = layout == PreviewLayout::Beside;
         let c = controls.c;
@@ -892,6 +962,9 @@ impl Setup {
                                 s.preview_zoom = PreviewZoom::Fit;
                                 s.preview_pan = None;
                                 s.pending_scroll.set(Some(i));
+                                if s.show_thumbs {
+                                    s.follow_thumbnail();
+                                }
                                 w.focus(&s.trigger("Back", cx), cx);
                                 cx.notify();
                                 e.ensure_print_thumbs(cx);
@@ -902,6 +975,9 @@ impl Setup {
                 );
             }
             *self.inline_sheet_offsets.borrow_mut() = offsets;
+            let total_h = (pad_top + y - gap + pad_bottom).max(f32::from(box_size.height));
+            let max_scroll = (total_h - f32::from(box_size.height)).max(0.);
+            self.apply_continuous_jump(false, max_scroll, window, controls.cx);
             let list = col()
                 .id("print-inline-scroll")
                 .size_full()
@@ -928,7 +1004,15 @@ impl Setup {
                     false,
                     controls.cx.weak_entity(),
                 ))
-                .child(::ui::smooth_scroll_with(list, &self.inline_scroll))
+                .child(
+                    ::ui::smooth_scroll_with(list, &self.inline_scroll).on_input(
+                        controls.cx.listener(|e, _, _, _| {
+                            if let Some(s) = e.print_setup() {
+                                s.cancel_continuous_jump(false);
+                            }
+                        }),
+                    ),
+                )
                 .child(scrollbar(&self.inline_scroll));
         } else if let Some(image) = self.fallback_image() {
             let fitted = fit_sheet(image, avail);
@@ -945,6 +1029,9 @@ impl Setup {
                         s.preview_pan = None;
                         if s.continuous {
                             s.pending_scroll.set(Some(s.index));
+                        }
+                        if s.show_thumbs {
+                            s.follow_thumbnail();
                         }
                         w.focus(&s.trigger("Back", cx), cx);
                         cx.notify();
@@ -1099,6 +1186,9 @@ impl Setup {
                         s.preview_pan = None;
                         if s.continuous {
                             s.pending_scroll.set(Some(s.index));
+                        }
+                        if s.show_thumbs {
+                            s.follow_thumbnail();
                         }
                         w.focus(&s.trigger("Back", cx), cx);
                         cx.notify();

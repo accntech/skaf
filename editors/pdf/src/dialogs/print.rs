@@ -320,8 +320,12 @@ pub(super) struct Setup {
     inline_viewport: std::rc::Rc<Cell<Bounds<Pixels>>>,
     expanded_sheet_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
     inline_sheet_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
+    thumb_offsets: std::rc::Rc<std::cell::RefCell<Vec<(f32, f32)>>>,
     expanded_scroll_y: std::rc::Rc<Cell<Pixels>>,
     inline_scroll_y: std::rc::Rc<Cell<Pixels>>,
+    expanded_jump: std::cell::RefCell<Option<motion::PageJump>>,
+    inline_jump: std::cell::RefCell<Option<motion::PageJump>>,
+    following_thumb: Cell<Option<Pixels>>,
     pending_scroll: Cell<Option<usize>>,
     preview_pan: Option<(Point<Pixels>, Point<Pixels>)>,
     preview_wheel: PreviewWheel,
@@ -534,27 +538,94 @@ impl Setup {
         start..end
     }
 
-    fn scroll_continuous_to(&self, index: usize) {
+    fn follow_thumbnail(&self) {
+        self.following_thumb
+            .set(Some(self.thumbs_scroll.offset().y));
+    }
+
+    fn thumbnail_offset(&self, index: usize) -> Pixels {
+        let offsets = self.thumb_offsets.borrow();
+        let Some(&(item_top, item_h)) = offsets.get(index) else {
+            return self.thumbs_scroll.offset().y;
+        };
+        let height = f32::from(self.thumbs_scroll.bounds().size.height).max(item_h + 34.);
+        let max_scroll = f32::from(self.thumbs_scroll.max_offset().y).max(0.);
+        let current = -f32::from(self.thumbs_scroll.offset().y);
+        let min_top = (item_top + item_h + 20. - height).max(0.);
+        let max_top = (item_top - 14.).max(0.);
+        let clamped = if min_top <= max_top {
+            current.clamp(min_top, max_top)
+        } else {
+            max_top
+        };
+        px(-clamped.min(max_scroll))
+    }
+
+    fn start_continuous_jump(&self, animate: bool, cx: &App) {
         if !self.continuous {
             return;
         }
-        let (scroll, offsets, last_y) = if self.expanded {
+        let (scroll, jump) = if self.expanded {
+            (&self.preview_scroll, &self.expanded_jump)
+        } else {
+            (&self.inline_scroll, &self.inline_jump)
+        };
+        *jump.borrow_mut() = Some(if animate {
+            motion::PageJump::animated(scroll.offset(), cx)
+        } else {
+            motion::PageJump::Instant
+        });
+    }
+
+    fn cancel_continuous_jump(&self, expanded: bool) {
+        let jump = if expanded {
+            &self.expanded_jump
+        } else {
+            &self.inline_jump
+        };
+        *jump.borrow_mut() = None;
+    }
+
+    fn is_jumping(&self, expanded: bool) -> bool {
+        let jump = if expanded {
+            &self.expanded_jump
+        } else {
+            &self.inline_jump
+        };
+        jump.borrow().is_some()
+    }
+
+    fn apply_continuous_jump(&self, expanded: bool, max_scroll: f32, window: &Window, cx: &App) {
+        let (scroll, offsets, last_y, jump_cell) = if expanded {
             (
                 &self.preview_scroll,
                 &self.expanded_sheet_offsets,
                 &self.expanded_scroll_y,
+                &self.expanded_jump,
             )
         } else {
             (
                 &self.inline_scroll,
                 &self.inline_sheet_offsets,
                 &self.inline_scroll_y,
+                &self.inline_jump,
             )
         };
-        if let Some(&(top, _)) = offsets.borrow().get(index) {
-            let current = scroll.offset();
-            scroll.set_offset(point(current.x, px(-top)));
-            last_y.set(px(-top));
+        let mut jump_guard = jump_cell.borrow_mut();
+        let Some(jump) = jump_guard.as_ref() else {
+            return;
+        };
+        let Some(&(top, _)) = offsets.borrow().get(self.index) else {
+            *jump_guard = None;
+            return;
+        };
+        let target_y = px(-top.clamp(0., max_scroll.max(0.)));
+        let target = point(scroll.offset().x, target_y);
+        let next = jump.offset(target, window, cx);
+        scroll.set_offset(next);
+        last_y.set(next.y);
+        if (f32::from(next.y) - f32::from(target_y)).abs() <= 0.5 {
+            *jump_guard = None;
         }
     }
 
@@ -577,6 +648,10 @@ impl Setup {
             return None;
         }
         let scroll_y = (-f32::from(scroll.offset().y)).max(0.);
+        let max_scroll = f32::from(scroll.max_offset().y).max(0.);
+        if max_scroll > 0. && scroll_y >= max_scroll - 2. {
+            return Some(offsets.len() - 1);
+        }
         let probe = scroll_y + f32::from(viewport).max(80.) * 0.35;
         offsets
             .iter()
@@ -824,8 +899,12 @@ impl Editor {
             inline_viewport: Default::default(),
             expanded_sheet_offsets: Default::default(),
             inline_sheet_offsets: Default::default(),
+            thumb_offsets: Default::default(),
             expanded_scroll_y: Default::default(),
             inline_scroll_y: Default::default(),
+            expanded_jump: Default::default(),
+            inline_jump: Default::default(),
+            following_thumb: Cell::new(None),
             pending_scroll: Cell::new(None),
             preview_pan: None,
             preview_wheel: PreviewWheel::default(),
@@ -1185,7 +1264,10 @@ impl Editor {
         setup.index = index;
         setup.preview_pan = None;
         setup.problem = None;
-        setup.scroll_continuous_to(index);
+        setup.start_continuous_jump(true, cx);
+        if setup.expanded && setup.show_thumbs {
+            setup.follow_thumbnail();
+        }
         let should_thumbs = setup.expanded && setup.show_thumbs;
         let should_continuous = setup.continuous;
         #[cfg(test)]
@@ -1249,7 +1331,7 @@ impl Editor {
         let Some(setup) = self.print_setup() else {
             return;
         };
-        if !setup.continuous {
+        if !setup.continuous || setup.is_jumping(expanded) {
             return;
         }
         let Some(visible) = setup.visible_continuous_index(expanded) else {
@@ -1259,6 +1341,9 @@ impl Editor {
             return;
         }
         setup.index = visible;
+        if expanded && setup.show_thumbs {
+            setup.follow_thumbnail();
+        }
         if let Some(cached) = setup.side_images.get(&visible).cloned() {
             setup.set_current_image(visible, cached, cx);
         }
