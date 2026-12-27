@@ -113,7 +113,7 @@ fn sample_pixel(image: &RenderImage, x: f32, y: f32) -> Option<Rgb> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Rgb, sample_pixel, ui};
+    use super::{Rgb, sample_pixel};
     #[test]
     fn sample_bgra_page_coordinates() {
         let image = ::ui::raster(2, 1, vec![0, 0, 0, 0, 10, 35, 180, 255]).unwrap();

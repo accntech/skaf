@@ -41,6 +41,9 @@ opt-level = 1
 [profile.dev.package.skaf-pdf]
 opt-level = 1
 
+[profile.dev.package.skaf-pdf-engine]
+opt-level = 1
+
 # Preserve the former dependency optimization level for the local Docs crates
 # to keep the desktop binary's unwind tables small.
 [profile.dev.package.docbin]

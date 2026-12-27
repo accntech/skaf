@@ -1,5 +1,5 @@
 //! Check the pixels GPUI will actually paint after applying every ancestor clip.
-use super::{Command, Editor, Form, Preferences, Root, ui};
+use super::{Command, Editor, Form, Preferences, Root};
 use gpui::{AppContext as _, Hsla, TestAppContext, VisualTestContext, px, size};
 use std::time::Duration;
 
