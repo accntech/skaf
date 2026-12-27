@@ -35,7 +35,7 @@ impl Editor {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.toast.as_ref().is_some_and(|t| t.0 == ticket) {
-                    this.toast = None;
+                    this.clear_notice();
                     cx.notify();
                 }
             });
@@ -142,6 +142,69 @@ fn recovery(reason: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::word_error_message;
+    use crate::{Command, Editor, Form, Preferences, Root, Tool};
+    use gpui::{AppContext as _, Context, TestAppContext, Window, px, size};
+
+    #[gpui::test]
+    fn blocked_workspace_actions_show_nonmodal_notices(cx: &mut TestAppContext) {
+        cx.update(::ui::init);
+        let mut editor = None;
+        let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
+            let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(entity.clone());
+            Root::new(entity, w, cx)
+        });
+        let editor = editor.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let mut view = gpui::VisualTestContext::from_window(window.into(), cx);
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| {
+                let check =
+                    |e: &mut Editor, cmd, text, w: &mut Window, cx: &mut Context<Editor>| {
+                        e.dispatch(cmd, w, cx);
+                        assert!(e.dialog.is_none());
+                        assert_eq!(
+                            e.toast.as_ref().map(|(_, message)| message.as_str()),
+                            Some(text)
+                        );
+                    };
+                check(
+                    e,
+                    Command::Ask(Form::Print),
+                    "Open a document to print.",
+                    w,
+                    cx,
+                );
+
+                let pdf = e.session.create_blank(612., 792., 1).unwrap();
+                let id = e.session.open("Test.pdf", None, pdf, None).unwrap();
+                e.switch(Some(id), cx);
+                for (cmd, text) in [
+                    (Command::Delete, "Keep at least one page in the document."),
+                    (
+                        Command::Split,
+                        "Open a document with at least two pages to split.",
+                    ),
+                    (
+                        Command::MarkSelection(Tool::Highlight),
+                        "Select text on a page.",
+                    ),
+                    (Command::CommentSelection, "Select text on a page."),
+                ] {
+                    check(e, cmd, text, w, cx);
+                }
+                assert_eq!(e.count(), 1);
+                e.last_output = Some(folder.path().join("Removed.pdf"));
+                check(
+                    e,
+                    Command::RevealOutput,
+                    "The last output was moved or removed.",
+                    w,
+                    cx,
+                );
+            });
+        });
+    }
 
     #[test]
     fn word_error_messages_omit_internal_prefixes() {

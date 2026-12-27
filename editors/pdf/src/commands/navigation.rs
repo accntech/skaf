@@ -22,6 +22,9 @@ impl Editor {
             !self.grid || self.organizer.inspector_open
         };
         self.panel = (!visible || self.panel != Some(p)).then_some(p);
+        if self.panel != Some(Panel::Properties) {
+            self.metadata_input = None;
+        }
         self.compact_navigation_open = false;
         self.compact_inspector_open = self.panel.is_some();
         self.organizer.inspector_open = self.grid && self.panel.is_some();
@@ -152,6 +155,10 @@ impl Editor {
         let data = doc.display.clone();
         let query = self.query.clone();
         let needle = query.clone();
+        let fuzzy = self
+            .fuzzy_search
+            .then(|| skaf_search::FuzzyQuery::new(&needle, false))
+            .flatten();
         self.searching = true;
         let version = self.search_version.clone();
         let token = version.load(Ordering::Relaxed);
@@ -175,13 +182,18 @@ impl Editor {
                 });
                 if let Some(text) = r.text {
                     any_text |= !text.glyphs.is_empty();
-                    for range in text.find_opts_limited(&needle, false, false, 1000 - hits.len()) {
-                        let snippet = text
-                            .text_of(
-                                range.start.saturating_sub(18)
-                                    ..(range.end + 30).min(text.glyphs.len()),
-                            )
-                            .replace('\n', " ");
+                    let limit = 1000 - hits.len();
+                    let ranges = if let Some(fuzzy) = &fuzzy {
+                        text.find_with(|chars| fuzzy.find(chars, limit))
+                    } else {
+                        text.find_opts_limited(&needle, false, false, limit)
+                    };
+                    for range in ranges {
+                        let start = range.start.saturating_sub(18);
+                        let matched_len = text.text_of(range.clone()).len();
+                        let end = text.text_of(start..range.end).len();
+                        let context = text.text_of(start..(range.end + 30).min(text.glyphs.len()));
+                        let snippet = crate::ui::FindExcerpt::new(&context, end - matched_len..end);
                         hits.push((n, range, snippet));
                     }
                 }

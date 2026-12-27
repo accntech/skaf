@@ -52,10 +52,7 @@ impl Editor {
         });
         let has_close_button = palette
             || d.settings.is_some()
-            || matches!(
-                d.form,
-                Form::ComingSoon(_) | Form::Error(_) | Form::MissingRecent(_)
-            );
+            || matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
         let narrow = width < 530.;
         let nested = d.print.as_ref().is_some_and(|s| s.nested());
         let preview_layout = if narrow
@@ -91,16 +88,7 @@ impl Editor {
             row()
                 .flex_none()
                 .gap(px(12.))
-                .child(
-                    gpui_component::Icon::default()
-                        .data(include_bytes!(concat!(
-                            env!("CARGO_MANIFEST_DIR"),
-                            "/../../assets/protected-pdf.svg"
-                        )))
-                        .size(px(48.))
-                        .flex_none()
-                        .text_color(c.accent),
-                )
+                .child(::ui::icon("file-lock", 48.).text_color(c.accent))
                 .child(
                     col()
                         .flex_1()
@@ -112,19 +100,6 @@ impl Editor {
         } else {
             row()
                 .flex_none()
-                .when_some(
-                    match d.form {
-                        Form::ComingSoon(format) => Some(format),
-                        _ => None,
-                    },
-                    |s, format| {
-                        s.child(
-                            icon(format.symbol(), 24.)
-                                .text_color(format.color(c))
-                                .mr(px(10.)),
-                        )
-                    },
-                )
                 .child(title().flex_1().min_w_0())
                 .when(has_close_button, |s| {
                     s.child(
@@ -430,7 +405,7 @@ impl Editor {
                                     _ => None,
                                 };
                                 let checked = match cmd {
-                                    Command::ToggleContinuous => self.continuous(),
+                                    Command::ToggleContinuous => self.view_continuous(),
                                     Command::ToggleFocusMode => self.focus_mode.is_some(),
                                     _ => false,
                                 };
@@ -485,7 +460,7 @@ impl Editor {
             330.
         } else if printing && !compact {
             920.
-        } else if suggestion.is_some() || matches!(d.form, Form::NewFile | Form::ComingSoon(_)) {
+        } else if suggestion.is_some() || matches!(d.form, Form::NewFile) {
             416.
         } else if d.settings.is_some() {
             892.

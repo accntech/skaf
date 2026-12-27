@@ -94,7 +94,7 @@ impl Editor {
             .child(
                 btn(
                     "tools",
-                    "panel-right",
+                    "wrench",
                     "All tools",
                     Command::TogglePanel(Panel::Tools),
                     cx,
@@ -171,7 +171,7 @@ impl Editor {
                 .size(px(TOUCH_TARGET))
                 .selected(self.compact_inspector_open && self.panel != Some(Panel::Search))
                 .tip("Toggle inspector")
-                .child(icon("panel-right", TOOL_ICON_SIZE)),
+                .child(icon("wrench", TOOL_ICON_SIZE)),
             )
     }
 }

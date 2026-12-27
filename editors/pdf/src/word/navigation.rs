@@ -1,6 +1,7 @@
 //! Page and heading navigation in the shared desktop workspace.
 use super::*;
 use crate::canvas::{THUMB, Thumbnail};
+use crate::motion::PageJump;
 use crate::ui::{btn, button, rule};
 use gpui_base::Positioner;
 use gpui_component::{
@@ -17,8 +18,61 @@ const PAGES_HEADER: f32 = 56.;
 const OUTLINE_HEADER: f32 = 92.;
 const FOOTER: f32 = 36.;
 // Keep the virtualized page range in sync with the fixed header and footer around the list.
-pub(super) const PAGE_ROW: f32 = THUMB + 28.;
-pub(super) const RAIL_CHROME: f32 = PAGES_HEADER + FOOTER;
+const PAGE_ROW: f32 = THUMB + 28.;
+const RAIL_CHROME: f32 = PAGES_HEADER + FOOTER;
+
+impl WordTab {
+    pub(super) fn thumbnail_rows(
+        &mut self,
+        count: usize,
+        height: f32,
+        w: &Window,
+        cx: &App,
+    ) -> Range<usize> {
+        let height = (height - RAIL_CHROME).max(1.);
+        let limit = (count as f32 * PAGE_ROW + 12. - height).max(0.);
+        let offset = self.nav_scroll.offset();
+        let page = self.view.page;
+        let previous = self.stack.thumbnail.replace(page);
+        let changed = previous != Some(page);
+        let mut scroll = self
+            .stack
+            .thumbnail_scroll
+            .take()
+            .filter(|(_, last)| *last == offset && !cx.has_active_drag());
+        if changed {
+            let jump = if previous.is_some() && !cx.has_active_drag() {
+                PageJump::animated(offset, cx)
+            } else {
+                PageJump::Instant
+            };
+            scroll = Some((jump, offset));
+        }
+
+        let top = if let Some((jump, _)) = scroll {
+            let row = page as f32 * PAGE_ROW;
+            let reveal = (-f32::from(offset.y))
+                .min(row)
+                .max(row + PAGE_ROW + 12. - height)
+                .clamp(0., limit);
+            let target = point(px(0.), px(-reveal));
+            let mut next = jump.offset(target, w, cx);
+            next.y = next.y.clamp(px(-limit), px(0.));
+            self.nav_scroll.set_offset(next);
+            if next != target {
+                self.stack.thumbnail_scroll = Some((jump, next));
+            }
+            -f32::from(next.y)
+        } else {
+            (-f32::from(offset.y)).clamp(0., limit)
+        };
+
+        // Use the same offset for painting and for choosing which rows to mount.
+        let start = ((top / PAGE_ROW) as usize).saturating_sub(1);
+        let end = (((top + height) / PAGE_ROW) as usize + 2).min(count);
+        start..end
+    }
+}
 
 pub(super) struct Heading {
     pos: Pos,
@@ -614,11 +668,105 @@ fn outline(
     (Some(summary), list)
 }
 
+fn format_count(count: usize) -> String {
+    let digits = count.to_string();
+    let mut grouped = String::with_capacity(digits.len() + (digits.len() - 1) / 3);
+    for (index, digit) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    grouped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::format_count;
+
+    #[test]
+    fn proofing_footer_formats_counts_with_commas() {
+        assert_eq!(format_count(0), "0");
+        assert_eq!(format_count(999), "999");
+        assert_eq!(format_count(1_747), "1,747");
+        assert_eq!(format_count(1_000_002), "1,000,002");
+    }
+}
+
+fn proof_button(
+    tab: &WordTab,
+    count: Option<(usize, bool)>,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> ::ui::Button {
+    let open = tab.proof_open();
+    let (count, status) = match count {
+        Some((count, more)) => {
+            let number = format_count(count);
+            let (prefix, suffix) = if more { ("More than ", "+") } else { ("", "") };
+            let unit = if count == 1 && !more {
+                "issue"
+            } else {
+                "issues"
+            };
+            (
+                format!("{number}{suffix}"),
+                format!("{prefix}{number} {unit}"),
+            )
+        }
+        None => ("…".into(), "Checking for issues".into()),
+    };
+    let toggle = button(
+        "word-proof-count",
+        format!("Spelling and grammar, {status}"),
+        Command::Word(Action::TogglePanel(DocsPanel::Proof)),
+        cx,
+    )
+    .debug_selector(|| "word-proof-count".into())
+    .expanded(open);
+    let toggle = if open {
+        toggle.primary()
+    } else {
+        toggle.outline()
+    };
+    toggle
+        .h(px(28.))
+        .px(px(6.))
+        .gap(px(4.))
+        .text_size(px(12.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(
+            col()
+                .relative()
+                .flex_none()
+                .w(px(18.))
+                .h(px(20.))
+                .text_size(px(8.))
+                .line_height(px(11.))
+                .when(!open, |icon| icon.text_color(c.accent))
+                .child("ABC")
+                .child(
+                    div()
+                        .absolute()
+                        .bottom_0()
+                        .right_0()
+                        .child(::ui::icon("check", 11.)),
+                ),
+        )
+        .child(count)
+        .tip(if open {
+            "Hide spelling and grammar"
+        } else {
+            "Show spelling and grammar"
+        })
+}
+
 pub(super) fn rail(
     id: WordId,
     tab: &mut WordTab,
     layout: &DocLayout,
     rows: Range<usize>,
+    proof_count: Option<(usize, bool)>,
     c: Colors,
     w: &mut Window,
     cx: &mut Context<Editor>,
@@ -802,7 +950,15 @@ pub(super) fn rail(
                 .relative()
                 .min_h_0()
                 .flex_1()
-                .child(::ui::smooth_scroll_with(viewport, &tab.nav_scroll))
+                .child(
+                    ::ui::smooth_scroll_with(viewport, &tab.nav_scroll).on_input(cx.listener(
+                        move |editor, _, _, _| {
+                            if let Some(tab) = editor.words.tabs.get_mut(&id) {
+                                tab.stack.thumbnail_scroll = None;
+                            }
+                        },
+                    )),
+                )
                 .child(
                     Scrollbar::vertical(&tab.nav_scroll)
                         .viewport_from_layout()
@@ -813,18 +969,30 @@ pub(super) fn rail(
             row()
                 .flex_none()
                 .h(px(FOOTER))
-                .px(px(14.))
+                .pl(px(14.))
+                .pr(px(8.))
+                .gap(px(6.))
                 .bg(c.bg)
                 .text_size(px(12.))
                 .text_color(c.muted)
-                .child(format!("{words} {unit}"))
-                .when(tab.live.is_some(), |s| {
-                    s.child(::ui::spacer()).child(if tab.session.dirty {
-                        "Syncing"
-                    } else {
-                        "Live"
-                    })
-                }),
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .truncate()
+                                .child(format!("{} {unit}", format_count(words))),
+                        )
+                        .when(tab.live.is_some(), |s| {
+                            s.child(div().text_size(px(10.)).child(if tab.session.dirty {
+                                "Syncing"
+                            } else {
+                                "Live"
+                            }))
+                        }),
+                )
+                .child(proof_button(tab, proof_count, c, cx).flex_none()),
         )
 }
 
@@ -1046,6 +1214,7 @@ pub(super) fn page_bar(
     tab: &WordTab,
     count: usize,
     viewport: Bounds<Pixels>,
+    focus: bool,
     opacity: f32,
     cx: &mut Context<Editor>,
 ) -> Positioner {
@@ -1053,7 +1222,7 @@ pub(super) fn page_bar(
     let page = tab.view.page;
     let digits = count.to_string().len().max(2);
     let width = f32::from(viewport.size.width) - 16. * (digits - 2) as f32;
-    let compact = width < 590.;
+    let compact = width < if focus { 500. } else { 590. };
     let target = if !compact || width <= 320. {
         px(32.)
     } else if width < 360. {
@@ -1062,7 +1231,7 @@ pub(super) fn page_bar(
         px(::ui::TOUCH_TARGET)
     };
     let width = width - 22. - f32::from(target);
-    let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, false, opacity, cx);
+    let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, focus, opacity, cx);
     let step_from = tab
         .page_input
         .read(cx)
@@ -1080,6 +1249,7 @@ pub(super) fn page_bar(
                 .px(px(4.))
         })
         .digits_only()
+        .hide_step_buttons()
         .on_first_press(cx.listener(|editor, _: &MouseDownEvent, w, cx| {
             editor.dispatch(Command::GoToPage, w, cx);
         }))
@@ -1106,7 +1276,7 @@ pub(super) fn page_bar(
         .build()
         .id("word-jump")
         .debug_selector(|| "word-jump".into())
-        .w(px(36. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
+        .w(px(14. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
         .mx(px(-2.))
         .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
         .tooltip(|_, cx| ::ui::tooltip("Go to page", cx));
@@ -1159,7 +1329,7 @@ pub(super) fn page_bar(
                     .selected(tab.view.zoom == Zoom::Fit),
             )
         })
-        .when(width >= 456., |s| {
+        .when(!focus && width >= 456., |s| {
             s.child(
                 btn(
                     "word-width",
@@ -1171,10 +1341,16 @@ pub(super) fn page_bar(
                 .selected(tab.view.zoom == Zoom::Width),
             )
         })
-        .when(!compact, |s| {
+        .when(!focus && !compact, |s| {
             s.child(rule(c)).child(editor.page_view_button(cx))
         })
-        .child(editor.alignment_button(target, cx))
-        .child(editor.page_toolbar_visibility_button(target, cx)),
+        .when(!focus, |s| {
+            s.child(editor.alignment_button(target, cx))
+                .child(editor.page_toolbar_visibility_button(target, cx))
+        })
+        .when(focus, |s| {
+            s.when(!compact, |s| s.child(rule(c)))
+                .child(editor.exit_focus_button(target, compact, cx))
+        }),
     )
 }

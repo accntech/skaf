@@ -198,7 +198,7 @@ impl Editor {
                     .when(!phone || title.is_none(), |b| b.w(px(TOUCH_TARGET))),
                 )
             })
-            .when(!phone && document.is_some(), |s| {
+            .when(!phone && title.is_some(), |s| {
                 s.child(action(
                     "titlebar-focus",
                     "focus",

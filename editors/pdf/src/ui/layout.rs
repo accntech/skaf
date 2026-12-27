@@ -1,5 +1,12 @@
 use super::*;
+use crate::sidebar::Sidebar;
 use ::ui::chrome::{TITLEBAR_HEIGHT, TOOLBAR_HEIGHT};
+
+const MIN_CANVAS_WIDTH: f32 = 260.;
+const MIN_NAV_WIDTH: f32 = 160.;
+const MAX_NAV_WIDTH: f32 = 400.;
+const MIN_INSPECTOR_WIDTH: f32 = 224.;
+const MAX_INSPECTOR_WIDTH: f32 = 480.;
 
 impl Editor {
     pub(crate) fn compact_drawer(
@@ -62,7 +69,7 @@ fn inspector_content(
 
 /// Measurements shared by the canvas and its animated side panels for one frame.
 pub(super) struct WorkspaceLayout {
-    pub(super) width: f32,
+    width: f32,
     transition: motion::FocusTransition,
     inline_organizer: bool,
     show_left: bool,
@@ -70,6 +77,9 @@ pub(super) struct WorkspaceLayout {
     inspector_width: f32,
     left_space: f32,
     right_space: f32,
+    resize_navigation: bool,
+    resize_inspector: bool,
+    sidebar_space: f32,
     final_width: f32,
     canvas_width: f32,
     drawer_open: bool,
@@ -93,33 +103,59 @@ impl Editor {
         let inline_organizer = self.grid && !compact_organizer(width);
         // Preserve ordinary panel transitions underneath the workspace fade.
         let show_left = self.show_navigation(width);
-        let nav_width = if compact { 226. } else { PAGES_WIDTH };
-        let inspector_width = inspector_width(width);
-        let left = if show_left && !compact { nav_width } else { 0. };
-        let right =
-            if !compact && self.panel.is_some() && (!self.grid || self.organizer.inspector_open) {
-                inspector_width
-            } else {
-                0.
-            };
-        let left_space = motion::tween("page-rail", left, 195, window, cx);
-        let right_space = motion::tween("inspector-rail", right, 195, window, cx);
-        let (left_space, right_space) = if compact {
-            (0., 0.)
-        } else {
-            (left_space * chrome, right_space * chrome)
-        };
+        let left_open = !compact && show_left;
+        let right_open =
+            !compact && self.panel.is_some() && (!self.grid || self.organizer.inspector_open);
+        let left_target = if left_open { 1. } else { 0. };
+        let right_target = if right_open { 1. } else { 0. };
+        let left_progress = motion::tween("page-rail", left_target, 195, window, cx);
+        let right_progress = motion::tween("inspector-rail", right_target, 195, window, cx);
         let organizer_width = if inline_organizer {
             outputs::extract::RAIL_WIDTH
         } else {
             0.
         };
-        let final_width = width - organizer_width - if focus { 0. } else { left + right };
+        let sidebar_space = width - organizer_width - MIN_CANVAS_WIDTH;
+        let default_inspector_width = inspector_width(width);
+        let panel_widths = |left: f32, right: f32| {
+            let nav = self
+                .pdf_navigation_width
+                .unwrap_or(PAGES_WIDTH)
+                .min(sidebar_space - MIN_INSPECTOR_WIDTH * right);
+            let inspector = self
+                .pdf_inspector_width
+                .unwrap_or(default_inspector_width)
+                .min(sidebar_space - nav * left);
+            (nav, inspector)
+        };
+        let (nav_width, inspector_width, left_space, right_space, final_width) = if compact {
+            (
+                226.,
+                default_inspector_width,
+                0.,
+                0.,
+                width - organizer_width,
+            )
+        } else {
+            let (nav, inspector) = panel_widths(left_progress, right_progress);
+            let (target_nav, target_inspector) = panel_widths(left_target, right_target);
+            let target_space = target_nav * left_target + target_inspector * right_target;
+            (
+                nav,
+                inspector,
+                nav * left_progress * chrome,
+                inspector * right_progress * chrome,
+                width - organizer_width - if focus { 0. } else { target_space },
+            )
+        };
         let canvas_width = width - left_space - right_space - organizer_width;
         let navigation_open = compact && !inline_organizer && self.compact_navigation_open;
         let inspector_open = compact && self.compact_inspector_open && self.panel.is_some();
+        if self.panel != Some(Panel::Properties) || focus || (!right_open && !inspector_open) {
+            self.metadata_input = None;
+        }
         if let Some(panel) = self.panel
-            && (right > 0. || inspector_open)
+            && (right_open || inspector_open)
         {
             self.last_panel = panel;
         }
@@ -148,6 +184,9 @@ impl Editor {
             inspector_width,
             left_space,
             right_space,
+            resize_navigation: chrome == 1. && !focus && left_open && left_progress == 1.,
+            resize_inspector: chrome == 1. && !focus && right_open && right_progress == 1.,
+            sidebar_space,
             final_width,
             canvas_width,
             drawer_open: !focus && (navigation_open || inspector_open),
@@ -173,6 +212,9 @@ impl Editor {
             inspector_width,
             left_space,
             right_space,
+            resize_navigation,
+            resize_inspector,
+            sidebar_space,
             final_width,
             canvas_width,
             drawer_open,
@@ -185,6 +227,7 @@ impl Editor {
             root = root.child(self.combine_view(width, window, cx));
         } else if let Some(id) = self.active {
             self.prepare_review_excerpts(cx);
+            let colors = self.colors();
             let chrome = transition.chrome;
             // Keep the Studio strip in the sliding header until it clears the window.
             let closing_studio =
@@ -320,6 +363,27 @@ impl Editor {
                                 )),
                         )
                     })
+                    .when(resize_navigation, |s| {
+                        s.child(Sidebar::Navigation.divider(
+                            "pdf-navigation-divider",
+                            left_space,
+                            MIN_NAV_WIDTH..=MAX_NAV_WIDTH.min(sidebar_space - right_space),
+                            colors,
+                            cx,
+                            |editor| &mut editor.pdf_navigation_width,
+                        ))
+                    })
+                    .when(resize_inspector, |s| {
+                        s.child(Sidebar::Inspector.divider(
+                            "pdf-inspector-divider",
+                            right_space,
+                            MIN_INSPECTOR_WIDTH
+                                ..=MAX_INSPECTOR_WIDTH.min(sidebar_space - left_space),
+                            colors,
+                            cx,
+                            |editor| &mut editor.pdf_inspector_width,
+                        ))
+                    })
                     .when(
                         navigation_progress.is_some() || inspector_progress.is_some(),
                         |s| {
@@ -432,6 +496,32 @@ impl Editor {
                                             .font_weight(FontWeight::SEMIBOLD)
                                             .underline()
                                             .child(label),
+                                    )
+                                },
+                            )
+                            .when_some(
+                                self.toast.as_ref().filter(|_| !self.opening).map(|t| t.0),
+                                |s, ticket| {
+                                    s.child(
+                                        action_button(
+                                            "toast-close",
+                                            "Close notification",
+                                            cx.listener(move |editor, _, _, cx| {
+                                                cx.stop_propagation();
+                                                if editor
+                                                    .toast
+                                                    .as_ref()
+                                                    .is_some_and(|t| t.0 == ticket)
+                                                {
+                                                    editor.clear_notice();
+                                                    cx.notify();
+                                                }
+                                            }),
+                                        )
+                                        .size(px(24.))
+                                        .text_color(c.bg)
+                                        .child(icon("x", 14.))
+                                        .tip("Close notification"),
                                     )
                                 },
                             )

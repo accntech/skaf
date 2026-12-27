@@ -4,6 +4,9 @@ use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 use serde_json::{Value, json};
 
 mod actions;
+mod autofill;
+pub(super) use autofill::Autofill;
+mod find_results;
 mod formatting;
 mod placement;
 pub(super) use formatting::{property_section, word_choice_button};
@@ -23,6 +26,7 @@ pub(super) use numbers::ParagraphInputs;
 mod styles;
 pub(super) use styles::{Styles, paragraph_style, style_run};
 mod review;
+pub(super) use review::format_date as comment_date;
 pub(super) use review::CommentFilter;
 
 use DocsPanel::*;
@@ -78,7 +82,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         PageBorders => "Page Borders",
         Review => "Comments & changes",
         Proof => "Spelling & grammar",
-        Mail => "Mail merge",
+        Mail => "Autofill",
         Live => "Live editing",
         DocsPanel::Find => "Find in document",
         Properties => "Properties",
@@ -96,7 +100,7 @@ impl Editor {
     pub(crate) fn word_inspector(
         &mut self,
         width: f32,
-        layout: &skaf_docs::layout::DocLayout,
+        layout: &Arc<skaf_docs::layout::DocLayout>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -142,9 +146,9 @@ impl Editor {
             PageBorders => self.word_page_borders_panel(window, cx),
             Review => self.word_review_panel(tab, layout, window, cx),
             Proof => self.word_proof_panel(tab, window, cx),
-            Mail => self.word_mail_panel(tab, cx),
+            Mail => self.autofill_panel(tab, cx),
             Live => self.live_panel(tab, cx),
-            Properties => self.word_properties(tab, layout, c, cx),
+            Properties => self.word_properties(tab, layout, c, window, cx),
             DocsPanel::Find => self.word_find_options(tab, cx),
         };
         let document = self.words.active.map_or(0, |id| id.0);
@@ -185,7 +189,11 @@ impl Editor {
                 root.child(
                     // Keep the All tools close button aligned when switching to a PDF.
                     row()
-                        .h(px(if panel == Tools { 53. } else { 42. }))
+                        .h(px(if matches!(panel, Tools | DocsPanel::Find) {
+                            53.
+                        } else {
+                            42.
+                        }))
                         .flex_none()
                         .pl(px(if panel == Tools { 15. } else { 7. }))
                         .pr(px(if long_title { 6. } else { 10. }))
@@ -242,6 +250,7 @@ impl Editor {
                                     Picture => tab.drawing_title(),
                                     Table => tab.table.title(),
                                     Chart => "Insert chart",
+                                    DocsPanel::Find => "Find",
                                     _ => panel_title(panel),
                                 }),
                         )
@@ -291,7 +300,13 @@ impl Editor {
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
             })
-            .child(if matches!(panel, DocsPanel::Styles | Proof) {
+            .child(if panel == DocsPanel::Find {
+                col()
+                    .flex_1()
+                    .min_h_0()
+                    .child(div().px(px(9.)).flex_none().child(contents))
+                    .child(self.word_find_results(tab, layout, cx))
+            } else if matches!(panel, DocsPanel::Styles | Proof) {
                 col().flex_1().min_h_0().child(contents)
             } else {
                 col()
@@ -336,10 +351,7 @@ impl Editor {
                         .map(|inputs| inputs.footer(tab.command_enabled("insert.link"), cx)),
                 )
             })
-            .when(
-                panel == Mail && !tab.session.merge.rows.is_empty(),
-                |root| root.child(self.merge_footer(tab, cx)),
-            )
+            .when(panel == Mail, |root| root.child(self.autofill_footer(tab, cx)))
             .when(panel == Watermark, |root| {
                 root.child(self.watermark_footer(cx))
             })
@@ -366,67 +378,6 @@ impl Editor {
         .h(px(32.))
         .px(px(7.))
         .child(label)
-    }
-
-    fn pick_recipients(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(id) = self.words.active else { return };
-        let answer = crate::file_picker::choose(
-            w,
-            cx,
-            PathPromptOptions {
-                files: true,
-                directories: false,
-                multiple: false,
-                prompt: Some("Open recipient list".into()),
-            },
-            Some(crate::file_picker::FileTypes::Recipients),
-        );
-        cx.spawn_in(w, async move |this, cx| {
-            let result = match answer.await {
-                Ok(Some(paths)) => {
-                    let Some(path) = paths.into_iter().next() else {
-                        return;
-                    };
-                    cx.background_spawn(async move { skaf_docs::mail::read_recipients(&path) })
-                        .await
-                }
-                Ok(None) => return,
-                Err(error) => Err(error),
-            };
-            let _ = cx.update(|w, cx| {
-                this.update(cx, |this, cx| {
-                    if this.words.active != Some(id) {
-                        return;
-                    }
-                    match result {
-                        Ok(list) => {
-                            if let Some(t) = this.word_mut() {
-                                t.session.merge = list;
-                                cx.notify();
-                            }
-                        }
-                        Err(error) => this.error(error, w, cx),
-                    }
-                })
-            });
-        })
-        .detach();
-    }
-
-    fn create_letters(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.word() else { return };
-        if tab.storage.read_only() || tab.session.merge.rows.is_empty() {
-            return;
-        }
-        match skaf_docs::mail::merge_letters(&tab.session) {
-            Ok(document) => {
-                self.add_word(Storage::default(), document, w, cx);
-                if let Some(tab) = self.word_mut() {
-                    tab.session.dirty = true;
-                }
-            }
-            Err(error) => self.error(error, w, cx),
-        }
     }
 
     pub(super) fn pick_word_picture(
@@ -483,9 +434,8 @@ impl Editor {
                                         cx,
                                     );
                                 } else {
-                                    this.error(
+                                    this.notice_error(
                                         "The picture path contains text Skaf cannot read.",
-                                        window,
                                         cx,
                                     );
                                 }

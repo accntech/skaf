@@ -112,12 +112,6 @@ impl Editor {
                 "Write",
                 col()
                     .child(entry(Format, "word-panel-format", "type", 0x2a66dd))
-                    .child(entry(
-                        DocsPanel::Styles,
-                        "word-panel-styles",
-                        "case-sensitive",
-                        0x2a66dd,
-                    ))
                     .child(entry(DropCap, "word-panel-drop-cap", "drop-cap", 0x2a66dd)),
             ))
             .child(group("word-tools-insert", "Insert", gallery))
@@ -158,19 +152,17 @@ impl Editor {
 
     pub(super) fn word_find_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let session = &tab.session;
-        let search = &session.find;
-        let text = tab.inspector_find.read(cx).value();
-        let matches = (!text.is_empty()
-            && search.results_revision == Some((session.rev(), session.sel.drag.end.story))
-            && search.query == text.as_str())
-        .then_some(search.results.len());
+        let search = &tab.session.find;
+        let searching = tab.pending_inspector_find.is_some();
+        let matches = tab.sidebar_find_matches(cx).map(<[_]>::len);
         let status = match matches {
             Some(0) => "No matches".to_string(),
             Some(n) => format!("{} of {n}", search.current + 1),
+            None if searching => "Searching…".to_string(),
             None => String::new(),
         };
-        let step = |label: &'static str, command, symbol: &'static str, enabled| {
+        let can_step = matches.is_some_and(|n| n > 0);
+        let step = |label: &'static str, command, symbol: &'static str| {
             action_button(
                 (ElementId::from("word-find"), label),
                 label,
@@ -188,55 +180,16 @@ impl Editor {
                 }),
             )
             .tool_icon(symbol, label)
-            .enabled(enabled)
+            .enabled(can_step)
         };
-        let can_step = matches.is_some_and(|n| n > 0);
-        col()
-            .flex_none()
-            .px(px(9.))
-            .pb(px(6.))
-            .child(
-                row()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .flex_1()
-                            .debug_selector(|| "word-find-input".into())
-                            .child(field(&tab.inspector_find, false, |input| {
-                                input_height(
-                                    input.aria_label("Find in document").cleanable(true),
-                                    px(32.),
-                                )
-                            })),
-                    )
-                    .child(step("Find", "edit.find", "search", !text.is_empty()))
-                    .pr(px(6.)),
-            )
-            .child(
-                row()
-                    .px(px(6.))
-                    .gap(px(3.))
-                    .child(
-                        div()
-                            .debug_selector(|| "word-find-count".into())
-                            .text_color(c.muted)
-                            .text_size(px(12.))
-                            .flex_1()
-                            .child(status),
-                    )
-                    .child(step(
-                        "Previous match",
-                        "edit.findPrevious",
-                        "chevron-up",
-                        can_step,
-                    ))
-                    .child(step(
-                        "Next match",
-                        "edit.findNext",
-                        "chevron-down",
-                        can_step,
-                    )),
-            )
+        crate::ui::find_sidebar_controls(
+            &tab.inspector_find,
+            status,
+            searching,
+            step("Previous match", "edit.findPrevious", "chevron-up"),
+            step("Next match", "edit.findNext", "chevron-down"),
+            c,
+        )
     }
 
     pub(super) fn word_find_options(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
@@ -247,12 +200,13 @@ impl Editor {
                 checked,
                 cx.listener(move |editor, checked: &bool, w, cx| {
                     let Some(tab) = editor.word_mut() else { return };
+                    tab.pending_inspector_find = None;
                     let query = tab.inspector_find.read(cx).value();
                     if query.is_empty() {
-                        if key == "matchCase" {
-                            tab.session.find.match_case = *checked;
-                        } else {
-                            tab.session.find.whole_word = *checked;
+                        match key {
+                            "matchCase" => tab.session.find.match_case = *checked,
+                            "wholeWord" => tab.session.find.whole_word = *checked,
+                            _ => tab.session.find.fuzzy = *checked,
                         }
                         tab.session.find.results_revision = None;
                         cx.notify();
@@ -284,6 +238,12 @@ impl Editor {
                     "Whole words only",
                     "wholeWord",
                     tab.session.find.whole_word,
+                ))
+                .child(option(
+                    "word-find-fuzzy",
+                    "Fuzzy search",
+                    "fuzzy",
+                    tab.session.find.fuzzy,
                 )),
             cx,
         )
@@ -856,86 +816,6 @@ impl Editor {
             }
         }
         detail
-    }
-
-    pub(super) fn word_mail_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
-        let c = self.colors();
-        let list = &tab.session.merge;
-        let count = list.rows.len();
-        let recipients = col()
-            .gap(px(6.))
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(c.muted)
-                    .child(match count {
-                        0 => "Choose a CSV file with one row per recipient.".into(),
-                        1 => "1 recipient".into(),
-                        n => format!("{n} recipients"),
-                    }),
-            )
-            .child(
-                action_button(
-                    "word-recipients",
-                    "Choose recipient list",
-                    cx.listener(|editor, _, w, cx| editor.pick_recipients(w, cx)),
-                )
-                .enabled(!tab.storage.read_only())
-                .outline()
-                .labeled(
-                    "folder-open",
-                    if count == 0 {
-                        "Open CSV…"
-                    } else {
-                        "Change list…"
-                    },
-                ),
-            );
-        crate::ui::section_list()
-            .child(tab.property_group("word-merge-recipients", "Recipients", recipients, cx))
-            .when(count > 0, |panel| {
-                let fields =
-                    col().children(list.headers.iter().enumerate().map(|(index, name)| {
-                        let field = name.clone();
-                        let tip = format!("Insert {name}");
-                        action_button(
-                            ("word-merge-field", index),
-                            tip.clone(),
-                            cx.listener(move |editor, _, w, cx| {
-                                editor.run_word(
-                                    "mailings.insertField",
-                                    json!({"field":field}),
-                                    w,
-                                    cx,
-                                );
-                            }),
-                        )
-                        .enabled(tab.command_enabled("mailings.insertField"))
-                        .reveal_on_focus(&tab.inspector_scroll)
-                        .tip(tip)
-                        .h(px(32.))
-                        .px(px(6.))
-                        .gap(px(6.))
-                        .justify_start()
-                        .child(::ui::icon("plus", 15.))
-                        .child(div().min_w_0().truncate().child(name.clone()))
-                    }));
-                panel.child(tab.property_group("word-merge-fields", "Insert field", fields, cx))
-            })
-    }
-
-    pub(super) fn merge_footer(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
-        col().flex_none().px(px(15.)).py(px(10.)).child(
-            action_button(
-                "word-merge",
-                "Create letters in a new tab",
-                cx.listener(|editor, _, w, cx| editor.create_letters(w, cx)),
-            )
-            .primary()
-            .enabled(!tab.storage.read_only())
-            .tip("Create letters in a new tab")
-            .labeled("files", "Create letters"),
-        )
     }
 
     pub(super) fn live_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {

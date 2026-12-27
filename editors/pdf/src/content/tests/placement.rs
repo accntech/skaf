@@ -96,6 +96,37 @@ fn releasing_image_and_artwork_gestures_applies_separate_undo_steps(cx: &mut Tes
 }
 
 #[gpui::test]
+fn invalid_image_shows_a_toast_without_starting_placement(cx: &mut TestAppContext) {
+    let (editor, mut view) = picture_view(cx, false);
+    let dir = tempfile::tempdir().unwrap();
+    let invalid = dir.path().join("invalid.png");
+    std::fs::write(&invalid, b"not an image").unwrap();
+
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| e.stage_image(&invalid, w, cx).unwrap());
+    });
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(!editor.content.loading);
+        assert!(editor.content.draft.is_none());
+        assert!(editor.dialog.is_none());
+        assert!(editor.toast.as_ref().unwrap().1.contains("selected image"));
+    });
+
+    let missing = dir.path().join("missing.png");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| e.stage_image(&missing, w, cx).unwrap());
+    });
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.toast.is_none());
+        assert!(editor.dialog.is_some());
+    });
+}
+
+#[gpui::test]
 fn placed_image_stays_editable_without_an_artwork_inventory(cx: &mut TestAppContext) {
     let (editor, mut view) = picture_view(cx, false);
     // A valid page that exceeds the image inventory's clip budget.

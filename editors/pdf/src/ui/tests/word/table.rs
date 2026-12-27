@@ -56,6 +56,83 @@ fn choose_table_tool(view: &mut VisualTestContext, label: &'static str) {
 }
 
 #[gpui::test]
+fn word_table_context_insert_targets_the_right_clicked_cell(cx: &mut TestAppContext) {
+    use serde_json::json;
+    use skaf_docs::doc::{Document, Path, Pos};
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            let mut session = skaf_docs::Session::new(Document::from_text("A\tB\nC\tD"));
+            session.run("select.all", &json!({})).unwrap();
+            session.run("table.fromText", &json!({})).unwrap();
+            e.add_word(Default::default(), session.doc, w, cx);
+            e.dispatch(Command::Actual, w, cx);
+        });
+    });
+    draw(&mut view);
+    let open_context = |view: &mut VisualTestContext| {
+        let paper = view.debug_bounds("word-paper").unwrap();
+        let at = view.update(|_, cx| {
+            editor.update(cx, |e, _| {
+                let tab = e.word_mut().unwrap();
+                let layout = tab.session.layout();
+                let pos = Pos::new(StoryRef::Body, Path(vec![0, 1, 0, 0]), 0);
+                let caret = layout.caret_on(&pos, 0).unwrap();
+                let scale = tab.zoom_percent() / 75.;
+                paper.origin
+                    + point(
+                        px((caret.x + 2.) * scale),
+                        px((caret.top + caret.height / 2.) * scale),
+                    )
+            })
+        });
+        view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        draw(view);
+        assert!(view.debug_bounds("menu-panel").is_some());
+        view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        draw(view);
+    };
+    open_context(&mut view);
+    view.simulate_keystrokes("down right enter");
+    draw(&mut view);
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        let table = session.doc.body[0].as_table().unwrap();
+        let value = |row: usize| {
+            table.rows[row].cells[0].blocks[0]
+                .as_para()
+                .unwrap()
+                .text
+                .clone()
+        };
+        assert_eq!(table.rows.len(), 3);
+        assert_eq!([value(0), value(1), value(2)], ["A", "", "C"]);
+    });
+
+    let auto_fit = |view: &mut VisualTestContext, choice: &str| {
+        open_context(view);
+        view.simulate_keystrokes(&format!("down down down down down right {choice}enter"));
+        draw(view);
+    };
+    let width = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.read(cx).word().unwrap().session.doc.body[0]
+                .as_table()
+                .unwrap()
+                .props
+                .width_pct
+        })
+    };
+    auto_fit(&mut view, "");
+    assert_eq!(width(&mut view), None);
+    auto_fit(&mut view, "down ");
+    assert_eq!(width(&mut view), Some(100.));
+}
+
+#[gpui::test]
 fn word_table_tools_follow_selection_without_moving_the_canvas(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let canvas = |v: &mut VisualTestContext| v.debug_bounds("word-canvas").unwrap();

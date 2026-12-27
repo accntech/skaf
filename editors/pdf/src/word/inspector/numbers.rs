@@ -123,6 +123,10 @@ const AFTER: Setting = Setting {
 };
 
 impl ParagraphInputs {
+    pub(in crate::word) fn focus_spacing(&self, w: &mut Window, cx: &mut App) {
+        w.focus(&self.fields[0].read(cx).focus_handle(cx), cx);
+    }
+
     pub(in crate::word) fn new(w: &mut Window, cx: &mut Context<Editor>) -> Self {
         let (line, _) = line_setting(LineSpacing::Multiple(1.));
         let settings = [BEFORE, AFTER, line];

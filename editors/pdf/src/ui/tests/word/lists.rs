@@ -153,6 +153,51 @@ fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-selected-list-marker-0-3").is_some());
     assert!(view.debug_bounds("word-selected-list-marker-0-4").is_some());
     assert!(view.debug_bounds("word-selected-list-marker-0-5").is_none());
+
+    let positions = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let layout = editor.word_mut().unwrap().session.layout();
+                (0..8)
+                    .map(|i| {
+                        let pos = skaf_docs::doc::Pos::body(i, 0);
+                        let paragraph = layout.para_props_at(&pos, 0).unwrap();
+                        (paragraph.indent_left, layout.caret_on(&pos, 0).unwrap().x)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+    };
+    for (index, peer_index, peers, peer_highlight) in [
+        (0, 2, [0, 2], "word-selected-list-marker-0-2"),
+        (3, 4, [4, 5], "word-selected-list-marker-0-4"),
+    ] {
+        let marker = target(&mut view, index);
+        let peer = target(&mut view, peer_index);
+        view.simulate_click(marker, Modifiers::default());
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let before = positions(&mut view);
+        let grip = view.debug_bounds("word-indent-left").unwrap().center();
+        let movement = paper.size.width / 34.;
+        let end = grip + point(movement, px(0.));
+        let mods = Modifiers::default();
+        view.simulate_mouse_down(grip, MouseButton::Left, mods);
+        view.simulate_mouse_move(end, MouseButton::Left, mods);
+        view.simulate_mouse_up(end, MouseButton::Left, mods);
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let after = positions(&mut view);
+        for (i, (&(indent, x), &(moved_indent, moved_x))) in before.iter().zip(&after).enumerate() {
+            let delta = if peers.contains(&i) { 18. } else { 0. };
+            assert_eq!(moved_indent - indent, delta, "paragraph {i}");
+            assert!((moved_x - x - delta).abs() < 0.1, "paragraph {i}");
+        }
+        assert!((target(&mut view, index).x - marker.x - movement).abs() < px(1.));
+        assert!((target(&mut view, peer_index).x - peer.x - movement).abs() < px(1.));
+        assert!(view.debug_bounds(peer_highlight).is_some());
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        assert_eq!(positions(&mut view), before);
+    }
     let number = target(&mut view, 0);
     view.simulate_mouse_down(number, MouseButton::Right, Modifiers::default());
     view.simulate_mouse_up(number, MouseButton::Right, Modifiers::default());

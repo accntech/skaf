@@ -22,6 +22,132 @@ pub(crate) use button::{bind, btn, button, labeled, overlap_action};
 pub(crate) use home::recent_icon;
 use surface::SurfaceExt as _;
 
+#[derive(Clone)]
+pub(crate) struct FindExcerpt {
+    pub text: String,
+    matched: Option<Range<usize>>,
+}
+
+#[cfg(test)]
+mod find_excerpt_tests {
+    use super::FindExcerpt;
+
+    #[test]
+    fn find_excerpt_marks_only_the_matched_bytes_after_compacting_whitespace() {
+        let excerpt = FindExcerpt::new("  Café\n  naïve   café", 10..16);
+        assert_eq!(excerpt.text, "Café naïve café");
+        assert_eq!(&excerpt.text[excerpt.matched.unwrap()], "naïve");
+    }
+}
+
+impl FindExcerpt {
+    pub fn new(source: &str, matched: Range<usize>) -> Self {
+        let mut text = String::new();
+        let mut highlight: Option<Range<usize>> = None;
+        let mut space = None::<bool>;
+        let mut started = false;
+        let mut push = |ch: char, matched| {
+            let start = text.len();
+            text.push(ch);
+            if matched {
+                highlight.get_or_insert(start..start).end = text.len();
+            }
+        };
+        for (index, ch) in source.char_indices() {
+            let matched = matched.contains(&index);
+            if ch.is_whitespace() {
+                if started {
+                    space = Some(space.unwrap_or(false) || matched);
+                }
+            } else {
+                if let Some(marked) = space.take() {
+                    push(' ', marked);
+                }
+                push(ch, matched);
+                started = true;
+            }
+        }
+        Self {
+            text,
+            matched: highlight,
+        }
+    }
+
+    pub fn styled(&self, c: Colors) -> StyledText {
+        let mark = HighlightStyle {
+            color: Some(rgb(if c.dark { 0xfff1c7 } else { 0x3c2805 }).into()),
+            background_color: Some(rgb(if c.dark { 0x6f4c16 } else { 0xfde68a }).into()),
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        StyledText::new(self.text.clone())
+            .with_highlights(self.matched.clone().map(|range| (range, mark)))
+    }
+}
+
+pub(crate) fn find_sidebar_controls(
+    input: &Entity<InputState>,
+    status: String,
+    searching: bool,
+    previous: Button,
+    next: Button,
+    c: Colors,
+) -> Div {
+    use gpui_component::{Sizable as _, live_region::LiveRegion, spinner::Spinner};
+
+    col()
+        .flex_none()
+        .mx(px(9.))
+        .gap(px(3.))
+        .mb(px(4.))
+        .child(
+            ::ui::field(input, false, |input| {
+                let indicator_id = if searching {
+                    "find-spinner"
+                } else {
+                    "find-icon"
+                };
+                let indicator = div()
+                    .debug_selector(move || indicator_id.into())
+                    .flex()
+                    .flex_none()
+                    .size(px(16.))
+                    .items_center()
+                    .justify_center()
+                    .when(searching, |indicator| {
+                        indicator.child(
+                            Spinner::new()
+                                .with_size(px(16.))
+                                .color(c.muted.into())
+                                .ease(gpui::linear),
+                        )
+                    })
+                    .when(!searching, |indicator| {
+                        indicator.child(icon("search", 16.).text_color(c.muted))
+                    });
+                ::ui::input_height(
+                    input
+                        .aria_label("Find in document")
+                        .cleanable(true)
+                        .prefix(indicator),
+                    px(32.),
+                )
+            })
+            .debug_selector(|| "find-field".into()),
+        )
+        .child(
+            row()
+                .pl(px(6.))
+                .text_size(px(12.))
+                .pb(px(4.))
+                .text_color(c.muted)
+                .child(LiveRegion::new("find-status", status))
+                .child(spacer())
+                .child(previous)
+                .child(next),
+        )
+}
+
 pub(crate) fn vertical_scroll_fades(scroll: &ScrollHandle, bg: Rgba) -> gpui::Canvas<()> {
     use gpui::{linear_color_stop, linear_gradient};
 
@@ -109,6 +235,18 @@ impl Editor {
             }
             if self.focus.is_focused(w) {
                 self.word_key(&ev.keystroke, w, cx);
+            }
+            return;
+        }
+        if self.dialog.is_none()
+            && key != "tab"
+            && self
+                .metadata_input
+                .as_ref()
+                .is_some_and(|draft| draft.field.focus_handle(cx).is_focused(w))
+        {
+            if key == "escape" {
+                self.finish_metadata_edit(false, w, cx);
             }
             return;
         }
@@ -313,8 +451,9 @@ impl Render for Editor {
             }
         }
         self.sync_page_toolbar(cx);
-        let layout = self.workspace_layout(window, cx);
-        let width = layout.width;
+        let width = f32::from(window.viewport_size().width);
+        let docs_transition = (self.word().is_some() && !self.combine_open())
+            .then(|| motion::focus_transition(self.focus_mode.is_some(), window, cx));
         let mut root = col()
             .id("editor")
             .size_full()
@@ -342,14 +481,33 @@ impl Render for Editor {
                     s.open_paths(paths.paths().to_vec(), w, cx);
                 }
             }))
-            .when(self.active.is_none() || self.combine_open(), |s| {
-                s.child(self.titlebar(width, window, cx))
-            });
+            .when(
+                self.combine_open() || (self.active.is_none() && self.word().is_none()),
+                |s| s.child(self.titlebar(width, window, cx)),
+            );
         root = self.menu_actions(root, window, cx);
         window.set_window_edited(self.dirty());
-        if self.word().is_some() && !self.combine_open() {
-            root = root.child(self.word_body(window, cx));
+        if let Some(transition) = docs_transition {
+            let chrome = transition.chrome;
+            if chrome > 0. {
+                let titlebar = self.titlebar(width, window, cx);
+                root = if chrome == 1. {
+                    root.child(titlebar)
+                } else {
+                    root.child(
+                        col()
+                            .flex_none()
+                            .h(px(::ui::chrome::TITLEBAR_HEIGHT * chrome))
+                            .justify_end()
+                            .overflow_hidden()
+                            .opacity(chrome)
+                            .child(titlebar),
+                    )
+                };
+            }
+            root = root.child(self.word_body(transition, window, cx));
         } else {
+            let layout = self.workspace_layout(window, cx);
             root = self.workspace_body(root, layout, window, cx);
         }
         root = self.status_overlay(root, cx);

@@ -3,7 +3,7 @@ use super::*;
 use skaf_docs::{
     doc::props::Rgb,
     layout::{DocLayout, display::SpellingException},
-    proofing::{spelling_display_exceptions, spelling_display_generation},
+    proofing::{SpellingDisplayGeneration, spelling_display_exceptions, spelling_display_generation},
     render,
 };
 use std::sync::Weak;
@@ -15,6 +15,7 @@ const BAND_PIXELS: f32 = 1024.;
 pub(super) fn screen_options(markup: bool, marks: bool) -> render::RenderOptions {
     let mut options = render::RenderOptions::default();
     options.display.markup = markup;
+    options.display.comment_selectors = true;
     options.display.marks = marks;
     // Use the same eligibility as the browser action, including for imported links.
     options.display.link_color = Some(|url| links::web_address(url).ok().map(|_| LINK_BLUE));
@@ -45,10 +46,11 @@ pub(super) struct RasterBand {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     revision: u64,
-    spelling_generation: u64,
+    spelling_generation: SpellingDisplayGeneration,
     density: u32,
     header: bool,
     show_page_numbers: bool,
+    autofill_fields: bool,
     markup: bool,
     marks: bool,
     area: BandArea,
@@ -60,6 +62,7 @@ impl Key {
             && self.spelling_generation == other.spelling_generation
             && self.header == other.header
             && self.show_page_numbers == other.show_page_numbers
+            && self.autofill_fields == other.autofill_fields
             && self.markup == other.markup
             && self.marks == other.marks
     }
@@ -77,6 +80,7 @@ impl Key {
     ) -> Option<RasterBand> {
         let mut options = screen_options(self.markup, self.marks);
         options.display.spelling_exceptions = spelling_exceptions;
+        options.display.autofill_fields = self.autofill_fields;
         options.display.dim_header = !self.header && !self.show_page_numbers;
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
@@ -233,7 +237,7 @@ impl Words {
 #[derive(Clone, PartialEq, Eq)]
 struct ThumbRequest {
     revision: u64,
-    spelling_generation: u64,
+    spelling_generation: SpellingDisplayGeneration,
     markup: bool,
     marks: bool,
     rows: Range<usize>,
@@ -387,6 +391,7 @@ impl WordTab {
         layout: &Arc<DocLayout>,
         backing: f32,
         mode: PaintMode<'_>,
+        autofill_fields: bool,
         cx: &mut Context<Editor>,
     ) {
         self.rasters.parked = None;
@@ -417,6 +422,7 @@ impl WordTab {
                 density: density.to_bits(),
                 header: self.session.in_header_footer(),
                 show_page_numbers: self.inspector && self.panel == super::DocsPanel::Numbers,
+                autofill_fields,
                 markup: self.session.view.show_markup,
                 marks: self.session.view.marks,
                 area: BandArea::Full,

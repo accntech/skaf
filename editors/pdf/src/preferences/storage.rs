@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const PREFERENCES_FILE: &str = "skaf/preferences.json";
+const PROFILE_DIRECTORY: &str = "skaf";
+const PREFERENCES_FILE: &str = "preferences.json";
 
 impl Preferences {
     pub fn set_comment_author(&mut self, name: &str) -> Result<()> {
@@ -34,7 +35,7 @@ impl Preferences {
     }
 
     pub fn load() -> Self {
-        let mut prefs = Self::config_dir()
+        let mut prefs = Self::profile_dir()
             .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
             .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
             .unwrap_or_default();
@@ -43,11 +44,28 @@ impl Preferences {
     }
 
     pub fn persist(&self) -> Result<()> {
-        let path = Self::config_dir()
+        let path = Self::profile_dir()
             .context("No settings directory")?
             .join(PREFERENCES_FILE);
         fs::create_dir_all(path.parent().context("Invalid settings path")?)?;
         write_file(&path, &serde_json::to_vec_pretty(self)?, true)
+    }
+
+    fn profile_dir() -> Option<PathBuf> {
+        Self::config_dir().map(|dir| dir.join(PROFILE_DIRECTORY))
+    }
+
+    pub(crate) fn load_custom_dictionary() -> Option<PathBuf> {
+        let dir = Self::profile_dir()?;
+        if let Err(error) = fs::create_dir_all(&dir) {
+            eprintln!("Could not create the Skaf profile directory. {error}");
+            return None;
+        }
+        let path = dir.join(skaf_docs::Session::USER_DICT_FILE);
+        if let Err(error) = skaf_docs::load_custom_dictionary(&path) {
+            eprintln!("Could not load the custom dictionary. {error}");
+        }
+        Some(path)
     }
 
     pub fn remember(&mut self, path: &Path) {
@@ -69,7 +87,7 @@ mod tests {
 
     #[test]
     fn missing_or_corrupt_profile_follows_system_but_legacy_dark_is_explicit() {
-        let path = Preferences::config_dir().unwrap().join(PREFERENCES_FILE);
+        let path = Preferences::profile_dir().unwrap().join(PREFERENCES_FILE);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         let _ = fs::remove_file(&path);
         assert!(Preferences::load().follow_system);

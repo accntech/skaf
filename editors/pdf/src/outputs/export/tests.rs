@@ -350,13 +350,13 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
     assert_eq!(std::fs::read(&other).unwrap(), *original);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let dialog = editor.dialog.as_ref().unwrap();
-            assert!(matches!(&dialog.form, Form::Error(message) if message.contains("open in another document")));
+            assert!(editor.dialog.is_none());
+            let (_, message) = editor.toast.as_ref().unwrap();
+            assert!(message.contains("open in another document"));
             let doc = editor.doc().unwrap();
             assert!(doc.dirty);
             assert_eq!(doc.path.as_deref(), current.to_str());
             assert_eq!(doc.saved_bytes().as_slice(), original.as_slice());
-            editor.close_dialog(w, cx);
             editor.dispatch(Command::Save(true), w, cx);
         })
     });

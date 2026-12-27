@@ -1,4 +1,4 @@
-//! Panel-scoped proofing jobs and navigation for the active Word tab.
+//! Background proofing and review navigation for the active Word tab.
 use super::*;
 use gpui::{ScrollStrategy, Task, UniformListScrollHandle};
 use serde_json::Value;
@@ -249,8 +249,10 @@ impl Drop for Scan {
 #[derive(Default)]
 pub(super) struct Panel {
     sequence: u64,
+    review_open: bool,
     pub request: Option<Request>,
-    pending_scan: Option<Duration>,
+    pending_scan: bool,
+    debounce: Option<Task<()>>,
     scan: Option<Scan>,
     observer: Option<Task<()>>,
     pub report: Option<DisplayReport>,
@@ -278,17 +280,40 @@ impl Panel {
         }
     }
 
-    pub fn close(&mut self) {
-        self.cancel_scan();
-        self.request = None;
-        self.pending_scan = None;
-        self.observer = None;
-        self.report = None;
+    fn reset_review(&mut self) {
         self.filter = ProofFilter::All;
         self.selected = None;
         self.detail = None;
         self.pending_detail = false;
         self.scroll = Default::default();
+    }
+
+    fn close(&mut self) {
+        self.cancel_scan();
+        self.request = None;
+        self.pending_scan = false;
+        self.debounce = None;
+        self.observer = None;
+        self.report = None;
+        self.review_open = false;
+        self.reset_review();
+    }
+
+    fn select_report_issue(&mut self, index: Option<usize>) {
+        if self.selected.is_none()
+            && let Some(report) = &self.report
+            && let Some(issue) = index.and_then(|index| report.issues.get(index)).cloned()
+        {
+            self.selected = Some(DetailRequest {
+                report: report.request,
+                issue,
+                sequence: self.next_sequence(),
+            });
+            self.pending_detail = true;
+        }
+        if let Some(row) = self.selected_row() {
+            self.reveal_row(row);
+        }
     }
 
     fn reveal_row(&self, row: usize) {
@@ -344,16 +369,30 @@ impl Panel {
 }
 
 impl Editor {
-    fn visible_proof(&self) -> Option<(WordId, ProofKey)> {
+    fn proof_target(&self) -> Option<(WordId, ProofKey, bool)> {
         let id = self.words.active?;
         let tab = self.words.tabs.get(&id)?;
-        (tab.inspector && tab.panel == DocsPanel::Proof)
-            .then(|| (id, ProofKey::current(&tab.session)))
+        let review_open = tab.proof_open();
+        let footer_visible =
+            tab.pages && self.focus_mode.is_none() && !tab.showing_autofill_preview();
+        (review_open || footer_visible).then(|| (id, ProofKey::current(&tab.session), review_open))
+    }
+
+    fn current_proof_scan(&self, request: Request) -> bool {
+        self.words.proof.request == Some(request)
+            && self
+                .proof_target()
+                .is_some_and(|(tab, key, _)| (tab, key) == (request.tab, request.key))
     }
 
     fn current_proof(&self, request: Request) -> bool {
-        self.words.proof.request == Some(request)
-            && self.visible_proof() == Some((request.tab, request.key))
+        self.current_proof_scan(request) && self.word().is_some_and(WordTab::proof_open)
+    }
+
+    pub(super) fn word_proof_count(&self) -> Option<(usize, bool)> {
+        let report = self.words.proof.report.as_ref()?;
+        self.current_proof_scan(report.request)
+            .then(|| (report.count_for(ProofFilter::All), report.more))
     }
 
     pub(crate) fn close_word_proof(&mut self) {
@@ -363,24 +402,38 @@ impl Editor {
     }
 
     pub(super) fn sync_word_proof(&mut self, cx: &mut Context<Self>) {
-        let Some((tab, key)) = self.visible_proof() else {
-            if self.words.proof.request.is_some() {
-                self.close_word_proof();
-            }
+        let Some((tab, key, review_open)) = self.proof_target() else {
+            self.close_word_proof();
             return;
         };
         let panel = &mut self.words.proof;
+        let opening_review = review_open && !panel.review_open;
+        if panel.review_open && !review_open {
+            panel.reset_review();
+        }
+        panel.review_open = review_open;
         if panel
             .request
             .is_some_and(|request| request.tab == tab && request.key == key)
         {
+            if opening_review {
+                let first = panel
+                    .report
+                    .as_ref()
+                    .filter(|report| Some(report.request) == panel.request)
+                    .and_then(|report| report.first_for(panel.filter));
+                panel.select_report_issue(first);
+                if panel.debounce.take().is_some() {
+                    panel.pending_scan = true;
+                    self.start_proof_scan(cx);
+                }
+                self.start_proof_details(cx);
+            }
             return;
         }
-        panel.pending_scan = Some(if panel.request.is_some() {
-            DEBOUNCE
-        } else {
-            Duration::ZERO
-        });
+        let debounce = panel.request.is_some() && !opening_review;
+        panel.debounce = None;
+        panel.pending_scan = !debounce;
         panel.cancel_scan();
         let same_story = panel
             .request
@@ -396,6 +449,16 @@ impl Editor {
             panel.selected = None;
             panel.detail = None;
             panel.scroll = Default::default();
+        }
+        if debounce {
+            panel.debounce = Some(cx.spawn(async move |editor, cx| {
+                cx.background_executor().timer(DEBOUNCE).await;
+                let _ = editor.update(cx, |editor, cx| {
+                    editor.words.proof.debounce = None;
+                    editor.words.proof.pending_scan = true;
+                    editor.start_proof_scan(cx);
+                });
+            }));
         }
         if panel.observer.is_none() {
             panel.observer = Some(cx.spawn(async move |editor, cx| {
@@ -421,23 +484,21 @@ impl Editor {
 
     fn start_proof_scan(&mut self, cx: &mut Context<Self>) {
         let panel = &mut self.words.proof;
-        if panel.scan.is_some() {
+        if panel.scan.is_some() || !panel.pending_scan {
             return;
         }
-        let Some((request, delay)) = panel.request.zip(panel.pending_scan.take()) else {
+        let Some(request) = panel.request else {
             return;
         };
+        panel.pending_scan = false;
         let cancelled = Arc::new(AtomicBool::new(false));
         let stop = cancelled.clone();
         #[cfg(test)]
         let gate = panel.scan_gate.take();
         let task = cx.spawn(async move |editor, cx| {
-            if !delay.is_zero() {
-                cx.background_executor().timer(delay).await;
-            }
             let snapshot = editor
                 .read_with(cx, |editor, _| {
-                    if stop.load(Ordering::Relaxed) || !editor.current_proof(request) {
+                    if stop.load(Ordering::Relaxed) || !editor.current_proof_scan(request) {
                         return None;
                     }
                     ProofSnapshot::new(&editor.word()?.session, request.key)
@@ -455,7 +516,7 @@ impl Editor {
                 let _ = gate.recv().await;
             }
             let _ = editor.update(cx, |editor, cx| {
-                if editor.current_proof(request) {
+                if editor.current_proof_scan(request) {
                     let report = report
                         .zip(editor.word())
                         .map(|(report, tab)| DisplayReport::new(request, report, &tab.session.doc));
@@ -484,20 +545,8 @@ impl Editor {
                         panel.selected = None;
                         panel.detail = None;
                     }
-                    if panel.selected.is_none()
-                        && let Some(report) = &panel.report
-                        && let Some(index) = index
-                        && let Some(issue) = report.issues.get(index).cloned()
-                    {
-                        panel.selected = Some(DetailRequest {
-                            report: request,
-                            issue,
-                            sequence: panel.next_sequence(),
-                        });
-                        panel.pending_detail = true;
-                    }
-                    if let Some(row) = panel.selected_row() {
-                        panel.reveal_row(row);
+                    if panel.review_open {
+                        panel.select_report_issue(index);
                     }
                 }
                 editor.start_proof_details(cx);

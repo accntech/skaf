@@ -99,6 +99,7 @@ impl Editor {
                     .px(px(4.))
             })
             .digits_only()
+            .hide_step_buttons()
             .on_first_press(cx.listener(|editor, _, w, cx| {
                 editor.dispatch(Command::GoToPage, w, cx);
             }))
@@ -111,7 +112,7 @@ impl Editor {
             .build()
             .id("jump")
             .debug_selector(|| "jump".into())
-            .w(px(36. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
+            .w(px(14. + 8. * digits as f32 + 2. * ::ui::FIELD_GUTTER))
             .mx(px(-2.))
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
             .tooltip(|_, cx| ::ui::tooltip("Go to page", cx))
@@ -314,34 +315,43 @@ impl Editor {
                     .child(self.page_toolbar_visibility_button(target, cx))
             })
             .when(focus, |s| {
-                s.when(!compact, |s| s.child(rule(c))).child(
-                    button(
-                        "exit-focus",
-                        "Exit focus mode  Esc",
-                        Command::ToggleFocusMode,
-                        cx,
-                    )
-                    .tip("Exit focus mode  Esc")
-                    .h(target)
-                    .min_w(target)
-                    .px(px(5.))
-                    .gap(px(8.))
-                    .justify_center()
-                    .child(icon("minimize-2", 17.))
-                    .when(!compact, |s| {
-                        s.child(
-                            div()
-                                .rounded(px(4.))
-                                .border_1()
-                                .border_color(c.muted.opacity(0.55))
-                                .px(px(4.))
-                                .text_size(px(12.))
-                                .line_height(px(18.))
-                                .child("Esc"),
-                        )
-                    }),
-                )
+                s.when(!compact, |s| s.child(rule(c)))
+                    .child(self.exit_focus_button(target, compact, cx))
             }),
         )
+    }
+
+    pub(crate) fn exit_focus_button(
+        &self,
+        target: Pixels,
+        compact: bool,
+        cx: &Context<Self>,
+    ) -> ::ui::Button {
+        let c = self.colors();
+        button(
+            "exit-focus",
+            "Exit focus mode  Esc",
+            Command::ToggleFocusMode,
+            cx,
+        )
+        .tip("Exit focus mode  Esc")
+        .h(target)
+        .min_w(target)
+        .px(px(5.))
+        .gap(px(8.))
+        .justify_center()
+        .child(icon("minimize-2", 17.))
+        .when(!compact, |s| {
+            s.child(
+                div()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(c.muted.opacity(0.55))
+                    .px(px(4.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child("Esc"),
+            )
+        })
     }
 }

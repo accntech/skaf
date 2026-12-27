@@ -26,7 +26,6 @@ pub enum Form {
     WordStyle(Option<String>),
     Settings(SettingsSection),
     NewFile,
-    ComingSoon(FileFormat),
     Error(String),
     MissingRecent(PathBuf),
     Close(ClosePlan),
@@ -42,7 +41,6 @@ pub enum Form {
     Reply(usize, usize),
     Field(usize),
     Studio(forms::studio::Property),
-    Info(&'static str),
     Output(outputs::OutputForm),
     Protect,
     Unlock(PathBuf),
@@ -275,16 +273,6 @@ impl Editor {
                 Some("1".into()),
             ),
             Form::NewFile => ("New", String::new(), "Create", None),
-            Form::ComingSoon(format) => (
-                "Coming soon",
-                format!(
-                    "Skaf {} will let you create and edit {}.",
-                    format.name(),
-                    format.file_description()
-                ),
-                "OK",
-                None,
-            ),
             Form::Error(msg) => ("Couldn’t complete the action", msg.clone(), "OK", None),
             Form::MissingRecent(path) => (
                 "File not found",
@@ -341,12 +329,6 @@ impl Editor {
                 None,
             ),
             Form::Output(f) => (f.title(), String::new(), f.action(), None),
-            Form::Info(key) => (
-                "Document properties",
-                key.to_string(),
-                "Apply",
-                Some(doc.and_then(|d| d.info_value(key)).unwrap_or_default()),
-            ),
             Form::Protect => (
                 "Protect PDF",
                 "Choose a password to open this PDF. Save to apply protection.".into(),
@@ -508,7 +490,7 @@ impl Editor {
             && let Err(error) = self.start_print(w, cx)
         {
             self.close_dialog(w, cx);
-            self.show(Form::Error(error.to_string()), w, cx);
+            self.notice_error(error, cx);
             return;
         }
         self.refresh_stamp(cx);

@@ -70,10 +70,10 @@ impl Editor {
         first: usize,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        ensure!(
-            pages.len() < self.count(),
-            "Keep at least one page in the document."
-        );
+        if pages.len() >= self.count() {
+            self.message("Keep at least one page in the document.", cx);
+            return Ok(());
+        }
         self.edit(Edit::DeletePages { pages }, cx)?;
         self.goto(first, cx);
         self.message_with_undo("Pages deleted", cx);

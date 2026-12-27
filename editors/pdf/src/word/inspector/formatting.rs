@@ -2,6 +2,16 @@
 use super::*;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
 
+const EDIT_AUTHOR: &str = "file.properties";
+
+impl WordTab {
+    fn can_edit_author(&self) -> bool {
+        self.command_enabled(EDIT_AUTHOR)
+            && self.session.why_disabled(EDIT_AUTHOR).is_none()
+            && !self.session.doc.settings.remove_personal_info
+    }
+}
+
 pub(in crate::word) fn word_choice_button(
     id: &'static str,
     label: &str,
@@ -269,6 +279,7 @@ impl Editor {
         tab: &WordTab,
         layout: &skaf_docs::layout::DocLayout,
         c: ::ui::Colors,
+        w: &Window,
         cx: &Context<Self>,
     ) -> Div {
         let property = |label: &'static str, value: String| {
@@ -276,21 +287,34 @@ impl Editor {
                 .items_center()
                 .justify_between()
                 .gap(px(8.))
-                .child(div().text_size(px(12.)).text_color(c.muted).child(label))
-                .child(div().child(value))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child(label),
+                )
+                .child(div().min_w_0().text_right().child(value))
         };
         let document = col()
             .gap(px(6.))
             .child(
                 col()
                     .gap(px(2.))
-                    .child(div().text_size(px(12.)).text_color(c.muted).child("Name"))
                     .child(
                         div()
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child("File name"),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
                             .font_weight(FontWeight::MEDIUM)
                             .child(tab.name.clone()),
                     ),
             )
+            .child(self.word_author_property(tab, c, w, cx))
             .child(property("Pages", layout.pages.len().to_string()));
         crate::ui::section_list()
             .text_size(px(13.))
@@ -299,10 +323,15 @@ impl Editor {
                 word_section(&tab.session, tab.view.page, layout),
                 |panel, section| {
                     let units = tab.session.units();
-                    let measure = |value| match units.suffix().trim() {
-                        "\"" => format!("{} in", units.number(value, '.')),
-                        _ => units.format(value),
+                    let unit = match units.suffix().trim() {
+                        "\"" => "in",
+                        suffix => suffix,
                     };
+                    let dimensions = format!(
+                        "{} × {} {unit}",
+                        units.number(section.page_w, '.'),
+                        units.number(section.page_h, '.'),
+                    );
                     let orientation = if section.landscape {
                         "Landscape"
                     } else {
@@ -310,8 +339,7 @@ impl Editor {
                     };
                     let page = col()
                         .gap(px(6.))
-                        .child(property("Width", measure(section.page_w)))
-                        .child(property("Height", measure(section.page_h)))
+                        .child(property("Dimensions", dimensions))
                         .child(property("Orientation", orientation.into()));
                     panel.child(tab.property_group(
                         "word-properties-page",
@@ -321,6 +349,152 @@ impl Editor {
                     ))
                 },
             )
+    }
+
+    fn word_author_property(
+        &self,
+        tab: &WordTab,
+        c: ::ui::Colors,
+        w: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = self.words.active;
+        let action_size = px(if w.last_input_was_touch() { 32. } else { 26. });
+        let label = div().text_size(px(12.)).text_color(c.muted).child("Author");
+        if let Some(input) = &tab.author_input
+            && tab.can_edit_author()
+        {
+            let button = |key, title, glyph, apply| {
+                action_button(
+                    key,
+                    title,
+                    cx.listener(move |editor, _, w, cx| {
+                        if editor.words.active == id {
+                            editor.finish_word_author(apply, w, cx);
+                        }
+                    }),
+                )
+                .size(action_size)
+                .tip(title)
+                .reveal_on_focus(&tab.inspector_scroll)
+                .child(::ui::icon(glyph, 14.))
+            };
+            return col().min_w_0().gap(px(4.)).child(label).child(
+                row()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        ::ui::compact_field(input, |i| {
+                            input_height(i.aria_label("Author"), px(32.))
+                        })
+                        .flex_1()
+                        .p_0()
+                        .debug_selector(|| "word-properties-author-input".into()),
+                    )
+                    .child(button(
+                        "word-properties-author-cancel",
+                        "Cancel author edit",
+                        "x",
+                        false,
+                    ))
+                    .child(
+                        button(
+                            "word-properties-author-apply",
+                            "Apply author",
+                            "check",
+                            true,
+                        )
+                        .outline(),
+                    ),
+            );
+        }
+        let author = &tab.session.doc.core.creator;
+        let value = if author.is_empty() {
+            "No author"
+        } else {
+            author
+        };
+        row()
+            .items_center()
+            .gap(px(8.))
+            .child(label.flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .when(author.is_empty(), |d| d.text_color(c.muted))
+                    .child(value.to_owned()),
+            )
+            .when(tab.can_edit_author(), |row| {
+                row.child(
+                    action_button(
+                        "word-properties-author-edit",
+                        "Edit author",
+                        cx.listener(move |editor, _, w, cx| {
+                            if editor.words.active == id {
+                                editor.start_word_author(w, cx);
+                            }
+                        }),
+                    )
+                    .size(action_size)
+                    .tip("Edit author")
+                    .reveal_on_focus(&tab.inspector_scroll)
+                    .child(::ui::icon("pencil", 13.)),
+                )
+            })
+    }
+
+    fn start_word_author(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(tab) = self
+            .word_mut()
+            .filter(|tab| tab.inspector && tab.panel == Properties && tab.can_edit_author())
+        else {
+            return;
+        };
+        let author = tab.session.doc.core.creator.clone();
+        let input = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder("Enter a name")
+                .default_value(author)
+        });
+        cx.subscribe_in(&input, w, |editor, input, event, w, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && editor.word().and_then(|tab| tab.author_input.as_ref()) == Some(input)
+            {
+                editor.finish_word_author(true, w, cx);
+            }
+        })
+        .detach();
+        w.focus(&input.focus_handle(cx), cx);
+        input.update(cx, |state, cx| state.select_all(w, cx));
+        tab.author_input = Some(input);
+        cx.notify();
+    }
+
+    pub(in crate::word) fn finish_word_author(
+        &mut self,
+        apply: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self
+            .word_mut()
+            .filter(|tab| tab.inspector && tab.panel == Properties)
+        else {
+            return;
+        };
+        let Some(input) = tab.author_input.take() else {
+            return;
+        };
+        let value = input.read(cx).value();
+        let author = value.trim();
+        if apply && tab.can_edit_author() && author != tab.session.doc.core.creator {
+            self.run_word(EDIT_AUTHOR, json!({"author": author}), w, cx);
+        } else {
+            w.focus(&self.focus, cx);
+            cx.notify();
+        }
     }
 
     pub(in crate::word) fn word_choice(

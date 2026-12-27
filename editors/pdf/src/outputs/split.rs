@@ -164,10 +164,10 @@ impl Editor {
         }
         let doc = self.doc().context("Open a PDF first.")?;
         let pages = doc.info.pages.len();
-        ensure!(
-            pages > 1,
-            "Open a document with at least two pages to split."
-        );
+        if pages < 2 {
+            self.message("Open a document with at least two pages to split.", cx);
+            return Ok(());
+        }
         let document = (doc.id, doc.edit_generation());
         let source = doc.name.clone();
         let path = doc.path.as_deref().map(PathBuf::from);

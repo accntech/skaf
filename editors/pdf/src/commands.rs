@@ -224,7 +224,14 @@ impl Editor {
                 window,
                 cx,
             ),
-            New(format) => self.show(Form::ComingSoon(format), window, cx),
+            New(format) => self.message(
+                format!(
+                    "Skaf {} is coming soon. It will let you create and edit {}.",
+                    format.name(),
+                    format.file_description()
+                ),
+                cx,
+            ),
             Switch(id) => self.switch(Some(id), cx),
             Close(id) => self.close_tabs(vec![OpenDocument::Pdf(id)], window, cx),
             CloseTabs(tabs) => self.close_tabs(tabs, window, cx),
@@ -406,17 +413,25 @@ impl Editor {
             }
             SelectAll => self.select_page_or_text(page, window, cx),
             Copy => self.copy_selected_text(page, cx)?,
-            MarkSelection(tool) => {
-                let (shape, mark) = self.selection_markup(tool)?;
-                self.annotate(shape, String::new(), Some(mark), cx)?;
+            MarkSelection(tool) => match self.selection_markup(tool) {
+                Ok((shape, mark)) => self.annotate(shape, String::new(), Some(mark), cx)?,
+                Err(error) => self.notice_error(error, cx),
+            },
+            CommentSelection => {
+                if let Err(error) = self.comment_selection(window, cx) {
+                    self.notice_error(error, cx);
+                }
             }
-            CommentSelection => self.comment_selection(window, cx)?,
             Extract => self.show_extraction(window, cx)?,
             Images => self.open_output(outputs::OutputKind::Images, window, cx)?,
             Text => self.open_output(outputs::OutputKind::Text, window, cx)?,
             Split => self.open_split(window, cx)?,
             StaticCopy => self.open_output(outputs::OutputKind::StaticCopy, window, cx)?,
-            RevealOutput => self.reveal_output(cx)?,
+            RevealOutput => {
+                if let Err(error) = self.reveal_output(cx) {
+                    self.notice_error(error, cx);
+                }
+            }
             Compress => self.compress_document(window, cx)?,
             Layer(i) => self.toggle_layer(i, page, cx)?,
             Attachment(i) => self.export_attachment(i, window, cx)?,

@@ -31,7 +31,7 @@ pub(crate) fn open_format(format: ::ui::home::Format) -> (&'static str, FileType
 impl FileTypes {
     fn filter(self) -> (&'static str, Vec<&'static str>) {
         match self {
-            Self::Recipients => ("Recipient lists", vec!["csv"]),
+            Self::Recipients => ("Spreadsheets and CSV files", vec!["xlsx", "csv"]),
             Self::Images => ("Supported images", IMAGE_EXTENSIONS.to_vec()),
             Self::Documents => (
                 "Supported files",

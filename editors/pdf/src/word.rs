@@ -8,6 +8,7 @@ mod charts;
 pub(crate) use charts::data::DataEditor as ChartWorksheet;
 mod check_boxes;
 mod clipboard_menu;
+mod comments;
 mod crop;
 mod drop_cap;
 mod equation;
@@ -27,12 +28,14 @@ mod picture;
 mod printer_paper;
 mod proofing;
 mod raster;
+mod reference_menu;
 mod rulers;
 mod shapes;
 mod stack;
 mod style_dialog;
 pub(crate) use style_dialog::StyleDraft;
 mod table;
+mod table_menu;
 mod toolbar;
 mod watermark;
 
@@ -43,6 +46,17 @@ struct WordSaveTarget {
     path: PathBuf,
     replacement: Option<SaveReplacement>,
 }
+
+#[derive(Debug)]
+struct WordSavePreflight(&'static str);
+
+impl std::fmt::Display for WordSavePreflight {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for WordSavePreflight {}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DocsPanel {
@@ -80,7 +94,7 @@ pub(crate) struct WordId(pub usize);
 pub(crate) enum Action {
     Switch(WordId),
     Close(WordId),
-    Inspector,
+    TogglePanel(DocsPanel),
     Panel(DocsPanel),
     ClosePanel,
     Rulers,
@@ -156,14 +170,19 @@ pub(crate) struct WordTab {
     pages: bool,
     page_setup: inspector::PageSetup,
     paragraph_inputs: Option<inspector::ParagraphInputs>,
+    author_input: Option<Entity<InputState>>,
     link_inputs: Option<inspector::LinkInputs>,
     table: table::Picker,
     table_fields: Option<inspector::TableFields>,
     border_pen: inspector::BorderPen,
     previous_table_panel: Option<(DocsPanel, bool, ScrollHandle)>,
     inspector_find: Entity<InputState>,
+    pending_inspector_find: Option<Task<()>>,
+    find_results_scroll: gpui::UniformListScrollHandle,
     inspector_comment: Entity<gpui_component::input::TextareaState>,
     visible_comments: usize,
+    comment_preview: comments::State,
+    requested_comment: Option<(u32, FocusHandle)>,
     review_filter: inspector::CommentFilter,
     reply_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
     edit_drafts: BTreeMap<(u32, u32), Entity<InputState>>,
@@ -178,6 +197,8 @@ pub(crate) struct WordTab {
     styles: inspector::Styles,
     collapsed_groups: std::collections::HashSet<&'static str>,
     page_numbers: inspector::PageNumbers,
+    autofill: inspector::Autofill,
+    autofill_preview: Option<(u64, Rc<WordPreview>)>,
     pub(crate) scroll: ScrollHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     caret_in_stack: Option<Bounds<Pixels>>,
@@ -185,12 +206,16 @@ pub(crate) struct WordTab {
     preedit: String,
     composition: Option<input::WordComposition>,
     rasters: raster::Rasters,
-    nav_scroll: ScrollHandle,
+    pub(super) nav_scroll: ScrollHandle,
     thumbnails: BTreeMap<usize, page::CachedPage>,
     reveal: Option<stack::Reveal>,
 }
 
 impl WordTab {
+    fn proof_open(&self) -> bool {
+        self.inspector && self.panel == DocsPanel::Proof
+    }
+
     fn command_enabled(&self, id: &str) -> bool {
         if self.storage.read_only() && matches!(id, "insert.editHeader" | "insert.editFooter") {
             return false;
@@ -199,7 +224,8 @@ impl WordTab {
             return false;
         }
         self.session.registry.get(id).is_some_and(|spec| {
-            (!spec.mutates || !self.storage.read_only()) && (spec.enabled)(&self.session).is_none()
+            (!spec.mutates || (!self.storage.read_only() && !self.showing_autofill_preview()))
+                && (spec.enabled)(&self.session).is_none()
         })
     }
 
@@ -265,6 +291,8 @@ impl Editor {
         self.words.next += 1;
         let id = WordId(self.words.next);
         let mut session = skaf_docs::editor_session(doc);
+        session.default_user_dict_path = self.docs_dictionary_path.clone();
+        session.user_dict_path = self.docs_dictionary_path.clone();
         self.prefs.editing.apply_autocorrect(&mut session);
         session.author = self.prefs.annotation_author().to_owned();
         let view = self
@@ -280,16 +308,43 @@ impl Editor {
             .map(document::name)
             .unwrap_or_else(|| format!("Document {}.docx", id.0));
         let inspector_find = cx.new(|cx| InputState::new(w, cx).placeholder("Find in document"));
-        cx.subscribe_in(&inspector_find, w, |this, field, event, w, cx| {
-            if this.word().is_some_and(|t| &t.inspector_find == field) {
-                if matches!(event, InputEvent::PressEnter { .. }) {
-                    let text = field.read(cx).value().to_string();
-                    if !text.is_empty() {
-                        this.run_word("edit.find", serde_json::json!({"text":text}), w, cx);
-                    }
-                }
-                cx.notify();
+        cx.subscribe_in(&inspector_find, w, move |this, field, event, w, cx| {
+            let Some(tab) = this.word_mut().filter(|tab| &tab.inspector_find == field) else {
+                return;
+            };
+            if !matches!(event, InputEvent::Change | InputEvent::PressEnter { .. }) {
+                return;
             }
+            tab.pending_inspector_find = None;
+            let text = field.read(cx).value();
+            let params = serde_json::json!({"text":text.as_str(),"special":false});
+            if text.is_empty() || matches!(event, InputEvent::PressEnter { .. }) {
+                this.apply_word("edit.find", params, false, w, cx);
+                return;
+            }
+
+            let delay = cx
+                .background_executor()
+                .timer(std::time::Duration::from_millis(130));
+            tab.pending_inspector_find = Some(cx.spawn_in(w, async move |editor, cx| {
+                delay.await;
+                let _ = cx.update(|w, cx| {
+                    let _ = editor.update(cx, |editor, cx| {
+                        let Some(tab) = editor.words.tabs.get_mut(&id) else {
+                            return;
+                        };
+                        tab.pending_inspector_find = None;
+                        if editor.words.active == Some(id)
+                            && tab.inspector
+                            && tab.panel == DocsPanel::Find
+                        {
+                            editor.apply_word("edit.find", params, false, w, cx);
+                        }
+                        cx.notify();
+                    });
+                });
+            }));
+            cx.notify();
         })
         .detach();
         let page_input = cx.new(|cx| InputState::new(w, cx));
@@ -366,14 +421,19 @@ impl Editor {
                 pages: wide && self.prefs.reading.show_sidebar,
                 page_setup: Default::default(),
                 paragraph_inputs: None,
+                author_input: None,
                 link_inputs: None,
                 table: table::Picker::new(cx),
                 table_fields: None,
                 border_pen: Default::default(),
                 previous_table_panel: None,
                 inspector_find,
+                pending_inspector_find: None,
+                find_results_scroll: gpui::UniformListScrollHandle::new(),
                 inspector_comment,
                 visible_comments: 30,
+                comment_preview: Default::default(),
+                requested_comment: None,
                 review_filter: inspector::CommentFilter::Open,
                 reply_drafts: BTreeMap::new(),
                 edit_drafts: BTreeMap::new(),
@@ -387,6 +447,8 @@ impl Editor {
                 inspector_scroll: Default::default(),
                 styles: Default::default(),
                 collapsed_groups: Default::default(),
+                autofill: Default::default(),
+                autofill_preview: None,
                 page_numbers: Default::default(),
                 scroll: Default::default(),
                 bounds: Default::default(),
@@ -418,6 +480,7 @@ impl Editor {
             t.cancel_crop();
             t.table.reset();
             t.shapes.cancel();
+            t.comment_preview.dismiss();
             t.confirm_bulk_changes = None;
             if let Some(inputs) = &mut t.paragraph_inputs {
                 inputs.cancel_edit();
@@ -438,6 +501,7 @@ impl Editor {
 
     pub(crate) fn close_word(&mut self, id: WordId, quit: bool, cx: &mut Context<Self>) {
         if self.words.active == Some(id) {
+            self.leave_focus_mode();
             self.close_word_proof();
         }
         self.remove_tab_pin(OpenDocument::Word(id), quit, cx);
@@ -487,12 +551,18 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.word().is_some_and(|tab| {
+            tab.showing_autofill_preview() && tab.session.registry.get(id).is_some_and(|spec| spec.mutates)
+        }) {
+            self.message("Return to Match to edit the template.", cx);
+            return;
+        }
         let sidebar_action = proof_action.is_some();
         let original = self.words.proof.detail.as_ref().and_then(|detail| {
             proof_action.as_ref()?;
             detail["text"].as_str().map(str::to_owned)
         });
-        let track_proof_f7 = self.words.proof.request.is_some();
+        let track_proof_f7 = self.word().is_some_and(WordTab::proof_open);
         let toggle_at = id == "developer.toggleCheckBox" && params.get("at").is_some();
         if !toggle_at && !self.commit_word_equation(w, cx) {
             return;
@@ -528,7 +598,9 @@ impl Editor {
         } else {
             None
         };
-        if id != "list.formatLevel" || params["format"].as_str() == Some("none") {
+        let keeps_marker = (id == "list.formatLevel" && params["format"].as_str() != Some("none"))
+            || (id == "para.indents" && params.get("list").is_some());
+        if !keeps_marker {
             t.selected_list_marker = None;
         }
         let cancelled_only = id == "edit.undo" && pending.as_ref().is_some_and(|p| p.current(t));
@@ -732,7 +804,7 @@ impl Editor {
         }
         let link_warning = id == "insert.link" && result.get("warning").is_some();
         let layout = t.session.layout();
-        if id != "insert.drawingAt"
+        if !matches!(id, "insert.drawingAt" | "file.properties")
             && !(sidebar_action && matches!(id, "review.ignoreAll" | "review.addToDictionary"))
             && !toggle_at
             && let Some(caret) = layout.caret_on(&t.session.sel.drag.end, t.session.page_hint)
@@ -744,6 +816,10 @@ impl Editor {
         t.view.page = t.view.page.min(layout.pages.len().saturating_sub(1));
         let find = (id.starts_with("edit.find") && t.inspector && t.panel == DocsPanel::Find)
             .then(|| t.inspector_find.focus_handle(cx));
+        if find.is_some() && !t.session.find.results.is_empty() {
+            t.find_results_scroll
+                .scroll_to_item(t.session.find.current, gpui::ScrollStrategy::Nearest);
+        }
         let open_print = t
             .session
             .ui_requests
@@ -777,6 +853,21 @@ impl Editor {
     }
 
     pub(crate) fn word_escape(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(tab) = self.word_mut()
+            && tab.comment_preview.dismiss()
+        {
+            cx.notify();
+            return true;
+        }
+        if let Some(tab) = self.word()
+            && tab.inspector
+            && tab.panel == DocsPanel::Properties
+            && let Some(input) = &tab.author_input
+            && input.focus_handle(cx).is_focused(w)
+        {
+            self.finish_word_author(false, w, cx);
+            return true;
+        }
         if let Some(tab) = self.word_mut()
             && tab.selected_list_marker.take().is_some()
         {
@@ -841,6 +932,8 @@ impl Editor {
         let narrow = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
         if t.session.in_header_footer() && self.focus.is_focused(w) {
             self.run_word("insert.closeHeader", serde_json::json!({}), w, cx);
+        } else if self.focus_mode.is_some() {
+            self.dispatch(Command::ToggleFocusMode, w, cx);
         } else if t.inspector && (narrow || t.panel == DocsPanel::Find) {
             self.dispatch(Command::Word(Action::ClosePanel), w, cx);
         } else if narrow && t.pages {
@@ -862,14 +955,15 @@ impl Editor {
         use Command::*;
         if matches!(
             cmd,
-            Search
+            ToggleFocusMode
+                | Search
                 | Next(_)
                 | Word(
                     Action::Heading(_)
                         | Action::Page(_)
                         | Action::EditSection(_)
                         | Action::Panel(_)
-                        | Action::Inspector
+                        | Action::TogglePanel(_)
                 )
         ) && self.word().is_some()
             && !self.commit_word_equation(w, cx)
@@ -880,6 +974,17 @@ impl Editor {
             Word(Action::Switch(id)) => self.switch_word(*id, cx),
             Word(Action::Close(id)) => self.close_tabs(vec![OpenDocument::Word(*id)], w, cx),
             _ if self.word().is_none() => return Ok(false),
+            ToggleFocusMode => {
+                if self.focus_mode.is_none() {
+                    self.end_word_input();
+                }
+                self.toggle_focus_mode(w)?;
+            }
+            ToggleContinuous if self.focus_mode.is_some() => {
+                if let Some(mode) = &mut self.focus_mode {
+                    mode.continuous = !mode.continuous;
+                }
+            }
             GoToPage => self.focus_page_input(w, cx),
             Save(new) => self.save_word(*new, false, None, w, cx)?,
             Word(Action::InsertEquation) => self.open_word_equation(w, cx),
@@ -926,7 +1031,7 @@ impl Editor {
             Copy => self.word_clipboard("copy", w, cx),
             Search
             | Word(
-                Action::Inspector
+                Action::TogglePanel(_)
                 | Action::Panel(_)
                 | Action::ClosePanel
                 | Action::Rulers
@@ -937,33 +1042,49 @@ impl Editor {
             )
             | ToggleContinuous
             | Next(_) => {
+                if matches!(
+                    cmd,
+                    Search | Word(Action::Pages | Action::Panel(_) | Action::TogglePanel(_))
+                ) {
+                    self.leave_focus_mode();
+                }
                 let narrow = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
                 let focus = self.focus.clone();
+                let focused = self.focus_mode.is_some();
+                let continuous = self.view_continuous();
                 let Some(t) = self.word_mut() else {
                     return Ok(true);
                 };
                 match cmd {
-                    Search | Word(Action::Panel(_) | Action::Inspector | Action::ClosePanel) => {
-                        let showing_tools = t.inspector && t.panel == DocsPanel::Tools;
+                    Search
+                    | Word(Action::Panel(_) | Action::TogglePanel(_) | Action::ClosePanel) => {
+                        let open_panel = t.inspector.then_some(t.panel);
                         t.restore_picture_panel();
                         t.restore_table_panel();
                         let panel = match cmd {
                             Search => DocsPanel::Find,
-                            Word(Action::Panel(panel)) => *panel,
-                            Word(Action::ClosePanel) => t.panel,
-                            _ => DocsPanel::Tools,
+                            Word(Action::Panel(panel) | Action::TogglePanel(panel)) => *panel,
+                            _ => t.panel,
                         };
                         t.inspector = match cmd {
-                            Word(Action::Inspector) => !showing_tools,
+                            Word(Action::TogglePanel(_)) => open_panel != Some(panel),
                             Word(Action::ClosePanel) => false,
                             _ => true,
                         };
+                        if !t.inspector || panel != DocsPanel::Mail {
+                            t.autofill.leave_preview();
+                            t.autofill_preview = None;
+                        }
                         t.session.view.styles_pane = t.inspector && panel == DocsPanel::Styles;
                         if !t.inspector || panel != DocsPanel::Layout {
                             t.page_setup.dismiss();
                         }
                         if !t.inspector || panel != DocsPanel::Review {
                             t.confirm_bulk_changes = None;
+                            t.requested_comment = None;
+                        }
+                        if !t.inspector || panel != DocsPanel::Properties {
+                            t.author_input = None;
                         }
                         t.lists.dismiss();
                         t.table.reset();
@@ -1006,6 +1127,7 @@ impl Editor {
                             t.outline = *outline;
                             t.nav_scroll = Default::default();
                             t.stack.thumbnail = None;
+                            t.stack.thumbnail_scroll = None;
                         }
                     }
                     Word(Action::Heading(pos)) => {
@@ -1040,9 +1162,9 @@ impl Editor {
                         t.preedit.clear();
                         t.view.page = page.min(t.session.layout().pages.len().saturating_sub(1));
                         select_page(&mut t.session, t.view.page);
-                        t.reveal_page(cx);
+                        t.reveal_page(continuous, cx);
                         w.focus(&focus, cx);
-                        if narrow {
+                        if narrow && !focused {
                             t.pages = false;
                         }
                     }
@@ -1185,8 +1307,7 @@ impl Editor {
                                             this.finish_word_save(id, target, export, close, w, cx)
                                         });
                                     if let Err(error) = result {
-                                        this.quit_tabs = None;
-                                        this.error(error, w, cx);
+                                        this.report_word_save_picker_error(error, w, cx);
                                     }
                                 })
                             });
@@ -1194,9 +1315,8 @@ impl Editor {
                         .detach();
                         Ok(())
                     });
-                    if let Err(e) = result {
-                        this.quit_tabs = None;
-                        this.error(e, w, cx);
+                    if let Err(error) = result {
+                        this.report_word_save_picker_error(error, w, cx);
                     }
                 })
             });
@@ -1205,13 +1325,29 @@ impl Editor {
         Ok(())
     }
 
+    fn report_word_save_picker_error(
+        &mut self,
+        error: anyhow::Error,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.quit_tabs = None;
+        if error.is::<skaf_docs::SaveAsRequired>() {
+            self.message(error.to_string(), cx);
+        } else if error.is::<WordSavePreflight>() || error.is::<skaf_docs::InvalidSaveExtension>() {
+            self.notice_error(error, cx);
+        } else {
+            self.error(error, w, cx);
+        }
+    }
+
     fn check_word_save_revision(&self, id: WordId, revision: u64) -> Result<()> {
         ensure!(
             self.words
                 .tabs
                 .get(&id)
                 .is_some_and(|t| t.session.rev() == revision),
-            "This document changed. Save it again."
+            WordSavePreflight("This document changed. Save it again.")
         );
         Ok(())
     }
@@ -1235,7 +1371,7 @@ impl Editor {
                     .as_deref()
                     .map(Path::new)
                     .is_some_and(matches_target)),
-            "Choose a different name from the open file."
+            WordSavePreflight("Choose a different name from the open file.")
         );
         Ok(())
     }

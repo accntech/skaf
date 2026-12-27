@@ -107,6 +107,7 @@ struct LinkTarget {
 
 #[derive(Clone, Copy)]
 enum LinkAction {
+    Open,
     Edit,
     Copy,
     Remove,
@@ -149,6 +150,12 @@ impl LinkTarget {
         let Some(tab) = editor.word().filter(|t| t.session.rev() == self.rev) else {
             return;
         };
+        if matches!(action, LinkAction::Open) {
+            if let Ok(url) = web_address(&self.url) {
+                cx.open_url(&url);
+            }
+            return;
+        }
         if matches!(action, LinkAction::Copy) {
             cx.write_to_clipboard(ClipboardItem::new_string(self.url.to_string()));
             return;
@@ -242,13 +249,18 @@ fn target(
                 let link = link.clone();
                 PopupMenuItem::new(label)
                     .icon(icon(symbol, 15.))
-                    .disabled(tab.storage.read_only() && !matches!(action, LinkAction::Copy))
+                    .disabled(match action {
+                        LinkAction::Open => web_address(&link.url).is_err(),
+                        LinkAction::Copy => false,
+                        LinkAction::Edit | LinkAction::Remove => tab.storage.read_only(),
+                    })
                     .on_click(move |_, w, cx| {
                         _ = editor.update(cx, |e, cx| link.apply(action, e, w, cx));
                     })
             };
             menu.accessibility_label("Link actions")
                 .min_w(px(176.))
+                .item(item("Open link", "external-link", LinkAction::Open))
                 .item(item("Edit link…", "pencil", LinkAction::Edit))
                 .item(item("Copy link", "copy", LinkAction::Copy))
                 .separator()

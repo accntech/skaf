@@ -165,8 +165,11 @@ fn find_options_update_matches_without_editing_text(cx: &mut TestAppContext) {
         })
     });
     draw(&mut view);
+    view.simulate_input("missing");
+    view.simulate_keystrokes("cmd-a");
     view.simulate_input("camp");
-    view.simulate_keystrokes("enter");
+    view.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
     draw(&mut view);
     let count = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
@@ -180,6 +183,44 @@ fn find_options_update_matches_without_editing_text(cx: &mut TestAppContext) {
     assert_eq!(count(&mut view), 2);
     click(&mut view, "word-find-whole");
     assert_eq!(count(&mut view), 1);
+    view.simulate_keystrokes("cmd-a backspace");
+    draw(&mut view);
+    assert_eq!(count(&mut view), 0);
+}
+
+#[gpui::test]
+fn find_result_jumps_to_its_match_on_another_page(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.simulate_input("First café");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Run("insert.pageBreak")), w, cx);
+        });
+    });
+    view.simulate_input("Second café");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Panel(DocsPanel::Find)), w, cx);
+        });
+    });
+    draw(&mut view);
+    view.simulate_input("cfaé");
+    view.executor()
+        .advance_clock(std::time::Duration::from_millis(200));
+    draw(&mut view);
+
+    assert!(view.debug_bounds("word-find-result-0").is_none());
+    click(&mut view, "word-find-fuzzy");
+
+    for (row, index) in [("word-find-result-0", 0), ("word-find-result-1", 1)] {
+        click(&mut view, row);
+        view.update(|_, cx| {
+            let tab = editor.read(cx).word().unwrap();
+            assert_eq!(tab.view.page, index);
+            assert_eq!(tab.session.find.current, index);
+            assert_eq!(tab.session.sel.ordered(), tab.session.find.results[index]);
+        });
+    }
 }
 
 #[gpui::test]

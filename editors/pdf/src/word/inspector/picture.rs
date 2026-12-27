@@ -653,6 +653,57 @@ impl WordTab {
 }
 
 impl Editor {
+    pub(in crate::word) fn show_word_drawing_format(
+        &mut self,
+        alt_text: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.word_mut() else { return };
+        let compact = crate::ui::compact_workspace(f32::from(w.viewport_size().width));
+        tab.sync_picture(compact, w, cx);
+        tab.panel = DocsPanel::Picture;
+        tab.inspector = true;
+        tab.picture.view = PictureView::Properties;
+        if compact {
+            tab.pages = false;
+        }
+        if alt_text {
+            let chart = tab.selected_word_chart().is_some();
+            let section = if chart {
+                "word-chart-accessibility"
+            } else if tab.selected_shape().is_some() {
+                "word-shape-accessibility"
+            } else {
+                "word-picture-accessibility"
+            };
+            tab.picture.toggled.insert(section);
+            PictureInputs::sync(tab, w, cx);
+            let visible_field = chart
+                || !skaf_docs::object_selection(&tab.session)
+                    .is_some_and(|(_, object)| object.is_decorative());
+            let focus = tab.picture.inputs.as_ref().and_then(|inputs| {
+                visible_field
+                    .then(|| {
+                        inputs
+                            .fields
+                            .iter()
+                            .find(|field| matches!(field.property, Alt))
+                    })
+                    .flatten()
+                    .map(|field| field.input.focus_handle(cx))
+            });
+            tab.inspector_scroll.scroll_to_bottom();
+            if let Some(focus) = focus {
+                w.on_next_frame(move |w, cx| w.focus(&focus, cx));
+            }
+        } else {
+            tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
+            PictureInputs::sync(tab, w, cx);
+        }
+        cx.notify();
+    }
+
     fn apply_picture_field(
         &mut self,
         command: &'static str,

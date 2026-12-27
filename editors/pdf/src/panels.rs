@@ -1,8 +1,9 @@
 mod inspector;
+
 use super::*;
 use crate::ui::{active, bind, btn, button, control, labeled, spacer};
 use Command::*;
-use gpui_component::{Sizable as _, live_region::LiveRegion, spinner::Spinner};
+pub(super) use inspector::MetadataInput;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Panel {
@@ -385,27 +386,31 @@ impl Editor {
             .track_scroll(&self.search_scroll)
             .children(self.results.iter().enumerate().map(|(i, (page, _, text))| {
                 let page = *page;
-                active(control(("result", i), text.clone(), c), i == self.result, c)
-                    .w_full()
-                    .reveal_on_focus(&self.search_scroll)
-                    .px(px(6.))
-                    .py(px(7.))
-                    .child(
-                        col()
-                            .w_full()
-                            .gap(px(3.))
-                            .child(
-                                div()
-                                    .text_color(c.muted)
-                                    .text_size(px(12.))
-                                    .font_weight(FontWeight::MEDIUM)
-                                    .child(format!("Page {}", page + 1)),
-                            )
-                            .child(div().child(text.clone())),
-                    )
-                    .on_click(cx.listener(move |s, _, w, cx| {
-                        s.dispatch(SelectSearchResult { page, index: i }, w, cx);
-                    }))
+                active(
+                    control(("result", i), text.text.clone(), c),
+                    i == self.result,
+                    c,
+                )
+                .w_full()
+                .reveal_on_focus(&self.search_scroll)
+                .px(px(6.))
+                .py(px(7.))
+                .child(
+                    col()
+                        .w_full()
+                        .gap(px(3.))
+                        .child(
+                            div()
+                                .text_color(c.muted)
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(format!("Page {}", page + 1)),
+                        )
+                        .child(div().child(text.styled(c))),
+                )
+                .on_click(cx.listener(move |s, _, w, cx| {
+                    s.dispatch(SelectSearchResult { page, index: i }, w, cx);
+                }))
             }))
     }
 
@@ -453,48 +458,14 @@ impl Editor {
         } else {
             "No matches".into()
         };
-        col()
-            .flex_none()
-            .mx(px(9.))
-            .gap(px(3.))
-            .mb(px(4.))
-            .child(::ui::field(&self.search, false, |input| {
-                ::ui::input_height(
-                    input.aria_label("Find in document").cleanable(true),
-                    px(32.),
-                )
-            }))
-            .child(
-                row()
-                    .pl(px(6.))
-                    .text_size(px(12.))
-                    .pb(px(4.))
-                    .text_color(c.muted)
-                    .when(self.searching, |row| {
-                        row.child(
-                            div()
-                                .debug_selector(|| "find-spinner".into())
-                                .flex_none()
-                                .mr(px(6.))
-                                .child(
-                                    Spinner::new()
-                                        .with_size(px(14.))
-                                        .color(c.muted.into())
-                                        .ease(gpui::linear),
-                                ),
-                        )
-                    })
-                    .child(LiveRegion::new("find-status", status))
-                    .child(spacer())
-                    .child(
-                        btn("prev-find", "chevron-up", "Previous match", Match(true), cx)
-                            .enabled(has_matches),
-                    )
-                    .child(
-                        btn("next-find", "chevron-down", "Next match", Match(false), cx)
-                            .enabled(has_matches),
-                    ),
-            )
+        crate::ui::find_sidebar_controls(
+            &self.search,
+            status,
+            self.searching,
+            btn("prev-find", "chevron-up", "Previous match", Match(true), cx).enabled(has_matches),
+            btn("next-find", "chevron-down", "Next match", Match(false), cx).enabled(has_matches),
+            c,
+        )
     }
 }
 

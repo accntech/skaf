@@ -58,7 +58,7 @@ fn tool_menus_preserve_order_labels_icons_and_commands() {
             ("undo-2", "Undo", "Undo"),
             ("redo-2", "Redo", "Redo"),
             ("message-square", "Comments", "Comments"),
-            ("panel-right", "All tools", "Tools"),
+            ("wrench", "All tools", "Tools"),
         ],
     );
     check(
@@ -399,7 +399,7 @@ fn search_advances_exactly_one_result_per_return(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         entity.update(cx, |e, cx| {
             e.dispatch(Command::Search, w, cx);
-            e.results = vec![(0, 0..2, "ab".to_string()); 5];
+            e.results = vec![(0, 0..2, crate::ui::FindExcerpt::new("ab", 0..2)); 5];
             cx.notify();
         });
         w.draw(cx).clear(cx);

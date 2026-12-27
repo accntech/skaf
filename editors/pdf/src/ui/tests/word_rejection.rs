@@ -39,6 +39,15 @@ fn assert_error(view: &mut VisualTestContext, editor: &Entity<Editor>, reason: &
     assert!(view.debug_bounds("dialog-card").is_some(), "{reason}");
 }
 
+fn assert_toast(view: &mut VisualTestContext, editor: &Entity<Editor>, reason: &str) {
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none(), "{reason}");
+        assert_eq!(editor.toast.as_ref().unwrap().1, reason);
+    });
+    assert!(view.debug_bounds("dialog-card").is_none(), "{reason}");
+}
+
 fn dismiss(view: &mut VisualTestContext) {
     let close = view.debug_bounds("dismiss").unwrap().center();
     view.simulate_click(close, Modifiers::default());
@@ -174,22 +183,24 @@ fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContex
         cx.simulate_new_path_selection(|_| Some(rejected.clone()));
         view.run_until_parked();
         redraw(&mut view);
-        let save_error = if filename.ends_with(".docx") {
-            "Choose a new filename. The destination could not be created."
+        if filename.ends_with(".docx") {
+            assert_error(
+                &mut view,
+                &editor,
+                "Choose a new filename. The destination could not be created.",
+            );
+            dismiss(&mut view);
         } else {
-            "Choose a Word package (.docx)."
-        };
-        assert_error(&mut view, &editor, save_error);
+            assert_toast(&mut view, &editor, "Choose a Word package (.docx).");
+        }
         assert_eq!(fs::read(&rejected).unwrap(), bytes, "{filename}");
-        dismiss(&mut view);
 
         dispatch(&mut view, &editor, Command::Word(Action::Export));
         assert!(cx.did_prompt_for_new_path(), "{filename}");
         cx.simulate_new_path_selection(|_| Some(rejected.clone()));
         view.run_until_parked();
         redraw(&mut view);
-        assert_error(&mut view, &editor, "Choose a PDF filename.");
-        dismiss(&mut view);
+        assert_toast(&mut view, &editor, "Choose a PDF filename.");
         assert_existing(&mut view, &editor, &source, &edited, true);
         assert_eq!(fs::read(rejected).unwrap(), bytes, "{filename}");
     }
@@ -255,13 +266,63 @@ fn new_word_document_cannot_be_saved_as_an_unsupported_type(cx: &mut TestAppCont
         } else {
             "Choose a Word package (.docx)."
         };
-        assert_error(&mut view, &editor, reason);
-        dismiss(&mut view);
+        assert_toast(&mut view, &editor, reason);
         assert!(!target.exists());
         view.update(|_, cx| {
             assert!(editor.read(cx).word().unwrap().storage.path().is_none());
         });
     }
+}
+
+#[gpui::test]
+fn saving_over_a_word_template_shows_a_toast(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let docx = root.join("Source.docx");
+    let template = root.join("Template.dotx");
+    Storage::default()
+        .save(&docx, &Document::new(), true)
+        .unwrap();
+    let (mut storage, doc) =
+        Storage::open(&docx.with_extension("dotx"), fs::read(&docx).unwrap()).unwrap();
+    storage.save(&template, &doc, true).unwrap();
+    let original = fs::read(&template).unwrap();
+
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+        editor = Some(entity.clone());
+        Root::new(entity, window, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    dispatch(
+        &mut view,
+        &editor,
+        Command::OpenPaths(vec![template.clone()]),
+    );
+    view.simulate_input(TEXT);
+
+    view.dispatch_action(SaveAs);
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(template.clone()));
+    view.run_until_parked();
+    redraw(&mut view);
+
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none());
+        assert_eq!(
+            editor.toast.as_ref().unwrap().1,
+            "This file requires Save As to preserve its original contents."
+        );
+    });
+    assert_existing(&mut view, &editor, &template, TEXT, true);
+    assert_eq!(fs::read(template).unwrap(), original);
 }
 
 #[gpui::test]
@@ -292,6 +353,17 @@ fn word_picker_replaces_existing_docx_and_pdf_after_confirmation(cx: &mut TestAp
     dispatch(&mut view, &editor, Command::New(FileFormat::Docs));
     view.simulate_input(TEXT);
 
+    view.dispatch_action(SaveAs);
+    assert!(cx.did_prompt_for_new_path());
+    view.simulate_input(EDIT);
+    let edited = format!("{TEXT}{EDIT}");
+    cx.simulate_new_path_selection(|_| Some(docx.clone()));
+    view.run_until_parked();
+    redraw(&mut view);
+    assert_toast(&mut view, &editor, "This document changed. Save it again.");
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(fs::read(&docx).unwrap(), old_docx);
+
     for (command, path, before) in [
         (Command::Save(true), &docx, old_docx),
         (Command::Word(Action::Export), &pdf, old_pdf),
@@ -314,9 +386,9 @@ fn word_picker_replaces_existing_docx_and_pdf_after_confirmation(cx: &mut TestAp
         cx.simulate_prompt_answer("Replace");
         view.run_until_parked();
         assert_ne!(fs::read(path).unwrap(), before);
-        assert_existing(&mut view, &editor, &docx, TEXT, false);
+        assert_existing(&mut view, &editor, &docx, &edited, false);
     }
     let (_, saved) = Storage::open(&docx, fs::read(&docx).unwrap()).unwrap();
-    assert_eq!(saved.plain_text(StoryRef::Body), TEXT);
+    assert_eq!(saved.plain_text(StoryRef::Body), edited);
     assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
 }

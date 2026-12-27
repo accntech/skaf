@@ -30,7 +30,7 @@ impl Editor {
             && !form.is_menu()
             && !matches!(
                 form,
-                Form::Info(_) | Form::Field(_) | Form::CommentAuthor | Form::WordStyle(_)
+                Form::Field(_) | Form::CommentAuthor | Form::WordStyle(_)
             )
         {
             ensure!(!text.trim().is_empty(), "Enter a value to continue.");
@@ -42,7 +42,7 @@ impl Editor {
                 self.save_settings(w, cx);
                 return Ok(());
             }
-            Form::ComingSoon(_) | Form::Error(_) | Form::MissingRecent(_) => {}
+            Form::Error(_) | Form::MissingRecent(_) => {}
             Form::QrCode => {
                 let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
                 self.export("QR code.png".into(), qr.png()?, w, cx);
@@ -121,13 +121,6 @@ impl Editor {
                 return Ok(());
             }
             Form::Compressed(data, _) => self.export("compressed.pdf".into(), data, w, cx),
-            Form::Info(key) => self.edit(
-                Edit::SetInfo {
-                    key: key.into(),
-                    value: text,
-                },
-                cx,
-            )?,
             Form::Protect => {
                 self.edit(
                     Edit::Protect(Protection {

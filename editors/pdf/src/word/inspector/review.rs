@@ -2,9 +2,9 @@
 use super::formatting::word_choice_button;
 use super::*;
 use ::ui::surface::{self, SurfaceExt as _};
-use gpui_component::ActiveTheme as _;
 use gpui_component::input::Textarea;
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+use gpui_component::{ActiveTheme as _, ElementExt as _};
 use skaf_docs::doc::{Pos, StoryRef};
 use skaf_docs::layout::DocLayout;
 use skaf_docs::{
@@ -51,7 +51,7 @@ const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
 ];
 
-fn format_date(raw: &str) -> String {
+pub(in crate::word) fn format_date(raw: &str) -> String {
     let local = local_display_date(raw);
     let trimmed = local.trim();
     if trimmed.is_empty() {
@@ -148,7 +148,77 @@ fn review_section(
         .when(expanded, |s| s.child(body.px(px(6.))))
 }
 
+fn reveal_requested_comment(
+    card: Stateful<Div>,
+    scroll: &ScrollHandle,
+    focus: &FocusHandle,
+) -> Stateful<Div> {
+    let scroll = scroll.clone();
+    let focus = focus.clone();
+    card.on_prepaint(move |bounds, w, _| {
+        let viewport = scroll.bounds();
+        if viewport.is_empty() || !focus.is_focused(w) {
+            return;
+        }
+        let request = (focus.clone(), viewport.size.height);
+        let changed = w.with_global_id("word-reveal-comment".into(), |key, w| {
+            w.with_element_state(key, |previous: Option<(FocusHandle, Pixels)>, _| {
+                (previous.as_ref() != Some(&request), request)
+            })
+        });
+        if !changed {
+            return;
+        }
+        let offset = scroll.offset();
+        let top = viewport.top() - bounds.top();
+        let bottom = viewport.bottom() - bounds.bottom();
+        let adjustment = if bounds.size.height > viewport.size.height {
+            top
+        } else {
+            bottom.min(px(0.)).max(top)
+        };
+        let target = (offset.y + adjustment).clamp(-scroll.max_offset().y, px(0.));
+        if target != offset.y {
+            let scroll = scroll.clone();
+            let focus = focus.clone();
+            w.on_next_frame(move |w, _| {
+                if focus.is_focused(w) && scroll.offset() == offset {
+                    scroll.set_offset(point(offset.x, target));
+                    w.refresh();
+                }
+            });
+        }
+    })
+}
+
 impl Editor {
+    pub(in crate::word) fn open_word_comment(
+        &mut self,
+        id: u32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(comment) = self
+            .word()
+            .and_then(|tab| tab.session.doc.comments.get(&id))
+        else {
+            return;
+        };
+        let filter = if comment.resolved {
+            CommentFilter::Resolved
+        } else {
+            CommentFilter::Open
+        };
+        self.dispatch(Command::Word(Action::Panel(DocsPanel::Review)), w, cx);
+        let Some(tab) = self.word_mut() else { return };
+        let focus = cx.focus_handle();
+        tab.collapsed_groups.remove("word-review-comments");
+        tab.review_filter = filter;
+        tab.requested_comment = Some((id, focus.clone()));
+        w.focus(&focus, cx);
+        cx.notify();
+    }
+
     pub(in crate::word) fn submit_word_comment(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.word() else { return };
         if tab.storage.read_only() {
@@ -165,6 +235,7 @@ impl Editor {
             && tab.session.doc.comments.len() > count
         {
             tab.review_filter = CommentFilter::Open;
+            tab.requested_comment = None;
             input.update(cx, |state, cx| state.set_value("", w, cx));
         }
     }
@@ -196,6 +267,40 @@ impl Editor {
         {
             tab.reply_drafts.remove(&key);
         }
+    }
+
+    pub(in crate::word) fn begin_word_comment_edit(
+        &mut self,
+        id: u32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active_doc = self.words.active;
+        let Some(tab) = self.word_mut().filter(|tab| !tab.storage.read_only()) else {
+            return;
+        };
+        let Some(comment) = tab.session.doc.comments.get(&id) else {
+            return;
+        };
+        let key = (id, comment.part);
+        tab.reply_drafts.clear();
+        tab.edit_drafts.retain(|existing, _| existing == &key);
+        let input = tab.edit_drafts.entry(key).or_insert_with(|| {
+            let existing = tab.session.doc.plain_text(StoryRef::part(key.1));
+            let state = cx.new(|cx| {
+                let mut state = InputState::new(w, cx).placeholder("Edit comment…");
+                state.set_value(existing, w, cx);
+                state
+            });
+            cx.subscribe_in(&state, w, move |this, _, event, w, cx| match event {
+                InputEvent::PressEnter { .. } => this.submit_word_edit(active_doc, id, key, w, cx),
+                InputEvent::Focus | InputEvent::Blur | InputEvent::Change => cx.notify(),
+            })
+            .detach();
+            state
+        });
+        w.focus(&input.focus_handle(cx), cx);
+        cx.notify();
     }
 
     fn submit_word_edit(
@@ -241,6 +346,7 @@ impl Editor {
 
     fn sync_comment_filter_to_caret(&mut self) {
         let Some(tab) = self.word_mut() else { return };
+        tab.requested_comment = None;
         if let Some(id) = comment_range_at_caret(&tab.session) {
             let root = discussion_root(&tab.session.doc, id);
             if let Some(comment) = tab.session.doc.comments.get(&root) {
@@ -255,6 +361,7 @@ impl Editor {
 
     fn jump_to_comment(&mut self, start: Pos, end: Pos, cx: &mut Context<Self>) {
         let Some(tab) = self.word_mut() else { return };
+        tab.requested_comment = None;
         let page = tab
             .session
             .layout()
@@ -815,8 +922,15 @@ impl Editor {
         let active_doc = self.words.active;
         let has_comments = !session.doc.comments.is_empty();
         let ranges = comment_anchor_ranges(session);
-        let active_root =
-            comment_range_at_caret(session).map(|id| discussion_root(&session.doc, id));
+        let requested_root = tab.requested_comment.as_ref().map(|(id, _)| *id);
+        let active_root = tab
+            .requested_comment
+            .as_ref()
+            .filter(|(_, focus)| focus.is_focused(window))
+            .map(|(id, _)| *id)
+            .or_else(|| {
+                comment_range_at_caret(session).map(|id| discussion_root(&session.doc, id))
+            });
 
         // Group comments into parent threads ordered by document anchor order.
         let mut root_order: Vec<u32> = Vec::new();
@@ -894,6 +1008,7 @@ impl Editor {
                         && let Some(tab) = this.word_mut()
                     {
                         tab.review_filter = target;
+                        tab.requested_comment = None;
                         cx.notify();
                     }
                 }),
@@ -1079,10 +1194,18 @@ impl Editor {
         });
 
         let total_filtered = filtered_roots.len();
+        // Keep the requested thread available without rendering every earlier thread.
+        let extra_thread = filtered_roots
+            .iter()
+            .skip(tab.visible_comments)
+            .any(|id| Some(*id) == requested_root);
+        let hidden_threads =
+            total_filtered.saturating_sub(tab.visible_comments + usize::from(extra_thread));
         let thread_cards = filtered_roots
             .into_iter()
-            .take(tab.visible_comments)
-            .filter_map(|root_id| {
+            .enumerate()
+            .filter(|(index, id)| *index < tab.visible_comments || Some(*id) == requested_root)
+            .filter_map(|(_, root_id)| {
                 let replies = replies_by_root
                     .get(&root_id)
                     .map(Vec::as_slice)
@@ -1143,7 +1266,7 @@ impl Editor {
             .when_some(nav_utility_row, |s, bar| s.child(bar))
             .when_some(empty_state, |s, empty| s.child(empty))
             .children(thread_cards)
-            .when(total_filtered > tab.visible_comments, |s| {
+            .when(hidden_threads > 0, |s| {
                 s.child(
                     action_button(
                         "word-more-comments",
@@ -1159,10 +1282,7 @@ impl Editor {
                     .outline()
                     .h(px(30.))
                     .text_size(px(12.))
-                    .child(format!(
-                        "Show more ({} left)",
-                        total_filtered - tab.visible_comments
-                    )),
+                    .child(format!("Show more ({hidden_threads} left)")),
                 )
             })
     }
@@ -1185,6 +1305,10 @@ impl Editor {
         let active_doc = self.words.active;
         let key = (root_id, root.part);
         let resolved = root.resolved;
+        let requested_focus = tab
+            .requested_comment
+            .as_ref()
+            .and_then(|(id, focus)| (*id == root_id).then_some(focus));
 
         let anchor_banner = anchor.and_then(|(start, end)| {
             let quoted = session.doc.copy_range(start, end).plain_text();
@@ -1215,6 +1339,7 @@ impl Editor {
                         }
                     }),
                 )
+                .when_some(requested_focus, |button, focus| button.track_focus(focus))
                 .reveal_on_focus(&tab.inspector_scroll)
                 .outline()
                 .w_full()
@@ -1276,6 +1401,9 @@ impl Editor {
             );
         }
 
+        if let Some(focus) = requested_focus {
+            card = reveal_requested_comment(card, &tab.inspector_scroll, focus);
+        }
         if read_only {
             return Some(card);
         }
@@ -1538,7 +1666,6 @@ impl Editor {
                     }),
             )
             .when(!read_only && edit_draft.is_none(), |r| {
-                let existing = full_body.clone();
                 r.child(
                     row()
                         .flex_none()
@@ -1553,44 +1680,9 @@ impl Editor {
                                 },
                                 cx.listener(move |this, _, w, cx| {
                                     cx.stop_propagation();
-                                    if this.words.active != active_doc {
-                                        return;
+                                    if this.words.active == active_doc {
+                                        this.begin_word_comment_edit(id, w, cx);
                                     }
-                                    let existing = existing.clone();
-                                    let input = {
-                                        let Some(tab) = this.word_mut() else { return };
-                                        tab.reply_drafts.clear();
-                                        tab.edit_drafts.retain(|existing, _| existing == &key);
-                                        tab.edit_drafts
-                                            .entry(key)
-                                            .or_insert_with(|| {
-                                                let state = cx.new(|cx| {
-                                                    let mut state = InputState::new(w, cx)
-                                                        .placeholder("Edit comment…");
-                                                    state.set_value(existing, w, cx);
-                                                    state
-                                                });
-                                                cx.subscribe_in(
-                                                    &state,
-                                                    w,
-                                                    move |this, _, event, w, cx| match event {
-                                                        InputEvent::PressEnter { .. } => {
-                                                            this.submit_word_edit(
-                                                                active_doc, id, key, w, cx,
-                                                            );
-                                                        }
-                                                        InputEvent::Focus
-                                                        | InputEvent::Blur
-                                                        | InputEvent::Change => cx.notify(),
-                                                    },
-                                                )
-                                                .detach();
-                                                state
-                                            })
-                                            .clone()
-                                    };
-                                    w.focus(&input.focus_handle(cx), cx);
-                                    cx.notify();
                                 }),
                             )
                             .reveal_on_focus(&tab.inspector_scroll)

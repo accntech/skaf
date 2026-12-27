@@ -14,7 +14,6 @@ pub(crate) struct FocusMode {
 
 impl Editor {
     pub(crate) fn toggle_focus_mode(&mut self, window: &mut Window) -> Result<()> {
-        self.id()?;
         if self.focus_mode.is_some() {
             self.leave_focus_mode();
             if window.is_fullscreen() {
@@ -22,15 +21,18 @@ impl Editor {
             }
             return Ok(());
         }
-        if !self.continuous() || self.grid {
-            self.page_stack.jump();
+        if self.word().is_none() {
+            self.id()?;
+            if !self.continuous() || self.grid {
+                self.page_stack.jump();
+            }
+            self.grid = false;
+            self.exit_markup();
+            self.tool = Tool::Select;
+            self.gesture = None;
+            self.painted_page.set(None);
+            self.wheel = Default::default();
         }
-        self.grid = false;
-        self.exit_markup();
-        self.tool = Tool::Select;
-        self.gesture = None;
-        self.painted_page.set(None);
-        self.wheel = Default::default();
         self.page_toolbar.focus_position = None;
         self.focus_mode = Some(FocusMode { continuous: true });
         Ok(())
@@ -41,7 +43,7 @@ impl Editor {
             return;
         };
         // The stacked scroll offset is document-relative. A single sheet starts at zero.
-        if mode.continuous != self.continuous() {
+        if self.word().is_none() && mode.continuous != self.continuous() {
             self.canvas_scroll.set_offset(Point::default());
             if self.continuous() {
                 self.page_stack.jump();
@@ -66,7 +68,20 @@ impl Editor {
             paper = paper.child(self.canvas_scrollbar());
         }
         if transition.chrome < 1. {
-            paper = self.focus_masks(paper, 1. - transition.chrome, viewport.size, window, cx);
+            let max_scroll = if self.continuous() {
+                self.page_stack.max_scroll(viewport.size)
+            } else {
+                self.canvas_scroll.max_offset().y
+            };
+            let top = -self.canvas_scroll.offset().y;
+            paper = self.focus_masks(
+                paper,
+                1. - transition.chrome,
+                viewport.size,
+                [top, max_scroll - top],
+                window,
+                cx,
+            );
         }
         self.with_page_toolbar(paper, viewport, window, cx, |opacity, cx| {
             self.page_controls(
@@ -78,27 +93,22 @@ impl Editor {
         })
     }
 
-    fn focus_masks(
+    pub(crate) fn focus_masks(
         &self,
         paper: Div,
         opacity: f32,
         viewport: Size<Pixels>,
+        [above, below]: [Pixels; 2],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
-        let max_scroll = if self.continuous() {
-            self.page_stack.max_scroll(viewport)
-        } else {
-            self.canvas_scroll.max_offset().y
-        };
-        let top = -self.canvas_scroll.offset().y;
         let fade_height = (viewport.height * 0.065).clamp(px(1.), px(60.));
         let mut strength = |id: &'static str, distance: Pixels| {
             let t = (distance / fade_height).clamp(0., 1.);
             spring(id, smoothstep(t), EDGE_FADE, window, cx) * opacity
         };
-        let upper = strength("focus-top-fade", top);
-        let lower = strength("focus-bottom-fade", max_scroll - top);
+        let upper = strength("focus-top-fade", above);
+        let lower = strength("focus-bottom-fade", below);
         let canvas = self.colors().canvas;
         paper
             .when(upper > 0., |s| {

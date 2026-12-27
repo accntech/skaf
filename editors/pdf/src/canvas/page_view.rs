@@ -21,8 +21,9 @@ impl Editor {
         }
     }
 
-    fn view_continuous(&self) -> bool {
+    pub(crate) fn view_continuous(&self) -> bool {
         self.word()
+            .filter(|_| self.focus_mode.is_none())
             .map_or_else(|| self.continuous(), |tab| tab.view.continuous)
     }
 
@@ -41,7 +42,6 @@ impl Editor {
     ) -> impl IntoElement + use<> {
         let editor = cx.weak_entity();
         let continuous = self.view_continuous();
-        let pdf = self.word().is_none();
         let focus = self.focus_mode.is_some();
         let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
         trigger
@@ -82,11 +82,7 @@ impl Editor {
                         )
                         .checked(continuous),
                     )
-                    .when(pdf, |menu| {
-                        menu.item(
-                            item("focus", "Focus mode", Command::ToggleFocusMode).checked(focus),
-                        )
-                    })
+                    .item(item("focus", "Focus mode", Command::ToggleFocusMode).checked(focus))
                     .when(!focus, |mut menu| {
                         menu = menu.separator().label("Page toolbar");
                         for (value, label) in [(false, "Normal"), (true, "Auto-hide")] {

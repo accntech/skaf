@@ -30,6 +30,7 @@ pub(super) struct PageStack {
     rulers: bool,
     last_top: Pixels,
     pub thumbnail: Option<usize>,
+    pub thumbnail_scroll: Option<(PageJump, Point<Pixels>)>,
 }
 
 impl PageStack {
@@ -207,10 +208,10 @@ impl WordTab {
         });
     }
 
-    pub(super) fn reveal_page(&mut self, cx: &App) {
+    pub(super) fn reveal_page(&mut self, continuous: bool, cx: &App) {
         let from = self.scroll.offset();
         self.stack.last_top = -from.y;
-        self.reveal = Some(Reveal::Page(if self.view.continuous {
+        self.reveal = Some(Reveal::Page(if continuous {
             PageJump::animated(from, cx)
         } else {
             PageJump::Instant
@@ -233,6 +234,7 @@ impl WordTab {
         layout: &Arc<DocLayout>,
         viewport: Size<Pixels>,
         caret: Option<Caret>,
+        focus_continuous: Option<bool>,
         window: &mut Window,
         cx: &mut App,
     ) -> bool {
@@ -247,7 +249,8 @@ impl WordTab {
             self.view.page = stack.current(-offset.y);
         }
         self.view.page = self.view.page.min(layout.pages.len() - 1);
-        let single = (!self.view.continuous).then_some(self.view.page);
+        let single = (!focus_continuous.unwrap_or(self.view.continuous)).then_some(self.view.page);
+        let rulers = self.rulers && focus_continuous.is_none();
         let pages = match single {
             Some(i) => &layout.pages[i..=i],
             None => &layout.pages[..],
@@ -269,8 +272,7 @@ impl WordTab {
             self.session.view.mode,
             skaf_docs::layout::ViewMode::Reflow(_)
         );
-        let destination =
-            stack.destination(viewport, self.view.zoom, self.rulers, continuous_sheet);
+        let destination = stack.destination(viewport, self.view.zoom, rulers, continuous_sheet);
         let scale = motion::page_zoom(
             (id.0, "word-page-zoom"),
             destination,
@@ -279,18 +281,14 @@ impl WordTab {
             cx,
         );
         self.animate_zoom = scale != destination;
-        if changed
-            || stack.viewport != viewport
-            || stack.scale != scale
-            || self.rulers != stack.rulers
-        {
+        if changed || stack.viewport != viewport || stack.scale != scale || rulers != stack.rulers {
             let anchor = self
                 .view
                 .page
                 .checked_sub(stack.single.unwrap_or(0))
                 .and_then(|i| stack.sheets.get(i))
                 .map(|paper| (paper.top() + offset.y, stack.scale));
-            stack.reflow(pages, viewport, scale, single, self.rulers);
+            stack.reflow(pages, viewport, scale, single, rulers);
             if let Some((screen_y, old_scale)) = anchor {
                 // Preserve the visible portion of the active page on resize and zoom.
                 let screen_y = if screen_y < px(0.) {

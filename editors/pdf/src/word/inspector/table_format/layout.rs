@@ -198,6 +198,21 @@ impl Measure {
 }
 
 impl Editor {
+    pub(in crate::word) fn begin_table_cell_split(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if !self.word_command_enabled("table.split") {
+            return;
+        }
+        if let Some(tab) = self.word_mut() {
+            tab.show_table_panel(crate::ui::compact_workspace(f32::from(w.viewport_size().width)));
+            tab.table.layout = true;
+        }
+        self.sync_table_layout_fields(w, cx);
+        if let Some(fields) = self.word_mut().and_then(|tab| tab.table_fields.as_mut()) {
+            fields.splitting = true;
+            cx.notify();
+        }
+    }
+
     pub(in crate::word) fn sync_table_layout_fields(
         &mut self,
         w: &mut Window,
@@ -420,12 +435,7 @@ impl Editor {
                                     return;
                                 }
                                 if command == "table.split" {
-                                    if let Some(fields) =
-                                        editor.word_mut().and_then(|t| t.table_fields.as_mut())
-                                    {
-                                        fields.splitting = true;
-                                        cx.notify();
-                                    }
+                                    editor.begin_table_cell_split(w, cx);
                                 } else {
                                     editor.run_word(command, params.clone(), w, cx);
                                 }
@@ -953,15 +963,11 @@ fn alignment_group(c: Colors) -> Div {
         .squircle(::ui::surface::CONTROL + px(2.), c.hover)
 }
 
-fn vertical_icon(position: VAlign, c: Colors) -> Div {
-    let bar = div().flex_none().w(px(16.)).h(px(1.)).bg(c.fg);
-    let glyph = col().size(px(20.)).items_center().justify_center();
-    match position {
-        VAlign::Top => glyph.child(bar).child(icon("arrow-up", 16.)),
-        VAlign::Center => glyph
-            .child(icon("arrow-down", 9.))
-            .child(bar)
-            .child(icon("arrow-up", 9.)),
-        VAlign::Bottom => glyph.child(icon("arrow-down", 16.)).child(bar),
-    }
+fn vertical_icon(position: VAlign, c: Colors) -> gpui_component::Icon {
+    let symbol = match position {
+        VAlign::Top => "align-top",
+        VAlign::Center => "align-vertical-center",
+        VAlign::Bottom => "align-bottom",
+    };
+    icon(symbol, 20.).text_color(c.fg)
 }

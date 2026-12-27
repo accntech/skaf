@@ -1,6 +1,11 @@
 use super::*;
 use gpui_component::scroll::{Scrollbar, ScrollbarMode};
 
+pub(crate) struct MetadataInput {
+    key: &'static str,
+    pub(crate) field: Entity<InputState>,
+}
+
 impl Editor {
     pub fn inspector(
         &self,
@@ -104,7 +109,7 @@ impl Editor {
                 .inspector_fields(inner, c, cx)
                 .when(!pin_fields_export, |s| s.child(self.fields_export(cx))),
             Panel::Files => self.inspector_files(inner, doc, c, cx),
-            Panel::Properties => self.inspector_properties(inner, doc, c, cx),
+            Panel::Properties => self.inspector_properties(inner, doc, c, window, cx),
         };
         let has_matches = !self.results.is_empty();
         let inner = if p == Panel::Tools {
@@ -168,6 +173,21 @@ impl Editor {
             // Scroll only the results, never the focused field or its controls.
             .when(p == Panel::Search, |s| {
                 s.child(self.inspector_search_controls(has_matches, c, cx))
+                    .child(
+                        ::ui::Checkbox::new(
+                            "pdf-find-fuzzy",
+                            "Fuzzy search",
+                            self.fuzzy_search,
+                            cx.listener(|editor, checked: &bool, _, cx| {
+                                editor.fuzzy_search = *checked;
+                                let query = editor.search.read(cx).value().to_string();
+                                editor.find(query, true, cx);
+                            }),
+                        )
+                        .mx(px(15.))
+                        .h(px(32.))
+                        .text_size(px(13.)),
+                    )
             })
             .when(p == Panel::Studio && self.reviewing_fields(), |s| {
                 s.child(self.studio_review_header(short, cx).px(px(16.)))
@@ -214,6 +234,9 @@ impl Editor {
                 {
                     if !view.collapsed_groups.remove(id) {
                         view.collapsed_groups.insert(id);
+                        if id == "pdf-metadata" {
+                            editor.metadata_input = None;
+                        }
                     }
                     cx.notify();
                 }
@@ -540,6 +563,7 @@ impl Editor {
         inner: Stateful<Div>,
         doc: &Document,
         c: Colors,
+        window: &Window,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let info = &doc.info;
@@ -565,27 +589,14 @@ impl Editor {
             .child(value_row("Size", document::size_label(doc.bytes.len())))
             .child(value_row("PDF version", info.pdf_version.clone()));
         let metadata = col()
-            .children(
-                [
-                    ("Title", "Edit title", &info.title),
-                    ("Author", "Edit author", &info.author),
-                ]
-                .into_iter()
-                .map(|(key, edit, value)| {
-                    let value = value.as_deref().filter(|v| !v.is_empty()).unwrap_or("—");
-                    value_row(key, value.to_owned()).child(btn(
-                        edit,
-                        "pencil",
-                        edit,
-                        Ask(Form::Info(key)),
-                        cx,
-                    ))
-                }),
-            )
-            .child(inspector_note(
-                c,
-                "Save the PDF to keep title and author changes.",
-            ));
+            .child(self.metadata_row(doc, "Title", "Enter a title", c, window, cx))
+            .child(self.metadata_row(doc, "Author", "Enter a name", c, window, cx))
+            .when(doc.allows_modification(), |s| {
+                s.child(inspector_note(
+                    c,
+                    "Save the PDF to keep title and author changes.",
+                ))
+            });
         let security = col().child(value_row(
             "Protection",
             doc.security_summary()
@@ -595,5 +606,178 @@ impl Editor {
             .child(self.pdf_group("pdf-file-info", "Document", file, cx))
             .child(self.pdf_group("pdf-metadata", "Metadata", metadata, cx))
             .child(self.pdf_group("pdf-security", "Security", security, cx))
+    }
+
+    fn metadata_row(
+        &self,
+        doc: &Document,
+        key: &'static str,
+        placeholder: &'static str,
+        c: Colors,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
+        let id = doc.id;
+        let name = key.to_ascii_lowercase();
+        let label = div().text_size(px(12.)).text_color(c.muted).child(key);
+        let action_size = px(if window.last_input_was_touch() {
+            32.
+        } else {
+            26.
+        });
+        let editable = doc.allows_modification();
+        if editable && let Some(draft) = self.metadata_input.as_ref().filter(|d| d.key == key) {
+            let button = |title: String, glyph, apply| {
+                let field = draft.field.clone();
+                ::ui::action_button(
+                    title.clone(),
+                    title.clone(),
+                    cx.listener(move |editor, _, w, cx| {
+                        if editor.active == Some(id)
+                            && editor
+                                .metadata_input
+                                .as_ref()
+                                .is_some_and(|d| d.field == field)
+                        {
+                            editor.finish_metadata_edit(apply, w, cx);
+                        }
+                    }),
+                )
+                .size(action_size)
+                .tip(title)
+                .child(icon(glyph, 14.))
+            };
+            return col().min_w_0().gap(px(4.)).child(label).child(
+                row()
+                    .items_center()
+                    .gap(px(4.))
+                    .child(
+                        ::ui::compact_field(&draft.field, |i| {
+                            ::ui::input_height(i.aria_label(key), px(32.))
+                        })
+                        .flex_1()
+                        .p_0(),
+                    )
+                    .child(button(format!("Cancel {name} edit"), "x", false))
+                    .child(button(format!("Apply {name}"), "check", true).outline()),
+            );
+        }
+        let value = if key == "Title" {
+            &doc.info.title
+        } else {
+            &doc.info.author
+        };
+        let value = value.clone().unwrap_or_default();
+        let empty = value.is_empty();
+        let edit = format!("Edit {name}");
+        row()
+            .min_h(px(30.))
+            .gap(px(8.))
+            .child(label.flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .text_right()
+                    .truncate()
+                    .when(empty, |d| d.text_color(c.muted))
+                    .child(if empty {
+                        format!("No {name}")
+                    } else {
+                        value.clone()
+                    })
+                    .id(key)
+                    .when(!empty, |d| {
+                        d.tooltip(move |_, cx| ::ui::tooltip(value.clone(), cx))
+                    }),
+            )
+            .when(editable, |row| {
+                row.child(
+                    ::ui::action_button(
+                        edit.clone(),
+                        edit.clone(),
+                        cx.listener(move |editor, _, w, cx| {
+                            if editor.active == Some(id) {
+                                editor.start_metadata_edit(key, placeholder, w, cx);
+                            }
+                        }),
+                    )
+                    .size(action_size)
+                    .tip(edit)
+                    .child(icon("pencil", 13.)),
+                )
+            })
+    }
+
+    fn start_metadata_edit(
+        &mut self,
+        key: &'static str,
+        placeholder: &'static str,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(doc) = self
+            .doc()
+            .filter(|doc| self.panel == Some(Panel::Properties) && doc.allows_modification())
+        else {
+            return;
+        };
+        let value = doc.info_value(key).unwrap_or_default();
+        let field = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(placeholder)
+                .default_value(value)
+        });
+        cx.subscribe_in(&field, w, |editor, field, event, w, cx| {
+            if matches!(event, InputEvent::PressEnter { .. })
+                && editor
+                    .metadata_input
+                    .as_ref()
+                    .is_some_and(|d| &d.field == field)
+            {
+                editor.finish_metadata_edit(true, w, cx);
+            }
+        })
+        .detach();
+        w.focus(&field.focus_handle(cx), cx);
+        field.update(cx, |state, cx| state.select_all(w, cx));
+        self.metadata_input = Some(MetadataInput { key, field });
+        cx.notify();
+    }
+
+    pub(crate) fn finish_metadata_edit(
+        &mut self,
+        apply: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(draft) = &self.metadata_input else {
+            return;
+        };
+        let value = draft.field.read(cx).value();
+        let value = value.trim();
+        let key = draft.key;
+        if apply
+            && self.panel == Some(Panel::Properties)
+            && self.doc().is_some_and(|doc| {
+                doc.allows_modification() && doc.info_value(key).unwrap_or_default() != value
+            })
+            && let Err(error) = self.edit(
+                Edit::SetInfo {
+                    key: key.into(),
+                    value: value.into(),
+                },
+                cx,
+            )
+        {
+            if let Some(draft) = &self.metadata_input {
+                w.focus(&draft.field.focus_handle(cx), cx);
+            }
+            self.notice_error(error, cx);
+            return;
+        }
+        self.metadata_input = None;
+        w.focus(&self.focus, cx);
+        cx.notify();
     }
 }

@@ -7,6 +7,7 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
         use word::DocsPanel;
         if !has_doc {
             commands.push(("printer", "Print", Command::Ask(Form::Print)));
+            commands.push(("focus", "Toggle focus mode", Command::ToggleFocusMode));
         }
         commands.extend([
             (
@@ -139,7 +140,7 @@ pub(super) fn menu_items(
             ("undo-2", "Undo", Undo),
             ("redo-2", "Redo", Redo),
             ("message-square", "Comments", TogglePanel(Panel::Comments)),
-            ("panel-right", "All tools", TogglePanel(Panel::Tools)),
+            ("wrench", "All tools", TogglePanel(Panel::Tools)),
         ],
         Form::More => vec![
             tool_item(Tool::Underline, "Underline    U"),

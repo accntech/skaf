@@ -1,5 +1,16 @@
 use super::*;
 
+#[derive(Debug)]
+struct SavePickerWarning(&'static str);
+
+impl std::fmt::Display for SavePickerWarning {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for SavePickerWarning {}
+
 impl Editor {
     pub fn export(
         &self,
@@ -20,8 +31,8 @@ impl Editor {
                         }
                         Ok(())
                     });
-                    if let Err(e) = res {
-                        this.error(e, window, cx)
+                    if let Err(error) = res {
+                        this.report_pdf_save_picker_error(error, window, cx);
                     }
                 })
             });
@@ -45,7 +56,7 @@ impl Editor {
         {
             ensure!(
                 open_path != path && open_path.canonicalize().as_ref().ok() != Some(&target),
-                "Choose a different name from the open file."
+                SavePickerWarning("Choose a different name from the open file.")
             );
         }
         document::write_file(&path, data, true)?;
@@ -110,15 +121,15 @@ impl Editor {
                             }
                             ensure!(
                                 path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
-                                "Use a .pdf filename. To save images, choose an image format in Save As."
+                                SavePickerWarning("Use a .pdf filename. To save images, choose an image format in Save As.")
                             );
                             this.finish_save(id, &path, close, window, cx)
                         });
-                        if let Err(e) = result {
+                        if let Err(error) = result {
                             if quitting {
                                 this.quit_tabs = None;
                             }
-                            this.error(e, window, cx);
+                            this.report_pdf_save_picker_error(error, window, cx);
                         }
                     })
                 });
@@ -126,6 +137,24 @@ impl Editor {
             .detach();
         }
         Ok(())
+    }
+
+    fn report_pdf_save_picker_error(
+        &mut self,
+        error: anyhow::Error,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if error.is::<SavePickerWarning>()
+            || matches!(
+                error.downcast_ref::<skaf_pdf_engine::EditError>(),
+                Some(skaf_pdf_engine::EditError::SaveDestinationOpen)
+            )
+        {
+            self.notice_error(error, cx);
+        } else {
+            self.error(error, window, cx);
+        }
     }
 
     fn finish_save(

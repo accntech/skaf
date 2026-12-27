@@ -30,6 +30,7 @@ mod reading;
 mod review;
 mod saving;
 mod settings;
+mod sidebar;
 mod stamps;
 mod ui;
 mod underline;
@@ -100,6 +101,7 @@ struct Editor {
     tabs: Tabs,
     document_strip: crate::ui::documents::DocumentStrip,
     prefs: Preferences,
+    docs_dictionary_path: Option<PathBuf>,
     reading_history_save: Option<Task<()>>,
     quit_tabs: Option<Vec<(DocId, Option<PathBuf>)>>,
     pub(crate) recovery: crate::settings::Recovery,
@@ -111,6 +113,9 @@ struct Editor {
     bookmarks: bool,
     panel: Option<Panel>,
     last_panel: Panel,
+    metadata_input: Option<panels::MetadataInput>,
+    pdf_navigation_width: Option<f32>,
+    pdf_inspector_width: Option<f32>,
     compact_navigation_open: bool,
     compact_inspector_open: bool,
     grid: bool,
@@ -157,8 +162,9 @@ struct Editor {
     query: String,
     search_version: Arc<AtomicU64>,
     searching: bool,
+    fuzzy_search: bool,
     wheel: canvas::Wheel,
-    results: Vec<(usize, Range<usize>, String)>,
+    results: Vec<(usize, Range<usize>, ui::FindExcerpt)>,
     result: usize,
     toast: Option<(u64, String)>,
     ticket: u64,
@@ -221,6 +227,7 @@ impl Editor {
             tabs: Tabs::default(),
             document_strip: Default::default(),
             prefs,
+            docs_dictionary_path: Preferences::load_custom_dictionary(),
             reading_history_save: None,
             quit_tabs: None,
             recovery: Default::default(),
@@ -232,6 +239,9 @@ impl Editor {
             bookmarks: false,
             panel,
             last_panel: Panel::Tools,
+            metadata_input: None,
+            pdf_navigation_width: None,
+            pdf_inspector_width: None,
             compact_navigation_open: false,
             compact_inspector_open: false,
             grid: false,
@@ -278,6 +288,7 @@ impl Editor {
             query: String::new(),
             search_version: Arc::default(),
             searching: false,
+            fuzzy_search: false,
             wheel: Default::default(),
             results: vec![],
             result: 0,

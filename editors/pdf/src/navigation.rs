@@ -104,12 +104,12 @@ impl Editor {
         if id.is_some() && id == self.active {
             return;
         }
+        self.leave_focus_mode();
         self.end_word_input();
         self.close_word_proof();
         self.words.park_pages(cx);
         self.words.active = None;
         self.switch_preview(id, cx);
-        self.leave_focus_mode();
         self.page_stack = Default::default();
         self.animate_zoom = false;
         self.page_toolbar.zoom_input = None;
@@ -117,6 +117,7 @@ impl Editor {
         self.compact_inspector_open = false;
         self.park_studio_review();
         self.studio = Default::default();
+        self.metadata_input = None;
         self.inline_field = None;
         self.comment = None;
         if let Some(old) = self.active {

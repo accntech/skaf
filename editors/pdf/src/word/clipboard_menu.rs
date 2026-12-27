@@ -4,34 +4,40 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use serde_json::{Value, json};
 use skaf_docs::{Selection, base64_encode, paste};
 
-struct PasteClipboard {
+pub(super) struct PasteClipboard {
     params: Value,
     picture: Option<Vec<u8>>,
 }
 
 impl PasteClipboard {
-    fn new(item: Option<ClipboardItem>) -> Self {
+    pub(super) fn read(item: Option<ClipboardItem>, special: bool) -> Self {
+        let mut clipboard = Self::new(item, special);
+        clipboard.read_native_formats(special);
+        clipboard
+    }
+
+    fn new(item: Option<ClipboardItem>, special: bool) -> Self {
         let internal = item.as_ref().and_then(input::word_clipboard_data);
         let mut params = json!({"privateClipboard": internal.is_some()});
         for name in ["text", "html", "rtf"] {
             if let Some(value) = internal
                 .as_ref()
                 .and_then(|data| data[name].as_str())
-                .filter(|value| value.len() <= paste::MAX_PASTE_BYTES)
+                .filter(|value| !special || value.len() <= paste::MAX_PASTE_BYTES)
             {
                 params[name] = json!(value);
             }
         }
         if params["text"].is_null()
             && let Some(text) = item.as_ref().and_then(ClipboardItem::text)
-            && text.len() <= paste::MAX_PASTE_BYTES
+            && (!special || text.len() <= paste::MAX_PASTE_BYTES)
         {
             params["text"] = Value::String(text);
         }
         if params["text"].is_null() {
             params["text"] = json!("");
         }
-        let picture = item.and_then(|item| {
+        let picture = item.filter(|_| special).and_then(|item| {
             item.into_entries().find_map(|entry| match entry {
                 ClipboardEntry::Image(image)
                     if matches!(
@@ -60,6 +66,18 @@ impl PasteClipboard {
         formats
     }
 
+    fn can_paste(&self) -> bool {
+        ["text", "html", "rtf"].iter().any(|&name| {
+            self.params[name]
+                .as_str()
+                .is_some_and(|value| !value.is_empty())
+        })
+    }
+
+    pub(super) fn into_paste_parameters(self) -> Option<Value> {
+        self.can_paste().then_some(self.params)
+    }
+
     fn parameters(&self, format: &str) -> Value {
         let mut params = self.params.clone();
         params["as"] = json!(format);
@@ -72,11 +90,17 @@ impl PasteClipboard {
     }
 
     #[cfg(all(target_os = "macos", not(test)))]
-    fn read_native_formats(&mut self) {
-        use objc2_app_kit::NSPasteboard;
+    fn read_native_formats(&mut self, include_picture: bool) {
+        self.read_macos_formats(
+            &objc2_app_kit::NSPasteboard::generalPasteboard(),
+            include_picture,
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    fn read_macos_formats(&mut self, board: &objc2_app_kit::NSPasteboard, include_picture: bool) {
         use objc2_foundation::NSString;
 
-        let board = NSPasteboard::generalPasteboard();
         for (key, flavor) in [("html", "public.html"), ("rtf", "public.rtf")] {
             if self.params[key].is_null()
                 && let Some(data) = board.dataForType(&NSString::from_str(flavor))
@@ -86,7 +110,7 @@ impl PasteClipboard {
                 self.params[key] = Value::String(text);
             }
         }
-        if self.picture.is_none() {
+        if include_picture && self.picture.is_none() {
             self.picture = ["public.png", "public.tiff"]
                 .into_iter()
                 .find_map(|flavor| {
@@ -97,7 +121,7 @@ impl PasteClipboard {
     }
 
     #[cfg(not(all(target_os = "macos", not(test))))]
-    fn read_native_formats(&mut self) {}
+    fn read_native_formats(&mut self, _include_picture: bool) {}
 }
 
 fn picture_fits(bytes: usize) -> bool {
@@ -110,56 +134,146 @@ mod tests {
     use gpui::{ClipboardItem, Image, ImageFormat};
     use serde_json::json;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn word_paste_imports_a_formatted_excel_table_from_the_native_clipboard() {
+        use objc2_app_kit::NSPasteboard;
+        use objc2_foundation::NSString;
+        use skaf_docs::doc::Rgb;
+        use skaf_docs::doc::props::BorderStyle;
+
+        let board = NSPasteboard::pasteboardWithUniqueName();
+        let html = r##"<html xmlns:x="urn:schemas-microsoft-com:office:excel">
+            <head><style>
+                .xl65 {background:#ffee88;font-weight:bold}
+                .xl66 {border-top:solid windowtext .5pt;border-bottom:double windowtext 2.0pt}
+            </style></head>
+            <body><table><tr><td class="xl65">Item</td><td>Price</td></tr>
+            <tr><td>Pen</td><td class="xl66" x:num="2.5">$2.50</td></tr></table></body></html>"##;
+        assert!(board.setString_forType(
+            &NSString::from_str(html),
+            &NSString::from_str("public.html")
+        ));
+
+        let text = ClipboardItem::new_string("Item\tPrice\nPen\t$2.50".into());
+        for item in [Some(text), None] {
+            let mut clipboard = PasteClipboard::new(item, false);
+            clipboard.read_macos_formats(&board, false);
+            let mut session = WordSession::new(WordDocument::from_text(""));
+            let params = clipboard.into_paste_parameters().unwrap();
+            assert_eq!(params["privateClipboard"], false);
+            session.run("edit.paste", &params).unwrap();
+
+            let grid = session
+                .doc
+                .body
+                .iter()
+                .find_map(|block| block.as_table())
+                .unwrap();
+            assert_eq!(grid.rows.len(), 2);
+            assert!(grid.rows.iter().all(|row| row.cells.len() == 2));
+            let header = &grid.rows[0].cells[0];
+            assert_eq!(header.props.shading, Some(Rgb(255, 238, 136)));
+            assert_eq!(
+                header.blocks[0].as_para().unwrap().props_of_char(0).bold,
+                Some(true)
+            );
+            assert_eq!(
+                grid.rows[1].cells[1].blocks[0].as_para().unwrap().text,
+                "$2.50"
+            );
+            let edges = grid.rows[1].cells[1].props.borders.as_ref().unwrap();
+            assert_eq!(edges.outer[0].unwrap().metrics.width, 0.5);
+            let bottom = edges.outer[2].unwrap();
+            assert_eq!(bottom.style, BorderStyle::Double);
+            assert!((bottom.metrics.width * 2.4 - 2.0).abs() < 0.001);
+        }
+        board.clearContents();
+    }
+
     #[test]
     fn word_paste_special_offers_no_stale_text_for_an_image_or_empty_clipboard() {
         let mut session = WordSession::new(WordDocument::from_text("old copy"));
         session.run("select.all", &json!({})).unwrap();
         session.run("edit.copy", &json!({})).unwrap();
-        assert!(PasteClipboard::new(None).formats(&session).is_empty());
+        assert!(PasteClipboard::new(None, true).formats(&session).is_empty());
 
         let image = Image::from_bytes(ImageFormat::Png, vec![1, 2, 3]);
-        let clipboard = PasteClipboard::new(Some(ClipboardItem::new_image(&image)));
+        let clipboard = PasteClipboard::new(Some(ClipboardItem::new_image(&image)), true);
         assert_eq!(clipboard.formats(&session), ["picture"]);
         assert_eq!(clipboard.parameters("picture")["picture"], "AQID");
 
         let text = ClipboardItem::new_string("old copy".into());
-        let clipboard = PasteClipboard::new(Some(text));
+        let clipboard = PasteClipboard::new(Some(text), true);
         assert_eq!(clipboard.formats(&session), ["text"]);
     }
 }
 
-struct Target {
+pub(super) struct Target {
     id: WordId,
     revision: u64,
     selection: Selection,
     cells: Option<skaf_docs::CellRange>,
     caret: Option<skaf_docs::doc::Pos>,
+    clicked: Option<Pos>,
     page: usize,
 }
 
 impl Target {
-    fn activate(&self, editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>) -> bool {
-        if editor.words.active != Some(self.id)
-            || editor.dialog.is_some()
-            || editor.word().is_none_or(|tab| {
-                tab.session.rev() != self.revision
-                    || tab.session.sel != self.selection
-                    || tab.session.cell_range() != self.cells.as_ref()
+    pub(super) fn id(&self) -> WordId {
+        self.id
+    }
+
+    pub(super) fn position(&self) -> &Pos {
+        self.caret.as_ref().unwrap_or(&self.selection.drag.end)
+    }
+
+    pub(super) fn clicked_position(&self) -> &Pos {
+        self.clicked.as_ref().unwrap_or_else(|| self.position())
+    }
+
+    pub(super) fn keeps_selection(&self) -> bool {
+        self.caret.is_none()
+    }
+
+    fn is_current(&self, editor: &Editor) -> bool {
+        editor.words.active == Some(self.id)
+            && editor.dialog.is_none()
+            && editor.word().is_some_and(|tab| {
+                tab.session.rev() == self.revision
+                    && tab.session.sel == self.selection
+                    && tab.session.cell_range() == self.cells.as_ref()
             })
-        {
-            return false;
+    }
+
+    pub(super) fn activate(
+        &self,
+        editor: &mut Editor,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> bool {
+        self.is_current(editor)
+            && self
+                .caret
+                .as_ref()
+                .is_none_or(|pos| self.place_at(pos, editor, w, cx))
+    }
+
+    fn place_at(
+        &self,
+        pos: &Pos,
+        editor: &mut Editor,
+        w: &mut Window,
+        cx: &mut Context<Editor>,
+    ) -> bool {
+        if let Some(tab) = editor.word_mut() {
+            tab.session.set_page_hint(self.page);
+            tab.selected_list_marker = None;
         }
-        if let Some(pos) = &self.caret {
-            if let Some(tab) = editor.word_mut() {
-                tab.session.set_page_hint(self.page);
-                tab.selected_list_marker = None;
-            }
-            editor.run_word("caret.set", json!({"pos": pos}), w, cx);
-            return editor
-                .word()
-                .is_some_and(|tab| tab.session.sel.drag.end == *pos);
-        }
-        true
+        editor.run_word("caret.set", json!({"pos": pos}), w, cx);
+        editor
+            .word()
+            .is_some_and(|tab| tab.session.sel.is_collapsed() && tab.session.sel.drag.end == *pos)
     }
 }
 
@@ -172,7 +286,7 @@ pub(super) fn build(
     w: &mut Window,
     cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    let Some((target, has_selection, writable, can_paste, clipboard, formats)) = editor
+    let Some((target, in_table, has_selection, writable, can_paste, clipboard, formats)) = editor
         .update(cx, |state, cx| {
             if state.words.active != Some(id) || state.dialog.is_some() {
                 return None;
@@ -181,7 +295,7 @@ pub(super) fn build(
             if tab.crop_active() || tab.picture.drag.is_some() || tab.transforming_table() {
                 return None;
             }
-            let caret = if let Some(clicked) = clicked {
+            let (caret, clicked, in_table) = if let Some(clicked) = clicked {
                 let point = (clicked - tab.bounds.get().origin - tab.stack.sheet(page).origin)
                     / tab.stack.scale;
                 let (x, y) = (f32::from(point.x), f32::from(point.y));
@@ -193,27 +307,30 @@ pub(super) fn build(
                     .or_else(|| layout.story_at(page, x, y))
                     .unwrap_or_else(|| tab.session.story());
                 let pos = layout.hit(page, x, y, story)?;
+                let hit_cell = layout.cell_at(page, x, y);
                 let (start, end) = tab.session.sel.ordered_refs();
                 let in_selection = pos.story == start.story && start <= &pos && &pos <= end;
                 let in_cells = tab.session.cell_range().is_some_and(|cells| {
-                    layout
-                        .cell_at(page, x, y)
-                        .is_some_and(|(story, table, row, col)| {
-                            story == cells.story
-                                && table == cells.table
-                                && (cells.rows.0..=cells.rows.1).contains(&row)
-                                && (cells.cols.0..=cells.cols.1).contains(&col)
-                        })
+                    hit_cell.as_ref().is_some_and(|(story, table, row, col)| {
+                        *story == cells.story
+                            && *table == cells.table
+                            && (cells.rows.0..=cells.rows.1).contains(row)
+                            && (cells.cols.0..=cells.cols.1).contains(col)
+                    })
                 });
-                (!(in_selection || in_cells)
+                let move_caret = !(in_selection || in_cells)
                     || !tab.session.also_selected.is_empty()
-                    || tab.selected_list_marker.is_some())
-                .then_some(pos)
+                    || tab.selected_list_marker.is_some();
+                (
+                    move_caret.then(|| pos.clone()),
+                    Some(pos),
+                    hit_cell.is_some(),
+                )
             } else {
                 if tab.session.page_hint != page {
                     return None;
                 }
-                None
+                (None, None, tab.session.sel.drag.end.path.cell().is_some())
             };
             let session = &tab.session;
             let target = Rc::new(Target {
@@ -222,24 +339,22 @@ pub(super) fn build(
                 selection: session.sel.clone(),
                 cells: session.cell_range().cloned(),
                 caret,
+                clicked,
                 page,
             });
             let has_selection = target.caret.is_none()
                 && (!target.selection.is_collapsed() || target.cells.is_some());
             let writable = !tab.storage.read_only();
-            let item = if writable {
-                cx.read_from_clipboard()
+            let clipboard = if writable {
+                PasteClipboard::read(cx.read_from_clipboard(), true)
             } else {
-                None
+                PasteClipboard::new(None, true)
             };
-            let can_paste = item.as_ref().is_some_and(|item| item.text().is_some());
-            let mut clipboard = PasteClipboard::new(item);
-            if writable {
-                clipboard.read_native_formats();
-            }
+            let can_paste = clipboard.can_paste();
             let formats = clipboard.formats(session);
             Some((
                 target,
+                in_table,
                 has_selection,
                 writable,
                 can_paste,
@@ -254,6 +369,9 @@ pub(super) fn build(
     };
 
     menu = menu.accessibility_label("Text actions").min_w(px(176.));
+    if in_table {
+        menu = table_menu::build(menu, editor, &target, w, cx).separator();
+    }
     for (label, symbol, action, enabled) in [
         ("Cut", "scissors", "cut", writable && has_selection),
         ("Copy", "copy", "copy", has_selection),
@@ -274,45 +392,215 @@ pub(super) fn build(
                 }),
         );
     }
-    if !writable || formats.is_empty() {
+    let clipboard = Rc::new(clipboard);
+    if formats.contains(&"text") {
+        let editor = editor.clone();
+        let target = target.clone();
+        let clipboard = clipboard.clone();
+        menu = menu.item(
+            PopupMenuItem::new("Paste as Plain Text")
+                .icon(icon("file-text", 15.))
+                .on_click(move |_, w, cx| {
+                    let _ = editor.update(cx, |editor, cx| {
+                        if target.activate(editor, w, cx) {
+                            editor.run_word(
+                                "edit.pasteSpecial",
+                                clipboard.parameters("text"),
+                                w,
+                                cx,
+                            );
+                        }
+                    });
+                }),
+        );
+    }
+    if writable && !formats.is_empty() {
+        let editor = editor.clone();
+        let target = target.clone();
+        menu = menu.submenu_with_icon(
+            Some(icon("clipboard-list", 15.)),
+            "Paste Special",
+            w,
+            cx,
+            move |mut menu, _, _| {
+                for (format, label) in paste::FORMATS {
+                    if !formats.contains(&format) {
+                        continue;
+                    }
+                    let editor = editor.clone();
+                    let target = target.clone();
+                    let clipboard = clipboard.clone();
+                    let symbol = match format {
+                        "formatted" => "type",
+                        "picture" => "file-image",
+                        _ => "file-text",
+                    };
+                    menu = menu.item(PopupMenuItem::new(label).icon(icon(symbol, 15.)).on_click(
+                        move |_, w, cx| {
+                            let _ = editor.update(cx, |editor, cx| {
+                                if target.activate(editor, w, cx) {
+                                    editor.run_word(
+                                        "edit.pasteSpecial",
+                                        clipboard.parameters(format),
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            });
+                        },
+                    ));
+                }
+                menu
+            },
+        );
+    }
+    let Some(view) = editor.upgrade() else {
+        return menu;
+    };
+    if let Some(tab) = view.read(cx).word() {
+        menu = reference_menu::items(menu, editor, tab, &target);
+        menu = review_actions(menu, editor, tab, &target);
+    }
+
+    text_actions(menu, editor, &target, writable, has_selection)
+}
+
+fn review_actions(
+    mut menu: PopupMenu,
+    editor: &WeakEntity<Editor>,
+    tab: &WordTab,
+    target: &Rc<Target>,
+) -> PopupMenu {
+    if tab.storage.read_only() {
         return menu;
     }
-    let editor = editor.clone();
-    let clipboard = Rc::new(clipboard);
-    menu.submenu_with_icon(
-        Some(icon("clipboard-list", 15.)),
-        "Paste Special",
-        w,
-        cx,
-        move |mut menu, _, _| {
-            for (format, label) in paste::FORMATS {
-                if !formats.contains(&format) {
-                    continue;
-                }
-                let editor = editor.clone();
-                let target = target.clone();
-                let clipboard = clipboard.clone();
-                let symbol = match format {
-                    "formatted" => "type",
-                    "picture" => "file-image",
-                    _ => "file-text",
-                };
-                menu = menu.item(PopupMenuItem::new(label).icon(icon(symbol, 15.)).on_click(
-                    move |_, w, cx| {
+    let at = target.clicked_position();
+    if tab.session.view.show_markup && skaf_docs::inline_change_at(&tab.session, at) {
+        menu = menu.separator();
+        for (label, symbol, command) in [
+            ("Accept Change", "check", "review.accept"),
+            ("Reject Change", "x", "review.reject"),
+        ] {
+            let editor = editor.clone();
+            let target = target.clone();
+            menu = menu.item(PopupMenuItem::new(label).icon(icon(symbol, 15.)).on_click(
+                move |_, w, cx| {
+                    let _ = editor.update(cx, |editor, cx| {
+                        if target.is_current(editor)
+                            && target.place_at(target.clicked_position(), editor, w, cx)
+                        {
+                            editor.run_word(command, json!({}), w, cx);
+                        }
+                    });
+                },
+            ));
+        }
+    }
+    if !tab.session.view.proofing {
+        return menu;
+    }
+    let Some(finding) = skaf_docs::proofing::suggestions_at(&tab.session, at, None)
+        .filter(|value| value["kind"] == "spelling")
+    else {
+        return menu;
+    };
+    let Some(suggestions) = finding["suggestions"]
+        .as_array()
+        .filter(|items| !items.is_empty())
+    else {
+        return menu;
+    };
+    suggestions
+        .iter()
+        .filter_map(Value::as_str)
+        .fold(menu.separator(), |menu, suggestion| {
+            let editor = editor.clone();
+            let target = target.clone();
+            let params = json!({"text": suggestion});
+            menu.item(
+                PopupMenuItem::new(suggestion.to_owned())
+                    .icon(icon("type", 15.))
+                    .on_click(move |_, w, cx| {
                         let _ = editor.update(cx, |editor, cx| {
-                            if target.activate(editor, w, cx) {
-                                editor.run_word(
-                                    "edit.pasteSpecial",
-                                    clipboard.parameters(format),
-                                    w,
-                                    cx,
-                                );
+                            if target.is_current(editor)
+                                && target.place_at(target.clicked_position(), editor, w, cx)
+                            {
+                                editor.run_word("review.applySuggestion", params.clone(), w, cx);
                             }
                         });
-                    },
-                ));
-            }
-            menu
-        },
-    )
+                    }),
+            )
+        })
+}
+
+fn text_actions(
+    mut menu: PopupMenu,
+    editor: &WeakEntity<Editor>,
+    target: &Rc<Target>,
+    writable: bool,
+    has_selection: bool,
+) -> PopupMenu {
+    if !writable {
+        return menu;
+    }
+    menu = menu.separator();
+    for (label, symbol, panel, section) in [
+        (
+            "Font…",
+            "font-size",
+            DocsPanel::Format,
+            Some("word-format-character"),
+        ),
+        (
+            "Paragraph…",
+            "pilcrow",
+            DocsPanel::Format,
+            Some("word-format-paragraph"),
+        ),
+        ("Insert Link…", "link-2", DocsPanel::Link, None),
+        (
+            "Add Comment",
+            "message-square",
+            DocsPanel::Review,
+            Some("word-review-comments"),
+        ),
+    ] {
+        if matches!(panel, DocsPanel::Link | DocsPanel::Review) && !has_selection {
+            continue;
+        }
+        if panel == DocsPanel::Link {
+            menu = menu.separator();
+        }
+        let editor = editor.clone();
+        let target = target.clone();
+        menu = menu.item(PopupMenuItem::new(label).icon(icon(symbol, 15.)).on_click(
+            move |_, w, cx| {
+                let _ = editor.update(cx, |editor, cx| {
+                    if !target.activate(editor, w, cx) {
+                        return;
+                    }
+                    editor.dispatch(Command::Word(Action::Panel(panel)), w, cx);
+                    if let Some(tab) = editor.word_mut() {
+                        match (panel, section) {
+                            (DocsPanel::Format, Some(section)) => {
+                                if let Some(inputs) = tab.paragraph_inputs.as_mut() {
+                                    inputs.collapsed.remove(section);
+                                    if section == "word-format-paragraph" {
+                                        inputs.focus_spacing(w, cx);
+                                    }
+                                }
+                            }
+                            (DocsPanel::Review, Some(section)) => {
+                                tab.collapsed_groups.remove(section);
+                                w.focus(&tab.inspector_comment.read(cx).focus_handle(cx), cx);
+                            }
+                            _ => {}
+                        }
+                    }
+                    cx.notify();
+                });
+            },
+        ));
+    }
+    menu
 }

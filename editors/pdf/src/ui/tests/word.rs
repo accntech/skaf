@@ -3,12 +3,83 @@ use crate::{FileFormat, Form, word::Action};
 use gpui::Entity;
 use skaf_docs::doc::StoryRef;
 
+mod focus;
 mod insert_objects;
 mod link;
 mod lists;
 mod notes;
 mod picture;
 mod table;
+
+#[gpui::test]
+fn word_properties_author_edits_and_saves_document_metadata(cx: &mut TestAppContext) {
+    use skaf_docs::Storage;
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Author.docx");
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |editor, cx| {
+            let session = &mut editor.word_mut().unwrap().session;
+            session.author = "Reviewer".into();
+            session.doc.core.creator = "Original author".into();
+            editor.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Properties)),
+                w,
+                cx,
+            );
+        });
+    });
+    let click = |view: &mut VisualTestContext, id| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let at = view.debug_bounds(id).unwrap().center();
+        view.simulate_click(at, Modifiers::default());
+    };
+    click(&mut view, "word-properties-author-edit");
+    view.simulate_input("Discard this");
+    click(&mut view, "word-properties-author-cancel");
+    view.update(|_, cx| {
+        let session = &editor.read(cx).word().unwrap().session;
+        assert_eq!(session.doc.core.creator, "Original author");
+        assert!(!session.dirty);
+    });
+
+    click(&mut view, "word-properties-author-edit");
+    view.simulate_input("  Zoë Reyes  ");
+    click(&mut view, "word-properties-author-apply");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let session = &editor.word().unwrap().session;
+            assert_eq!(session.doc.core.creator, "Zoë Reyes");
+            assert_eq!(session.author, "Reviewer");
+            assert!(session.dirty);
+            editor.dispatch(Command::Save(false), w, cx);
+        });
+    });
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    let (_, reopened) = Storage::open(&path, std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(reopened.core.creator, "Zoë Reyes");
+
+    click(&mut view, "word-properties-author-edit");
+    view.simulate_keystrokes("backspace enter");
+    view.update(|_, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session
+                .doc
+                .core
+                .creator
+                .is_empty()
+        )
+    });
+}
 
 #[gpui::test]
 fn word_paste_special_uses_the_clicked_selection_and_clipboard_snapshot(cx: &mut TestAppContext) {
@@ -49,13 +120,16 @@ fn word_paste_special_uses_the_clicked_selection_and_clipboard_snapshot(cx: &mut
         cx.write_to_clipboard(gpui::ClipboardItem::new_string("different".into()));
     });
     assert!(view.debug_bounds("menu-panel").is_some());
-    view.simulate_keystrokes("up right enter");
+    view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    view.simulate_keystrokes("down down down down down right enter");
     view.run_until_parked();
     view.update(|_, cx| {
         let tab = editor.read(cx).word().unwrap();
         assert_eq!(tab.session.doc.plain_text(StoryRef::Body), "new text");
         assert_eq!(
-            tab.session.doc.body[0].as_para().unwrap().runs[0].props.bold,
+            tab.session.doc.body[0].as_para().unwrap().runs[0]
+                .props
+                .bold,
             Some(true)
         );
     });
@@ -374,10 +448,92 @@ fn word_sidebars_slide_on_desktop_and_over_compact_pages(cx: &mut TestAppContext
     assert!(view.debug_bounds("left-drawer").is_none());
     assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), px(390.));
     assert!(view.debug_bounds("word-panel-format").is_some());
-    assert!(view.debug_bounds("word-panel-styles").is_some());
+    assert!(view.debug_bounds("word-panel-drop-cap").is_some());
+    assert!(view.debug_bounds("word-panel-styles").is_none());
     view.update(|_, cx| cx.set_reduce_motion(true));
     click(&mut view, "word-inspector");
     assert!(view.debug_bounds("right-drawer").is_none());
+}
+
+#[gpui::test]
+fn word_toolbar_review_toggles_the_sidebar(cx: &mut TestAppContext) {
+    let (_, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, cx| {
+        w.activate_window();
+        w.draw(cx).clear(cx);
+    });
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        let position = view.debug_bounds(id).unwrap().center();
+        view.simulate_click(position, Modifiers::default());
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+
+    click(&mut view, "word-review");
+    assert!(view.debug_bounds("word-review-changes").is_some());
+    click(&mut view, "word-review");
+    assert!(view.debug_bounds("word-inspector-scroll").is_none());
+    click(&mut view, "word-review");
+    assert!(view.debug_bounds("word-review-changes").is_some());
+    click(&mut view, "word-inspector");
+    assert!(view.debug_bounds("word-panel-format").is_some());
+    click(&mut view, "word-review");
+    assert!(view.debug_bounds("word-review-changes").is_some());
+}
+
+#[gpui::test]
+fn word_sidebars_fade_the_divider_highlight(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitWidth);
+    let colors = view.update(|w, cx| {
+        cx.set_reduce_motion(false);
+        w.draw(cx).clear(cx);
+        editor.read(cx).colors()
+    });
+    for (id, left) in [
+        ("word-navigation-divider", true),
+        ("word-inspector-divider", false),
+    ] {
+        let band = view.debug_bounds(id).unwrap();
+        let line_x = if left {
+            band.left()
+        } else {
+            band.right() - px(1.)
+        };
+        let line = gpui::Bounds::new(point(line_x, band.top()), size(px(1.), band.size.height));
+        let sample = |view: &mut VisualTestContext, ms| {
+            view.executor().advance_clock(Duration::from_millis(ms));
+            view.update(|w, cx| {
+                w.draw(cx).clear(cx);
+                w.rendered_scene()
+                    .quads
+                    .iter()
+                    .rev()
+                    .find(|quad| quad.bounds == line.scale(w.scale_factor()))
+                    .and_then(|quad| quad.background.as_solid())
+                    .unwrap()
+            })
+        };
+        let idle = colors.line.into();
+        let highlighted = colors.line.blend(colors.accent.alpha(0.2)).into();
+        assert_eq!(sample(&mut view, 0), idle);
+        view.simulate_mouse_move(band.center(), None, Modifiers::default());
+        assert_eq!(sample(&mut view, 0), idle);
+        let fading_in = sample(&mut view, 40);
+        assert!(fading_in != idle && fading_in != highlighted);
+        assert_eq!(sample(&mut view, 150), highlighted);
+
+        view.simulate_mouse_move(point(px(550.), band.center().y), None, Modifiers::default());
+        assert_eq!(sample(&mut view, 0), highlighted);
+        let fading_out = sample(&mut view, 40);
+        assert!(fading_out != idle && fading_out != highlighted);
+        assert_eq!(sample(&mut view, 150), idle);
+
+        view.update(|_, cx| cx.set_reduce_motion(true));
+        view.simulate_mouse_move(band.center(), None, Modifiers::default());
+        assert_eq!(sample(&mut view, 0), highlighted);
+        view.simulate_mouse_move(point(px(550.), band.center().y), None, Modifiers::default());
+        assert_eq!(sample(&mut view, 0), idle);
+        view.update(|_, cx| cx.set_reduce_motion(false));
+    }
 }
 
 #[gpui::test]
@@ -630,6 +786,59 @@ fn docs_sidebar_scrolls_the_canvas_to_the_selected_page(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn docs_sidebar_animates_to_the_active_page_until_scrolled_manually(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.simulate_resize(size(px(1100.), px(520.)));
+    let advance = |view: &mut VisualTestContext, ms| {
+        view.executor().advance_clock(Duration::from_millis(ms));
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    advance(&mut view, 0);
+    let sidebar = view.update(|_, cx| {
+        cx.set_reduce_motion(false);
+        editor.read(cx).word().unwrap().nav_scroll.clone()
+    });
+    let go_to_page = |view: &mut VisualTestContext, page| {
+        view.update(|w, cx| {
+            editor.update(cx, |editor, cx| {
+                editor.dispatch(Command::Word(Action::Page(page)), w, cx);
+            });
+        });
+        advance(view, 0);
+    };
+    let bottom = -sidebar.max_offset().y;
+    assert!(bottom < px(0.));
+    go_to_page(&mut view, 2);
+    assert_eq!(sidebar.offset().y, px(0.));
+    advance(&mut view, 120);
+    let halfway = sidebar.offset().y;
+    assert!(bottom < halfway && halfway < px(0.));
+    advance(&mut view, 240);
+    assert_eq!(sidebar.offset().y, bottom);
+
+    go_to_page(&mut view, 0);
+    advance(&mut view, 120);
+    let before_wheel = sidebar.offset().y;
+    assert!(bottom < before_wheel && before_wheel < px(0.));
+    view.simulate_event(gpui::ScrollEvent {
+        position: sidebar.bounds().center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), px(15.))),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    advance(&mut view, 0);
+    let manual = sidebar.offset().y;
+    assert!(before_wheel < manual && manual < px(0.));
+    advance(&mut view, 300);
+    assert_eq!(sidebar.offset().y, manual);
+
+    view.update(|_, cx| cx.set_reduce_motion(true));
+    go_to_page(&mut view, 2);
+    assert_eq!(sidebar.offset().y, bottom);
+}
+
+#[gpui::test]
 fn docs_zoom_buttons_animate_and_accumulate_in_both_layouts(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     view.update(|_, cx| cx.set_reduce_motion(false));
@@ -721,7 +930,7 @@ fn docs_zoom_percentage_and_page_view_menu_work_at_both_widths(cx: &mut TestAppC
     }
     let continuous = view.update(|_, cx| editor.read(cx).word().unwrap().view.continuous);
     click(&mut view, "zoom");
-    view.simulate_keystrokes("up up up enter");
+    view.simulate_keystrokes("down down down down down down down enter");
     draw(&mut view);
     view.update(|_, cx| {
         let tab = editor.read(cx).word().unwrap();
@@ -1368,7 +1577,7 @@ fn capture_word() -> anyhow::Result<()> {
         ("text-box", DocsPanel::TextBox),
         ("review", DocsPanel::Review),
         ("proof", DocsPanel::Proof),
-        ("mail", DocsPanel::Mail),
+        ("autofill", DocsPanel::Mail),
         ("live", DocsPanel::Live),
         ("properties", DocsPanel::Properties),
         ("find", DocsPanel::Find),
@@ -1525,10 +1734,6 @@ fn capture_word() -> anyhow::Result<()> {
                     }
                     if panel == DocsPanel::Link {
                         session.run("select.text",&serde_json::json!({"text":"western ridge"})).unwrap();
-                    }
-                    if panel == DocsPanel::Mail && !dark {
-                        session.merge.headers = ["First name", "Last name", "Company", "City"].map(String::from).to_vec();
-                        session.merge.rows = vec![vec![String::new(); 4]; 12];
                     }
                     if panel == DocsPanel::Review && !dark {
                         session.run("select.text", &serde_json::json!({"text":"western ridge"})).unwrap();
@@ -1783,7 +1988,7 @@ fn capture_word() -> anyhow::Result<()> {
 }
 
 #[gpui::test]
-fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
+fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
     let _proofing_guard = proofing_test_lock();
     cx.update(|cx| {
         ::ui::init(cx);
@@ -1843,16 +2048,44 @@ fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
     view.simulate_input("Dear ");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("people.csv");
-    std::fs::write(&path, "Name\nRavi\nZoë\n").unwrap();
+    std::fs::write(&path, "Name,Amount\nRavi,4\nZoë,5\nMorgan,\n").unwrap();
     click(&mut view, "word-panel-back");
     click(&mut view, "word-panel-mail");
-    click(&mut view, "word-recipients");
+    click(&mut view, "word-autofill-source");
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|_| Some(vec![path]));
     view.run_until_parked();
-    click(&mut view, "word-merge-field-0");
-    let source = view.update(|_, cx| e.read(cx).words.active.unwrap());
-    click(&mut view, "word-merge");
+    click(&mut view, "word-autofill-match");
+    click(&mut view, "word-autofill-insert-0");
+    view.simulate_input(", amount due: ");
+    click(&mut view, "word-autofill-insert-1");
+    let (source, template_state) = view.update(|_, cx| {
+        let editor = e.read(cx);
+        let session = &editor.word().unwrap().session;
+        (
+            editor.words.active.unwrap(),
+            (
+                session.rev(),
+                session.undo_history().len(),
+                session.sel.clone(),
+            ),
+        )
+    });
+    click(&mut view, "word-autofill-preview");
+    assert!(
+        view.debug_bounds("word-autofill-document-preview")
+            .is_some()
+    );
+    let preview = |view: &mut VisualTestContext| {
+        view.update(|_, cx| e.read(cx).word().unwrap().rendered_word_page(0))
+    };
+    let first = preview(&mut view);
+    click(&mut view, "word-autofill-next");
+    assert!(preview(&mut view).as_bytes(0) != first.as_bytes(0));
+    click(&mut view, "word-autofill-create");
+    view.update(|_, cx| assert_eq!(e.read(cx).words.tabs.len(), 1));
+    click(&mut view, "word-autofill-include-2");
+    click(&mut view, "word-autofill-create");
     view.update(|_, cx| {
         let editor = e.read(cx);
         let tab = editor.word().unwrap();
@@ -1860,18 +2093,20 @@ fn proofing_and_local_letters_preserve_the_template(cx: &mut TestAppContext) {
         assert!(tab.session.dirty && tab.storage.path().is_none());
         let text = tab.session.doc.plain_text(StoryRef::Body);
         assert!(
-            text.contains("Dear Ravi") && text.contains("Dear Zoë"),
+            text.contains("Dear Ravi, amount due: 4") && text.contains("Dear Zoë, amount due: 5"),
             "{text:?}"
         );
-        let template = &editor.words.tabs[&source];
-        assert!(
-            !template
-                .session
-                .doc
-                .plain_text(StoryRef::Body)
-                .contains("Ravi")
+        assert!(!text.contains("Morgan"));
+        let template = &editor.words.tabs[&source].session;
+        assert!(!template.doc.plain_text(StoryRef::Body).contains("Ravi"));
+        assert_eq!(
+            (
+                template.rev(),
+                template.undo_history().len(),
+                template.sel.clone(),
+            ),
+            template_state
         );
-        assert_eq!(template.session.merge.rows.len(), 2);
     });
 }
 
@@ -1886,6 +2121,14 @@ fn proofing_test_lock() -> std::sync::MutexGuard<'static, ()> {
 fn open_proofing_test(
     cx: &mut TestAppContext,
     paragraphs: &[&str],
+) -> (Entity<Editor>, VisualTestContext) {
+    open_proofing_test_with_spelling(cx, paragraphs, false)
+}
+
+fn open_proofing_test_with_spelling(
+    cx: &mut TestAppContext,
+    paragraphs: &[&str],
+    check_spelling: bool,
 ) -> (Entity<Editor>, VisualTestContext) {
     use skaf_docs::doc::{Document, Paragraph, para_block};
 
@@ -1905,7 +2148,10 @@ fn open_proofing_test(
             editor.add_word(Default::default(), doc, w, cx);
             let session = &mut editor.word_mut().unwrap().session;
             session
-                .run("file.options", &serde_json::json!({"checkSpelling":false}))
+                .run(
+                    "file.options",
+                    &serde_json::json!({"checkSpelling": check_spelling}),
+                )
                 .unwrap();
         });
         editor = Some(entity.clone());
@@ -1936,6 +2182,58 @@ fn click_proofing_test(view: &mut VisualTestContext, id: &'static str) {
 fn proofing_panel(view: &mut VisualTestContext, editor: &Entity<Editor>, action: Action) {
     view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Word(action), w, cx)));
     draw_proofing_test(view);
+}
+
+#[gpui::test]
+fn proofing_footer_counts_findings_and_toggles_the_sidebar(cx: &mut TestAppContext) {
+    use serde_json::json;
+
+    let _proofing_guard = proofing_test_lock();
+    let (editor, mut view) = open_proofing_test(cx, &["a apple.", "The brwn fox."]);
+    view.simulate_accessibility_activation();
+    let check_count = |view: &mut VisualTestContext, count: usize| {
+        let tree = view.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        let label = format!("Spelling and grammar, {count} issues");
+        let buttons = tree["nodes"]
+            .as_object()
+            .unwrap()
+            .values()
+            .map(|node| &node["aria"])
+            .filter(|aria| aria["role"] == "Button");
+        assert!(
+            buttons
+                .filter_map(|aria| aria["label"].as_str())
+                .any(|name| name == label),
+            "missing {label}"
+        );
+    };
+
+    draw_proofing_test(&mut view);
+    assert!(view.debug_bounds("word-proof-status").is_none());
+    check_count(&mut view, 3);
+
+    click_proofing_test(&mut view, "word-proof-count");
+    assert!(view.debug_bounds("word-proof-status").is_some());
+    check_count(&mut view, 3);
+    click_proofing_test(&mut view, "word-proof-count");
+    assert!(view.debug_bounds("word-proof-status").is_none());
+    check_count(&mut view, 3);
+
+    view.update(|_, cx| {
+        editor.update(cx, |editor, cx| {
+            let session = &mut editor.word_mut().unwrap().session;
+            session.run("select.text", &json!({"text":"brwn"})).unwrap();
+            session
+                .run("text.insert", &json!({"text":"brown"}))
+                .unwrap();
+            cx.notify();
+        });
+    });
+    draw_proofing_test(&mut view);
+    view.executor().advance_clock(Duration::from_millis(150));
+    draw_proofing_test(&mut view);
+    check_count(&mut view, 2);
 }
 
 #[gpui::test]
@@ -1992,6 +2290,8 @@ fn proofing_restarts_only_after_the_previous_scan_exits(cx: &mut TestAppContext)
 
     let _proofing_guard = proofing_test_lock();
     let (editor, mut view) = open_proofing_test(cx, &["The quick brwn fox."]);
+    // Hide the footer so the test can gate the scan started by opening the sidebar.
+    proofing_panel(&mut view, &editor, Action::Pages);
     let release_old = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
     proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
     proofing_panel(&mut view, &editor, Action::ClosePanel);
@@ -2079,6 +2379,69 @@ fn proofing_refreshes_after_undo_redo_and_dictionary_changes(cx: &mut TestAppCon
     assert!(view.debug_bounds("word-proof-status").is_some());
     assert!(view.debug_bounds("word-proof-issue-0").is_none());
     assert!(view.debug_bounds("word-proof-next").is_none());
+}
+
+#[gpui::test]
+fn adding_to_dictionary_clears_cached_spelling_marks_and_persists(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+    use serde_json::json;
+    use skaf_docs::proofing::{ProofKey, ProofSnapshot};
+
+    let _proofing_guard = proofing_test_lock();
+    let word = "Xqzvembrel";
+    let paragraphs = ["The Xqzvembrel fox.", "The Xqzvembrel dog."];
+    let (editor, mut view) = open_proofing_test_with_spelling(cx, &paragraphs, true);
+    let dictionary = view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        tab.session.user_dict_path.clone().unwrap()
+    });
+    assert_eq!(
+        dictionary,
+        Preferences::config_dir()
+            .unwrap()
+            .join("skaf/custom-dictionary.txt")
+    );
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+    click_proofing_test(&mut view, "word-proof-issue-0");
+
+    let page_state = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let tab = editor.read(cx).word().unwrap();
+            let page = tab.rendered_word_page(0);
+            let has_red = page.as_bytes(0).unwrap().chunks_exact(4).any(|bgra| {
+                let red = u16::from(bgra[2]);
+                red > u16::from(bgra[1]) + 30 && red > u16::from(bgra[0]) + 30
+            });
+            (tab.session.rev(), has_red)
+        })
+    };
+    let (revision, has_red) = page_state(&mut view);
+    assert!(has_red);
+    click_proofing_test(&mut view, "word-proof-add");
+    let updated = page_state(&mut view);
+    let saved = std::fs::read_to_string(&dictionary).unwrap();
+
+    // Reset the in-memory word without changing the profile file.
+    skaf_docs::Session::new(skaf_docs::doc::Document::new())
+        .run("file.options", &json!({"removeWords": [word]}))
+        .unwrap();
+    let (reopened, mut reopened_view) = open_proofing_test_with_spelling(cx, &paragraphs, true);
+    let remaining = reopened_view.update(|_, cx| {
+        reopened.update(cx, |editor, _| {
+            let session = &mut editor.word_mut().unwrap().session;
+            let report = ProofSnapshot::new(session, ProofKey::current(session))
+                .unwrap()
+                .scan(|| false)
+                .unwrap();
+            session
+                .run("file.options", &json!({"removeWords": [word]}))
+                .unwrap();
+            report.issues.len()
+        })
+    });
+    assert_eq!(updated, (revision, false));
+    assert!(saved.lines().any(|entry| entry.eq_ignore_ascii_case(word)));
+    assert_eq!(remaining, 0);
 }
 
 #[gpui::test]
@@ -2333,6 +2696,170 @@ fn proofing_f7_shows_and_replaces_an_issue_beyond_the_list(cx: &mut TestAppConte
 }
 
 #[gpui::test]
+fn word_comment_previews_open_the_matching_threads(cx: &mut TestAppContext) {
+    use serde_json::json;
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut handle = None;
+    let window = cx.open_window(size(px(1300.), px(1000.)), |w, cx| {
+        let e = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        e.update(cx, |editor, cx| {
+            let mut session =
+                skaf_docs::Session::new(skaf_docs::doc::Document::from_text("Alpha gamma"));
+            for (text, comment) in [("Alpha", "Check the name"), ("gamma", "Check the figures")] {
+                session.run("select.text", &json!({"text": text})).unwrap();
+                session
+                    .run("review.newComment", &json!({"text": comment}))
+                    .unwrap();
+            }
+            session.doc.comments.get_mut(&1).unwrap().resolved = true;
+            editor.add_word(Default::default(), session.doc, w, cx);
+        });
+        handle = Some(e.clone());
+        Root::new(e, w, cx)
+    });
+    let e = handle.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let selection = view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        e.read(cx).word().unwrap().session.sel.clone()
+    });
+    let first = view.debug_bounds("word-page-comment-0").unwrap().center();
+    let second = view.debug_bounds("word-page-comment-1").unwrap().center();
+    assert_ne!(first, second);
+    assert!(view.debug_bounds("word-comment-preview-1").is_none());
+    view.simulate_mouse_move(second, None, Modifiers::default());
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert_eq!(e.read(cx).word().unwrap().session.sel, selection);
+    });
+    let note = view.debug_bounds("word-comment-preview-1").unwrap();
+    assert!(note.bottom() < second.y || note.top() > second.y);
+    assert!(view.debug_bounds("word-comment-anchor-1").is_none());
+
+    view.simulate_mouse_move(note.center(), None, Modifiers::default());
+    view.executor().advance_clock(Duration::from_millis(350));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-1").is_some());
+    view.simulate_keystrokes("escape");
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-1").is_none());
+
+    view.simulate_mouse_move(second, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let note = view.debug_bounds("word-comment-preview-1").unwrap();
+    view.simulate_click(note.center(), Modifiers::default());
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        assert_eq!(e.read(cx).word().unwrap().session.sel, selection);
+    });
+    assert!(view.debug_bounds("word-comment-anchor-1").is_some());
+
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    let first = view.debug_bounds("word-page-comment-0").unwrap().center();
+    view.simulate_mouse_move(first, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let start = view.debug_bounds("word-comment-preview-0").unwrap();
+    view.executor().advance_clock(Duration::from_millis(120));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let mid_animation = view.debug_bounds("word-comment-preview-0").unwrap();
+    view.executor().advance_clock(Duration::from_millis(160));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let note = view.debug_bounds("word-comment-preview-0").unwrap();
+    assert!((start.center().y - first.y).abs() < (note.center().y - first.y).abs());
+    assert_ne!(start.origin.y, mid_animation.origin.y);
+    // Switching threads starts a new entrance and fades the old note in place.
+    let second = view.debug_bounds("word-page-comment-1").unwrap().center();
+    view.simulate_mouse_move(second, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let incoming = view.debug_bounds("word-comment-preview-1").unwrap();
+    assert_eq!(
+        view.debug_bounds("word-comment-preview-0").unwrap().origin,
+        note.origin
+    );
+    view.executor().advance_clock(Duration::from_millis(110));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-preview-0").is_none());
+    let lifted = view.debug_bounds("word-comment-preview-1").unwrap();
+    assert_ne!(incoming.origin.y, lifted.origin.y);
+
+    // Leave away from the note, then reenter during the faster exit.
+    view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    view.executor().advance_clock(Duration::from_millis(65));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.executor().advance_clock(Duration::from_millis(20));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let closing = view.debug_bounds("word-comment-preview-1").unwrap();
+    view.simulate_mouse_move(second, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let reopening = view.debug_bounds("word-comment-preview-1").unwrap();
+    assert!((closing.origin.y - reopening.origin.y).abs() <= px(1.));
+
+    view.simulate_mouse_move(first, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.executor().advance_clock(Duration::from_millis(220));
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let edit = view
+        .debug_bounds("word-comment-preview-edit-0")
+        .unwrap()
+        .center();
+    view.simulate_click(edit, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    assert!(view.debug_bounds("word-comment-anchor-0").is_some());
+    let save = view.debug_bounds("word-save-edit-0").unwrap().center();
+    view.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-a"
+    } else {
+        "ctrl-a"
+    });
+    view.simulate_input("Check the updated name");
+    view.simulate_click(save, Modifiers::default());
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        let doc = &e.read(cx).word().unwrap().session.doc;
+        assert_eq!(
+            doc.plain_text(StoryRef::part(doc.comments[&0].part))
+                .trim_end(),
+            "Check the updated name",
+        );
+        assert_eq!(
+            doc.plain_text(StoryRef::part(doc.comments[&1].part))
+                .trim_end(),
+            "Check the figures",
+        );
+    });
+    // The popup uses window coordinates even when the document is zoomed
+    // enough to scroll horizontally.
+    view.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        e.update(cx, |editor, cx| {
+            editor.word_mut().unwrap().set_zoom(crate::Zoom::Scale(3.0));
+            cx.notify();
+        });
+        w.draw(cx).clear(cx);
+    });
+    view.update(|w, cx| {
+        e.read(cx)
+            .word()
+            .unwrap()
+            .scroll
+            .set_offset(point(px(-180.), px(0.)));
+        w.refresh();
+        w.draw(cx).clear(cx);
+    });
+    let anchor = view.debug_bounds("word-page-comment-1").unwrap().center();
+    view.simulate_mouse_move(anchor, None, Modifiers::default());
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let note = view.debug_bounds("word-comment-preview-1").unwrap();
+    assert!(
+        (note.center().x - anchor.x).abs() < px(2.),
+        "{note:?}, {anchor:?}"
+    );
+}
+
+#[gpui::test]
 fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
     use serde_json::json;
     cx.update(|cx| {
@@ -2387,8 +2914,12 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
             "Checked the figures"
         );
     });
-    for resolved in [true, false] {
-        click(&mut view, "word-resolve-0");
+    for (filter, action, resolved) in [
+        ("word-comment-filter-0", "word-resolve-0", true),
+        ("word-comment-filter-1", "word-reopen-0", false),
+    ] {
+        click(&mut view, filter);
+        click(&mut view, action);
         view.update(|_, cx| {
             let doc = &e.read(cx).word().unwrap().session.doc;
             assert_eq!(doc.comments[&0].resolved, resolved);
@@ -2396,10 +2927,10 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
         });
     }
 
-    click(&mut view, "word-tool-Track changes");
+    click(&mut view, "word-track-changes");
     for (action, expected) in [
-        ("word-tool-Reject all", "Alpha gamma"),
-        ("word-tool-Accept all", "Alpha delta"),
+        ("word-reject-all", "Alpha gamma"),
+        ("word-accept-all", "Alpha delta"),
     ] {
         view.update(|w, cx| {
             e.update(cx, |editor, cx| {
@@ -2410,6 +2941,7 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
         view.simulate_keystrokes("shift-left shift-left shift-left shift-left shift-left");
         view.simulate_input("delta");
         click(&mut view, action);
+        click(&mut view, "word-bulk-confirm");
         view.update(|_, cx| {
             let doc = &e.read(cx).word().unwrap().session.doc;
             assert_eq!(doc.plain_text(StoryRef::Body), expected);
@@ -2964,6 +3496,8 @@ fn word_navigation_tracks_pages_and_folds_nested_headings(cx: &mut TestAppContex
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("word-nav-prev").is_none());
     assert!(view.debug_bounds("word-nav-next").is_none());
+    assert!(view.debug_bounds("Increase page number, 1 to 3").is_none());
+    assert!(view.debug_bounds("Decrease page number, 1 to 3").is_none());
     click(&mut view, "word-next");
     view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
     click(&mut view, "word-previous");
@@ -2976,6 +3510,10 @@ fn word_navigation_tracks_pages_and_folds_nested_headings(cx: &mut TestAppContex
     click(&mut view, "word-fold-0");
     click(&mut view, "word-heading-1");
     view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
+    click(&mut view, "word-jump");
+    view.simulate_input("3");
+    view.simulate_keystrokes("enter");
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 2));
 }
 
 #[gpui::test]

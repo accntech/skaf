@@ -266,6 +266,7 @@ impl Editor {
                 PreviousPage => Command::Next(-1),
                 ToggleSidebar => Command::Word(Action::Pages),
                 ToggleContinuous => Command::ToggleContinuous,
+                ToggleFocusMode => Command::ToggleFocusMode,
                 ToggleCanvasGrid => Command::Alignment(alignment::Change::ShowGrid),
                 ToggleGridSnap => Command::Alignment(alignment::Change::SnapGrid),
             );

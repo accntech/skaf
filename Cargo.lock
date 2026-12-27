@@ -8566,6 +8566,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "skaf-search",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -8598,6 +8599,7 @@ dependencies = [
  "serde_json",
  "skaf-docs",
  "skaf-pdf-engine",
+ "skaf-search",
  "tempfile",
  "ui",
  "unicode-segmentation",
@@ -8647,6 +8649,10 @@ dependencies = [
  "xfa",
  "xfdf",
 ]
+
+[[package]]
+name = "skaf-search"
+version = "0.1.0"
 
 [[package]]
 name = "skaf-sheets"

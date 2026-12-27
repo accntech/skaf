@@ -51,6 +51,8 @@ pub enum EditError {
     Create(#[from] create::CreateError),
     #[error("the edited document could not be written: {0}")]
     Write(String),
+    #[error("This file is open in another document. Save under a different name.")]
+    SaveDestinationOpen,
     #[error("the edited document could not be reopened: {0}")]
     Reopen(String),
     #[error("couldn't use {0}")]

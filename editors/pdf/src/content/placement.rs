@@ -1,5 +1,16 @@
 use super::*;
 
+#[derive(Debug)]
+struct InvalidImage;
+
+impl std::fmt::Display for InvalidImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Couldn’t open the selected image.")
+    }
+}
+
+impl std::error::Error for InvalidImage {}
+
 impl Editor {
     fn begin_image_placement(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         ensure!(
@@ -83,7 +94,8 @@ impl Editor {
         let open = cx.background_spawn(async move {
             let bytes = skaf_pdf_engine::input::read(&path)?;
             let (width, height, rgba) = skaf_pdf_engine::Document::canvas_image_thumbnail(&bytes)
-                .map_err(|e| anyhow!(e))?;
+                .map_err(anyhow::Error::msg)
+                .context(InvalidImage)?;
             let thumbnail = raster(width, height, rgba)?;
             Ok::<_, anyhow::Error>((
                 ImageSource::New {
@@ -104,6 +116,9 @@ impl Editor {
                     editor.content.loading = false;
                     match result {
                         Ok((source, thumbnail)) => editor.place_new_image(source, thumbnail, None),
+                        Err(error) if error.is::<InvalidImage>() => {
+                            editor.notice_error(format!("{error:#}"), cx);
+                        }
                         Err(error) => editor.error(error, window, cx),
                     }
                     cx.notify();

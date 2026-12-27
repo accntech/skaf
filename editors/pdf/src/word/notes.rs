@@ -290,9 +290,19 @@ impl Editor {
     }
 
     pub(super) fn back_to_word_reference(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.word().and_then(active) {
+            self.back_to_word_reference_for(id, w, cx);
+        }
+    }
+
+    pub(super) fn back_to_word_reference_for(
+        &mut self,
+        id: u32,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (page, pos) = {
             let Some(tab) = self.word_mut() else { return };
-            let Some(id) = active(tab) else { return };
             let origin = tab.note_origin.as_ref().filter(|origin| origin.id == id);
             let layout = tab.session.layout();
             let mut references =

@@ -229,7 +229,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     draw(&mut view);
     // Target the bold end of the second occurrence, even though both URLs match.
     let hit = "word-web-link-2";
-    choose_link_action(&mut view, hit, "down down enter");
+    choose_link_action(&mut view, hit, "down down down enter");
     view.update(|_, cx| {
         assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), url);
         let session = &editor.read(cx).word().unwrap().session;
@@ -255,7 +255,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     });
     draw(&mut view);
 
-    choose_link_action(&mut view, hit, "down enter");
+    choose_link_action(&mut view, hit, "down down enter");
     view.update(|_, cx| {
         assert_eq!(
             editor.read(cx).word().unwrap().session.selected_text(),
@@ -273,7 +273,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
             [("Café", url), ("Ca", updated), ("fé", updated)]
         );
     });
-    choose_link_action(&mut view, hit, "down enter");
+    choose_link_action(&mut view, hit, "down down enter");
     click(&mut view, "word-link-label");
     view.simulate_keystrokes("cmd-a");
     view.simulate_input("Guide");
@@ -290,4 +290,11 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
             );
         });
     });
+    draw(&mut view);
+    let at = view.debug_bounds("word-web-link-0").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    draw(&mut view);
+    view.simulate_keystrokes("down enter");
+    assert_eq!(view.opened_url().as_deref(), Some(url));
 }

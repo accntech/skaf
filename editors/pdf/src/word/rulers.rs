@@ -9,7 +9,7 @@ use skaf_docs::{
     Selection,
     doc::{
         Pos, SectionProps, StoryRef,
-        props::{TabAlign, TabStop},
+        props::{NumRef, TabAlign, TabStop},
         resolve::ResolvedPara,
     },
     layout::{DocLayout, Page},
@@ -139,6 +139,7 @@ pub(super) struct RulerDrag {
     section: usize,
     revision: u64,
     selection: Selection,
+    list_marker: Option<(StoryRef, NumRef)>,
     grab: Point<Pixels>,
     scale: f32,
     step: f32,
@@ -158,6 +159,7 @@ impl RulerDrag {
             grab,
             revision: tab.session.rev(),
             selection: tab.session.sel.clone(),
+            list_marker: tab.selected_list_marker,
             scale: tab.stack.scale,
             step: snap_step(tab.session.units().pt_per_unit()),
             value: spec.initial,
@@ -1174,14 +1176,21 @@ impl Editor {
         };
         cx.notify();
         cx.stop_propagation();
-        let Some(params) = drag.params(event.position) else {
+        let Some(mut params) = drag.params(event.position) else {
             return;
         };
         if tab.session.rev() != drag.revision
             || tab.session.sel != drag.selection
+            || tab.selected_list_marker != drag.list_marker
             || tab.storage.read_only()
         {
             return;
+        }
+        if drag.spec.command == "para.indents"
+            && let Some((story, list)) = drag.list_marker
+            && story == tab.session.story()
+        {
+            params["list"] = json!(list);
         }
         let mut restore = None;
         if drag.spec.handle.margin() {
@@ -1294,6 +1303,7 @@ mod tests {
             section: 0,
             revision: session.rev(),
             selection: session.sel.clone(),
+            list_marker: None,
             grab: point(px(10.), px(20.)),
             scale: 2.,
             step: INCH / 16.,

@@ -1,90 +1,51 @@
-use super::navigation::PAGE_ROW as ROW;
 use super::raster::PaintMode;
 use super::*;
-use gpui_base::{HandleEdge, ResizeHandleState, resize_handle};
-use skaf_docs::{Selection, doc::StoryRef};
+use crate::sidebar::Sidebar;
+use skaf_docs::{Selection, doc::StoryRef, proofing::SpellingDisplayGeneration};
 
 const MIN_CANVAS_WIDTH: f32 = 260.;
 const MIN_NAV_WIDTH: f32 = 160.;
 const MAX_NAV_WIDTH: f32 = 400.;
 const MAX_TOOLS_WIDTH: f32 = 480.;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Sidebar {
-    Navigation,
-    Inspector,
-}
-
-impl Render for Sidebar {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
-
-impl Sidebar {
-    fn resize(self, editor: &mut Editor, min: f32, max: f32, w: &Window, cx: &mut Context<Editor>) {
-        let x = f32::from(w.mouse_position().x);
-        let (saved_width, width) = match self {
-            Self::Navigation => (&mut editor.words.navigation_width, x),
-            Self::Inspector => (
-                &mut editor.words.inspector_width,
-                f32::from(w.viewport_size().width) - x,
-            ),
-        };
-        let width = Some(width.clamp(min, max));
-        if *saved_width != width {
-            *saved_width = width;
-            cx.notify();
-        }
-    }
-
-    fn divider(self, width: f32, min: f32, max: f32, c: Colors, cx: &Context<Editor>) -> Div {
-        let (id, edge) = match self {
-            Self::Navigation => ("word-navigation-divider", HandleEdge::Leading),
-            Self::Inspector => ("word-inspector-divider", HandleEdge::Trailing),
-        };
-        let editor = cx.weak_entity();
-        div()
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .w(px(5.))
-            // Keep the hit area on the canvas side of each panel's border.
-            .when(self == Self::Navigation, |d| d.left(px(width - 1.)))
-            .when(self == Self::Inspector, |d| d.right(px(width - 1.)))
-            .child(
-                resize_handle(id, Axis::Horizontal)
-                    .inside(edge)
-                    .debug_selector(move || id.into())
-                    .with_appearance(Rc::new(move |handle, _, _| {
-                        let color = if handle.state() == ResizeHandleState::Idle {
-                            c.line
-                        } else {
-                            c.accent
-                        };
-                        Some(div().size_full().bg(color).into_any_element())
-                    }))
-                    .on_drag(self, move |sidebar, _, w, cx| {
-                        let _ = editor.update(cx, |editor, cx| {
-                            sidebar.resize(editor, min, max, w, cx);
-                        });
-                        cx.new(|_| *sidebar)
-                    })
-                    .on_drag_move(cx.listener(
-                        move |editor, event: &DragMoveEvent<Self>, w, cx| {
-                            if *event.drag(cx) == self {
-                                self.resize(editor, min, max, w, cx);
-                                cx.stop_propagation();
-                            }
-                        },
-                    )),
-            )
-    }
-}
-
 pub(super) struct CachedPage {
-    pub(super) key: (u64, u64, bool, bool),
+    pub(super) key: (u64, SpellingDisplayGeneration, bool, bool),
     pub(super) image: Arc<RenderImage>,
+}
+
+impl WordTab {
+    fn autofill_frame(&self) -> Option<&Rc<WordPreview>> {
+        let (revision, frame) = self.autofill_preview.as_ref()?;
+        (self.inspector && self.panel == DocsPanel::Mail && *revision == self.session.rev())
+            .then_some(frame)
+    }
+
+    pub(super) fn showing_autofill_preview(&self) -> bool {
+        self.autofill_frame().is_some()
+    }
+
+    pub(super) fn set_autofill_preview(&mut self, document: WordDocument) -> bool {
+        // Keep recipient values out of the template, its history and saved files.
+        let frame = self.session.preview_layout_with(|draft| {
+            draft.doc = document;
+            Ok(serde_json::Value::Null)
+        });
+        self.autofill_preview = frame.map(|(doc, selection, layout)| {
+            (
+                self.session.rev(),
+                Rc::new(WordPreview {
+                    doc,
+                    selection,
+                    layout,
+                }),
+            )
+        });
+        if self.autofill_preview.is_some() {
+            self.view.page = 0;
+            self.reveal = Some(stack::Reveal::Page(motion::PageJump::Instant));
+        }
+        self.autofill_preview.is_some()
+    }
 }
 
 fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] {
@@ -272,7 +233,10 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let Some(tab) = self.word() else { return };
-        if tab.equation_drag.is_some() || tab.drop_cap_drag.is_some() {
+        if tab.showing_autofill_preview()
+            || tab.equation_drag.is_some()
+            || tab.drop_cap_drag.is_some()
+        {
             return;
         }
         let p = point - tab.bounds.get().origin - tab.stack.sheet(page).origin;
@@ -510,13 +474,22 @@ impl Editor {
         cx.notify();
     }
 
-    pub(crate) fn word_body(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+    pub(crate) fn word_body(
+        &mut self,
+        transition: motion::FocusTransition,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         self.sync_word_proof(cx);
+        let proof_count = self.word_proof_count();
         let c = self.colors();
         let alignment = self.prefs.alignment;
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);
         let compact = crate::ui::compact_workspace(width);
+        let focus_continuous = self.focus_mode.as_ref().map(|mode| mode.continuous);
+        let focused = focus_continuous.is_some();
+        let chrome = transition.chrome;
         let navigation_width = self.words.navigation_width.unwrap_or(PAGES_WIDTH);
         let inspector_width = self.words.inspector_width;
         let focus = self.focus.clone();
@@ -537,7 +510,11 @@ impl Editor {
         if tab.panel == DocsPanel::TableFormat && tab.session.sel.drag.end.path.cell().is_none() {
             tab.restore_table_panel();
         }
-        let default_tools_width = if tab.panel == DocsPanel::Styles {
+        let autofill_frame = tab.autofill_frame().cloned();
+        let autofill_preview = autofill_frame.is_some();
+        let default_tools_width = if tab.panel == DocsPanel::Mail && !compact {
+            (width * 0.34).clamp(326., 440.)
+        } else if tab.panel == DocsPanel::Styles {
             if compact {
                 (width - 32.).min(328.)
             } else {
@@ -550,10 +527,13 @@ impl Editor {
         };
         let epoch = tab.input_epoch;
         let tools = tab.inspector && !(compact && tab.panel == DocsPanel::Equation);
-        let note_return = notes::active(tab).is_some() && !(tools && tab.panel == DocsPanel::Notes);
-        let pages = tab.pages && !(compact && tools);
+        let note_return = !autofill_preview
+            && notes::active(tab).is_some()
+            && !(tools && tab.panel == DocsPanel::Notes);
+        let pages = tab.pages && !(autofill_preview || compact && tools);
+        let bottom_autofill = compact && tools && tab.panel == DocsPanel::Mail && !focused;
         let left_target = if pages { 1. } else { 0. };
-        let right_target = if tools { 1. } else { 0. };
+        let right_target = if tools && !bottom_autofill { 1. } else { 0. };
         let left_progress = motion::tween("word-pages-rail", left_target, 195, w, cx);
         let right_progress = motion::tween("word-tools-rail", right_target, 195, w, cx);
         let min_tools_width = match tab.panel {
@@ -572,10 +552,12 @@ impl Editor {
                 .min(sidebar_space - nav_width * left_progress);
             (nav_width, tools_width)
         };
-        let left = nav_width * left_progress;
-        let right = tools_width * right_progress;
+        let left = nav_width * left_progress * chrome;
+        let right = tools_width * right_progress * chrome;
         let cropping = tab.crop_active();
-        let mut preview = if cropping {
+        let mut preview = if autofill_preview {
+            autofill_frame
+        } else if cropping {
             tab.crop_source_preview()
         } else {
             tab.picture_preview()
@@ -592,8 +574,10 @@ impl Editor {
                 || cx.active_drag_cursor_style() == Some(CursorStyle::ResizeColumn));
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
         let (outline_bar_height, outline_bar) = navigation::outline_bar(tab, c, cx);
-        let chrome = ::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT;
-        let body_top = chrome + crate::ui::documents::HEIGHT + notice_height + outline_bar_height;
+        let header_height = (::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT) * chrome;
+        let tabs_height = crate::ui::documents::HEIGHT * chrome;
+        let banner_height = (notice_height + outline_bar_height) * chrome;
+        let body_top = header_height + tabs_height + banner_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
         let crop_height = if bottom_crop {
@@ -602,8 +586,14 @@ impl Editor {
         } else {
             px(0.)
         };
-        let body_height = viewport.height - px(body_top) - crop_height;
-        let ruler_height = if tab.rulers { rulers::TOP } else { 0. };
+        let autofill_height = if bottom_autofill {
+            ((viewport.height - px(body_top)) * 0.54).clamp(px(0.), px(440.))
+        } else {
+            px(0.)
+        };
+        let body_height = viewport.height - px(body_top) - crop_height - autofill_height;
+        let rulers = tab.rulers && !focused && !autofill_preview;
+        let ruler_height = if rulers { rulers::TOP } else { 0. };
         let canvas_height = (body_height - px(ruler_height)).max(px(1.));
         let canvas_size = size(px(canvas_width), canvas_height);
         let equation = preview
@@ -617,6 +607,8 @@ impl Editor {
             Some(frame) => frame.layout.clone(),
             None => tab.session.layout(),
         };
+        let template_layout = autofill_preview.then(|| tab.session.layout());
+        let inspector_layout = template_layout.as_ref().unwrap_or(&layout);
         let count = layout.pages.len();
         if count == 0 {
             return div().child("No page to display.");
@@ -625,7 +617,9 @@ impl Editor {
             .as_ref()
             .map_or(&tab.session.sel, |frame| &frame.selection);
         let cursor = tab.composition.as_ref().map(|state| state.origin());
-        let caret = if let Some(equation) = &equation {
+        let caret = if autofill_preview {
+            None
+        } else if let Some(equation) = &equation {
             Some(equation.caret())
         } else {
             layout.caret_on(
@@ -633,13 +627,13 @@ impl Editor {
                 tab.session.page_hint,
             )
         };
-        let picture = if equation.is_some() {
+        let picture = if autofill_preview || equation.is_some() {
             None
         } else {
             tab.drag_outline(&layout)
                 .or_else(|| tab.picture_hit(&layout, sel))
         };
-        let multi_select = !tab.session.also_selected.is_empty();
+        let multi_select = !autofill_preview && !tab.session.also_selected.is_empty();
         let crop_hit = picture.as_ref().filter(|_| cropping);
         tab.stack.set_crop(&layout, crop_hit);
         if !cropping {
@@ -660,9 +654,10 @@ impl Editor {
             });
         }
         tab.scroll_equation_drag(&layout, w, cx);
-        let scrolling = tab.position_pages(id, &layout, canvas_size, caret, w, cx);
+        let scrolling =
+            tab.position_pages(id, &layout, canvas_size, caret, focus_continuous, w, cx);
         tab.refresh_equation_drag(&layout);
-        let resizing = resizing || tab.animate_zoom;
+        let resizing = resizing || tab.animate_zoom || (0. < chrome && chrome < 1.);
         let appearance_changed = tab.picture.raster_revision == Some(tab.session.rev());
         let mode = if let Some(frame) = &preview {
             PaintMode::Preview(&frame.doc)
@@ -675,27 +670,18 @@ impl Editor {
         } else {
             PaintMode::Normal
         };
-        tab.prepare_pages(id, &layout, w.scale_factor(), mode, cx);
+        let autofill_fields = tools && tab.panel == DocsPanel::Mail && !focused;
+        tab.prepare_pages(id, &layout, w.scale_factor(), mode, autofill_fields, cx);
         let page = tab.view.page;
         let rev = tab.session.rev();
-        // Stable row heights let the sidebar scroll independently of the active page.
-        let mut rows = 0..0;
-        if (pages || left > 0.) && !tab.outline {
-            let height = (f32::from(viewport.height) - chrome - navigation::RAIL_CHROME).max(1.);
-            let mut top = -f32::from(tab.nav_scroll.offset().y);
-            if tab.stack.thumbnail != Some(page) {
-                tab.stack.thumbnail = Some(page);
-                let y = page as f32 * ROW;
-                top = top.min(y).max(y + ROW + 12. - height).max(0.);
-                tab.nav_scroll.set_offset(point(px(0.), px(-top)));
-            }
-            top = top.min((count as f32 * ROW + 12. - height).max(0.));
-            let start = ((top / ROW) as usize).saturating_sub(1);
-            let end = (((top + height) / ROW) as usize + 2).min(count);
-            rows = start..end;
+        let show_pages = !autofill_preview && chrome > 0. && (pages || left > 0.);
+        let rows = if show_pages && !tab.outline {
+            tab.thumbnail_rows(count, f32::from(viewport.height) - header_height, w, cx)
         } else {
             tab.stack.thumbnail = None;
-        }
+            tab.stack.thumbnail_scroll = None;
+            0..0
+        };
         if preview.is_none() {
             tab.prepare_thumbnails(id, &layout, rows.clone(), cx);
         }
@@ -770,7 +756,8 @@ impl Editor {
             }
         }
         let cells = tab.session.cell_range();
-        if !cropping
+        if !autofill_preview
+            && !cropping
             && (!sel.is_collapsed() || cells.is_some() || tab.session.has_style_selection())
             && (picture.is_none() || tab.editing_shape_text())
             && !multi_select
@@ -851,13 +838,29 @@ impl Editor {
                 .size_full(),
             );
         let mut columns = Vec::new();
-        let table_tool = tab.table_tool();
-        let show_header_footer = tab.session.in_header_footer() && !cropping;
+        let table_tool = if autofill_preview {
+            None
+        } else {
+            tab.table_tool()
+        };
+        let show_header_footer = !autofill_preview && tab.session.in_header_footer() && !cropping;
+        let comment_anchors = if show_cursor
+            && preview.is_none()
+            && !tab.shapes.armed()
+            && table_tool.is_none()
+            && !cropping
+            && tab.session.view.show_markup
+            && tab.session.prefs.markup.comments
+        {
+            tab.comment_preview
+                .anchors(&tab.session, &layout, visible.clone(), scale)
+        } else {
+            Rc::default()
+        };
         for i in visible {
             let bounds = tab.stack.sheet(i);
             let bands = tab.rasters.bands(i);
-            let fallback = bands
-                .is_empty()
+            let fallback = (!autofill_preview && bands.is_empty())
                 .then(|| {
                     tab.thumbnails
                         .get(&i)
@@ -903,7 +906,7 @@ impl Editor {
                 .when_some(fallback, |s, image| {
                     s.child(img(image.clone()).absolute().size_full())
                 })
-                .when(alignment.grid, |paper| {
+                .when(!autofill_preview && alignment.grid && !focused, |paper| {
                     paper.child(
                         gpui::canvas(
                             |_, _, _| (),
@@ -917,7 +920,9 @@ impl Editor {
                         .size_full(),
                     )
                 })
-                .children(tab.gridlines(&layout.pages[i]))
+                .when(!autofill_preview, |paper| {
+                    paper.children(tab.gridlines(&layout.pages[i]))
+                })
                 .children(highlights.remove(&i).unwrap_or_default())
                 .when(preview.is_none() && !cropping, |paper| {
                     paper.children(tab.page_style_guides(&layout.pages[i], scale))
@@ -925,7 +930,7 @@ impl Editor {
                 .when(show_header_footer, |paper| {
                     paper.children(header_footer_guides(&layout.pages[i], scale))
                 });
-            if cropping {
+            if autofill_preview || cropping {
                 stack = stack.child(paper);
                 continue;
             }
@@ -987,6 +992,11 @@ impl Editor {
             )
             .on_mouse_move(cx.listener(move |s, event: &MouseMoveEvent, w, cx| {
                 if event.pressed_button == Some(MouseButton::Left) && s.focus.is_focused(w) {
+                    if let Some(tab) = s.word_mut()
+                        && tab.comment_preview.dismiss()
+                    {
+                        cx.notify();
+                    }
                     s.word_pointer(i, event.position, event.modifiers, 0, w, cx);
                 }
             }));
@@ -1034,6 +1044,14 @@ impl Editor {
             if equation.is_none() && picture.is_none() && !multi_select {
                 paper = paper.children(tab.drop_cap_overlay(i, &layout, sel, cx));
             }
+            paper = paper.children(comments::targets(
+                &mut tab.comment_preview,
+                &comment_anchors,
+                i,
+                id,
+                w,
+                cx,
+            ));
             if equation.is_some() {
                 stack = stack.child(paper);
             } else {
@@ -1051,6 +1069,7 @@ impl Editor {
         }
         // The crop and its hit targets may extend past any of the paper edges.
         stack = stack.children(crop_layer);
+        let comment_note = comments::note(tab, &comment_anchors, id, c, w, cx);
         let viewport = div()
             .id(("word-canvas", id.0))
             .debug_selector(|| "word-canvas".into())
@@ -1101,9 +1120,35 @@ impl Editor {
                     },
                 )),
             )
+            // Comment placement uses window coordinates, so host the note
+            // beside the scroll viewport rather than inside the scrolled stack.
+            .children(comment_note)
             // The scroll handle's bounds exclude the fixed ruler above the canvas.
-            .child(gpui_base::Scrollbar::new(&tab.scroll).mode(gpui_base::ScrollbarMode::Scrolling))
-            .when(tab.shapes.armed(), |body| {
+            .when(!focused, |body| {
+                body.child(
+                    gpui_base::Scrollbar::new(&tab.scroll)
+                        .mode(gpui_base::ScrollbarMode::Scrolling),
+                )
+            })
+            .when(autofill_preview, |body| {
+                body.child(
+                    div()
+                        .debug_selector(|| "word-autofill-document-preview".into())
+                        .absolute()
+                        .top(px(8.))
+                        .left(px(12.))
+                        .rounded(px(5.))
+                        .bg(c.bg)
+                        .border_1()
+                        .border_color(c.line)
+                        .px(px(8.))
+                        .py(px(3.))
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child("Autofill preview"),
+                )
+            })
+            .when(!autofill_preview && tab.shapes.armed(), |body| {
                 body.child(tab.shape_prompt(ruler_height, c, cx))
             })
             .when(note_return && !cropping, |body| {
@@ -1140,7 +1185,7 @@ impl Editor {
             ),
             canvas_size,
         );
-        let body = body.when(tab.rulers, |s| {
+        let body = body.when(rulers, |s| {
             rulers::frame(s, tab, &layout, canvas_size, columns, c, cx)
         });
         let body = drop_cap::track(
@@ -1150,35 +1195,82 @@ impl Editor {
             ),
             cx,
         );
-        let mut nav = (pages || left > 0.)
-            .then(|| navigation::rail(id, tab, &layout, rows, c, w, cx).w(px(nav_width)));
-        let toolbar = toolbar::writing_bar(id, tab, width, pages, c, w, cx);
-        let body = self.with_page_toolbar(body, bounds, w, cx, |opacity, cx| {
-            navigation::page_bar(self, &self.words.tabs[&id], count, bounds, opacity, cx)
+        let mut nav = show_pages.then(|| {
+            navigation::rail(id, tab, &layout, rows, proof_count, c, w, cx).w(px(nav_width))
+        });
+        let toolbar = (chrome > 0.).then(|| toolbar::writing_bar(id, tab, width, pages, c, w, cx));
+        let above = -tab.scroll.offset().y;
+        let below = tab.stack.size.height - canvas_height - above;
+        let body = body.when(chrome < 1., |body| {
+            self.focus_masks(body, 1. - chrome, canvas_size, [above, below], w, cx)
+        });
+        let body = body.when(!autofill_preview, |body| {
+            self.with_page_toolbar(body, bounds, w, cx, |opacity, cx| {
+                navigation::page_bar(
+                    self,
+                    &self.words.tabs[&id],
+                    count,
+                    bounds,
+                    transition.focus_controls,
+                    transition.controls_opacity.min(opacity),
+                    cx,
+                )
+            })
         });
         let body = col()
             .flex_1()
             .min_w_0()
             .min_h_0()
-            .child(self.document_strip(px(canvas_width), cx))
-            .children(notice)
-            .children(outline_bar)
+            .when(chrome > 0., |s| {
+                let strip = self.document_strip(px(canvas_width), cx);
+                if chrome == 1. {
+                    return s.child(strip).children(notice).children(outline_bar);
+                }
+                s.child(strip.h(px(tabs_height)).opacity(chrome).overflow_hidden())
+                    .when(banner_height > 0., |s| {
+                        s.child(
+                            col()
+                                .flex_none()
+                                .h(px(banner_height))
+                                .opacity(chrome)
+                                .overflow_hidden()
+                                .children(notice)
+                                .children(outline_bar),
+                        )
+                    })
+            })
             .child(body)
-            .when(bottom_crop, |column| {
+            .when(bottom_crop || bottom_autofill, |column| {
                 column.child(
                     col()
                         .flex_none()
-                        .h(crop_height)
+                        .h(crop_height + autofill_height)
                         .border_t_1()
                         .border_color(c.line)
-                        .child(self.word_inspector(width, &layout, w, cx).h_full()),
+                        .child(self.word_inspector(width, inspector_layout, w, cx).h_full()),
                 )
             });
-        self.record_reading_position(cx);
+        if !autofill_preview {
+            self.record_reading_position(cx);
+        }
         col()
             .flex_1()
             .min_h_0()
-            .child(toolbar)
+            .when_some(toolbar, |s, toolbar| {
+                if chrome == 1. {
+                    s.child(toolbar)
+                } else {
+                    s.child(
+                        col()
+                            .flex_none()
+                            .h(px(::ui::chrome::TOOLBAR_HEIGHT * chrome))
+                            .opacity(chrome)
+                            .justify_end()
+                            .overflow_hidden()
+                            .child(toolbar),
+                    )
+                }
+            })
             // Both side panels start at the tab strip, even when a save notice is visible.
             .child(
                 row()
@@ -1195,73 +1287,95 @@ impl Editor {
                                     .justify_end()
                                     .overflow_hidden()
                                     .w(px(left))
+                                    .opacity(chrome)
                                     .child(panel),
                             )
                         })
                     })
                     .child(body)
-                    .when(compact && !bottom_crop && (pages || tools), |s| {
+                    .when(
+                        compact && !focused && !bottom_crop && !bottom_autofill && (pages || tools),
+                        |s| {
+                            s.child(
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .bg(black().opacity(0.24))
+                                    .occlude()
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(move |this, _, w, cx| {
+                                            let action = if tools {
+                                                Action::ClosePanel
+                                            } else {
+                                                Action::Pages
+                                            };
+                                            this.dispatch(Command::Word(action), w, cx);
+                                            cx.stop_propagation();
+                                        }),
+                                    ),
+                            )
+                        },
+                    )
+                    .when_some(nav, |s, panel| {
                         s.child(
-                            div()
-                                .absolute()
-                                .inset_0()
-                                .bg(black().opacity(0.24))
-                                .occlude()
-                                .on_mouse_down(
-                                    MouseButton::Left,
-                                    cx.listener(move |this, _, w, cx| {
-                                        let action = if tools {
-                                            Action::ClosePanel
-                                        } else {
-                                            Action::Pages
-                                        };
-                                        this.dispatch(Command::Word(action), w, cx);
-                                        cx.stop_propagation();
-                                    }),
-                                ),
+                            Self::compact_drawer(panel, nav_width, false, left_progress * chrome)
+                                .opacity(chrome),
                         )
                     })
-                    .when_some(nav, |s, panel| {
-                        s.child(Self::compact_drawer(panel, nav_width, false, left_progress))
-                    })
-                    .when(!bottom_crop && (tools || right > 0.), |s| {
-                        let panel = self.word_inspector(tools_width, &layout, w, cx);
-                        if compact {
-                            s.child(Self::compact_drawer(
-                                panel,
-                                tools_width,
-                                true,
-                                right_progress,
+                    .when(
+                        chrome > 0. && !bottom_crop && !bottom_autofill && (tools || right > 0.),
+                        |s| {
+                            let panel = self.word_inspector(tools_width, inspector_layout, w, cx);
+                            if compact {
+                                s.child(
+                                    Self::compact_drawer(
+                                        panel,
+                                        tools_width,
+                                        true,
+                                        right_progress * chrome,
+                                    )
+                                    .opacity(chrome),
+                                )
+                            } else {
+                                s.child(
+                                    row()
+                                        .items_stretch()
+                                        .flex_none()
+                                        .overflow_hidden()
+                                        .w(px(right))
+                                        .opacity(chrome)
+                                        .child(panel),
+                                )
+                            }
+                        },
+                    )
+                    .when(
+                        chrome == 1. && !compact && pages && left_progress == 1.,
+                        |s| {
+                            s.child(Sidebar::Navigation.divider(
+                                "word-navigation-divider",
+                                left,
+                                MIN_NAV_WIDTH..=MAX_NAV_WIDTH.min(sidebar_space - right),
+                                c,
+                                cx,
+                                |editor| &mut editor.words.navigation_width,
                             ))
-                        } else {
-                            s.child(
-                                row()
-                                    .items_stretch()
-                                    .flex_none()
-                                    .overflow_hidden()
-                                    .w(px(right))
-                                    .child(panel),
-                            )
-                        }
-                    })
-                    .when(!compact && pages && left_progress == 1., |s| {
-                        s.child(Sidebar::Navigation.divider(
-                            left,
-                            MIN_NAV_WIDTH,
-                            MAX_NAV_WIDTH.min(sidebar_space - right),
-                            c,
-                            cx,
-                        ))
-                    })
-                    .when(!compact && tools && right_progress == 1., |s| {
-                        s.child(Sidebar::Inspector.divider(
-                            right,
-                            min_tools_width,
-                            MAX_TOOLS_WIDTH.min(sidebar_space - left),
-                            c,
-                            cx,
-                        ))
-                    }),
+                        },
+                    )
+                    .when(
+                        chrome == 1. && !compact && tools && right_progress == 1.,
+                        |s| {
+                            s.child(Sidebar::Inspector.divider(
+                                "word-inspector-divider",
+                                right,
+                                min_tools_width..=MAX_TOOLS_WIDTH.min(sidebar_space - left),
+                                c,
+                                cx,
+                                |editor| &mut editor.words.inspector_width,
+                            ))
+                        },
+                    ),
             )
     }
 }

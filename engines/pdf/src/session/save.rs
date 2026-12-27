@@ -29,7 +29,7 @@ impl Session {
             return Err(EditError::Write("The file changed on disk. Use Save As to keep both versions.".into()));
         }
         if (exclusive || !current) && self.docs().iter().any(|other| other.id != id && same(other)) {
-            return Err(EditError::Write("This file is open in another document. Save under a different name.".into()));
+            return Err(EditError::SaveDestinationOpen);
         }
         Ok(())
     }

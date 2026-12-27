@@ -32,12 +32,19 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
         w.draw(cx).clear(cx);
     });
     let controls = view.debug_bounds("next-find").unwrap();
+    let indicator_bounds = |view: &mut VisualTestContext, selector| {
+        let field = view.debug_bounds("find-field").unwrap();
+        let indicator = view.debug_bounds(selector).unwrap();
+        (indicator.origin - field.origin, indicator.size)
+    };
+    let indicator = indicator_bounds(&mut view, "find-icon");
     view.update(|w, cx| {
         cx.set_reduce_motion(false);
         editor.update(cx, |e, cx| e.find("Orchard".into(), true, cx));
         w.draw(cx).clear(cx);
     });
-    assert!(view.debug_bounds("find-spinner").is_some());
+    assert_eq!(indicator_bounds(&mut view, "find-spinner"), indicator);
+    assert!(view.debug_bounds("find-icon").is_none());
     assert!(view.debug_bounds("find-results").is_none());
 
     view.background_executor
@@ -45,6 +52,7 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
     assert!(view.debug_bounds("find-spinner").is_none());
+    assert_eq!(indicator_bounds(&mut view, "find-icon"), indicator);
     let entering = view.debug_bounds("find-results").unwrap();
     assert_eq!(
         view.debug_bounds("next-find").unwrap().top(),
@@ -89,6 +97,35 @@ fn find_shows_progress_and_slides_in_the_latest_results(cx: &mut TestAppContext)
     });
     assert!(view.debug_bounds("find-spinner").is_none());
     assert!(view.debug_bounds("find-results").is_none());
+}
+
+#[gpui::test]
+fn fuzzy_pdf_find_maps_a_typo_to_the_matched_glyphs(cx: &mut TestAppContext) {
+    let (editor, mut view) = searchable_editor(cx);
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| e.dispatch(Command::Search, w, cx));
+        w.draw(cx).clear(cx);
+    });
+    view.simulate_input("Orhcard");
+    view.background_executor
+        .advance_clock(Duration::from_millis(140));
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    view.update(|_, cx| assert!(editor.read(cx).results.is_empty()));
+
+    let checkbox = view.debug_bounds("pdf-find-fuzzy").unwrap();
+    view.simulate_click(checkbox.center(), Modifiers::default());
+    view.background_executor
+        .advance_clock(Duration::from_millis(140));
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(editor.results.len(), 2);
+        for (_, glyphs, excerpt) in &editor.results {
+            assert_eq!(glyphs.len(), 7);
+            assert!(excerpt.text.contains("Orchard"));
+        }
+    });
 }
 
 #[gpui::test]

@@ -1,6 +1,60 @@
 use super::*;
 
 #[gpui::test]
+fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
+    cx.update(|cx| ::ui::init(cx));
+    let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
+        let mut prefs = Preferences::default();
+        prefs.reading.show_sidebar = true;
+        prefs.reading.show_tools = true;
+        let editor = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let canvas = |view: &mut VisualTestContext| view.debug_bounds("document-strip").unwrap();
+    let drag = |view: &mut VisualTestContext, divider, x| {
+        let from = view.debug_bounds(divider).unwrap().center();
+        let to = point(px(x), from.y);
+        let modifiers = Modifiers::default();
+        view.simulate_mouse_down(from, MouseButton::Left, modifiers);
+        view.simulate_mouse_move(
+            point((from.x + to.x) / 2., from.y),
+            MouseButton::Left,
+            modifiers,
+        );
+        draw(view);
+        view.simulate_mouse_move(to, MouseButton::Left, modifiers);
+        draw(view);
+        view.simulate_mouse_up(to, MouseButton::Left, modifiers);
+        draw(view);
+    };
+
+    draw(&mut view);
+    let initial_right = canvas(&mut view).right();
+    drag(&mut view, "pdf-navigation-divider", 360.);
+    assert_eq!(canvas(&mut view).left(), px(360.));
+    assert_eq!(canvas(&mut view).right(), initial_right);
+    drag(&mut view, "pdf-inspector-divider", 720.);
+    assert_eq!(canvas(&mut view).left(), px(360.));
+    assert_eq!(canvas(&mut view).right(), px(720.));
+
+    view.simulate_resize(size(px(945.), px(760.)));
+    draw(&mut view);
+    assert_eq!(canvas(&mut view).size.width, px(260.));
+    view.simulate_resize(size(px(390.), px(740.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("pdf-navigation-divider").is_none());
+    assert!(view.debug_bounds("pdf-inspector-divider").is_none());
+    view.simulate_resize(size(px(1100.), px(760.)));
+    draw(&mut view);
+    view.executor().advance_clock(Duration::from_millis(200));
+    draw(&mut view);
+    assert_eq!(canvas(&mut view).left(), px(360.));
+    assert_eq!(canvas(&mut view).right(), px(720.));
+}
+
+#[gpui::test]
 fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ::ui::init(cx);
@@ -355,9 +409,12 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
         });
     };
 
-    click(&mut view, "page-increase");
+    check(&mut view, 1, "1", false);
+    assert!(view.debug_bounds("page-increase").is_none());
+    assert!(view.debug_bounds("page-decrease").is_none());
+    click(&mut view, "next");
     check(&mut view, 2, "2", false);
-    click(&mut view, "page-decrease");
+    click(&mut view, "prev");
     check(&mut view, 1, "1", false);
     click(&mut view, "jump");
     view.simulate_keystrokes("3 h");
@@ -805,6 +862,92 @@ fn zoom_buttons_animate_and_accumulate_steps_in_both_page_layouts(cx: &mut TestA
     view.update(|_, cx| cx.set_reduce_motion(true));
     let start = advance(&mut view, 0);
     assert!((click(&mut view, "out") - start / 1.2).abs() < 0.0001);
+}
+
+#[gpui::test]
+fn pdf_document_info_edits_metadata_inline(cx: &mut TestAppContext) {
+    cx.update(|cx| ::ui::init(cx));
+    let mut handle = None;
+    let window = cx.open_window(size(px(926.), px(780.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::with_test_document(w, cx));
+        handle = Some(editor.clone());
+        Root::new(editor, w, cx)
+    });
+    let editor = handle.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|w, cx| {
+        cx.set_reduce_motion(true);
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::TogglePanel(crate::Panel::Properties), w, cx);
+        });
+    });
+    let click = |view: &mut VisualTestContext, id| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let at = view.debug_bounds(id).unwrap().center();
+        view.simulate_click(at, Modifiers::default());
+    };
+
+    click(&mut view, "Edit title");
+    view.update(|w, cx| {
+        let e = editor.read(cx);
+        assert!(e.dialog.is_none());
+        assert!(
+            e.metadata_input
+                .as_ref()
+                .unwrap()
+                .field
+                .focus_handle(cx)
+                .is_focused(w)
+        );
+    });
+    view.simulate_input("Discard this title");
+    view.simulate_keystrokes("escape");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        assert!(e.metadata_input.is_none());
+        assert_eq!(e.panel, Some(crate::Panel::Properties));
+        assert!(!e.doc().unwrap().dirty);
+    });
+
+    click(&mut view, "Edit title");
+    view.simulate_input("  Field notes  ");
+    view.simulate_keystrokes("enter");
+    click(&mut view, "Edit author");
+    view.simulate_input("Discard this author");
+    click(&mut view, "Cancel author edit");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let doc = e.doc().unwrap();
+        assert!(e.metadata_input.is_none());
+        assert_eq!(doc.info_value("Title").as_deref(), Some("Field notes"));
+        assert_eq!(doc.info_value("Author"), None);
+        assert_eq!(doc.undo_depth(), 1);
+    });
+
+    click(&mut view, "Edit author");
+    view.simulate_input("Zoë Reyes");
+    click(&mut view, "Apply author");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let doc = e.doc().unwrap();
+        assert_eq!(doc.info_value("Author").as_deref(), Some("Zoë Reyes"));
+        let bytes = e.session.save_bytes(doc.id).unwrap();
+        let mut reopened = crate::document::session();
+        let id = reopened.open_new("Saved.pdf", bytes).unwrap();
+        let doc = reopened.get(id).unwrap();
+        assert_eq!(doc.info_value("Title").as_deref(), Some("Field notes"));
+        assert_eq!(doc.info_value("Author").as_deref(), Some("Zoë Reyes"));
+    });
+
+    click(&mut view, "Edit author");
+    view.simulate_keystrokes("backspace enter");
+    view.update(|_, cx| {
+        let doc = editor.read(cx).doc().unwrap();
+        assert_eq!(doc.info_value("Author"), None);
+        assert_eq!(doc.undo_depth(), 3);
+    });
 }
 
 #[gpui::test]

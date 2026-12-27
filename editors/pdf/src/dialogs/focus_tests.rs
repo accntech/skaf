@@ -99,7 +99,7 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 editor.update(cx, |s, cx| {
                     s.search
                         .update(cx, |field, cx| field.set_value("wind", w, cx));
-                    s.results = vec![(0, 0..4, "wind".into()); 30];
+                    s.results = vec![(0, 0..4, crate::ui::FindExcerpt::new("wind", 0..4)); 30];
                     s.search_scroll.scroll_to_item(24);
                     cx.notify();
                 });
@@ -112,8 +112,6 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
                 Form::EditNote(0, 0, "Sample".into()),
                 Form::Reply(0, 0),
                 Form::Field(0),
-                Form::Info("Title"),
-                Form::Info("Author"),
                 Form::Protect,
                 Form::Unlock(format!("{}Protected.pdf", "Long file name ".repeat(12)).into()),
                 Form::Commands,

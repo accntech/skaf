@@ -1,3 +1,4 @@
+use super::clipboard_menu::PasteClipboard;
 use super::*;
 use serde_json::{Value, json};
 use skaf_docs::Selection;
@@ -472,11 +473,20 @@ impl Editor {
                 ));
             }
             "paste" => {
-                if let Some(item) = cx.read_from_clipboard() {
-                    self.paste(item, w, cx);
-                }
+                self.paste_word_clipboard(cx.read_from_clipboard(), w, cx);
             }
             _ => {}
+        }
+    }
+
+    fn paste_word_clipboard(
+        &mut self,
+        item: Option<ClipboardItem>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(params) = PasteClipboard::read(item, false).into_paste_parameters() {
+            self.run_word("edit.paste", params, w, cx);
         }
     }
 
@@ -580,11 +590,7 @@ impl EntityInputHandler for Editor {
     }
 
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(data) = word_clipboard_data(&item) {
-            self.run_word("edit.paste", data, w, cx);
-        } else if let Some(text) = item.text() {
-            self.run_word("edit.paste", json!({"text": text}), w, cx);
-        }
+        self.paste_word_clipboard(Some(item), w, cx);
     }
 
     fn replace_text_in_range(
@@ -689,7 +695,7 @@ impl EntityInputHandler for Editor {
     fn accepts_text_input(&self, w: &mut Window, _cx: &mut Context<Self>) -> bool {
         self.dialog.is_none()
             && self.focus.is_focused(w)
-            && self.word().is_some_and(|tab| !tab.storage.read_only())
+            && self.word().is_some_and(|tab| !tab.storage.read_only() && !tab.showing_autofill_preview())
     }
 
     fn set_selected_text_range(
