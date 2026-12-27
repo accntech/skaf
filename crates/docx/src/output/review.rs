@@ -287,14 +287,19 @@ pub(super) fn comments(render: &mut Body<'_>, package: &mut PackageOut) -> Optio
         (
             "commentsExtended.xml",
             "http://schemas.microsoft.com/office/2011/relationships/commentsExtended",
-            "application/vnd.ms-word.commentsExtended+xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtended+xml",
             threads,
         ),
-        ("commentsIds.xml", "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds", "application/vnd.ms-word.commentsIds+xml", ids),
+        (
+            "commentsIds.xml",
+            "http://schemas.microsoft.com/office/2016/09/relationships/commentsIds",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsIds+xml",
+            ids,
+        ),
         (
             "commentsExtensible.xml",
             "http://schemas.microsoft.com/office/2018/08/relationships/commentsExtensible",
-            "application/vnd.ms-word.commentsExtensible+xml",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.commentsExtensible+xml",
             dates,
         ),
     ] {

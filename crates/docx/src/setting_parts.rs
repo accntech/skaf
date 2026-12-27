@@ -265,6 +265,30 @@ fn retained(group: &str, item: &El) -> bool {
         _ => false,
     }
 }
+
+// OMML interleaves retained settings with Skaf's editable equation options.
+fn math_rank(node: &Node) -> u8 {
+    let Node::El(element) = node else { return u8::MAX };
+    match element.name.as_str() {
+        "m:mathFont" => 0,
+        "m:brkBin" => 1,
+        "m:brkBinSub" => 2,
+        "m:smallFrac" => 3,
+        "m:dispDef" => 4,
+        "m:lMargin" => 5,
+        "m:rMargin" => 6,
+        "m:defJc" => 7,
+        "m:preSp" => 8,
+        "m:postSp" => 9,
+        "m:interSp" => 10,
+        "m:intraSp" => 11,
+        "m:wrapIndent" | "m:wrapRight" => 12,
+        "m:intLim" => 13,
+        "m:naryLim" => 14,
+        _ => u8::MAX,
+    }
+}
+
 pub(crate) fn merge(doc: &Document, generated: Vec<u8>, links: &mut RelsOut) -> Option<Vec<u8>> {
     let Some(bytes) = doc.passthrough.get(SETTINGS_ORIG) else { return Some(generated) };
     let mut original = parse(bytes)?;
@@ -349,10 +373,8 @@ pub(crate) fn merge(doc: &Document, generated: Vec<u8>, links: &mut RelsOut) -> 
                 }
                 if let Some(group) = fresh.child_mut(el.name.as_str()) {
                     if el.name == "m:mathPr" {
-                        let (fonts, rest): (_, Vec<_>) =
-                            el.children.into_iter().partition::<Vec<_>, _>(|n| matches!(n,Node::El(e) if e.name=="m:mathFont"));
-                        group.children.splice(0..0, fonts);
-                        group.children.extend(rest);
+                        group.children.extend(el.children);
+                        group.children.sort_by_key(math_rank);
                     } else {
                         // Legacy switches precede the list of named compatibility options.
                         let (flags, options): (Vec<_>, Vec<_>) =

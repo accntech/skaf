@@ -1444,6 +1444,10 @@ fn anchor_alignment_reference_areas_and_distances() {
     assert_eq!((lower.h_rel, lower.h_align, lower.x), (Anchor::LeftMargin, None, 6.0));
     assert_eq!((lower.v_rel, lower.v_align), (Anchor::Line, Some(FloatAlign::End)));
     assert_eq!((lower.dist, lower.dist_top, lower.dist_bottom), (0.0, 0.0, 0.0));
+    each_generation(doc, 1, |generation, doc| {
+        let order: Vec<_> = floating_shapes(doc).map(|frame| frame.z).collect();
+        assert_eq!(order, if generation == 0 { [0, 0] } else { [1, 2] });
+    });
 }
 
 #[test]

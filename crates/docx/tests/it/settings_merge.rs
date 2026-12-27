@@ -80,6 +80,7 @@ fn unmodelled_settings_survive_a_save_and_owned_ones_follow_the_model() {
         assert_eq!(text.matches(token).count(), 1, "{token}");
     }
     ordered(text, &["removePersonalInformation", "defaultTabStop", "<w:compat>", IDS]);
+    ordered(text, &["<m:mathFont ", "<m:brkBin ", "<m:brkBinSub ", "<m:smallFrac ", "<m:wrapIndent "]);
     let prefs = saved.xml(PART);
     let source = prefs.child("w:mailMerge").unwrap().child_attr("w:dataSource", "r:id").unwrap();
     let links = saved.xml(SIDECAR);
@@ -95,6 +96,17 @@ fn unmodelled_settings_survive_a_save_and_owned_ones_follow_the_model() {
     let result = Package::save(&private);
     assert!(!result.text(PART).contains("removePersonalInformation"));
     assert!(!result.text(PART).contains("removeDateAndTime"));
+}
+
+#[test]
+fn right_aligned_equation_wrap_excludes_indent() {
+    let (mut doc, _) = import(ZOOM, "");
+    doc.settings.math.as_mut().unwrap().continuation.at_right = true;
+    let file = Package::save(&doc);
+    let data = file.text(PART);
+    ordered(data, &["<m:smallFrac ", "<m:wrapRight/>"]);
+    assert!(!data.contains("<m:wrapIndent"));
+    assert!(stable(&doc).settings.math.unwrap().continuation.at_right);
 }
 
 #[test]

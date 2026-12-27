@@ -290,6 +290,13 @@ fn comment_durable_ids_and_utc_dates_survive_and_match_the_written_paragraph_ids
     let document = comment_fixture(true);
     let saved = save(&document);
     let files = parts(&saved);
+    let manifest = xml(&files, "[Content_Types].xml");
+    for name in ["commentsExtended", "commentsIds", "commentsExtensible"] {
+        let path = format!("/word/{name}.xml");
+        let mime = format!("application/vnd.openxmlformats-officedocument.wordprocessingml.{name}+xml");
+        let entry = manifest.children("Override").find(|node| node.attr("PartName") == Some(path.as_str())).unwrap();
+        assert_eq!(entry.attr("ContentType"), Some(mime.as_str()), "{path}");
+    }
     let pairs = durable_ids(&files);
     let model_keys = |doc: &Document| doc.comments.values().map(|c| (c.durable_id.clone().unwrap(), c.date_utc.clone().unwrap())).collect::<Vec<_>>();
     let expected = vec![(FIRST_DURABLE_ID.into(), THREAD[0].5.into()), (SECOND_DURABLE_ID.into(), THREAD[1].5.into())];

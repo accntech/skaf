@@ -27,7 +27,6 @@ pub(super) struct State {
     chains: Option<BTreeMap<u32, (u32, u32)>>,
     depth: usize,
     copied: usize,
-    ordered: Option<bool>,
 }
 type Pair = (f32, f32);
 fn units(value: f32) -> i64 {
@@ -84,12 +83,6 @@ pub(super) fn write<'a>(body: &mut Body<'a>, xml: &mut Xml, fmt: &CharProps, obj
     };
     let Some(link) = body.open_link(xml, fmt) else { return false };
     let direct = fmt.link.as_deref().filter(|link| !link.starts_with('#')).map(|target| body.links.add("hyperlink", target, true));
-    let explicit = body.drawing_state.ordered.get_or_insert_with(|| {
-        let mut explicit = false;
-        body.document.objects_in_reading_order(&mut |object| explicit |= object.frame().is_some_and(|(_, _, f)| f.z > 0));
-        explicit
-    });
-    let order = if float.z > 0 { Some(float.z - 1) } else { (*explicit).then_some(body.drawings) };
     xml.open("w:r", &[]);
     if !formatting::character_with(xml, fmt, true, Some(body)) {
         return false;
@@ -99,7 +92,7 @@ pub(super) fn write<'a>(body: &mut Body<'a>, xml: &mut Xml, fmt: &CharProps, obj
         xml.open("mc:Choice", &[("Requires", "wps")]);
     }
     xml.open("w:drawing", &[]);
-    if !frame(xml, float, (w, h), object, body.drawings + 1, order, direct.as_deref()) {
+    if !frame(xml, float, (w, h), object, body.drawings + 1, direct.as_deref()) {
         return false;
     }
     body.drawings += 1;
@@ -171,7 +164,7 @@ fn close_frame(xml: &mut Xml, float: &Float) -> Option<()> {
     Some(())
 }
 
-fn frame(xml: &mut Xml, float: &Float, wh: Pair, object: &InlineObject, id: u32, order: Option<u32>, direct: Option<&str>) -> bool {
+fn frame(xml: &mut Xml, float: &Float, wh: Pair, object: &InlineObject, id: u32, direct: Option<&str>) -> bool {
     if float.page != 0
         || (float.wrap == Wrap::Inline && (float.rel_w.is_some() || float.rel_h.is_some()))
         || (float.wrap_polygon.is_some() && !matches!(float.wrap, Wrap::Tight | Wrap::Through))
@@ -188,7 +181,7 @@ fn frame(xml: &mut Xml, float: &Float, wh: Pair, object: &InlineObject, id: u32,
             .attr("distL", units(float.dist))
             .attr("distR", units(float.dist))
             .attr("simplePos", 0)
-            .attr_opt("relativeHeight", order)
+            .attr("relativeHeight", float.z.checked_sub(1).unwrap_or(id - 1))
             .attr("behindDoc", u8::from(float.wrap == Wrap::BehindText))
             .attr("locked", 0)
             .attr("layoutInCell", u8::from(!float.outside_cell))

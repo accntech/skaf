@@ -87,7 +87,7 @@ pub(super) fn write<'a>(body: &mut Body<'a>, xml: &mut Xml, fmt: &CharProps, obj
             return None;
         }
         xml.open("w:drawing", &[]);
-        if !frame(xml, float, (*w, *h), object, body.drawings, float.z.checked_sub(1), None) {
+        if !frame(xml, float, (*w, *h), object, body.drawings, None) {
             return None;
         }
         xml.open("a:graphic", &[]);

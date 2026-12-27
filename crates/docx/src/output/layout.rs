@@ -164,9 +164,10 @@ pub(super) fn settings(document: &Document, links: &mut RelsOut) -> Option<Vec<u
         };
         xml.empty("m:brkBin", &[("m:val", op)]);
         xml.empty("m:brkBinSub", &[("m:val", sub)]);
-        xml.tag("m:wrapIndent").attr("m:val", twips(math.continuation.indent)).empty();
         if math.continuation.at_right {
             xml.empty("m:wrapRight", &[]);
+        } else {
+            xml.tag("m:wrapIndent").attr("m:val", twips(math.continuation.indent)).empty();
         }
         xml.close();
     }

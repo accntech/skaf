@@ -47,7 +47,7 @@ pub(super) fn write<'a>(body: &mut Body<'a>, xml: &mut Xml, object: &'a InlineOb
     }
     if member.is_none() {
         xml.open("w:drawing", &[]);
-        if !frame(xml, float, (*w, *h), object, body.drawings + 1, float.z.checked_sub(1), None) {
+        if !frame(xml, float, (*w, *h), object, body.drawings + 1, None) {
             return None;
         }
         body.drawings += 1;
