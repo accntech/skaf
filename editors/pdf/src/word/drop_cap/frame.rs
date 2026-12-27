@@ -1,12 +1,14 @@
-//! On-page selection frame, circular resize handles, move grip, and drag-to-move/resize for drop caps.
+//! On-page selection frame, circular resize handles, move grip, and live-preview drag for drop caps.
 use super::*;
 use crate::content::handles::resize_handle;
+use serde_json::Value;
 use skaf_docs::{
+    Selection,
     doc::{Path, Pos, StoryRef, geom::Rect, resolve::MAX_DROP_CAP_DISTANCE},
     layout::{DocLayout, Placed},
 };
 
-const MOVE_THRESHOLD: f64 = 4.;
+const MOVE_THRESHOLD: f64 = 2.;
 const FRAME_PAD: f32 = 3.;
 const HANDLE_HIT: f32 = 14.;
 const ACCENT: u32 = 0x1564d2;
@@ -54,7 +56,6 @@ enum DragMode {
 
 #[derive(Clone)]
 struct DropCapBox {
-    page: usize,
     story: StoryRef,
     path: Path,
     rect: Rect,
@@ -64,13 +65,22 @@ struct DropCapBox {
     distance: f32,
 }
 
+#[derive(Clone, PartialEq)]
+struct PendingEdit {
+    command: &'static str,
+    params: Value,
+    page: Option<usize>,
+}
+
 pub(in crate::word) struct DropCapDrag {
     mode: DragMode,
     source: DropCapBox,
     revision: u64,
+    selection: Selection,
     start: Point<Pixels>,
-    pointer: Point<Pixels>,
     moved: bool,
+    pending: Option<PendingEdit>,
+    preview: Option<Rc<WordPreview>>,
 }
 
 impl DropCapDrag {
@@ -84,36 +94,8 @@ impl DropCapDrag {
         }
     }
 
-    fn delta_pt(&self, scale: f32) -> (f32, f32) {
-        let delta = self.pointer - self.start;
-        (f32::from(delta.x) / scale, f32::from(delta.y) / scale)
-    }
-
-    fn preview_rect(&self, scale: f32) -> Rect {
-        let (dx, dy) = self.delta_pt(scale);
-        let r = self.source.rect;
-        match self.mode {
-            DragMode::Move => Rect::new(r.x + dx, r.y + dy, r.w, r.h),
-            DragMode::Resize([gx, gy]) => {
-                let mut left = r.x;
-                let mut right = r.x + r.w;
-                let mut top = r.y;
-                let mut bottom = r.y + r.h;
-                let min_w = 12.;
-                let min_h = self.source.line_height.max(12.);
-                if gx < 0 {
-                    left = (left + dx).min(right - min_w);
-                } else if gx > 0 {
-                    right = (right + dx).max(left + min_w);
-                }
-                if gy < 0 {
-                    top = (top + dy).min(bottom - min_h);
-                } else if gy > 0 {
-                    bottom = (bottom + dy).max(top + min_h);
-                }
-                Rect::new(left, top, right - left, bottom - top)
-            }
-        }
+    fn current(&self, tab: &WordTab) -> bool {
+        self.revision == tab.session.rev() && self.selection == tab.session.sel
     }
 
     fn target_paragraph(
@@ -121,20 +103,15 @@ impl DropCapDrag {
         tab: &WordTab,
         layout: &DocLayout,
         point: Point<Pixels>,
-    ) -> Option<(usize, Pos, Rect)> {
-        if self.mode != DragMode::Move
-            || !self.moved
-            || self.revision != tab.session.rev()
-            || !tab.scroll.bounds().contains(&point)
-        {
+        dx: f32,
+        dy: f32,
+    ) -> Option<(usize, Pos)> {
+        if self.mode != DragMode::Move || !self.moved || !self.current(tab) {
             return None;
         }
-        let stack_point = point - tab.scroll.bounds().origin - tab.scroll.offset();
-        let page = tab
-            .stack
-            .visible()
-            .find(|&p| tab.stack.sheet(p).contains(&stack_point))?;
-        let local = (stack_point - tab.stack.sheet(page).origin) / tab.stack.scale;
+        let cursor = point - tab.bounds.get().origin;
+        let page = tab.stack.page_at(cursor.y);
+        let local = (cursor - tab.stack.sheet(page).origin) / tab.stack.scale;
         let (x, y): (f32, f32) = (local.x.into(), local.y.into());
         let hit = layout.hit(page, x, y, self.source.story)?;
         if hit.story == self.source.story && hit.path == self.source.path {
@@ -148,20 +125,119 @@ impl DropCapDrag {
         if first.is_whitespace() {
             return None;
         }
-        let para_rect = para_first_line_rect(layout, page, hit.story, &hit.path)?;
-        if x < para_rect.x - 12. || y < para_rect.y - 6. || y > para_rect.y + para_rect.h + 6. {
+        let para_rect = para_rect_on_page(layout, page, hit.story, &hit.path)?;
+        if y < para_rect.y - 6. || y > para_rect.y + para_rect.h + 6. {
             return None;
         }
-        Some((page, Pos::new(hit.story, hit.path.clone(), 0), para_rect))
+        // A mostly horizontal drag into the left margin adjusts Dropped/In margin
+        // on the current paragraph instead of jumping to a nearby paragraph.
+        if x < para_rect.x - 12. && dy.abs() <= dx.abs() * 0.5 && dy.abs() < 12. {
+            return None;
+        }
+        Some((page, Pos::new(hit.story, hit.path.clone(), 0)))
+    }
+
+    fn compute_edit(
+        &self,
+        tab: &WordTab,
+        layout: &DocLayout,
+        at: Point<Pixels>,
+    ) -> Option<PendingEdit> {
+        if !self.moved || !self.current(tab) {
+            return None;
+        }
+        let scale = tab.stack.scale;
+        let delta = at - self.start;
+        let (dx, dy) = (f32::from(delta.x) / scale, f32::from(delta.y) / scale);
+
+        match self.mode {
+            DragMode::Move => {
+                if let Some((target_page, target_pos)) =
+                    self.target_paragraph(tab, layout, at, dx, dy)
+                {
+                    return Some(PendingEdit {
+                        command: "dropCap.move",
+                        params: json!({ "to": target_pos }),
+                        page: Some(target_page),
+                    });
+                }
+                let new_left = self.source.rect.x + dx;
+                let into_margin = if self.source.margin {
+                    new_left + self.source.rect.w <= self.source.text_left + 8.
+                } else {
+                    new_left < self.source.text_left - 8.
+                };
+                if into_margin {
+                    let raw = (self.source.text_left - (new_left + self.source.rect.w)).max(0.);
+                    let distance =
+                        if raw < 3. { 0. } else { raw.round() }.clamp(0., MAX_DROP_CAP_DISTANCE);
+                    Some(PendingEdit {
+                        command: DROP_CAP,
+                        params: json!({"position": "margin", "keep": true, "distance": distance}),
+                        page: None,
+                    })
+                } else {
+                    let distance = if self.source.margin {
+                        0.
+                    } else {
+                        (self.source.distance + dx)
+                            .clamp(0., MAX_DROP_CAP_DISTANCE)
+                            .round()
+                    };
+                    Some(PendingEdit {
+                        command: DROP_CAP,
+                        params: json!({"position": "dropped", "keep": true, "distance": distance}),
+                        page: None,
+                    })
+                }
+            }
+            DragMode::Resize([gx, gy]) => {
+                let mut params = serde_json::Map::new();
+                params.insert("keep".into(), json!(true));
+                let mut position = if self.source.margin {
+                    "margin"
+                } else {
+                    "dropped"
+                };
+                if gy != 0 {
+                    let new_h =
+                        (self.source.rect.h + dy * f32::from(gy)).max(self.source.line_height);
+                    let lines = (new_h / self.source.line_height).round().clamp(1., 10.) as u8;
+                    params.insert("lines".into(), json!(lines));
+                }
+                if gx != 0 {
+                    let mut distance = self.source.distance;
+                    if self.source.margin {
+                        let next = distance - dx * f32::from(gx);
+                        if gx > 0 && next < -self.source.rect.w * 0.4 {
+                            position = "dropped";
+                            distance = 0.;
+                        } else {
+                            distance = next.clamp(0., MAX_DROP_CAP_DISTANCE).round();
+                        }
+                    } else {
+                        let next = distance + dx * f32::from(gx);
+                        if gx < 0 && dx < -self.source.rect.w * 0.4 {
+                            position = "margin";
+                            distance = 0.;
+                        } else {
+                            distance = next.clamp(0., MAX_DROP_CAP_DISTANCE).round();
+                        }
+                    }
+                    params.insert("distance".into(), json!(distance));
+                }
+                params.insert("position".into(), json!(position));
+                Some(PendingEdit {
+                    command: DROP_CAP,
+                    params: Value::Object(params),
+                    page: None,
+                })
+            }
+        }
     }
 }
 
-fn find_drop_cap(
-    items: &[Placed],
-    page: usize,
-    story: StoryRef,
-    path: &Path,
-) -> Option<DropCapBox> {
+fn find_drop_cap(items: &[Placed], story: StoryRef, path: &Path) -> Option<DropCapBox> {
     for item in items {
         match item {
             Placed::Lines {
@@ -186,7 +262,6 @@ fn find_drop_cap(
                     line0.height * rows as f32
                 };
                 return Some(DropCapBox {
-                    page,
                     story,
                     path: path.clone(),
                     rect: Rect::new(cap_x, *y, cap_w, cap_h),
@@ -197,7 +272,7 @@ fn find_drop_cap(
                 });
             }
             Placed::Clip { items, .. } => {
-                if let Some(found) = find_drop_cap(items, page, story, path) {
+                if let Some(found) = find_drop_cap(items, story, path) {
                     return Some(found);
                 }
             }
@@ -207,7 +282,7 @@ fn find_drop_cap(
     None
 }
 
-fn para_first_line_rect(
+fn para_rect_on_page(
     layout: &DocLayout,
     page: usize,
     story: StoryRef,
@@ -240,87 +315,54 @@ fn para_first_line_rect(
 }
 
 impl WordTab {
+    pub(in crate::word) fn drop_cap_preview(&mut self) -> Option<Rc<WordPreview>> {
+        if !self.drop_cap_drag.as_ref()?.current(self) {
+            self.drop_cap_drag = None;
+            return None;
+        }
+        let drag = self.drop_cap_drag.as_mut()?;
+        let pending = drag.pending.as_ref()?;
+        if drag.preview.is_none() {
+            let (doc, selection, layout) = self
+                .session
+                .preview_layout(pending.command, &pending.params)?;
+            drag.preview = Some(Rc::new(WordPreview {
+                doc,
+                selection,
+                layout,
+            }));
+        }
+        drag.preview.clone()
+    }
+
     pub(in crate::word) fn drop_cap_overlay(
         &self,
         page: usize,
         layout: &DocLayout,
+        selection: &Selection,
         cx: &mut Context<Editor>,
     ) -> Vec<AnyElement> {
         let mut overlays = Vec::new();
         if self.storage.read_only() {
             return overlays;
         }
-        let scale = self.stack.scale;
-        let accent = rgb(ACCENT);
-
-        if let Some(drag) = self.drop_cap_drag.as_ref().filter(|d| d.moved) {
-            if let Some((target_page, _, target_rect)) =
-                drag.target_paragraph(self, layout, drag.pointer)
-                && target_page == page
-            {
-                overlays.push(
-                    div()
-                        .absolute()
-                        .debug_selector(|| "word-drop-cap-drop-target".into())
-                        .left(px(target_rect.x * scale - 2.))
-                        .top(px(target_rect.y * scale))
-                        .w(px(3.))
-                        .h(px(target_rect.h * scale))
-                        .rounded(px(1.5))
-                        .bg(accent)
-                        .into_any_element(),
-                );
-            }
-            if drag.source.page == page {
-                let preview = drag.preview_rect(scale);
-                let left = preview.x * scale - FRAME_PAD;
-                let top = preview.y * scale - FRAME_PAD;
-                let width = (preview.w * scale + FRAME_PAD * 2.).max(12.);
-                let height = (preview.h * scale + FRAME_PAD * 2.).max(12.);
-                let active_grip = match drag.mode {
-                    DragMode::Resize(grip) => Some(grip),
-                    DragMode::Move => None,
-                };
-                overlays.push(
-                    div()
-                        .debug_selector(|| "word-drop-cap-drag-preview".into())
-                        .absolute()
-                        .left(px(left))
-                        .top(px(top))
-                        .w(px(width))
-                        .h(px(height))
-                        .border_1()
-                        .border_color(accent)
-                        .bg(accent.alpha(0.06))
-                        .into_any_element(),
-                );
-                for (grip, _, _) in HANDLES {
-                    let center = point(
-                        px(left + width * (grip[0] as f32 + 1.) * 0.5),
-                        px(top + height * (grip[1] as f32 + 1.) * 0.5),
-                    );
-                    overlays.push(
-                        resize_handle(center, accent, active_grip == Some(grip)).into_any_element(),
-                    );
-                }
-            }
-            return overlays;
-        }
-
-        let sel = &self.session.sel.drag.end;
+        let sel = &selection.drag.end;
         let Some(sheet) = layout.pages.get(page) else {
             return overlays;
         };
-        let Some(cap) = find_drop_cap(&sheet.items, page, sel.story, &sel.path) else {
+        let Some(cap) = find_drop_cap(&sheet.items, sel.story, &sel.path) else {
             return overlays;
         };
 
+        let scale = self.stack.scale;
+        let accent = rgb(ACCENT);
         let left = cap.rect.x * scale - FRAME_PAD;
         let top = cap.rect.y * scale - FRAME_PAD;
         let width = (cap.rect.w * scale + FRAME_PAD * 2.).max(12.);
         let height = (cap.rect.h * scale + FRAME_PAD * 2.).max(12.);
         let rev = self.session.rev();
         let active_mode = self.drop_cap_drag.as_ref().map(|drag| drag.mode);
+        let moving = active_mode == Some(DragMode::Move);
 
         let move_cap = cap.clone();
         overlays.push(
@@ -334,7 +376,12 @@ impl WordTab {
                 .h(px(height))
                 .border_1()
                 .border_color(accent)
-                .cursor(CursorStyle::OpenHand)
+                .when(active_mode.is_some(), |frame| frame.bg(accent.alpha(0.06)))
+                .cursor(if moving {
+                    CursorStyle::ClosedHand
+                } else {
+                    CursorStyle::OpenHand
+                })
                 .tooltip(|_, cx| {
                     ::ui::tooltip("Drag to move drop cap, or drag handles to resize", cx)
                 })
@@ -357,7 +404,6 @@ impl WordTab {
         );
 
         // Native Skaf move grip matching tables and equations.
-        let moving = active_mode == Some(DragMode::Move);
         let grip_cap = cap.clone();
         let grip_left = if left >= 20. {
             left - 20.
@@ -457,13 +503,16 @@ impl Editor {
         if tab.storage.read_only() || tab.session.rev() != revision {
             return;
         }
+        tab.session.close_typing();
         tab.drop_cap_drag = Some(DropCapDrag {
             mode,
             source,
             revision,
+            selection: tab.session.sel.clone(),
             start,
-            pointer: start,
             moved: false,
+            pending: None,
+            preview: None,
         });
         w.focus(&self.focus, cx);
         cx.notify();
@@ -479,99 +528,25 @@ impl Editor {
             return;
         }
         let Some(tab) = self.word_mut() else { return };
-        let Some(mut drag) = tab.drop_cap_drag.take() else {
+        let Some(drag) = tab.drop_cap_drag.take() else {
             return;
         };
-        drag.pointer = event.position;
         cx.notify();
         cx.stop_propagation();
-        if !drag.moved || drag.revision != tab.session.rev() {
+        if !drag.moved || !drag.current(tab) {
             return;
         }
-        let scale = tab.stack.scale;
         let layout = tab.session.layout();
-        let (dx, dy) = drag.delta_pt(scale);
-
-        match drag.mode {
-            DragMode::Move => {
-                if let Some((target_page, target_pos, _)) =
-                    drag.target_paragraph(tab, &layout, event.position)
-                {
-                    tab.session.page_hint = target_page;
-                    self.run_word("dropCap.move", json!({ "to": target_pos }), w, cx);
-                    return;
-                }
-                let new_left = drag.source.rect.x + dx;
-                let into_margin = if drag.source.margin {
-                    new_left + drag.source.rect.w <= drag.source.text_left + 8.
-                } else {
-                    new_left < drag.source.text_left - 8.
-                };
-                if into_margin {
-                    let raw = (drag.source.text_left - (new_left + drag.source.rect.w)).max(0.);
-                    let distance =
-                        if raw < 3. { 0. } else { raw.round() }.clamp(0., MAX_DROP_CAP_DISTANCE);
-                    self.run_word(
-                        DROP_CAP,
-                        json!({"position": "margin", "keep": true, "distance": distance}),
-                        w,
-                        cx,
-                    );
-                } else {
-                    let distance = if drag.source.margin {
-                        0.
-                    } else {
-                        (drag.source.distance + dx)
-                            .clamp(0., MAX_DROP_CAP_DISTANCE)
-                            .round()
-                    };
-                    self.run_word(
-                        DROP_CAP,
-                        json!({"position": "dropped", "keep": true, "distance": distance}),
-                        w,
-                        cx,
-                    );
-                }
-            }
-            DragMode::Resize([gx, gy]) => {
-                let mut params = serde_json::Map::new();
-                params.insert("keep".into(), json!(true));
-                let mut position = if drag.source.margin {
-                    "margin"
-                } else {
-                    "dropped"
-                };
-                if gy != 0 {
-                    let new_h =
-                        (drag.source.rect.h + dy * f32::from(gy)).max(drag.source.line_height);
-                    let lines = (new_h / drag.source.line_height).round().clamp(1., 10.) as u8;
-                    params.insert("lines".into(), json!(lines));
-                }
-                if gx != 0 {
-                    let mut distance = drag.source.distance;
-                    if drag.source.margin {
-                        let next = distance - dx * f32::from(gx);
-                        if gx > 0 && next < -drag.source.rect.w * 0.4 {
-                            position = "dropped";
-                            distance = 0.;
-                        } else {
-                            distance = next.clamp(0., MAX_DROP_CAP_DISTANCE).round();
-                        }
-                    } else {
-                        let next = distance + dx * f32::from(gx);
-                        if gx < 0 && dx < -drag.source.rect.w * 0.4 {
-                            position = "margin";
-                            distance = 0.;
-                        } else {
-                            distance = next.clamp(0., MAX_DROP_CAP_DISTANCE).round();
-                        }
-                    }
-                    params.insert("distance".into(), json!(distance));
-                }
-                params.insert("position".into(), json!(position));
-                self.run_word(DROP_CAP, serde_json::Value::Object(params), w, cx);
-            }
+        let Some(pending) = drag
+            .compute_edit(tab, &layout, event.position)
+            .or(drag.pending)
+        else {
+            return;
+        };
+        if let Some(page) = pending.page {
+            tab.session.page_hint = page;
         }
+        self.run_word(pending.command, pending.params, w, cx);
     }
 }
 
@@ -584,11 +559,19 @@ pub(in crate::word) fn track(body: Div, cx: &Context<Editor>) -> Div {
                 return;
             };
             if event.pressed_button == Some(MouseButton::Left) {
-                drag.pointer = event.position;
-                drag.moved |= (event.position - drag.start).magnitude() >= MOVE_THRESHOLD;
+                let delta = event.position - drag.start;
+                drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(MOVE_THRESHOLD as f32);
+                let layout = tab.session.layout();
+                let next = drag.compute_edit(tab, &layout, event.position);
+                if next != drag.pending {
+                    drag.pending = next;
+                    drag.preview = None;
+                    cx.notify();
+                }
                 tab.drop_cap_drag = Some(drag);
                 cx.stop_propagation();
+            } else {
+                cx.notify();
             }
-            cx.notify();
         }))
 }

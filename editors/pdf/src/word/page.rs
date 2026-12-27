@@ -451,6 +451,7 @@ impl Editor {
             tab.picture_preview()
                 .or(chart_preview)
                 .or_else(|| tab.table_preview())
+                .or_else(|| tab.drop_cap_preview())
                 .or_else(|| tab.adjustment_preview())
                 .or_else(|| tab.paragraph_preview(cx))
         };
@@ -829,7 +830,7 @@ impl Editor {
             }
             paper = paper.children(tab.equation_grip(i, &layout, equation.as_ref(), w, cx));
             if equation.is_none() && picture.is_none() && !multi_select {
-                paper = paper.children(tab.drop_cap_overlay(i, &layout, cx));
+                paper = paper.children(tab.drop_cap_overlay(i, &layout, sel, cx));
             }
             if equation.is_some() {
                 stack = stack.child(paper);
