@@ -10,7 +10,12 @@ impl Editor {
     ) -> Result<Option<(Command, bool)>> {
         use Command::*;
         if let Alignment(change) = cmd {
-            if self.dialog.is_none() && !self.grid && !self.combine_open() && self.doc().is_some() {
+            let supported = if self.word().is_some() {
+                !matches!(change, alignment::Change::SnapPage)
+            } else {
+                self.doc().is_some() && !self.grid
+            };
+            if self.dialog.is_none() && !self.combine_open() && supported {
                 let mut updated = self.prefs.clone();
                 updated.alignment.change(change);
                 updated.persist()?;

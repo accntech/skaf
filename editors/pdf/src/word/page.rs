@@ -411,6 +411,7 @@ impl Editor {
     pub(crate) fn word_body(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         self.sync_word_proof(cx);
         let c = self.colors();
+        let alignment = self.prefs.alignment;
         let viewport = w.viewport_size();
         let width = f32::from(viewport.width);
         let compact = crate::ui::compact_workspace(width);
@@ -703,6 +704,20 @@ impl Editor {
                 .when_some(image, |s, image| {
                     s.child(img(image.clone()).absolute().size_full())
                 })
+                .when(alignment.grid, |paper| {
+                    paper.child(
+                        gpui::canvas(
+                            |_, _, _| (),
+                            move |bounds, _, window, _| {
+                                let viewport = window.content_mask().bounds;
+                                alignment::paint(alignment, bounds, viewport, scale, None, window);
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                        .size_full(),
+                    )
+                })
                 .children(tab.gridlines(&layout.pages[i]))
                 .children(highlights.remove(&i).unwrap_or_default())
                 .when(show_header_footer, |paper| {
@@ -713,7 +728,7 @@ impl Editor {
                 continue;
             }
             if tab.shapes.armed() {
-                stack = stack.child(paper.child(tab.shape_overlay(i, &layout, cx)));
+                stack = stack.child(paper.child(tab.shape_overlay(i, &layout, alignment, cx)));
                 continue;
             }
             if let Some(tool) = table_tool {

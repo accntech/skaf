@@ -567,6 +567,7 @@ impl Drag {
         layout: &DocLayout,
         at: Point<Pixels>,
         shift: bool,
+        alignment: crate::alignment::Settings,
     ) -> Option<Value> {
         let delta = at - self.grab;
         let horizontal = shift && delta.x.abs() >= delta.y.abs();
@@ -578,12 +579,12 @@ impl Drag {
             tab.stack.page_at(cursor.y)
         };
         let local = (cursor - tab.stack.sheet(page).origin) / tab.stack.scale;
-        let dx = if vertical {
+        let mut dx = if vertical {
             0.
         } else {
             f32::from(local.x) - self.start[0] as f32
         };
-        let dy = if horizontal {
+        let mut dy = if horizontal {
             0.
         } else {
             f32::from(local.y) - self.start[1] as f32
@@ -591,6 +592,19 @@ impl Drag {
         let mut min = [f32::NEG_INFINITY; 2];
         let mut max = [f32::INFINITY; 2];
         let group = self.group.as_ref().filter(|group| !group.is_empty())?;
+        if alignment.snap_grid {
+            let sheet = layout.pages.get(page)?;
+            let [x, y, ..] = frame(&self.hit).bounds();
+            let snapped = alignment
+                .grid_snap([sheet.w.into(), sheet.h.into()])
+                .point([x + f64::from(dx), y + f64::from(dy)]);
+            if !vertical {
+                dx = (snapped[0] - x) as f32;
+            }
+            if !horizontal {
+                dy = (snapped[1] - y) as f32;
+            }
+        }
         let mut moves = Vec::with_capacity(group.len());
         for hit in group {
             let page = if page >= self.hit.page {
@@ -628,7 +642,13 @@ impl Drag {
         Some(json!({"moves":moves}))
     }
 
-    fn change(&self, tab: &mut WordTab, at: Point<Pixels>, modifiers: Modifiers) -> Option<Value> {
+    fn change(
+        &self,
+        tab: &mut WordTab,
+        at: Point<Pixels>,
+        modifiers: Modifiers,
+        alignment: crate::alignment::Settings,
+    ) -> Option<Value> {
         let shift = modifiers.shift;
         let delta = at - self.grab;
         if !self.current(tab)
@@ -639,7 +659,7 @@ impl Drag {
         }
         let layout = tab.session.layout();
         if self.group.is_some() {
-            return self.group_moves(tab, &layout, at, shift);
+            return self.group_moves(tab, &layout, at, shift, alignment);
         }
         let mut page = self.hit.page;
         let mut to = [
@@ -672,20 +692,28 @@ impl Drag {
         let sheet = layout.pages.get(page)?;
         let original = frame(&self.hit);
         let page_size = [sheet.w.into(), sheet.h.into()];
-        let changed = match (self.control, &self.drawing) {
-            (Control::Resize(dir), Some(resize)) => original.resize(
-                dir,
-                [to[0] - self.start[0], to[1] - self.start[1]],
-                // Preserve the picture shortcut for temporarily releasing the lock.
-                if resize.picture {
-                    resize.lock_aspect ^ shift
-                } else {
-                    shift || resize.lock_aspect
-                },
-                page_size,
-                [resize.minimum; 2],
-            ),
-            (control, _) => {
+        let snap = alignment.grid_snap(page_size);
+        let changed = match self.control {
+            Control::Resize(dir) => {
+                let lock = self
+                    .drawing
+                    .as_ref()
+                    .map_or(!dir.contains(&0) && !shift, |resize| {
+                        // Shift temporarily reverses the picture's aspect lock.
+                        if resize.picture {
+                            resize.lock_aspect ^ shift
+                        } else {
+                            shift || resize.lock_aspect
+                        }
+                    });
+                let delta = [to[0] - self.start[0], to[1] - self.start[1]];
+                let delta = snap.frame_resize_delta(original, dir, delta, lock);
+                let minimum = self.drawing.as_ref().map_or(4., |resize| resize.minimum);
+                original.resize(dir, delta, lock, page_size, [minimum; 2])
+            }
+            control => {
+                to = snap.frame_pointer(original, control, self.start, to, shift);
+                let shift = shift && (control != Control::Move || !snap.enabled());
                 original.drag_with_minimum(control, self.start, to, shift, page_size, [4., 4.])
             }
         };
@@ -715,6 +743,7 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
     body.capture_any_mouse_up(cx.listener(Editor::end_word_picture))
         .on_mouse_up_out(MouseButton::Left, cx.listener(Editor::end_word_picture))
         .on_mouse_move(cx.listener(|editor, event: &MouseMoveEvent, _, cx| {
+            let alignment = editor.prefs.alignment;
             let Some(tab) = editor.word_mut() else { return };
             if tab.crop_active() {
                 if tab.picture.crop_drag.is_some() {
@@ -735,7 +764,7 @@ pub(super) fn track(body: Div, cx: &Context<Editor>) -> Div {
             if event.pressed_button == Some(MouseButton::Left) {
                 let delta = event.position - drag.grab;
                 drag.moved |= delta.x.abs().max(delta.y.abs()) >= px(2.);
-                let params = drag.change(tab, event.position, event.modifiers);
+                let params = drag.change(tab, event.position, event.modifiers, alignment);
                 if params != drag.params {
                     drag.params = params;
                     drag.settle = None;
@@ -774,6 +803,7 @@ impl Editor {
         if event.button != MouseButton::Left {
             return;
         }
+        let alignment = self.prefs.alignment;
         let Some(tab) = self.word_mut() else { return };
         tab.picture.pointer_on_object = false;
         if tab.crop_active() {
@@ -790,7 +820,7 @@ impl Editor {
         };
         cx.notify();
         cx.stop_propagation();
-        if let Some(params) = drag.change(tab, event.position, event.modifiers) {
+        if let Some(params) = drag.change(tab, event.position, event.modifiers, alignment) {
             self.run_word(drag.command(), params, w, cx);
         } else if drag.group.is_some()
             && !drag.moved

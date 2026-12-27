@@ -266,6 +266,8 @@ impl Editor {
                 PreviousPage => Command::Next(-1),
                 ToggleSidebar => Command::Word(Action::Pages),
                 ToggleContinuous => Command::ToggleContinuous,
+                ToggleCanvasGrid => Command::Alignment(alignment::Change::ShowGrid),
+                ToggleGridSnap => Command::Alignment(alignment::Change::SnapGrid),
             );
             root.when(self.focus.is_focused(window), |root| {
                 bind!(

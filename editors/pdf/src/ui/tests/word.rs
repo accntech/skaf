@@ -3555,6 +3555,11 @@ fn word_toolbar_fits_across_responsive_breakpoints(cx: &mut TestAppContext) {
         let canvas = view.debug_bounds("word-canvas").unwrap();
         let controls = view.debug_bounds("word-page-toolbar").unwrap();
         let toggle = view.debug_bounds("page-toolbar-auto-hide").unwrap();
+        let alignment = view.debug_bounds("canvas-alignment").unwrap();
+        assert!(
+            alignment.right() <= controls.right(),
+            "Alignment clips at {width}"
+        );
         assert!(
             toggle.right() <= controls.right(),
             "Auto-hide clips at {width}"

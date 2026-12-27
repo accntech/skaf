@@ -46,6 +46,16 @@ struct Drag {
     constrain: bool,
 }
 
+impl Drag {
+    fn snap(mut self, alignment: crate::alignment::Settings, page: [f32; 2]) -> Self {
+        let snap = alignment.grid_snap(page.map(f64::from));
+        let point = |at: [f32; 2]| snap.point(at.map(f64::from)).map(|v| v as f32);
+        self.start = point(self.start);
+        self.end = point(self.end);
+        self
+    }
+}
+
 impl State {
     pub(super) fn armed(&self) -> bool {
         self.tool.is_some() || self.edit.is_some() || self.sample.is_some()
@@ -141,6 +151,7 @@ impl WordTab {
         &self,
         page: usize,
         layout: &DocLayout,
+        alignment: crate::alignment::Settings,
         cx: &Context<Editor>,
     ) -> Stateful<Div> {
         let scale = self.stack.scale;
@@ -180,6 +191,7 @@ impl WordTab {
         }
         overlay
             .when_some(preview, |layer, (d, tool)| {
+                let d = d.snap(alignment, [sheet.w, sheet.h]);
                 let [x, y, w, h] = drawing_frame(
                     tool.kind,
                     tool.vertical,
@@ -313,8 +325,19 @@ impl Editor {
     }
 
     fn place_shape(&mut self, d: Drag, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(tool) = self.word().and_then(|tab| tab.shapes.tool) else {
+        let alignment = self.prefs.alignment;
+        let Some(tab) = self.word_mut() else { return };
+        let Some(tool) = tab.shapes.tool else {
             return;
+        };
+        let d = if alignment.snap_grid {
+            let layout = tab.session.layout();
+            let Some(sheet) = layout.pages.get(d.page) else {
+                return;
+            };
+            d.snap(alignment, [sheet.w, sheet.h])
+        } else {
+            d
         };
         self.commit_shape(
             d.page,

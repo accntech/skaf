@@ -1033,9 +1033,16 @@ pub(super) fn page_bar(
     let c = editor.colors();
     let page = tab.view.page;
     let digits = count.to_string().len().max(2);
-    let width = f32::from(viewport.size.width) - 22. - 16. * (digits - 2) as f32;
-    let compact = width < 536.;
-    let target = px(if compact { ::ui::TOUCH_TARGET } else { 32. });
+    let width = f32::from(viewport.size.width) - 16. * (digits - 2) as f32;
+    let compact = width < 590.;
+    let target = if !compact || width <= 320. {
+        px(32.)
+    } else if width < 360. {
+        px(36.)
+    } else {
+        px(::ui::TOUCH_TARGET)
+    };
+    let width = width - 22. - f32::from(target);
     let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, false, opacity, cx);
     let step_from = tab
         .page_input
@@ -1101,7 +1108,7 @@ pub(super) fn page_bar(
                 .min_w_0()
                 .truncate()
                 .text_color(c.muted)
-                .mx(px(4.))
+                .when(!compact, |s| s.mx(px(4.)))
                 .child(format!("/ {count}")),
         )
         .child(
@@ -1148,6 +1155,7 @@ pub(super) fn page_bar(
         .when(!compact, |s| {
             s.child(rule(c)).child(editor.page_view_button(cx))
         })
+        .child(editor.alignment_button(target, cx))
         .child(editor.page_toolbar_visibility_button(target, cx)),
     )
 }

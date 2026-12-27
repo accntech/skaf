@@ -271,6 +271,76 @@ fn word_draw_shape_moves_resizes_and_locks(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_canvas_grid_snaps_shape_placement_move_and_resize(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    let alignment =
+        |view: &mut VisualTestContext| view.update(|_, cx| editor.read(cx).prefs.alignment);
+    click(&mut view, "canvas-alignment");
+    view.simulate_keystrokes("down enter");
+    draw(&mut view);
+    assert!(alignment(&mut view).grid);
+    assert!(!alignment(&mut view).snap_grid);
+    click(&mut view, "canvas-alignment");
+    view.simulate_keystrokes("down down enter");
+    draw(&mut view);
+    assert!(alignment(&mut view).snap_grid);
+    assert_eq!(Preferences::load().alignment, alignment(&mut view));
+
+    let drag = |view: &mut VisualTestContext, start, end| {
+        let plain = Modifiers::default();
+        view.simulate_mouse_down(start, MouseButton::Left, plain);
+        view.simulate_mouse_move(end, MouseButton::Left, plain);
+        view.simulate_mouse_up(end, MouseButton::Left, plain);
+        draw(view);
+    };
+    let scale = |view: &mut VisualTestContext| {
+        view.update(|_, cx| editor.read(cx).word().unwrap().zoom_percent() / 75.)
+    };
+    let frame = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let tab = editor.word_mut().unwrap();
+                let rect = tab
+                    .session
+                    .layout()
+                    .object(&Pos::body(0, 0), 0)
+                    .unwrap()
+                    .rect;
+                [rect.x, rect.y, rect.w, rect.h]
+            })
+        })
+    };
+    tools(&mut view, &editor);
+    click(&mut view, "word-panel-shapes");
+    click(&mut view, "word-shape-basic-1");
+    let origin = view.debug_bounds("word-paper").unwrap().origin;
+    let zoom = scale(&mut view);
+    let at = |x, y| origin + point(px(x * zoom), px(y * zoom));
+    drag(&mut view, at(100., 146.), at(235., 245.));
+    assert_eq!(frame(&mut view), [96., 144., 144., 96.]);
+
+    let center = view.debug_bounds("picture-frame").unwrap().center();
+    let zoom = scale(&mut view);
+    drag(
+        &mut view,
+        center,
+        center + point(px(29. * zoom), px(38. * zoom)),
+    );
+    assert_eq!(frame(&mut view), [120., 192., 144., 96.]);
+
+    let grip = view.debug_bounds("frame-grip-1-1").unwrap().center();
+    let zoom = scale(&mut view);
+    drag(
+        &mut view,
+        grip,
+        grip + point(px(46. * zoom), px(32. * zoom)),
+    );
+    assert_eq!(frame(&mut view), [120., 192., 192., 128.]);
+    click(&mut view, "word-undo");
+    assert_eq!(frame(&mut view), [120., 192., 144., 96.]);
+}
+
+#[gpui::test]
 fn word_draw_text_box_moves_resizes_and_edits_while_locked(cx: &mut TestAppContext) {
     check_frame_controls(cx, true);
 }

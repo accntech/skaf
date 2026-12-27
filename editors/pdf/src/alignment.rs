@@ -67,9 +67,16 @@ impl Settings {
 
     pub fn snap(self, page: Point, zoom: f32) -> Snap {
         Snap {
+            tolerance: self.snap_page.then(|| 6. / f64::from(zoom)),
+            ..self.grid_snap(page)
+        }
+    }
+
+    pub(crate) fn grid_snap(self, page: Point) -> Snap {
+        Snap {
             spacing: self.snap_grid.then(|| self.spacing.points()),
             page,
-            tolerance: self.snap_page.then(|| 6. / f64::from(zoom)),
+            tolerance: None,
         }
     }
 
@@ -180,6 +187,19 @@ impl Snap {
         })
     }
 
+    pub(crate) fn frame_resize_delta(
+        self,
+        frame: BoxFrame,
+        dir: [i8; 2],
+        delta: Point,
+        lock_aspect: bool,
+    ) -> Point {
+        let anchor = frame.grip(dir);
+        let direction = (dir.contains(&0) || lock_aspect)
+            .then(|| [anchor[0] - frame.center[0], anchor[1] - frame.center[1]]);
+        self.resize_delta(anchor, delta, direction)
+    }
+
     pub fn frame_pointer(
         self,
         frame: BoxFrame,
@@ -194,12 +214,7 @@ impl Snap {
         let delta = [at[0] - from[0], at[1] - from[1]];
         let offset = match control {
             Control::Move => self.movement(frame.bounds(), delta, shift),
-            Control::Resize(dir) => {
-                let anchor = frame.grip(dir);
-                let direction = (dir.contains(&0) || !shift)
-                    .then(|| [anchor[0] - frame.center[0], anchor[1] - frame.center[1]]);
-                self.resize_delta(anchor, delta, direction)
-            }
+            Control::Resize(dir) => self.frame_resize_delta(frame, dir, delta, !shift),
             Control::Radius(_) | Control::Rotate => return at,
         };
         [from[0] + offset[0], from[1] + offset[1]]
@@ -283,8 +298,10 @@ impl Editor {
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
         let settings = self.prefs.alignment;
+        let pdf = self.word().is_none();
         let editor = cx.weak_entity();
-        let label = if settings.snap_grid || settings.snap_page {
+        let snapping = settings.snap_grid || pdf && settings.snap_page;
+        let label = if snapping {
             "Canvas alignment, snapping on"
         } else {
             "Canvas alignment, snapping off"
@@ -293,7 +310,7 @@ impl Editor {
             .size(target)
             .tip("Canvas alignment")
             .child(icon("magnet", ::ui::TOOL_ICON_SIZE))
-            .selected(settings.grid || settings.snap_grid || settings.snap_page)
+            .selected(settings.grid || snapping)
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
                 let item = |name: &'static str, change, selected| {
                     let editor = editor.clone();
@@ -311,7 +328,9 @@ impl Editor {
                 };
                 menu = menu.accessibility_label("Canvas alignment").min_w(px(174.));
                 for (name, change, selected) in settings.items() {
-                    menu = menu.item(item(name, change, selected));
+                    if pdf || !matches!(change, Change::SnapPage) {
+                        menu = menu.item(item(name, change, selected));
+                    }
                 }
                 menu = menu.separator().label("Grid spacing");
                 for (spacing, name) in Spacing::ALL {
