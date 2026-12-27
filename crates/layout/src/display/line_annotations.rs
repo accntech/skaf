@@ -141,6 +141,12 @@ pub(super) fn proof(row: &Row<'_, '_, '_, '_>, issue_max_end: &[usize], out: &mu
         if end <= line.start {
             continue;
         }
+        if !grammar
+            && let Some(para) = row.paragraph
+            && row.pass.opts.spelling_exceptions.iter().any(|rule| rule.matches(row.pass.story, row.pass.path, &para.text, start..end))
+        {
+            continue;
+        }
         for (left, right) in row.layout().x_spans(row.number, start.max(line.start), end.min(line.stop)) {
             let (left, right) = (left.min(limit), right.min(limit));
             if right - left >= 1. {

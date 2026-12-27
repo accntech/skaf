@@ -4,6 +4,7 @@ use super::{Document, Rgb, StoryRef, page::MOVE_COLOR};
 use crate::Placed;
 use document::{Path, Pos};
 use serde::{Deserialize, Serialize};
+use std::{ops::Range, sync::Arc};
 
 /// Marks the user can leave visible independently of Show/Hide.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -65,6 +66,24 @@ impl FormattingMarks {
     }
 }
 
+/// A spelling exception for an entire document or one displayed occurrence.
+#[derive(Clone, Debug)]
+pub enum SpellingException {
+    Word(Arc<str>),
+    Occurrence { story: StoryRef, path: Arc<Path>, range: Range<usize> },
+}
+
+impl SpellingException {
+    pub fn matches(&self, story: StoryRef, path: &Path, text: &str, range: Range<usize>) -> bool {
+        match self {
+            Self::Word(word) => text.get(range) == Some(word.as_ref()),
+            Self::Occurrence { story: recorded, path: paragraph, range: bytes } => {
+                *recorded == story && paragraph.as_ref() == path && *bytes == range
+            }
+        }
+    }
+}
+
 /// Presentation choices for this drawing. They leave document contents intact.
 #[derive(Clone, Debug)]
 pub struct DisplayOptions {
@@ -82,6 +101,8 @@ pub struct DisplayOptions {
     pub revisions: MarkupOptions,
     /// Suppress the original item while its drag preview is visible.
     pub hide_object: Option<Pos>,
+    /// Suppress these findings when painting live spelling underlines.
+    pub spelling_exceptions: Arc<[SpellingException]>,
 }
 
 impl Default for DisplayOptions {
@@ -95,6 +116,7 @@ impl Default for DisplayOptions {
             hide_ink: false,
             link_color: None,
             hide_object: None,
+            spelling_exceptions: Arc::default(),
             always: FormattingMarks::default(),
             revisions: MarkupOptions::default(),
         }

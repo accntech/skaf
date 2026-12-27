@@ -555,14 +555,14 @@ impl Editor {
                     &replacement,
                 )
             }
-            Some(CommandTarget::Dictionary(selected, save)) => {
+            Some(CommandTarget::Dictionary(selected)) => {
                 let Some(original) = original else { return };
                 engine_proof::apply_dictionary(
                     &mut t.session,
                     selected.report.key,
                     &selected.issue,
                     &original,
-                    save,
+                    true,
                 )
             }
             Some(CommandTarget::Continue(selected)) => {

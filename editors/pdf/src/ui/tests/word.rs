@@ -1835,16 +1835,21 @@ fn proofing_suggestions_stay_with_the_displayed_finding(cx: &mut TestAppContext)
     click_proofing_test(&mut view, "word-proof-issue-0");
     assert!(view.debug_bounds("word-suggestion-0").is_none());
     assert_eq!(view.debug_bounds("word-proof-issue-1"), Some(second_row));
+    let detail_bounds = view.debug_bounds("word-proof-detail").unwrap();
+    let list_bounds = view.debug_bounds("word-proof-list").unwrap();
 
     let release_b = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_details()));
     click_proofing_test(&mut view, "word-proof-issue-1");
     release_a.try_send(()).unwrap();
     draw_proofing_test(&mut view);
     assert!(view.debug_bounds("word-suggestion-0").is_none());
+    assert_eq!(view.debug_bounds("word-proof-detail"), Some(detail_bounds));
+    assert_eq!(view.debug_bounds("word-proof-list"), Some(list_bounds));
 
     release_b.try_send(()).unwrap();
     draw_proofing_test(&mut view);
-    assert!(view.debug_bounds("word-proof-detail").is_some());
+    assert_eq!(view.debug_bounds("word-proof-detail"), Some(detail_bounds));
+    assert_eq!(view.debug_bounds("word-proof-list"), Some(list_bounds));
     assert_eq!(view.debug_bounds("word-proof-issue-1"), Some(second_row));
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
@@ -1913,7 +1918,17 @@ fn proofing_refreshes_after_undo_redo_and_dictionary_changes(cx: &mut TestAppCon
     let (editor, mut view) = open_proofing_test(cx, &["The xqzfrumblatq fox.", "The brwn dog."]);
     proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
     click_proofing_test(&mut view, "word-proof-issue-1");
+    let list_bounds = view.debug_bounds("word-proof-list").unwrap();
+    let release = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
     click_proofing_test(&mut view, "word-suggestion-0");
+    assert_eq!(view.debug_bounds("word-proof-list"), Some(list_bounds));
+    assert!(view.debug_bounds("word-proof-issue-1").is_some());
+    let selection = view.update(|_, cx| editor.read(cx).word().unwrap().session.sel.clone());
+    click_proofing_test(&mut view, "word-proof-issue-0");
+    view.update(|_, cx| {
+        assert_eq!(editor.read(cx).word().unwrap().session.sel, selection);
+    });
+    release.try_send(()).unwrap();
 
     let finish_refresh = |view: &mut VisualTestContext| {
         draw_proofing_test(view);
@@ -1974,6 +1989,156 @@ fn proofing_next_distinguishes_grammar_findings_at_the_same_range(cx: &mut TestA
             "an apple."
         );
     });
+}
+
+#[gpui::test]
+fn proofing_groups_repeated_words_and_ignores_at_the_requested_scope(cx: &mut TestAppContext) {
+    use crate::word::DocsPanel;
+    use skaf_docs::proofing::{ProofKey, ProofSnapshot};
+
+    let _proofing_guard = proofing_test_lock();
+    let paragraphs = ["The brwn fox.", "The brwn fox.", "The quik dog."];
+    let (editor, mut view) = open_proofing_test(cx, &paragraphs);
+    view.update(|_, cx| {
+        editor.update(cx, |editor, _| {
+            editor
+                .word_mut()
+                .unwrap()
+                .session
+                .run("review.proofing", &serde_json::json!({"value":true}))
+                .unwrap();
+        });
+    });
+    let live_underlines = |view: &mut VisualTestContext| {
+        use skaf_docs::doc::props::Rgb;
+        use skaf_docs::layout::display::{DisplayOptions, Draw, Stroke, page_display};
+
+        view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let session = &mut editor.word_mut().unwrap().session;
+                let layout = session.layout();
+                let display = DisplayOptions {
+                    spelling_exceptions: skaf_docs::proofing::spelling_display_exceptions(session),
+                    ..Default::default()
+                };
+                page_display(&session.doc, &layout.pages[0], &display)
+                    .iter()
+                    .filter(|draw| {
+                        matches!(
+                            draw,
+                            Draw::Line {
+                                color: Rgb(224, 36, 36),
+                                stroke: Stroke::Wave,
+                                ..
+                            }
+                        )
+                    })
+                    .count()
+            })
+        })
+    };
+    assert_eq!(live_underlines(&mut view), 3);
+    proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
+
+    let list = view.debug_bounds("word-proof-list").unwrap();
+    let detail = view.debug_bounds("word-proof-detail").unwrap();
+    let status = view.debug_bounds("word-proof-status").unwrap();
+    let filter = view.debug_bounds("word-proof-filter").unwrap();
+    let ignore_once = view.debug_bounds("word-proof-ignore-once").unwrap();
+    let ignore_all = view.debug_bounds("word-proof-ignore").unwrap();
+    let add = view.debug_bounds("word-proof-add").unwrap();
+    let previous = view.debug_bounds("word-proof-previous").unwrap();
+    let next = view.debug_bounds("word-proof-next").unwrap();
+    assert!(status.bottom() <= filter.top());
+    assert!(filter.bottom() <= detail.top());
+    assert!(detail.bottom() <= list.top());
+    assert!(
+        status.size.height <= px(30.),
+        "status count and navigation should stay on one row, got {:?}",
+        status.size.height
+    );
+    assert!(
+        (previous.top() - next.top()).abs() <= px(1.),
+        "previous and next buttons should align vertically"
+    );
+    assert!(
+        (ignore_once.top() - ignore_all.top()).abs() <= px(1.),
+        "ignore once and ignore all should sit side by side"
+    );
+    assert!(
+        (add.left() - ignore_once.left()).abs() <= px(1.),
+        "Add to dictionary should align to the left edge, not center"
+    );
+    assert!(
+        add.bottom() <= detail.bottom(),
+        "Add to dictionary should remain visible without clipping"
+    );
+    assert!(view.debug_bounds("word-proof-issue-0").is_some());
+    assert!(view.debug_bounds("word-proof-issue-1").is_none());
+    assert!(view.debug_bounds("word-proof-issue-2").is_some());
+    assert!(view.debug_bounds("word-proof-next-page").is_none());
+
+    // Switching to Grammar filter hides spelling findings and shows the empty view.
+    click_proofing_test(&mut view, "word-proof-filter-2");
+    assert!(view.debug_bounds("word-proof-empty").is_some());
+    assert!(view.debug_bounds("word-proof-issue-0").is_none());
+    click_proofing_test(&mut view, "word-proof-filter-0");
+    assert!(view.debug_bounds("word-proof-issue-0").is_some());
+
+    click_proofing_test(&mut view, "word-proof-next");
+    let remaining = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            ProofSnapshot::new(session, ProofKey::current(session))
+                .unwrap()
+                .scan(|| false)
+                .unwrap()
+                .issues
+                .len()
+        })
+    };
+    let refresh = |view: &mut VisualTestContext| {
+        view.executor().advance_clock(Duration::from_millis(150));
+        draw_proofing_test(view);
+    };
+    click_proofing_test(&mut view, "word-proof-ignore-once");
+    assert_eq!(remaining(&mut view), 2);
+    assert_eq!(live_underlines(&mut view), 2);
+    refresh(&mut view);
+    let undo_bar = view.debug_bounds("word-proof-undo-bar").unwrap();
+    let undo_ignore = view.debug_bounds("word-proof-undo-ignore").unwrap();
+    assert!(
+        undo_ignore.right() <= undo_bar.right() && undo_ignore.left() > undo_bar.left(),
+        "Undo button should sit on the right inside the inline undo bar"
+    );
+    click_proofing_test(&mut view, "word-proof-undo-ignore");
+    assert_eq!(remaining(&mut view), 3);
+    assert_eq!(live_underlines(&mut view), 3);
+    refresh(&mut view);
+
+    click_proofing_test(&mut view, "word-proof-issue-0");
+    click_proofing_test(&mut view, "word-proof-ignore");
+    assert_eq!(remaining(&mut view), 1);
+    assert_eq!(live_underlines(&mut view), 1);
+    refresh(&mut view);
+    view.update(|_, cx| {
+        let doc = editor.update(cx, |editor, _| {
+            let session = &mut editor.word_mut().unwrap().session;
+            session.set_selection(skaf_docs::Selection::caret(skaf_docs::doc::Pos::body(0, 0)));
+            let (result, _) =
+                skaf_docs::proofing::run_next(session, &serde_json::json!({}), None).unwrap();
+            assert_eq!(result["text"], "quik");
+            session.doc.clone()
+        });
+        let another = skaf_docs::Session::new(doc);
+        let report = ProofSnapshot::new(&another, ProofKey::current(&another))
+            .unwrap()
+            .scan(|| false)
+            .unwrap();
+        assert_eq!(report.issues.len(), 3);
+    });
+    click_proofing_test(&mut view, "word-proof-undo-ignore");
+    assert_eq!(live_underlines(&mut view), 3);
 }
 
 #[gpui::test]

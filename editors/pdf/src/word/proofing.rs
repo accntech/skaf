@@ -6,7 +6,43 @@ use skaf_docs::proofing::{ProofIssueId, ProofKey, ProofKind, ProofReport, ProofS
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-pub(super) const PROOF_ROW_HEIGHT: Pixels = px(42.);
+const PROOF_ROW_HEIGHT: Pixels = px(32.);
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum ProofFilter {
+    #[default]
+    All,
+    Spelling,
+    Grammar,
+}
+
+impl ProofFilter {
+    pub const ALL: [Self; 3] = [Self::All, Self::Spelling, Self::Grammar];
+
+    pub fn matches(self, kind: ProofKind) -> bool {
+        match self {
+            Self::All => true,
+            Self::Spelling => kind == ProofKind::Spelling,
+            Self::Grammar => kind == ProofKind::Grammar,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::All => "All",
+            Self::Spelling => "Spelling",
+            Self::Grammar => "Grammar",
+        }
+    }
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::All => 0,
+            Self::Spelling => 1,
+            Self::Grammar => 2,
+        }
+    }
+}
 
 const DEBOUNCE: Duration = Duration::from_millis(150);
 const DICTIONARY_REFRESH: Duration = Duration::from_millis(500);
@@ -28,12 +64,180 @@ pub(super) struct DetailRequest {
 pub(super) enum CommandTarget {
     Continue(DetailRequest),
     Replace(DetailRequest, String),
-    Dictionary(DetailRequest, bool),
+    Dictionary(DetailRequest),
 }
 
 struct Scan {
     cancelled: Arc<AtomicBool>,
     _task: Task<()>,
+}
+
+pub(super) struct DisplayReport {
+    pub request: Request,
+    pub issues: Vec<ProofIssueId>,
+    pub more: bool,
+    pub spelling_count: usize,
+    pub grammar_count: usize,
+    pub groups: Vec<IssueGroup>,
+    group_by_issue: Vec<(usize, usize)>,
+}
+
+pub(super) struct IssueGroup {
+    pub kind: ProofKind,
+    label: String,
+    indices: Vec<usize>,
+}
+
+impl DisplayReport {
+    fn new(request: Request, report: ProofReport, doc: &WordDocument) -> Self {
+        let mut groups: Vec<IssueGroup> = Vec::new();
+        let mut spelling = std::collections::HashMap::new();
+        let mut group_by_issue = Vec::new();
+        let mut spelling_count = 0;
+        let mut grammar_count = 0;
+        for (index, issue) in report.issues.iter().enumerate() {
+            match issue.kind {
+                ProofKind::Spelling => spelling_count += 1,
+                ProofKind::Grammar => grammar_count += 1,
+            }
+            let text = doc
+                .para(request.key.story, &issue.path)
+                .and_then(|para| para.text.get(issue.start..issue.end))
+                .unwrap_or_default();
+            let group_index = if issue.kind == ProofKind::Spelling && !text.is_empty() {
+                *spelling.entry(text.to_owned()).or_insert(groups.len())
+            } else {
+                groups.len()
+            };
+            if group_index == groups.len() {
+                let label = if text.trim().is_empty() {
+                    if text.len() > 1 && text.chars().all(|ch| ch == ' ') {
+                        "Extra space".into()
+                    } else {
+                        "Whitespace".into()
+                    }
+                } else {
+                    text.chars().take(72).collect()
+                };
+                groups.push(IssueGroup {
+                    kind: issue.kind,
+                    label,
+                    indices: Vec::new(),
+                });
+            }
+            let group = &mut groups[group_index];
+            group_by_issue.push((group_index, group.indices.len()));
+            group.indices.push(index);
+        }
+        Self {
+            request,
+            issues: report.issues,
+            more: report.more,
+            spelling_count,
+            grammar_count,
+            groups,
+            group_by_issue,
+        }
+    }
+
+    pub fn count_for(&self, filter: ProofFilter) -> usize {
+        match filter {
+            ProofFilter::All => self.issues.len(),
+            ProofFilter::Spelling => self.spelling_count,
+            ProofFilter::Grammar => self.grammar_count,
+        }
+    }
+
+    pub fn visible_groups(&self, filter: ProofFilter) -> Vec<usize> {
+        self.groups
+            .iter()
+            .enumerate()
+            .filter(|(_, group)| filter.matches(group.kind))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    pub fn first_for(&self, filter: ProofFilter) -> Option<usize> {
+        if self.more {
+            self.issues
+                .iter()
+                .position(|issue| filter.matches(issue.kind))
+        } else {
+            self.groups
+                .iter()
+                .find(|group| filter.matches(group.kind))
+                .and_then(|group| group.indices.first().copied())
+        }
+    }
+
+    fn adjacent(&self, index: usize, next: bool, filter: ProofFilter) -> Option<usize> {
+        // A capped report must end at the last source occurrence so F7 can
+        // continue past the report boundary without skipping any findings.
+        if self.more {
+            return if next {
+                ((index + 1)..self.issues.len())
+                    .find(|&candidate| filter.matches(self.issues[candidate].kind))
+            } else {
+                (0..index)
+                    .rev()
+                    .find(|&candidate| filter.matches(self.issues[candidate].kind))
+            };
+        }
+        let &(group, offset) = self.group_by_issue.get(index)?;
+        if !filter.matches(self.groups[group].kind) {
+            return self.first_for(filter);
+        }
+        let indices = &self.groups[group].indices;
+        if next {
+            indices.get(offset + 1).copied().or_else(|| {
+                self.groups[group + 1..]
+                    .iter()
+                    .find(|candidate| filter.matches(candidate.kind))
+                    .and_then(|candidate| candidate.indices.first().copied())
+            })
+        } else if let Some(previous) = offset.checked_sub(1) {
+            indices.get(previous).copied()
+        } else {
+            self.groups[..group]
+                .iter()
+                .rev()
+                .find(|candidate| filter.matches(candidate.kind))
+                .and_then(|candidate| candidate.indices.last().copied())
+        }
+    }
+
+    fn resume_index(&self, previous: &Self, selected: usize, filter: ProofFilter) -> Option<usize> {
+        let mut candidate = Some(selected);
+        while let Some(index) = candidate {
+            if let Some(found) = self
+                .issues
+                .iter()
+                .position(|id| *id == previous.issues[index] && filter.matches(id.kind))
+            {
+                return Some(found);
+            }
+            candidate = previous.adjacent(index, true, filter);
+        }
+        self.first_for(filter)
+    }
+
+    pub fn occurrence(&self, issue_index: usize) -> Option<String> {
+        let &(group, offset) = self.group_by_issue.get(issue_index)?;
+        let count = self.groups[group].indices.len();
+        (count > 1).then(|| {
+            if self.more {
+                format!("{} · {count} listed", offset + 1)
+            } else {
+                format!("{} of {count}", offset + 1)
+            }
+        })
+    }
+
+    pub fn group_count(&self, issue_index: usize) -> usize {
+        self.group_by_issue
+            .get(issue_index)
+            .map_or(1, |&(group, _)| self.groups[group].indices.len())
+    }
 }
 
 impl Drop for Scan {
@@ -49,7 +253,8 @@ pub(super) struct Panel {
     pending_scan: Option<Duration>,
     scan: Option<Scan>,
     observer: Option<Task<()>>,
-    pub report: Option<ProofReport>,
+    pub report: Option<DisplayReport>,
+    pub filter: ProofFilter,
     pub selected: Option<DetailRequest>,
     pub detail: Option<Value>,
     pending_detail: bool,
@@ -79,28 +284,60 @@ impl Panel {
         self.pending_scan = None;
         self.observer = None;
         self.report = None;
+        self.filter = ProofFilter::All;
         self.selected = None;
         self.detail = None;
         self.pending_detail = false;
         self.scroll = Default::default();
     }
 
+    fn reveal_row(&self, row: usize) {
+        if let Some(report) = &self.report
+            && let Some(&(group, _)) = report.group_by_issue.get(row)
+            && let Some(position) = report
+                .visible_groups(self.filter)
+                .iter()
+                .position(|&candidate| candidate == group)
+        {
+            self.scroll
+                .scroll_to_item(position, ScrollStrategy::Nearest);
+        }
+    }
+
     pub fn selected_row(&self) -> Option<usize> {
-        let selected = &self.selected.as_ref()?.issue;
-        self.report
-            .as_ref()?
+        let selected = self.selected.as_ref()?;
+        let report = self.report.as_ref()?;
+        if selected.report != report.request {
+            return None;
+        }
+        report
             .issues
             .iter()
-            .position(|issue| issue == selected)
+            .position(|issue| *issue == selected.issue)
+    }
+
+    pub fn adjacent(&self, next: bool) -> Option<usize> {
+        let report = self
+            .report
+            .as_ref()
+            .filter(|report| Some(report.request) == self.request)?;
+        match self.selected_row() {
+            Some(index) => report.adjacent(index, next, self.filter),
+            None if next => report.first_for(self.filter),
+            None => None,
+        }
     }
 
     pub fn can_continue(&self) -> bool {
+        if self.selected.as_ref().map(|selected| selected.report) != self.request {
+            return false;
+        }
         let Some(report) = &self.report else {
             return self.selected.is_some();
         };
         self.selected.is_some()
             && match self.selected_row() {
-                Some(index) => report.more && index + 1 == report.issues.len(),
+                Some(index) => report.more && report.adjacent(index, true, self.filter).is_none(),
                 None => true,
             }
     }
@@ -145,15 +382,21 @@ impl Editor {
             Duration::ZERO
         });
         panel.cancel_scan();
+        let same_story = panel
+            .request
+            .is_some_and(|request| request.tab == tab && request.key.story == key.story);
         panel.request = Some(Request {
             tab,
             key,
             sequence: panel.next_sequence(),
         });
-        panel.report = None;
-        panel.selected = None;
-        panel.detail = None;
         panel.pending_detail = false;
+        if !same_story {
+            panel.report = None;
+            panel.selected = None;
+            panel.detail = None;
+            panel.scroll = Default::default();
+        }
         if panel.observer.is_none() {
             panel.observer = Some(cx.spawn(async move |editor, cx| {
                 loop {
@@ -213,12 +456,51 @@ impl Editor {
             }
             let _ = editor.update(cx, |editor, cx| {
                 if editor.current_proof(request) {
+                    let report = report
+                        .zip(editor.word())
+                        .map(|(report, tab)| DisplayReport::new(request, report, &tab.session.doc));
                     let panel = &mut editor.words.proof;
+                    let filter = panel.filter;
+                    let index = panel
+                        .selected_row()
+                        .zip(panel.report.as_ref())
+                        .zip(report.as_ref())
+                        .map_or_else(
+                            || {
+                                report
+                                    .as_ref()
+                                    .and_then(|updated| updated.first_for(filter))
+                            },
+                            |((selected, previous), updated)| {
+                                updated.resume_index(previous, selected, filter)
+                            },
+                        );
                     panel.report = report;
+                    if panel
+                        .selected
+                        .as_ref()
+                        .is_some_and(|selected| selected.report != request)
+                    {
+                        panel.selected = None;
+                        panel.detail = None;
+                    }
+                    if panel.selected.is_none()
+                        && let Some(report) = &panel.report
+                        && let Some(index) = index
+                        && let Some(issue) = report.issues.get(index).cloned()
+                    {
+                        panel.selected = Some(DetailRequest {
+                            report: request,
+                            issue,
+                            sequence: panel.next_sequence(),
+                        });
+                        panel.pending_detail = true;
+                    }
                     if let Some(row) = panel.selected_row() {
-                        panel.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+                        panel.reveal_row(row);
                     }
                 }
+                editor.start_proof_details(cx);
                 editor.words.proof.scan = None;
                 editor.sync_word_proof(cx);
                 editor.start_proof_scan(cx);
@@ -231,7 +513,7 @@ impl Editor {
         });
     }
 
-    fn current_proof_detail(&self, request: &DetailRequest) -> bool {
+    pub(super) fn current_proof_detail(&self, request: &DetailRequest) -> bool {
         self.current_proof(request.report)
             && self.words.proof.selected.as_ref().is_some_and(|selected| {
                 selected.sequence == request.sequence && selected.issue == request.issue
@@ -286,6 +568,11 @@ impl Editor {
         self.sync_word_proof(cx);
         let panel = &mut self.words.proof;
         let Some(report) = panel.request else { return };
+        if let Some(issue) = &issue
+            && !panel.filter.matches(issue.kind)
+        {
+            panel.filter = ProofFilter::All;
+        }
         panel.pending_detail = false;
         panel.selected = issue.map(|issue| DetailRequest {
             report,
@@ -294,7 +581,7 @@ impl Editor {
         });
         panel.detail = panel.selected.as_ref().map(|_| result);
         if let Some(row) = panel.selected_row() {
-            panel.scroll.scroll_to_item(row, ScrollStrategy::Nearest);
+            panel.reveal_row(row);
         }
     }
 
@@ -312,6 +599,7 @@ impl Editor {
         let Some(issue) = panel
             .report
             .as_ref()
+            .filter(|report| report.request == request)
             .and_then(|report| report.issues.get(index))
             .cloned()
         else {
@@ -325,12 +613,13 @@ impl Editor {
         });
         panel.detail = None;
         panel.pending_detail = true;
-        panel.scroll.scroll_to_item(index, ScrollStrategy::Nearest);
+        panel.reveal_row(index);
         let focus = self.focus.clone();
         if self.word().is_some_and(|tab| tab.composition.is_some()) {
             self.end_word_input();
         }
         if let Some(tab) = self.word_mut() {
+            tab.inspector_scroll.set_offset(point(px(0.), px(0.)));
             tab.session.close_typing();
             tab.session.column = None;
             tab.session.column_mode = false;
@@ -351,6 +640,44 @@ impl Editor {
         cx.notify();
     }
 
+    pub(super) fn set_proof_filter(
+        &mut self,
+        filter: ProofFilter,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.words.proof.filter == filter {
+            return;
+        }
+        self.words.proof.filter = filter;
+        self.words.proof.scroll = Default::default();
+        let request = self.words.proof.request;
+        let keep_selected = self
+            .words
+            .proof
+            .selected
+            .as_ref()
+            .is_some_and(|selected| filter.matches(selected.issue.kind));
+        if !keep_selected {
+            let next = self
+                .words
+                .proof
+                .report
+                .as_ref()
+                .and_then(|report| report.first_for(filter));
+            if let (Some(request), Some(index)) = (request, next) {
+                self.select_proof_row(request, index, w, cx);
+                return;
+            }
+            self.words.proof.selected = None;
+            self.words.proof.detail = None;
+            self.words.proof.pending_detail = false;
+        } else if let Some(row) = self.words.proof.selected_row() {
+            self.words.proof.reveal_row(row);
+        }
+        cx.notify();
+    }
+
     pub(super) fn next_proof_row(
         &mut self,
         request: Request,
@@ -365,14 +692,63 @@ impl Editor {
             if let Some(selected) = &panel.selected {
                 self.run_proof_action(CommandTarget::Continue(selected.clone()), w, cx);
             }
-        } else if let Some(count) = panel
-            .report
-            .as_ref()
-            .map(|report| report.issues.len())
-            .filter(|&count| count != 0)
-        {
-            let index = panel.selected_row().map_or(0, |index| (index + 1) % count);
+        } else if let Some(index) = panel.adjacent(true) {
             self.select_proof_row(request, index, w, cx);
+        }
+    }
+
+    pub(super) fn previous_proof_row(
+        &mut self,
+        request: Request,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.current_proof(request)
+            && let Some(previous) = self.words.proof.adjacent(false)
+        {
+            self.select_proof_row(request, previous, w, cx);
+        }
+    }
+
+    pub(super) fn ignore_proof(
+        &mut self,
+        selected: &DetailRequest,
+        all: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.current_proof_detail(selected) {
+            return;
+        }
+        let Some(original) = self
+            .words
+            .proof
+            .detail
+            .as_ref()
+            .and_then(|detail| detail["text"].as_str())
+            .map(str::to_owned)
+        else {
+            return;
+        };
+        if let Some(tab) = self.word_mut()
+            && skaf_docs::proofing::ignore_finding(
+                &mut tab.session,
+                selected.report.key,
+                &selected.issue,
+                &original,
+                all,
+            )
+        {
+            self.sync_word_proof(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn undo_proof_ignore(&mut self, cx: &mut Context<Self>) {
+        if let Some(tab) = self.word_mut()
+            && skaf_docs::proofing::undo_ignore(&mut tab.session)
+        {
+            self.sync_word_proof(cx);
+            cx.notify();
         }
     }
 
@@ -385,8 +761,7 @@ impl Editor {
         let (id, selected) = match &action {
             CommandTarget::Continue(selected) => ("review.spelling", selected),
             CommandTarget::Replace(selected, _) => ("review.applySuggestion", selected),
-            CommandTarget::Dictionary(selected, true) => ("review.addToDictionary", selected),
-            CommandTarget::Dictionary(selected, false) => ("review.ignoreAll", selected),
+            CommandTarget::Dictionary(selected) => ("review.addToDictionary", selected),
         };
         if !self.current_proof_detail(selected) || !self.word_command_enabled(id) {
             self.sync_word_proof(cx);
@@ -426,121 +801,78 @@ impl Editor {
     ) -> Vec<Div> {
         use ::ui::action_button;
         let panel = &self.words.proof;
-        let (Some(tab), Some(report)) = (self.word(), panel.report.as_ref()) else {
+        let Some(report) = panel
+            .report
+            .as_ref()
+            .filter(|report| report.request == request)
+        else {
             return Vec::new();
         };
-        if !self.current_proof(request) {
-            return Vec::new();
-        }
+        let visible = report.visible_groups(panel.filter);
+        let enabled = self.current_proof(request);
         let colors = self.colors();
+        let grammar_dot = if colors.dark {
+            rgb(0x60a5fa)
+        } else {
+            rgb(0x2563eb)
+        };
         range
-            .filter_map(|index| {
+            .filter_map(|visible_index| {
+                let &group_index = visible.get(visible_index)?;
+                let group = report.groups.get(group_index)?;
+                let index = *group.indices.first()?;
                 let issue = report.issues.get(index)?;
-                let para = tab.session.doc.para(request.key.story, &issue.path)?;
-                let word = para.text.get(issue.start..issue.end)?;
-                let text: String = if word.trim().is_empty() {
-                    "Whitespace".into()
-                } else {
-                    word.chars().take(72).collect()
-                };
-                let kind = match issue.kind {
-                    ProofKind::Spelling => "Spelling",
-                    ProofKind::Grammar => "Grammar",
-                };
                 let active = panel
-                    .selected
-                    .as_ref()
-                    .is_some_and(|selected| selected.issue == *issue);
-                let context = proof_row_context(&para.text, issue.start, issue.end);
+                    .selected_row()
+                    .is_some_and(|selected| group.indices.contains(&selected));
+                let label = group.label.clone();
+                let count = group.indices.len();
+                let metadata = match issue.kind {
+                    ProofKind::Spelling if report.more => format!("{count} listed"),
+                    ProofKind::Spelling if count == 1 => "1 match".to_owned(),
+                    ProofKind::Spelling => format!("{count} matches"),
+                    ProofKind::Grammar if show_kind => "Grammar".to_owned(),
+                    ProofKind::Grammar => String::new(),
+                };
+                let dot = match issue.kind {
+                    ProofKind::Spelling => colors.danger,
+                    ProofKind::Grammar => grammar_dot,
+                };
                 let button = action_button(
                     ("word-proof-issue", index),
-                    format!("{kind} issue {}: {text}", index + 1),
+                    format!("{label}, {metadata}"),
                     cx.listener(move |editor, _, w, cx| {
                         editor.select_proof_row(request, index, w, cx)
                     }),
                 )
+                .enabled(enabled)
                 .h(PROOF_ROW_HEIGHT - px(2.))
                 .w_full()
-                .px(px(6.))
+                .px(px(8.))
                 .gap(px(7.))
                 .justify_start()
                 .selected(active)
+                .child(div().flex_none().size(px(6.)).rounded_full().bg(dot))
                 .child(
                     div()
-                        .flex_none()
-                        .w(px(2.))
-                        .h(px(18.))
-                        .rounded_full()
-                        .when(active, |bar| bar.bg(colors.primary)),
-                )
-                .child(
-                    col()
-                        .items_start()
                         .flex_1()
                         .min_w_0()
-                        .line_height(relative(1.25))
-                        .child(
-                            div()
-                                .w_full()
-                                .truncate()
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(text),
-                        )
-                        .when_some(context, |row, context| {
-                            row.child(
-                                div()
-                                    .w_full()
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .text_color(colors.muted)
-                                    .child(context),
-                            )
-                        }),
+                        .truncate()
+                        .text_size(px(12.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(label),
                 )
-                .when(show_kind, |button| {
+                .when(!metadata.is_empty(), |button| {
                     button.child(
                         div()
                             .flex_none()
                             .text_size(px(11.))
-                            .text_color(colors.muted)
-                            .child(kind),
+                            .text_color(if active { colors.accent } else { colors.muted })
+                            .child(metadata),
                     )
                 });
                 Some(div().h(PROOF_ROW_HEIGHT).pt(px(1.)).child(button))
             })
             .collect()
     }
-}
-
-fn proof_row_context(text: &str, start: usize, end: usize) -> Option<String> {
-    let before = text.get(..start)?;
-    let after = text.get(end..)?;
-    let mut left = before
-        .char_indices()
-        .rev()
-        .nth(19)
-        .map_or(0, |(offset, _)| offset);
-    let mut right = after
-        .char_indices()
-        .nth(32)
-        .map_or(after.len(), |(offset, _)| offset);
-    if before[left..].trim().is_empty() && after[..right].trim().is_empty() {
-        return None;
-    }
-    let prefix = if left > 0 { "…" } else { "" };
-    let suffix = if right < after.len() { "…" } else { "" };
-    if left > 0
-        && let Some(space) = before[left..].find(char::is_whitespace)
-    {
-        left += space;
-    }
-    if right < after.len()
-        && let Some(space) = after[..right].rfind(char::is_whitespace)
-    {
-        right = space;
-    }
-    let snippet = text
-        .get(left..end + right)?
-        .replace(['\n', '\r', '\t', '\u{fffc}'], " ");
-    Some(format!("{prefix}{}{suffix}", snippet.trim()))
 }

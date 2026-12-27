@@ -21,6 +21,7 @@ impl Session {
             others: Default::default(),
             untitled_count: first.untitled,
             document_id: first.document_id,
+            proof_review: first.proof_review,
             untitled: first.untitled,
             doc: first.doc,
             path: first.path,

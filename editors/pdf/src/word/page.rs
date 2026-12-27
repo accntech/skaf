@@ -4,7 +4,7 @@ use super::*;
 use skaf_docs::{Selection, doc::StoryRef};
 
 pub(super) struct CachedPage {
-    pub(super) key: (u64, bool, bool),
+    pub(super) key: (u64, u64, bool, bool),
     pub(super) image: Arc<RenderImage>,
 }
 
@@ -685,7 +685,12 @@ impl Editor {
                         .get(&i)
                         .filter(|preview| {
                             preview.key
-                                == (rev, tab.session.view.marks, tab.session.view.show_markup)
+                                == (
+                                    rev,
+                                    skaf_docs::proofing::spelling_display_generation(&tab.session),
+                                    tab.session.view.marks,
+                                    tab.session.view.show_markup,
+                                )
                         })
                         .map(|preview| &preview.image)
                 })

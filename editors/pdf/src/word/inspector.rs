@@ -137,7 +137,7 @@ impl Editor {
             PageColor => self.word_page_color_panel(cx),
             PageBorders => self.word_page_borders_panel(window, cx),
             Review => self.word_review_panel(tab, layout, window, cx),
-            Proof => self.word_proof_panel(tab, cx),
+            Proof => self.word_proof_panel(tab, window, cx),
             Mail => self.word_mail_panel(tab, cx),
             Live => self.live_panel(tab, cx),
             Properties => self.word_properties(tab, layout, c, cx),
@@ -284,7 +284,9 @@ impl Editor {
             .when(panel == DocsPanel::Find, |root| {
                 root.child(self.word_find_panel(tab, cx))
             })
-            .child(
+            .child(if panel == Proof {
+                col().flex_1().min_h_0().child(contents)
+            } else {
                 col()
                     .relative()
                     .flex_1()
@@ -309,8 +311,8 @@ impl Editor {
                         Scrollbar::vertical(scroll)
                             .viewport_from_layout()
                             .mode(ScrollbarMode::Always),
-                    ),
-            )
+                    )
+            })
             .when(panel == Table && tab.table.custom(), |root| {
                 root.child(self.word_custom_table_footer(cx))
             })

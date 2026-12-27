@@ -48,6 +48,7 @@ pub(super) fn untitled_name(number: u32) -> String {
 pub struct DocState {
     // Identity and file state.
     pub(super) document_id: u64,
+    pub(super) proof_review: crate::cmd::review::proofing::ReviewExceptions,
     pub(super) untitled: u32,
     pub(super) rev: u64,
     pub(super) made_rev: u64,
@@ -106,6 +107,7 @@ impl DocState {
         let bibliography = doc_bib_style(&doc);
         Self {
             document_id: id,
+            proof_review: Default::default(),
             untitled,
             rev: version,
             made_rev: version,
@@ -253,6 +255,7 @@ impl Session {
     fn exchange_document(&mut self, parked: &mut DocState) {
         exchange!(self, parked; [
             document_id,
+            proof_review,
             untitled,
             rev,
             made_rev,

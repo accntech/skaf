@@ -283,167 +283,324 @@ impl Editor {
         )
     }
 
-    pub(super) fn word_proof_panel(&self, tab: &WordTab, cx: &Context<Self>) -> Div {
-        use crate::word::proofing::PROOF_ROW_HEIGHT;
+    pub(super) fn word_proof_panel(
+        &self,
+        tab: &WordTab,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        use crate::word::proofing::ProofFilter;
+        use ::ui::surface::{self, SurfaceExt as _};
         use gpui_component::{menu::MenuSurfaces, scroll::Scrollbar};
         use skaf_docs::proofing::ProofKind;
 
         let c = self.colors();
         let panel = &self.words.proof;
         let mut body = col()
-            .px(px(12.))
-            .py(px(12.))
-            .gap(px(12.))
+            .flex_1()
+            .min_h_0()
+            .pt(px(4.))
+            .pb(px(8.))
+            .gap(px(10.))
             .text_size(px(13.));
         let Some(request) = panel.request else {
             return body;
         };
-        let next = if panel.can_continue() {
-            "Continue review"
+        let (next_label, next_tip) = if panel.can_continue() {
+            ("Continue", "Continue review")
         } else {
-            "Next issue"
+            ("Next", "Next issue")
         };
-        let next_button = || {
-            action_button(
-                "word-proof-next",
-                next,
-                cx.listener(move |editor, _, w, cx| editor.next_proof_row(request, w, cx)),
-            )
-            .enabled(tab.command_enabled("review.spelling"))
-            .reveal_on_focus(&tab.inspector_scroll)
-            .outline()
-            .h(px(30.))
-            .px(px(7.))
-            .gap(px(4.))
-            .text_size(px(12.))
-            .child(next)
-            .child(::ui::icon("arrow-right", 13.))
-        };
-        let count = panel.report.as_ref().map(|report| report.issues.len());
-        if let Some(report) = &panel.report
-            && let Some(first) = report.issues.first()
-        {
-            let count = report.issues.len();
-            let mixed = report.issues.iter().any(|issue| issue.kind != first.kind);
-            let caption = if report.more {
-                "Issues"
-            } else {
-                match (mixed, first.kind, count) {
-                    (false, ProofKind::Spelling, 1) => "Spelling issue",
-                    (false, ProofKind::Spelling, _) => "Spelling issues",
-                    (false, ProofKind::Grammar, 1) => "Grammar issue",
-                    (false, ProofKind::Grammar, _) => "Grammar issues",
-                    _ => "Issues found",
-                }
-            };
-            let total = if report.more {
-                format!("{count}+")
-            } else {
-                count.to_string()
-            };
-            body = body.child(
-                row()
-                    .debug_selector(|| "word-proof-status".into())
-                    .flex_wrap()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        col()
-                            .child(
-                                div()
-                                    .text_size(px(22.))
-                                    .line_height(px(25.))
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(total),
-                            )
-                            .child(div().text_size(px(11.)).text_color(c.muted).child(caption)),
-                    )
-                    .child(next_button()),
-            );
-            let visible = count.min(5);
-            let overflowing = count > visible;
-            let height = PROOF_ROW_HEIGHT * (visible as f32 + if overflowing { 0.5 } else { 0. });
-            let items = gpui::uniform_list(
-                "word-proof-list",
-                count,
-                cx.processor(move |editor, range: std::ops::Range<usize>, _, cx| {
-                    editor.proof_issue_rows(request, range, mixed, cx)
-                }),
-            )
-            .track_scroll(&panel.scroll)
-            .size_full();
-            let scroll = &panel.scroll.0.borrow().base_handle;
-            body = body.child(
-                col()
-                    .relative()
-                    .overflow_hidden()
-                    .h(height)
-                    .when(overflowing, |list| list.pr(px(7.)))
-                    .child(::ui::smooth_scroll_with(items, scroll))
-                    .when(overflowing, |list| {
-                        let scrollbar = (cx.global::<MenuSurfaces>().scrollbar)(
-                            Scrollbar::vertical(scroll).mode(ScrollbarMode::Hover),
-                            cx,
-                        );
-                        list.child(scrollbar)
-                    }),
-            );
-            if report.more {
-                body = body.child(
-                    div()
-                        .text_size(px(11.))
-                        .text_color(c.muted)
-                        .child(format!("Showing the first {count} issues")),
-                );
+        let updating = panel
+            .report
+            .as_ref()
+            .is_some_and(|report| report.request != request);
+        let can_review =
+            tab.command_enabled("review.spelling") && (!updating || panel.can_continue());
+        let total_count = panel
+            .report
+            .as_ref()
+            .map_or(0, |report| report.issues.len());
+        let filtered_count = panel
+            .report
+            .as_ref()
+            .map_or(0, |report| report.count_for(panel.filter));
+        let has_review = filtered_count > 0 || panel.selected.is_some();
+        let status = if updating {
+            "Updating…".into()
+        } else if panel.report.is_none() {
+            "Checking…".into()
+        } else if panel.report.as_ref().is_some_and(|report| report.more) {
+            format!("{filtered_count}+ issues left")
+        } else {
+            match filtered_count {
+                0 => "No issues found".into(),
+                1 => "1 issue left".into(),
+                _ => format!("{filtered_count} issues left"),
             }
-        } else {
-            let checking = count.is_none();
-            let (icon, status) = if checking {
-                ("list-checks", "Checking…")
-            } else {
-                ("circle-check", "No issues found")
-            };
-            body = body.child(
-                row()
-                    .debug_selector(|| "word-proof-status".into())
-                    .flex_wrap()
-                    .justify_between()
-                    .gap(px(8.))
-                    .rounded(px(8.))
-                    .bg(c.soft)
-                    .p(px(9.))
-                    .child(
+        };
+        let can_next = panel.can_continue() || panel.adjacent(true).is_some();
+
+        // Top status & stepping bar.
+        body = body.child(
+            row()
+                .debug_selector(|| "word-proof-status".into())
+                .flex_none()
+                .h(px(26.))
+                .items_center()
+                .justify_between()
+                .px(px(12.))
+                .gap(px(6.))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .child(status),
+                )
+                .when(has_review, |status| {
+                    status.child(
                         row()
-                            .gap(px(7.))
-                            .child(::ui::icon(icon, 16.).text_color(c.muted))
-                            .child(div().font_weight(FontWeight::MEDIUM).child(status)),
+                            .flex_none()
+                            .gap(px(4.))
+                            .child(
+                                action_button(
+                                    "word-proof-previous",
+                                    "Previous issue",
+                                    cx.listener(move |editor, _, w, cx| {
+                                        editor.previous_proof_row(request, w, cx)
+                                    }),
+                                )
+                                .size(px(26.))
+                                .outline()
+                                .child(::ui::icon("chevron-left", 13.))
+                                .tip("Previous issue")
+                                .enabled(can_review && panel.adjacent(false).is_some()),
+                            )
+                            .child(
+                                action_button(
+                                    "word-proof-next",
+                                    next_tip,
+                                    cx.listener(move |editor, _, w, cx| {
+                                        editor.next_proof_row(request, w, cx)
+                                    }),
+                                )
+                                .enabled(can_review && can_next)
+                                .outline()
+                                .h(px(26.))
+                                .px(px(7.))
+                                .gap(px(3.))
+                                .text_size(px(12.))
+                                .tip(next_tip)
+                                .child(next_label)
+                                .child(::ui::icon("chevron-right", 13.)),
+                            ),
                     )
-                    .when(panel.selected.is_some(), |status| {
-                        status.child(next_button())
-                    }),
+                }),
+        );
+
+        // Segmented category filter (All / Spelling / Grammar).
+        if let Some(report) = panel.report.as_ref().filter(|_| total_count > 0) {
+            let doc_id = self.words.active.map_or(0, |id| id.0);
+            let weights = [0.74, 1.14, 1.12];
+            let triggers: [_; ProofFilter::ALL.len()] = std::array::from_fn(|index| {
+                let target = ProofFilter::ALL[index];
+                let count = report.count_for(target);
+                let label = target.label();
+                let trigger = action_button(
+                    ("word-proof-filter", index),
+                    format!("{label}, {count}"),
+                    cx.listener(move |editor, _, w, cx| editor.set_proof_filter(target, w, cx)),
+                )
+                .child(
+                    row().gap(px(3.)).text_size(px(11.)).child(label).child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(c.muted)
+                            .child(count.to_string()),
+                    ),
+                );
+                (trigger, weights[index])
+            });
+            body = body.child(
+                div().flex_none().px(px(12.)).child(
+                    ::ui::tabs::weighted_segmented(
+                        ("word-proof-filter", doc_id),
+                        "Filter issues",
+                        panel.filter.index(),
+                        triggers,
+                        c,
+                        window,
+                        cx,
+                    )
+                    .w_full(),
+                ),
             );
         }
 
+        // Framed active-issue review card.
         if let Some(selected) = &panel.selected {
-            if let Some(issue) = &panel.detail {
-                let progress = panel.selected_row().zip(count).map(|(row, count)| {
-                    let suffix = if panel.report.as_ref().is_some_and(|report| report.more) {
-                        "+"
-                    } else {
-                        ""
-                    };
-                    format!("{} of {count}{suffix}", row + 1)
+            let row_index = panel.selected_row();
+            let detail = if let Some(issue) = &panel.detail {
+                let occurrence = row_index.and_then(|row| panel.report.as_ref()?.occurrence(row));
+                let group_count = row_index.map_or(1, |row| {
+                    panel.report.as_ref().map_or(1, |r| r.group_count(row))
                 });
-                body = body.child(self.word_proof_detail(tab, selected, issue, progress, cx));
+                self.word_proof_detail(tab, selected, issue, occurrence, group_count, cx)
+            } else {
+                col()
+                    .text_size(px(12.))
+                    .text_color(c.muted)
+                    .child("Loading suggestions…")
+            };
+            let scroll = &tab.inspector_scroll;
+            body = body.child(
+                col()
+                    .debug_selector(|| "word-proof-detail".into())
+                    .relative()
+                    .flex_none()
+                    .mx(px(12.))
+                    .h(relative(0.34))
+                    .max_h(px(216.))
+                    .squircle_frame(surface::CONTROL + px(3.), c.soft, c.line)
+                    .overflow_hidden()
+                    .child(::ui::smooth_scroll_with(
+                        col()
+                            .id("word-proof-detail-scroll")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .track_scroll(scroll)
+                            .p(px(10.))
+                            .child(detail),
+                        scroll,
+                    ))
+                    .child(
+                        Scrollbar::vertical(scroll)
+                            .viewport_from_layout()
+                            .mode(ScrollbarMode::Hover),
+                    ),
+            );
+        }
+
+        // Inline undo bar after ignoring a finding.
+        if let Some(summary) = skaf_docs::proofing::last_ignore_summary(&tab.session) {
+            body = body.child(
+                row()
+                    .debug_selector(|| "word-proof-undo-bar".into())
+                    .relative()
+                    .flex_none()
+                    .mx(px(12.))
+                    .px(px(8.))
+                    .h(px(28.))
+                    .justify_between()
+                    .gap(px(6.))
+                    .squircle(surface::CONTROL, c.footer)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(c.muted)
+                            .child(summary),
+                    )
+                    .child(
+                        action_button(
+                            "word-proof-undo-ignore",
+                            "Undo ignore",
+                            cx.listener(|editor, _, _, cx| editor.undo_proof_ignore(cx)),
+                        )
+                        .h(px(22.))
+                        .px(px(6.))
+                        .text_size(px(11.5))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(c.accent)
+                        .child("Undo"),
+                    ),
+            );
+        }
+
+        // Grouped queue list or filtered empty state.
+        if let Some(report) = panel.report.as_ref().filter(|_| total_count > 0) {
+            let visible_count = report.visible_groups(panel.filter).len();
+            if visible_count > 0 {
+                let displayed_request = report.request;
+                let show_kind = report
+                    .issues
+                    .iter()
+                    .any(|issue| issue.kind == ProofKind::Grammar);
+                let items = gpui::uniform_list(
+                    "word-proof-list",
+                    visible_count,
+                    cx.processor(move |editor, range, _, cx| {
+                        editor.proof_issue_rows(displayed_request, range, show_kind, cx)
+                    }),
+                )
+                .track_scroll(&panel.scroll)
+                .size_full();
+                let scroll = &panel.scroll.0.borrow().base_handle;
+                let scrollbar = (cx.global::<MenuSurfaces>().scrollbar)(
+                    Scrollbar::vertical(scroll).mode(ScrollbarMode::Hover),
+                    cx,
+                );
+                body = body.child(
+                    col()
+                        .flex_1()
+                        .min_h_0()
+                        .pt(px(2.))
+                        .gap(px(4.))
+                        .child(
+                            div()
+                                .flex_none()
+                                .px(px(12.))
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(if show_kind {
+                                    "Flagged text"
+                                } else {
+                                    "Flagged words"
+                                }),
+                        )
+                        .child(
+                            col()
+                                .debug_selector(|| "word-proof-list".into())
+                                .relative()
+                                .flex_1()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .px(px(4.))
+                                .child(::ui::smooth_scroll_with(items, scroll))
+                                .child(scrollbar),
+                        ),
+                );
             } else {
                 body = body.child(
-                    div()
-                        .border_t_1()
-                        .border_color(c.line)
-                        .pt(px(10.))
+                    col()
+                        .debug_selector(|| "word-proof-empty".into())
+                        .flex_1()
+                        .min_h_0()
+                        .items_center()
+                        .justify_center()
+                        .px(px(16.))
+                        .gap(px(5.))
                         .text_color(c.muted)
-                        .child("Loading suggestions…"),
+                        .child(::ui::icon("circle-check", 20.))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(c.fg)
+                                .child("All clear"),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .text_center()
+                                .child("No remaining issues in this view."),
+                        ),
                 );
             }
         }
@@ -456,66 +613,66 @@ impl Editor {
         selected: &crate::word::proofing::DetailRequest,
         issue: &Value,
         progress: Option<String>,
+        group_count: usize,
         cx: &Context<Self>,
     ) -> Div {
         use crate::word::proofing::CommandTarget;
         let c = self.colors();
+        let can_act = self.current_proof_detail(selected);
         let spelling = issue["kind"] == "spelling";
         let kind = if spelling { "Spelling" } else { "Grammar" };
-        let mark = if spelling { c.danger } else { c.primary };
+        let grammar_color = if c.dark { rgb(0x60a5fa) } else { rgb(0x2563eb) };
+        let mark = if spelling { c.danger } else { grammar_color };
         let text = issue["text"].as_str().unwrap_or_default();
         let before = issue["context"]["before"].as_str().unwrap_or_default();
         let after = issue["context"]["after"].as_str().unwrap_or_default();
-        let mut detail = col()
-            .debug_selector(|| "word-proof-detail".into())
-            .rounded(px(8.))
-            .border_1()
-            .border_color(c.line)
-            .gap(px(10.))
-            .p(px(10.))
-            .child(
-                row()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(kind),
-                    )
-                    .when_some(progress, |row, progress| {
-                        row.child(div().text_size(px(11.)).text_color(c.muted).child(progress))
-                    }),
-            );
+        let mut detail = col().flex_none().gap(px(7.)).child(
+            row()
+                .justify_between()
+                .gap(px(8.))
+                .child(
+                    row()
+                        .gap(px(6.))
+                        .child(div().flex_none().size(px(6.)).rounded_full().bg(mark))
+                        .child(
+                            div()
+                                .text_size(px(12.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(kind),
+                        ),
+                )
+                .when_some(progress, |row, progress| {
+                    row.child(div().text_size(px(11.)).text_color(c.muted).child(progress))
+                }),
+        );
         if !text.is_empty() {
             let highlight = HighlightStyle {
                 color: Some(c.fg.into()),
                 font_weight: Some(FontWeight::SEMIBOLD),
                 underline: Some(UnderlineStyle {
-                    thickness: px(1.5),
+                    thickness: px(if spelling { 0.75 } else { 1.25 }),
                     color: Some(mark.into()),
                     wavy: spelling,
                 }),
                 ..Default::default()
             };
-            let range = before.len()..before.len() + text.len();
+            let display = if !spelling && text.trim().is_empty() {
+                "··"
+            } else {
+                text
+            };
+            let range = before.len()..before.len() + display.len();
             detail = detail.child(
-                div()
-                    .rounded(px(5.))
-                    .bg(c.soft)
-                    .text_color(c.muted)
-                    .p(px(8.))
-                    .line_height(relative(1.5))
-                    .child(
-                        StyledText::new(format!("{before}{text}{after}"))
-                            .with_highlights([(range, highlight)]),
-                    ),
+                div().text_color(c.muted).line_height(relative(1.45)).child(
+                    StyledText::new(format!("{before}{display}{after}"))
+                        .with_highlights([(range, highlight)]),
+                ),
             );
         }
         if !spelling && let Some(message) = issue["message"].as_str() {
             detail = detail.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(11.5))
                     .text_color(c.muted)
                     .child(message.to_owned()),
             );
@@ -527,23 +684,29 @@ impl Editor {
             .filter_map(Value::as_str)
             .enumerate()
             .peekable();
-        if suggestions.peek().is_none() {
+        let has_suggestions = suggestions.peek().is_some();
+        if !has_suggestions {
             detail = detail.child(
                 div()
-                    .text_size(px(12.))
+                    .text_size(px(11.5))
                     .text_color(c.muted)
-                    .child("No suggestions available"),
+                    .child("No suggested correction"),
             );
         } else {
             let choices = div()
                 .flex()
                 .flex_wrap()
-                .gap(px(6.))
+                .gap(px(5.))
                 .children(suggestions.map(|(index, text)| {
                     let replacement = text.to_owned();
                     let selected = selected.clone();
                     let (label, accessible) = if text.is_empty() {
                         ("Delete selection".to_owned(), "Delete selection".to_owned())
+                    } else if text == " " {
+                        (
+                            "Use single space".to_owned(),
+                            "Replace with single space".to_owned(),
+                        )
                     } else {
                         (text.to_owned(), format!("Replace with {text}"))
                     };
@@ -558,11 +721,12 @@ impl Editor {
                             );
                         }),
                     )
-                    .enabled(tab.command_enabled("review.applySuggestion"))
+                    .enabled(can_act && tab.command_enabled("review.applySuggestion"))
                     .reveal_on_focus(&tab.inspector_scroll)
-                    .h(px(30.))
+                    .h(px(28.))
                     .px(px(9.))
                     .max_w_full()
+                    .text_size(px(12.))
                     .child(div().min_w_0().truncate().child(label));
                     if index == 0 {
                         button.primary()
@@ -570,71 +734,120 @@ impl Editor {
                         button.outline()
                     }
                 }));
-            detail = detail.child(
-                col()
-                    .gap(px(5.))
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .child("Suggestions"),
-                    )
-                    .child(choices),
-            );
+            detail = detail.child(choices);
         }
         if spelling && !text.is_empty() {
-            let dictionary_button = |id, label, icon, save| {
+            let can_dict = !text.trim().is_empty() && !text.contains(char::is_whitespace);
+            let ignore_button = |id, label: String, tip: &'static str, all| {
                 let selected = selected.clone();
                 action_button(
                     id,
-                    label,
-                    cx.listener(move |editor, _, w, cx| {
-                        editor.run_proof_action(
-                            CommandTarget::Dictionary(selected.clone(), save),
-                            w,
-                            cx,
-                        );
-                    }),
+                    tip,
+                    cx.listener(move |editor, _, _, cx| editor.ignore_proof(&selected, all, cx)),
                 )
-                .enabled(tab.command_enabled(if save {
-                    "review.addToDictionary"
-                } else {
-                    "review.ignoreAll"
-                }))
+                .enabled(can_act)
                 .reveal_on_focus(&tab.inspector_scroll)
-                .h(px(28.))
-                .px(px(4.))
-                .gap(px(4.))
+                .flex_1()
+                .min_w_0()
+                .h(px(26.))
+                .px(px(6.))
                 .text_size(px(12.))
-                .child(::ui::icon(icon, 13.))
-                .child(label)
+                .tip(tip)
+                .child(div().min_w_0().truncate().child(label))
             };
-            detail = detail.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .border_t_1()
-                    .border_color(c.line)
-                    .pt(px(4.))
-                    .child(dictionary_button(
-                        "word-proof-ignore",
-                        "Ignore all",
-                        "eye-off",
-                        false,
-                    ))
-                    .when(
-                        !text.trim().is_empty() && !text.contains(char::is_whitespace),
-                        |actions| {
-                            actions.child(dictionary_button(
-                                "word-proof-add",
-                                "Add to dictionary",
-                                "bookmark-plus",
-                                true,
-                            ))
-                        },
-                    ),
-            );
+            if group_count > 1 {
+                let ignore_all = ignore_button(
+                    "word-proof-ignore",
+                    format!("Ignore all ({group_count})"),
+                    "Ignore all occurrences in this document",
+                    true,
+                );
+                let mut actions = col().pt(px(2.)).gap(px(4.)).child(
+                    row()
+                        .gap(px(5.))
+                        .child(
+                            ignore_button(
+                                "word-proof-ignore-once",
+                                "Ignore once".into(),
+                                "Ignore this occurrence",
+                                false,
+                            )
+                            .outline(),
+                        )
+                        .child(if has_suggestions {
+                            ignore_all.outline()
+                        } else {
+                            ignore_all.primary()
+                        }),
+                );
+                if can_dict {
+                    let selected = selected.clone();
+                    actions = actions.child(
+                        action_button(
+                            "word-proof-add",
+                            "Add to dictionary",
+                            cx.listener(move |editor, _, w, cx| {
+                                editor.run_proof_action(
+                                    CommandTarget::Dictionary(selected.clone()),
+                                    w,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .enabled(can_act && tab.command_enabled("review.addToDictionary"))
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .self_start()
+                        .h(px(24.))
+                        .px(px(6.))
+                        .gap(px(5.))
+                        .text_size(px(12.))
+                        .text_color(c.muted)
+                        .tip("Save to personal dictionary for future documents")
+                        .child(::ui::icon("book-open", 13.))
+                        .child("Add to dictionary"),
+                    );
+                }
+                detail = detail.child(actions);
+            } else {
+                let ignore_single = ignore_button(
+                    "word-proof-ignore-once",
+                    "Ignore".into(),
+                    "Ignore this occurrence",
+                    false,
+                );
+                let mut action_row = row().pt(px(2.)).gap(px(5.)).child(if has_suggestions {
+                    ignore_single.outline()
+                } else {
+                    ignore_single.primary()
+                });
+                if can_dict {
+                    let selected = selected.clone();
+                    action_row = action_row.child(
+                        action_button(
+                            "word-proof-add",
+                            "Add to dictionary",
+                            cx.listener(move |editor, _, w, cx| {
+                                editor.run_proof_action(
+                                    CommandTarget::Dictionary(selected.clone()),
+                                    w,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .enabled(can_act && tab.command_enabled("review.addToDictionary"))
+                        .reveal_on_focus(&tab.inspector_scroll)
+                        .flex_1()
+                        .min_w_0()
+                        .outline()
+                        .h(px(26.))
+                        .px(px(6.))
+                        .text_size(px(12.))
+                        .tip("Save to personal dictionary for future documents")
+                        .child(div().min_w_0().truncate().child("Add word")),
+                    );
+                }
+                detail = detail.child(action_row);
+            }
         }
         detail
     }

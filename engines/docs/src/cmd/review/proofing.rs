@@ -4,8 +4,8 @@ use std::ops::ControlFlow;
 use std::sync::Arc;
 
 use document::{Block, Blocks, PARA_WALK_DEPTH, Paragraph, Path, count_chars, count_chars_no_spaces, count_words, styles::StyleSheet};
-use layout::Placed;
 use layout::para::{is_list_item_in, paragraph_issues, proof_runs_in};
+use layout::{Placed, display::SpellingException};
 use proof::{Issue, IssueKind, Options, ProofLang, suggest_in};
 
 use super::{CmdError, CmdResult, Pos, Selection, Session, StoryRef, Value, json, p, pos_json};
@@ -20,6 +20,7 @@ pub struct ProofKey {
     revision: u64,
     options: Options,
     dictionary: u64,
+    review: u64,
 }
 
 impl ProofKey {
@@ -30,6 +31,7 @@ impl ProofKey {
             revision: session.rev(),
             options: session.prefs.spelling(),
             dictionary: proof::dictionary_generation(),
+            review: session.proof_review.generation,
         }
     }
 }
@@ -58,6 +60,86 @@ impl ProofIssueId {
     }
 }
 
+#[derive(Clone)]
+struct ReviewException {
+    revision: Option<u64>,
+    rule: SpellingException,
+}
+
+impl ReviewException {
+    fn applies(&self, revision: u64) -> bool {
+        self.revision.is_none_or(|recorded| recorded == revision)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct ReviewExceptions {
+    generation: u64,
+    entries: Arc<Vec<ReviewException>>,
+}
+
+impl ReviewExceptions {
+    fn matches_at(entries: &[ReviewException], key: ProofKey, path: &Path, issue: &Issue, text: &str) -> bool {
+        issue.kind == IssueKind::Spelling
+            && entries.iter().any(|entry| entry.applies(key.revision) && entry.rule.matches(key.story, path, text, issue.start..issue.end))
+    }
+}
+
+/// An independent revision for caches of the on-screen proofing marks.
+pub fn spelling_display_generation(s: &Session) -> u64 {
+    s.proof_review.generation
+}
+
+/// Active spelling exceptions for one screen render.
+pub fn spelling_display_exceptions(s: &Session) -> Arc<[SpellingException]> {
+    s.proof_review.entries.iter().filter(|entry| entry.applies(s.rev())).map(|entry| entry.rule.clone()).collect()
+}
+
+/// Ignore the displayed spelling finding in this document's review.
+pub fn ignore_finding(s: &mut Session, key: ProofKey, id: &ProofIssueId, text: &str, all: bool) -> bool {
+    if id.kind != IssueKind::Spelling || !original_matches(s, key, id, text) || exact_finding(s, key, id).is_none() {
+        return false;
+    }
+    let review = &mut s.proof_review;
+    let entries = Arc::make_mut(&mut review.entries);
+    entries.retain(|entry| entry.applies(key.revision));
+    entries.push(if all {
+        ReviewException { revision: None, rule: SpellingException::Word(Arc::from(text)) }
+    } else {
+        ReviewException {
+            revision: Some(key.revision),
+            rule: SpellingException::Occurrence { story: key.story, path: id.path.clone(), range: id.start..id.end },
+        }
+    });
+    review.generation = review.generation.wrapping_add(1);
+    true
+}
+
+/// Whether the last ignore still applies to the document's current revision.
+pub fn can_undo_ignore(s: &Session) -> bool {
+    s.proof_review.entries.last().is_some_and(|entry| entry.applies(s.rev()))
+}
+
+/// Short description of the most recent ignore that can still be undone.
+pub fn last_ignore_summary(s: &Session) -> Option<String> {
+    let entry = s.proof_review.entries.last().filter(|entry| entry.applies(s.rev()))?;
+    Some(match &entry.rule {
+        SpellingException::Word(word) => format!("Ignored “{word}” in doc"),
+        SpellingException::Occurrence { .. } => "Ignored once".to_owned(),
+    })
+}
+
+/// Undo the most recent ignore in this document's review.
+pub fn undo_ignore(s: &mut Session) -> bool {
+    if !can_undo_ignore(s) {
+        return false;
+    }
+    let review = &mut s.proof_review;
+    Arc::make_mut(&mut review.entries).pop();
+    review.generation = review.generation.wrapping_add(1);
+    true
+}
+
 #[derive(Debug)]
 pub struct ProofReport {
     pub issues: Vec<ProofIssueId>,
@@ -74,6 +156,7 @@ pub struct ProofSnapshot {
     key: ProofKey,
     styles: Arc<StyleSheet>,
     source: ProofSource,
+    exceptions: Arc<Vec<ReviewException>>,
 }
 
 impl ProofSnapshot {
@@ -82,7 +165,7 @@ impl ProofSnapshot {
             return None;
         }
         let source = ProofSource::Story(session.doc.story(key.story).cloned().unwrap_or_default());
-        Some(Self { key, styles: session.doc.styles.clone(), source })
+        Some(Self { key, styles: session.doc.styles.clone(), source, exceptions: session.proof_review.entries.clone() })
     }
 
     pub fn for_issue(session: &Session, key: ProofKey, issue: &ProofIssueId) -> Option<Self> {
@@ -91,21 +174,21 @@ impl ProofSnapshot {
         }
         let block = session.doc.container(key.story, &issue.path)?.get(issue.path.last())?.clone();
         let source = ProofSource::Paragraph { path: issue.path.clone(), block };
-        Some(Self { key, styles: session.doc.styles.clone(), source })
+        Some(Self { key, styles: session.doc.styles.clone(), source, exceptions: session.proof_review.entries.clone() })
     }
 
     /// Read findings in source order. Return no report when cancelled or superseded by a dictionary change.
     pub fn scan(&self, cancelled: impl Fn() -> bool) -> Option<ProofReport> {
         const LIMIT: usize = 500;
         let ProofSource::Story(blocks) = &self.source else { return None };
-        let checker = Checker { styles: &self.styles, options: self.key.options };
+        let checker = Checker { styles: &self.styles, key: self.key, exceptions: &self.exceptions };
         let mut report = ProofReport { issues: Vec::new(), more: false };
         let outcome = visit_paragraphs(blocks, &mut Path::default(), &[], &|| cancelled().then_some(true), &mut |path, para| {
             let mut range = None;
             let mut spelling = 0;
             let mut grammar = 0;
             let mut shared_path = None;
-            for issue in checker.check(para) {
+            for issue in checker.check(para, self.key.story, path) {
                 if report.issues.len() == LIMIT {
                     report.more = true;
                     return ControlFlow::Break(false);
@@ -138,7 +221,7 @@ impl ProofSnapshot {
             ProofSource::Paragraph { path, block } if *path == id.path => block.as_para()?,
             ProofSource::Paragraph { .. } => return None,
         };
-        let checker = Checker { styles: &self.styles, options: self.key.options };
+        let checker = Checker { styles: &self.styles, key: self.key, exceptions: &self.exceptions };
         let issue = checker.exact(para, id)?;
         let details = describe_issue(para, &issue, &id.selection(self.key.story), None);
         (proof::dictionary_generation() == self.key.dictionary).then_some(details)
@@ -215,25 +298,31 @@ pub(super) fn word_count(s: &mut Session, v: &Value) -> CmdResult {
 
 struct Checker<'a> {
     styles: &'a StyleSheet,
-    options: Options,
+    key: ProofKey,
+    exceptions: &'a [ReviewException],
 }
 
 impl<'a> Checker<'a> {
     fn new(session: &'a Session) -> Self {
-        Self { styles: &session.doc.styles, options: session.prefs.spelling() }
+        Self { styles: &session.doc.styles, key: ProofKey::current(session), exceptions: &session.proof_review.entries }
     }
 
-    fn check(&self, para: &Paragraph) -> Vec<Issue> {
+    fn check(&self, para: &Paragraph, story: StoryRef, path: &Path) -> Vec<Issue> {
         let runs = proof_runs_in(self.styles, para, None);
-        paragraph_issues(para, &runs, &self.options, true, is_list_item_in(self.styles, para))
+        let mut issues = paragraph_issues(para, &runs, &self.key.options, true, is_list_item_in(self.styles, para));
+        if !self.exceptions.is_empty() {
+            let key = ProofKey { story, ..self.key };
+            issues.retain(|issue| !ReviewExceptions::matches_at(self.exceptions, key, path, issue, &para.text));
+        }
+        issues
     }
 
     fn exact(&self, para: &Paragraph, id: &ProofIssueId) -> Option<Issue> {
-        self.check(para).into_iter().filter(|issue| id.matches(issue)).nth(id.occurrence)
+        self.check(para, self.key.story, &id.path).into_iter().filter(|issue| id.matches(issue)).nth(id.occurrence)
     }
 
     fn at(&self, para: &Paragraph, pos: &Pos, exact: Option<(usize, usize)>) -> Option<Issue> {
-        let issues = self.check(para);
+        let issues = self.check(para, pos.story, &pos.path);
         let index = exact
             .and_then(|range| issues.iter().position(|issue| (issue.start, issue.end) == range))
             .or_else(|| issues.iter().position(|issue| (issue.start..=issue.end).contains(&pos.off)))?;
@@ -373,7 +462,7 @@ fn find_next(s: &Session, selection: &Selection, wrap: bool) -> Option<(Selectio
         && let Some(para) = s.doc.para_at(caret)
     {
         let mut first = None;
-        for issue in checker.check(para) {
+        for issue in checker.check(para, caret.story, &caret.path) {
             if issue.start >= caret.off {
                 return Some(describe(&caret.path, para, &issue));
             }
@@ -387,7 +476,7 @@ fn find_next(s: &Session, selection: &Selection, wrap: bool) -> Option<(Selectio
     let after = from_caret.as_ref().map_or(&[][..], |_| caret.path.0.as_slice());
     let mut path = Path(Vec::new());
     let mut first_issue = |path: &Path, para: &'_ Paragraph| {
-        if let Some(issue) = checker.check(para).into_iter().next() {
+        if let Some(issue) = checker.check(para, caret.story, path).into_iter().next() {
             ControlFlow::Break(Some(describe(path, para, &issue)))
         } else {
             ControlFlow::Continue(())
@@ -420,7 +509,7 @@ fn issue_progress(s: &Session, target: &Selection) -> (Option<usize>, usize, boo
     let mut total = 0usize;
     let mut capped = false;
     let _ = visit_paragraphs(story, &mut Path::default(), &[], &|| None, &mut |path, para| {
-        for issue in checker.check(para) {
+        for issue in checker.check(para, target.drag.start.story, path) {
             total += 1;
             if index.is_none() && path == &target.drag.start.path && issue.start == target.drag.start.off && issue.end == target.drag.end.off {
                 index = Some(total);
@@ -529,7 +618,7 @@ pub(super) fn all_issues(s: &mut Session, _: &Value) -> CmdResult {
         let checker = Checker::new(s);
         let mut cache = HashMap::new();
         let _ = visit_paragraphs(body, &mut Path::default(), &[], &|| None, &mut |path, para| {
-            for issue in checker.check(para) {
+            for issue in checker.check(para, StoryRef::Body, path) {
                 let selected = issue_selection(StoryRef::Body, path, &issue);
                 results.push(describe_issue(para, &issue, &selected, Some(&mut cache)));
                 if results.len() == REPORT_LIMIT {

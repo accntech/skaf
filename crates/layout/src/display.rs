@@ -10,7 +10,9 @@ use units::{Rect, Spin};
 // External painters only depend on commands and public options.
 mod options;
 mod paint;
-pub use options::{BalloonMode, ChangeBar, CommentDisplay, DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions};
+pub use options::{
+    BalloonMode, ChangeBar, CommentDisplay, DeleteMark, DisplayOptions, FormattingMarks, InsertMark, MarkupOptions, SpellingException,
+};
 pub use paint::{PageDash, Paint, Stroke, paint_for};
 
 // Construct the page display list from placed content.

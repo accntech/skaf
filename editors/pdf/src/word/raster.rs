@@ -1,6 +1,11 @@
 //! Keep the immediately adjacent sheets warm without blocking the next scroll frame.
 use super::*;
-use skaf_docs::{doc::props::Rgb, layout::DocLayout, render};
+use skaf_docs::{
+    doc::props::Rgb,
+    layout::{DocLayout, display::SpellingException},
+    proofing::{spelling_display_exceptions, spelling_display_generation},
+    render,
+};
 use std::sync::Weak;
 
 const LINK_BLUE: Rgb = Rgb(0x05, 0x63, 0xc1);
@@ -40,6 +45,7 @@ pub(super) struct RasterBand {
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Key {
     revision: u64,
+    spelling_generation: u64,
     density: u32,
     header: bool,
     show_page_numbers: bool,
@@ -51,14 +57,26 @@ struct Key {
 impl Key {
     fn same_content(self, other: Self) -> bool {
         self.revision == other.revision
+            && self.spelling_generation == other.spelling_generation
             && self.header == other.header
             && self.show_page_numbers == other.show_page_numbers
             && self.markup == other.markup
             && self.marks == other.marks
     }
 
-    fn render(self, doc: &WordDocument, sheet: &skaf_docs::layout::Page) -> Option<RasterBand> {
+    fn current(self, session: &WordSession) -> bool {
+        session.rev() == self.revision
+            && spelling_display_generation(session) == self.spelling_generation
+    }
+
+    fn render(
+        self,
+        doc: &WordDocument,
+        sheet: &skaf_docs::layout::Page,
+        spelling_exceptions: Arc<[SpellingException]>,
+    ) -> Option<RasterBand> {
         let mut options = screen_options(self.markup, self.marks);
+        options.display.spelling_exceptions = spelling_exceptions;
         options.display.dim_header = !self.header && !self.show_page_numbers;
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
@@ -215,6 +233,7 @@ impl Words {
 #[derive(Clone, PartialEq, Eq)]
 struct ThumbRequest {
     revision: u64,
+    spelling_generation: u64,
     markup: bool,
     marks: bool,
     rows: Range<usize>,
@@ -244,6 +263,7 @@ impl WordTab {
         self.retain_thumbnails(rows.clone(), cx);
         let request = ThumbRequest {
             revision: self.session.rev(),
+            spelling_generation: spelling_display_generation(&self.session),
             markup: self.session.view.show_markup,
             marks: self.session.view.marks,
             rows,
@@ -262,7 +282,13 @@ impl WordTab {
             .clone()
             .filter(|i| {
                 self.thumbnails.get(i).is_none_or(|thumb| {
-                    thumb.key != (request.revision, request.marks, request.markup)
+                    thumb.key
+                        != (
+                            request.revision,
+                            request.spelling_generation,
+                            request.marks,
+                            request.markup,
+                        )
                 })
             })
             .collect();
@@ -270,6 +296,7 @@ impl WordTab {
             return;
         }
         let job = request.clone();
+        let spelling_exceptions = spelling_display_exceptions(&self.session);
         let layout = Arc::downgrade(layout);
         let replacing = !self.thumbnails.is_empty();
         let task = cx.spawn(async move |editor, cx| {
@@ -280,6 +307,7 @@ impl WordTab {
             }
             let current = |tab: &WordTab| {
                 tab.session.rev() == job.revision
+                    && spelling_display_generation(&tab.session) == job.spelling_generation
                     && tab.session.view.show_markup == job.markup
                     && tab.session.view.marks == job.marks
                     && tab
@@ -305,13 +333,15 @@ impl WordTab {
             };
             let ThumbRequest {
                 revision,
+                spelling_generation,
                 marks,
                 markup,
                 ..
             } = job;
             let images: Vec<_> = cx
                 .background_spawn(async move {
-                    let options = screen_options(markup, marks);
+                    let mut options = screen_options(markup, marks);
+                    options.display.spelling_exceptions = spelling_exceptions;
                     pending
                         .into_iter()
                         .filter_map(|i| {
@@ -328,7 +358,7 @@ impl WordTab {
                             Some((
                                 i,
                                 page::CachedPage {
-                                    key: (revision, marks, markup),
+                                    key: (revision, spelling_generation, marks, markup),
                                     image,
                                 },
                             ))
@@ -377,11 +407,13 @@ impl WordTab {
             self.rasters.retain(0..0, cx);
         }
         self.rasters.retain(keep.clone(), cx);
+        let spelling_exceptions = std::cell::OnceCell::new();
         for i in keep {
             let sheet = &layout.pages[i];
             let density = (self.stack.scale * backing).min(MAX_RASTER_SIDE / sheet.w.max(1.));
             let base_key = Key {
                 revision: self.session.rev(),
+                spelling_generation: spelling_display_generation(&self.session),
                 density: density.to_bits(),
                 header: self.session.in_header_footer(),
                 show_page_numbers: self.inspector && self.panel == super::DocsPanel::Numbers,
@@ -449,9 +481,12 @@ impl WordTab {
                 {
                     continue;
                 }
+                let exceptions = spelling_exceptions
+                    .get_or_init(|| spelling_display_exceptions(&self.session))
+                    .clone();
                 if on_screen && !background {
                     // Opening a document or typing must paint the new text immediately.
-                    let band = key.render(doc, sheet);
+                    let band = key.render(doc, sheet, exceptions);
                     self.rasters.replace(slot, key, band, cx);
                     continue;
                 }
@@ -480,18 +515,20 @@ impl WordTab {
                     };
                     let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
                         let tab = editor.words.tabs.get(&id)?;
-                        (tab.session.rev() == key.revision).then(|| tab.session.doc.clone())
+                        key.current(&tab.session).then(|| tab.session.doc.clone())
                     }) else {
                         return;
                     };
                     let band = cx
-                        .background_spawn(async move { key.render(&doc, &layout.pages[i]) })
+                        .background_spawn(
+                            async move { key.render(&doc, &layout.pages[i], exceptions) },
+                        )
                         .await;
                     let _ = editor.update(cx, |editor, cx| {
                         let Some(tab) = editor.words.tabs.get_mut(&id) else {
                             return;
                         };
-                        if tab.session.rev() == key.revision
+                        if key.current(&tab.session)
                             && tab
                                 .rasters
                                 .pending

@@ -62,6 +62,7 @@ pub struct Session {
     made_rev: u64,
     rev: u64,
     document_id: u64,
+    pub(crate) proof_review: crate::cmd::review::proofing::ReviewExceptions,
     /// Formatting to apply when the user next types.
     pub pending: Option<CharProps>,
     /// Only use Backspace-carried formatting at this exact caret.
