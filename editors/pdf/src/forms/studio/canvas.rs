@@ -124,7 +124,7 @@ impl Editor {
         cx.notify();
     }
 
-    pub(crate) fn studio_up(&mut self, ev: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn studio_up(&mut self, ev: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Self>) {
         self.studio_move(ev.position, cx);
         let Some(drag) = self.studio.drag.take() else {
             return;
@@ -152,7 +152,7 @@ impl Editor {
             self.studio_move_widget(rect, cx)
         };
         if let Err(error) = result {
-            self.error(error, w, cx);
+            self.notice_error(error, cx);
         }
     }
 
@@ -273,7 +273,7 @@ impl Editor {
         }
         if matches!(key, "enter" | "return") && self.studio.placing.is_some() {
             if let Err(error) = self.studio_place_center(cx) {
-                self.error(error, w, cx);
+                self.notice_error(error, cx);
             }
             w.prevent_default();
             cx.stop_propagation();
@@ -307,7 +307,7 @@ impl Editor {
             && let Err(err) =
                 self.studio_move_widget(crate::geometry::view_to_user(info, moved), cx)
         {
-            self.error(err, w, cx);
+            self.notice_error(err, cx);
         }
         w.prevent_default();
         cx.stop_propagation();

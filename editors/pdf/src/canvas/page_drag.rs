@@ -229,7 +229,7 @@ impl Editor {
                 }
             }
             Ok(_) => {}
-            Err(err) => self.error(err, window, cx),
+            Err(err) => self.notice_error(err, cx),
         }
         if grid {
             self.sync_organizer_range(window, cx);

@@ -470,7 +470,7 @@ impl Editor {
         let result = match result {
             Ok(value) => value,
             Err(e) => {
-                self.error(e, w, cx);
+                self.word_error(e, cx);
                 return;
             }
         };

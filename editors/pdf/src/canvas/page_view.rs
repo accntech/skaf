@@ -131,14 +131,14 @@ impl Editor {
         .selected(auto_hide)
     }
 
-    fn set_page_toolbar_auto_hide(&mut self, value: bool, w: &mut Window, cx: &mut Context<Self>) {
+    fn set_page_toolbar_auto_hide(&mut self, value: bool, _w: &mut Window, cx: &mut Context<Self>) {
         if self.prefs.reading.auto_hide_page_toolbar == value {
             return;
         }
         let mut prefs = self.prefs.clone();
         prefs.reading.auto_hide_page_toolbar = value;
         if let Err(error) = prefs.persist() {
-            self.error(error, w, cx);
+            self.notice_error(error, cx);
             return;
         }
         self.prefs = prefs;

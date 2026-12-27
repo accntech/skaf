@@ -93,7 +93,7 @@ impl Editor {
         };
         let mut look = previous.clone();
         if let Err(error) = look.edit(command, params) {
-            self.error(error, w, cx);
+            self.word_error(error, cx);
             return true;
         }
         if look == previous {
@@ -221,7 +221,7 @@ impl Editor {
                     self.error(error, w, cx);
                 }
             }
-            Err(error) => self.error(error, w, cx),
+            Err(error) => self.word_error(error, cx),
         }
         false
     }

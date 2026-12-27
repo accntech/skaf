@@ -58,6 +58,51 @@ impl Editor {
             self.show(Form::Error(error), window, cx);
         }
     }
+
+    pub(super) fn notice_error(&mut self, error: impl std::fmt::Display, cx: &mut Context<Self>) {
+        let message = recovery(sentence_case(error.to_string()));
+        if let Some(dialog) = &mut self.dialog {
+            dialog.error = Some(message);
+            cx.notify();
+        } else {
+            self.message(message, cx);
+        }
+    }
+
+    pub(super) fn word_error(&mut self, error: skaf_docs::CmdError, cx: &mut Context<Self>) {
+        self.notice_error(word_error_message(error), cx);
+    }
+}
+
+fn word_error_message(error: skaf_docs::CmdError) -> String {
+    let message = match error {
+        skaf_docs::CmdError::Failed(message) | skaf_docs::CmdError::Params(message) => message,
+        skaf_docs::CmdError::ClipboardEmpty => return "The clipboard is empty.".into(),
+        skaf_docs::CmdError::Disabled(message) => strip_command_prefix(message),
+        skaf_docs::CmdError::Unknown(id) => return format!("Unknown action `{id}`."),
+    };
+    sentence_case(message)
+}
+
+fn strip_command_prefix(message: String) -> String {
+    if let Some((prefix, rest)) = message.split_once(": ")
+        && prefix.contains('.')
+        && prefix
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return rest.to_owned();
+    }
+    message
+}
+
+fn sentence_case(mut message: String) -> String {
+    if let Some(first) = message.as_bytes().first()
+        && first.is_ascii_lowercase()
+    {
+        message[..1].make_ascii_uppercase();
+    }
+    message
 }
 
 fn recovery(reason: String) -> String {
@@ -92,4 +137,29 @@ fn recovery(reason: String) -> String {
         return reason;
     };
     format!("{hint}\n{reason}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::word_error_message;
+
+    #[test]
+    fn word_error_messages_omit_internal_prefixes() {
+        assert_eq!(
+            word_error_message(skaf_docs::CmdError::Params(
+                "This page number is part of a complex header or footer.".into()
+            )),
+            "This page number is part of a complex header or footer."
+        );
+        assert_eq!(
+            word_error_message(skaf_docs::CmdError::Disabled(
+                "edit.spike: nothing is selected".into()
+            )),
+            "Nothing is selected"
+        );
+        assert_eq!(
+            word_error_message(skaf_docs::CmdError::ClipboardEmpty),
+            "The clipboard is empty."
+        );
+    }
 }

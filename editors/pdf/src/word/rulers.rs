@@ -970,13 +970,13 @@ fn horizontal(
                 menu = menu.item(
                     PopupMenuItem::new(name)
                         .checked((unit - points).abs() < 0.001)
-                        .on_click(move |_, w, cx| {
+                        .on_click(move |_, _, cx| {
                             let _ = editor.update(cx, |editor, cx| {
                                 let Some(tab) = editor.word_mut() else { return };
                                 if let Err(error) =
                                     tab.session.run("file.options", &json!({"units":key}))
                                 {
-                                    editor.error(error, w, cx);
+                                    editor.word_error(error, cx);
                                 }
                                 cx.notify();
                             });

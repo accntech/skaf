@@ -434,7 +434,7 @@ impl Editor {
                         self.preview.annotated(page, None);
                         self.refresh_mark(&drag, w, cx);
                     }
-                    Err(e) => self.error(e, w, cx),
+                    Err(e) => self.notice_error(e, cx),
                 }
             }
         }
@@ -470,7 +470,7 @@ impl Editor {
             target.generation = doc.edit_generation();
             if target.index != index || target.page != page {
                 if !changed && let Err(e) = self.format_existing(page, index, w, cx) {
-                    self.error(e, w, cx);
+                    self.notice_error(e, cx);
                 }
                 return;
             }

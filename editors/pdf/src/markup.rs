@@ -337,7 +337,7 @@ impl Editor {
             && let Err(error) = self.apply_markup(false, w, cx)
         {
             self.restore_markup_inputs(w, cx);
-            self.error(error, w, cx);
+            self.notice_error(error, cx);
         }
     }
 

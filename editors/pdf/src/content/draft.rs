@@ -354,7 +354,7 @@ impl Editor {
         };
         match self.apply_canvas_deletion(edit, message, cx) {
             Ok(()) => self.open_next(w, cx),
-            Err(error) => self.error(error, w, cx),
+            Err(error) => self.notice_error(error, cx),
         }
         true
     }

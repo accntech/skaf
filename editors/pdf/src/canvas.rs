@@ -546,7 +546,7 @@ impl Editor {
             String::new()
         };
         if let Err(e) = self.annotate(shape, contents, Some(mark), cx) {
-            self.error(e, w, cx);
+            self.notice_error(e, cx);
         }
         cx.notify();
     }

@@ -400,7 +400,7 @@ impl Editor {
     fn move_component_selection(
         &mut self,
         delta: [f64; 2],
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if delta == [0.; 2] {
@@ -456,7 +456,7 @@ impl Editor {
                 };
                 self.prepare_content_targets(cx);
             }
-            Err(error) => self.error(error, w, cx),
+            Err(error) => self.notice_error(error, cx),
         }
         cx.notify();
     }
@@ -488,7 +488,7 @@ impl Editor {
 
     pub(crate) fn delete_component_selection(
         &mut self,
-        w: &mut Window,
+        _w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.tool == Tool::Move
@@ -512,7 +512,7 @@ impl Editor {
             targets,
         };
         if let Err(error) = self.apply_canvas_deletion(edit, "Selection deleted", cx) {
-            self.error(error, w, cx);
+            self.notice_error(error, cx);
         }
         true
     }

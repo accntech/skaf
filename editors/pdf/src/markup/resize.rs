@@ -126,7 +126,7 @@ impl Editor {
         }
         if let Err(error) = self.apply_markup(true, w, cx) {
             self.restore_markup_inputs(w, cx);
-            self.error(error, w, cx);
+            self.notice_error(error, cx);
             return false;
         }
         // Normalize equivalent input, such as 18.0 for an unchanged 18-point size.

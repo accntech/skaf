@@ -326,7 +326,7 @@ impl Editor {
                 && let Some(index) = self.next_eligible_field(None, backwards)
             {
                 if let Err(err) = self.enter_field(index, false, w, cx) {
-                    self.error(err, w, cx);
+                    self.notice_error(err, cx);
                 }
                 w.prevent_default();
                 cx.stop_propagation();
