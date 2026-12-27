@@ -23,7 +23,7 @@ pub fn specs() -> Vec<CommandSpec> {
     });
     vec![
         view.key("Alt+F9").params(r#"{"value"?: bool}"#).pure(),
-        CommandSpec::new("fields.toggleCode", "Switch field code view", PARTS, |s, _| modify(s, Change::Toggle)).key("Shift+F9"),
+        CommandSpec::new("fields.toggleCode", "Switch field code view", PARTS, toggle).key("Shift+F9").params(r#"{"at"?: Pos} Toggle one inline field or the selected fields."#),
         CommandSpec::new("fields.setCode", "Edit field instruction", PARTS, edit).params(r#"{"code": string}"#),
         CommandSpec::new("fields.unlink", "Convert field to text", PARTS, unlink).key("Mod+Shift+F9"),
         CommandSpec::new("fields.lock", "Lock selected fields", PARTS, |s, _| modify(s, Change::Lock(true))).key("Mod+F11"),
@@ -238,8 +238,13 @@ enum Change<'a> {
 }
 
 fn modify(s: &mut Session, change: Change<'_>) -> CmdResult {
+    let fields = selected(s);
+    apply_change(s, change, fields)
+}
+
+fn apply_change(s: &mut Session, change: Change<'_>, fields: Vec<FieldAt>) -> CmdResult {
     let mut applied = 0;
-    for item in selected(s) {
+    for item in fields {
         if matches!(change, Change::Result) && !item.code_visible() {
             continue;
         }
@@ -275,6 +280,23 @@ fn modify(s: &mut Session, change: Change<'_>) -> CmdResult {
         Change::Lock(state) => Ok(json!({"locked":state,"fields":applied})),
         _ => Ok(json!({"fields":applied})),
     }
+}
+
+fn toggle(s: &mut Session, args: &Value) -> CmdResult {
+    let Some(raw) = args.get("at") else { return modify(s, Change::Toggle) };
+    let at = super::parse_pos(raw).ok_or_else(|| CmdError::Params("Specify the field position in `at`.".into()))?;
+    let item = inline_at(s, &at).ok_or_else(|| CmdError::Failed(MISSING_FIELD.into()))?;
+    super::controls::check_edit(s, &item.at, &item.after())?;
+    apply_change(s, Change::Toggle, vec![item])
+}
+
+pub(super) fn inline_at(s: &Session, at: &Pos) -> Option<FieldAt> {
+    FieldAt::inline(at.clone(), s.doc.para_at(at)?.object_at(at.off)?).map(FieldAt::owned)
+}
+
+pub(super) fn show_result_at(s: &mut Session, at: &Pos) -> Result<(), CmdError> {
+    let fields = inline_at(s, at).into_iter().collect();
+    apply_change(s, Change::Result, fields).map(drop)
 }
 
 pub fn show_results(s: &mut Session) -> Result<(), CmdError> {

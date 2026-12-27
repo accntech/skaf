@@ -14,6 +14,10 @@ pub use index::{format_changes, has_format_changes, move_changes};
 pub use options::tracking_json;
 pub(super) use resolve::{resolve_all_then, resolve_sel_then};
 
+pub fn inline_change_at(session: &Session, at: &Pos) -> bool {
+    resolve::inline_change_at(session, at)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ChangeSummary {
     pub kind_label: &'static str,

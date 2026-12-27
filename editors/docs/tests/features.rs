@@ -225,6 +225,117 @@ fn letter_merge_keeps_recipients_out_of_the_template() -> Result<()> {
 }
 
 #[test]
+fn autofill_matches_fields_previews_and_creates_only_selected_rows() -> Result<()> {
+    use skaf_docs::mail::{self, AutofillSource};
+    use std::collections::HashMap;
+
+    let dir = tempfile::tempdir()?;
+    let csv = dir.path().join("invoices.csv");
+    fs::write(
+        &csv,
+        "Customer_Name,Balance,Previous balance\nMara,8400,10\nSam,,20\nAri,4300,30\n",
+    )?;
+    let AutofillSource::Data {
+        merge: source,
+        sheet: None,
+    } = mail::read_autofill_source(&csv, None)?
+    else {
+        panic!("a CSV imports directly without a sheet picker");
+    };
+
+    let mut template = Session::new(Document::new());
+    assert!(!mail::autofill_has_fields(&template));
+    template.run("mailings.insertField", &json!({"field":"Customer Name"}))?;
+    template.run("caret.docEnd", &json!({}))?;
+    template.run("text.insert", &json!({"text":" owes "}))?;
+    template.run("caret.docEnd", &json!({}))?;
+    template.run("mailings.insertField", &json!({"field":"Amount due"}))?;
+    let original = template.doc.plain_text(StoryRef::Body);
+    let revision = template.rev();
+    let fields = mail::autofill_fields(&template);
+    assert!(mail::autofill_has_fields(&template));
+    assert_eq!(fields, ["Customer Name", "Amount due"]);
+    assert_eq!(
+        mail::autofill_missing_rows(&fields, &source, &HashMap::new()),
+        [true; 3]
+    );
+
+    let matches = HashMap::from([("Amount due".to_owned(), 1)]);
+    assert_eq!(
+        mail::autofill_missing_rows(&fields, &source, &matches),
+        [false, true, false]
+    );
+    assert!(
+        mail::create_autofill_documents(&template, &source, &matches, &[true, true, true]).is_err()
+    );
+    let preview = mail::autofill_preview_document(&template, &source, &matches, 2)?;
+    assert_eq!(preview.plain_text(StoryRef::Body), "Ari owes 4300");
+
+    let (result, created) =
+        mail::create_autofill_documents(&template, &source, &matches, &[true, false, true])?;
+    assert_eq!(created, 2);
+    let output = result.plain_text(StoryRef::Body);
+    assert!(output.contains("Mara owes 8400"));
+    assert!(output.contains("Ari owes 4300"));
+    assert!(!output.contains("Sam"));
+    assert_eq!(template.doc.plain_text(StoryRef::Body), original);
+    assert_eq!(template.rev(), revision);
+
+    template.run("caret.docEnd", &json!({}))?;
+    template.run("text.insert", &json!({"text":" · Row "}))?;
+    template.run("mailings.rules", &json!({"rule":"MERGEREC"}))?;
+    let preview = mail::autofill_preview_document(&template, &source, &matches, 2)?;
+    assert_eq!(preview.plain_text(StoryRef::Body), "Ari owes 4300 · Row 3");
+    Ok(())
+}
+
+#[test]
+fn autofill_loads_only_the_selected_workbook_sheet() -> Result<()> {
+    use skaf_docs::mail::{AutofillSource, read_autofill_source};
+    use std::io::Write;
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("invoices.xlsx");
+    let mut package = zip::ZipWriter::new(fs::File::create(&path)?);
+    let parts = [
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="December" r:id="dec"/><sheet name="January" r:id="jan"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="dec" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="jan" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet><sheetData><row><c t="str"><v>Name</v></c></row><row><c t="str"><v>Riley</v></c></row></sheetData></worksheet>"#,
+        ),
+        (
+            "xl/worksheets/sheet2.xml",
+            r#"<worksheet><sheetData><row><c t="str"><v>Name</v></c></row><row><c t="str"><v>Mara</v></c></row></sheetData></worksheet>"#,
+        ),
+    ];
+    for (name, content) in parts {
+        package.start_file(name, zip::write::SimpleFileOptions::default())?;
+        package.write_all(content.as_bytes())?;
+    }
+    package.finish()?;
+
+    let AutofillSource::Sheets(sheets) = read_autofill_source(&path, None)? else {
+        panic!("a workbook with two sheets should ask which sheet to load");
+    };
+    assert_eq!(sheets, ["December", "January"]);
+    let AutofillSource::Data { merge, sheet } = read_autofill_source(&path, Some(1))? else {
+        panic!("a selected sheet should import directly");
+    };
+    assert_eq!(sheet.as_deref(), Some("January"));
+    assert_eq!(merge.headers, ["Name"]);
+    assert_eq!(merge.rows, [["Mara"]]);
+    assert!(read_autofill_source(&path, Some(2)).is_err());
+    Ok(())
+}
+
+#[test]
 fn mixed_scripts_and_font_choices_survive_edit_and_reopen() -> Result<()> {
     let directory = tempfile::tempdir()?;
     for (index, (font, text)) in [

@@ -65,7 +65,8 @@ pub fn specs() -> Vec<CommandSpec> {
         Command::new("table.deleteRow", "Remove row", DELETE, del_row),
         Command::new("table.deleteColumn", "Remove column", DELETE, del_col),
         Command::new("table.deleteTable", "Remove entire table", DELETE, del_table),
-        Command::new("table.deleteCells", "Remove selected cells", DELETE, delete_cell),
+        Command::new("table.deleteCells", "Remove selected cells", DELETE, delete_cell)
+            .params(r#"{"selection"?: bool} Remove all selected cells when true, shifting the remaining cells left. Otherwise remove only the active cell."#),
         Command::new("table.merge", "Combine cells", MERGE_AND_SPLIT, merge),
         Command::new("table.split", "Divide cells", MERGE_AND_SPLIT, split)
             .params(r#"{"columns"?: n (2), "rows"?: n (1), "mergeFirst"?: bool (combine multiple selected cells before splitting)}"#),
@@ -122,9 +123,43 @@ fn select_current(session: &mut Session, current_row: bool, current_cell: bool) 
     select_cells(session, &table, scope)
 }
 
-fn delete_cell(session: &mut Session, _: &Value) -> CmdResult {
+fn delete_cell(session: &mut Session, request: &Value) -> CmdResult {
     let (address, row, column) = cell(session)?;
     let story = session.sel.drag.end.story;
+    if p::bool(request, "selection") == Some(true) {
+        let mut cells = selected_cells(session);
+        cells.sort_unstable();
+        cells.dedup();
+        let table = session
+            .doc
+            .table(story, &address)
+            .ok_or_else(|| CmdError::Failed("No table at the selection.".into()))?;
+        if cells.is_empty() {
+            return Err(CmdError::Failed("Select at least one table cell.".into()));
+        }
+        for group in cells.chunk_by(|left, right| left.0 == right.0) {
+            let (r, first) = group[0];
+            let Some(row) = table.rows.get(r).filter(|row| group.iter().all(|(_, c)| *c < row.cells.len())) else {
+                return Err(CmdError::Failed("The selected table cells are no longer available.".into()));
+            };
+            if group.len() >= row.cells.len() {
+                return Err(CmdError::Failed("Use Delete Rows to remove a whole row.".into()));
+            }
+            if row.cells.iter().skip(first).any(|cell| cell.props.vmerge != document::props::VMerge::None) {
+                return Err(CmdError::Failed("Split vertically merged cells before shifting cells left.".into()));
+            }
+        }
+        let prefixes: Vec<_> = cells.iter().map(|&(r, c)| cell_prefix(&address, r, c)).collect();
+        let ranges = text_spans(session, story, &prefixes);
+        if let Some(tracked) = guard_delete(session, &ranges)? {
+            return Ok(tracked);
+        }
+        let table = session.doc.table_mut(story, &address)?;
+        for (r, c) in cells.into_iter().rev() {
+            table.rows[r].cells.remove(c);
+        }
+        return fix_caret(session, &address, row, 0);
+    }
     // A row needs at least one cell after the edit.
     let removes_cell = session
         .doc

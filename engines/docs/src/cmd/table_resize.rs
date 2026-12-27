@@ -528,6 +528,29 @@ pub(crate) fn tables_on(layout: &DocLayout, doc: &Document, page: usize) -> Vec<
     page_tables(layout, doc, page).into_iter().map(|group| group.target).collect()
 }
 
+pub(crate) fn rendered_widths(session: &mut Session, story: StoryRef, path: &Path) -> Option<Vec<f32>> {
+    let layout = session.page_layout();
+    let page = layout.caret_on(&session.sel.drag.end, session.page_hint)?.page;
+    let page = layout.pages.get(page)?;
+    let table = session.doc.table(story, path)?;
+    let mut spacing = HashMap::new();
+    let cells: Vec<_> = page.items.iter().chain(&page.header).chain(&page.footer).filter_map(|item| {
+        let Placed::Cell { rect, story: owner, table: address, row, cell, .. } = item else { return None };
+        if *owner != story || address != path || rect.w <= 0. {
+            return None;
+        }
+        let gap = *spacing.entry(*row).or_insert_with(|| layout::cell_spacing(&session.doc, table, *row));
+        let rect = Rect::new(rect.x - gap / 2., rect.y, rect.w + gap, rect.h);
+        Some(DrawnCell { rect, row: *row, cell: *cell })
+    }).collect();
+    let (edges, _) = measure_geometry(table, &cells)?;
+    let mut widths: Vec<_> = edges.array_windows().map(|&[start, end]| distance_or_zero(start, end)).collect();
+    if table.props.bidi_visual {
+        widths.reverse();
+    }
+    (!widths.is_empty() && widths.iter().all(|width| *width > 0.)).then_some(widths)
+}
+
 #[derive(Default)]
 struct RowGeometry {
     visible_edges: u64,

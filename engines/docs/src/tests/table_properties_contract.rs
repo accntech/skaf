@@ -67,12 +67,89 @@ fn autofit_uses_the_columns_contents_and_propagates_the_result_to_layout() {
             let width = cmd::page::sect(&edit).text_width();
             assert!(used <= width + 0.5 && used > width - 1.);
             assert!(!table.props.fixed && table.props.width_pct.is_none());
-            assert_eq!(table.rows[0].cells[1].props.width, Some(after[1]));
+            assert_eq!(table.rows[0].cells[1].props.width, None);
         } else {
             assert!(after[0] < after[1] && after[1] < 100.);
         }
-        let expected = after[0];
-        assert!((cell_rect(&mut edit, 0, 0).w - expected).abs() < 0.5);
+        let first_width = cell_rect(&mut edit, 0, 0).w;
+        let second_width = cell_rect(&mut edit, 0, 1).w;
+        assert!(first_width < second_width);
+        if long {
+            let rendered = first_width + second_width + cell_rect(&mut edit, 0, 2).w;
+            assert!((rendered - cmd::page::sect(&edit).text_width()).abs() < 1.);
+        } else {
+            assert!(second_width < 100.);
+        }
+    }
+}
+
+#[test]
+fn contents_fit_follows_edits_after_reopening_and_fixed_freezes_the_result() {
+    let mut edit = s();
+    grid(&mut edit, 1, 2);
+    typing(&mut edit, "X");
+    run(&mut edit, "table.autofit", json!({"mode":"contents"}));
+    let doc = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
+    let mut edit = Session::new(doc);
+    let start = Pos::new(StoryRef::Body, Path(vec![0, 0, 0, 0]), 0);
+    run(&mut edit, "caret.set", json!({"pos":start}));
+    let short = cell_rect(&mut edit, 0, 0).w;
+    let extra = "A wider phrase with spaces ";
+    typing(&mut edit, extra);
+    assert!(cell_rect(&mut edit, 0, 0).w > short + 50.);
+    for _ in extra.chars() {
+        act(&mut edit, "text.backspace");
+    }
+    assert!((cell_rect(&mut edit, 0, 0).w - short).abs() < 0.5);
+    typing(&mut edit, "Another wider phrase ");
+    let live = cell_rect(&mut edit, 0, 0).w;
+    run(&mut edit, "table.autofit", json!({"mode":"fixed"}));
+    assert!((cell_rect(&mut edit, 0, 0).w - live).abs() < 0.5);
+    typing(&mut edit, extra);
+    assert!((cell_rect(&mut edit, 0, 0).w - live).abs() < 0.5);
+}
+
+#[test]
+fn window_fit_preserves_uneven_columns_and_fixed_clears_percent_sizing() {
+    let mut edit = s();
+    grid(&mut edit, 1, 2);
+    run(&mut edit, "table.columnWidth", json!({"width":80.}));
+    let before = first(&edit);
+    let share = before.grid[0] / before.total_width();
+    run(&mut edit, "table.autofit", json!({"mode":"window"}));
+    let available = cmd::page::sect(&edit).text_width();
+    let window = cell_rect(&mut edit, 0, 0).w;
+    assert!((window - available * share).abs() < 0.5);
+    assert!((window + cell_rect(&mut edit, 0, 1).w - available).abs() < 0.5);
+
+    let mut wider = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
+    wider.last_section.page_w += 72.;
+    let mut wider = Session::new(wider);
+    assert!((cell_rect(&mut wider, 0, 0).w - (available + 72.) * share).abs() < 0.5);
+
+    run(&mut edit, "table.autofit", json!({"mode":"fixed"}));
+    assert!(first(&edit).props.fixed);
+    assert_eq!(first(&edit).props.width_pct, None);
+    assert!((cell_rect(&mut edit, 0, 0).w - window).abs() < 0.5);
+    let mut doc = docx::read(&docx::write(&edit.doc).unwrap()).unwrap();
+    doc.last_section.page_w += 72.;
+    let mut reopened = Session::new(doc);
+    assert!((cell_rect(&mut reopened, 0, 0).w - window).abs() < 0.5);
+}
+
+#[test]
+fn fixed_fit_keeps_the_rendered_widths_of_an_rtl_table_with_cell_spacing() {
+    let mut edit = s();
+    grid(&mut edit, 1, 2);
+    run(&mut edit, "table.columnWidth", json!({"width":90.}));
+    properties(&mut edit, json!({"rtl":true,"widthPct":80.}));
+    let story = edit.sel.drag.end.story;
+    let address = edit.sel.drag.end.path.cell().unwrap().0;
+    edit.doc.table_mut(story, &address).unwrap().props.cell_spacing = Some(12.);
+    let before = [cell_rect(&mut edit, 0, 0).w, cell_rect(&mut edit, 0, 1).w];
+    run(&mut edit, "table.autofit", json!({"mode":"fixed"}));
+    for (column, width) in before.into_iter().enumerate() {
+        assert!((cell_rect(&mut edit, 0, column).w - width).abs() < 0.5);
     }
 }
 

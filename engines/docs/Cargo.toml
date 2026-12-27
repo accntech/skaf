@@ -18,6 +18,7 @@ test-support = []
 [dependencies]
 units = { workspace = true, features = ["image"] }
 document.workspace = true
+skaf-search = { path = "../../crates/search" }
 font-store.workspace = true
 layout.workspace = true
 page-render.workspace = true

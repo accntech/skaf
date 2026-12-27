@@ -38,7 +38,7 @@ fn table_format(doc: &Document, story: StoryRef, path: &Path) -> Option<ParaProp
     Some(para)
 }
 
-fn resolved(doc: &Document, story: StoryRef, path: &Path, formatting: &ParaProps) -> ResolvedPara {
+pub(super) fn resolved(doc: &Document, story: StoryRef, path: &Path, formatting: &ParaProps) -> ResolvedPara {
     doc.styles.resolve_para_in(formatting, table_format(doc, story, path).as_ref())
 }
 
@@ -82,6 +82,10 @@ pub(super) fn cancel_line_spacing(session: &mut Session, before: bool, after: bo
 
 pub fn fmt(session: &mut Session, apply: &dyn Fn(&mut ParaProps)) -> CmdResult {
     let targets = selected_paths(session);
+    fmt_paths(session, targets, apply)
+}
+
+pub(super) fn fmt_paths(session: &mut Session, targets: Vec<Path>, apply: &dyn Fn(&mut ParaProps)) -> CmdResult {
     let story = session.sel.drag.end.story;
     targets.into_iter().try_for_each(|path| {
         session.doc.para_mut(story, &path).map(|paragraph| {

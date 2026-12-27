@@ -14,6 +14,28 @@ enum ImportMode {
 
 const NEW_FILENAME: &str = "Choose a new filename. The destination could not be created.";
 
+#[derive(Debug)]
+pub struct SaveAsRequired;
+
+impl std::fmt::Display for SaveAsRequired {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("This file requires Save As to preserve its original contents.")
+    }
+}
+
+impl std::error::Error for SaveAsRequired {}
+
+#[derive(Debug)]
+pub struct InvalidSaveExtension(&'static str);
+
+impl std::fmt::Display for InvalidSaveExtension {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for InvalidSaveExtension {}
+
 #[derive(Default)]
 pub struct Storage {
     path: Option<PathBuf>,
@@ -511,23 +533,23 @@ impl Storage {
                 "The document has changed. Only an unchanged copy of this Word package can be saved."
             );
         }
-        ensure!(raw_copy || package(&ext), "Choose a Word package (.docx).");
+        ensure!(
+            raw_copy || package(&ext),
+            InvalidSaveExtension("Choose a Word package (.docx).")
+        );
         ensure!(
             raw_copy || !self.copy_only,
             "Only an unchanged copy of this Word package can be saved."
         );
         ensure!(
             raw_copy || ext == "docx" || (ext == "dotx" && source_ext == "dotx"),
-            "Choose .docx, or .dotx when saving a copy of a Word template."
+            InvalidSaveExtension("Choose .docx, or .dotx when saving a copy of a Word template.")
         );
         if same {
             if raw_copy {
                 return self.check_source(path);
             }
-            ensure!(
-                self.can_overwrite(),
-                "This file requires Save As to preserve its original contents."
-            );
+            ensure!(self.can_overwrite(), SaveAsRequired);
         }
         let candidate = if raw_copy {
             self.original.clone()
@@ -583,7 +605,10 @@ impl Storage {
         doc: &Document,
         replacement: Option<SaveReplacement>,
     ) -> Result<()> {
-        ensure!(extension(path) == "pdf", "Choose a PDF filename.");
+        ensure!(
+            extension(path) == "pdf",
+            InvalidSaveExtension("Choose a PDF filename.")
+        );
         ensure!(!self.is_source(path), "Choose a separate PDF destination.");
         publish_selected(path, &self.pdf_bytes(doc)?, replacement)
     }

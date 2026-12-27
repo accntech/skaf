@@ -21,28 +21,55 @@ fn no_table() -> CmdError {
 
 pub(super) fn autofit(session: &mut Session, request: &Value) -> CmdResult {
     let (address, _, _) = cell(session)?;
+    let story = session.sel.drag.end.story;
     let available = crate::cmd::page::sect(session).text_width();
     match p::str(request, "mode") {
-        Some("fixed") => with_table(session, |table| table.props.fixed = true),
         Some("contents") => {
-            let table = session.doc.table(session.sel.drag.end.story, &address).ok_or_else(no_table)?;
+            let table = session.doc.table(story, &address).ok_or_else(no_table)?;
             let indent = table.props.indent.filter(|value| value.is_finite()).unwrap_or(0.).max(0.);
             let columns = layout::measure_table_columns(&session.doc, table);
             let widths = layout::autofit_widths(&columns, (available - indent).max(72.));
             with_table(session, |table| {
                 (table.props.fixed, table.props.width, table.props.width_pct) = (false, None, None);
-                table.grid.clear();
-                table.grid.extend(widths.iter().map(|width| width.max(6.)));
+                table.grid = widths.into_iter().map(|width| width.max(6.)).collect();
+                for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    (cell.props.width, cell.props.width_pct) = (None, None);
+                }
+            })
+        }
+        mode => {
+            let fixed = mode == Some("fixed");
+            let table = session.doc.table(story, &address).ok_or_else(no_table)?;
+            if fixed && table.props.fixed && table.props.width_pct.is_none()
+                && table.rows.iter().flat_map(|row| &row.cells).all(|cell| cell.props.width_pct.is_none())
+            {
+                return sel_result(session);
+            }
+            let widths = crate::cmd::table_resize::rendered_widths(session, story, &address);
+            with_table(session, |table| {
+                if let Some(widths) = widths {
+                    table.grid = widths;
+                } else if let Some(width) = table.props.width_pct.map(|pct| available * pct / 100.).or(table.props.width) {
+                    scale_grid(table, width);
+                }
+                if !fixed {
+                    scale_grid(table, available);
+                }
+                (table.props.fixed, table.props.width, table.props.width_pct) = (fixed, None, (!fixed).then_some(100.));
+                for cell in table.rows.iter_mut().flat_map(|row| &mut row.cells) {
+                    cell.props.width_pct = None;
+                }
                 sync_cell_widths(table);
             })
         }
-        _ => with_table(session, |table| {
-            table.props.fixed = false;
-            table.props.width_pct = Some(100.);
-            let points = available / table.grid.len().max(1) as f32;
-            table.grid.fill(points);
-            sync_cell_widths(table);
-        }),
+    }
+}
+
+fn scale_grid(table: &mut Table, width: f32) {
+    let total = table.total_width();
+    if total.is_finite() && total > 0. && width.is_finite() && width > 0. {
+        let factor = width / total;
+        table.grid.iter_mut().for_each(|column| *column *= factor);
     }
 }
 

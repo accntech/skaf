@@ -71,7 +71,7 @@ pub fn specs() -> Vec<CommandSpec> {
         Command::new("para.removeHanging", "Reduce Hanging Indent", SETTINGS, |s, _| hanging(s, false))
         .key("Mod+Shift+T"),
         Command::new("para.indents", "Indents", LAYOUT, set_indents)
-        .params(r#"{"left"?: pt, "right"?: pt, "firstLine"?: pt (enter a negative value for a hanging indent)}"#),
+        .params(r#"{"left"?: pt, "right"?: pt, "firstLine"?: pt (negative for a hanging indent), "list"?: {"num": integer, "level": 0-8} (apply to matching list items in the active story)}"#),
         Command::new("para.lineSpacing", "Spacing Within and Between Paragraphs", HOME, line_spacing)
             .params(r#"{"value": number (factor applied to line height) } | {"atLeast": pt} | {"exactly": pt}"#),
         Command::new("para.single", "Single Spacing", LINE_SPACING, |s, _| set_line_spacing(s, LineSpacing::Multiple(1.0))).key("Mod+1"),
@@ -210,14 +210,30 @@ fn hanging(session: &mut Session, increase: bool) -> CmdResult {
 
 fn set_indents(session: &mut Session, request: &Value) -> CmdResult {
     let sizes = ["left", "right", "firstLine"].map(|key| p::f32(request, key).map(|points| points.clamp(-1584., 1584.)));
-    fmt(session, &|props| {
+    let apply = |props: &mut ParaProps| {
         let slots = [&mut props.indent_left, &mut props.indent_right, &mut props.indent_first];
         for (&value, dest) in sizes.iter().zip(slots) {
             *dest = value.or(*dest);
         }
         let [left, right, first] = sizes.map(|value| value.is_some());
         props.cancel_char_indents(left, right, first);
-    })
+    };
+    let Some(list) = request.get("list") else { return fmt(session, &apply) };
+    let list: NumRef = serde_json::from_value(list.clone()).map_err(|_| CmdError::Params("Choose a valid list and level.".into()))?;
+    if session.doc.numbering.level(list.num(), list.level()).is_none() {
+        return Err(CmdError::Params("Choose a valid list and level.".into()));
+    }
+    let story = session.story();
+    let doc = &session.doc;
+    let mut targets = Vec::new();
+    doc.visit_paragraphs(story, |route, paragraph| {
+        let path = document::Path(route.to_vec());
+        let numbering = paragraph.props.numbering.or_else(|| format::resolved(doc, story, &path, &paragraph.props).numbering);
+        if numbering == Some(list) {
+            targets.push(path);
+        }
+    });
+    format::fmt_paths(session, targets, &apply)
 }
 
 fn set_spacing(session: &mut Session, request: &Value) -> CmdResult {

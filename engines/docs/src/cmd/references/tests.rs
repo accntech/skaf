@@ -51,6 +51,27 @@ fn results(doc: &Document, story: StoryRef) -> Vec<String> {
 fn object(code: &str, cached: &str, locked: bool) -> InlineObject {
     InlineObject::Field { code: false, form: Default::default(), dirty: false, instr: code.into(), locked, result: cached.into() }
 }
+
+#[test]
+fn clicked_field_commands_change_only_the_targeted_field() {
+    let mut app = edit("Caption");
+    mark(&mut app, "Caption", "label");
+    let para = modify(&mut app.doc, 0);
+    let first = Pos::body(0, para.len());
+    append(para, object("REF label", "first old", false));
+    let second = Pos::body(0, para.len());
+    append(para, object("REF label", "second old", false));
+    app.sel = Selection::caret(first.clone());
+    let selection = app.sel.clone();
+
+    send(&mut app, "fields.toggleCode", json!({"at":second}));
+    assert!(!crate::cmd::fields::inline_at(&app, &first).unwrap().code_visible());
+    assert!(crate::cmd::fields::inline_at(&app, &second).unwrap().code_visible());
+    send(&mut app, "references.updateFields", json!({"at":second}));
+    assert_eq!(results(&app.doc, StoryRef::Body), ["first old", "Caption"]);
+    assert!(!crate::cmd::fields::inline_at(&app, &second).unwrap().code_visible());
+    assert_eq!(app.sel, selection);
+}
 fn append(p: &mut Paragraph, obj: InlineObject) {
     p.insert_object(p.len(), obj, &CharProps::default()).unwrap();
 }

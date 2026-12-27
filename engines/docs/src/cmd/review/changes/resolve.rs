@@ -490,6 +490,14 @@ fn revision_span(para: &Paragraph, byte: usize) -> Option<Range<usize>> {
     }
     open.map(|(_, span)| span)
 }
+
+pub(crate) fn inline_change_at(session: &Session, at: &Pos) -> bool {
+    session.doc.para_at(at).is_some_and(|para| {
+        revision_span(para, at.off).is_some()
+            || (at.off == para.len() && (tracked(&para.mark) || tracked_section(para)))
+            || tracked_paragraph(para)
+    })
+}
 pub(in crate::cmd::review) fn resolve_sel_then(editor: &mut Session, args: &Value, accept: bool) -> CmdResult {
     let advance = p::bool(args, "next").unwrap_or(false);
     if let Some(target) = editor.review_target.take().filter(|target| target.active(editor))

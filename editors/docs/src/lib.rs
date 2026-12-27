@@ -47,16 +47,16 @@ pub use skaf_docs_engine::{
         paste,
         review::{
             ChangeSummary, change_summary, comment_anchor_ranges, comment_list,
-            comment_range_at_caret, discussion_root, local_display_date, proofing,
+            comment_range_at_caret, discussion_root, inline_change_at, local_display_date, proofing,
         },
         table::selected_cells,
         table_draw, table_mouse, table_resize,
         tools::plain_autocorrect,
     },
-    doc, layout, paper_name, parse_measure, render,
+    custom_dict::load_custom_dictionary, doc, layout, paper_name, parse_measure, render,
 };
 use skaf_docs_engine::{CommandSpec, Registry};
-pub use storage::{SaveReplacement, Storage};
+pub use storage::{InvalidSaveExtension, SaveAsRequired, SaveReplacement, Storage};
 pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,
     draw::preview as table_stroke,

@@ -82,7 +82,7 @@ impl Columns {
     }
 }
 
-pub(super) fn field_column(headers: &[String], name: &str) -> Option<usize> {
+pub fn field_column(headers: &[String], name: &str) -> Option<usize> {
     // Single-name lookups avoid allocating a full index.
     if let Some(index) = headers.iter().position(|header| header.eq_ignore_ascii_case(name)) {
         return Some(index);
@@ -298,7 +298,7 @@ fn header_parts(doc: &Document) -> impl Iterator<Item = (u32, &Part)> {
     doc.parts.iter().filter_map(|(&id, part)| matches!(part.kind, PartKind::Header | PartKind::Footer).then_some((id, part)))
 }
 
-pub(super) fn merge_fields(doc: &Document) -> Vec<String> {
+pub fn merge_fields(doc: &Document) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
     for story in merge_stories(doc) {
@@ -314,6 +314,10 @@ pub(super) fn merge_fields(doc: &Document) -> Vec<String> {
         }
     }
     names
+}
+
+pub fn has_merge_fields(doc: &Document) -> bool {
+    has_fields(&doc.body, 0) || header_parts(doc).any(|(_, part)| has_fields(&part.blocks, 0))
 }
 
 pub(super) fn update_after_recipient_change(editor: &mut Session) {

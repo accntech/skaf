@@ -199,7 +199,7 @@ struct Context {
 }
 
 impl Context {
-    fn prepare(&mut self, editor: &mut Session, stories: impl Iterator<Item = StoryRef>) -> Vec<(StoryRef, Path)> {
+    fn prepare(&mut self, editor: &mut Session, stories: impl Iterator<Item = StoryRef>, only: Option<&Pos>) -> Vec<(StoryRef, Path)> {
         let mut work = Vec::new();
         self.wording = relative::Wording::for_locale(crate::locale::system_locale());
         let mut relative = false;
@@ -208,10 +208,19 @@ impl Context {
         for story in stories {
             editor.doc.visit_paragraphs(story, |route, para| {
                 let mut needed = false;
-                for item in &para.objects {
-                    let InlineObject::Field { instr, locked, .. } = item else { continue };
+                let mut inspect = |item: &InlineObject, off: usize| {
+                    let InlineObject::Field { instr, locked, .. } = item else { return };
+                    let field = field_name(instr);
+                    if let Some(at) = only {
+                        if field == "SET" && !locked && (route, off) < (&at.path.0[..], at.off) {
+                            assign(&mut self.current, instr);
+                        }
+                        if field != "SET" && (route, off) != (&at.path.0[..], at.off) {
+                            return;
+                        }
+                    }
                     needed |= !*locked;
-                    match field_name(instr).as_str() {
+                    match field.as_str() {
                         "SET" => assign(&mut self.forward, instr),
                         "REF" if !locked => need_marks = true,
                         "PAGEREF" if !locked => {
@@ -220,8 +229,17 @@ impl Context {
                         }
                         _ => {}
                     }
+                };
+                if only.is_some() {
+                    for (off, item) in para.objects_with_offsets() {
+                        inspect(item, off);
+                    }
+                } else {
+                    for item in &para.objects {
+                        inspect(item, 0);
+                    }
                 }
-                if needed {
+                if only.is_none() && needed {
                     work.push((story, Path(route.to_vec())));
                 }
             });
@@ -338,13 +356,16 @@ impl Context {
         Some(properties::text_result(code, text))
     }
 
-    fn paragraph(&mut self, editor: &Session, story: StoryRef, path: &Path, core: &mut CoreProps) -> Vec<Update> {
+    fn paragraph(&mut self, editor: &Session, story: StoryRef, path: &Path, core: &mut CoreProps, only: Option<usize>) -> Vec<Update> {
         let doc = &editor.doc;
         let mut changes = Vec::new();
         let Some(row) = doc.para(story, path) else { return changes };
         let mut words = None;
         let mut chars = None;
         for (slot, (byte, obj)) in row.objects_with_offsets().enumerate() {
+            if only.is_some_and(|at| at != byte) {
+                continue;
+            }
             let InlineObject::Field { instr, result, locked: false, .. } = obj else { continue };
             let kind = field_name(instr);
             let text = |s| properties::text_result(instr, s);
@@ -407,6 +428,36 @@ impl Context {
 pub fn update_fields(editor: &mut Session) -> Result<(), CmdError> {
     update_fields_in(editor, false)
 }
+
+pub(super) fn update_field_at(editor: &mut Session, at: &Pos) -> Result<(), CmdError> {
+    let item = crate::cmd::fields::inline_at(editor, at).ok_or_else(|| CmdError::Failed("The field no longer exists.".into()))?;
+    if item.locked() {
+        return Err(CmdError::Failed("Unlock this field before updating it.".into()));
+    }
+    let mut end = at.clone();
+    end.off = end.off.saturating_add(document::para::OBJ.len_utf8());
+    crate::cmd::controls::check_edit(editor, at, &end)?;
+    let mut props = editor.doc.core.clone();
+    let changes = match field_name(&item.instr).as_str() {
+        kind @ ("SEQ" | "STYLEREF") => {
+            let slot = editor.doc.para_at(at).and_then(|para| para.objects_with_offsets().position(|(off, _)| off == at.off));
+            let mut changes = if kind == "SEQ" { sequences::numbers(&editor.doc) } else { sequences::styles(&editor.doc) };
+            changes.retain(|update| update.story == at.story && update.path == at.path && Some(update.slot) == slot);
+            changes
+        }
+        _ => {
+            let mut context = Context::default();
+            context.prepare(editor, std::iter::once(at.story), Some(at));
+            context.paragraph(editor, at.story, &at.path, &mut props, Some(at.off))
+        }
+    };
+    if props != editor.doc.core {
+        editor.doc.core = props;
+    }
+    apply(&mut editor.doc, changes, true)?;
+    crate::cmd::fields::show_result_at(editor, at)
+}
+
 pub fn update_fields_in(editor: &mut Session, all: bool) -> Result<(), CmdError> {
     let active = editor.sel.drag.end.story;
     let body = all || active == StoryRef::Body;
@@ -416,10 +467,10 @@ pub fn update_fields_in(editor: &mut Session, all: bool) -> Result<(), CmdError>
     editor.touch();
     let mut context = Context::default();
     let parts = editor.doc.parts.keys().copied().map(StoryRef::part).filter(|_| all).collect::<Vec<_>>();
-    let jobs = context.prepare(editor, std::iter::once(if all { StoryRef::Body } else { active }).chain(parts));
+    let jobs = context.prepare(editor, std::iter::once(if all { StoryRef::Body } else { active }).chain(parts), None);
     let mut props = editor.doc.core.clone();
     for (story, path) in jobs {
-        let changes = context.paragraph(editor, story, &path, &mut props);
+        let changes = context.paragraph(editor, story, &path, &mut props, None);
         if props != editor.doc.core {
             editor.doc.core.clone_from(&props);
         }

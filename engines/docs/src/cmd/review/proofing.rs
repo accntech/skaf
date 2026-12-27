@@ -85,9 +85,15 @@ impl ReviewExceptions {
     }
 }
 
-/// An independent revision for caches of the on-screen proofing marks.
-pub fn spelling_display_generation(s: &Session) -> u64 {
-    s.proof_review.generation
+/// Versions of the dictionary and review exceptions used to paint spelling marks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SpellingDisplayGeneration {
+    dictionary: u64,
+    review: u64,
+}
+
+pub fn spelling_display_generation(s: &Session) -> SpellingDisplayGeneration {
+    SpellingDisplayGeneration { dictionary: proof::dictionary_generation(), review: s.proof_review.generation }
 }
 
 /// Active spelling exceptions for one screen render.
@@ -635,14 +641,14 @@ pub(super) fn suggestions(s: &mut Session, v: &Value) -> CmdResult {
     let explicit = v.get("pos").and_then(crate::cmd::parse_pos);
     let pos = explicit.as_ref().unwrap_or(&s.sel.drag.end);
     let exact = if explicit.is_none() { selected_range(s, pos) } else { None };
-    let Some(para) = s.doc.para_at(pos) else {
-        return Ok(Value::Null);
-    };
-    let Some(issue) = Checker::new(s).at(para, pos, exact) else {
-        return Ok(Value::Null);
-    };
+    Ok(suggestions_at(s, pos, exact).unwrap_or(Value::Null))
+}
+
+pub fn suggestions_at(s: &Session, pos: &Pos, exact: Option<(usize, usize)>) -> Option<Value> {
+    let para = s.doc.para_at(pos)?;
+    let issue = Checker::new(s).at(para, pos, exact)?;
     let selected = issue_selection(pos.story, &pos.path, &issue);
-    Ok(describe_issue(para, &issue, &selected, None))
+    Some(describe_issue(para, &issue, &selected, None))
 }
 
 fn caret_word(s: &Session) -> Option<(usize, &str)> {

@@ -220,6 +220,7 @@ mod typing_bounds {
 pub struct SearchOptions {
     pub match_case: bool,
     pub whole_word: bool,
+    pub fuzzy: bool,
     pub regex: bool,
     pub wildcards: bool,
     pub literal: bool,

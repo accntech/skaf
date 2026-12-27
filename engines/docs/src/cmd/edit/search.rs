@@ -229,6 +229,33 @@ pub(crate) fn search_full(s: &Session, story: StoryRef, with_rep: bool) -> Resul
 }
 
 pub(crate) fn search(s: &Session, story: StoryRef) -> Result<Vec<(Pos, Pos)>, CmdError> {
+    if s.find.fuzzy && let Some(query) = skaf_search::FuzzyQuery::new(&s.find.query, s.find.match_case) {
+        let paths = s.doc.para_paths(story);
+        let mut window = TextWindow::default();
+        let mut matches = Vec::new();
+        for (index, path) in paths.iter().enumerate() {
+            let Some(paragraph) = s.doc.para(story, path) else { continue };
+            window.append(index, paragraph, None);
+            let mut start = 0;
+            for end in window.limits.iter().copied().chain(std::iter::once(window.text.len())) {
+                let (mut offsets, chars): (Vec<_>, Vec<_>) = window.text[start..end].char_indices().unzip();
+                offsets.push(end - start);
+                for range in query.find(&chars, 100_000 - matches.len()) {
+                    let a = window.locate(story, &paths, start + offsets[range.start], false);
+                    let b = window.locate(story, &paths, start + offsets[range.end], true);
+                    if let (Some(a), Some(b)) = (a, b) {
+                        matches.push((a, b));
+                    }
+                }
+                if matches.len() == 100_000 {
+                    return Ok(matches);
+                }
+                start = end;
+            }
+            window.reset();
+        }
+        return Ok(matches);
+    }
     let matches = search_full(s, story, false)?;
     Ok(matches.into_iter().map(|Found { a, b, .. }| (a, b)).collect())
 }

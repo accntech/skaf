@@ -182,7 +182,18 @@ fn change_notes(editor: &mut Session, params: &Value) -> CmdResult {
         "endnotes" | "endnote" => [true, false],
         _ => return Err(CmdError::Params(format!("unknown `to` {to:?}; use endnote, footnote or swap"))),
     };
-    let converted = editor.doc.convert_notes(targets[0], targets[1]);
+    let converted = if let Some(raw) = params.get("id") {
+        let id = raw.as_u64().and_then(|id| u32::try_from(id).ok())
+            .ok_or_else(|| CmdError::Params("`id` must be a note part ID.".into()))?;
+        let matches = match editor.doc.parts.get(&id).map(|part| part.kind) {
+            Some(PartKind::Footnote) => targets[0],
+            Some(PartKind::Endnote) => targets[1],
+            _ => return Err(CmdError::Failed("The selected note no longer exists.".into())),
+        };
+        usize::from(matches && editor.doc.convert_note(id))
+    } else {
+        editor.doc.convert_notes(targets[0], targets[1])
+    };
     Ok(json!({ "converted":converted }))
 }
 
@@ -209,6 +220,11 @@ fn jump(editor: &mut Session, _: &Value) -> CmdResult {
 }
 
 fn refresh(editor: &mut Session, args: &Value) -> CmdResult {
+    if let Some(raw) = args.get("at") {
+        let at = super::parse_pos(raw).ok_or_else(|| CmdError::Params("Specify the field position in `at`.".into()))?;
+        fields::update_field_at(editor, &at)?;
+        return sel_result(editor);
+    }
     update_fields_in(editor, args.get("all") == Some(&Value::Bool(true)))?;
     super::fields::show_results(editor)?;
     sel_result(editor)
@@ -238,11 +254,11 @@ pub fn specs() -> Vec<CommandSpec> {
         Cmd::new("references.addText","Include in contents",CONTENTS,apply_level).params(r#"{"level": 0 (exclude) | 1-9}"#),
         Cmd::new("references.footnote","Add footnote",NOTES,|editor,args|notes::note(editor,args,NoteKind::Footnote)).params(INSERT_NOTE).key("Mod+Alt+F"),
         Cmd::new("references.endnote","Add endnote",NOTES,|editor,args|notes::note(editor,args,NoteKind::Endnote)).params(INSERT_NOTE).key(super::mac_or("Mod+Alt+E","Mod+Alt+D")),
-        Cmd::new("references.convertNotes","Convert Notes",NOTES,change_notes).params(r#"{"to": "footnote" | "endnote" | "swap"}"#),
+        Cmd::new("references.convertNotes","Convert Notes",NOTES,change_notes).params(r#"{"to": "footnote" | "endnote" | "swap", "id"?: note part ID. Omit to convert all notes of the requested kind.}"#),
         Cmd::new("references.nextFootnote","Go to next note",NOTES,jump).pure().key(super::non_mac("Alt+Shift+> / Alt+Shift+.")),
         Cmd::new("references.notes","Display notes",NOTES,list_notes).pure(),
         Cmd::new("references.caption","Add a caption","References › Captions",fields::caption).params(r#"{"label"?: string, "text"?: string, "position"?: "above|below", "excludeLabel"?: bool, "format"?: "ARABIC|alphabetic|ALPHABETIC|roman|ROMAN", "chapter"?: 1-9, "separator"?: "-|.|:|—|–"}"#),
-        Cmd::new("references.updateFields","Update Field","References",refresh).key("F9").params(r#"{"all"?: bool} Update all stories or just the current one."#),
+        Cmd::new("references.updateFields","Update Field","References",refresh).key("F9").params(r#"{"all"?: bool, "at"?: Pos} Update one field at its opening position, or update the current or all stories."#),
     ]
 }
 

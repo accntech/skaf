@@ -400,11 +400,15 @@ pub(super) fn from_text(session: &mut Session, request: &Value) -> CmdResult {
         }
     }
     place_fields(&mut table, &paras, columns, separator)?;
+    table.props.fixed = fit == Some("fixed");
+    if fit == Some("window") {
+        table.props.width_pct = Some(100.);
+    }
     for index in (start.path.last()..=end.path.last()).rev() {
         session.doc.remove_block(start.story, &start.path.with_last(index))?;
     }
     install_table(session, &start, table)?;
-    if let Some(mode) = fit { autofit(session, &json!({"mode": mode})) } else { sel_result(session) }
+    if fit == Some("contents") { autofit(session, &json!({"mode": "contents"})) } else { sel_result(session) }
 }
 
 fn install_table(session: &mut Session, at: &Pos, table: Table) -> Result<(), CmdError> {

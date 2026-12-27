@@ -63,3 +63,26 @@ fn footnote_navigation_excludes_interleaved_endnotes() {
         assert_eq!(e.sel.drag.end, Pos::body(0, expected));
     }
 }
+
+#[test]
+fn converting_one_note_keeps_the_other_note_and_current_selection() {
+    let mut e = draft("North");
+    let first = add(&mut e, "references.footnote", "One");
+    let second = add(&mut e, "references.footnote", "Two");
+    let selection = e.sel.clone();
+    let original = e.doc.clone();
+    assert_eq!(
+        run(&mut e, "references.convertNotes", json!({"to":"endnote","id":second}))["converted"],
+        1
+    );
+    assert_eq!(e.doc.parts[&first].kind, PartKind::Footnote);
+    assert_eq!(e.doc.parts[&second].kind, PartKind::Endnote);
+    e.doc.objects_in_reading_order(&mut |obj| {
+        if let InlineObject::NoteRef { id, kind, .. } = obj {
+            assert_eq!(*kind, if *id == second { NoteKind::Endnote } else { NoteKind::Footnote });
+        }
+    });
+    assert_eq!(e.sel, selection);
+    action(&mut e, "edit.undo");
+    assert_eq!(e.doc, original);
+}

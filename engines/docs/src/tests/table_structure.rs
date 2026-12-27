@@ -19,6 +19,22 @@ fn table_parts(edit: &Session) -> impl Iterator<Item = &Table> {
 fn vertical_states(edit: &Session) -> Vec<Vec<VMerge>> {
     table_parts(edit).map(|table| table.rows.iter().map(|r| r.cells[0].props.vmerge).collect()).collect()
 }
+
+#[test]
+fn deleting_selected_cells_shifts_each_row_and_undo_restores_the_grid() {
+    let mut edit = table_from("A\tB\tC\nD\tE\tF");
+    let initial = table_texts(&edit);
+    run(&mut edit, "select.range", json!({"anchor":at(0,0),"focus":at(1,1)}));
+    run(&mut edit, "table.deleteCells", json!({"selection":true}));
+    assert_eq!(table_texts(&edit), [["C"], ["F"]]);
+    click(&mut edit, "edit.undo");
+    assert_eq!(table_texts(&edit), initial);
+
+    click(&mut edit, "table.selectRow");
+    assert!(edit.run("table.deleteCells", &json!({"selection":true})).is_err());
+    assert_eq!(table_texts(&edit), initial);
+}
+
 #[test]
 fn deleting_or_splitting_at_a_vertical_merge_keeps_valid_row_states() {
     for affected in [2, 3] {

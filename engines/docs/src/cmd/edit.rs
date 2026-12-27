@@ -417,6 +417,7 @@ fn update_query(s: &mut Session, args: &Value) {
     for (key, dest) in [
         ("matchCase", &mut options.match_case),
         ("wholeWord", &mut options.whole_word),
+        ("fuzzy", &mut options.fuzzy),
         ("wildcards", &mut options.wildcards),
         ("regex", &mut options.regex),
         ("ignoreSpace", &mut options.ignore_space),
@@ -553,7 +554,7 @@ fn replace(s: &mut Session, v: &Value) -> CmdResult {
     }
     // The dialog can advance without disturbing the navigation pane's scope.
     let next = s.sel.ordered().1;
-    let remaining = search(s, story)?;
+    let remaining: Vec<_> = search_full(s, story, false)?.into_iter().map(|hit| (hit.a, hit.b)).collect();
     let selected = if remaining.is_empty() {
         Value::Null
     } else {
