@@ -176,7 +176,7 @@ pub(in crate::word) fn context_menu(
                 .ok()
                 .flatten()
             else {
-                return menu;
+                return crate::word::clipboard_menu::build(menu, &editor, id, page, clicked, w, cx);
             };
             let mut menu = menu.accessibility_label("Drawing actions").min_w(px(176.));
             for action in actions {

@@ -7,6 +7,7 @@ mod background;
 mod charts;
 pub(crate) use charts::data::DataEditor as ChartWorksheet;
 mod check_boxes;
+mod clipboard_menu;
 mod crop;
 mod drop_cap;
 mod equation;

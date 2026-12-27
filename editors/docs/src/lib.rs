@@ -35,15 +35,16 @@ pub use equation::{
 };
 pub use font_store::math::glyph_bounds;
 pub use skaf_docs_engine::{
-    CmdError, PAPER_SIZES, Selection, Session,
+    CellRange, CmdError, PAPER_SIZES, Selection, Session,
     cmd::{
-        insert::{DropCapState, MAX_TABLE_ROWS, drop_cap_state, selection_is_one_line},
+        insert::{DropCapState, MAX_TABLE_ROWS, base64_encode, drop_cap_state, selection_is_one_line},
         objects::object_selection,
         page::{
             MARGIN_PRESETS, MAX_PAGE_SIDE, MIN_PAGE_SIDE, margins_fit, margins_preset_at,
             page_setup_range, section_index_of_focus,
         },
         para::selection_para,
+        paste,
         review::{
             ChangeSummary, change_summary, comment_anchor_ranges, comment_list,
             comment_range_at_caret, discussion_root, local_display_date, proofing,

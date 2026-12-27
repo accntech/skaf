@@ -5,6 +5,14 @@ use std::{borrow::Cow, ops::Range};
 
 const CLIPBOARD_FORMAT: &str = "skaf-word-clipboard-v1";
 
+pub(super) fn word_clipboard_data(item: &ClipboardItem) -> Option<Value> {
+    let mut metadata = serde_json::from_str::<Value>(item.metadata()?).ok()?;
+    if metadata["format"] != CLIPBOARD_FORMAT {
+        return None;
+    }
+    metadata.as_object_mut()?.remove("data")
+}
+
 /// A native text client belongs to the tab and input location it was created for.
 pub(super) struct WordInput {
     bounds: Bounds<Pixels>,
@@ -572,15 +580,8 @@ impl EntityInputHandler for Editor {
     }
 
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut Context<Self>) {
-        let metadata = item
-            .metadata()
-            .and_then(|raw| serde_json::from_str::<Value>(raw).ok());
-        let data = metadata
-            .as_ref()
-            .filter(|value| value["format"] == CLIPBOARD_FORMAT)
-            .and_then(|value| value.get("data"));
-        if let Some(data) = data {
-            self.run_word("edit.paste", data.clone(), w, cx);
+        if let Some(data) = word_clipboard_data(&item) {
+            self.run_word("edit.paste", data, w, cx);
         } else if let Some(text) = item.text() {
             self.run_word("edit.paste", json!({"text": text}), w, cx);
         }

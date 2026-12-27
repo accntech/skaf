@@ -11,6 +11,57 @@ mod picture;
 mod table;
 
 #[gpui::test]
+fn word_paste_special_uses_the_clicked_selection_and_clipboard_snapshot(cx: &mut TestAppContext) {
+    use skaf_docs::doc::{Document, Pos};
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, cx| {
+        w.activate_window();
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("<b>new</b>".into()));
+        editor.update(cx, |e, cx| {
+            e.add_word(Default::default(), Document::from_text("old text"), w, cx);
+            e.word_mut()
+                .unwrap()
+                .session
+                .set_selection(skaf_docs::Selection::new(Pos::body(0, 0), Pos::body(0, 3)));
+        });
+        w.draw(cx).clear(cx);
+    });
+    let paper = view.debug_bounds("word-paper").unwrap();
+    let at = view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            let tab = e.word_mut().unwrap();
+            let layout = tab.session.layout();
+            let caret = layout.caret_on(&Pos::body(0, 1), 0).unwrap();
+            let scale = tab.zoom_percent() / 75.;
+            paper.origin
+                + point(
+                    px(caret.x * scale),
+                    px((caret.top + caret.height / 2.) * scale),
+                )
+        })
+    });
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    view.run_until_parked();
+    view.update(|w, cx| {
+        w.draw(cx).clear(cx);
+        cx.write_to_clipboard(gpui::ClipboardItem::new_string("different".into()));
+    });
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_keystrokes("up right enter");
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        assert_eq!(tab.session.doc.plain_text(StoryRef::Body), "new text");
+        assert_eq!(
+            tab.session.doc.body[0].as_para().unwrap().runs[0].props.bold,
+            Some(true)
+        );
+    });
+}
+
+#[gpui::test]
 fn word_tab_edits_unicode_and_keeps_mixed_tabs_separate(cx: &mut TestAppContext) {
     exercise_word_input(cx, 1300., 848., false);
 }
