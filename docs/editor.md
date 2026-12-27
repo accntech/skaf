@@ -87,7 +87,7 @@ Shading covers the full paragraph even if you select only a few words. Choose **
 - In **Spelling & grammar**, choose **Check document**. Choose a suggestion to replace the selected text or **Next issue** to move on.
 - In **Find in document**, type a search term and press **Return**. Use the arrows to move between matches. Select **Match case** or **Whole words only** to narrow the results.
 - For form letters, open a UTF-8 CSV file with column names under **Mail merge**. Place the caret and click a column name to insert a field. **Create letters** opens the results in a separate unsaved tab. The list stays in the current tab and must be reselected after reopening the template. Skaf sends no email.
-- Use **Save** or **Save As** to write a Word document. Choose a new filename when prompted. Skaf checks for external changes before updating a file. **Export PDF** writes a separate PDF and leaves the Word document open.
+- Use **Save** or **Save As** to write a Word document. **Export PDF** writes a separate PDF and leaves the Word document open. If you choose an existing file that Skaf can replace, confirm **Replace**. Skaf checks for external changes before updating the file.
 - Some imported documents require a new copy because rewriting them may change features. Review the copy in Word before relying on its layout. Legacy DOC and DOT, RTF, ODT and OTT imports use DOCX for edited copies. Macro-enabled, signed, protected and Strict packages detected by Skaf only allow unchanged copies. Leaving the extension off a copy keeps the format suggested by the Save dialog. Password-encrypted files cannot be edited. PDF crash recovery does not cover Docs.
 
 See the [compatibility results](word-processing-results.md) for tested examples and limitations.

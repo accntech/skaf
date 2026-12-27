@@ -1,6 +1,6 @@
 //! Word tabs share the desktop shell with PDFs, never the PDF editing session.
 use super::*;
-use skaf_docs::{Session as WordSession, Storage, doc::Document as WordDocument};
+use skaf_docs::{SaveReplacement, Session as WordSession, Storage, doc::Document as WordDocument};
 use std::{collections::BTreeMap, path::Path};
 
 mod background;
@@ -38,6 +38,11 @@ mod watermark;
 
 use crate::ui::PAGES_WIDTH;
 use skaf_docs::doc::Pos;
+
+struct WordSaveTarget {
+    path: PathBuf,
+    replacement: Option<SaveReplacement>,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum DocsPanel {
@@ -1089,7 +1094,11 @@ impl Editor {
             && tab.storage.can_overwrite()
             && let Some(path) = tab.storage.path()
         {
-            return self.finish_word_save(id, path.to_owned(), false, close, w, cx);
+            let target = WordSaveTarget {
+                path: path.to_owned(),
+                replacement: None,
+            };
+            return self.finish_word_save(id, target, false, close, w, cx);
         }
         let revision = tab.session.rev();
         let dir = tab
@@ -1123,19 +1132,67 @@ impl Editor {
                             this.words.restored.clear();
                             return Ok(());
                         };
-                        ensure!(
-                            this.words
-                                .tabs
-                                .get(&id)
-                                .is_some_and(|t| t.session.rev() == revision),
-                            "This document changed. Save it again."
-                        );
                         if path.extension().is_none()
                             && let Some(suffix) = suffix
                         {
                             path.set_extension(suffix);
                         }
-                        this.finish_word_save(id, path, export, close, w, cx)
+                        this.check_word_save_revision(id, revision)?;
+                        this.check_word_save_target(id, &path)?;
+                        let extension = path.extension().and_then(|ext| ext.to_str());
+                        let supported_format = extension.is_some_and(|ext| {
+                            if export {
+                                ext.eq_ignore_ascii_case("pdf")
+                            } else {
+                                ext.eq_ignore_ascii_case("docx") || ext.eq_ignore_ascii_case("dotx")
+                            }
+                        });
+                        let replacement =
+                            if supported_format && !this.words.tabs[&id].storage.is_source(&path) {
+                                SaveReplacement::prepare(&path)?
+                            } else {
+                                None
+                            };
+                        let target = WordSaveTarget { path, replacement };
+                        if target.replacement.is_none() {
+                            return this.finish_word_save(id, target, export, close, w, cx);
+                        }
+                        let answer = w.prompt(
+                            gpui::PromptLevel::Warning,
+                            &format!("Replace {}?", document::name(&target.path)),
+                            Some(&target.path.to_string_lossy()),
+                            &[
+                                gpui::PromptButton::Cancel("Cancel".into()),
+                                gpui::PromptButton::Ok("Replace".into()),
+                            ],
+                            cx,
+                        );
+                        cx.spawn_in(w, async move |this, cx| {
+                            let replace = answer.await.is_ok_and(|choice| {
+                                // GPUI forwards the NSAlert response code on macOS.
+                                choice == 1 || (cfg!(target_os = "macos") && choice == 1001)
+                            });
+                            let _ = cx.update(|w, cx| {
+                                this.update(cx, |this, cx| {
+                                    if !replace {
+                                        this.quit_tabs = None;
+                                        this.words.restored.clear();
+                                        return;
+                                    }
+                                    let result = this
+                                        .check_word_save_revision(id, revision)
+                                        .and_then(|()| {
+                                            this.finish_word_save(id, target, export, close, w, cx)
+                                        });
+                                    if let Err(error) = result {
+                                        this.quit_tabs = None;
+                                        this.error(error, w, cx);
+                                    }
+                                })
+                            });
+                        })
+                        .detach();
+                        Ok(())
                     });
                     if let Err(e) = result {
                         this.quit_tabs = None;
@@ -1148,41 +1205,65 @@ impl Editor {
         Ok(())
     }
 
-    fn finish_word_save(
-        &mut self,
-        id: WordId,
-        path: PathBuf,
-        export: bool,
-        close: Option<ClosePlan>,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Result<()> {
-        let target = path.canonicalize().unwrap_or_else(|_| path.clone());
+    fn check_word_save_revision(&self, id: WordId, revision: u64) -> Result<()> {
+        ensure!(
+            self.words
+                .tabs
+                .get(&id)
+                .is_some_and(|t| t.session.rev() == revision),
+            "This document changed. Save it again."
+        );
+        Ok(())
+    }
+
+    fn check_word_save_target(&self, id: WordId, path: &Path) -> Result<()> {
+        let canonical_target = path.canonicalize().ok();
+        let matches_target = |open: &Path| {
+            open == path
+                || canonical_target
+                    .as_ref()
+                    .is_some_and(|target| open.canonicalize().as_ref().ok() == Some(target))
+        };
         ensure!(
             !self
                 .words
                 .tabs
                 .iter()
-                .any(|(other, t)| *other != id && t.storage.path() == Some(&target))
-                && !self
-                    .session
-                    .docs()
-                    .iter()
-                    .any(|d| d.path.as_deref().map(Path::new) == Some(&target)),
+                .any(|(other, t)| *other != id && t.storage.path().is_some_and(matches_target))
+                && !self.session.docs().iter().any(|d| d
+                    .path
+                    .as_deref()
+                    .map(Path::new)
+                    .is_some_and(matches_target)),
             "Choose a different name from the open file."
         );
+        Ok(())
+    }
+
+    fn finish_word_save(
+        &mut self,
+        id: WordId,
+        destination: WordSaveTarget,
+        export: bool,
+        close: Option<ClosePlan>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let WordSaveTarget { path, replacement } = destination;
+        self.check_word_save_target(id, &path)?;
         let tab = self
             .words
             .tabs
             .get_mut(&id)
             .context("Document was closed")?;
         if export {
-            tab.storage.export_pdf(&path, &tab.session.doc)?;
+            tab.storage
+                .export_pdf_selected(&path, &tab.session.doc, replacement)?;
             self.message(format!("Exported {}", document::name(&path)), cx);
         } else {
             let previous = tab.storage.path().map(PathBuf::from);
             tab.storage
-                .save(&path, &tab.session.doc, tab.session.dirty)?;
+                .save_selected(&path, &tab.session.doc, tab.session.dirty, replacement)?;
             tab.live = None;
             tab.name = document::name(&path);
             tab.session.dirty = false;

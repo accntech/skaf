@@ -12,6 +12,8 @@ enum ImportMode {
     Pdf,
 }
 
+const NEW_FILENAME: &str = "Choose a new filename. The destination could not be created.";
+
 #[derive(Default)]
 pub struct Storage {
     path: Option<PathBuf>,
@@ -215,8 +217,75 @@ fn stage(path: &Path, bytes: &[u8]) -> Result<NamedTempFile> {
 fn new_file(path: &Path, bytes: &[u8]) -> Result<()> {
     stage(path, bytes)?
         .persist_noclobber(path)
-        .context("Choose a new filename. The destination could not be created.")?;
+        .context(NEW_FILENAME)?;
     Ok(())
+}
+
+pub struct SaveReplacement {
+    path: PathBuf,
+    stamp: io::FileStamp,
+    bytes: Vec<u8>,
+}
+
+impl SaveReplacement {
+    /// Capture the existing file before asking the user to replace it.
+    pub fn prepare(path: &Path) -> Result<Option<Self>> {
+        match path.symlink_metadata() {
+            Ok(meta) => ensure!(
+                meta.is_file() && !meta.permissions().readonly(),
+                NEW_FILENAME
+            ),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).context(NEW_FILENAME),
+        }
+        let stamp = io::file_stamp(path).context(NEW_FILENAME)?;
+        let bytes = io::read_document(path).map_err(anyhow::Error::msg)?;
+        let ext = extension(path);
+        let can_replace = match ext.as_str() {
+            "docx" | "dotx" => Storage::import(path, &ext, &bytes, ImportMode::Open)
+                .is_ok_and(|(storage, _)| !storage.copy_only),
+            "pdf" => bytes.starts_with(b"%PDF-"),
+            _ => false,
+        };
+        ensure!(can_replace, NEW_FILENAME);
+        Ok(Some(Self {
+            path: path.to_owned(),
+            stamp,
+            bytes,
+        }))
+    }
+}
+
+fn replace_file(path: &Path, bytes: &[u8], check: impl FnOnce() -> Result<()>) -> Result<()> {
+    let file = stage(path, bytes)?;
+    let meta = path.symlink_metadata()?;
+    ensure!(
+        meta.is_file() && !meta.permissions().readonly(),
+        "Choose Save As for a read-only file or link."
+    );
+    file.as_file().set_permissions(meta.permissions())?;
+    check()?;
+    file.persist(path)?;
+    Ok(())
+}
+
+fn publish_selected(path: &Path, bytes: &[u8], expected: Option<SaveReplacement>) -> Result<()> {
+    let Some(expected) = expected else {
+        return new_file(path, bytes);
+    };
+    ensure!(
+        expected.path == path,
+        "Choose the file again to replace it."
+    );
+    replace_file(path, bytes, || {
+        ensure!(
+            Some(expected.stamp) == io::file_stamp(path)
+                && io::read_regular_file_within(path, expected.bytes.len() as u64).as_deref()
+                    == Some(expected.bytes.as_slice()),
+            "The destination changed on disk. Choose the file again to replace it."
+        );
+        Ok(())
+    })
 }
 
 impl Storage {
@@ -340,6 +409,15 @@ impl Storage {
         self.path.as_deref()
     }
 
+    pub fn is_source(&self, path: &Path) -> bool {
+        self.path().is_some_and(|source| {
+            source == path
+                || path
+                    .canonicalize()
+                    .is_ok_and(|target| source.canonicalize().is_ok_and(|source| source == target))
+        })
+    }
+
     pub fn read_only(&self) -> bool {
         self.copy_only
     }
@@ -384,7 +462,18 @@ impl Storage {
     }
 
     pub fn save(&mut self, path: &Path, doc: &Document, dirty: bool) -> Result<()> {
-        self.save_bounded(path, doc, dirty, None)
+        self.save_selected(path, doc, dirty, None)
+    }
+
+    /// Supply a replacement snapshot only after the user approves the destination.
+    pub fn save_selected(
+        &mut self,
+        path: &Path,
+        doc: &Document,
+        dirty: bool,
+        replacement: Option<SaveReplacement>,
+    ) -> Result<()> {
+        self.save_bounded(path, doc, dirty, None, replacement)
     }
 
     pub(crate) fn matches_original(&self, bytes: &[u8]) -> bool {
@@ -399,7 +488,7 @@ impl Storage {
     }
 
     pub(crate) fn save_live(&mut self, path: &Path, doc: &Document, limit: u64) -> Result<()> {
-        self.save_bounded(path, doc, true, Some(limit))
+        self.save_bounded(path, doc, true, Some(limit), None)
     }
 
     fn save_bounded(
@@ -408,9 +497,10 @@ impl Storage {
         doc: &Document,
         dirty: bool,
         limit: Option<u64>,
+        replacement: Option<SaveReplacement>,
     ) -> Result<()> {
         let ext = extension(path);
-        let same = self.path() == Some(path);
+        let same = self.is_source(path);
         let source_ext = self.path().map(extension).unwrap_or_default();
         let raw_copy = !dirty && self.path.is_some() && source_ext == ext;
         if raw_copy {
@@ -467,17 +557,9 @@ impl Storage {
         // Commit the exact validated bytes. Re-serializing here could change
         // timestamps or generated part IDs after we checked the package.
         if same {
-            let file = stage(path, &candidate)?;
-            let meta = path.symlink_metadata()?;
-            ensure!(
-                meta.is_file() && !meta.permissions().readonly(),
-                "Choose Save As for a read-only file or link."
-            );
-            file.as_file().set_permissions(meta.permissions())?;
-            self.check_source(path)?;
-            file.persist(path)?;
+            replace_file(path, &candidate, || self.check_source(path))?;
         } else {
-            new_file(path, &candidate)?;
+            publish_selected(path, &candidate, replacement)?;
         }
         self.overwrite = if raw_copy {
             self.overwrite
@@ -491,12 +573,19 @@ impl Storage {
     }
 
     pub fn export_pdf(&self, path: &Path, doc: &Document) -> Result<()> {
+        self.export_pdf_selected(path, doc, None)
+    }
+
+    /// Supply a replacement snapshot only after the user approves the destination.
+    pub fn export_pdf_selected(
+        &self,
+        path: &Path,
+        doc: &Document,
+        replacement: Option<SaveReplacement>,
+    ) -> Result<()> {
         ensure!(extension(path) == "pdf", "Choose a PDF filename.");
-        ensure!(
-            self.path() != Some(path),
-            "Choose a separate PDF destination."
-        );
-        new_file(path, &self.pdf_bytes(doc)?)
+        ensure!(!self.is_source(path), "Choose a separate PDF destination.");
+        publish_selected(path, &self.pdf_bytes(doc)?, replacement)
     }
 
     /// Render for both standalone export and the desktop Combine workspace.
@@ -561,6 +650,46 @@ mod tests {
         assert!(reopened.save(&copy, &doc, false).is_err());
         assert_eq!(fs::read(&copy)?, b"external changes");
         assert!(storage.save(&copy, &doc, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn selected_replacement_refuses_a_file_changed_after_the_prompt() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("report.docx");
+        let doc = Document::new();
+        Storage::default().save(&path, &doc, true)?;
+        let replacement = SaveReplacement::prepare(&path)?;
+        fs::write(&path, b"changed while the prompt was open")?;
+
+        let mut storage = Storage::default();
+        let error = storage
+            .save_selected(&path, &doc, true, replacement)
+            .unwrap_err();
+        assert!(error.to_string().contains("destination changed on disk"));
+        assert_eq!(fs::read(&path)?, b"changed while the prompt was open");
+        assert!(storage.path().is_none());
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn saving_through_a_folder_alias_checks_the_original_file() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let folder = temp.path().join("real");
+        let alias = temp.path().join("alias");
+        fs::create_dir(&folder)?;
+        std::os::unix::fs::symlink(&folder, &alias)?;
+        let path = folder.join("report.docx");
+        let alternate = alias.join("report.docx");
+        let doc = Document::new();
+        let mut storage = Storage::default();
+        storage.save(&path, &doc, true)?;
+        storage.save(&alternate, &doc, true)?;
+
+        fs::write(&path, b"changed on disk")?;
+        assert!(storage.save(&path, &doc, true).is_err());
+        assert_eq!(fs::read(&alternate)?, b"changed on disk");
         Ok(())
     }
 }

@@ -263,3 +263,60 @@ fn new_word_document_cannot_be_saved_as_an_unsupported_type(cx: &mut TestAppCont
         });
     }
 }
+
+#[gpui::test]
+fn word_picker_replaces_existing_docx_and_pdf_after_confirmation(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path().canonicalize().unwrap();
+    let docx = root.join("Report.docx");
+    let pdf = root.join("Report.pdf");
+    let mut original = Storage::default();
+    let blank = Document::new();
+    original.save(&docx, &blank, true).unwrap();
+    original.export_pdf(&pdf, &blank).unwrap();
+    let old_docx = fs::read(&docx).unwrap();
+    let old_pdf = fs::read(&pdf).unwrap();
+
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+        editor = Some(entity.clone());
+        Root::new(entity, window, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    dispatch(&mut view, &editor, Command::New(FileFormat::Docs));
+    view.simulate_input(TEXT);
+
+    for (command, path, before) in [
+        (Command::Save(true), &docx, old_docx),
+        (Command::Word(Action::Export), &pdf, old_pdf),
+    ] {
+        dispatch(&mut view, &editor, command.clone());
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| Some(path.with_extension("")));
+        view.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        cx.simulate_prompt_answer("Cancel");
+        view.run_until_parked();
+        assert_eq!(fs::read(path).unwrap(), before);
+
+        dispatch(&mut view, &editor, command);
+        assert!(cx.did_prompt_for_new_path());
+        cx.simulate_new_path_selection(|_| Some(path.to_path_buf()));
+        view.run_until_parked();
+        assert!(cx.has_pending_prompt());
+        assert_eq!(fs::read(path).unwrap(), before);
+        cx.simulate_prompt_answer("Replace");
+        view.run_until_parked();
+        assert_ne!(fs::read(path).unwrap(), before);
+        assert_existing(&mut view, &editor, &docx, TEXT, false);
+    }
+    let (_, saved) = Storage::open(&docx, fs::read(&docx).unwrap()).unwrap();
+    assert_eq!(saved.plain_text(StoryRef::Body), TEXT);
+    assert!(fs::read(&pdf).unwrap().starts_with(b"%PDF-"));
+}
