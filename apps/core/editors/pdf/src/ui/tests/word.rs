@@ -94,6 +94,8 @@ fn exam_formatter_can_find_and_format_only_one_question(cx: &mut TestAppContext)
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let original =
         "1. First question?\na) 1\tb) 2\tc) 3\td) 4\n2. Second question?\na) A\nb) B\nc) C\nd) D";
+    let expected =
+        "1. First question?\na) 1\tb) 2\tc) 3\td) 4\n2. Second question?\na) A\tc) C\td) D\nb) B";
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
@@ -120,7 +122,6 @@ fn exam_formatter_can_find_and_format_only_one_question(cx: &mut TestAppContext)
     view.update(|_, cx| {
         let e = editor.read(cx);
         let tab = e.word().unwrap();
-        let expected = "1. First question?\na) 1\tb) 2\tc) 3\td) 4\n2. Second question?\na) A\tb) B\tc) C\nd) D";
         assert_eq!(tab.session.doc.plain_text(StoryRef::Body), expected);
         assert_eq!(tab.session.undo_depth(), 1);
         let formatter = e.dialog.as_ref().unwrap().exam_choices.as_ref().unwrap();
@@ -131,7 +132,7 @@ fn exam_formatter_can_find_and_format_only_one_question(cx: &mut TestAppContext)
     view.update(|_, cx| {
         let e = editor.read(cx);
         let content = e.word().unwrap().session.doc.plain_text(StoryRef::Body);
-        assert!(content.ends_with("a) A\tb) B\tc) C\nd) D"));
+        assert_eq!(content, expected);
     });
 }
 
@@ -163,7 +164,7 @@ fn exam_formatter_can_format_selected_answers_with_an_unrecognized_stem(cx: &mut
         let tab = e.word().unwrap();
         assert_eq!(
             tab.session.doc.plain_text(StoryRef::Body),
-            "Read the scenario and choose the best result.\na) 1\tb) 2\nc) 3\td) 4\ne) 5\nNext section."
+            "Read the scenario and choose the best result.\na) 1\td) 4\nb) 2\te) 5\nc) 3\nNext section."
         );
         assert!(e.dialog.is_none());
     });
@@ -194,7 +195,7 @@ fn exam_formatter_reflows_a_selected_question_and_its_stacked_answers(cx: &mut T
         let e = editor.read(cx);
         let tab = e.word().unwrap();
         assert_eq!(tab.session.doc.plain_text(StoryRef::Body),
-            "16. Which amount applies?\na) 78,000\tb) 73,000\nc) 90,000\td) 81,000  \n17. Next question?");
+            "16. Which amount applies?\na) 78,000\tc) 90,000\nb) 73,000\td) 81,000  \n17. Next question?");
         assert!(e.dialog.is_none());
     });
 }
@@ -439,8 +440,10 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
     };
     draw(&mut v);
     assert!(v.debug_bounds("word-paper").is_some());
-    for target in ["word-pages", "word-inspector", "word-save", "word-in"] {
-        let bounds = v.debug_bounds(target).unwrap();
+    for target in ["word-pages", "word-inspector", "word-save", "zoom"] {
+        let bounds = v
+            .debug_bounds(target)
+            .unwrap_or_else(|| panic!("missing {target} at {width} × {height}"));
         assert!(
             bounds.left() >= px(0.) && bounds.right() <= px(width) && bounds.bottom() <= px(height),
             "{target} outside {width} × {height}"
@@ -488,10 +491,8 @@ fn exercise_word_input(cx: &mut TestAppContext, width: f32, height: f32, dark: b
             "Résumé Ω 42"
         );
     });
-    // The PDF commands are still registered globally. They must not act on
-    // the document behind the active Word tab, even at compact widths.
+    // A PDF-only command must leave the document behind the active Word tab alone.
     v.dispatch_action(crate::Organize);
-    v.dispatch_action(crate::PrintFile);
     draw(&mut v);
     v.update(|_, cx| {
         let editor = e.read(cx);
@@ -1323,6 +1324,14 @@ fn word_scrolls_across_sheets_without_moving_the_editing_selection(cx: &mut Test
     assert!(view.debug_bounds("word-export").is_none());
     click(&mut view, "word-print");
     assert!(!cx.did_prompt_for_new_path());
+    view.update(|_, cx| {
+        assert!(matches!(
+            editor.read(cx).dialog.as_ref().map(|dialog| &dialog.form),
+            Some(Form::Print)
+        ));
+    });
+    view.simulate_keystrokes("escape");
+    draw(&mut view);
     view.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
 
     let canvas = view.debug_bounds("word-canvas").unwrap();
@@ -1494,7 +1503,10 @@ fn word_open_and_reopen_use_native_session(cx: &mut TestAppContext) {
     assert!(v.debug_bounds("word-save").unwrap().right() <= px(390.));
     let click = |v: &mut VisualTestContext, name| {
         v.update(|w, cx| w.draw(cx).clear(cx));
-        let at = v.debug_bounds(name).unwrap().center();
+        let at = v
+            .debug_bounds(name)
+            .unwrap_or_else(|| panic!("missing {name}"))
+            .center();
         v.simulate_click(at, Modifiers::default());
         v.update(|w, cx| w.draw(cx).clear(cx));
     };
@@ -1522,7 +1534,11 @@ fn word_open_and_reopen_use_native_session(cx: &mut TestAppContext) {
         assert!(!tab.session.dirty);
     });
     click(&mut v, "word-panel-close");
-    click(&mut v, "word-in");
+    click(&mut v, "zoom");
+    select_menu_item_by_label(&mut v, "Zoom in");
+    v.simulate_keystrokes("enter");
+    v.run_until_parked();
+    v.update(|w, cx| w.draw(cx).clear(cx));
     let zoomed = v.debug_bounds("word-paper").unwrap().size;
     v.update(|w, cx| {
         e.update(cx, |editor, cx| {
@@ -4268,7 +4284,8 @@ fn word_outline_page_field_and_formatting_menu(cx: &mut TestAppContext) {
     click(&mut view, "word-heading-0");
     view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().view.page, 1));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up enter");
+    select_menu_item_by_label(&mut view, "Show ruler");
+    view.simulate_keystrokes("enter");
     view.run_until_parked();
     draw(&mut view);
     assert!(view.debug_bounds("word-ruler-horizontal").is_none());
@@ -4316,6 +4333,7 @@ fn word_font_actions_keep_the_selection_and_support_undo(cx: &mut TestAppContext
             }
         });
     };
+    view.simulate_resize(size(px(1300.), px(900.)));
     click(&mut view, "word-grow");
     check(&mut view, "two WORDS. next", 16.);
     click(&mut view, "word-shrink");
@@ -4365,7 +4383,9 @@ fn word_font_actions_keep_the_selection_and_support_undo(cx: &mut TestAppContext
     click(&mut view, "word-inspector");
     view.simulate_resize(size(px(390.), px(740.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down enter");
+    select_menu_item_by_label(&mut view, "Increase font size");
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
     check(&mut view, "Two Words. Next", 16.);
     click(&mut view, "word-inspector");
     click(&mut view, "word-panel-format");
@@ -4589,11 +4609,15 @@ fn word_paragraph_shading_and_borders_preserve_partial_selection(cx: &mut TestAp
 
     view.simulate_resize(size(px(640.), px(760.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up up up up enter");
+    select_menu_item_by_label(&mut view, "Paragraph shading…");
+    view.simulate_keystrokes("enter");
     click(&mut view, "word-shading-none");
     assert_eq!(paragraph(&mut view).shading, None);
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up up up enter down down down down enter");
+    select_menu_item_by_label(&mut view, "Paragraph borders");
+    view.simulate_keystrokes("enter");
+    select_menu_item_by_label(&mut view, "No Border");
+    view.simulate_keystrokes("enter");
     draw(&mut view);
     assert_eq!(paragraph(&mut view).borders, None);
 }
@@ -4634,8 +4658,8 @@ fn word_line_spacing_menu_toggles_paragraph_gaps_independently(cx: &mut TestAppC
             let button = v.debug_bounds("word-more").unwrap();
             v.simulate_click(button.center(), Modifiers::default());
             v.run_until_parked();
-            // Open Line spacing from the bottom of More formatting.
-            v.simulate_keystrokes("up up up up up up up up enter");
+            select_menu_item_by_label(v, "Line spacing");
+            v.simulate_keystrokes("enter");
         }
         v.simulate_keystrokes(keys);
         v.run_until_parked();
@@ -5465,19 +5489,45 @@ fn word_document_strip_is_above_rulers_and_switches_and_closes_files(cx: &mut Te
     });
 }
 
+fn select_menu_item_by_label(
+    view: &mut VisualTestContext,
+    label: &str,
+) -> gpui::Bounds<gpui::Pixels> {
+    view.simulate_accessibility_activation();
+    for _ in 0..40 {
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        let tree = view.update(|w, _| w.debug_a11y_tree_json()).unwrap();
+        let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+        if tree["nodes"].as_object().unwrap().values().any(|node| {
+            let aria = &node["aria"];
+            aria["role"] == "MenuItem" && aria["label"] == label && aria["selected"] == true
+        }) {
+            return view.debug_bounds("menu-highlight").unwrap();
+        }
+        view.simulate_keystrokes("down");
+    }
+    panic!("Could not select the {label} menu item");
+}
+
 #[gpui::test]
 fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
-    for (width, height, reduced, row, selector, inset) in [
-        (320., 640., false, 8, "word-color-palette", 6.),
-        (360., 420., true, 8, "word-color-palette", 6.),
-        (320., 640., true, 9, "word-highlight-palette", 6.),
-        (640., 460., false, 6, "word-highlight-palette", 6.),
-        (900., 740., false, 2, "word-highlight-palette", 6.),
-        (390., 740., false, 13, "word-list-gallery", 6.),
-        (926., 740., true, 7, "word-list-gallery", 6.),
-        (926., 740., false, 8, "word-list-gallery", 6.),
+    let color = ("Font color…", "word-color-palette");
+    let highlight = ("Text highlight color…", "word-highlight-palette");
+    let bullet_library = ("Bullet Library…", "word-list-gallery");
+    let numbering_library = ("Numbering Library…", "word-list-gallery");
+    let multilevel_list = ("Multilevel List…", "word-list-gallery");
+    let inset = px(6.);
+    for (width, height, reduced, (label, selector)) in [
+        (320., 640., false, color),
+        (360., 420., true, color),
+        (320., 640., true, highlight),
+        (640., 460., false, highlight),
+        (900., 740., false, highlight),
+        (390., 740., false, bullet_library),
+        (926., 740., true, numbering_library),
+        (926., 740., false, multilevel_list),
     ] {
         view.update(|_, cx| cx.set_reduce_motion(reduced));
         view.simulate_resize(size(px(width), px(height)));
@@ -5485,10 +5535,8 @@ fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
         let button = view.debug_bounds("word-more").unwrap();
         view.simulate_click(button.center(), Modifiers::default());
         draw(&mut view);
-        view.simulate_keystrokes(&vec!["down"; row].join(" "));
-        draw(&mut view);
+        let position = select_menu_item_by_label(&mut view, label).center();
         let menu = view.debug_bounds("menu-panel").unwrap();
-        let position = view.debug_bounds("menu-highlight").unwrap().center();
         view.simulate_mouse_move(position, None, Modifiers::default());
         view.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
         // Dispatch the release without letting the test executor draw extra frames.
@@ -5514,26 +5562,21 @@ fn more_pickers_replace_the_menu_on_the_first_frame(cx: &mut TestAppContext) {
         assert_eq!(panel.origin, menu.origin, "{selector} at {width}");
         assert_eq!(panel.size.width, menu.size.width);
         assert!(panel.bottom() <= px(height));
-        assert_eq!(picker.left(), menu.left() + px(inset));
-        assert_eq!(picker.right(), menu.right() - px(inset));
+        assert_eq!(picker.left(), menu.left() + inset);
+        assert_eq!(picker.right(), menu.right() - inset);
         let back = view.debug_bounds("word-more-back").unwrap();
-        assert_eq!(back.top(), menu.top() + px(inset));
+        assert_eq!(back.top(), menu.top() + inset);
         assert_eq!(picker.top(), back.bottom());
         view.simulate_click(back.center(), Modifiers::default());
         draw(&mut view);
-        assert_eq!(view.debug_bounds("menu-panel"), Some(menu));
         assert!(view.debug_bounds(selector).is_none());
         assert!(view.debug_bounds("word-more-back").is_none());
         // Clear any hover on the row that appeared under the back button.
         view.simulate_mouse_move(button.center(), None, Modifiers::default());
         draw(&mut view);
         // Back transfers keyboard focus to More without closing the popup.
-        view.simulate_keystrokes(&vec!["down"; row].join(" "));
-        draw(&mut view);
-        assert!(
-            view.debug_bounds("menu-highlight").is_some(),
-            "no menu focus at {width}"
-        );
+        select_menu_item_by_label(&mut view, label);
+        assert_eq!(view.debug_bounds("menu-panel"), Some(menu));
         view.simulate_keystrokes("enter");
         draw(&mut view);
         assert!(
@@ -5942,7 +5985,8 @@ fn word_underline_flyout_applies_the_sample_and_remembers_it(cx: &mut TestAppCon
     check(&mut view, Underline::Double);
     view.simulate_resize(size(px(390.), px(740.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down down down down enter");
+    select_menu_item_by_label(&mut view, "Underline");
+    view.simulate_keystrokes("enter");
     view.run_until_parked();
     check(&mut view, Underline::None);
 }
@@ -6128,7 +6172,8 @@ fn word_font_color_preserves_selection_and_remembers_the_last_choice(cx: &mut Te
 
     view.simulate_resize(size(px(320.), px(640.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down down down down down down enter");
+    select_menu_item_by_label(&mut view, "Font color…");
+    view.simulate_keystrokes("enter");
     // Turn off the contrast filter to make gradients available again.
     click(&mut view, "word-color-contrast");
     for page in ["word-color-more", "word-color-gradient"] {
@@ -6246,7 +6291,8 @@ fn word_highlight_palette_applies_only_native_highlights(cx: &mut TestAppContext
     check(&mut view, Highlight::None);
     view.simulate_resize(size(px(320.), px(640.)));
     click(&mut view, "word-more");
-    view.simulate_keystrokes("down down down down down down down down down enter");
+    select_menu_item_by_label(&mut view, "Text highlight color…");
+    view.simulate_keystrokes("enter");
     draw(&mut view);
     let palette = view.debug_bounds("word-highlight-palette").unwrap();
     assert!(palette.left() >= px(0.) && palette.right() <= px(320.));
@@ -6261,11 +6307,6 @@ fn formatting_menu_keeps_rows_even_and_endpoints_visible(cx: &mut TestAppContext
         v.run_until_parked();
         v.update(|w, cx| w.draw(cx).clear(cx));
     };
-    let select = |v: &mut VisualTestContext, keys: &str| {
-        v.simulate_keystrokes(keys);
-        draw(v);
-        v.debug_bounds("menu-highlight").unwrap()
-    };
     for (width, height) in [(390., 740.), (640., 460.)] {
         view.simulate_resize(size(px(width), px(height)));
         draw(&mut view);
@@ -6275,17 +6316,25 @@ fn formatting_menu_keeps_rows_even_and_endpoints_visible(cx: &mut TestAppContext
         let panel = view.debug_bounds("menu-panel").unwrap();
         assert!(panel.top() >= button.bottom() && panel.bottom() <= px(height));
 
-        let first = select(&mut view, "down");
-        let submenu = select(&mut view, "down");
-        let next = select(&mut view, "down");
-        assert_eq!(first.size.height, submenu.size.height);
-        assert_eq!(next.size.height, submenu.size.height);
-        assert_eq!(submenu.top() - first.top(), next.top() - submenu.top());
+        let first = select_menu_item_by_label(&mut view, "Paragraph style");
         assert!(first.top() > panel.top());
 
-        let last = select(&mut view, "up up up up");
+        let strike = select_menu_item_by_label(&mut view, "Strikethrough");
+        let font = select_menu_item_by_label(&mut view, "Font color…");
+        let highlight = select_menu_item_by_label(&mut view, "Text highlight color…");
+        let alignment = select_menu_item_by_label(&mut view, "Alignment");
+        assert_eq!(strike.size.height, font.size.height);
+        assert_eq!(highlight.size.height, font.size.height);
+        assert_eq!(alignment.size.height, font.size.height);
+        assert_eq!(font.top() - strike.top(), highlight.top() - font.top());
+        assert_eq!(
+            alignment.top() - highlight.top(),
+            highlight.top() - font.top()
+        );
+
+        let last = select_menu_item_by_label(&mut view, "Outline view");
         assert!(last.top() > panel.top() && last.bottom() < panel.bottom());
-        assert_eq!(first.size.height, last.size.height);
+        assert_eq!(strike.size.height, last.size.height);
         view.simulate_keystrokes("escape");
         draw(&mut view);
         assert!(view.debug_bounds("menu-panel").is_none());

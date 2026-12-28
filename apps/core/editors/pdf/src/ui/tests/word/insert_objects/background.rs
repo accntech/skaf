@@ -149,8 +149,6 @@ fn page_borders_auto_apply_by_section_or_document_and_round_trip(cx: &mut TestAp
     let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone());
     assert_eq!(reopen(&doc).sections()[1].1.page_borders, Some(sides));
     click(&mut view, "word-page-border-scope-document");
-    assert_eq!(border_state(&mut view), applied);
-    click(&mut view, "word-page-border-color-standard-8");
     assert_eq!(border_state(&mut view), vec![Some(sides); 2]);
     click(&mut view, "word-undo");
     assert_eq!(border_state(&mut view), applied);

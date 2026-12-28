@@ -303,14 +303,14 @@ fn word_lists_galleries_apply_clear_and_nest(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-current-list").is_some());
     click(&mut view, "word-list-legal");
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up up up enter");
+    view.simulate_keystrokes("up up up up up up up enter");
     view.run_until_parked();
     assert_eq!(
         marker(&editor, &mut view),
         Some((NumFormat::Decimal, "%1.%2.".into()))
     );
     click(&mut view, "word-more");
-    view.simulate_keystrokes("up up up up up up up enter");
+    view.simulate_keystrokes("up up up up up up up up enter");
     view.run_until_parked();
     assert_eq!(
         marker(&editor, &mut view),

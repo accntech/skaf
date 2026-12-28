@@ -62,7 +62,7 @@ mod tests {
         }
         app.run("insert.field", &json!({"instr":r#"PAGEREF "Stop"\p\h \* ROMAN"#,"result":"old"})).unwrap();
         let mut context = Context::default();
-        let jobs = context.prepare(&mut app, std::iter::once(StoryRef::Body));
+        let jobs = context.prepare(&mut app, std::iter::once(StoryRef::Body), None);
         context.wording = Wording::for_locale(Some(locale));
         for (story, route) in jobs {
             let p = app.doc.para(story, &route).unwrap();

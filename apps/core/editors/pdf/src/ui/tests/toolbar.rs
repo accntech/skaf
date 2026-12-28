@@ -804,7 +804,8 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
                 "{id} at {width}: {bounds:?}"
             );
             if matches!(id, "home" | "print" | "save") {
-                assert_eq!(bounds.size, size(px(32.), px(32.)), "{id} at {width}px");
+                let target = if width < 760. { px(32.) } else { px(24.) };
+                assert_eq!(bounds.size, size(target, target), "{id} at {width}px");
             }
             if id == "titlebar-document" {
                 assert!(bounds.size.width >= px(80.), "{width}: {bounds:?}");
