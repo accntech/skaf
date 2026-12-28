@@ -39,7 +39,7 @@ fn inspector_and_button_update_the_host_view(cx: &mut TestAppContext) {
     cx.update(ui::init);
     let mut host = None;
     let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
-        theme::set_theme(Colors::new(true), w, cx);
+        theme::set_theme(Colors::new(true), theme::DEFAULT_FONT_FAMILY.into(), w, cx);
         let view = cx.new(|_| Formatting::default());
         host = Some(view.clone());
         Root::new(view, w, cx)
@@ -80,7 +80,7 @@ fn number_buttons_and_keys_edit_the_same_bounded_draft(cx: &mut TestAppContext) 
     cx.update(ui::init);
     let mut host = None;
     let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
-        theme::set_theme(Colors::new(false), w, cx);
+        theme::set_theme(Colors::new(false), theme::DEFAULT_FONT_FAMILY.into(), w, cx);
         let input = cx.new(|cx| InputState::new(w, cx).default_value("99.9"));
         let view = cx.new(|cx: &mut Context<Percent>| {
             cx.subscribe(&input, |this, _, event: &InputEvent, cx| {
@@ -166,7 +166,7 @@ fn number_control_aligns_left_padding_with_choice_triggers(cx: &mut TestAppConte
     cx.update(ui::init);
     let mut host = None;
     let window = cx.open_window(size(px(260.), px(160.)), |w, cx| {
-        theme::set_theme(Colors::new(false), w, cx);
+        theme::set_theme(Colors::new(false), theme::DEFAULT_FONT_FAMILY.into(), w, cx);
         let copies = cx.new(|cx| InputState::new(w, cx).default_value("2"));
         let view = cx.new(|_| PrintLike { copies });
         host = Some(view.clone());
@@ -239,7 +239,7 @@ fn choices_keep_the_current_row_visible_and_align_with_the_field(cx: &mut TestAp
 
     cx.update(ui::init);
     let window = cx.open_window(size(px(360.), px(260.)), |w, cx| {
-        theme::set_theme(Colors::new(true), w, cx);
+        theme::set_theme(Colors::new(true), theme::DEFAULT_FONT_FAMILY.into(), w, cx);
         w.activate_window();
         Root::new(cx.new(|_| Choices), w, cx)
     });
@@ -310,7 +310,7 @@ fn truncated_button_labels_keep_room_for_descenders(cx: &mut TestAppContext) {
 
     cx.update(ui::init);
     let window = cx.open_window(size(px(240.), px(160.)), |w, cx| {
-        theme::set_theme(Colors::new(false), w, cx);
+        theme::set_theme(Colors::new(false), theme::DEFAULT_FONT_FAMILY.into(), w, cx);
         Root::new(cx.new(|_| Labels), w, cx)
     });
     let mut view = VisualTestContext::from_window(window.into(), cx);
