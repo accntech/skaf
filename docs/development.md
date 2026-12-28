@@ -61,7 +61,7 @@ cargo run --locked --manifest-path cli/Cargo.toml -- --help
 
 During edits, start with `cargo check --locked -p skaf`, or pass `-p` with the package you changed. For example, use `cargo check --locked -p skaf-pdf` for the PDF and Word editor UI. Run a package test or launch the app when you need to verify behavior. Run one build or check at a time when commands share a Cargo build directory.
 
-Cargo keeps intermediate files under `skaf-build` in its Cargo home, with a separate cache for each workspace. When Cargo home is on the internal drive, a checkout on USB can use that drive for its build cache. The first build populates the new cache. Executables go to the Cargo workspace’s `target/` directory or to `CARGO_TARGET_DIR`. Set `CARGO_BUILD_BUILD_DIR` to override the cache location, or set it to `'{workspace-root}/target'` to use the checkout's existing cache.
+Cargo keeps intermediate files and executables in each Cargo workspace’s `target/` directory (or `CARGO_TARGET_DIR`). Set `CARGO_BUILD_BUILD_DIR` if you want to store intermediate build caches elsewhere.
 
 On macOS, `scripts/package-macos.sh` builds an ad-hoc-signed `dist/Skaf.app` and the standalone `dist/skaf-cli`. For the desktop build, a relative `CARGO_TARGET_DIR` starts from `apps/core`. The CLI packager runs in a separate Rust workspace. Use `scripts/package-macos.sh --cli-only` to replace just the CLI and its notices. Pass `debug` for a development build. The app is not notarized.
 
@@ -75,7 +75,7 @@ The launcher uses [Dioxus CLI 0.7.12](https://github.com/DioxusLabs/dioxus/relea
 ./scripts/dev-hot-reload.sh
 ```
 
-The first launch builds a baseline for patching. Dioxus stores the development bundle and link archive under `skaf-hot-reload` in Cargo home by default. You can override that location with `CARGO_TARGET_DIR`.
+The first launch builds a baseline for patching. Dioxus stores the development bundle and link archive under `apps/core/target/hot-reload` by default. You can override that location with `CARGO_TARGET_DIR`.
 
 Keep the session running and save a change to a GPUI render function. The window refreshes with its current document and page. Use `--interactive false` for plain logs in an agent or terminal without a TUI. To see GPUI's `hot reload applied` message if your shell filters out info logs, launch with `RUST_LOG=gpui::hot_reload=info`. Changes to types that are already part of the running app's state may require a restart. Use the normal `cargo run` command for a regular development build.
 

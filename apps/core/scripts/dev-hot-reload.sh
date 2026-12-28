@@ -86,8 +86,7 @@ fi
 
 # Dioxus puts its native link archive and app bundle in Cargo's target directory.
 if [ -z "${CARGO_TARGET_DIR:-}" ] && [ -z "${CARGO_BUILD_TARGET_DIR:-}" ]; then
-    checkout_key=$(pwd -P | cksum)
-    CARGO_TARGET_DIR="${CARGO_HOME:-$HOME/.cargo}/skaf-hot-reload/${checkout_key%% *}"
+    CARGO_TARGET_DIR="$(pwd -P)/target/hot-reload"
     export CARGO_TARGET_DIR
 fi
 

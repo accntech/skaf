@@ -1,6 +1,2 @@
 [alias]
 xtask = "run --locked --quiet --manifest-path apps/core/xtask/Cargo.toml --"
-
-[build]
-# Keep intermediate files on the Cargo cache volume and isolate each workspace.
-build-dir = "{cargo-cache-home}/skaf-build/{workspace-path-hash}"
