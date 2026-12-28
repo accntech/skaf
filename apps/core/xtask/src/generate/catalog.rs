@@ -41,6 +41,7 @@ fn family(command: &str) -> Result<&'static str> {
         "para" => "Paragraph settings",
         "picture" => "Image adjustments",
         "proof" => "Writing checks",
+        "qrCode" => "QR codes",
         "readAloud" => "Spoken text",
         "references" => "Sources and indexes",
         "review" => "Editorial review",

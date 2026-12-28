@@ -34,8 +34,8 @@ Developer|Form fields|Add repeatable section|developer.repeatingSection
 Developer|Form fields|Add reusable content field|developer.buildingBlock
 Developer|Form fields|Choose List Item|developer.chooseItem
 Developer|Form fields|Configure field|developer.properties
-Developer|Form fields|Find the Selected Content Control|developer.control
 Developer|Form fields|Design form|developer.designMode
+Developer|Form fields|Find the Selected Content Control|developer.control
 Developer|Form fields|Remove Content Control|developer.removeControl
 Developer|Form fields|Set Date|developer.setDate
 Developer|Form fields|Toggle Check Box|developer.toggleCheckBox
@@ -63,13 +63,13 @@ Editing|Selection range|Extend Selection|select.extend
 Editing|Selection range|Select text column|select.column
 Editing|Text input|Advance tab|text.tab
 Editing|Text input|Break line|text.lineBreak
-Editing|Text input|Remove the Preceding Sentence|text.deleteSentenceBack
 Editing|Text input|Delete following character|text.delete
 Editing|Text input|Delete preceding character|text.backspace
 Editing|Text input|Enter text|text.insert
 Editing|Text input|Erase word to left|text.deleteWordBack
 Editing|Text input|Erase word to right|text.deleteWordForward
 Editing|Text input|Insert tab character|text.insertTab
+Editing|Text input|Remove the Preceding Sentence|text.deleteSentenceBack
 Editing|Text input|Shift+Tab|text.backTab
 Editing|Text input|Start paragraph|text.newParagraph
 Editing|Text input|Switch character and code|text.toggleUnicode
@@ -128,8 +128,8 @@ File|Document files|Print document|file.print
 File|Document files|Print to PDF|file.printPdf
 File|Document files|Privacy Options|file.privacyOptions
 File|Document files|Privacy Settings|file.privacy
-File|Document files|Restore an Unsaved Document|file.recover
 File|Document files|Rename Document|file.rename
+File|Document files|Restore an Unsaved Document|file.recover
 File|Document files|Run accessibility inspection|file.accessibility
 File|Document files|Save a PDF copy|file.exportPdf
 File|Document files|Save a copy|file.saveAs
@@ -165,10 +165,12 @@ Home|Character styling|Add emphasis marks|format.emphasisMark
 Home|Character styling|Add pronunciation guide|format.phonetic
 Home|Character styling|Add text border|format.border
 Home|Character styling|Adjust character spacing|format.spacing
+Home|Character styling|Apply Character Formatting|format.set
 Home|Character styling|Apply Character Style|format.charStyle
 Home|Character styling|Choose text color|format.color
 Home|Character styling|Choose typeface|format.font
 Home|Character styling|Choose underline color|format.underlineColor
+Home|Character styling|Clear Character Overrides|format.resetChar
 Home|Character styling|Convert letter case|format.changeCase
 Home|Character styling|Display in capitals|format.allCaps
 Home|Character styling|Enlarge text|format.growFont
@@ -187,9 +189,7 @@ Home|Character styling|Raise lettering|format.emboss
 Home|Character styling|Raise or lower text|format.position
 Home|Character styling|Reduce text size|format.shrinkFont
 Home|Character styling|Remove formatting|format.clear
-Home|Character styling|Clear Character Overrides|format.resetChar
 Home|Character styling|Set As Default (Font)|format.setDefault
-Home|Character styling|Apply Character Formatting|format.set
 Home|Character styling|Set font size|format.size
 Home|Character styling|Set text background|format.shading
 Home|Character styling|Shadow|format.shadow
@@ -233,8 +233,10 @@ Home|Editor services|Transcribe speech|tools.dictate
 Home|Editorial review|Review writing|review.editor
 Home|List items|Choose list hierarchy|list.multilevelPreset
 Home|List items|Create multilevel list|list.define
+Home|List items|Format list markers|list.formatLevel
 Home|List items|List Definition|list.get
 Home|Named styles|Add to Style Gallery|styles.addToGallery
+Home|Named styles|Apply Selection Formatting to Style|styles.updateToMatch
 Home|Named styles|Apply named style|styles.apply
 Home|Named styles|Clear Formatting Level|styles.inspectorClear
 Home|Named styles|Create style from text|styles.create
@@ -247,12 +249,13 @@ Home|Named styles|Set default styling|styles.setDefault
 Home|Named styles|Show or Hide Style|styles.setVisibility
 Home|Named styles|Show style list|styles.pane
 Home|Named styles|Styles|styles.list
-Home|Named styles|Apply Selection Formatting to Style|styles.updateToMatch
 Home|New content|Add horizontal rule|insert.horizontalLine
 Home|Paragraph settings|1.5 Line Spacing|para.oneAndHalf
+Home|Paragraph settings|Add Empty Paragraphs Between|para.blankBetween
 Home|Paragraph settings|Add Spacing Before the Paragraph|para.addSpaceBefore
 Home|Paragraph settings|Align both margins|para.justify
 Home|Paragraph settings|Alignment|para.align
+Home|Paragraph settings|Apply Paragraph Formatting|para.set
 Home|Paragraph settings|Apply Style|para.style
 Home|Paragraph settings|Apply heading level 1|para.heading1
 Home|Paragraph settings|Apply heading level 2|para.heading2
@@ -261,10 +264,10 @@ Home|Paragraph settings|Apply list hierarchy|para.multilevel
 Home|Paragraph settings|Assign outline level|para.outlineLevel
 Home|Paragraph settings|Center paragraph|para.alignCenter
 Home|Paragraph settings|Choose list depth|para.listLevel
+Home|Paragraph settings|Clear Paragraph Overrides|para.reset
+Home|Paragraph settings|Clear Spacing After the Paragraph|para.removeSpaceAfter
 Home|Paragraph settings|Configure tab stops|para.tabs
-Home|Paragraph settings|Replace Indents with Leading Spaces|para.indentToSpaces
-Home|Paragraph settings|Turn Line Breaks into Paragraph Breaks|para.convertBreaks
-Home|Paragraph settings|Replace Leading Spaces with Indents|para.spacesToIndent
+Home|Paragraph settings|Continue Numbering|para.continueNumbering
 Home|Paragraph settings|Create bullet style|para.defineBullet
 Home|Paragraph settings|Create numbering style|para.defineNumber
 Home|Paragraph settings|Decrease paragraph indent|para.outdent
@@ -273,27 +276,27 @@ Home|Paragraph settings|Double Spacing|para.double
 Home|Paragraph settings|East Asian line settings|para.asianTypography
 Home|Paragraph settings|Flush left|para.alignLeft
 Home|Paragraph settings|Flush right|para.alignRight
+Home|Paragraph settings|Format Answer Choices|para.formatExamChoices
+Home|Paragraph settings|Go to exam question|para.goToExamChoice
 Home|Paragraph settings|Increase paragraph indent|para.indent
 Home|Paragraph settings|Indent following lines|para.hangingIndent
-Home|Paragraph settings|Add Empty Paragraphs Between|para.blankBetween
 Home|Paragraph settings|Keep paragraph together|para.keepLines
 Home|Paragraph settings|Keep with following paragraph|para.keepNext
-Home|Paragraph settings|Spacing Within and Between Paragraphs|para.lineSpacing
 Home|Paragraph settings|Lower list level|para.demote
 Home|Paragraph settings|Normal Style|para.normal
 Home|Paragraph settings|Paragraph Settings|para.dialog
 Home|Paragraph settings|Prevent isolated lines|para.widowControl
+Home|Paragraph settings|Preview answer choice formatting|para.previewExamChoices
 Home|Paragraph settings|Raise list level|para.promote
 Home|Paragraph settings|Reduce Hanging Indent|para.removeHanging
 Home|Paragraph settings|Remove Extra Spaces|para.removeExtraSpaces
 Home|Paragraph settings|Remove Leading Spaces|para.trimLeadingSpaces
 Home|Paragraph settings|Remove Line Breaks|para.removeLineBreaks
-Home|Paragraph settings|Clear Spacing After the Paragraph|para.removeSpaceAfter
-Home|Paragraph settings|Clear Paragraph Overrides|para.reset
+Home|Paragraph settings|Replace Indents with Leading Spaces|para.indentToSpaces
+Home|Paragraph settings|Replace Leading Spaces with Indents|para.spacesToIndent
 Home|Paragraph settings|Restart at 1|para.restartNumbering
-Home|Paragraph settings|Separate Paragraphs|para.separateParagraphs
 Home|Paragraph settings|Save Paragraph Defaults|para.setDefault
-Home|Paragraph settings|Apply Paragraph Formatting|para.set
+Home|Paragraph settings|Separate Paragraphs|para.separateParagraphs
 Home|Paragraph settings|Set left-to-right flow|para.ltr
 Home|Paragraph settings|Set list counter|para.setNumberingValue
 Home|Paragraph settings|Set paragraph background|para.shading
@@ -304,11 +307,14 @@ Home|Paragraph settings|Shift paragraph up|para.moveUp
 Home|Paragraph settings|Single Spacing|para.single
 Home|Paragraph settings|Sort paragraphs|para.sort
 Home|Paragraph settings|Space characters evenly|para.distribute
+Home|Paragraph settings|Spacing Within and Between Paragraphs|para.lineSpacing
 Home|Paragraph settings|Start bulleted list|para.bullets
 Home|Paragraph settings|Start numbered list|para.numbering
 Home|Paragraph settings|Start on a new page|para.pageBreakBefore
+Home|Paragraph settings|Turn Line Breaks into Paragraph Breaks|para.convertBreaks
 Home|Selection range|Add Object to Selection|select.addObject
 Home|Selection range|Select Text That Shares the Formatting|select.similar
+Home|Selection range|Select all text with this style|select.style
 Home|Selection range|Select document|select.all
 Home|Selection range|Select drawing items|select.objects
 Home|Typeface settings|Add Font…|font.add
@@ -354,6 +360,7 @@ Insert|New content|Import a 3D object|insert.model3d
 Insert|New content|Import text from file|insert.textFromFile
 Insert|New content|Insert Date Field|insert.dateField
 Insert|New content|Insert Page Field|insert.pageField
+Insert|New content|Insert QR code|insert.qrCode
 Insert|New content|Insert Time Field|insert.timeField
 Insert|New content|Insert a symbol|insert.symbol
 Insert|New content|Insert date or time|insert.dateTime
@@ -409,8 +416,8 @@ Layout|Page geometry|Number document lines|layout.lineNumbers
 Layout|Page geometry|Page Setup|layout.pageSetup
 Layout|Page geometry|Remove section break|layout.removeSectionBreak
 Layout|Page geometry|Right-to-Left Section|layout.sectionRtl
-Layout|Page geometry|Section Properties|layout.section
 Layout|Page geometry|Save Page Setup Defaults|layout.setDefault
+Layout|Page geometry|Section Properties|layout.section
 Layout|Page geometry|Set column layout|layout.columns
 Layout|Page geometry|Set page grid|layout.documentGrid
 Layout|Page geometry|Set page margins|layout.margins
@@ -469,7 +476,6 @@ Navigation|Selection range|Select current paragraph|select.paragraph
 Navigation|Selection range|Select current sentence|select.sentence
 Navigation|Selection range|Select current word|select.word
 Outlining|Heading hierarchy|Display outline formatting|outline.showFormatting
-Outlining|Heading hierarchy|Toggle Heading Expansion|outline.toggle
 Outlining|Heading hierarchy|Fold heading|outline.collapse
 Outlining|Heading hierarchy|Limit displayed levels|outline.showLevel
 Outlining|Heading hierarchy|Lower heading level|outline.demote
@@ -493,7 +499,9 @@ Outlining|Heading hierarchy|Show Level 7|outline.showLevel7
 Outlining|Heading hierarchy|Show Level 8|outline.showLevel8
 Outlining|Heading hierarchy|Show Level 9|outline.showLevel9
 Outlining|Heading hierarchy|Show opening lines only|outline.firstLineOnly
+Outlining|Heading hierarchy|Toggle Heading Expansion|outline.toggle
 Outlining|Heading hierarchy|Unfold heading|outline.expand
+Picture Context Menu|Embedded objects|Save Embedded File As|object.saveEmbedded
 Picture Format|Image adjustments|Add image effects|picture.effects
 Picture Format|Image adjustments|Adjust image color|picture.color
 Picture Format|Image adjustments|Adjust image opacity|picture.transparency
@@ -508,7 +516,7 @@ Picture Format|Image adjustments|Replace image|picture.change
 Picture Format|Image adjustments|Restore original image|picture.reset
 Picture Format|Image adjustments|Set image border|picture.border
 Picture Format|Image adjustments|Set image dimensions|picture.size
-Picture Context Menu|Embedded objects|Save Embedded File As|object.saveEmbedded
+Picture Format|QR codes|Edit QR code|qrCode.edit
 Quick Access Toolbar|Document files|Save automatically|file.autosave
 Quick Access Toolbar|Editing operations|Redo edit|edit.redo
 Quick Access Toolbar|Editing operations|Repeat last action|edit.repeat
@@ -642,18 +650,20 @@ Table Layout|Rows and cells|Add column to right|table.insertColumnRight
 Table Layout|Rows and cells|Add row above|table.insertRowAbove
 Table Layout|Rows and cells|Add row below|table.insertRowBelow
 Table Layout|Rows and cells|Align cell content|table.cellAlign
-Table Layout|Rows and cells|Double-Click to AutoFit the Column|table.fitColumn
 Table Layout|Rows and cells|Calculate cell value|table.formula
+Table Layout|Rows and cells|Click to Add a Row or Column|table.insertAt
+Table Layout|Rows and cells|Click to Select Table Cells|table.selectAt
 Table Layout|Rows and cells|Combine cells|table.merge
 Table Layout|Rows and cells|Configure table|table.properties
 Table Layout|Rows and cells|Describe table|table.altText
 Table Layout|Rows and cells|Divide cells|table.split
 Table Layout|Rows and cells|Divide table at row|table.splitTable
+Table Layout|Rows and cells|Double-Click to AutoFit the Column|table.fitColumn
+Table Layout|Rows and cells|Drag to Change the Table Size|table.resizeDrag
 Table Layout|Rows and cells|Equalize column widths|table.distributeColumns
 Table Layout|Rows and cells|Equalize row heights|table.distributeRows
 Table Layout|Rows and cells|Erase cell borders|table.eraser
 Table Layout|Rows and cells|Fit column widths|table.autofit
-Table Layout|Rows and cells|Click to Add a Row or Column|table.insertAt
 Table Layout|Rows and cells|Move Table by Dragging|table.moveDrag
 Table Layout|Rows and cells|Orient cell text|table.textDirection
 Table Layout|Rows and cells|Remove column|table.deleteColumn
@@ -661,9 +671,7 @@ Table Layout|Rows and cells|Remove entire table|table.deleteTable
 Table Layout|Rows and cells|Remove row|table.deleteRow
 Table Layout|Rows and cells|Remove selected cells|table.deleteCells
 Table Layout|Rows and cells|Repeat heading rows|table.repeatHeader
-Table Layout|Rows and cells|Drag to Change the Table Size|table.resizeDrag
 Table Layout|Rows and cells|Right-to-Left Table|table.rtl
-Table Layout|Rows and cells|Click to Select Table Cells|table.selectAt
 Table Layout|Rows and cells|Select current cell|table.selectCell
 Table Layout|Rows and cells|Select current column|table.selectColumn
 Table Layout|Rows and cells|Select current row|table.selectRow
@@ -715,12 +723,12 @@ View|Display settings|Use full screen|view.fullScreenView
 View|Display settings|View State|view.state
 View|Document files|Inspect document metadata|file.properties
 View|Editor services|Attach Template|tools.attachTemplate
-View|Editor services|Update Styles Automatically from the Template|tools.linkStyles
 View|Editor services|Detach Template|tools.detachTemplate
 View|Editor services|Manage macros|tools.macros
 View|Editor services|Manage templates and extensions|tools.templates
-View|Editor services|Start macro recording|tools.recordMacro
 View|Editor services|Refresh Styles from the Template|tools.updateStyles
+View|Editor services|Start macro recording|tools.recordMacro
+View|Editor services|Update Styles Automatically from the Template|tools.linkStyles
 View|Named styles|Copy Styles|styles.copyFrom
 View|Named styles|Organizer|styles.organizer
 View|Named styles|Rename Style|styles.rename
