@@ -793,6 +793,20 @@ impl Builder<'_> {
         self.shown.push((index, text.to_owned(), ranges));
     }
 
+    pub(super) fn shape_autofill_chip(&mut self, text: &str, start: usize, end: usize, rc: &Arc<ResolvedChar>) {
+        const SIDE_PADDING: f32 = 3.0;
+        let index = self.clusters.len();
+        self.shape_atomic(text, start, end, rc);
+        let cluster = &mut self.clusters[index];
+        if cluster.adv <= 0.0 {
+            return;
+        }
+        cluster.adv += 2.0 * SIDE_PADDING;
+        for glyph in &mut self.glyphs[cluster.g0 as usize..cluster.g1 as usize] {
+            glyph.offset[0] += SIDE_PADDING;
+        }
+    }
+
     fn shape_overstruck(
         &mut self,
         texts: &[&str],

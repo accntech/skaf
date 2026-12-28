@@ -26,8 +26,8 @@ pub(super) use numbers::ParagraphInputs;
 mod styles;
 pub(super) use styles::{Styles, paragraph_style, style_run};
 mod review;
-pub(super) use review::format_date as comment_date;
 pub(super) use review::CommentFilter;
+pub(super) use review::format_date as comment_date;
 
 use DocsPanel::*;
 
@@ -121,6 +121,13 @@ impl Editor {
         let panel = tab.panel;
         let scroll = &tab.inspector_scroll;
         let cropping = panel == Picture && tab.crop_active();
+        let reviewing_autofill = panel == Mail && tab.autofill.reviewing_rows();
+        let compact = crate::ui::compact_workspace(f32::from(window.viewport_size().width));
+        let scroll_autofill = reviewing_autofill
+            && tab
+                .autofill
+                .review_needs_scroll(window.viewport_size().height, compact);
+        let compact_autofill_header = compact && scroll_autofill;
         let contents = match panel {
             Tools => self.word_tools(tab, c, cx),
             Shapes | TextBox => tab.shape_gallery(panel, c, cx),
@@ -146,7 +153,7 @@ impl Editor {
             PageBorders => self.word_page_borders_panel(window, cx),
             Review => self.word_review_panel(tab, layout, window, cx),
             Proof => self.word_proof_panel(tab, window, cx),
-            Mail => self.autofill_panel(tab, cx),
+            Mail => self.autofill_panel(tab, width, window, cx),
             Live => self.live_panel(tab, cx),
             Properties => self.word_properties(tab, layout, c, window, cx),
             DocsPanel::Find => self.word_find_options(tab, cx),
@@ -171,6 +178,7 @@ impl Editor {
             ),
             _ => (None, None),
         };
+        let contents = contents.when(scroll_autofill, |body| body.min_h(px(380.)));
         let contents = if let Some(label) = active_tab {
             ::ui::tabs::reveal((label, document), contents).into_any_element()
         } else {
@@ -254,6 +262,11 @@ impl Editor {
                                     _ => panel_title(panel),
                                 }),
                         )
+                        .children(
+                            compact_autofill_header
+                                .then(|| Self::autofill_compact_document_button(tab, cx))
+                                .flatten(),
+                        )
                         .child(
                             crate::ui::btn(
                                 "word-panel-close",
@@ -306,7 +319,9 @@ impl Editor {
                     .min_h_0()
                     .child(div().px(px(9.)).flex_none().child(contents))
                     .child(self.word_find_results(tab, layout, cx))
-            } else if matches!(panel, DocsPanel::Styles | Proof) {
+            } else if matches!(panel, DocsPanel::Styles | Proof)
+                || reviewing_autofill && !scroll_autofill
+            {
                 col().flex_1().min_h_0().child(contents)
             } else {
                 col()
@@ -351,7 +366,13 @@ impl Editor {
                         .map(|inputs| inputs.footer(tab.command_enabled("insert.link"), cx)),
                 )
             })
-            .when(panel == Mail, |root| root.child(self.autofill_footer(tab, cx)))
+            .when(panel == Mail, |root| {
+                root.when(
+                    reviewing_autofill && compact && !compact_autofill_header,
+                    |root| root.child(Self::autofill_compact_preview_control(tab, c, cx)),
+                )
+                .child(self.autofill_footer(tab, cx))
+            })
             .when(panel == Watermark, |root| {
                 root.child(self.watermark_footer(cx))
             })

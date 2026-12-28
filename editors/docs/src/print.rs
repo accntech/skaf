@@ -17,8 +17,12 @@ pub struct PrintSource {
 
 impl PrintSource {
     pub fn capture(session: &Session) -> Self {
+        Self::from_document(session, session.doc.clone())
+    }
+
+    pub fn from_document(session: &Session, doc: Document) -> Self {
         Self {
-            doc: session.doc.clone(),
+            doc,
             prefs: session.prefs.clone(),
             numeral: session.view.numeral,
         }

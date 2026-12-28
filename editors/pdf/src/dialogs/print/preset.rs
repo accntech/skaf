@@ -303,7 +303,7 @@ impl Setup {
         cx: &App,
     ) -> Preset {
         let mut preset = self.options.preset(layout, &self.selected_paper().label);
-        preset.job = Some(DocumentJob {
+        preset.job = (!matches!(self.source, Source::Autofill(..))).then(|| DocumentJob {
             source: self.source,
             copies,
             pages: self.pages,

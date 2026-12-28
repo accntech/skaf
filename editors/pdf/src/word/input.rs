@@ -695,7 +695,9 @@ impl EntityInputHandler for Editor {
     fn accepts_text_input(&self, w: &mut Window, _cx: &mut Context<Self>) -> bool {
         self.dialog.is_none()
             && self.focus.is_focused(w)
-            && self.word().is_some_and(|tab| !tab.storage.read_only() && !tab.showing_autofill_preview())
+            && self
+                .word()
+                .is_some_and(|tab| !tab.storage.read_only() && !tab.showing_autofill_preview())
     }
 
     fn set_selected_text_range(

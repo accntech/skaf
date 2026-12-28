@@ -8523,6 +8523,7 @@ dependencies = [
  "anyhow",
  "compound",
  "crc32fast",
+ "docx",
  "font-store",
  "image",
  "lopdf",
@@ -8532,6 +8533,7 @@ dependencies = [
  "skaf-docs-engine",
  "skrifa 0.50.0",
  "tempfile",
+ "url",
  "xmlparser",
  "zip",
 ]

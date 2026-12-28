@@ -387,8 +387,11 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     }
     review::load_comments(pkg, &rels, &mut doc, &mut cache, &mut remaining, &mut review)?;
     let settings_links = pkg.rels(SETTINGS).ok()?;
-    if settings_links.list.iter().any(|link| !link.external || !matches!(link.kind(), "attachedTemplate" | "mailMergeSource")) {
+    if settings_links.list.iter().any(|link| link.external && !matches!(link.kind(), "attachedTemplate" | "mailMergeSource")) {
         return None;
+    }
+    if let Some(part) = crate::mail_merge::load_recipients(&mut doc, pkg, settings_data.as_deref(), &settings_links, types.as_ref())? {
+        cache.files.insert(opc::normalize(&part));
     }
     if pkg.has(SETTINGS) {
         cache.files.insert(opc::normalize(&opc::rels_path(SETTINGS)));

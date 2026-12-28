@@ -308,10 +308,7 @@ pub(super) fn settings(xml: &[u8], doc: &mut Document, links: &opc::Rels, copy_p
                 p.attached_template = Some(target.to_owned());
             }
             "w:mailMerge" => {
-                if let Some(source) = c.child("w:dataSource") {
-                    let target = crate::setting_parts::target(links, source, "mailMergeSource")?;
-                    doc.passthrough.insert(crate::setting_parts::SOURCE.into(), std::sync::Arc::new(target.as_bytes().to_vec()));
-                }
+                crate::mail_merge::capture(&mut doc.passthrough, c, links)?;
                 retain_settings = true;
             }
             "w:footnotePr" | "w:endnotePr" => {

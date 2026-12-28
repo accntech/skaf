@@ -194,6 +194,7 @@ impl Default for Preset {
 enum Source {
     Pdf(DocId, u64),
     Docs(word::WordId, u64),
+    Autofill(word::WordId, u64),
 }
 
 struct DocsState {
@@ -202,6 +203,7 @@ struct DocsState {
     markup: bool,
     rendered: Option<((bool, bool), Arc<Vec<u8>>, Vec<PageInfo>)>,
     pages: Vec<PageInfo>,
+    autofill_records: Option<usize>,
 }
 
 // Only the same open document revision can reuse job-specific values.
@@ -704,7 +706,9 @@ impl Editor {
         };
         let pages = match setup.source {
             Source::Pdf(..) => self.doc().map(|doc| doc.info.pages.as_slice()),
-            Source::Docs(..) => setup.docs.as_ref().map(|d| d.pages.as_slice()),
+            Source::Docs(..) | Source::Autofill(..) => {
+                setup.docs.as_ref().map(|d| d.pages.as_slice())
+            }
         };
         let Some(pages) = pages else { return };
         setup.fields.range.update(cx, |field, cx| {
@@ -717,7 +721,12 @@ impl Editor {
         });
     }
 
-    pub(super) fn start_print(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+    pub(super) fn start_print(
+        &mut self,
+        autofill: Option<(WordDocument, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         let (source, docs, can_save, letter_document, remembered_range, current, selection) =
             if let Some(doc) = self.doc() {
                 ensure!(doc.allows_printing(), "This PDF does not allow printing.");
@@ -751,30 +760,55 @@ impl Editor {
                     selection,
                 )
             } else if let Some(id) = self.words.active {
-                let _ = self.commit_word_equation(w, cx);
+                if autofill.is_none() {
+                    let _ = self.commit_word_equation(w, cx);
+                }
                 let tab = self
                     .words
                     .tabs
                     .get_mut(&id)
                     .context("Open a document to print.")?;
-                let snapshot = skaf_docs::print::PrintSource::capture(&tab.session);
                 let layout = tab.session.layout();
-                let pages = docs_layout_pages(&layout);
-                let selection = skaf_docs::print::selected_pages(&tab.session, &layout);
-                let current = tab.view.page.min(pages.len().saturating_sub(1));
-                let remembered_range = tab
-                    .print_range
-                    .as_ref()
-                    .filter(|range| plan::range_pages(&pages, range, Subset::All, false).is_ok())
-                    .cloned()
-                    .unwrap_or_default();
-                let letter_document = !pages.is_empty()
-                    && pages
+                let letter_document = !layout.pages.is_empty()
+                    && layout
+                        .pages
                         .iter()
-                        .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
+                        .all(|page| is_letter((f64::from(page.w), f64::from(page.h))));
+                let rev = tab.session.rev();
+                let autofill_records = autofill.as_ref().map(|(_, records)| *records);
+                let (source, snapshot, pages, remembered_range, current, selection) =
+                    if let Some((document, _)) = autofill {
+                        (
+                            Source::Autofill(id, rev),
+                            skaf_docs::print::PrintSource::from_document(&tab.session, document),
+                            Vec::new(),
+                            String::new(),
+                            0,
+                            Vec::new(),
+                        )
+                    } else {
+                        let pages = docs_layout_pages(&layout);
+                        let selection = skaf_docs::print::selected_pages(&tab.session, &layout);
+                        let current = tab.view.page.min(pages.len().saturating_sub(1));
+                        let remembered_range = tab
+                            .print_range
+                            .as_ref()
+                            .filter(|range| {
+                                plan::range_pages(&pages, range, Subset::All, false).is_ok()
+                            })
+                            .cloned()
+                            .unwrap_or_default();
+                        (
+                            Source::Docs(id, rev),
+                            skaf_docs::print::PrintSource::capture(&tab.session),
+                            pages,
+                            remembered_range,
+                            current,
+                            selection,
+                        )
+                    };
                 let has_markup = snapshot.has_markup();
                 let markup = has_markup && snapshot.print_markup();
-                let source = Source::Docs(id, tab.session.rev());
                 (
                     source,
                     Some(DocsState {
@@ -783,6 +817,7 @@ impl Editor {
                         markup,
                         rendered: None,
                         pages,
+                        autofill_records,
                     }),
                     true,
                     letter_document,
@@ -986,6 +1021,7 @@ impl Editor {
                     tab.print_range = Some(range.to_string());
                 }
             }
+            Source::Autofill(..) => {}
         }
     }
 
@@ -996,7 +1032,9 @@ impl Editor {
         };
         match setup.source {
             Source::Pdf(..) => self.refresh_pdf_print(w, cx),
-            Source::Docs(id, rev) => self.refresh_docs_print(id, rev, w, cx),
+            Source::Docs(id, rev) | Source::Autofill(id, rev) => {
+                self.refresh_docs_print(id, rev, w, cx);
+            }
         }
     }
 

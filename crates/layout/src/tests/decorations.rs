@@ -297,26 +297,26 @@ fn a_cached_single_edit_finishes_faster_than_initial_layout() {
 }
 
 #[test]
-fn autofill_shading_only_paints_merge_fields_in_editor_mode() {
+fn autofill_chips_use_screen_geometry_and_only_paint_merge_fields() {
     let mut doc = Document::from_text("Dear reader ");
     for (offset, instr, result) in [(12, "PAGEREF no_bookmark", "2"), (5, "MERGEFIELD Name", "«Name»")] {
-        let object = InlineObject::Field {
-            instr: instr.into(),
-            result: result.into(),
-            locked: false,
-            dirty: false,
-            code: false,
-            form: String::new(),
-        };
+        let object =
+            InlineObject::Field { instr: instr.into(), result: result.into(), locked: false, dirty: false, code: false, form: String::new() };
         doc.insert_object(&Pos::body(0, offset), object, &Default::default()).unwrap();
     }
-    let layout = lay(&doc);
+    let ordinary = lay(&doc);
+    let mut cache = LayoutCache::default();
+    let layout = layout(&doc, &mut cache, &LayoutOptions { autofill_fields: true, ..Default::default() });
+    let field_end = Pos::body(0, 5 + document::para::OBJ.len_utf8());
+    assert!(layout.caret(&field_end).unwrap().x < ordinary.caret(&field_end).unwrap().x);
     let options = display::DisplayOptions { autofill_fields: true, ..Default::default() };
-    let highlights = |options| {
+    let highlights = |options: &display::DisplayOptions| {
         display::page_display(&doc, &layout.pages[0], options)
             .into_iter()
             .filter_map(|draw| match draw {
-                display::Draw::Fill { color: Rgb(219, 234, 254), rect, .. } => Some(rect),
+                display::Draw::Path { segs, fill: Some(display::Paint::Solid(Rgb(234, 240, 248) | Rgb(218, 232, 251), _)), stroke, .. } => {
+                    Some((segs, stroke))
+                }
                 _ => None,
             })
             .collect::<Vec<_>>()
@@ -324,7 +324,102 @@ fn autofill_shading_only_paints_merge_fields_in_editor_mode() {
     let rects = highlights(&options);
     assert_eq!(rects.len(), 1);
     let position = layout.caret(&Pos::body(0, 5)).unwrap();
-    near(rects[0].x, position.x);
-    assert!(rects[0].w > 1.);
+    let (outline, stroke) = &rects[0];
+    assert!(stroke.is_none());
+    let Some(document::graphic::PathSeg::Move(x, _)) = outline.first() else { panic!("missing chip outline") };
+    assert!(*x > position.x);
     assert!(highlights(&Default::default()).is_empty());
+    let active = display::DisplayOptions { active_autofill_field: Some(display::autofill_field_key("Name")), ..options };
+    assert_eq!(highlights(&active)[0].1, Some(Rgb(144, 174, 221)));
+}
+
+#[test]
+fn autofill_chip_and_preview_keep_authored_character_formatting() {
+    let color = Rgb(138, 24, 80);
+    let shading = Rgb(255, 233, 153);
+    let props = CharProps {
+        size: Some(22.),
+        color: Some(document::props::TextColor(Some(color))),
+        underline: Some(Underline::Single),
+        shading: Some(shading),
+        ..Default::default()
+    };
+    for (autofill_fields, expected) in [(true, "Customer name"), (false, "Mara Reyes")] {
+        let mut doc = Document::from_text("Dear ");
+        doc.insert_object(
+            &Pos::body(0, 5),
+            InlineObject::Field {
+                instr: "MERGEFIELD Customer_name".into(),
+                result: "Mara Reyes".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &props,
+        )
+        .unwrap();
+        let options = LayoutOptions { autofill_fields, ..Default::default() };
+        let layout = layout(&doc, &mut LayoutCache::new(), &options);
+        let draws = display::page_display(
+            &doc,
+            &layout.pages[0],
+            &display::DisplayOptions {
+                autofill_fields,
+                active_autofill_field: autofill_fields.then(|| display::autofill_field_key("Customer_name")),
+                ..Default::default()
+            },
+        );
+        let mut text = String::new();
+        for draw in &draws {
+            if let display::Draw::Glyphs { text: run, size, color: ink, .. } = draw
+                && *ink == color
+            {
+                near(*size, 22.);
+                text.push_str(run);
+            }
+        }
+        assert_eq!(text, expected);
+        assert!(draws.iter().any(|draw| matches!(draw, display::Draw::Line { color: ink, .. } if *ink == color)));
+        assert!(draws.iter().any(|draw| matches!(draw, display::Draw::Fill { color: fill, text_bg: true, .. } if *fill == shading)));
+        let has_pill = draws.iter().any(|draw| matches!(draw, display::Draw::Path { .. }));
+        assert_eq!(has_pill, autofill_fields);
+    }
+}
+
+#[test]
+fn autofill_pills_reserve_padding_on_both_sides() {
+    let color = Rgb(138, 24, 80);
+    let props = CharProps { color: Some(document::props::TextColor(Some(color))), ..Default::default() };
+    let start = Pos::body(0, 5);
+    let end = Pos::body(0, 5 + document::para::OBJ.len_utf8());
+    let mut doc = Document::from_text("Dear ,");
+    let object = InlineObject::Field {
+        instr: "MERGEFIELD Name".into(),
+        result: "Name".into(),
+        locked: false,
+        dirty: false,
+        code: false,
+        form: String::new(),
+    };
+    doc.insert_object(&start, object, &props).unwrap();
+    let mut cache = LayoutCache::new();
+    let ordinary = layout(&doc, &mut cache, &Default::default());
+    let options = LayoutOptions { autofill_fields: true, ..Default::default() };
+    let pill = layout(&doc, &mut cache, &options);
+    let first_glyph = |view: &DocLayout| {
+        display::page_display(&doc, &view.pages[0], &Default::default())
+            .into_iter()
+            .find_map(|draw| match draw {
+                display::Draw::Glyphs { color: ink, glyphs, .. } if ink == color => glyphs.first().copied(),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let (_, plain_x, plain_y) = first_glyph(&ordinary);
+    let (_, pill_x, pill_y) = first_glyph(&pill);
+    near(pill_x - plain_x, 3.0);
+    near(pill_y, plain_y);
+    near(pill.caret(&start).unwrap().x, ordinary.caret(&start).unwrap().x);
+    near(pill.caret(&end).unwrap().x - ordinary.caret(&end).unwrap().x, 6.0);
 }

@@ -772,33 +772,39 @@ pub(super) fn rail(
     cx: &mut Context<Editor>,
 ) -> Div {
     let count = layout.pages.len();
-    let rev = tab.session.rev();
-    let words = match tab.word_count {
-        Some((revision, count)) if revision == rev => count,
-        _ => {
-            let count = tab.session.word_count();
-            tab.word_count = Some((rev, count));
-            count
-        }
+    let preview = tab.showing_autofill_preview();
+    let show_outline = !preview && tab.outline;
+    let top = if preview {
+        div()
+            .mx(px(14.))
+            .h(px(32.))
+            .flex()
+            .items_center()
+            .text_size(px(13.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child("Pages")
+            .into_any_element()
+    } else {
+        let triggers = [
+            ("word-nav-pages", "Pages", false),
+            ("word-nav-outline", "Outline", true),
+        ]
+        .map(|(id, label, outline)| {
+            button(id, label, Command::Word(Action::Outline(outline)), cx).child(label)
+        });
+        ::ui::tabs::segmented(
+            ("word-navigator-tabs", id.0),
+            "Document navigation",
+            usize::from(show_outline),
+            triggers,
+            c,
+            w,
+            cx,
+        )
+        .mx(px(10.))
+        .into_any_element()
     };
-    let triggers = [
-        ("word-nav-pages", "Pages", false),
-        ("word-nav-outline", "Outline", true),
-    ]
-    .map(|(id, label, outline)| {
-        button(id, label, Command::Word(Action::Outline(outline)), cx).child(label)
-    });
-    let top = ::ui::tabs::segmented(
-        ("word-navigator-tabs", id.0),
-        "Document navigation",
-        usize::from(tab.outline),
-        triggers,
-        c,
-        w,
-        cx,
-    )
-    .mx(px(10.));
-    let (summary, list) = if tab.outline {
+    let (summary, list) = if show_outline {
         outline(tab, layout, c, cx)
     } else {
         let list = col()
@@ -807,7 +813,7 @@ pub(super) fn rail(
             .pt(px(6. + rows.start as f32 * PAGE_ROW))
             .children(rows.map(|i| {
                 let target = &layout.pages[i];
-                let preview = tab.thumbnails.get(&i).map(|cache| cache.image.clone());
+                let image = tab.thumbnail(i, preview).map(|cache| cache.image.clone());
                 let button = Thumbnail {
                     page: i,
                     aspect: target.w / target.h,
@@ -816,7 +822,7 @@ pub(super) fn rail(
                     settle: None,
                     moving: false,
                 }
-                .button("word-page", c, preview, w, cx);
+                .button("word-page", c, image, w, cx);
                 let thumbnail = ::ui::reveal_focused(
                     button.element,
                     ("word-page", i),
@@ -842,7 +848,7 @@ pub(super) fn rail(
                     .gap(px(2.))
                     .text_size(px(12.))
                     .text_color(c.muted)
-                    .when(starts_section, |row| {
+                    .when(!preview && starts_section, |row| {
                         let section = target.section;
                         let number = section + 1;
                         let title = format!("Section {number}");
@@ -879,7 +885,7 @@ pub(super) fn rail(
                             )
                         })
                     })
-                    .when(!starts_section && can_split, |row| {
+                    .when(!preview && !starts_section && can_split, |row| {
                         row.child(
                             ui::button(
                                 ("word-start-section", i),
@@ -903,12 +909,26 @@ pub(super) fn rail(
             }));
         (None, list)
     };
-    let label = if tab.outline { "Outline" } else { "Pages" };
-    let unit = if words == 1 { "word" } else { "words" };
+    let label = if show_outline { "Outline" } else { "Pages" };
+    let summary_text = if preview {
+        format!("Page {} of {}", format_count(tab.view.page + 1), format_count(count))
+    } else {
+        let rev = tab.session.rev();
+        let words = match tab.word_count {
+            Some((revision, count)) if revision == rev => count,
+            _ => {
+                let count = tab.session.word_count();
+                tab.word_count = Some((rev, count));
+                count
+            }
+        };
+        let unit = if words == 1 { "word" } else { "words" };
+        format!("{} {unit}", format_count(words))
+    };
     let viewport = col()
         .id(("word-navigator", id.0))
         .debug_selector(|| "word-navigation-list".into())
-        .role(Role::TabPanel)
+        .when(!preview, |s| s.role(Role::TabPanel))
         .aria_label(label)
         .flex_1()
         .min_h_0()
@@ -918,7 +938,7 @@ pub(super) fn rail(
     col()
         .h_full()
         .flex_none()
-        .bg(if tab.outline { c.bg } else { c.soft })
+        .bg(c.bg)
         .border_r_1()
         .border_color(c.line)
         .child(
@@ -979,12 +999,8 @@ pub(super) fn rail(
                     col()
                         .flex_1()
                         .min_w_0()
-                        .child(
-                            div()
-                                .truncate()
-                                .child(format!("{} {unit}", format_count(words))),
-                        )
-                        .when(tab.live.is_some(), |s| {
+                        .child(div().truncate().child(summary_text))
+                        .when(!preview && tab.live.is_some(), |s| {
                             s.child(div().text_size(px(10.)).child(if tab.session.dirty {
                                 "Syncing"
                             } else {
@@ -992,7 +1008,7 @@ pub(super) fn rail(
                             }))
                         }),
                 )
-                .child(proof_button(tab, proof_count, c, cx).flex_none()),
+                .when(!preview, |s| s.child(proof_button(tab, proof_count, c, cx).flex_none())),
         )
 }
 

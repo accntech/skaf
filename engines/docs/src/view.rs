@@ -154,6 +154,7 @@ view_settings! {
     #[serde(default)] hide_ink: bool = false;
     #[serde(default)] draw: DrawState = DrawState::default();
     #[serde(default)] field_codes: bool = false;
+    #[serde(skip)] autofill_fields: bool = false;
     #[serde(default)] hide_white_space: bool = false;
     #[serde(default)] outline: OutlineState = OutlineState::default();
     #[serde(default)] design_mode: bool = false;

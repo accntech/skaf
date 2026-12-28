@@ -30,7 +30,10 @@ pub(super) fn settings(document: &Document, links: &mut RelsOut) -> Option<Vec<u
     // ODF import has already converted tab offsets into document coordinates.
     p.odf = None;
     let mut xml = Xml::document();
-    xml.tag("w:settings").attr("xmlns:w", WORD).attr_opt("xmlns:r", p.attached_template.is_some().then_some(RELS)).open();
+    xml.tag("w:settings")
+        .attr("xmlns:w", WORD)
+        .attr_opt("xmlns:r", (p.attached_template.is_some() || crate::mail_merge::edited(document)).then_some(RELS))
+        .open();
     let zoom = p.zoom.take().unwrap_or(document::Zoom::Fixed(100));
     let fit = zoom.fit().map(|mode| match mode {
         document::ZoomFit::OnePage => "fullPage",
@@ -62,6 +65,11 @@ pub(super) fn settings(document: &Document, links: &mut RelsOut) -> Option<Vec<u
     }
     if std::mem::take(&mut p.link_styles) {
         xml.empty("w:linkStyles", &[]);
+    }
+    if crate::mail_merge::edited(document)
+        && let Some(merge) = crate::mail_merge::settings(document, links)
+    {
+        xml.raw(&merge.to_xml());
     }
     if std::mem::take(&mut p.track_changes) {
         xml.empty("w:trackRevisions", &[]);

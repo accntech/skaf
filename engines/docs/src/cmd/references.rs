@@ -105,6 +105,13 @@ pub(super) fn field_words_with_offsets(input: &str) -> impl Iterator<Item = Fiel
     Words { remaining: input, size: input.len() }
 }
 
+pub(super) fn first_field_argument(input: &str) -> Option<(std::ops::Range<usize>, String)> {
+    let mut words = Words { remaining: input, size: input.len() };
+    words.next()?;
+    let word = words.next()?;
+    Some((word.start..input.len() - words.remaining.len(), word.text))
+}
+
 pub fn field_words(input: &str) -> Vec<(String, bool)> {
     field_words_with_offsets(input).map(|FieldWord { text, quoted, .. }| (text, quoted)).collect()
 }

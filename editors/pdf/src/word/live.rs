@@ -214,7 +214,7 @@ impl Editor {
                 tab.input_epoch = tab.input_epoch.wrapping_add(1);
                 tab.word_count = None;
                 tab.rasters.retain(0..0, cx);
-                tab.retain_thumbnails(0..0, cx);
+                tab.clear_thumbnails(cx);
                 if self.words.active == Some(id) {
                     w.notify_text_input_changed(&self.focus);
                 }

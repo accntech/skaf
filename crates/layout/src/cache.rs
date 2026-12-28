@@ -188,7 +188,7 @@ pub(crate) fn env_hash(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOpt
     );
     let outline = (opts.view == ViewMode::Outline).then(|| opts.outline.as_ref().is_some_and(crate::outline::OutlineView::plain));
     let visibility = (outline, opts.show_hidden, opts.hide_marked, opts.hide_deleted, opts.deletions_in_balloons, opts.numeral);
-    let references = (&opts.filename, &opts.filepath, opts.output_page_refs, &opts.bookmark_error, opts.field_codes);
+    let references = (&opts.filename, &opts.filepath, opts.output_page_refs, &opts.bookmark_error, opts.field_codes, opts.autofill_fields);
     hash_of(&(metrics, typography, language, visibility, references))
 }
 

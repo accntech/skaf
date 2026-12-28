@@ -59,6 +59,11 @@ fn comment_selector(rect: Rect, alpha: f32, out: &mut Vec<Draw>) {
     out.push(Draw::Clip { rect: Rect::new(x0, y1 - height, bounds.w, height), items: vec![path(outline, Rgb(149, 108, 200), 1.0)] });
 }
 
+/// Return the display key for a merge field's unchanged column name.
+pub fn autofill_field_key(name: &str) -> u64 {
+    crate::cache::hash_of(&name)
+}
+
 pub(super) fn autofill_fields(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
     if !row.pass.opts.autofill_fields {
         return;
@@ -69,14 +74,50 @@ pub(super) fn autofill_fields(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {
     let first = layout.shown.partition_point(|(slot, _, _)| *slot < clusters.start);
     for (slot, _, _) in layout.shown[first..].iter().take_while(|(slot, _, _)| *slot < clusters.end) {
         let Some(document::InlineObject::Field { instr, .. }) = para.object_at(layout.clusters[*slot].start) else { continue };
-        let keyword = crate::fields::keyword(instr);
-        if !["MERGEFIELD", "ADDRESSBLOCK", "GREETINGLINE"].iter().any(|field| keyword.eq_ignore_ascii_case(field)) {
+        if !crate::fields::is_autofill_field(instr) {
             continue;
         }
         let (left, right) = row.edges(*slot);
         if right > left {
+            let active = row
+                .pass
+                .opts
+                .active_autofill_field
+                .is_some_and(|key| crate::fields::autofill_field_name(instr).is_some_and(|name| autofill_field_key(&name) == key));
             let rect = row.rect((left, right));
-            out.push(Draw::Fill { rect, color: Rgb(219, 234, 254), alpha: row.pass.alpha, text_bg: true });
+            let (x0, x1, y0, y1) = (rect.x, rect.right(), rect.y, rect.bottom());
+            let r = 2.5_f32.min(rect.w * 0.5).min(rect.h * 0.5);
+            let mid = r * 0.552;
+            let segs = vec![
+                PathSeg::Move(x0 + r, y0),
+                PathSeg::Line(x1 - r, y0),
+                PathSeg::Cubic(x1 - r + mid, y0, x1, y0 + r - mid, x1, y0 + r),
+                PathSeg::Line(x1, y1 - r),
+                PathSeg::Cubic(x1, y1 - r + mid, x1 - r + mid, y1, x1 - r, y1),
+                PathSeg::Line(x0 + r, y1),
+                PathSeg::Cubic(x0 + r - mid, y1, x0, y1 - r + mid, x0, y1 - r),
+                PathSeg::Line(x0, y0 + r),
+                PathSeg::Cubic(x0, y0 + r - mid, x0 + r - mid, y0, x0 + r, y0),
+                PathSeg::Close,
+            ];
+            let authored_surface =
+                row.style(&layout.clusters[*slot]).is_some_and(|style| Fill::choose(style.rc.as_ref()).is_some() || style.rc.border.is_some());
+            let alpha = row.pass.alpha;
+            let fill = if active { Rgb(218, 232, 251) } else { Rgb(234, 240, 248) };
+            out.push(Draw::Path {
+                segs,
+                fill: (!authored_surface).then_some(Paint::Solid(fill, alpha)),
+                stroke: if active {
+                    Some(Rgb(144, 174, 221))
+                } else if authored_surface {
+                    Some(Rgb(194, 209, 230))
+                } else {
+                    None
+                },
+                stroke_width: 0.65,
+                cap: Default::default(),
+                dash: Vec::new(),
+            });
         }
     }
 }

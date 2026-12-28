@@ -2299,7 +2299,7 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
     view.simulate_input("Dear ");
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("people.csv");
-    std::fs::write(&path, "Name,Amount\nRavi,4\nZoë,5\nMorgan,\n").unwrap();
+    std::fs::write(&path, "Name,Amount\nRavi,4\nMorgan,\nZoë,5\n").unwrap();
     click(&mut view, "word-panel-back");
     click(&mut view, "word-panel-mail");
     click(&mut view, "word-autofill-source");
@@ -2310,6 +2310,75 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
     click(&mut view, "word-autofill-insert-0");
     view.simulate_input(", amount due: ");
     click(&mut view, "word-autofill-insert-1");
+    view.update(|w, cx| {
+        e.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::ClosePanel), w, cx)
+        });
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("word-autofill-preview").is_none());
+    let paper = view.debug_bounds("word-paper").unwrap();
+    let field_center = view.update(|_, cx| {
+        e.update(cx, |editor, _| {
+            let tab = editor.word_mut().unwrap();
+            assert!(tab.session.view.autofill_fields);
+            let paragraph = tab
+                .session
+                .doc
+                .para(StoryRef::Body, &skaf_docs::doc::Path(vec![0]))
+                .unwrap();
+            let (offset, _) = paragraph.objects_with_offsets().next().unwrap();
+            let start = skaf_docs::doc::Pos::body(0, offset);
+            let end = skaf_docs::doc::Pos::body(0, offset + skaf_docs::doc::para::OBJ.len_utf8());
+            let layout = tab.session.layout();
+            let before = layout.caret_on(&start, 0).unwrap();
+            let after = layout.caret_on(&end, 0).unwrap();
+            let scale = tab.zoom_percent() / 75.;
+            let x = (before.x + after.x) * 0.5;
+            let y = before.top + before.height * 0.5;
+            assert_eq!(
+                layout.autofill_field_hit(&tab.session.doc, 0, x, y, StoryRef::Body),
+                Some(("Name".into(), start))
+            );
+            paper.origin + point(px(x * scale), px(y * scale))
+        })
+    });
+    view.simulate_click(field_center, Modifiers::default());
+    draw(&mut view);
+    assert!(view.debug_bounds("word-autofill-field-match").is_some());
+    view.update(|w, cx| {
+        e.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Run("format.bold")), w, cx);
+            editor.dispatch(Command::Word(Action::Run("format.italic")), w, cx);
+            let tab = editor.word_mut().unwrap();
+            let (field_start, field_end) = tab.session.sel.ordered();
+            assert_eq!(
+                field_end.off - field_start.off,
+                skaf_docs::doc::para::OBJ.len_utf8()
+            );
+            let paragraph = tab.session.doc.para_at(&field_start).unwrap();
+            let field = paragraph.props_of_char(field_start.off);
+            assert_eq!((field.bold, field.italic), (Some(true), Some(true)));
+            assert_ne!(paragraph.props_of_char(0).bold, Some(true));
+
+            let selection = tab.session.sel.clone();
+            for (command, params) in [
+                ("caret.docEnd", serde_json::json!({})),
+                ("insert.pageBreak", serde_json::json!({})),
+                (
+                    "text.insert",
+                    serde_json::json!({"text": "Page two amount: "}),
+                ),
+                (
+                    "mailings.insertField",
+                    serde_json::json!({"field": "Amount"}),
+                ),
+            ] {
+                tab.session.run(command, &params).unwrap();
+            }
+            tab.session.set_selection(selection);
+        });
+    });
     let (source, template_state) = view.update(|_, cx| {
         let editor = e.read(cx);
         let session = &editor.word().unwrap().session;
@@ -2322,32 +2391,187 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
             ),
         )
     });
+    draw(&mut view);
+    assert!(view.debug_bounds("word-navigation-list").is_some());
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(75));
+    view.run_until_parked();
+    draw(&mut view);
+    let second_page_thumbnail = |view: &mut VisualTestContext| {
+        view.update(|_, cx| e.read(cx).word().unwrap().rendered_word_thumbnail(1))
+    };
+    let template_thumb = second_page_thumbnail(&mut view);
     click(&mut view, "word-autofill-preview");
-    assert!(
-        view.debug_bounds("word-autofill-document-preview")
-            .is_some()
-    );
+    let preview_bar = view.debug_bounds("word-autofill-canvas-bar").unwrap();
+    let close_preview = view.debug_bounds("word-autofill-close-preview").unwrap();
+    assert!(preview_bar.contains(&close_preview.center()));
+    assert!(preview_bar.bottom() <= view.debug_bounds("word-canvas").unwrap().top());
+    assert!(close_preview.right() <= preview_bar.right());
     let preview = |view: &mut VisualTestContext| {
         view.update(|_, cx| e.read(cx).word().unwrap().rendered_word_page(0))
     };
     let first = preview(&mut view);
-    click(&mut view, "word-autofill-next");
-    assert!(preview(&mut view).as_bytes(0) != first.as_bytes(0));
-    click(&mut view, "word-autofill-create");
-    view.update(|_, cx| assert_eq!(e.read(cx).words.tabs.len(), 1));
-    click(&mut view, "word-autofill-include-2");
-    click(&mut view, "word-autofill-create");
+    view.run_until_parked();
+    draw(&mut view);
+    let first_thumb = second_page_thumbnail(&mut view);
+    assert_ne!(first_thumb.as_bytes(0), template_thumb.as_bytes(0));
+    assert!(view.debug_bounds("word-navigation-list").is_some());
+    click(&mut view, "word-page-1");
+    assert_eq!(
+        view.debug_bounds("word-autofill-canvas-bar"),
+        Some(preview_bar)
+    );
+    view.update(|_, cx| {
+        let tab = e.read(cx).word().unwrap();
+        assert_eq!(tab.view.page, 1);
+        assert_eq!(tab.session.sel, template_state.2);
+    });
+    click(&mut view, "word-autofill-row-1");
+    let second = preview(&mut view);
+    assert_ne!(second.as_bytes(0), first.as_bytes(0));
+    view.run_until_parked();
+    draw(&mut view);
+    assert!(second_page_thumbnail(&mut view).as_bytes(0) != first_thumb.as_bytes(0));
+    click(&mut view, "word-autofill-print");
+    view.update(|_, cx| assert!(e.read(cx).dialog.is_none()));
+    click(&mut view, "word-autofill-select-all");
+    click(&mut view, "word-autofill-print");
+    view.update(|_, cx| assert!(e.read(cx).dialog.is_none()));
+    click(&mut view, "word-autofill-include-1");
+    click(&mut view, "word-autofill-close-preview");
+    assert!(view.debug_bounds("word-autofill-canvas-bar").is_none());
+    assert!(view.debug_bounds("word-autofill-include-1").is_some());
+    assert!(std::sync::Arc::ptr_eq(
+        &second_page_thumbnail(&mut view),
+        &template_thumb,
+    ));
+    view.update(|w, cx| {
+        let editor = e.read(cx);
+        assert!(editor.focus.is_focused(w));
+        assert_eq!(editor.word().unwrap().session.sel, template_state.2);
+    });
+    click(&mut view, "word-autofill-row-1");
+    assert_eq!(preview(&mut view).as_bytes(0), second.as_bytes(0));
+    click(&mut view, "word-autofill-step-1");
+    assert!(
+        view.debug_bounds("word-autofill-document-preview")
+            .is_none()
+    );
+    assert!(std::sync::Arc::ptr_eq(
+        &second_page_thumbnail(&mut view),
+        &template_thumb,
+    ));
+    click(&mut view, "word-autofill-preview");
+    assert!(view.debug_bounds("word-autofill-create").is_none());
+    let separate = dir.path().join("separate");
+    std::fs::create_dir(&separate).unwrap();
+    let save_as_pdfs = |view: &mut VisualTestContext,
+                        cx: &mut TestAppContext,
+                        folder: Option<std::path::PathBuf>| {
+        click(view, "word-autofill-save-pdfs");
+        assert!(cx.did_prompt_for_paths());
+        assert!(!cx.did_prompt_for_new_path());
+        cx.simulate_path_prompt_response(|options| {
+            assert!(options.directories && !options.files && !options.multiple);
+            assert_eq!(options.prompt.as_deref(), Some("Choose folder"));
+            folder.map(|path| vec![path])
+        });
+        view.run_until_parked();
+        draw(view);
+    };
+    save_as_pdfs(&mut view, cx, None);
+    assert_eq!(std::fs::read_dir(&separate).unwrap().count(), 0);
+    save_as_pdfs(&mut view, cx, Some(separate.clone()));
+    let mut files = std::fs::read_dir(&separate)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect::<Vec<_>>();
+    files.sort();
+    assert_eq!(files.len(), 2);
+    let mut exported = skaf_pdf_engine::Session::new();
+    for (path, (record, expected)) in files.iter().zip([
+        (1, ["Dear Ravi", "Page two amount: 4"]),
+        (3, ["Dear Zoë", "Page two amount: 5"]),
+    ]) {
+        assert!(
+            path.to_string_lossy()
+                .ends_with(&format!(" - Record {record}.pdf"))
+        );
+        let bytes = std::sync::Arc::new(std::fs::read(path).unwrap());
+        let id = exported.open("Autofill record", None, bytes, None).unwrap();
+        let pdf = exported.get(id).unwrap();
+        assert_eq!(pdf.info.pages.len(), 2);
+        for (page, expected) in expected.into_iter().enumerate() {
+            let text: String = pdf
+                .text_blocks(page)
+                .into_iter()
+                .map(|block| block.text)
+                .collect();
+            assert!(text.contains(expected), "{text:?}");
+            assert!(!text.contains("Morgan"));
+        }
+    }
+    // An existing destination must survive a retry, with no extra PDFs or temp files.
+    let original = std::fs::read(&files[0]).unwrap();
+    save_as_pdfs(&mut view, cx, Some(separate.clone()));
+    assert_eq!(std::fs::read_dir(&separate).unwrap().count(), 2);
+    assert_eq!(std::fs::read(&files[0]).unwrap(), original);
+
+    click(&mut view, "word-autofill-print");
+    view.run_until_parked();
+    view.executor().advance_clock(Duration::from_millis(180));
+    view.run_until_parked();
     view.update(|_, cx| {
         let editor = e.read(cx);
-        let tab = editor.word().unwrap();
-        assert_eq!(editor.words.tabs.len(), 2);
-        assert!(tab.session.dirty && tab.storage.path().is_none());
-        let text = tab.session.doc.plain_text(StoryRef::Body);
+        assert!(matches!(editor.dialog.as_ref().unwrap().form, Form::Print));
+        assert_eq!(editor.words.active, Some(source));
+        assert_eq!(editor.words.tabs.len(), 1);
+    });
+    click(&mut view, "accept");
+    assert!(cx.did_prompt_for_new_path());
+    let output = dir.path().join("autofill-print.pdf");
+    cx.simulate_new_path_selection(|_| Some(output.clone()));
+    view.run_until_parked();
+    draw(&mut view);
+    assert!(
+        view.debug_bounds("word-autofill-document-preview")
+            .is_some()
+    );
+    let mut printed = skaf_pdf_engine::Session::new();
+    let bytes = std::sync::Arc::new(std::fs::read(output).unwrap());
+    let id = printed.open("Autofill print", None, bytes, None).unwrap();
+    let job = printed.get(id).unwrap();
+    assert_eq!(job.info.pages.len(), 4);
+    for (page, expected) in [
+        "Dear Ravi",
+        "Page two amount: 4",
+        "Dear Zoë",
+        "Page two amount: 5",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = job
+            .text_blocks(page)
+            .into_iter()
+            .map(|block| block.text)
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(text.contains(expected), "Page {}: {text:?}", page + 1);
+    }
+    for (page, name) in [(0, "Ravi"), (2, "Zoë")] {
+        let lines = job.text_lines(page);
         assert!(
-            text.contains("Dear Ravi, amount due: 4") && text.contains("Dear Zoë, amount due: 5"),
-            "{text:?}"
+            lines
+                .iter()
+                .any(|line| line.text.contains(name) && line.bold && line.italic),
+            "The filled name {name} should retain both styles: {lines:?}"
         );
-        assert!(!text.contains("Morgan"));
+    }
+    view.update(|_, cx| {
+        let editor = e.read(cx);
+        assert_eq!(editor.words.active, Some(source));
+        assert_eq!(editor.words.tabs.len(), 1);
         let template = &editor.words.tabs[&source].session;
         assert!(!template.doc.plain_text(StoryRef::Body).contains("Ravi"));
         assert_eq!(
@@ -2359,6 +2583,243 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
             template_state
         );
     });
+}
+
+#[gpui::test]
+fn autofill_search_and_bulk_selection_preserve_the_print_batch(cx: &mut TestAppContext) {
+    use std::fmt::Write as _;
+
+    cx.update(|cx| {
+        ::ui::init(cx);
+        crate::menus::install(cx, Default::default());
+        cx.set_reduce_motion(true);
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("workshop.csv");
+    let mut csv =
+        String::from("Name,Workshop,Session\nRavi,Marbling,Friday\nZoë,Bookbinding,Thursday\n");
+    for row in 2..2503 {
+        writeln!(csv, "Participant {row},Letterpress,Wednesday").unwrap();
+    }
+    csv.push_str("Ari,Bookbinding,Thursday\n");
+    std::fs::write(&path, csv).unwrap();
+
+    let mut editor = None;
+    let window = cx.open_window(size(px(1200.), px(1000.)), |w, cx| {
+        let mut session = skaf_docs::Session::new(skaf_docs::doc::Document::new());
+        session
+            .run("text.insert", &serde_json::json!({"text":"Dear "}))
+            .unwrap();
+        session
+            .run("mailings.insertField", &serde_json::json!({"field":"Name"}))
+            .unwrap();
+        let shell = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        shell.update(cx, |e, cx| {
+            e.add_word(Default::default(), session.doc, w, cx);
+            e.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Mail)),
+                w,
+                cx,
+            );
+        });
+        editor = Some(shell.clone());
+        Root::new(shell, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| {
+        v.run_until_parked();
+        v.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |v: &mut VisualTestContext, id: &'static str| {
+        draw(v);
+        let target = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(target.center(), Modifiers::default());
+        draw(v);
+    };
+    let undo = |v: &mut VisualTestContext| {
+        v.simulate_keystrokes(if cfg!(target_os = "macos") {
+            "cmd-z"
+        } else {
+            "ctrl-z"
+        });
+        draw(v);
+    };
+    click(&mut view, "word-autofill-source");
+    assert!(cx.did_prompt_for_paths());
+    cx.simulate_path_prompt_response(|_| Some(vec![path]));
+    click(&mut view, "word-autofill-match");
+    click(&mut view, "word-autofill-preview");
+
+    click(&mut view, "word-autofill-print");
+    view.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
+    click(&mut view, "word-autofill-select-all");
+    click(&mut view, "word-autofill-row-0");
+    view.simulate_keystrokes("end");
+    draw(&mut view);
+    let list = view.debug_bounds("word-autofill-results").unwrap();
+    let card = view.debug_bounds("word-autofill-selection-card").unwrap();
+    assert!(view.debug_bounds("word-autofill-undo-notice").is_none());
+    assert!((card.bottom() - list.bottom() - px(1.)).abs() <= px(0.5));
+    assert!(
+        view.debug_bounds("word-autofill-row-2503")
+            .unwrap()
+            .bottom()
+            <= list.bottom()
+    );
+    view.simulate_keystrokes("home");
+    undo(&mut view);
+    click(&mut view, "word-autofill-include-0");
+    view.simulate_keystrokes("end");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-autofill-row-2503").is_some());
+    view.simulate_keystrokes("home");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-autofill-row-0").is_some());
+    click(&mut view, "word-autofill-search");
+    assert_eq!(
+        view.debug_bounds("word-autofill-search")
+            .unwrap()
+            .size
+            .height,
+        px(38.)
+    );
+    view.update(|_, cx| cx.set_reduce_motion(false));
+    draw(&mut view);
+    view.simulate_input("bookbinding thursday");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-autofill-row-0").is_none());
+    assert!(view.debug_bounds("word-autofill-row-1").is_some());
+    assert!(view.debug_bounds("word-autofill-row-2503").is_some());
+    assert!(
+        view.debug_bounds("word-autofill-outgoing-results")
+            .is_some()
+    );
+    view.executor().advance_clock(Duration::from_millis(180));
+    draw(&mut view);
+    assert!(
+        view.debug_bounds("word-autofill-outgoing-results")
+            .is_none()
+    );
+    view.update(|_, cx| cx.set_reduce_motion(true));
+
+    click(&mut view, "word-autofill-select-all");
+    click(&mut view, "word-autofill-selected");
+    assert!(view.debug_bounds("word-autofill-row-0").is_none());
+    assert!(view.debug_bounds("word-autofill-row-1").is_some());
+    assert!(view.debug_bounds("word-autofill-row-2503").is_some());
+    undo(&mut view);
+    assert!(view.debug_bounds("word-autofill-row-0").is_none());
+    assert!(view.debug_bounds("word-autofill-row-1").is_none());
+    assert!(view.debug_bounds("word-autofill-row-2503").is_none());
+    click(&mut view, "word-autofill-all-rows");
+    assert!(view.debug_bounds("word-autofill-row-0").is_none());
+    assert!(view.debug_bounds("word-autofill-row-1").is_some());
+    assert!(view.debug_bounds("word-autofill-row-2503").is_some());
+    click(&mut view, "word-autofill-select-all");
+    click(&mut view, "word-autofill-selected");
+    click(&mut view, "word-autofill-show-all-selected");
+    for id in [
+        "word-autofill-row-0",
+        "word-autofill-row-1",
+        "word-autofill-row-2503",
+    ] {
+        assert!(view.debug_bounds(id).is_some(), "missing {id}");
+    }
+    assert!(view.debug_bounds("word-autofill-row-2").is_none());
+
+    click(&mut view, "word-autofill-clear-selection");
+    assert!(view.debug_bounds("word-autofill-row-0").is_none());
+    assert!(view.debug_bounds("word-autofill-clear-selection").is_none());
+    let empty = view.debug_bounds("word-autofill-empty-results").unwrap();
+    let card = view.debug_bounds("word-autofill-selection-card").unwrap();
+    assert!(view.debug_bounds("word-autofill-undo-notice").is_none());
+    assert!(card.bottom() - empty.bottom() <= px(2.));
+    undo(&mut view);
+    assert!(view.debug_bounds("word-autofill-row-0").is_some());
+    assert!(view.debug_bounds("word-autofill-row-1").is_some());
+    assert!(view.debug_bounds("word-autofill-row-2503").is_some());
+
+    let from = view
+        .debug_bounds("word-inspector-divider")
+        .unwrap()
+        .center();
+    let to = point(px(1190.), from.y);
+    let modifiers = Modifiers::default();
+    view.simulate_mouse_down(from, MouseButton::Left, modifiers);
+    view.simulate_mouse_move(to, MouseButton::Left, modifiers);
+    draw(&mut view);
+    view.simulate_mouse_move(to, MouseButton::Left, modifiers);
+    view.simulate_mouse_up(to, MouseButton::Left, modifiers);
+    draw(&mut view);
+    let stepper = view.debug_bounds("word-autofill-stepper").unwrap();
+    let preview = view.debug_bounds("word-autofill-step-2").unwrap();
+    let toolbar = view.debug_bounds("word-autofill-list-toolbar").unwrap();
+    let row_filter = view.debug_bounds("word-autofill-row-filter").unwrap();
+    let search = view.debug_bounds("word-autofill-search").unwrap();
+    let result_count = view.debug_bounds("word-autofill-result-count").unwrap();
+    let clear = view.debug_bounds("word-autofill-clear-selection").unwrap();
+    let selected = view.debug_bounds("word-autofill-selected").unwrap();
+    assert!(stepper.size.width < px(224.));
+    assert!(preview.right() <= stepper.right());
+    assert!(search.top() >= toolbar.top() && search.bottom() <= toolbar.bottom());
+    assert!(search.left() >= toolbar.left() && search.right() <= toolbar.right());
+    assert!(row_filter.left() >= toolbar.left() && row_filter.right() <= toolbar.right());
+    assert!(result_count.left() >= row_filter.right() && result_count.right() <= toolbar.right());
+    assert!(clear.top() >= toolbar.bottom());
+    assert!(selected.top() >= toolbar.top() && selected.bottom() <= toolbar.bottom());
+    assert!(selected.left() >= toolbar.left() && selected.right() <= toolbar.right());
+
+    view.simulate_resize(size(px(390.), px(1200.)));
+    click(&mut view, "word-autofill-view-document");
+    assert!(
+        view.debug_bounds("word-autofill-document-preview")
+            .is_some()
+    );
+    click(&mut view, "word-autofill-back-to-rows");
+    assert!(view.debug_bounds("word-autofill-row-0").is_some());
+    click(&mut view, "word-autofill-view-document");
+    click(&mut view, "word-autofill-close-preview");
+    assert!(view.debug_bounds("word-autofill-row-0").is_some());
+    assert!(view.debug_bounds("word-autofill-canvas-bar").is_none());
+    view.simulate_input("Updated: ");
+    draw(&mut view);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let text = editor
+            .word()
+            .unwrap()
+            .session
+            .doc
+            .plain_text(StoryRef::Body);
+        assert!(text.contains("Updated: "), "{text:?}");
+    });
+    click(&mut view, "word-autofill-print");
+    view.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
+    click(&mut view, "word-autofill-row-0");
+    assert!(
+        view.debug_bounds("word-autofill-document-preview")
+            .is_some()
+    );
+
+    view.simulate_resize(size(px(320.), px(320.)));
+    draw(&mut view);
+    let inspector = view.debug_bounds("word-inspector-scroll").unwrap();
+    let list = view.debug_bounds("word-autofill-results").unwrap();
+    view.simulate_event(gpui::ScrollEvent {
+        position: inspector.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), inspector.origin.y - list.origin.y)),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
+    draw(&mut view);
+    let row = view.debug_bounds("word-autofill-include-0").unwrap();
+    assert!(
+        inspector.contains(&row.center()),
+        "inspector {inspector:?}, row {row:?}"
+    );
+    assert!(view.debug_bounds("word-autofill-print").is_some());
 }
 
 fn proofing_test_lock() -> std::sync::MutexGuard<'static, ()> {

@@ -216,6 +216,7 @@ pub(crate) struct WordTab {
     page_numbers: inspector::PageNumbers,
     autofill: inspector::Autofill,
     autofill_preview: Option<(u64, Rc<WordPreview>)>,
+    autofill_pages: Option<bool>,
     pub(crate) scroll: ScrollHandle,
     bounds: Rc<Cell<Bounds<Pixels>>>,
     caret_in_stack: Option<Bounds<Pixels>>,
@@ -407,6 +408,7 @@ impl Editor {
         })
         .detach();
         let font_size = font_size::State::new(id, w, cx);
+        let autofill = inspector::Autofill::from_doc(&session.doc, storage.path());
         self.words.tabs.insert(
             id,
             WordTab {
@@ -473,8 +475,9 @@ impl Editor {
                 inspector_scroll: Default::default(),
                 styles: Default::default(),
                 collapsed_groups: Default::default(),
-                autofill: Default::default(),
+                autofill,
                 autofill_preview: None,
+                autofill_pages: None,
                 page_numbers: Default::default(),
                 scroll: Default::default(),
                 bounds: Default::default(),
@@ -533,7 +536,7 @@ impl Editor {
         self.remove_tab_pin(OpenDocument::Word(id), quit, cx);
         if let Some(mut tab) = self.words.tabs.remove(&id) {
             tab.rasters.retain(0..0, cx);
-            tab.retain_thumbnails(0..0, cx);
+            tab.clear_thumbnails(cx);
             if quit && let Some(path) = tab.storage.path() {
                 self.words.restored.push(path.into());
             }
@@ -578,9 +581,14 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if self.word().is_some_and(|tab| {
-            tab.showing_autofill_preview() && tab.session.registry.get(id).is_some_and(|spec| spec.mutates)
+            tab.showing_autofill_preview()
+                && tab
+                    .session
+                    .registry
+                    .get(id)
+                    .is_some_and(|spec| spec.mutates)
         }) {
-            self.message("Return to Match to edit the template.", cx);
+            self.message("Close the Autofill preview to edit the template.", cx);
             return;
         }
         let sidebar_action = proof_action.is_some();
@@ -1122,7 +1130,8 @@ impl Editor {
                             Word(Action::ClosePanel) => false,
                             _ => true,
                         };
-                        if !t.inspector || panel != DocsPanel::Mail {
+                        let restore_autofill = t.inspector && panel == DocsPanel::Mail;
+                        if !restore_autofill {
                             t.autofill.leave_preview();
                             t.autofill_preview = None;
                         }
@@ -1168,6 +1177,9 @@ impl Editor {
                         } else {
                             w.focus(&focus, cx);
                         }
+                        if restore_autofill {
+                            self.restore_autofill_source(w, cx);
+                        }
                     }
                     Word(Action::Rulers) => {
                         t.ruler_drag = None;
@@ -1196,10 +1208,14 @@ impl Editor {
                         }
                     }
                     Word(Action::Pages) => {
-                        t.pages = !t.pages;
-                        if narrow {
-                            t.inspector = false;
-                            t.table.reset();
+                        if let Some(visible) = t.autofill_page_rail(narrow) {
+                            t.autofill_pages = Some(!visible);
+                        } else {
+                            t.pages = !t.pages;
+                            if narrow {
+                                t.inspector = false;
+                                t.table.reset();
+                            }
                         }
                     }
                     Word(Action::Page(_)) | Next(_) => {
@@ -1211,13 +1227,21 @@ impl Editor {
                         t.input_epoch = t.input_epoch.wrapping_add(1);
                         t.composition = None;
                         t.preedit.clear();
-                        t.view.page = page.min(t.session.layout().pages.len().saturating_sub(1));
-                        select_page(&mut t.session, t.view.page);
+                        if let Some(frame) = t.autofill_frame() {
+                            t.view.page = page.min(frame.layout.pages.len().saturating_sub(1));
+                            if narrow && !focused {
+                                t.autofill_pages = Some(false);
+                            }
+                        } else {
+                            t.view.page =
+                                page.min(t.session.layout().pages.len().saturating_sub(1));
+                            select_page(&mut t.session, t.view.page);
+                            if narrow && !focused {
+                                t.pages = false;
+                            }
+                        }
                         t.reveal_page(continuous, cx);
                         w.focus(&focus, cx);
-                        if narrow && !focused {
-                            t.pages = false;
-                        }
                     }
                     ToggleContinuous => t.view.continuous = !t.view.continuous,
                     _ => unreachable!("matched Word view command"),

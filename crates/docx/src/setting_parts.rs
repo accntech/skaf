@@ -3,7 +3,6 @@
 use document::{Document, interop::SETTINGS_ORIG};
 use opc::{Rels, RelsOut};
 use xml_tree::{Doctype, El, Node, Options};
-pub(crate) const SOURCE: &str = "skaf:settings.mail-source";
 
 // Preserve Word's existing verifier fields as a single record. The
 // codec never interprets passwords or substitutes its own verifier.
@@ -358,13 +357,10 @@ pub(crate) fn merge(doc: &Document, generated: Vec<u8>, links: &mut RelsOut) -> 
             "w:savePreviewPicture" | "w:doNotEmbedSmartTags" | "w:doNotAutoCompressPictures" | "w14:defaultImageDpi"
                 if el.elements().next().is_none() => {}
             "w:mailMerge" => {
-                if let Some(source) = el.child_mut("w:dataSource") {
-                    let url = std::str::from_utf8(doc.passthrough.get(SOURCE)?).ok()?;
-                    if !valid_target(url) {
-                        return None;
-                    }
-                    source.set_attr("r:id", links.add("mailMergeSource", url, true));
+                if crate::mail_merge::edited(doc) {
+                    continue;
                 }
+                crate::mail_merge::rebind(doc, &mut el, links)?;
             }
             "w:compat" | "m:mathPr" => {
                 el.children.retain(|n| matches!(n,Node::El(item) if retained(&el.name,item)));

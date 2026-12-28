@@ -28,7 +28,7 @@ impl Editor {
                 let doc = self.doc().context("The source PDF was closed.")?;
                 (doc.name.clone(), setup.plan_pdf(doc, cx)?, None)
             }
-            Source::Docs(id, rev) => {
+            Source::Docs(id, rev) | Source::Autofill(id, rev) => {
                 ensure!(
                     self.words.active == Some(id),
                     "The source document was closed."
@@ -43,7 +43,8 @@ impl Editor {
                     "Reopen Print to refresh the document."
                 );
                 let docs = setup.docs.as_ref().context("Document unavailable.")?;
-                let markup = docs.has_markup.then_some((id, docs.markup));
+                let markup = (docs.has_markup && matches!(setup.source, Source::Docs(..)))
+                    .then_some((id, docs.markup));
                 (tab.name.clone(), setup.plan_docs(&docs.pages, cx)?, markup)
             }
         };

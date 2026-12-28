@@ -317,6 +317,23 @@ impl Controls<'_> {
 }
 
 impl Setup {
+    pub(super) fn autofill_summary(&self) -> Option<String> {
+        let docs = self.docs.as_ref()?;
+        let records = docs.autofill_records?;
+        let record_label = if records == 1 { "record" } else { "records" };
+        let mut summary = format!("{records} {record_label}");
+        if let Some((_, _, pages)) = docs
+            .rendered
+            .as_ref()
+            .filter(|(key, ..)| *key == (docs.markup, self.printer.is_none()))
+        {
+            let pages = pages.len();
+            let page_label = if pages == 1 { "page" } else { "pages" };
+            summary.push_str(&format!(" · {pages} {page_label} in batch"));
+        }
+        Some(summary)
+    }
+
     pub(super) fn job_summary(&self, cx: &App) -> (String, String) {
         let destination = self.printer().map(printer_name).unwrap_or_else(|| {
             if self.can_save {
@@ -385,8 +402,14 @@ impl Setup {
         inset: bool,
         cx: &Context<Editor>,
     ) -> Div {
+        let batch_summary = self.autofill_summary().map(|summary| {
+            div()
+                .debug_selector(|| "autofill-print-summary".into())
+                .text_color(c.muted)
+                .child(summary)
+        });
         if inset {
-            return row()
+            let count = row()
                 .flex_1()
                 .min_w_0()
                 .debug_selector(|| "print-count".into())
@@ -403,6 +426,16 @@ impl Setup {
                     row.child(self.expand_button(true, cx))
                         .child(div().min_w_0().child(count))
                 });
+            if let Some(batch_summary) = batch_summary {
+                return col()
+                    .flex_1()
+                    .min_w_0()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .child(count)
+                    .child(batch_summary);
+            }
+            return count;
         }
         let (destination, details) = self.job_summary(cx);
         col()
@@ -418,6 +451,7 @@ impl Setup {
                     .max_h(px(51.))
                     .overflow_y_scroll()
                     .child(div().font_weight(FontWeight::MEDIUM).child(destination))
+                    .children(batch_summary)
                     .child(div().text_color(c.muted).child(details)),
             ))
     }

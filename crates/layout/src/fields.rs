@@ -50,6 +50,7 @@ pub struct FieldCtx {
     pub bookmarks_key: u64,
     /// Final pagination can report missing bookmark targets.
     pub output: bool,
+    pub autofill_fields: bool,
     /// Bookmarks in stories without page positions keep their cached results.
     pub bookmarks: Arc<HashSet<String>>,
     pub bookmark_error: Arc<str>,
@@ -118,6 +119,36 @@ fn command(instruction: &str) -> (&str, &str) {
 
 pub(crate) fn keyword(instruction: &str) -> &str {
     command(instruction).0.trim_start_matches('=')
+}
+
+pub(crate) fn is_autofill_field(instruction: &str) -> bool {
+    let keyword = keyword(instruction);
+    ["MERGEFIELD", "ADDRESSBLOCK", "GREETINGLINE"].iter().any(|field| keyword.eq_ignore_ascii_case(field))
+}
+
+/// The column argument of a Word merge field, including quoted names.
+pub(crate) fn autofill_field_name(instruction: &str) -> Option<String> {
+    let (keyword, args) = command(instruction);
+    if !keyword.eq_ignore_ascii_case("MERGEFIELD") {
+        return None;
+    }
+    let args = args.trim_start();
+    let name = if let Some(quoted) = args.strip_prefix('"') {
+        let mut name = String::new();
+        let mut chars = quoted.chars();
+        loop {
+            match chars.next()? {
+                '"' => break,
+                '\\' => name.push(chars.next()?),
+                ch => name.push(ch),
+            }
+        }
+        name
+    } else {
+        let end = args.find(|c: char| c.is_whitespace() || c == '\\').unwrap_or(args.len());
+        args[..end].to_owned()
+    };
+    (!name.is_empty()).then_some(name)
 }
 
 /// The leading bookmark argument and any switches that follow it.

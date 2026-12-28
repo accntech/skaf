@@ -36,6 +36,22 @@ impl ParagraphRun<'_> {
                     self.engine.shape_atomic(&field_code_text(instr), slot.start, slot.end, &Arc::new(shaded));
                     return;
                 }
+                if cx.env.fields.autofill_fields {
+                    let label = crate::fields::autofill_field_name(instr).map(|name| name.replace('_', " ")).or_else(|| {
+                        let keyword = crate::fields::keyword(instr);
+                        if keyword.eq_ignore_ascii_case("ADDRESSBLOCK") {
+                            Some("Address block".to_owned())
+                        } else if keyword.eq_ignore_ascii_case("GREETINGLINE") {
+                            Some("Greeting line".to_owned())
+                        } else {
+                            None
+                        }
+                    });
+                    if let Some(label) = label {
+                        self.engine.shape_autofill_chip(&label, slot.start, slot.end, &field_style(style, instr));
+                        return;
+                    }
+                }
                 if let Some(form) = object.legacy_form_view() {
                     if let Some(toggle) = form.checkbox() {
                         let scale = toggle.size.map_or(1., |size| size / style.size.max(0.5));

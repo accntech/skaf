@@ -82,6 +82,7 @@ fn initialize<'a>(
         bookmark_error: opts.bookmark_error.clone().unwrap_or_else(|| BOOKMARK_NOT_DEFINED.into()),
         bookmarks: if opts.output_page_refs { Arc::new(headers::bookmark_names(doc)) } else { Arc::default() },
         output: opts.output_page_refs && where_marks.is_some(),
+        autofill_fields: opts.autofill_fields,
         ..FieldCtx::default()
     };
     Ctx::new(doc, cache, opts, inputs, hash_of(&note_values))

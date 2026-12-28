@@ -250,7 +250,6 @@ impl<'a> Inventory<'a> {
                 !matches!(
                     k.as_str(),
                     document::interop::SETTINGS_ORIG
-                        | crate::setting_parts::SOURCE
                         | super::bibliography::STORE_ID
                         | super::bibliography::APA6
                         | THEME_FONTS
@@ -259,7 +258,8 @@ impl<'a> Inventory<'a> {
                         | EMBEDDED_PARTS
                         | CUSTOM_XML_ROOTS
                         | UNMODELLED_ROOTS
-                ) && !result.files.contains_key(k.as_str())
+                ) && !crate::mail_merge::is_key(k)
+                    && !result.files.contains_key(k.as_str())
                     && !shadowed.contains(k.as_str())
                     && !k
                         .strip_prefix(crate::ENTITY)

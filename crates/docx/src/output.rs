@@ -132,6 +132,7 @@ pub(super) fn generate(document: &Document, flavor: Flavor, producer: &str) -> R
     };
     package.xml_part("word/document.xml", flavor.main_content_type(), xml.into_bytes());
     package.rels("word/settings.xml", &settings_links);
+    crate::mail_merge::write_recipients(document, &mut package);
     package.xml_part("word/settings.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml", settings);
     package.xml_part("word/styles.xml", "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml", styles);
     package.xml_part("docProps/core.xml", "application/vnd.openxmlformats-package.core-properties+xml", core(document));

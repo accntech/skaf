@@ -4,6 +4,7 @@ mod view;
 use super::*;
 use skaf_pdf_engine::export::ImageFormat;
 use std::{cell::RefCell, path::Path, sync::atomic::AtomicBool};
+pub(crate) mod autofill;
 mod plan;
 mod publish;
 mod worker;

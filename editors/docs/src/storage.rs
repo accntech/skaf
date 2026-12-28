@@ -46,6 +46,7 @@ pub struct Storage {
     preview_original: Option<Box<Document>>,
     allow_detached_copy: bool,
     protected: bool,
+    needs_word_connection: bool,
 }
 
 fn extension(path: &Path) -> String {
@@ -433,6 +434,7 @@ impl Storage {
             Self {
                 copy_only,
                 protected,
+                needs_word_connection: !copy_only && crate::mail::needs_word_connection(&doc),
                 allow_detached_copy: copy_only
                     && package(ext)
                     && !protected
@@ -544,7 +546,9 @@ impl Storage {
         let ext = extension(path);
         let same = self.is_source(path);
         let source_ext = self.path().map(extension).unwrap_or_default();
-        let raw_copy = !dirty && self.path.is_some() && source_ext == ext;
+        let upgrade_connection =
+            self.needs_word_connection && matches!(ext.as_str(), "docx" | "dotx");
+        let raw_copy = !dirty && !upgrade_connection && self.path.is_some() && source_ext == ext;
         if raw_copy {
             ensure!(
                 self.preview_original
@@ -576,6 +580,7 @@ impl Storage {
         } else {
             let output = crate::charts::for_write(crate::replies::for_write(doc)?)?;
             let output = crate::watermark::prepare(output)?;
+            let output = crate::mail::prepare_word_template(output, path);
             let bytes = io::save_bytes(name(path)?, &output).map_err(anyhow::Error::msg)?;
             let bytes = crate::watermark::for_word(&output, bytes)?;
             if let Some(limit) = limit {
@@ -610,6 +615,7 @@ impl Storage {
         };
         self.path = Some(path.into());
         self.original = candidate;
+        self.needs_word_connection = false;
         self.stamp = io::file_stamp(path);
         Ok(())
     }

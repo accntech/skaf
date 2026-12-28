@@ -9,6 +9,7 @@ use gpui_component::{input::TextareaState, label::Label};
 #[cfg(test)]
 use menu::matching_tools;
 use menu::menu_items;
+use skaf_docs::doc::Document as WordDocument;
 use skaf_pdf_engine::Protection;
 use skaf_pdf_engine::input;
 
@@ -231,6 +232,26 @@ impl Editor {
     }
 
     pub fn show(&mut self, form: Form, w: &mut Window, cx: &mut Context<Self>) {
+        self.show_with_print_document(form, None, w, cx);
+    }
+
+    pub(crate) fn show_autofill_print(
+        &mut self,
+        document: WordDocument,
+        record_count: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.show_with_print_document(Form::Print, Some((document, record_count)), w, cx);
+    }
+
+    fn show_with_print_document(
+        &mut self,
+        form: Form,
+        print_document: Option<(WordDocument, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
         let chart = if matches!(form, Form::ChartData) {
             let Some(chart) = self.make_chart_worksheet(w, cx) else {
@@ -583,7 +604,7 @@ impl Editor {
             error: None,
         });
         if matches!(self.dialog.as_ref().map(|d| &d.form), Some(Form::Print))
-            && let Err(error) = self.start_print(w, cx)
+            && let Err(error) = self.start_print(print_document, w, cx)
         {
             self.close_dialog(w, cx);
             self.notice_error(error, cx);

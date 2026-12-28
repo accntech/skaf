@@ -40,6 +40,8 @@ pub(super) struct LineRender<'a, 'authors, 'author_doc> {
     pub down: bool,
 }
 
+pub use annotations::autofill_field_key;
+
 struct Row<'a, 'settings, 'authors, 'author_doc> {
     pass: &'settings LineRender<'a, 'authors, 'author_doc>,
     paragraph: Option<&'a Paragraph>,

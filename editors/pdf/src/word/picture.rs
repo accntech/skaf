@@ -93,15 +93,29 @@ pub(super) fn cursor_layer(
     gpui::canvas(
         |bounds, w, _| w.insert_hitbox(bounds, HitboxBehavior::Normal),
         move |bounds, hitbox, w, cx| {
-            let cursor_at = move |point, cx: &App| {
+            let cursor_at = move |point: Point<Pixels>, cx: &App| {
                 let editor = editor.upgrade()?;
                 let editor = editor.read(cx);
                 if editor.words.active != Some(id) || editor.dialog.is_some() {
                     return None;
                 }
-                editor
-                    .word()?
-                    .drawing_cursor(&layout, page, point - bounds.origin)
+                let tab = editor.word()?;
+                let local = point - bounds.origin;
+                if tab.picture.drag.is_none() {
+                    let page_point = local / tab.stack.scale;
+                    if tab
+                        .autofill_field_at(
+                            &layout,
+                            page,
+                            f32::from(page_point.x),
+                            f32::from(page_point.y),
+                        )
+                        .is_some()
+                    {
+                        return Some(CursorStyle::PointingHand);
+                    }
+                }
+                tab.drawing_cursor(&layout, page, local)
             };
             let cursor = hitbox
                 .is_hovered(w)

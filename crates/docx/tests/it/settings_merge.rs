@@ -149,3 +149,92 @@ fn do_not_track_moves_round_trips() {
     assert!(plain.text(PART).contains(MOVES));
     assert!(!plain.open().settings.track_moves);
 }
+
+#[test]
+fn new_mail_merge_link_survives_save_and_can_be_removed() {
+    let mut doc = Document::new();
+    let link = docx::mail_merge::Source { target: SOURCE.into(), sheet: Some("Main `List".into()) };
+    docx::mail_merge::set_source(&mut doc, Some(&link));
+    let saved = Package::save(&doc);
+    let settings = saved.xml(PART);
+    assert_eq!(settings.attr("xmlns:r"), Some(REL));
+    let merge = settings.child("w:mailMerge").unwrap();
+    assert_eq!(merge.child_attr("w:mainDocumentType", "w:val"), Some("formLetters"));
+    assert_eq!(merge.child_attr("w:query", "w:val"), Some("SELECT * FROM `Main ``List$`"));
+    assert_eq!(merge.child_attr("w:dataType", "w:val"), Some("spreadsheet"));
+    assert_eq!(merge.child("w:odso").unwrap().child_attr("w:table", "w:val"), Some("Main `List$"));
+    let relation = merge.child_attr("w:dataSource", "r:id").unwrap();
+    assert!(
+        saved
+            .xml(SIDECAR)
+            .elements()
+            .any(|edge| { edge.attr("Id") == Some(relation) && edge.attr("Target") == Some(SOURCE) && edge.attr("TargetMode") == Some("External") })
+    );
+    let mut reopened = saved.open();
+    assert_eq!(docx::mail_merge::source(&reopened), Some(link));
+    docx::mail_merge::set_source(&mut reopened, None);
+    let cleared = Package::save(&reopened);
+    assert!(cleared.xml(PART).child("w:mailMerge").is_none());
+    assert!(docx::mail_merge::source(&cleared.open()).is_none());
+}
+
+#[test]
+fn native_odso_source_and_unrelated_settings_survive_save() {
+    let mut pkg = Package::new("<w:p><w:r><w:t>Invoice</w:t></w:r></w:p>");
+    pkg.relations(LINKS, &[("prefs", "settings", "settings.xml")]);
+    pkg.put(
+        PART,
+        format!(r#"<w:settings xmlns:w="{WORD}" xmlns:r="{REL}">{PROOF}<w:mailMerge><w:mainDocumentType w:val="formLetters"/><w:dataType w:val="native"/><w:dataSource r:id="primary"/><w:odso><w:table w:val="Main List$"/><w:src r:id="native"/><w:type w:val="native"/><w:recipientData r:id="excluded"/></w:odso></w:mailMerge></w:settings>"#),
+    );
+    let other = "file:///old%20data.xlsx";
+    let part = "word/recipientData.xml";
+    let mime = "application/vnd.ms-word.mailMergeRecipientData+xml";
+    let recipients =
+        format!(r#"<w:recipients xmlns:w="{WORD}"><w:recipientData><w:active w:val="0"/><w:hash w:val="52"/></w:recipientData></w:recipients>"#);
+    pkg.put(part, recipients.clone());
+    pkg.put("[Content_Types].xml", super::fixtures::content_types(&[], &[(part, mime)]));
+    pkg.relations(
+        SIDECAR,
+        &[("primary", "mailMergeSource", other), ("native", "mailMergeSource", SOURCE), ("excluded", "recipientData", "recipientData.xml")],
+    );
+    let doc = pkg.open();
+    let link = docx::mail_merge::Source { target: SOURCE.into(), sheet: Some("Main List".into()) };
+    assert_eq!(docx::mail_merge::source(&doc), Some(link.clone()));
+    let saved = Package::save(&doc);
+    let settings = saved.xml(PART);
+    let merge = settings.child("w:mailMerge").unwrap();
+    let links = saved.xml(SIDECAR);
+    for (id, target) in
+        [(merge.child_attr("w:dataSource", "r:id").unwrap(), other), (merge.child("w:odso").unwrap().child_attr("w:src", "r:id").unwrap(), SOURCE)]
+    {
+        assert!(links.elements().any(|edge| edge.attr("Id") == Some(id) && edge.attr("Target") == Some(target)));
+    }
+    assert!(settings.child("w:proofState").is_some());
+    let id = merge.child("w:odso").unwrap().child_attr("w:recipientData", "r:id").unwrap();
+    assert!(links.elements().any(|edge| {
+        edge.attr("Id") == Some(id)
+            && edge.attr("Target") == Some("recipientData.xml")
+            && edge.attr("Type").is_some_and(|kind| kind.ends_with("/recipientData"))
+            && edge.attr("TargetMode").is_none()
+    }));
+    assert_eq!(saved.text(part), recipients);
+    assert!(saved.text("[Content_Types].xml").contains(mime));
+    let mut reopened = saved.open();
+    assert_eq!(docx::mail_merge::source(&reopened), Some(link));
+    docx::mail_merge::set_source(&mut reopened, None);
+    let cleared = Package::save(&reopened);
+    assert!(!cleared.0.contains_key(part));
+    assert!(!cleared.0.contains_key(SIDECAR));
+}
+
+#[test]
+fn query_only_file_source_reads_escaped_sheet_names() {
+    let mut pkg = Package::new("<w:p><w:r><w:t>Invoice</w:t></w:r></w:p>");
+    pkg.relations(LINKS, &[("prefs", "settings", "settings.xml")]);
+    pkg.put(
+        PART,
+        format!(r#"<w:settings xmlns:w="{WORD}" xmlns:r="{REL}"><w:mailMerge><w:mainDocumentType w:val="formLetters"/><w:linkToQuery/><w:dataType w:val="textFile"/><w:query w:val="SELECT * FROM `Main ``List$`"/><w:dataSource r:id="letters"/></w:mailMerge></w:settings>"#),
+    );
+    pkg.relations(SIDECAR, &[("letters", "mailMergeSource", SOURCE)]);
+    assert_eq!(docx::mail_merge::source(&pkg.open()).unwrap().sheet.as_deref(), Some("Main `List"));
+}

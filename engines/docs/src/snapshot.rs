@@ -55,6 +55,7 @@ pub(super) struct ViewKey {
     pub numeral: NumeralMode,
     pub deleted: (bool, HideDeleted, bool),
     pub shown: (bool, bool),
+    pub autofill_fields: bool,
     pub proofing: bool,
     pub proof: layout::ProofOptions,
 }

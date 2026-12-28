@@ -332,6 +332,147 @@ fn autofill_loads_only_the_selected_workbook_sheet() -> Result<()> {
     assert_eq!(merge.headers, ["Name"]);
     assert_eq!(merge.rows, [["Mara"]]);
     assert!(read_autofill_source(&path, Some(2)).is_err());
+
+    let saved = skaf_docs::mail::read_saved_autofill_source(&path, Some("January"))?;
+    assert_eq!(saved.sheets, ["December", "January"]);
+    let Some((reloaded, reloaded_sheet)) = saved.data else {
+        panic!("a saved sheet name should reload directly");
+    };
+    assert_eq!(reloaded_sheet.as_deref(), Some("January"));
+    assert_eq!(reloaded.rows, [["Mara"]]);
+    Ok(())
+}
+
+#[test]
+fn autofill_link_persists_across_save_and_is_stripped_from_generated_copies() -> Result<()> {
+    use skaf_docs::mail::{self, AutofillLink};
+    use std::collections::{BTreeMap, HashMap};
+
+    let dir = tempfile::tempdir()?;
+    let csv = dir.path().join("clients.csv");
+    fs::write(&csv, "Client,Balance\nMara,8400\n")?;
+    let template_path = dir.path().join("template.docx");
+
+    let mut template = Session::new(Document::new());
+    template.run("mailings.insertField", &json!({"field":"Customer"}))?;
+    template.run("text.insert", &json!({"text":" owes "}))?;
+    template.run("mailings.insertField", &json!({"field":"Amount"}))?;
+
+    let link = AutofillLink {
+        path: csv.to_string_lossy().into_owned(),
+        sheet: Some("Sheet1".into()),
+        matches: BTreeMap::from([
+            ("Customer".into(), "Client".into()),
+            ("Amount".into(), "Balance".into()),
+        ]),
+    };
+    assert!(mail::set_autofill_link(&mut template.doc, Some(&link)));
+    assert!(!mail::set_autofill_link(&mut template.doc, Some(&link)));
+
+    let mut storage = Storage::default();
+    storage.save(&template_path, &template.doc, true)?;
+    let (_, reopened) = Storage::open(&template_path, fs::read(&template_path)?)?;
+    assert_eq!(mail::autofill_link(&reopened), Some(link));
+
+    let mail::AutofillSource::Data { merge: source, .. } = mail::read_autofill_source(&csv, None)?
+    else {
+        panic!("CSV should load directly");
+    };
+    let matches = HashMap::from([("Customer".into(), 0), ("Amount".into(), 1)]);
+    let (generated, count) =
+        mail::create_autofill_documents(&Session::new(reopened), &source, &matches, &[true])?;
+    assert_eq!(count, 1);
+    assert!(mail::autofill_link(&generated).is_none());
+    Ok(())
+}
+
+#[test]
+fn autofill_excel_template_round_trips_as_a_word_mail_merge() -> Result<()> {
+    use skaf_docs::mail::{self, AutofillLink};
+    use std::{
+        collections::{BTreeMap, HashMap},
+        io::Write,
+    };
+
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("Invoice data #1.xlsx");
+    let mut workbook = zip::ZipWriter::new(fs::File::create(&path)?);
+    for (part, body) in [
+        (
+            "xl/workbook.xml",
+            r#"<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="January invoices" r:id="jan"/></sheets></workbook>"#,
+        ),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="jan" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>"#,
+        ),
+        (
+            "xl/worksheets/sheet1.xml",
+            r#"<worksheet><sheetData><row><c t="str"><v>Client name</v></c><c t="str"><v>Balance total</v></c><c t="str"><v>Due date</v></c></row><row><c t="str"><v>Mara Reyes</v></c><c t="str"><v>8,400</v></c><c t="str"><v>January 15</v></c></row></sheetData></worksheet>"#,
+        ),
+    ] {
+        workbook.start_file(part, zip::write::SimpleFileOptions::default())?;
+        workbook.write_all(body.as_bytes())?;
+    }
+    workbook.finish()?;
+
+    let template_path = dir.path().join("template.docx");
+    let mut template = Session::new(Document::new());
+    template.run("mailings.insertField", &json!({"field":"Customer"}))?;
+    template.run("text.insert", &json!({"text":" owes "}))?;
+    template.run("mailings.insertField", &json!({"field":"Client name"}))?;
+    template.run("text.insert", &json!({"text":" by "}))?;
+    template.run("mailings.insertField", &json!({"field":"Due date"}))?;
+    let link = AutofillLink {
+        path: path.to_str().unwrap().into(),
+        sheet: Some("January invoices".into()),
+        matches: BTreeMap::from([
+            ("Customer".into(), "Client name".into()),
+            ("Client name".into(), "Balance total".into()),
+        ]),
+    };
+    assert!(mail::set_autofill_link(&mut template.doc, Some(&link)));
+    // Simulate an existing Skaf template whose link was only saved as a custom property.
+    let legacy = skaf_docs_engine::io::save_bytes("template.docx", &template.doc)
+        .map_err(anyhow::Error::msg)?;
+    fs::write(&template_path, &legacy)?;
+    let (mut storage, legacy_doc) = Storage::open(&template_path, legacy)?;
+    storage.save(&template_path, &legacy_doc, false)?;
+    assert_eq!(
+        mail::autofill_fields(&template),
+        ["Customer", "Client name", "Due date"]
+    );
+    let settings = xml(&template_path, "word/settings.xml")?;
+    assert!(settings.contains("w:mailMerge") && settings.contains("January invoices$"));
+    let relations = xml(&template_path, "word/_rels/settings.xml.rels")?;
+    assert!(
+        relations.contains("mailMergeSource") && relations.contains("Invoice%20data%20%231.xlsx")
+    );
+    let (_, reopened) = Storage::open(&template_path, fs::read(&template_path)?)?;
+    let reopened_link = mail::autofill_link_for_document(&reopened, Some(&template_path)).unwrap();
+    assert_eq!(Path::new(&reopened_link.path), path);
+    assert_eq!(reopened_link.sheet, link.sheet);
+    assert!(reopened_link.matches.is_empty());
+    let reopened = Session::new(reopened);
+    assert_eq!(
+        mail::autofill_fields(&reopened),
+        ["Client_name", "Balance_total", "Due_date"]
+    );
+    let loaded = mail::read_saved_autofill_source(
+        Path::new(&reopened_link.path),
+        reopened_link.sheet.as_deref(),
+    )?;
+    let (source, _) = loaded.data.context("Word data source did not reopen")?;
+    let (generated, count) =
+        mail::create_autofill_documents(&reopened, &source, &HashMap::new(), &[true])?;
+    assert_eq!(count, 1);
+    assert_eq!(
+        generated.plain_text(StoryRef::Body),
+        "Mara Reyes owes 8,400 by January 15"
+    );
+    let merged_path = dir.path().join("letters.docx");
+    Storage::default().save(&merged_path, &generated, true)?;
+    assert!(!xml(&merged_path, "word/settings.xml")?.contains("w:mailMerge"));
     Ok(())
 }
 

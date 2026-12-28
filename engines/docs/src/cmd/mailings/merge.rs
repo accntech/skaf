@@ -1,5 +1,5 @@
 use std::cmp::Ordering;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use super::{
     Block, Blocks, CharProps, CmdError, CmdResult, Document, InlineObject, MergeState, Paragraph, Part, PartKind, SectionProps, SectionStart,
     Session, StoryRef, Value, json, p, para_block,
 };
-use crate::cmd::references::field_words;
+use crate::cmd::references::{field_arg, field_words, first_field_argument};
 
 pub(super) fn step(s: &mut Session, delta: i64) -> CmdResult {
     let current = i64::try_from(s.merge.record).unwrap_or(i64::MAX);
@@ -298,6 +298,55 @@ fn header_parts(doc: &Document) -> impl Iterator<Item = (u32, &Part)> {
     doc.parts.iter().filter_map(|(&id, part)| matches!(part.kind, PartKind::Header | PartKind::Footer).then_some((id, part)))
 }
 
+/// Put source column names in the Word field codes while retaining their switches.
+pub fn bind_merge_fields(doc: &mut Document, names: &BTreeMap<String, String>) {
+    if names.is_empty() {
+        return;
+    }
+    let stories: Vec<_> = merge_stories(doc).collect();
+    for story in stories {
+        let mut edits = Vec::new();
+        doc.visit_paragraphs(story, |path, paragraph| {
+            let fields: Vec<_> = paragraph
+                .objects
+                .iter()
+                .enumerate()
+                .filter_map(|(index, object)| {
+                    let InlineObject::Field { instr, .. } = object else { return None };
+                    let scope = match MergeField::parse(instr)? {
+                        MergeField::Value { .. } => 0..instr.len(),
+                        MergeField::Rule(_) => {
+                            let start = instr.find('{')? + 1;
+                            let end = instr[start..].find('}').map_or(instr.len(), |end| start + end);
+                            start..end
+                        }
+                        _ => return None,
+                    };
+                    let (range, old) = first_field_argument(&instr[scope.clone()])?;
+                    let new = names.get(&old)?;
+                    (old != *new).then_some((index, (scope.start + range.start)..(scope.start + range.end), old, new))
+                })
+                .collect();
+            if !fields.is_empty() {
+                edits.push((DocPath(path.to_vec()), fields));
+            }
+        });
+        for (path, edits) in edits {
+            if let Ok(paragraph) = doc.para_mut(story, &path) {
+                for (index, range, old, new) in edits {
+                    if let Some(InlineObject::Field { instr, result, .. }) = paragraph.objects.get_mut(index) {
+                        instr.replace_range(range, &field_arg(new));
+                        if *result == format!("«{old}»") {
+                            *result = format!("«{new}»");
+                        }
+                    }
+                }
+                paragraph.touch();
+            }
+        }
+    }
+}
+
 pub fn merge_fields(doc: &Document) -> Vec<String> {
     let mut names = Vec::new();
     let mut seen = HashSet::new();
@@ -465,15 +514,35 @@ pub(super) fn print_documents(s: &mut Session, params: &Value) -> CmdResult {
 
 fn finish_merge(s: &mut Session, params: &Value, path: Option<&str>) -> CmdResult {
     let (from, to) = merge_range(s, params)?;
-    let directory = s.merge.kind == "directory";
-    let data = Recipients::new(&s.merge);
-    let mut target = s.doc.clone();
+    let (target, count) = merged_document(&s.doc, &s.merge, from, to)?;
+    if let Some(path) = path {
+        crate::io::save_path(Path::new(path), &target).map_err(CmdError::Failed)?;
+        return Ok(json!({"records": count, "path": path}));
+    }
+    s.add_document(target);
+    s.dirty = true;
+    Ok(json!({"records": count}))
+}
+
+/// Render only the requested record. A skip rule can exclude it from output.
+pub fn merge_record(template: &Document, merge: &MergeState, record: usize) -> Result<Option<Document>, CmdError> {
+    if record >= merge.rows.len() {
+        return Err(CmdError::Params("Choose a record from the recipient list.".into()));
+    }
+    let (document, count) = merged_document(template, merge, record, record + 1)?;
+    Ok((count != 0).then_some(document))
+}
+
+fn merged_document(template: &Document, merge: &MergeState, from: usize, to: usize) -> Result<(Document, usize), CmdError> {
+    let directory = merge.kind == "directory";
+    let data = Recipients::new(merge);
+    let mut target = template.clone();
     target.body.clear();
-    let headers: Vec<_> = header_parts(&s.doc).filter(|(_, part)| has_fields(&part.blocks, 0)).collect();
+    let headers: Vec<_> = header_parts(template).filter(|(_, part)| has_fields(&part.blocks, 0)).collect();
     let separate = !directory && !headers.is_empty();
     let mut used = Usage::default();
     let mut body_size = Usage::default();
-    body_size.measure(&s.doc.body, 0)?;
+    body_size.measure(&template.body, 0)?;
     let mut header_size = Usage::default();
     for (_, header) in &headers {
         header_size.measure(&header.blocks, 0)?;
@@ -483,12 +552,12 @@ fn finish_merge(s: &mut Session, params: &Value, path: Option<&str>) -> CmdResul
     let mut first_kept = None;
     let mut section = None;
     while next < to {
-        if target.body.len().saturating_add(s.doc.body.len()) > MAX_MERGED_BLOCKS {
+        if target.body.len().saturating_add(template.body.len()) > MAX_MERGED_BLOCKS {
             return Err(CmdError::Failed("the merged document exceeds the output limit; choose fewer records".into()));
         }
         used.charge(body_size.items, body_size.bytes)?;
         let record = next;
-        let mut letter = s.doc.body.clone();
+        let mut letter = template.body.clone();
         let kept = render_blocks(&mut letter, &data, &mut next, to, 0, &mut used)?;
         next = next.saturating_add(1);
         if !kept {
@@ -510,7 +579,7 @@ fn finish_merge(s: &mut Session, params: &Value, path: Option<&str>) -> CmdResul
                 }
                 mappings.insert(id, fresh);
             }
-            let next_section = relink_letter(&mut letter, &s.doc.last_section, &mappings);
+            let next_section = relink_letter(&mut letter, &template.last_section, &mappings);
             if let Some(previous) = section.replace(next_section) {
                 let tail = last_paragraph(&mut target.body)?;
                 tail.section = Some(Box::new(previous));
@@ -539,13 +608,7 @@ fn finish_merge(s: &mut Session, params: &Value, path: Option<&str>) -> CmdResul
         }
     }
     target.ensure_nonempty();
-    if let Some(path) = path {
-        crate::io::save_path(Path::new(path), &target).map_err(CmdError::Failed)?;
-        return Ok(json!({"records": count, "path": path}));
-    }
-    s.add_document(target);
-    s.dirty = true;
-    Ok(json!({"records": count}))
+    Ok((target, count))
 }
 
 fn last_paragraph(blocks: &mut Blocks) -> Result<&mut Paragraph, CmdError> {

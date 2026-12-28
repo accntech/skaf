@@ -3,7 +3,9 @@ use super::*;
 use skaf_docs::{
     doc::props::Rgb,
     layout::{DocLayout, display::SpellingException},
-    proofing::{SpellingDisplayGeneration, spelling_display_exceptions, spelling_display_generation},
+    proofing::{
+        SpellingDisplayGeneration, spelling_display_exceptions, spelling_display_generation,
+    },
     render,
 };
 use std::sync::Weak;
@@ -51,6 +53,7 @@ struct Key {
     header: bool,
     show_page_numbers: bool,
     autofill_fields: bool,
+    active_autofill_field: Option<u64>,
     markup: bool,
     marks: bool,
     area: BandArea,
@@ -63,6 +66,7 @@ impl Key {
             && self.header == other.header
             && self.show_page_numbers == other.show_page_numbers
             && self.autofill_fields == other.autofill_fields
+            && self.active_autofill_field == other.active_autofill_field
             && self.markup == other.markup
             && self.marks == other.marks
     }
@@ -81,6 +85,7 @@ impl Key {
         let mut options = screen_options(self.markup, self.marks);
         options.display.spelling_exceptions = spelling_exceptions;
         options.display.autofill_fields = self.autofill_fields;
+        options.display.active_autofill_field = self.active_autofill_field;
         options.display.dim_header = !self.header && !self.show_page_numbers;
         options.display.dim_body = self.header;
         options.glyphs.baseline_snap = true;
@@ -117,6 +122,8 @@ impl Key {
 #[derive(Default)]
 pub(super) struct Rasters {
     preview: Weak<DocLayout>,
+    thumbnail_preview: Weak<DocLayout>,
+    preview_thumbnails: BTreeMap<usize, page::CachedPage>,
     parked: Option<Instant>,
     thumbnails: Option<(ThumbRequest, Task<()>)>,
     ready: BTreeMap<(usize, usize), (Key, Option<RasterBand>)>,
@@ -197,8 +204,7 @@ impl Words {
             return;
         };
         tab.rasters.pending.clear();
-        tab.rasters.thumbnails = None;
-        tab.retain_thumbnails(0..0, cx);
+        tab.clear_thumbnails(cx);
         let page = tab.view.page;
         let keep = if tab.rasters.preview.ptr_eq(&Weak::new()) {
             page..page + 1
@@ -243,16 +249,35 @@ struct ThumbRequest {
     rows: Range<usize>,
 }
 
+fn retain_thumbnail_rows(
+    cache: &mut BTreeMap<usize, page::CachedPage>,
+    rows: Range<usize>,
+    cx: &mut App,
+) {
+    cache.retain(|i, thumb| {
+        if rows.contains(i) {
+            return true;
+        }
+        let image = thumb.image.clone();
+        cx.defer(move |cx| cx.drop_image(image, None));
+        false
+    });
+}
+
 impl WordTab {
-    pub(super) fn retain_thumbnails(&mut self, rows: Range<usize>, cx: &mut App) {
-        self.thumbnails.retain(|i, thumb| {
-            if rows.contains(i) {
-                return true;
-            }
-            let image = thumb.image.clone();
-            cx.defer(move |cx| cx.drop_image(image, None));
-            false
-        });
+    pub(super) fn thumbnail(&self, page: usize, autofill_preview: bool) -> Option<&page::CachedPage> {
+        if autofill_preview {
+            self.rasters.preview_thumbnails.get(&page)
+        } else {
+            self.thumbnails.get(&page)
+        }
+    }
+
+    pub(super) fn clear_thumbnails(&mut self, cx: &mut App) {
+        self.rasters.thumbnails = None;
+        self.rasters.thumbnail_preview = Weak::new();
+        retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
+        retain_thumbnail_rows(&mut self.thumbnails, 0..0, cx);
     }
 
     /// Let edits settle before cloning the document once for the whole rail.
@@ -262,9 +287,21 @@ impl WordTab {
         id: WordId,
         layout: &Arc<DocLayout>,
         rows: Range<usize>,
+        autofill_preview: bool,
         cx: &mut Context<Editor>,
     ) {
-        self.retain_thumbnails(rows.clone(), cx);
+        let preview = if autofill_preview { Arc::downgrade(layout) } else { Weak::new() };
+        if !self.rasters.thumbnail_preview.ptr_eq(&preview) {
+            self.rasters.thumbnail_preview = preview.clone();
+            self.rasters.thumbnails = None;
+            retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
+        }
+        let thumbnails = if autofill_preview {
+            &mut self.rasters.preview_thumbnails
+        } else {
+            &mut self.thumbnails
+        };
+        retain_thumbnail_rows(thumbnails, rows.clone(), cx);
         let request = ThumbRequest {
             revision: self.session.rev(),
             spelling_generation: spelling_display_generation(&self.session),
@@ -285,7 +322,7 @@ impl WordTab {
             .rows
             .clone()
             .filter(|i| {
-                self.thumbnails.get(i).is_none_or(|thumb| {
+                thumbnails.get(i).is_none_or(|thumb| {
                     thumb.key
                         != (
                             request.revision,
@@ -302,7 +339,7 @@ impl WordTab {
         let job = request.clone();
         let spelling_exceptions = spelling_display_exceptions(&self.session);
         let layout = Arc::downgrade(layout);
-        let replacing = !self.thumbnails.is_empty();
+        let replacing = !thumbnails.is_empty();
         let task = cx.spawn(async move |editor, cx| {
             if replacing {
                 cx.background_executor()
@@ -314,6 +351,7 @@ impl WordTab {
                     && spelling_display_generation(&tab.session) == job.spelling_generation
                     && tab.session.view.show_markup == job.markup
                     && tab.session.view.marks == job.marks
+                    && tab.rasters.thumbnail_preview.ptr_eq(&preview)
                     && tab
                         .rasters
                         .thumbnails
@@ -331,7 +369,15 @@ impl WordTab {
             };
             let Ok(Some(doc)) = editor.read_with(cx, |editor, _| {
                 let tab = editor.words.tabs.get(&id)?;
-                current(tab).then(|| tab.session.doc.clone())
+                if !current(tab) {
+                    return None;
+                }
+                if autofill_preview {
+                    let frame = tab.autofill_frame()?;
+                    Arc::ptr_eq(&frame.layout, &layout).then(|| frame.doc.clone())
+                } else {
+                    Some(tab.session.doc.clone())
+                }
             }) else {
                 return;
             };
@@ -374,8 +420,13 @@ impl WordTab {
                 let Some(tab) = editor.words.tabs.get_mut(&id).filter(|tab| current(tab)) else {
                     return;
                 };
+                let thumbnails = if autofill_preview {
+                    &mut tab.rasters.preview_thumbnails
+                } else {
+                    &mut tab.thumbnails
+                };
                 for (i, thumb) in images {
-                    if let Some(old) = tab.thumbnails.insert(i, thumb) {
+                    if let Some(old) = thumbnails.insert(i, thumb) {
                         cx.defer(move |cx| cx.drop_image(old.image, None));
                     }
                 }
@@ -392,26 +443,35 @@ impl WordTab {
         backing: f32,
         mode: PaintMode<'_>,
         autofill_fields: bool,
+        active_autofill_field: Option<u64>,
         cx: &mut Context<Editor>,
     ) {
         self.rasters.parked = None;
         let resizing = matches!(mode, PaintMode::Resizing);
         let background = matches!(mode, PaintMode::Scrolling | PaintMode::AppearanceChanged);
         let visible = self.stack.visible();
-        let (doc, preview, keep) = if let PaintMode::Preview(doc) = mode {
+        let (preview, keep) = if matches!(mode, PaintMode::Preview(_)) {
             // Skip speculative adjacent pages while a new value can arrive every frame.
-            (doc, Arc::downgrade(layout), visible.clone())
+            (Arc::downgrade(layout), visible.clone())
         } else {
             let keep = visible.start.saturating_sub(1)..(visible.end + 1).min(layout.pages.len());
-            (&self.session.doc, Weak::new(), keep)
+            (Weak::new(), keep)
         };
         // Preview frames share the saved revision. Invalidate on each new layout
         // and when returning to the committed document, including after Escape.
         if !self.rasters.preview.ptr_eq(&preview) {
             self.rasters.preview = preview;
             self.rasters.retain(0..0, cx);
+            if !self.rasters.thumbnail_preview.ptr_eq(&Weak::new()) {
+                self.rasters.thumbnail_preview = Weak::new();
+                retain_thumbnail_rows(&mut self.rasters.preview_thumbnails, 0..0, cx);
+            }
         }
         self.rasters.retain(keep.clone(), cx);
+        let doc = match mode {
+            PaintMode::Preview(doc) => doc,
+            _ => &self.session.doc,
+        };
         let spelling_exceptions = std::cell::OnceCell::new();
         for i in keep {
             let sheet = &layout.pages[i];
@@ -423,6 +483,7 @@ impl WordTab {
                 header: self.session.in_header_footer(),
                 show_page_numbers: self.inspector && self.panel == super::DocsPanel::Numbers,
                 autofill_fields,
+                active_autofill_field,
                 markup: self.session.view.show_markup,
                 marks: self.session.view.marks,
                 area: BandArea::Full,

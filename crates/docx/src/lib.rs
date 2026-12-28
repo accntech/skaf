@@ -33,6 +33,7 @@ mod flat;
 mod ink;
 mod input;
 mod linked_chart;
+pub mod mail_merge;
 mod relief;
 mod setting_parts;
 mod smart_tags;

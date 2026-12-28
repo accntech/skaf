@@ -304,6 +304,8 @@ pub struct LayoutOptions {
     pub typing_word: Option<TypingWord>,
     /// Display field instructions in place of their computed values.
     pub field_codes: bool,
+    /// Use readable Autofill labels when editing a merge template.
+    pub autofill_fields: bool,
     pub filepath: Option<Arc<str>>,
     pub filename: Option<Arc<str>>,
     /// Recalculate references from the pages assigned during output.

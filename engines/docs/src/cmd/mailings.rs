@@ -21,7 +21,7 @@ use filter::{apply_filter, filter_result, parse_rules, parse_sort};
 pub use labels::{ENVELOPE_SIZES, LABEL_PRODUCTS, LabelProduct};
 use labels::{envelopes, labels};
 use merge::{address_map, finish, go_to, print_documents, step};
-pub use merge::{field_column, has_merge_fields, merge_fields, merge_range, refresh};
+pub use merge::{bind_merge_fields, field_column, has_merge_fields, merge_fields, merge_range, merge_record, refresh};
 #[cfg(test)]
 use merge::{mergefield_name, placeholder};
 pub use recipients::{CsvLimits, MAX_CELLS, MAX_FIELDS, MAX_TEXT_BYTES, RECIPIENT_EXTENSIONS, RECIPIENT_LIMITS, is_spreadsheet_name, parse_csv};

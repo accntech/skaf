@@ -14,7 +14,7 @@ pub(super) struct CachedPage {
 }
 
 impl WordTab {
-    fn autofill_frame(&self) -> Option<&Rc<WordPreview>> {
+    pub(super) fn autofill_frame(&self) -> Option<&Rc<WordPreview>> {
         let (revision, frame) = self.autofill_preview.as_ref()?;
         (self.inspector && self.panel == DocsPanel::Mail && *revision == self.session.rev())
             .then_some(frame)
@@ -24,10 +24,37 @@ impl WordTab {
         self.autofill_frame().is_some()
     }
 
+    pub(super) fn autofill_page_rail(&self, compact: bool) -> Option<bool> {
+        self.autofill_frame()
+            .map(|frame| self.autofill_pages.unwrap_or(!compact && frame.layout.pages.len() > 1))
+    }
+
+    pub(super) fn autofill_field_at(
+        &self,
+        layout: &skaf_docs::layout::DocLayout,
+        page: usize,
+        x: f32,
+        y: f32,
+    ) -> Option<(String, Pos)> {
+        if !self.session.view.autofill_fields {
+            return None;
+        }
+        let story = layout
+            .story_at(page, x, y)
+            .or_else(|| {
+                layout
+                    .header_footer_zone(page, y)
+                    .and_then(|(story, _)| story)
+            })
+            .unwrap_or(StoryRef::Body);
+        layout.autofill_field_hit(&self.session.doc, page, x, y, story)
+    }
+
     pub(super) fn set_autofill_preview(&mut self, document: WordDocument) -> bool {
         // Keep recipient values out of the template, its history and saved files.
         let frame = self.session.preview_layout_with(|draft| {
             draft.doc = document;
+            draft.view.autofill_fields = false;
             Ok(serde_json::Value::Null)
         });
         self.autofill_preview = frame.map(|(doc, selection, layout)| {
@@ -84,6 +111,48 @@ fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] 
                     .child(label),
             )
     })
+}
+
+impl Editor {
+    fn autofill_canvas_bar(id: WordId, height: f32, c: Colors, cx: &Context<Self>) -> Div {
+        row()
+            .debug_selector(|| "word-autofill-canvas-bar".into())
+            .flex_none()
+            .h(px(height))
+            .justify_between()
+            .gap(px(8.))
+            .px(px(12.))
+            .border_b_1()
+            .border_color(c.line)
+            .bg(c.bg)
+            .child(
+                div()
+                    .debug_selector(|| "word-autofill-document-preview".into())
+                    .min_w_0()
+                    .truncate()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(13.))
+                    .child("Autofill preview"),
+            )
+            .child(
+                ::ui::action_button(
+                    "word-autofill-close-preview",
+                    "Close preview",
+                    cx.listener(move |editor, _, w, cx| {
+                        if editor.words.active == Some(id) {
+                            editor.close_autofill_preview(w, cx);
+                        }
+                    }),
+                )
+                .outline()
+                .h(px(30.))
+                .px(px(9.))
+                .gap(px(5.))
+                .text_size(px(12.))
+                .child(icon("x", 14.))
+                .child("Close"),
+            )
+    }
 }
 
 fn save_notice(
@@ -280,6 +349,33 @@ impl Editor {
             return;
         }
         let committed = tab.session.layout();
+        if clicks == 1 && !modifiers.modified() && equation.is_none() {
+            if let Some((name, start)) = tab.autofill_field_at(&committed, page, x, y) {
+                let mut end = start.clone();
+                end.off += skaf_docs::doc::para::OBJ.len_utf8();
+                tab.session.also_selected.clear();
+                tab.session
+                    .set_selection(Selection::new(start.clone(), end));
+                tab.session.set_page_hint(page);
+                tab.session.close_typing();
+                tab.view.page = page;
+                tab.input_epoch = tab.input_epoch.wrapping_add(1);
+                tab.composition = None;
+                tab.preedit.clear();
+                tab.picture.pointer_on_object = false;
+                tab.autofill.select_field(Some((name, start)));
+                if tab.inspector && tab.panel == DocsPanel::Mail {
+                    tab.inspector_scroll.set_offset(gpui::point(px(0.), px(0.)));
+                } else {
+                    self.dispatch(Command::Word(Action::Panel(DocsPanel::Mail)), w, cx);
+                }
+                w.focus(&self.focus, cx);
+                w.notify_text_selection_changed(&self.focus);
+                cx.notify();
+                return;
+            }
+            tab.autofill.select_field(None);
+        }
         if clicks > 0
             && !modifiers.modified()
             && tab.session.view.mode == skaf_docs::layout::ViewMode::Outline
@@ -527,14 +623,24 @@ impl Editor {
         };
         let epoch = tab.input_epoch;
         let tools = tab.inspector && !(compact && tab.panel == DocsPanel::Equation);
+        let autofill_fields = !autofill_preview && !tab.session.view.field_codes;
+        tab.session.view.autofill_fields = autofill_fields;
         let note_return = !autofill_preview
             && notes::active(tab).is_some()
             && !(tools && tab.panel == DocsPanel::Notes);
-        let pages = tab.pages && !(autofill_preview || compact && tools);
+        let pages = tab
+            .autofill_page_rail(compact)
+            .unwrap_or(tab.pages && !(compact && tools));
         let bottom_autofill = compact && tools && tab.panel == DocsPanel::Mail && !focused;
         let left_target = if pages { 1. } else { 0. };
         let right_target = if tools && !bottom_autofill { 1. } else { 0. };
-        let left_progress = motion::tween("word-pages-rail", left_target, 195, w, cx);
+        // A preview-only rail must not trigger the template rail's closing animation.
+        let pages_transition = if autofill_preview {
+            "word-autofill-pages-rail"
+        } else {
+            "word-pages-rail"
+        };
+        let left_progress = motion::tween(pages_transition, left_target, 195, w, cx);
         let right_progress = motion::tween("word-tools-rail", right_target, 195, w, cx);
         let min_tools_width = match tab.panel {
             DocsPanel::Styles => 304.,
@@ -577,7 +683,14 @@ impl Editor {
         let header_height = (::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT) * chrome;
         let tabs_height = crate::ui::documents::HEIGHT * chrome;
         let banner_height = (notice_height + outline_bar_height) * chrome;
-        let body_top = header_height + tabs_height + banner_height;
+        let autofill_bar_height = if autofill_preview {
+            if compact { 34. } else { 44. }
+        } else {
+            0.
+        };
+        let autofill_bar =
+            autofill_preview.then(|| Self::autofill_canvas_bar(id, autofill_bar_height, c, cx));
+        let body_top = header_height + tabs_height + banner_height + autofill_bar_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
         let crop_height = if bottom_crop {
@@ -586,8 +699,18 @@ impl Editor {
         } else {
             px(0.)
         };
-        let autofill_height = if bottom_autofill {
-            ((viewport.height - px(body_top)) * 0.54).clamp(px(0.), px(440.))
+        let autofill_document = bottom_autofill && tab.autofill.compact_document();
+        let autofill_document_bar = autofill_document.then(|| Self::autofill_compact_preview_control(tab, c, cx));
+        let autofill_height = if autofill_document {
+            px(34.)
+        } else if bottom_autofill {
+            let available = viewport.height - px(body_top);
+            if tab.autofill.review_needs_scroll(viewport.height, true) {
+                (available - px(15.)).clamp(px(0.), px(440.))
+            } else {
+                let share = if tab.autofill.reviewing_rows() { 0.72 } else { 0.54 };
+                (available * share).clamp(px(0.), px(440.))
+            }
         } else {
             px(0.)
         };
@@ -670,20 +793,32 @@ impl Editor {
         } else {
             PaintMode::Normal
         };
-        let autofill_fields = tools && tab.panel == DocsPanel::Mail && !focused;
-        tab.prepare_pages(id, &layout, w.scale_factor(), mode, autofill_fields, cx);
+        let active_autofill_field = tab
+            .autofill
+            .active_field()
+            .filter(|_| autofill_fields && tools && tab.panel == DocsPanel::Mail && !focused)
+            .map(skaf_docs::layout::display::autofill_field_key);
+        tab.prepare_pages(
+            id,
+            &layout,
+            w.scale_factor(),
+            mode,
+            autofill_fields,
+            active_autofill_field,
+            cx,
+        );
         let page = tab.view.page;
         let rev = tab.session.rev();
-        let show_pages = !autofill_preview && chrome > 0. && (pages || left > 0.);
-        let rows = if show_pages && !tab.outline {
+        let show_pages = chrome > 0. && (pages || left > 0.);
+        let rows = if show_pages && (autofill_preview || !tab.outline) {
             tab.thumbnail_rows(count, f32::from(viewport.height) - header_height, w, cx)
         } else {
             tab.stack.thumbnail = None;
             tab.stack.thumbnail_scroll = None;
             0..0
         };
-        if preview.is_none() {
-            tab.prepare_thumbnails(id, &layout, rows.clone(), cx);
+        if preview.is_none() || autofill_preview {
+            tab.prepare_thumbnails(id, &layout, rows.clone(), autofill_preview, cx);
         }
         // Go to Page can focus the input while the toolbar is hidden.
         let number = (page + 1).to_string();
@@ -756,8 +891,11 @@ impl Editor {
             }
         }
         let cells = tab.session.cell_range();
+        let chip_selection =
+            active_autofill_field.is_some() && tab.autofill.has_field_selection(sel);
         if !autofill_preview
             && !cropping
+            && !chip_selection
             && (!sel.is_collapsed() || cells.is_some() || tab.session.has_style_selection())
             && (picture.is_none() || tab.editing_shape_text())
             && !multi_select
@@ -1130,24 +1268,6 @@ impl Editor {
                         .mode(gpui_base::ScrollbarMode::Scrolling),
                 )
             })
-            .when(autofill_preview, |body| {
-                body.child(
-                    div()
-                        .debug_selector(|| "word-autofill-document-preview".into())
-                        .absolute()
-                        .top(px(8.))
-                        .left(px(12.))
-                        .rounded(px(5.))
-                        .bg(c.bg)
-                        .border_1()
-                        .border_color(c.line)
-                        .px(px(8.))
-                        .py(px(3.))
-                        .text_size(px(12.))
-                        .text_color(c.muted)
-                        .child("Autofill preview"),
-                )
-            })
             .when(!autofill_preview && tab.shapes.armed(), |body| {
                 body.child(tab.shape_prompt(ruler_height, c, cx))
             })
@@ -1239,6 +1359,7 @@ impl Editor {
                         )
                     })
             })
+            .children(autofill_bar)
             .child(body)
             .when(bottom_crop || bottom_autofill, |column| {
                 column.child(
@@ -1247,7 +1368,13 @@ impl Editor {
                         .h(crop_height + autofill_height)
                         .border_t_1()
                         .border_color(c.line)
-                        .child(self.word_inspector(width, inspector_layout, w, cx).h_full()),
+                        .map(|panel| {
+                            if let Some(control) = autofill_document_bar {
+                                panel.child(control)
+                            } else {
+                                panel.child(self.word_inspector(width, inspector_layout, w, cx).h_full())
+                            }
+                        }),
                 )
             });
         if !autofill_preview {
@@ -1294,7 +1421,10 @@ impl Editor {
                     })
                     .child(body)
                     .when(
-                        compact && !focused && !bottom_crop && !bottom_autofill && (pages || tools),
+                        compact
+                            && !focused
+                            && !bottom_crop
+                            && (pages || !bottom_autofill && tools),
                         |s| {
                             s.child(
                                 div()
@@ -1305,10 +1435,10 @@ impl Editor {
                                     .on_mouse_down(
                                         MouseButton::Left,
                                         cx.listener(move |this, _, w, cx| {
-                                            let action = if tools {
-                                                Action::ClosePanel
-                                            } else {
+                                            let action = if pages {
                                                 Action::Pages
+                                            } else {
+                                                Action::ClosePanel
                                             };
                                             this.dispatch(Command::Word(action), w, cx);
                                             cx.stop_propagation();
@@ -1404,5 +1534,12 @@ impl WordTab {
 
     pub(crate) fn rendered_word_page(&self, page: usize) -> Arc<RenderImage> {
         self.rasters.image(page).expect("visible page").clone()
+    }
+
+    pub(crate) fn rendered_word_thumbnail(&self, page: usize) -> Arc<RenderImage> {
+        self.thumbnail(page, self.showing_autofill_preview())
+            .expect("visible page thumbnail")
+            .image
+            .clone()
     }
 }

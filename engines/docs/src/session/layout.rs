@@ -55,6 +55,7 @@ impl Session {
                 _ => DRAFT_WIDTH,
             },
             view: mode,
+            autofill_fields: !paper && view.autofill_fields,
             ..Default::default()
         }
     }
@@ -82,6 +83,7 @@ impl Session {
             proof: ProofOptions { spelling: self.prefs.spelling(), grammar: self.prefs.mark_grammar },
             proofing: view.proofing,
             shown: (self.prefs.marks.hidden() || view.marks, view.field_codes),
+            autofill_fields: options.autofill_fields,
             deleted: (options.hide_deleted, options.hide_marked, options.deletions_in_balloons),
             numeral: view.numeral,
             outline: (mode == ViewMode::Outline).then(|| view.outline.view()),

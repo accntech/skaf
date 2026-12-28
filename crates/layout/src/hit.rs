@@ -14,7 +14,7 @@ use crate::{
     para::{ClKind, Line, LineEnd, ParaLayout, StyleRun},
 };
 use document::{
-    Path, Pos, StoryRef,
+    Document, InlineObject, Path, Pos, StoryRef,
     props::{NumRef, TextDirection},
     resolve::ResolvedPara,
 };
@@ -473,6 +473,42 @@ impl DocLayout {
         }
     }
 
+    /// Identify a displayed merge field at the pointer, using its shaped
+    /// cluster rather than the nearest caret position.
+    pub fn autofill_field_hit(&self, doc: &Document, page: usize, x: f32, y: f32, story: StoryRef) -> Option<(String, Pos)> {
+        let sheet = self.pages.get(page)?;
+        let point = Point::new(x, y);
+        let cell = table_cell(sheet, story, point);
+        let floats = if story == StoryRef::Body { floating_areas(sheet) } else { Vec::new() };
+        fragments(sheet, story)
+            .filter(|fragment| cell.is_none_or(|cell| cell.contains(fragment.path)))
+            .filter(|fragment| {
+                !floats
+                    .iter()
+                    .any(|(path, area)| fragment.path.0.len() > path.0.len() && fragment.path.0.starts_with(&path.0) && !area.contains(point))
+            })
+            .find_map(|fragment| {
+                let (u, v) = crate::unturn_point(fragment.turn, fragment.x, fragment.y, x, y);
+                let layout = fragment.text;
+                fragment.lines().find_map(|(_, line)| {
+                    let top = fragment.line_top(line);
+                    if !(top..top + line.height).contains(&v) {
+                        return None;
+                    }
+                    let start = layout.shown.partition_point(|(slot, ..)| *slot < line.c0);
+                    layout.shown[start..].iter().take_while(|(slot, ..)| *slot < line.c1).find_map(|(slot, shown, _)| {
+                        if shown.is_empty() || !(line.cl_left(*slot)?..line.cl_right(*slot)?).contains(&u) {
+                            return None;
+                        }
+                        let offset = layout.clusters.get(*slot)?.start;
+                        let InlineObject::Field { instr, code: false, .. } = doc.para(story, fragment.path)?.object_at(offset)? else { return None };
+                        let name = crate::fields::autofill_field_name(instr)?;
+                        Some((name, fragment.pos(offset)))
+                    })
+                })
+            })
+    }
+
     fn line_fragment<'a>(&'a self, pos: &Pos, hint: usize) -> Option<(usize, Fragment<'a>, usize, &'a Line)> {
         let locate = |(page, fragment): (usize, Fragment<'a>)| {
             let (index, line) = fragment.contains(pos.off)?;
@@ -770,6 +806,48 @@ impl DocLayout {
             let Placed::Cell { story, table, row, cell, rect, covered: false, .. } = item else { return None };
             rect.contains(point).then(|| (*story, table.clone(), *row, *cell))
         })
+    }
+}
+
+#[cfg(test)]
+mod autofill_tests {
+    use super::*;
+
+    #[test]
+    fn autofill_field_hit_uses_only_the_shaped_field_cluster() {
+        let mut doc = Document::from_text("Dear reader");
+        doc.insert_object(
+            &Pos::body(0, 5),
+            InlineObject::Field {
+                instr: "MERGEFIELD \"Customer name\"".into(),
+                result: "«Customer name»".into(),
+                locked: false,
+                dirty: false,
+                code: false,
+                form: String::new(),
+            },
+            &Default::default(),
+        )
+        .unwrap();
+        let layout = crate::layout(&doc, &mut crate::LayoutCache::new(), &Default::default());
+        let line = page_lines(&layout.pages[0], StoryRef::Body)[0];
+        let slot = line.source.para.shown[0].0;
+        let shape = &line.source.para.lines[line.source.li];
+        let left = line.x + shape.cl_left(slot).unwrap();
+        let right = line.x + shape.cl_right(slot).unwrap();
+        let mid = (line.top + line.bottom) / 2.;
+        let hit = |x, y| layout.autofill_field_hit(&doc, 0, x, y, StoryRef::Body);
+        assert_eq!(hit((left + right) / 2., mid), Some(("Customer name".into(), Pos::body(0, 5))));
+        assert_eq!(hit(left - 0.5, mid), None);
+        assert_eq!(hit(right + 0.5, mid), None);
+        assert_eq!(hit((left + right) / 2., line.bottom + 0.5), None);
+
+        let paragraph = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
+        let InlineObject::Field { code, .. } = &mut paragraph.objects[0] else { panic!("expected a field") };
+        *code = true;
+        paragraph.touch();
+        let layout = crate::layout(&doc, &mut crate::LayoutCache::new(), &Default::default());
+        assert_eq!(layout.autofill_field_hit(&doc, 0, (left + right) / 2., mid, StoryRef::Body), None);
     }
 }
 

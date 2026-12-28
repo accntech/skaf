@@ -99,6 +99,8 @@ pub struct DisplayOptions {
     pub comment_selectors: bool,
     /// Highlight merge fields in the editor while Autofill is open.
     pub autofill_fields: bool,
+    /// Identifies the mapped field selected in the Autofill inspector.
+    pub active_autofill_field: Option<u64>,
     /// On-screen prompts and equation placeholders.
     pub placeholders: bool,
     pub hide_ink: bool,
@@ -116,6 +118,7 @@ impl Default for DisplayOptions {
             markup: true,
             comment_selectors: false,
             autofill_fields: false,
+            active_autofill_field: None,
             marks: false,
             dim_body: false,
             placeholders: false,

@@ -18,9 +18,11 @@ roxmltree = "0.21.3"
 serde.workspace = true
 serde_json.workspace = true
 compound = { version = "0.1.0", path = "../../crates/compound" }
+docx.workspace = true
 skaf-docs-engine.workspace = true
 font-store.workspace = true
 skrifa = "0.50"
 tempfile = "3.27.0"
+url = "2.5"
 xmlparser = "0.13.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }

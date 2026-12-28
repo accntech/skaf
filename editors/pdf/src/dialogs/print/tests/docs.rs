@@ -59,6 +59,7 @@ fn docs_print_opens_from_shortcut_and_word_command_and_uses_docs_layout(cx: &mut
         assert_eq!(s.options.sizing, super::super::SizeMode::Actual);
         assert_eq!(s.prepared.as_ref().unwrap().sheets().len(), 4);
         assert!(s.action(cx).1);
+        assert!(s.autofill_summary().is_none());
     });
 
     // Docs shows Single / Multiple / Booklet, no Poster, no Orientation in Single, no Print markup on clean doc.
@@ -102,6 +103,45 @@ fn docs_print_opens_from_shortcut_and_word_command_and_uses_docs_layout(cx: &mut
         assert!(setup(editor.read(cx)).is_docs());
         assert!(setup(editor.read(cx)).prepared.is_some());
     });
+}
+
+#[gpui::test]
+fn autofill_print_counts_records_and_rendered_pages_before_imposition(cx: &mut TestAppContext) {
+    let template = skaf_docs::doc::Document::from_text("Template");
+    let (mut view, editor) = open_docs(cx, template, |_, _, _| {});
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let text = ["One", "Two", "Three", "Four"].join("\u{c}");
+            let batch = skaf_docs::doc::Document::from_text(&text);
+            editor.show_autofill_print(batch, 2, w, cx);
+            assert_eq!(
+                setup(editor).autofill_summary().as_deref(),
+                Some("2 records")
+            );
+        });
+    });
+
+    settle(&mut view);
+    assert!(view.debug_bounds("autofill-print-summary").is_some());
+    click(&mut view, "Multiple");
+    settle(&mut view);
+    view.update(|_, cx| {
+        let setup = setup(editor.read(cx));
+        assert_eq!(setup.prepared.as_ref().unwrap().sheets().len(), 2);
+        assert_eq!(
+            setup.autofill_summary().as_deref(),
+            Some("2 records · 4 pages in batch")
+        );
+    });
+
+    view.simulate_resize(size(px(320.), px(320.)));
+    click(&mut view, "Preview");
+    let summary = view.debug_bounds("autofill-print-summary").unwrap();
+    let accept = view.debug_bounds("accept").unwrap();
+    let card = view.debug_bounds("dialog-card").unwrap();
+    assert!(card.contains(&summary.center()));
+    assert!(card.contains(&accept.center()));
+    assert!(summary.right() <= accept.left() || summary.bottom() <= accept.top());
 }
 
 #[gpui::test]
@@ -235,10 +275,7 @@ fn docs_print_save_pdf_keeps_links_and_remembers_range(cx: &mut TestAppContext) 
 
     // Enter a custom range, save to disk, and verify the range is remembered on reopen.
     click(&mut view, "Range");
-    view.update(|w, cx| {
-        let range = setup(editor.read(cx)).fields.range.clone();
-        range.update(cx, |field, cx| field.set_value("1-2", w, cx));
-    });
+    view.simulate_input("1-2");
     settle(&mut view);
     view.update(|_, cx| {
         assert_eq!(

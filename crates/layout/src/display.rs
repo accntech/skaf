@@ -21,7 +21,7 @@ mod lines;
 mod objects;
 mod page;
 pub use glyphs::{CHECK_BOX_INSET, check_box, text_color, upright_in_vertical};
-pub use lines::{mark_text_width, section_break_label};
+pub use lines::{autofill_field_key, mark_text_width, section_break_label};
 pub use objects::{graphic_draws, seg_path};
 pub use page::{CHANGE_BAR, ItemDisplay, MOVE_COLOR, object_display, page_display, page_layers, revision_color};
 
