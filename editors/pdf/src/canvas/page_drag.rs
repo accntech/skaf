@@ -24,7 +24,7 @@ impl DragPage {
     }
 }
 
-pub(super) fn paper(size: Size<Pixels>, image: Option<Arc<RenderImage>>) -> Div {
+pub(crate) fn paper(size: Size<Pixels>, image: Option<Arc<RenderImage>>) -> Div {
     div()
         .w(size.width)
         .h(size.height)

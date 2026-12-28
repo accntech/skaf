@@ -12,7 +12,9 @@ use plan::{
     safe_default_stem,
 };
 use publish::StagedOutput;
-use worker::{CompletedOutput, OutputCancelled, Snapshot, run_output};
+use worker::{
+    CompletedOutput, ImageDestination, OutputCancelled, Snapshot, run_output, run_single_image,
+};
 
 mod export;
 use export::ExportOptions;
@@ -22,7 +24,6 @@ pub(super) mod extract;
 pub(super) enum OutputKind {
     Split,
     Extract,
-    SaveAs,
     Images,
     Text,
     StaticCopy,
@@ -56,6 +57,10 @@ pub(super) struct OutputForm {
 }
 
 impl OutputForm {
+    pub(crate) fn has_page_export(&self) -> bool {
+        self.export.is_some()
+    }
+
     pub(super) fn cancel(&self) {
         self.state.borrow().cancelled.store(true, Ordering::Relaxed);
     }
@@ -65,7 +70,6 @@ impl OutputForm {
             OutputKind::Split if self.options_only => "Output options",
             OutputKind::Split => "Save split files",
             OutputKind::Extract => "Extract pages",
-            OutputKind::SaveAs => "Save as",
             OutputKind::Images => "Export pages as images",
             OutputKind::Text => "Export plain text",
             OutputKind::StaticCopy => "Save flattened copy",
@@ -77,7 +81,7 @@ impl OutputForm {
             OutputKind::Split if self.options_only => "Done",
             OutputKind::Split if self.split.as_ref().is_some_and(SplitPlan::is_manual) => "Save",
             OutputKind::Split => "Split",
-            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text => "Export…",
+            OutputKind::Images | OutputKind::Text => "Export…",
             OutputKind::Extract | OutputKind::StaticCopy => "Save PDF",
         }
     }
@@ -106,7 +110,7 @@ impl OutputForm {
                     self.page_count,
                 )?
             }
-            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text => self
+            OutputKind::Images | OutputKind::Text => self
                 .export
                 .as_ref()
                 .context("Open the export dialog again.")?
@@ -145,21 +149,19 @@ impl Editor {
                 };
                 (Some(pages), format!("{stem} extracted"))
             }
-            OutputKind::SaveAs | OutputKind::Images => (None, format!("{stem} page {{page}}")),
+            OutputKind::Images => (None, format!("{stem} page {{page}}")),
             OutputKind::Text => (None, stem),
             OutputKind::StaticCopy => (None, format!("{stem} flattened")),
         };
         let document = Some((doc.id, doc.edit_generation()));
         let encrypted = doc.info.encrypted;
-        let export = if matches!(
-            kind,
-            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text
-        ) {
+        let export = if matches!(kind, OutputKind::Images | OutputKind::Text) {
             doc.check_copying()?;
             Some(Box::new(ExportOptions::new(
                 kind,
                 self.page(),
                 &self.prefs.saving,
+                &name,
                 window,
                 cx,
             )))
@@ -200,19 +202,29 @@ impl Editor {
             }
             state.choosing_folder = true;
         }
-        let chosen = cx.prompt_for_paths(PathPromptOptions {
-            files: false,
-            directories: true,
-            multiple: false,
-            prompt: Some(
-                if export_immediately {
-                    "Export here"
-                } else {
-                    "Choose output folder"
-                }
-                .into(),
-            ),
-        });
+        let chosen = if form.kind == OutputKind::Images {
+            file_picker::choose_folder(window, cx, &self.image_output_directory(&form))
+        } else {
+            let answer = cx.prompt_for_paths(PathPromptOptions {
+                files: false,
+                directories: true,
+                multiple: false,
+                prompt: Some(
+                    if export_immediately {
+                        "Export here"
+                    } else {
+                        "Choose output folder"
+                    }
+                    .into(),
+                ),
+            });
+            cx.spawn(async move |_, _| {
+                Ok(answer
+                    .await
+                    .unwrap_or(Ok(None))?
+                    .and_then(|paths| paths.into_iter().next()))
+            })
+        };
         cx.spawn_in(window, async move |this, cx| {
             let answer = chosen.await;
             form.state.borrow_mut().choosing_folder = false;
@@ -222,21 +234,102 @@ impl Editor {
                         return;
                     }
                     match answer {
-                        Ok(Ok(Some(paths))) => {
-                            if let Some(path) = paths.into_iter().next() {
-                                form.state.borrow_mut().folder = Some(path);
-                                if let Some(dialog) = &mut editor.dialog {
-                                    dialog.error = None;
-                                }
-                                if export_immediately
-                                    && let Err(error) = editor.start_output(&form, false, w, cx)
-                                {
-                                    editor.error(error, w, cx);
-                                }
+                        Ok(Some(path)) => {
+                            form.state.borrow_mut().folder = Some(path);
+                            if let Some(dialog) = &mut editor.dialog {
+                                dialog.error = None;
+                            }
+                            if export_immediately
+                                && let Err(error) = editor.start_output(&form, false, w, cx)
+                            {
+                                editor.error(error, w, cx);
                             }
                         }
-                        Ok(Err(error)) => editor.error(error, w, cx),
-                        Ok(Ok(None)) | Err(_) => {}
+                        Err(error) => editor.error(error, w, cx),
+                        Ok(None) => {}
+                    }
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
+    }
+
+    fn image_output_directory(&self, form: &OutputForm) -> PathBuf {
+        form.state
+            .borrow()
+            .folder
+            .clone()
+            .or_else(|| {
+                let doc = self.session.get(form.document?.0)?;
+                Path::new(doc.path.as_deref()?).parent().map(PathBuf::from)
+            })
+            .or_else(dirs::document_dir)
+            .unwrap_or_default()
+    }
+
+    fn save_single_image(
+        &mut self,
+        form: OutputForm,
+        name: &str,
+        format: ImageFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let directory = self.image_output_directory(&form);
+        {
+            let mut state = form.state.borrow_mut();
+            if state.busy || state.choosing_folder {
+                return;
+            }
+            state.choosing_folder = true;
+        }
+        let chosen = file_picker::save(window, cx, &directory, name);
+        let background = cx.background_executor().clone();
+        cx.notify();
+        cx.spawn_in(window, async move |this, cx| {
+            let selected: Result<Option<ImageDestination>> = async {
+                let Some(path) = chosen.await? else {
+                    return Ok(None);
+                };
+                let path = image_save_path(path, format)?;
+                let checked = path.clone();
+                let replacement = background
+                    .spawn(
+                        async move { skaf_docs::SaveReplacement::prepare_regular_file(&checked) },
+                    )
+                    .await?;
+                if replacement.is_some() {
+                    let confirmation = cx.update(|w, cx| {
+                        let active = this
+                            .upgrade()
+                            .is_some_and(|editor| editor.read(cx).is_current_output(&form));
+                        active.then(|| file_picker::confirm_replace(w, cx, &path))
+                    })?;
+                    let Some(confirmation) = confirmation else {
+                        return Ok(None);
+                    };
+                    if !confirmation.await {
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(ImageDestination { path, replacement }))
+            }
+            .await;
+            form.state.borrow_mut().choosing_folder = false;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |editor, cx| {
+                    if !editor.is_current_output(&form) {
+                        return;
+                    }
+                    let result = selected.and_then(|destination| {
+                        if let Some(destination) = destination {
+                            editor.start_output_to(&form, false, Some(destination), w, cx)?;
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = result {
+                        editor.error(error, w, cx);
                     }
                     cx.notify();
                 })
@@ -257,19 +350,15 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        if form.export.as_deref().is_some_and(ExportOptions::saves_pdf) {
-            // PDF Save As changes the active tab's path and saved revision.
-            let doc = self.doc().context("The source PDF was closed.")?;
-            ensure!(
-                form.document == Some((doc.id, doc.edit_generation())),
-                "The source PDF changed. Open Save As again."
-            );
-            self.close_dialog(w, cx);
-            return self.save_dialog(true, None, w, cx);
-        }
         if form.export.is_some() {
             // Enter in a field must respect the same live validation as the button.
-            if form.plan(cx, false).is_ok() {
+            if let Ok(plan) = form.plan(cx, false) {
+                if let Operation::Images(_, _, format) = plan.operation
+                    && let [file] = plan.files.as_slice()
+                {
+                    self.save_single_image(form, &file.name, format, w, cx);
+                    return Ok(());
+                }
                 if form.state.borrow().folder.is_some() {
                     return self.start_output(&form, false, w, cx);
                 }
@@ -297,12 +386,23 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.start_output_to(form, in_tab, None, w, cx)
+    }
+
+    fn start_output_to(
+        &mut self,
+        form: &OutputForm,
+        in_tab: bool,
+        single: Option<ImageDestination>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         let state = form.state.borrow();
         if state.busy || state.choosing_folder {
             return Ok(());
         }
         let plan = form.plan(cx, in_tab)?;
-        let destination = if in_tab {
+        let destination = if in_tab || single.is_some() {
             None
         } else {
             Some(
@@ -318,7 +418,7 @@ impl Editor {
             ensure!(doc.edit_generation() == revision, "The source PDF changed. Open the output dialog again to refresh the page ranges.");
             Snapshot::capture(&self.session, doc, form.kind)
         }).transpose()?;
-        let open_files = self
+        let open_files: Vec<_> = self
             .session
             .docs()
             .iter()
@@ -340,9 +440,19 @@ impl Editor {
             Operation::Images(_, dpi, format) => Some((*format, *dpi as u32)),
             _ => None,
         };
-        let task = cx
-            .background_executor()
-            .spawn(async move { run_output(plan, source, destination, open_files, &cancelled) });
+        let task = cx.background_executor().spawn(async move {
+            if let Some(single) = single {
+                run_single_image(
+                    plan,
+                    source.context("The source PDF was closed.")?,
+                    single,
+                    &open_files,
+                    &cancelled,
+                )
+            } else {
+                run_output(plan, source, destination, open_files, &cancelled)
+            }
+        });
         cx.spawn_in(w, async move |this, cx| {
             let result = task.await;
             form.state.borrow_mut().busy = false;
@@ -442,6 +552,28 @@ impl Editor {
         cx.reveal_path(path);
         Ok(())
     }
+}
+
+fn image_save_path(mut path: PathBuf, format: ImageFormat) -> Result<PathBuf> {
+    ensure!(path.file_name().is_some(), "Enter an image filename.");
+    if path.extension().is_none() {
+        path.set_extension(format.extension());
+    }
+    let valid = path
+        .extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            ext.eq_ignore_ascii_case(format.extension())
+                || (format.label() == "JPEG" && ext.eq_ignore_ascii_case("jpeg"))
+                || (format.label() == "TIFF" && ext.eq_ignore_ascii_case("tiff"))
+        });
+    ensure!(
+        valid,
+        "Use a .{} filename for {} export.",
+        format.extension(),
+        format.label()
+    );
+    Ok(path)
 }
 
 fn output_input(

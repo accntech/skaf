@@ -16,6 +16,7 @@ impl Editor {
         let documents = matches!(d.form, Form::Documents);
         let unlocking = matches!(d.form, Form::Unlock(_));
         let printing = d.print.is_some();
+        let page_export = matches!(&d.form, Form::Output(form) if form.has_page_export());
         let protecting = matches!(d.form, Form::Protect);
         let stamped = d.stamp.is_some();
         let style_dialog = d.style.is_some();
@@ -97,6 +98,17 @@ impl Editor {
                         .child(title())
                         .child(document_name(document::name(path).into()).text_color(c.muted)),
                 )
+        } else if let Form::Output(form) = &d.form
+            && let Some(summary) = self.image_export_summary(form)
+        {
+            row().flex_none().child(
+                col()
+                    .min_w_0()
+                    .flex_1()
+                    .gap(px(2.))
+                    .child(title())
+                    .child(document_name(summary).text_color(c.muted)),
+            )
         } else {
             row()
                 .flex_none()
@@ -141,10 +153,10 @@ impl Editor {
                 |v, t| v.opacity(t).relative().top(px((1. - t) * 3.)),
             )
         });
-        let mut action = d.action;
+        let mut action: SharedString = d.action.into();
         let mut enabled = true;
         let body_scrolls = d.chart.is_none()
-            && ((compact && !palette && !printing)
+            && ((compact && !palette && !printing && !page_export)
                 || suggestion.is_some()
                 || stamped
                 || style_dialog
@@ -188,7 +200,9 @@ impl Editor {
                     })
             })
             .when_some(d.print.as_deref(), |s, setup| {
-                (action, enabled) = setup.action(cx);
+                let (label, valid) = setup.action(cx);
+                action = label.into();
+                enabled = valid;
                 s.flex_1()
                     .child(setup.view(c, compact, preview_layout, window, cx))
             })
@@ -334,7 +348,7 @@ impl Editor {
                     None
                 },
                 |s, f| {
-                    if let Some((fields, label, valid)) = self.export_fields(f, compact, cx) {
+                    if let Some((fields, label, valid)) = self.export_fields(f, compact, viewport, cx) {
                         action = label;
                         enabled = valid;
                         s.child(fields)
@@ -473,9 +487,10 @@ impl Editor {
             body.into_any_element()
         })
         .when(!palette && !nested && d.settings.is_none(), |s| {
-            let footer_button = |id, label, cmd| {
-                labeled(id, "", label, cmd, cx)
-                    .px(px(if inset { 8. } else { 12. }))
+            let footer_button = |id, label: SharedString, cmd| {
+                button(id, label.clone(), cmd, cx)
+                    .labeled("", label)
+                    .when(inset, |b| b.px(px(8.)))
                     .when(printing, |b| b.w(px(if inset { 82. } else { 92. })))
                     .when(printing && compact, |b| b.h(px(44.)))
                     .when(style_dialog, |b| b.h(px(30.)).text_size(px(13.)))
@@ -513,7 +528,7 @@ impl Editor {
                     .when(!printing || (narrow && !inset), |s| s.child(spacer()))
                     .when(!has_close_button, |s| {
                         s.child(
-                            footer_button("cancel", "Cancel", Command::Dismiss)
+                            footer_button("cancel", "Cancel".into(), Command::Dismiss)
                                 .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
                                 .outline(),
                         )

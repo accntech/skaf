@@ -250,9 +250,6 @@ impl Editor {
             Quit => self.ask_quit(window, cx),
             Pick(which) => self.pick(which, window, cx),
             OpenPaths(paths) => self.enqueue(paths, window, cx),
-            Save(true) if self.doc().is_some_and(Document::allows_copying) => {
-                self.open_output(outputs::OutputKind::SaveAs, window, cx)?;
-            }
             Save(as_new) => self.save_dialog(as_new, None, window, cx)?,
             Undo | Redo => {
                 if !self.step_command_history(matches!(cmd, Undo), page, window, cx)? {

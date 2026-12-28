@@ -1,4 +1,10 @@
 use super::*;
+use skaf_docs::SaveReplacement;
+
+enum SaveMode {
+    Current,
+    Selected(Option<SaveReplacement>),
+}
 
 #[derive(Debug)]
 struct SavePickerWarning(&'static str);
@@ -86,57 +92,134 @@ impl Editor {
         let quitting = matches!(close, Some(ClosePlan::Quit));
         let prev = doc.path.as_deref().map(PathBuf::from);
         if !as_new && let Some(path) = prev.as_ref() {
-            if let Err(error) = self.finish_save(id, path, close, window, cx) {
-                if quitting {
-                    self.quit_tabs = None;
-                }
-                return Err(error);
+            let result = self.finish_save(id, path, SaveMode::Current, close, window, cx);
+            if result.is_err() && quitting {
+                self.quit_tabs = None;
             }
-        } else {
-            let dir = self
-                .prefs
-                .saving
-                .folder(prev.as_deref())
-                .or_else(|| prev.as_deref().and_then(Path::parent).map(PathBuf::from))
-                .or_else(dirs::document_dir)
-                .unwrap_or_default();
-            let rx = cx.prompt_for_new_path(&dir, Some(&doc.name));
-            cx.spawn_in(window, async move |this, cx| {
-                let Ok(answer) = rx.await else { return };
-                let _ = cx.update(|window, cx| {
-                    this.update(cx, |this, cx| {
-                        let result = answer.and_then(|path| {
-                            let Some(mut path) = path else {
-                                if quitting {
-                                    this.quit_tabs = None;
-                                }
-                                return Ok(());
-                            };
-                            if path.extension().is_none() {
-                                path.set_extension("pdf");
-                                ensure!(
-                                    !path.exists(),
-                                    "That file exists. Include .pdf in the name to confirm replacement."
-                                );
-                            }
-                            ensure!(
-                                path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
-                                SavePickerWarning("Use a .pdf filename. To save images, choose an image format in Save As.")
-                            );
-                            this.finish_save(id, &path, close, window, cx)
-                        });
-                        if let Err(error) = result {
+            return result;
+        }
+
+        let generation = doc.edit_generation();
+        let dir = self
+            .prefs
+            .saving
+            .folder(prev.as_deref())
+            .or_else(|| prev.as_deref().and_then(Path::parent).map(PathBuf::from))
+            .or_else(dirs::document_dir)
+            .unwrap_or_default();
+        let name = match prev.as_deref() {
+            Some(path) => {
+                let stem = path.file_stem().unwrap_or_default().to_string_lossy();
+                format!("{stem} copy.pdf")
+            }
+            None => doc.name.clone(),
+        };
+        let chosen = file_picker::save(window, cx, &dir, &name);
+        cx.spawn_in(window, async move |this, cx| {
+            let answer = chosen.await;
+            let _ = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    let result = answer.and_then(|path| {
+                        let Some(path) = path else {
                             if quitting {
                                 this.quit_tabs = None;
                             }
-                            this.report_pdf_save_picker_error(error, window, cx);
+                            return Ok(());
+                        };
+                        this.accept_pdf_save_path(id, generation, path, close, window, cx)
+                    });
+                    if let Err(error) = result {
+                        if quitting {
+                            this.quit_tabs = None;
                         }
-                    })
-                });
-            })
-            .detach();
-        }
+                        this.report_pdf_save_picker_error(error, window, cx);
+                    }
+                })
+            });
+        })
+        .detach();
         Ok(())
+    }
+
+    fn accept_pdf_save_path(
+        &mut self,
+        id: DocId,
+        generation: u64,
+        mut path: PathBuf,
+        close: Option<ClosePlan>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if path.extension().is_none() {
+            path.set_extension("pdf");
+        }
+        ensure!(
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf")),
+            SavePickerWarning(
+                "Use a .pdf filename. For images, choose File → Export → Pages as Images."
+            )
+        );
+        let doc = self.pdf_at_save_generation(id, generation)?;
+        let same_source = doc.path.as_deref().map(Path::new).is_some_and(|current| {
+            current == path
+                || current
+                    .canonicalize()
+                    .ok()
+                    .zip(path.canonicalize().ok())
+                    .is_some_and(|(current, target)| current == target)
+        });
+        if same_source {
+            return self.finish_save(id, &path, SaveMode::Current, close, window, cx);
+        }
+
+        self.session.check_tab_save_destination(id, &path)?;
+        let Some(replacement) = SaveReplacement::prepare(&path)? else {
+            return self.finish_save(id, &path, SaveMode::Selected(None), close, window, cx);
+        };
+        let confirmed = file_picker::confirm_replace(window, cx, &path);
+        cx.spawn_in(window, async move |this, cx| {
+            let replace = confirmed.await;
+            let quitting = matches!(close, Some(ClosePlan::Quit));
+            let _ = cx.update(|window, cx| {
+                this.update(cx, |this, cx| {
+                    if !replace {
+                        if quitting {
+                            this.quit_tabs = None;
+                        }
+                        return;
+                    }
+                    let result = this
+                        .pdf_at_save_generation(id, generation)
+                        .map(|_| ())
+                        .and_then(|()| {
+                            this.finish_save(
+                                id,
+                                &path,
+                                SaveMode::Selected(Some(replacement)),
+                                close,
+                                window,
+                                cx,
+                            )
+                        });
+                    if let Err(error) = result {
+                        if quitting {
+                            this.quit_tabs = None;
+                        }
+                        this.report_pdf_save_picker_error(error, window, cx);
+                    }
+                })
+            });
+        })
+        .detach();
+        Ok(())
+    }
+
+    fn pdf_at_save_generation(&self, id: DocId, generation: u64) -> Result<&Document> {
+        self.session
+            .get(id)
+            .filter(|doc| doc.edit_generation() == generation)
+            .ok_or_else(|| SavePickerWarning("This document changed. Save it again.").into())
     }
 
     fn report_pdf_save_picker_error(
@@ -161,6 +244,7 @@ impl Editor {
         &mut self,
         id: DocId,
         path: &Path,
+        mode: SaveMode,
         close: Option<ClosePlan>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -172,7 +256,12 @@ impl Editor {
             .edit_generation();
         let tab = OpenDocument::Pdf(id);
         let old_path = tab.path(self).map(PathBuf::from);
-        document::save(&mut self.session, id, path)?;
+        match mode {
+            SaveMode::Current => document::save(&mut self.session, id, path)?,
+            SaveMode::Selected(replacement) => {
+                document::save_selected(&mut self.session, id, path, replacement)?;
+            }
+        }
         self.recovery.remove(id);
         if self.active == Some(id) {
             if let Some(doc) = self.session.get(id) {

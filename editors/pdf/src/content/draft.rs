@@ -1,5 +1,9 @@
 use super::*;
 
+fn is_save_command(command: &Command) -> bool {
+    matches!(command, Command::Save(_) | Command::SaveTabAs(_))
+}
+
 impl Editor {
     pub(super) fn draft_edit(&self) -> Option<Edit> {
         let page = self.page();
@@ -121,7 +125,9 @@ impl Editor {
                             editor.apply_queued_picture_nudges(window, cx);
                             if !matches!(editor.content.draft.as_ref(), Some(Draft::Image(d)) if d.preview.checking)
                                 && let Some(pending) = editor.content.pending_command.take()
-                                && (!editor.content.is_editing() || editor.clean_picture_selection())
+                                && (!editor.content.is_editing()
+                                    || editor.clean_picture_selection()
+                                    || is_save_command(&pending.command))
                             {
                                 pending.resume(editor, window, cx);
                             }
@@ -184,7 +190,62 @@ impl Editor {
         if let (Some(before), Some(doc)) = (document, self.doc()) {
             command.follow_page_edit(before, doc);
         }
-        !self.content.is_editing() || self.clean_picture_selection()
+        if !self.content.is_editing() || self.clean_picture_selection() {
+            return true;
+        }
+        if is_save_command(command)
+            && self
+                .content
+                .draft
+                .as_ref()
+                .is_some_and(|draft| match draft {
+                    Draft::Text(text) => self.text_overlaps(text),
+                    Draft::Image(image) => {
+                        image.preview.ready() && self.picture_overlaps(image) > 0
+                    }
+                })
+        {
+            self.show(
+                Form::SaveOverlap {
+                    command: Box::new(command.clone()),
+                    ticket: self.content.ticket.load(Ordering::Relaxed),
+                },
+                w,
+                cx,
+            );
+        }
+        false
+    }
+
+    pub(crate) fn save_with_content_overlap(
+        &mut self,
+        command: Command,
+        ticket: u64,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        self.close_dialog(w, cx);
+        ensure!(
+            self.content.ticket.load(Ordering::Relaxed) == ticket,
+            "The edit changed. Try saving again."
+        );
+        self.apply_content_draft(w, cx, true);
+        if !self.content.is_editing() || self.clean_picture_selection() {
+            self.dispatch(command, w, cx);
+            self.open_next(w, cx);
+        } else {
+            let error = self
+                .content
+                .draft
+                .as_ref()
+                .and_then(|draft| draft.status().error.as_deref());
+            anyhow::bail!(
+                error
+                    .unwrap_or("Couldn’t apply the edit. Try saving again.")
+                    .to_owned()
+            );
+        }
+        Ok(())
     }
 
     pub(super) fn apply_draft(

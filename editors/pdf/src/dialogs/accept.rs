@@ -71,6 +71,9 @@ impl Editor {
                 }
                 return Ok(());
             }
+            Form::SaveOverlap { command, ticket } => {
+                return self.save_with_content_overlap(*command, ticket, w, cx);
+            }
             Form::Bookmark => {
                 let index = self.doc().context("No document")?.info.outline.len();
                 self.edit(

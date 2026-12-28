@@ -31,7 +31,6 @@ pub(super) enum Pages {
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Format {
-    Pdf,
     Image(ImageFormat),
     Text,
 }
@@ -47,16 +46,15 @@ pub(super) struct ExportRequest<'a> {
 
 impl ExportRequest<'_> {
     pub(super) fn plan(&self, pattern: &str, count: usize) -> Result<Plan> {
-        ensure!(
-            self.format != Format::Pdf,
-            "Choose a PDF destination with Save As."
-        );
-        let mut pages = match self.pages {
+        let pages = match self.pages {
             Pages::Current => {
                 ensure!(self.current < count, "There is no current page to export.");
                 vec![self.current]
             }
             Pages::All => parse_pages("All", count)?,
+            Pages::Custom if matches!(self.format, Format::Image(_)) => {
+                image_pages(self.range, count)?
+            }
             Pages::Custom => parse_pages(self.range, count)?,
         };
         let Format::Image(format) = self.format else {
@@ -72,13 +70,7 @@ impl ExportRequest<'_> {
                 }],
             });
         };
-        let mut seen = BTreeSet::new();
-        pages.retain(|page| seen.insert(*page));
-        let dpi = self
-            .dpi
-            .or_else(|| self.custom_dpi.trim().parse().ok())
-            .filter(|dpi| IMAGE_DPI.contains(dpi))
-            .context("Enter a resolution between 18 and 1,200 dpi.")?;
+        let dpi = image_dpi(self.dpi, self.custom_dpi)?;
         let ext = format.extension();
         // Replace a typed PDF or image extension when changing formats.
         let pattern = pattern.trim();
@@ -173,6 +165,27 @@ pub(super) fn parse_pages(value: &str, count: usize) -> Result<Vec<usize>> {
     } else {
         document::pages(value, count)
     }
+}
+
+pub(super) fn image_pages(value: &str, count: usize) -> Result<Vec<usize>> {
+    ensure!(
+        !value.trim().is_empty(),
+        "Select at least one page or enter a range."
+    );
+    let normalized = value
+        .contains(['–', '—'])
+        .then(|| value.replace(['–', '—'], "-"));
+    let mut pages = parse_pages(normalized.as_deref().unwrap_or(value), count)?;
+    let mut seen = BTreeSet::new();
+    pages.retain(|page| seen.insert(*page));
+    Ok(pages)
+}
+
+pub(super) fn image_dpi(preset: Option<u32>, custom: &str) -> Result<u32> {
+    preset
+        .or_else(|| custom.trim().parse().ok())
+        .filter(|dpi| IMAGE_DPI.contains(dpi))
+        .context("Enter a resolution between 18 and 1,200 dpi.")
 }
 
 pub(super) fn parse_count(value: &str, pages: usize) -> Result<usize> {
@@ -285,17 +298,15 @@ mod tests {
     }
 
     #[test]
-    fn export_validates_active_range_and_leaves_pdf_to_document_save() {
+    fn export_validates_active_range_and_resolution() {
         let mut request = ExportRequest {
             current: 2,
             pages: Pages::Current,
             range: "invalid",
-            format: Format::Pdf,
+            format: Format::Text,
             dpi: None,
             custom_dpi: "invalid",
         };
-        assert!(request.plan("Selected", 3).is_err());
-        request.format = Format::Text;
         let text = request.plan("Selected", 3).unwrap();
         assert!(matches!(text.operation, Operation::Text(pages) if pages == [2]));
         assert!(request.plan("Selected", 2).is_err());

@@ -463,6 +463,61 @@ fn overlapping_formatting_waits_for_explicit_apply(cx: &mut TestAppContext) {
     });
 }
 
+#[gpui::test]
+fn save_resumes_after_confirming_overlapping_text(cx: &mut TestAppContext) {
+    use crate::{Form, document};
+
+    let (editor, mut view) = formatting_view(cx, true);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Overlapping text.pdf");
+    view.simulate_resize(size(px(580.), px(740.)));
+    let original_bytes = view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let id = e.id().unwrap();
+            document::save(&mut e.session, id, &path).unwrap();
+            assert!(!e.compact_inspector_open);
+            e.change_format(FormatChange::Size(42.), None, w, cx);
+            e.dispatch(Command::Save(false), w, cx);
+            assert!(e.dialog.is_none());
+            assert!(e.content.pending_command.is_some());
+            std::fs::read(&path).unwrap()
+        })
+    });
+    view.run_until_parked();
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::SaveOverlap { .. })
+            ));
+            e.dispatch(Command::Dismiss, w, cx);
+            assert!(e.dialog.is_none());
+            assert!(e.content.is_editing());
+            assert_eq!(e.doc().unwrap().text_blocks(0)[0].size, 14.);
+        })
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
+
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::Save(false), w, cx);
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::SaveOverlap { .. })
+            ));
+            e.dispatch(Command::Accept, w, cx);
+            assert!(e.dialog.is_none());
+            assert!(!e.doc().unwrap().dirty);
+        })
+    });
+    let mut saved = document::session();
+    let bytes = std::sync::Arc::new(std::fs::read(&path).unwrap());
+    let id = saved
+        .open("Overlapping text.pdf", None, bytes, None)
+        .unwrap();
+    assert_eq!(saved.get(id).unwrap().text_blocks(0)[0].size, 42.);
+}
+
 #[cfg(debug_assertions)]
 #[gpui::test]
 fn overlapping_text_drag_waits_for_confirmation_and_keeps_the_selection(cx: &mut TestAppContext) {

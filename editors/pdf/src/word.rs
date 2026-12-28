@@ -212,6 +212,15 @@ pub(crate) struct WordTab {
 }
 
 impl WordTab {
+    fn save_directory(&self) -> PathBuf {
+        self.storage
+            .path()
+            .and_then(Path::parent)
+            .map(Path::to_owned)
+            .or_else(dirs::document_dir)
+            .unwrap_or_default()
+    }
+
     fn proof_open(&self) -> bool {
         self.inspector && self.panel == DocsPanel::Proof
     }
@@ -1223,13 +1232,7 @@ impl Editor {
             return self.finish_word_save(id, target, false, close, w, cx);
         }
         let revision = tab.session.rev();
-        let dir = tab
-            .storage
-            .path()
-            .and_then(Path::parent)
-            .map(Path::to_owned)
-            .or_else(dirs::document_dir)
-            .unwrap_or_default();
+        let dir = tab.save_directory();
         let name = if export {
             Path::new(&tab.name)
                 .with_extension("pdf")
@@ -1243,9 +1246,9 @@ impl Editor {
         // An omitted suffix means the format proposed by the save sheet.
         // In particular, an unchanged DOCM/DOTM copy must retain its flavor.
         let suffix = Path::new(&name).extension().map(|ext| ext.to_os_string());
-        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        let chosen = crate::file_picker::save(w, cx, &dir, &name);
         cx.spawn_in(w, async move |this, cx| {
-            let Ok(answer) = rx.await else { return };
+            let answer = chosen.await;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |this, cx| {
                     let result = answer.and_then(|path| {
@@ -1279,21 +1282,9 @@ impl Editor {
                         if target.replacement.is_none() {
                             return this.finish_word_save(id, target, export, close, w, cx);
                         }
-                        let answer = w.prompt(
-                            gpui::PromptLevel::Warning,
-                            &format!("Replace {}?", document::name(&target.path)),
-                            Some(&target.path.to_string_lossy()),
-                            &[
-                                gpui::PromptButton::Cancel("Cancel".into()),
-                                gpui::PromptButton::Ok("Replace".into()),
-                            ],
-                            cx,
-                        );
+                        let answer = crate::file_picker::confirm_replace(w, cx, &target.path);
                         cx.spawn_in(w, async move |this, cx| {
-                            let replace = answer.await.is_ok_and(|choice| {
-                                // GPUI forwards the NSAlert response code on macOS.
-                                choice == 1 || (cfg!(target_os = "macos") && choice == 1001)
-                            });
+                            let replace = answer.await;
                             let _ = cx.update(|w, cx| {
                                 this.update(cx, |this, cx| {
                                     if !replace {

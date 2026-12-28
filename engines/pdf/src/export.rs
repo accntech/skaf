@@ -9,6 +9,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Condvar, Mutex, PoisonError, mpsc};
 
+use craft_image_codecs::TiffCompression;
 use render::{PageRenderer, RenderRequest, RequestKind};
 
 use crate::Document;
@@ -47,6 +48,7 @@ impl Drop for StopWorkers<'_> {
 /// Renders and extracts pages of one document state.
 pub struct Exporter {
     renderer: PageRenderer,
+    transparent_renderer: Option<PageRenderer>,
     /// What the renderer draws, for the extra renderers [`Exporter::images`] starts.
     bytes: std::sync::Arc<Vec<u8>>,
     config: render::RenderConfig,
@@ -114,6 +116,7 @@ impl Exporter {
     pub fn from_source(src: ExportSource) -> Self {
         Self {
             renderer: PageRenderer::new(src.bytes.clone(), src.config.clone()),
+            transparent_renderer: None,
             bytes: src.bytes,
             config: src.config,
             pages: src.pages,
@@ -135,6 +138,16 @@ impl Exporter {
         if page < self.pages { Ok(()) } else { Err(format!("page {} does not exist", page + 1)) }
     }
 
+    fn image_renderer(&mut self, format: ImageFormat) -> &mut PageRenderer {
+        if format != ImageFormat::PngTransparent || self.config.transparent {
+            return &mut self.renderer;
+        }
+        self.transparent_renderer.get_or_insert_with(|| {
+            let config = render::RenderConfig { transparent: true, ..self.config.clone() };
+            PageRenderer::new(self.bytes.clone(), config)
+        })
+    }
+
     /// Page `page` (0-based) as a PNG at `dpi`, at most the renderer's size limits allow (see
     /// [`Exporter::dpi_used`]); refused instead when the source asked for `reject_oversize`.
     pub fn png(&mut self, page: usize, dpi: f64) -> Result<Vec<u8>, String> {
@@ -150,7 +163,7 @@ impl Exporter {
     pub fn image(&mut self, page: usize, dpi: f64, format: ImageFormat) -> Result<Vec<u8>, String> {
         self.check(page)?;
         let used = self.dpi_used(page, dpi);
-        draw_image(&mut self.renderer, page, dpi, format, used)
+        draw_image(self.image_renderer(format), page, dpi, format, used)
     }
 
     /// Pages `pages` as image files of `format`, handed to `sink` in order with their page
@@ -189,13 +202,14 @@ impl Exporter {
         }
         let used: Vec<f64> = pages.iter().map(|p| self.dpi_used(*p, dpi)).collect();
         let count = self.pages;
-        let (bytes, config) = (&self.bytes, &self.config);
+        let bytes = &self.bytes.clone();
+        let config = &render::RenderConfig { transparent: self.config.transparent || format == ImageFormat::PngTransparent, ..self.config.clone() };
         let next = AtomicUsize::new(0);
         let stop = AtomicBool::new(false);
         // How many pages `sink` has taken; a worker waits while its page is `workers` past it.
         let handed_over = (Mutex::new(0usize), Condvar::new());
         let (tx, rx) = mpsc::channel::<(usize, Result<Vec<u8>, String>)>();
-        let mut first = Some(&mut self.renderer);
+        let mut first = Some(self.image_renderer(format));
         std::thread::scope(|s| {
             let handles: Vec<_> = (0..workers)
                 .map(|_| {
@@ -320,14 +334,14 @@ impl Exporter {
 /// pixels per metre, so 72 dpi would read back as 72.009 and a page made from it would shrink.
 pub fn encode_image(width: u32, height: u32, premultiplied: &[u8], format: ImageFormat, dpi: f64) -> Result<Vec<u8>, String> {
     match format {
-        ImageFormat::Png => encode_png(width, height, premultiplied),
+        ImageFormat::Png | ImageFormat::PngTransparent => encode_png(width, height, premultiplied),
         ImageFormat::Jpeg { quality } => encode_jpeg(width, height, premultiplied, quality, dpi),
         ImageFormat::Tiff => encode_tiff(width, height, premultiplied, dpi),
+        ImageFormat::TiffUncompressed => encode_tiff_with_compression(width, height, premultiplied, dpi, TiffCompression::None),
     }
 }
 
-/// Premultiplied RGBA → PNG (straight alpha). A raster with no translucent pixel (a rendered
-/// page always is one: it is drawn on white) is written as RGB.
+/// Premultiplied RGBA → PNG (straight alpha). A raster with no translucent pixel is written as RGB.
 ///
 /// Deflate level 3 with adaptive filtering: on rendered pages it writes files the size of the
 /// `png` crate's default (level 6) in a third to a fifth of the time. Measured with RGB at
@@ -361,27 +375,30 @@ pub fn encode_png(width: u32, height: u32, premultiplied: &[u8]) -> Result<Vec<u
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ImageFormat {
     Png,
+    /// Clear the page to transparent before painting its content.
+    PngTransparent,
     /// Quality 1–100.
     Jpeg {
         quality: u8,
     },
     Tiff,
+    TiffUncompressed,
 }
 
 impl ImageFormat {
     pub fn extension(self) -> &'static str {
         match self {
-            ImageFormat::Png => "png",
+            ImageFormat::Png | ImageFormat::PngTransparent => "png",
             ImageFormat::Jpeg { .. } => "jpg",
-            ImageFormat::Tiff => "tif",
+            ImageFormat::Tiff | ImageFormat::TiffUncompressed => "tif",
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            ImageFormat::Png => "PNG",
+            ImageFormat::Png | ImageFormat::PngTransparent => "PNG",
             ImageFormat::Jpeg { .. } => "JPEG",
-            ImageFormat::Tiff => "TIFF",
+            ImageFormat::Tiff | ImageFormat::TiffUncompressed => "TIFF",
         }
     }
 }
@@ -428,13 +445,22 @@ pub fn encode_jpeg(width: u32, height: u32, premultiplied: &[u8], quality: u8, d
 
 /// Premultiplied RGBA → TIFF (RGB, LZW-compressed) at `dpi`.
 pub fn encode_tiff(width: u32, height: u32, premultiplied: &[u8], dpi: f64) -> Result<Vec<u8>, String> {
+    encode_tiff_with_compression(width, height, premultiplied, dpi, TiffCompression::Lzw)
+}
+
+fn encode_tiff_with_compression(
+    width: u32,
+    height: u32,
+    premultiplied: &[u8],
+    dpi: f64,
+    tiff_compression: TiffCompression,
+) -> Result<Vec<u8>, String> {
     check_raster(width, height, premultiplied)?;
     let rgb = over_white(premultiplied);
     let mut img = craft_image_codecs::Image::from_u8(width, height, craft_image_codecs::ChannelLayout::Rgb, rgb).map_err(|e| e.to_string())?;
     let d = dpi as f32;
     img.meta.dpi = Some((d, d));
-    let opts =
-        craft_image_codecs::EncodeOptions { tiff_compression: craft_image_codecs::TiffCompression::Lzw, embed_metadata: true, ..Default::default() };
+    let opts = craft_image_codecs::EncodeOptions { tiff_compression, embed_metadata: true, ..Default::default() };
     craft_image_codecs::encode(&img, craft_image_codecs::Format::Tiff, &opts).map_err(|e| e.to_string())
 }
 
@@ -466,9 +492,10 @@ mod image_name_tests {
 
 #[cfg(test)]
 mod raster_tests {
-    use super::{ImageFormat, encode_image, encode_png};
+    use super::{ExportSource, Exporter, ImageFormat, encode_image, encode_png};
 
-    const FORMATS: [ImageFormat; 3] = [ImageFormat::Png, ImageFormat::Jpeg { quality: 90 }, ImageFormat::Tiff];
+    const FORMATS: [ImageFormat; 5] =
+        [ImageFormat::Png, ImageFormat::PngTransparent, ImageFormat::Jpeg { quality: 90 }, ImageFormat::Tiff, ImageFormat::TiffUncompressed];
 
     /// The colour type and pixels of a PNG.
     fn decode(png: &[u8]) -> (craft_image_codecs::ChannelLayout, Vec<u8>) {
@@ -493,6 +520,49 @@ mod raster_tests {
         let (color, pixels) = decode(&encode_png(3, 1, rgba.as_flattened()).unwrap());
         assert_eq!(color, craft_image_codecs::ChannelLayout::Rgba);
         assert_eq!(pixels, [128, 0, 64, 128, 0, 0, 0, 0, 10, 20, 30, 255]);
+    }
+
+    #[test]
+    fn transparent_png_keeps_page_content_and_matches_in_parallel() {
+        let mut exporter = Exporter::from_source(ExportSource {
+            bytes: std::sync::Arc::new(crate::tests::fixture(2)),
+            config: render::RenderConfig::default(),
+            pages: 2,
+            sizes: vec![(200., 300.); 2],
+        });
+        let transparent = exporter.image(0, 72., ImageFormat::PngTransparent).unwrap();
+        let (layout, pixels) = decode(&transparent);
+        assert_eq!(layout, craft_image_codecs::ChannelLayout::Rgba);
+        assert_eq!(&pixels[..4], &[0, 0, 0, 0]);
+        assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] == 255), "text is drawn over the transparent page");
+
+        let mut images = Vec::new();
+        exporter
+            .images_on(2, &[0, 1], 72., ImageFormat::PngTransparent, |page, bytes| {
+                images.push((page, bytes));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(images[0], (0, transparent));
+        assert_eq!(images[1], (1, exporter.image(1, 72., ImageFormat::PngTransparent).unwrap()));
+
+        let (layout, pixels) = decode(&exporter.image(0, 72., ImageFormat::Png).unwrap());
+        assert_eq!(layout, craft_image_codecs::ChannelLayout::Rgb);
+        assert_eq!(&pixels[..3], &[255, 255, 255]);
+    }
+
+    #[test]
+    fn tiff_export_applies_requested_compression() {
+        for (format, tag) in [(ImageFormat::Tiff, 5), (ImageFormat::TiffUncompressed, 1)] {
+            let pixels = [11, 22, 33, 255, 255, 255, 255, 255];
+            let encoded = encode_image(2, 1, &pixels, format, 96.).unwrap();
+            let tiff = craft_tiff::Tiff::parse(&encoded).unwrap();
+            assert_eq!(tiff.ifds[0].u32(craft_tiff::tags::COMPRESSION), Some(tag));
+            let decoded =
+                craft_image_codecs::decode_as_with(craft_image_codecs::Format::Tiff, &encoded, &craft_image_codecs::DecodeOptions::default())
+                    .unwrap();
+            assert_eq!(decoded.as_u8().unwrap(), &[11, 22, 33, 255, 255, 255]);
+        }
     }
 
     /// A buffer that is not exactly `width × height` RGBA pixels is an error in every format,

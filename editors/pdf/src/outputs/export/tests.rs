@@ -4,6 +4,7 @@ use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext, px, size}
 fn open(cx: &mut TestAppContext, command: Command) -> (VisualTestContext, Entity<Editor>) {
     cx.update(|cx| {
         gpui_component::init(cx);
+        crate::menus::install(cx, Default::default());
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
@@ -44,6 +45,98 @@ fn click(view: &mut VisualTestContext, id: &'static str) {
 }
 
 #[gpui::test]
+fn custom_page_tiles_and_range_share_the_export_order(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Images);
+    click(&mut view, "export-range");
+    view.simulate_input("4, 1–2");
+    click(&mut view, "export-page-3");
+    click(&mut view, "export-page-1");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let form = form(editor);
+        let export = form.export.as_deref().unwrap();
+        assert_eq!(export.range.read(cx).value(), "4, 2-3");
+        assert!(matches!(form.plan(cx, false).unwrap().operation,
+            Operation::Images(pages, _, _) if pages == [3, 1, 2]));
+        assert_eq!(export.action(3, false), "Export 3 images");
+        assert_eq!(editor.page(), 2);
+    });
+
+    for page in ["export-page-4", "export-page-2", "export-page-3"] {
+        click(&mut view, page);
+    }
+    view.update(|_, cx| {
+        assert!(form(editor.read(cx)).plan(cx, false).is_err());
+    });
+    click(&mut view, "accept");
+    assert!(!cx.did_prompt_for_paths());
+}
+
+#[gpui::test]
+fn image_export_uses_options_from_the_active_format(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Images);
+    click(&mut view, "export-png-transparent");
+    click(&mut view, "TIFF");
+    click(&mut view, "export-tiff-uncompressed");
+    view.update(|_, cx| {
+        assert!(matches!(
+            form(editor.read(cx)).plan(cx, false).unwrap().operation,
+            Operation::Images(_, _, ImageFormat::TiffUncompressed)
+        ));
+    });
+    click(&mut view, "JPEG");
+    view.update(|w, cx| {
+        let quality = form(editor.read(cx))
+            .export
+            .as_deref()
+            .unwrap()
+            .jpeg_quality
+            .clone();
+        quality.update(cx, |field, cx| field.set_value("78", w, cx));
+        assert!(matches!(
+            form(editor.read(cx)).plan(cx, false).unwrap().operation,
+            Operation::Images(_, _, ImageFormat::Jpeg { quality: 78 })
+        ));
+    });
+    click(&mut view, "PNG");
+    view.update(|_, cx| {
+        assert!(matches!(
+            form(editor.read(cx)).plan(cx, false).unwrap().operation,
+            Operation::Images(_, _, ImageFormat::PngTransparent)
+        ));
+    });
+}
+
+#[gpui::test]
+fn compact_export_keeps_the_footer_visible_during_preview_scroll(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Images);
+    view.simulate_resize(size(px(390.), px(460.)));
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.change_export(super::Choice::Pages(super::Pages::All), w, cx);
+            editor.change_export(super::Choice::Rename, w, cx);
+            editor.change_export(super::Choice::FileList, w, cx);
+        });
+        w.draw(cx).clear(cx);
+    });
+
+    let footer = view.debug_bounds("accept").unwrap();
+    assert!(footer.bottom() < px(460.));
+    view.update(|w, cx| {
+        let scroll = form(editor.read(cx))
+            .export
+            .as_deref()
+            .unwrap()
+            .scroll
+            .clone();
+        assert!(scroll.max_offset().y > px(0.));
+        scroll.set_offset(gpui::point(px(0.), px(0.)));
+        w.draw(cx).clear(cx);
+    });
+    assert_eq!(view.debug_bounds("accept").unwrap(), footer);
+}
+
+#[gpui::test]
 fn image_export_confirms_once_and_keeps_options_after_picker_cancel(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx, Command::Images);
     view.update(|_, cx| {
@@ -69,7 +162,7 @@ fn image_export_confirms_once_and_keeps_options_after_picker_cancel(cx: &mut Tes
     assert!(cx.did_prompt_for_paths());
     cx.simulate_path_prompt_response(|options| {
         assert!(options.directories && !options.files && !options.multiple);
-        assert_eq!(options.prompt.as_deref(), Some("Export here"));
+        assert_eq!(options.prompt.as_deref(), Some("Choose folder"));
         None
     });
     view.run_until_parked();
@@ -99,12 +192,23 @@ fn image_export_confirms_once_and_keeps_options_after_picker_cancel(cx: &mut Tes
 fn invalid_resolution_blocks_enter_and_old_picker_cannot_save(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx, Command::Images);
     click(&mut view, "TIFF");
-    click(&mut view, "Custom");
-    view.simulate_input("1201");
+    let resolution = view.update(|_, cx| {
+        form(editor.read(cx))
+            .export
+            .as_ref()
+            .unwrap()
+            .resolution
+            .clone()
+    });
+    view.update(|w, cx| {
+        resolution.update(cx, |field, cx| {
+            field.set_value("1201", w, cx);
+            field.focus(w, cx);
+        })
+    });
     view.simulate_keystrokes("enter");
-    assert!(!cx.did_prompt_for_paths());
-    click(&mut view, "Custom");
-    view.simulate_input("96");
+    assert!(!cx.did_prompt_for_new_path());
+    view.update(|w, cx| resolution.update(cx, |field, cx| field.set_value("96", w, cx)));
     view.update(|_, cx| {
         let plan = form(editor.read(cx)).plan(cx, false).unwrap();
         assert_eq!(plan.files[0].name, "Combined page 3.tif");
@@ -114,7 +218,7 @@ fn invalid_resolution_blocks_enter_and_old_picker_cannot_save(cx: &mut TestAppCo
         ));
     });
     view.simulate_keystrokes("enter");
-    assert!(cx.did_prompt_for_paths());
+    assert!(cx.did_prompt_for_new_path());
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             editor.dispatch(Command::Dismiss, w, cx);
@@ -122,7 +226,7 @@ fn invalid_resolution_blocks_enter_and_old_picker_cannot_save(cx: &mut TestAppCo
         })
     });
     let folder = tempfile::tempdir().unwrap();
-    cx.simulate_path_prompt_response(|_| Some(vec![folder.path().to_owned()]));
+    cx.simulate_new_path_selection(|_| Some(folder.path().join("stale.tif")));
     view.run_until_parked();
     assert!(folder.path().read_dir().unwrap().next().is_none());
 }
@@ -148,34 +252,76 @@ fn plain_text_defaults_to_all_and_retains_custom_page_order(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-fn save_as_pdf_uses_the_document_save_and_keeps_image_settings_separate(cx: &mut TestAppContext) {
-    let (mut view, editor) = open(cx, Command::Save(true));
-    click(&mut view, "JPEG");
-    click(&mut view, "Custom");
-    view.simulate_input("1201");
-    click(&mut view, "PDF");
-    click(&mut view, "accept");
+fn pdf_save_and_save_as_follow_the_native_picker_workflow(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Save(false));
     assert!(cx.did_prompt_for_new_path());
     let folder = tempfile::tempdir().unwrap();
     cx.simulate_new_path_selection(|_| Some(folder.path().join("Version")));
     view.run_until_parked();
     let path = folder.path().join("Version.pdf");
-    let bytes = std::fs::read(&path).unwrap();
-    assert!(bytes.starts_with(b"%PDF-"));
+    let original = std::fs::read(&path).unwrap();
+    assert!(original.starts_with(b"%PDF-"));
+
+    let remove_page = |view: &mut VisualTestContext| {
+        view.update(|w, cx| {
+            editor.update(cx, |editor, _| {
+                let id = editor.id().unwrap();
+                editor
+                    .session
+                    .apply(id, crate::Edit::DeletePages { pages: vec![0] })
+                    .unwrap();
+            });
+            w.draw(cx).clear(cx);
+        });
+    };
+    remove_page(&mut view);
+    let copy = folder.path().join("Version copy.pdf");
+    view.dispatch_action(crate::SaveAs);
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|directory| {
+        assert_eq!(directory, folder.path());
+        None
+    });
+    view.run_until_parked();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none());
+        let doc = editor.doc().unwrap();
+        assert!(doc.dirty);
+        assert_eq!(doc.path.as_deref(), path.to_str());
+    });
+
+    view.dispatch_action(crate::SaveAs);
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(copy.clone()));
+    view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         let doc = editor.doc().unwrap();
         assert!(!doc.dirty);
-        assert_eq!(doc.path.as_deref(), path.to_str());
-        assert_eq!(doc.info.pages.len(), 4);
+        assert_eq!(doc.path.as_deref(), copy.to_str());
+        assert_eq!(doc.info.pages.len(), 3);
+    });
+
+    remove_page(&mut view);
+    let before = std::fs::read(&copy).unwrap();
+    view.dispatch_action(crate::SaveFile);
+    assert!(!cx.did_prompt_for_new_path());
+    let bytes = std::fs::read(&copy).unwrap();
+    assert_ne!(bytes, before);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    view.update(|_, cx| {
+        let doc = editor.read(cx).doc().unwrap();
+        assert!(!doc.dirty);
+        assert_eq!(doc.info.pages.len(), 2);
         assert_eq!(doc.saved_bytes().as_slice(), bytes.as_slice());
     });
 }
 
 #[gpui::test]
-fn save_as_images_writes_the_selected_format_without_saving_the_pdf(cx: &mut TestAppContext) {
-    let (mut view, editor) = open(cx, Command::Save(true));
+fn image_export_writes_the_selected_format_without_saving_the_pdf(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Images);
     let folder = tempfile::tempdir().unwrap();
     for (label, extension, format) in [
         ("PNG", "png", image::ImageFormat::Png),
@@ -183,14 +329,15 @@ fn save_as_images_writes_the_selected_format_without_saving_the_pdf(cx: &mut Tes
         ("TIFF", "tif", image::ImageFormat::Tiff),
     ] {
         if label != "PNG" {
-            view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Save(true), w, cx)));
+            view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Images, w, cx)));
         }
         click(&mut view, label);
         click(&mut view, "accept");
-        assert!(cx.did_prompt_for_paths());
-        cx.simulate_path_prompt_response(|_| Some(vec![folder.path().to_owned()]));
+        assert!(cx.did_prompt_for_new_path());
+        assert!(!cx.did_prompt_for_paths());
+        let file = folder.path().join(format!("Renamed image.{extension}"));
+        cx.simulate_new_path_selection(|_| Some(file.clone()));
         view.run_until_parked();
-        let file = folder.path().join(format!("Combined page 3.{extension}"));
         let bytes = std::fs::read(&file).unwrap();
         assert_eq!(image::guess_format(&bytes).unwrap(), format);
         view.update(|_, cx| {
@@ -208,9 +355,39 @@ fn save_as_images_writes_the_selected_format_without_saving_the_pdf(cx: &mut Tes
 }
 
 #[gpui::test]
+fn single_image_save_as_checks_replacement_again_after_confirmation(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Images);
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("Existing.png");
+    std::fs::write(&path, b"original").unwrap();
+
+    click(&mut view, "accept");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    cx.simulate_prompt_answer("Cancel");
+    view.run_until_parked();
+    assert_eq!(std::fs::read(&path).unwrap(), b"original");
+
+    click(&mut view, "accept");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    std::fs::write(&path, b"external change").unwrap();
+    cx.simulate_prompt_answer("Replace");
+    view.run_until_parked();
+    assert_eq!(std::fs::read(&path).unwrap(), b"external change");
+
+    click(&mut view, "accept");
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    cx.simulate_prompt_answer("Replace");
+    view.run_until_parked();
+    assert_eq!(image::image_dimensions(&path).unwrap(), (288, 432));
+    view.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
+}
+
+#[gpui::test]
 fn save_as_defaults_to_pdf_and_refuses_misleading_extensions(cx: &mut TestAppContext) {
     let (mut view, editor) = open(cx, Command::Save(true));
-    click(&mut view, "accept");
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("photo.png");
     std::fs::write(&path, b"keep").unwrap();
@@ -225,12 +402,11 @@ fn save_as_defaults_to_pdf_and_refuses_misleading_extensions(cx: &mut TestAppCon
 }
 
 #[gpui::test]
-fn restricted_save_as_keeps_pdf_available_without_offering_images(cx: &mut TestAppContext) {
+fn restricted_pdf_can_be_saved_as_a_copy(cx: &mut TestAppContext) {
     use skaf_pdf_engine::{Edit, Protection};
-    let (mut view, editor) = open(cx, Command::Save(true));
+    let (mut view, editor) = open(cx, Command::Fit);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.dispatch(Command::Dismiss, w, cx);
             let id = e.doc().unwrap().id;
             e.session
                 .apply(
@@ -291,7 +467,11 @@ fn configured_image_exports_use_quality_resolution_and_last_folder(cx: &mut Test
     click(&mut view, "TIFF");
     click(&mut view, "300 dpi");
     click(&mut view, "accept");
-    assert!(!cx.did_prompt_for_paths());
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|directory| {
+        assert_eq!(directory, folder_path);
+        Some(directory.join("Combined page 3.tif"))
+    });
     view.run_until_parked();
     assert!(folder_path.join("Combined page 3.tif").is_file());
     let settings = Preferences::load().saving;
@@ -303,7 +483,7 @@ fn configured_image_exports_use_quality_resolution_and_last_folder(cx: &mut Test
 
 #[gpui::test]
 fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut TestAppContext) {
-    let (mut view, editor) = open(cx, Command::Save(true));
+    let (mut view, editor) = open(cx, Command::Fit);
     let folder = tempfile::tempdir().unwrap();
     let other = folder.path().join("Other.pdf");
     let current = folder.path().join("Current.pdf");
@@ -334,14 +514,12 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
                 .session
                 .apply(id, crate::Edit::DeletePages { pages: vec![0] })
                 .unwrap();
-            editor.close_dialog(w, cx);
             editor.dispatch(Command::Save(true), w, cx);
             original
         })
     });
     let request =
         |view: &mut VisualTestContext, cx: &mut TestAppContext, destination: &std::path::Path| {
-            click(view, "accept");
             assert!(cx.did_prompt_for_new_path());
             cx.simulate_new_path_selection(|_| Some(destination.to_path_buf()));
             view.run_until_parked();
@@ -373,5 +551,78 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
         assert!(doc.dirty);
         assert_eq!(doc.path.as_deref(), current.to_str());
         assert_eq!(doc.saved_bytes().as_slice(), original.as_slice());
+    });
+}
+
+#[gpui::test]
+fn pdf_save_as_rechecks_the_document_and_confirmed_destination(cx: &mut TestAppContext) {
+    let (mut view, editor) = open(cx, Command::Fit);
+    let current = tempfile::tempdir().unwrap();
+    let target = current.path().join("Existing.pdf");
+    let bytes = view.update(|_, cx| editor.read(cx).session.create_blank(144., 216., 1).unwrap());
+    std::fs::write(&target, bytes.as_slice()).unwrap();
+    let pick = |view: &mut VisualTestContext| {
+        view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Save(true), w, cx)));
+        assert!(cx.did_prompt_for_new_path());
+    };
+    let select = |view: &mut VisualTestContext| {
+        cx.simulate_new_path_selection(|_| Some(target.with_extension("")));
+        view.run_until_parked();
+    };
+
+    pick(&mut view);
+    view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            let id = e.id().unwrap();
+            e.session
+                .apply(id, crate::Edit::DeletePages { pages: vec![0] })
+                .unwrap();
+        });
+    });
+    select(&mut view);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(std::fs::read(&target).unwrap(), bytes.as_slice());
+    view.update(|_, cx| {
+        let doc = editor.read(cx).doc().unwrap();
+        assert!(doc.dirty && doc.path.is_none());
+    });
+
+    pick(&mut view);
+    select(&mut view);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    view.run_until_parked();
+    assert_eq!(std::fs::read(&target).unwrap(), bytes.as_slice());
+
+    pick(&mut view);
+    select(&mut view);
+    assert!(cx.has_pending_prompt());
+    let changed = b"changed outside the app";
+    std::fs::write(&target, changed).unwrap();
+    cx.simulate_prompt_answer("Replace");
+    view.run_until_parked();
+    assert_eq!(std::fs::read(&target).unwrap(), changed);
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::Error(message)) if message.contains("destination changed on disk")
+            ));
+            e.dispatch(Command::Dismiss, w, cx);
+        });
+    });
+
+    std::fs::write(&target, bytes.as_slice()).unwrap();
+    pick(&mut view);
+    select(&mut view);
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Replace");
+    view.run_until_parked();
+    assert_ne!(std::fs::read(&target).unwrap(), bytes.as_slice());
+    view.update(|_, cx| {
+        let doc = editor.read(cx).doc().unwrap();
+        assert!(!doc.dirty);
+        assert_eq!(doc.path.as_deref(), target.to_str());
+        assert_eq!(doc.info.pages.len(), 3);
     });
 }

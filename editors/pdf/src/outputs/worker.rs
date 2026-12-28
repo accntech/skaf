@@ -30,10 +30,7 @@ pub(super) enum Snapshot {
 
 impl Snapshot {
     pub(super) fn capture(session: &Session, doc: &Document, kind: OutputKind) -> Result<Self> {
-        if matches!(
-            kind,
-            OutputKind::SaveAs | OutputKind::Images | OutputKind::Text
-        ) {
+        if matches!(kind, OutputKind::Images | OutputKind::Text) {
             doc.check_copying()?;
             return Ok(Self::Render(doc.export_source()));
         }
@@ -64,6 +61,66 @@ impl Snapshot {
 pub(super) enum CompletedOutput {
     Tab(String, Arc<Vec<u8>>),
     Disk { path: PathBuf, count: usize },
+}
+
+pub(super) struct ImageDestination {
+    pub path: PathBuf,
+    pub replacement: Option<skaf_docs::SaveReplacement>,
+}
+
+pub(super) fn run_single_image(
+    plan: Plan,
+    source: Snapshot,
+    destination: ImageDestination,
+    open_files: &[PathBuf],
+    cancelled: &AtomicBool,
+) -> Result<CompletedOutput> {
+    let Operation::Images(pages, dpi, format) = plan.operation else {
+        anyhow::bail!("Choose a page to save as an image.");
+    };
+    let [page] = pages.as_slice() else {
+        anyhow::bail!("Choose a folder to export multiple images.");
+    };
+    let ImageDestination { path, replacement } = destination;
+    let folder = path
+        .parent()
+        .context("Choose a location to save the image.")?;
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .context("Enter an image filename.")?;
+    let resolved = path.canonicalize().ok();
+    ensure!(
+        !open_files.iter().any(|open| open == &path
+            || resolved
+                .as_ref()
+                .is_some_and(|target| open.canonicalize().as_ref().ok() == Some(target))),
+        "Choose a different filename from the open document."
+    );
+    ensure!(!cancelled.load(Ordering::Relaxed), OutputCancelled);
+    let bytes = source
+        .for_rendering()?
+        .image(*page, dpi, format)
+        .map_err(anyhow::Error::msg)?;
+    if let Some(replacement) = replacement {
+        ensure!(!cancelled.load(Ordering::Relaxed), OutputCancelled);
+        replacement.publish_checked(&path, &bytes, || {
+            ensure!(!cancelled.load(Ordering::Relaxed), OutputCancelled);
+            Ok(())
+        })?;
+        return Ok(CompletedOutput::Disk { path, count: 1 });
+    }
+    let mut writer = StagedOutput::new(
+        folder,
+        &[super::OutputFile {
+            name: name.to_owned(),
+            detail: String::new(),
+        }],
+        open_files,
+    )?;
+    writer.stage(&bytes)?;
+    ensure!(!cancelled.load(Ordering::Relaxed), OutputCancelled);
+    writer.finish()
 }
 
 #[derive(Debug)]

@@ -252,6 +252,22 @@ pub struct SaveReplacement {
 impl SaveReplacement {
     /// Capture the existing file before asking the user to replace it.
     pub fn prepare(path: &Path) -> Result<Option<Self>> {
+        let Some(replacement) = Self::prepare_regular_file(path)? else {
+            return Ok(None);
+        };
+        let ext = extension(path);
+        let can_replace = match ext.as_str() {
+            "docx" | "dotx" => Storage::import(path, &ext, &replacement.bytes, ImportMode::Open)
+                .is_ok_and(|(storage, _)| !storage.copy_only),
+            "pdf" => replacement.bytes.starts_with(b"%PDF-"),
+            _ => false,
+        };
+        ensure!(can_replace, NEW_FILENAME);
+        Ok(Some(replacement))
+    }
+
+    /// Capture a regular file for a confirmed replacement by an export.
+    pub fn prepare_regular_file(path: &Path) -> Result<Option<Self>> {
         match path.symlink_metadata() {
             Ok(meta) => ensure!(
                 meta.is_file() && !meta.permissions().readonly(),
@@ -262,19 +278,35 @@ impl SaveReplacement {
         }
         let stamp = io::file_stamp(path).context(NEW_FILENAME)?;
         let bytes = io::read_document(path).map_err(anyhow::Error::msg)?;
-        let ext = extension(path);
-        let can_replace = match ext.as_str() {
-            "docx" | "dotx" => Storage::import(path, &ext, &bytes, ImportMode::Open)
-                .is_ok_and(|(storage, _)| !storage.copy_only),
-            "pdf" => bytes.starts_with(b"%PDF-"),
-            _ => false,
-        };
-        ensure!(can_replace, NEW_FILENAME);
         Ok(Some(Self {
             path: path.to_owned(),
             stamp,
             bytes,
         }))
+    }
+
+    /// Replace the selected file only if it still matches what the user approved.
+    pub fn publish(self, path: &Path, bytes: &[u8]) -> Result<()> {
+        self.publish_checked(path, bytes, || Ok(()))
+    }
+
+    /// Recheck an export immediately before replacing the selected file.
+    pub fn publish_checked(
+        self,
+        path: &Path,
+        bytes: &[u8],
+        check: impl FnOnce() -> Result<()>,
+    ) -> Result<()> {
+        ensure!(self.path == path, "Choose the file again to replace it.");
+        replace_file(path, bytes, || {
+            ensure!(
+                Some(self.stamp) == io::file_stamp(path)
+                    && io::read_regular_file_within(path, self.bytes.len() as u64).as_deref()
+                        == Some(self.bytes.as_slice()),
+                "The destination changed on disk. Choose the file again to replace it."
+            );
+            check()
+        })
     }
 }
 
@@ -292,22 +324,10 @@ fn replace_file(path: &Path, bytes: &[u8], check: impl FnOnce() -> Result<()>) -
 }
 
 fn publish_selected(path: &Path, bytes: &[u8], expected: Option<SaveReplacement>) -> Result<()> {
-    let Some(expected) = expected else {
-        return new_file(path, bytes);
-    };
-    ensure!(
-        expected.path == path,
-        "Choose the file again to replace it."
-    );
-    replace_file(path, bytes, || {
-        ensure!(
-            Some(expected.stamp) == io::file_stamp(path)
-                && io::read_regular_file_within(path, expected.bytes.len() as u64).as_deref()
-                    == Some(expected.bytes.as_slice()),
-            "The destination changed on disk. Choose the file again to replace it."
-        );
-        Ok(())
-    })
+    match expected {
+        Some(expected) => expected.publish(path, bytes),
+        None => new_file(path, bytes),
+    }
 }
 
 impl Storage {

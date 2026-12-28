@@ -46,6 +46,7 @@ pub(super) struct Preview {
 
 pub(super) struct RenderScope {
     pub thumbs: Range<usize>,
+    pub export_thumbs: Vec<usize>,
     pub neighbors: Vec<(usize, f32)>,
 }
 
@@ -280,7 +281,12 @@ impl Preview {
             return;
         };
         let main = screen_request(page, density, info.width, info.height, self.generation);
-        let RenderScope { thumbs, neighbors } = scope;
+        let RenderScope {
+            thumbs,
+            export_thumbs,
+            neighbors,
+        } = scope;
+        let is_thumbnail = |page| thumbs.contains(&page) || export_thumbs.contains(&page);
         let neighbors = neighbors
             .into_iter()
             .map(|(page, density)| {
@@ -317,7 +323,7 @@ impl Preview {
                 }
                 continue;
             } else if (!r.preview && r != main && Some(r) != detail && !neighbors.contains(&r))
-                || (r.preview && !thumbs.contains(&r.page))
+                || (r.preview && !is_thumbnail(r.page))
             {
                 continue;
             } else {
@@ -375,7 +381,7 @@ impl Preview {
                 || Some(*r) == detail
                 || *r == text
                 || neighbors.contains(r)
-                || (r.preview && thumbs.contains(&r.page))
+                || (r.preview && is_thumbnail(r.page))
         });
         let keep_active_fallback = density > 0. && !self.main_ready(page);
         self.neighbors.retain(|n, (_, raster)| {
@@ -387,7 +393,7 @@ impl Preview {
             }
         });
         self.thumbs.retain(|n, thumb| {
-            if thumbs.contains(n) {
+            if is_thumbnail(*n) {
                 true
             } else {
                 thumb.discard(cx);
@@ -416,7 +422,12 @@ impl Preview {
                 .is_some_and(|(r, _)| r == request)
                 && !self.page.as_ref().is_some_and(|(r, _)| r == request)
         }));
-        for n in thumbs {
+        for n in thumbs.clone().chain(
+            export_thumbs
+                .iter()
+                .copied()
+                .filter(|n| !thumbs.contains(n)),
+        ) {
             if self.thumbs.get(&n).is_some_and(|thumb| !thumb.stale) {
                 continue;
             }

@@ -83,7 +83,7 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                     "qrcode generate add edit update place insert link url png"
                 }
                 Command::Pick(Pick::Image) => "place insert picture photo",
-                Command::Save(true) => "pdf image png jpg jpeg tif tiff",
+                Command::Save(true) => "pdf",
                 Command::Images => "convert export pdf png jpg jpeg tif tiff",
                 Command::Text => "convert export pdf txt",
                 Command::Compress => "reduce size optimize shrink",

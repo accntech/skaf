@@ -18,6 +18,7 @@ mod page_drag;
 mod reading;
 mod thumbnail;
 mod toolbar_visibility;
+pub(crate) use page_drag::paper as thumbnail_paper;
 pub(super) use page_drag::{
     DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
 };
@@ -250,12 +251,14 @@ impl Editor {
             )
         };
         self.scale = scale;
+        let export_thumbs = self.export_thumbnail_pages(id, cx);
         self.preview.update(
             doc,
             view,
             self.markup.corner_draft(doc, page),
             preview::RenderScope {
                 thumbs: range,
+                export_thumbs,
                 neighbors,
             },
             window,

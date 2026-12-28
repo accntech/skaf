@@ -40,6 +40,8 @@ pub(crate) struct Settings {
     pub image_format: ImageKind,
     pub dpi: u32,
     pub jpeg_quality: u8,
+    pub png_transparent: bool,
+    pub tiff_uncompressed: bool,
     pub remember_export_options: bool,
     pub reveal_export: bool,
     pub destination: Destination,
@@ -52,6 +54,8 @@ impl Default for Settings {
             image_format: ImageKind::Png,
             dpi: 144,
             jpeg_quality: 90,
+            png_transparent: false,
+            tiff_uncompressed: false,
             remember_export_options: false,
             reveal_export: false,
             destination: Destination::Ask,
@@ -85,16 +89,28 @@ impl Settings {
         if !self.remember_export_options {
             return false;
         }
-        let image_format = match format {
-            ImageFormat::Png => ImageKind::Png,
-            ImageFormat::Jpeg { .. } => ImageKind::Jpeg,
-            ImageFormat::Tiff => ImageKind::Tiff,
+        let (image_format, option_changed) = match format {
+            ImageFormat::Png | ImageFormat::PngTransparent => {
+                let transparent = format == ImageFormat::PngTransparent;
+                let changed = self.png_transparent != transparent;
+                self.png_transparent = transparent;
+                (ImageKind::Png, changed)
+            }
+            ImageFormat::Jpeg { quality } => {
+                let changed = self.jpeg_quality != quality;
+                self.jpeg_quality = quality;
+                (ImageKind::Jpeg, changed)
+            }
+            ImageFormat::Tiff | ImageFormat::TiffUncompressed => {
+                let uncompressed = format == ImageFormat::TiffUncompressed;
+                let changed = self.tiff_uncompressed != uncompressed;
+                self.tiff_uncompressed = uncompressed;
+                (ImageKind::Tiff, changed)
+            }
         };
-        if (self.image_format, self.dpi) == (image_format, dpi) {
-            return false;
-        }
+        let changed = option_changed || (self.image_format, self.dpi) != (image_format, dpi);
         self.image_format = image_format;
         self.dpi = dpi;
-        true
+        changed
     }
 }

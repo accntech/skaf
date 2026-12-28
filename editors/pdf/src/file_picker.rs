@@ -1,7 +1,12 @@
 use anyhow::{Result, bail};
 use gpui::{App, PathPromptOptions, Task, Window};
 use skaf_pdf_engine::{CONVERTIBLE, IMAGE_EXTENSIONS, OFFICE_EXTENSIONS, OfficeKind};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+
+#[cfg(target_os = "macos")]
+mod macos;
+
+const CHOOSE_FOLDER: &str = "Choose folder";
 
 #[derive(Clone, Copy)]
 pub(crate) enum FileTypes {
@@ -85,6 +90,71 @@ pub(crate) fn choose(
             files.map(|files| files.into_iter().map(Into::into).collect()),
             filter,
         )
+    })
+}
+
+pub(crate) fn save(
+    _window: &Window,
+    cx: &App,
+    directory: &Path,
+    suggested_name: &str,
+) -> Task<Result<Option<PathBuf>>> {
+    // GPUI's macOS save panel opens without an owner. Attach it as a sheet
+    // so a click in the editor cannot put the save panel behind the window.
+    #[cfg(target_os = "macos")]
+    if !cx.is_test() {
+        let dialog = rfd::AsyncFileDialog::new()
+            .set_parent(_window)
+            .set_directory(directory)
+            .set_file_name(suggested_name);
+        return cx.spawn(async move |_| Ok(dialog.save_file().await.map(Into::into)));
+    }
+
+    let answer = cx.prompt_for_new_path(directory, Some(suggested_name));
+    cx.spawn(async move |_| answer.await?)
+}
+
+pub(crate) fn confirm_replace(window: &mut Window, cx: &mut App, path: &Path) -> Task<bool> {
+    let answer = window.prompt(
+        gpui::PromptLevel::Warning,
+        &format!("Replace {}?", crate::document::name(path)),
+        Some(&path.to_string_lossy()),
+        &[
+            gpui::PromptButton::Cancel("Cancel".into()),
+            gpui::PromptButton::Ok("Replace".into()),
+        ],
+        cx,
+    );
+    cx.spawn(async move |_| {
+        // GPUI forwards the NSAlert response code on macOS.
+        answer
+            .await
+            .is_ok_and(|choice| choice == 1 || (cfg!(target_os = "macos") && choice == 1001))
+    })
+}
+
+pub(crate) fn choose_folder(
+    _window: &Window,
+    cx: &App,
+    _directory: &Path,
+) -> Task<Result<Option<PathBuf>>> {
+    #[cfg(target_os = "macos")]
+    if !cx.is_test() {
+        let answer = macos::choose_folder(_window, _directory);
+        return cx.spawn(async move |_| Ok(answer?.recv().await.unwrap_or(None)));
+    }
+
+    let answer = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some(CHOOSE_FOLDER.into()),
+    });
+    cx.spawn(async move |_| {
+        Ok(answer
+            .await
+            .unwrap_or(Ok(None))?
+            .and_then(|paths| paths.into_iter().next()))
     })
 }
 

@@ -306,6 +306,61 @@ fn overlapping_picture_moves_wait_for_confirmation_and_escape_can_discard(cx: &m
     }
 }
 
+#[cfg(debug_assertions)]
+#[gpui::test]
+fn save_as_resumes_after_confirming_an_overlapping_picture(cx: &mut TestAppContext) {
+    use crate::{Form, document};
+
+    let (editor, mut view) = picture_view(cx, true);
+    let at = screen_at(&mut view, &editor, [110., 380.]);
+    view.simulate_click(at, Default::default());
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(e.nudge_image([40., 0.], w, cx));
+            e.dispatch(Command::Save(true), w, cx);
+            assert!(e.dialog.is_none());
+            assert!(e.content.pending_command.is_some());
+        })
+    });
+    view.run_until_parked();
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("Overlapping picture.pdf");
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            assert!(matches!(
+                e.dialog.as_ref().map(|d| &d.form),
+                Some(Form::SaveOverlap { .. })
+            ));
+            check_rect(
+                e.doc().unwrap().page_images(0)[0].rect,
+                [60., 340., 160., 420.],
+            );
+            e.dispatch(Command::Accept, w, cx);
+            if let Some(Form::Error(message)) = e.dialog.as_ref().map(|d| &d.form) {
+                panic!("Save As failed: {message}");
+            }
+            assert!(e.dialog.is_none());
+        })
+    });
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+
+    let mut saved = document::session();
+    let id = saved
+        .open(
+            "Overlapping picture.pdf",
+            None,
+            Arc::new(std::fs::read(&path).unwrap()),
+            None,
+        )
+        .unwrap();
+    check_rect(
+        saved.get(id).unwrap().page_images(0)[0].rect,
+        [100., 340., 200., 420.],
+    );
+}
+
 #[gpui::test]
 fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut TestAppContext) {
     cx.update(|cx| {

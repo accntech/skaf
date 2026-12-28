@@ -54,10 +54,31 @@ pub fn session() -> Session {
 }
 
 pub fn save(session: &mut Session, id: DocId, path: &Path) -> Result<()> {
+    save_with(session, id, path, |bytes| write_file(path, bytes, true))
+}
+
+pub(crate) fn save_selected(
+    session: &mut Session,
+    id: DocId,
+    path: &Path,
+    replacement: Option<skaf_docs::SaveReplacement>,
+) -> Result<()> {
+    save_with(session, id, path, |bytes| match replacement {
+        Some(replacement) => replacement.publish(path, bytes),
+        None => write_file(path, bytes, false),
+    })
+}
+
+fn save_with(
+    session: &mut Session,
+    id: DocId,
+    path: &Path,
+    publish: impl FnOnce(&[u8]) -> Result<()>,
+) -> Result<()> {
     let bytes = session.save_bytes(id)?;
     session.check_save(id, &bytes)?;
     session.check_tab_save_destination(id, path)?;
-    write_file(path, bytes.as_slice(), true)?;
+    publish(bytes.as_slice())?;
     session.mark_saved(id, bytes, Some(path.to_string_lossy().into_owned()))?;
     Ok(())
 }
