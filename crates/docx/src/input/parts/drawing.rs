@@ -580,7 +580,10 @@ impl Context<'_, '_> {
                                     description(item, &mut float)?;
                                 }
                             }
-                            "pic:cNvPicPr" if item.attrs.is_empty() => {
+                            "pic:cNvPicPr" => {
+                                attrs(item, &["preferRelativeResize"])?;
+                                // Word's resize preference does not affect the saved frame.
+                                flag(item, "preferRelativeResize", true)?;
                                 for lock in item.elements() {
                                     if lock.name != "a:picLocks" {
                                         return None;
@@ -611,6 +614,7 @@ impl Context<'_, '_> {
                                 }
                             }
                             "a:noFill" => formatting::leaf(prop, &[])?,
+                            "a:ln" if prop.attrs.is_empty() && prop.children.is_empty() => {}
                             "a:ln" if prop.child("a:noFill").is_some() => {
                                 attrs(prop, &["w"])?;
                                 for child in prop.elements() {

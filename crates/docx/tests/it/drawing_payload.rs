@@ -172,7 +172,7 @@ impl Payload {
     }
 }
 
-fn packaged(payload: Payload, image: &[u8]) -> Document {
+fn packaged(document_xml: impl FnOnce(&str) -> String, image: &[u8]) -> Document {
     let mut parts = PackageOut::default();
     let mut relationships = RelsOut::default();
     let picture = relationships.add("image", "media/tile.png", false);
@@ -180,7 +180,7 @@ fn packaged(payload: Payload, image: &[u8]) -> Document {
     let mut roots = RelsOut::default();
     roots.add("officeDocument", MAIN, false);
     parts.rels("", &roots);
-    parts.xml_part(MAIN, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", payload.xml(&picture).into_bytes());
+    parts.xml_part(MAIN, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml", document_xml(&picture).into_bytes());
     parts.binary(IMG, "image/png", image.to_vec());
     docx::read(&parts.finish().unwrap()).expect("load hand-built document")
 }
@@ -246,10 +246,44 @@ fn model_nested_picture_roundtrip() {
 #[test]
 fn original_inline_xml_keeps_box() {
     let bytes = pixels();
-    let input = packaged(Payload::NestedPicture, &bytes);
+    let input = packaged(|id| Payload::NestedPicture.xml(id), &bytes);
     for document in [&input, &cycle(&input)] {
         assert!(document.body[0].as_para().unwrap().plain_text().contains("Diagram caption"));
         inside_box(document, &bytes);
+    }
+}
+
+#[test]
+fn word_inline_picture_with_resize_preference_and_empty_outline_keeps_its_crop() {
+    let bytes = pixels();
+    let input = packaged(
+        |id| {
+            format!(
+                concat!(
+                    r#"<w:document xmlns:w="{word}" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" "#,
+                    r#"xmlns:wp="{dml}wordprocessingDrawing" xmlns:a="{dml}main" xmlns:pic="{dml}picture">"#,
+                    r#"<w:body><w:p><w:r><w:drawing><wp:inline distT="0"><wp:extent cx="266700" cy="152400"/>"#,
+                    r#"<wp:effectExtent l="0" t="0" r="0" b="6350"/><wp:docPr id="1" name="Tile" descr="Grid swatch"/>"#,
+                    r#"<a:graphic><a:graphicData uri="{dml}picture"><pic:pic><pic:nvPicPr>"#,
+                    r#"<pic:cNvPr id="0" name="Tile"/><pic:cNvPicPr preferRelativeResize="0"/></pic:nvPicPr>"#,
+                    r#"<pic:blipFill><a:blip r:embed="{id}"/><a:srcRect t="35000" b="25000"/></pic:blipFill>"#,
+                    r#"<pic:spPr><a:prstGeom prst="rect"/><a:ln/></pic:spPr></pic:pic>"#,
+                    r#"</a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p></w:body></w:document>"#,
+                ),
+                word = WORD,
+                dml = DML,
+                id = id,
+            )
+        },
+        &bytes,
+    );
+    for document in [&input, &cycle(&input)] {
+        let InlineObject::Image { media, w, h, alt, float, crop, .. } = one(document) else { panic!("expected an editable image") };
+        assert_eq!((*w, *h, float.wrap), (INNER.0, INNER.1, Wrap::Inline));
+        assert_eq!(float.effect_extent(), [0., 0., 0., 0.5]);
+        assert_eq!(alt, "Grid swatch");
+        assert_eq!(*crop, [0., 0.35, 0., 0.25]);
+        assert_eq!(document.media[media].as_slice(), bytes);
     }
 }
 
@@ -292,7 +326,7 @@ fn picture_group_canvas_keep_kind() {
 #[test]
 fn own_picture_fill_keeps_image() {
     let bytes = pixels();
-    let document = packaged(Payload::ShapeFill, &bytes);
+    let document = packaged(|id| Payload::ShapeFill.xml(id), &bytes);
     for current in [&document, &cycle(&document)] {
         assert!(current.parts.is_empty());
         let frame = one(current);
@@ -304,7 +338,7 @@ fn own_picture_fill_keeps_image() {
 
 #[test]
 fn frame_preset_opens_and_saves_as_a_frame() {
-    let document = packaged(Payload::Frame, &pixels());
+    let document = packaged(|id| Payload::Frame.xml(id), &pixels());
     for current in [&document, &cycle(&document)] {
         let InlineObject::Shape { kind, w, h, extra, story, .. } = one(current) else { panic!("frame became another kind of drawing") };
         assert_eq!((*kind, (*w, *h), extra.corner), (ShapeKind::Frame, OUTER, Some(15_000)));
