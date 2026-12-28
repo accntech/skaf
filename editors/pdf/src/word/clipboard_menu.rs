@@ -457,12 +457,32 @@ pub(super) fn build(
     let Some(view) = editor.upgrade() else {
         return menu;
     };
+    let mut can_format_columns = false;
     if let Some(tab) = view.read(cx).word() {
         menu = reference_menu::items(menu, editor, tab, &target);
         menu = review_actions(menu, editor, tab, &target);
+        can_format_columns = target.keeps_selection()
+            && target.cells.is_none()
+            && tab.session.also_selected.is_empty()
+            && tab.selected_list_marker.is_none()
+            && skaf_docs::selection_sectionable(&tab.session)
+            && tab.session.column_segments().is_none()
+            && tab.command_enabled("layout.columns");
     }
 
-    text_actions(menu, editor, &target, writable, has_selection)
+    if writable {
+        text_actions(
+            menu,
+            editor,
+            &target,
+            has_selection,
+            can_format_columns,
+            w,
+            cx,
+        )
+    } else {
+        menu
+    }
 }
 
 fn review_actions(
@@ -537,12 +557,11 @@ fn text_actions(
     mut menu: PopupMenu,
     editor: &WeakEntity<Editor>,
     target: &Rc<Target>,
-    writable: bool,
     has_selection: bool,
+    can_format_columns: bool,
+    w: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
-    if !writable {
-        return menu;
-    }
     menu = menu.separator();
     for (label, symbol, panel, section) in [
         (
@@ -569,6 +588,9 @@ fn text_actions(
             continue;
         }
         if panel == DocsPanel::Link {
+            if can_format_columns {
+                menu = column_menu(menu, editor, target, w, cx);
+            }
             menu = menu.separator();
         }
         let editor = editor.clone();
@@ -603,4 +625,38 @@ fn text_actions(
         ));
     }
     menu
+}
+
+fn column_menu(
+    menu: PopupMenu,
+    editor: &WeakEntity<Editor>,
+    target: &Rc<Target>,
+    w: &mut Window,
+    cx: &mut Context<PopupMenu>,
+) -> PopupMenu {
+    let editor = editor.clone();
+    let target = target.clone();
+    menu.submenu_with_icon(
+        Some(icon("columns-3", 15.)),
+        "Columns",
+        w,
+        cx,
+        move |mut menu, _, _| {
+            for (_, label, mut params) in column_presets() {
+                params["apply"] = json!("selection");
+                let editor = editor.clone();
+                let target = target.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                    let _ = editor.update(cx, |editor, cx| {
+                        if target.activate(editor, w, cx)
+                            && editor.word_command_enabled("layout.columns")
+                        {
+                            editor.run_word("layout.columns", params.clone(), w, cx);
+                        }
+                    });
+                }));
+            }
+            menu
+        },
+    )
 }

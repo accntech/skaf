@@ -2,20 +2,31 @@
 use super::*;
 use formatting::{property_section, word_choice_button, word_section};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
+mod columns;
 mod paper;
 use ::ui::surface::SurfaceExt as _;
+use columns::ColumnDraft;
 use paper::{CustomSize, Paper};
 use skaf_docs::doc::SectionProps;
 
 const SIDES: [&str; 4] = ["top", "bottom", "left", "right"];
 const MARGINS: &str = "layout.margins";
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Scope {
+    #[default]
+    Sections,
+    Document,
+    Page,
+}
+
 #[derive(Default)]
 pub(in crate::word) struct PageSetup {
     toggled: std::collections::HashSet<&'static str>,
     fields: Option<MarginFields>,
-    document: bool,
+    scope: Scope,
     custom: Option<CustomSize>,
+    columns: Option<ColumnDraft>,
     papers: Vec<Paper>,
     discovery: Option<gpui::Task<()>>,
 }
@@ -24,26 +35,78 @@ impl PageSetup {
     pub(in crate::word) fn dismiss(&mut self) {
         self.fields = None;
         self.custom = None;
-        self.document = false;
+        self.columns = None;
+        self.scope = Scope::Sections;
         self.discovery = None;
     }
 
     pub(in crate::word) fn target_section(&mut self) {
-        self.document = false;
+        self.scope = Scope::Sections;
     }
 
-    fn params(&self, mut args: Value) -> Value {
-        if self.document {
-            args["apply"] = json!("document");
+    fn params(&self, page: usize, mut args: Value) -> Value {
+        match self.scope {
+            Scope::Sections => {}
+            Scope::Document => args["apply"] = json!("document"),
+            Scope::Page => {
+                args["apply"] = json!("page");
+                args["page"] = json!(page);
+            }
         }
         args
     }
 
-    fn range(&self, session: &WordSession) -> std::ops::RangeInclusive<usize> {
-        if self.document {
-            0..=session.doc.sections().len() - 1
-        } else {
-            skaf_docs::page_setup_range(session)
+    fn range(
+        &self,
+        tab: &WordTab,
+        layout: &skaf_docs::layout::DocLayout,
+    ) -> std::ops::RangeInclusive<usize> {
+        match self.scope {
+            Scope::Sections => skaf_docs::page_setup_range(&tab.session),
+            Scope::Document => 0..=tab.session.doc.sections().len() - 1,
+            Scope::Page => {
+                let page = &layout.pages[tab.view.page];
+                let end = page
+                    .sect_frames
+                    .iter()
+                    .map(|(index, _)| *index)
+                    .max()
+                    .unwrap_or(page.section);
+                page.section..=end
+            }
+        }
+    }
+
+    fn section<'a>(
+        &self,
+        tab: &'a WordTab,
+        layout: &skaf_docs::layout::DocLayout,
+    ) -> Option<&'a SectionProps> {
+        if self.scope == Scope::Page {
+            let index = layout.pages.get(tab.view.page)?.section;
+            return tab.session.doc.sections().get(index).map(|entry| entry.1);
+        }
+        word_section(&tab.session, tab.view.page, layout)
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Target {
+    revision: u64,
+    selection: skaf_docs::Selection,
+    page_hint: usize,
+    page: usize,
+    scope: Scope,
+}
+
+impl Target {
+    fn new(tab: &WordTab) -> Self {
+        Self {
+            revision: tab.session.rev(),
+            selection: tab.session.sel.clone(),
+            page_hint: tab.session.page_hint,
+            page: tab.view.page,
+            scope: tab.page_setup.scope,
         }
     }
 }
@@ -51,7 +114,8 @@ impl PageSetup {
 struct MarginFields {
     inputs: [Entity<InputState>; 4],
     displayed: [String; 4],
-    target: (u64, skaf_docs::Selection, usize),
+    target: Target,
+    sections: std::ops::RangeInclusive<usize>,
     page: (f32, f32),
     gutter: f32,
     values: [f32; 4],
@@ -70,12 +134,7 @@ fn margins(sec: &SectionProps) -> [f32; 4] {
 }
 
 impl MarginFields {
-    fn new(
-        w: &mut Window,
-        cx: &mut Context<Editor>,
-        session: &WordSession,
-        sec: &SectionProps,
-    ) -> Self {
+    fn new(w: &mut Window, cx: &mut Context<Editor>, target: Target, sec: &SectionProps) -> Self {
         let inputs = std::array::from_fn(|index| {
             let input = cx.new(|cx| InputState::new(w, cx));
             cx.subscribe_in(
@@ -95,7 +154,8 @@ impl MarginFields {
         Self {
             inputs,
             displayed: Default::default(),
-            target: (session.rev(), session.sel.clone(), session.page_hint),
+            target,
+            sections: 0..=0,
             page: (sec.page_w, sec.page_h),
             gutter: sec.gutter,
             values: margins(sec),
@@ -126,7 +186,7 @@ impl Editor {
             tab.page_setup.dismiss();
             return;
         }
-        let Some(sec) = word_section(&tab.session, tab.view.page, layout) else {
+        let Some(sec) = tab.page_setup.section(tab, layout).cloned() else {
             tab.page_setup.dismiss();
             return;
         };
@@ -134,20 +194,22 @@ impl Editor {
             tab.page_setup.refresh_papers(id, cx);
         }
         let session = &tab.session;
-        let range = tab.page_setup.range(session);
+        let range = tab.page_setup.range(tab, layout);
+        let target = Target::new(tab);
         let fields = tab
             .page_setup
             .fields
-            .get_or_insert_with(|| MarginFields::new(w, cx, session, sec));
-        let target = (session.rev(), session.sel.clone(), session.page_hint);
+            .get_or_insert_with(|| MarginFields::new(w, cx, target.clone(), &sec));
         let changed = fields.target != target;
         if changed {
             tab.page_setup.custom = None;
+            tab.page_setup.columns = None;
         }
         fields.target = target;
+        fields.sections = range.clone();
         fields.page = (sec.page_w, sec.page_h);
         fields.gutter = sec.gutter;
-        fields.values = margins(sec);
+        fields.values = margins(&sec);
         let previous_mixed = fields.mixed;
         fields.mixed = [false; 4];
         fields.mixed_size = false;
@@ -201,7 +263,7 @@ impl Editor {
             || tab.panel != Layout
             || !tab.command_enabled(MARGINS)
             || fields.inputs[index] != *input
-            || fields.target != (session.rev(), session.sel.clone(), session.page_hint)
+            || fields.target != Target::new(tab)
         {
             return;
         }
@@ -227,7 +289,9 @@ impl Editor {
         if fields.fits(index, next)
             && (fields.mixed[index] || (fields.values[index] - next).abs() > 0.001)
         {
-            let params = tab.page_setup.params(json!({(SIDES[index]): next}));
+            let params = tab
+                .page_setup
+                .params(tab.view.page, json!({(SIDES[index]): next}));
             self.apply_word(MARGINS, params, enter, w, cx);
         }
     }
@@ -241,7 +305,9 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Div {
         let section = |key: &'static str, title: &'static str, body: Div| {
-            let expanded = (key != "word-layout-background") ^ tab.page_setup.toggled.contains(key);
+            let expanded_by_default =
+                !matches!(key, "word-layout-background" | "word-layout-columns");
+            let expanded = expanded_by_default ^ tab.page_setup.toggled.contains(key);
             let header = action_button(
                 key,
                 title,
@@ -292,10 +358,9 @@ impl Editor {
             }),
         );
         let controls = crate::ui::section_list().text_size(px(13.));
-        let controls = if let (Some(sec), Some(fields)) = (
-            word_section(&tab.session, tab.view.page, layout),
-            &tab.page_setup.fields,
-        ) {
+        let controls = if let (Some(sec), Some(fields)) =
+            (tab.page_setup.section(tab, layout), &tab.page_setup.fields)
+        {
             let units = tab.session.units();
             let unit = match units.suffix().trim() {
                 "\"" => "in",
@@ -309,7 +374,7 @@ impl Editor {
                 ]
                 .map(|(id, label, value, landscape)| {
                     let selected = !fields.mixed_orientation && sec.landscape == landscape;
-                    let params = tab.page_setup.params(json!({"value":value}));
+                    let params = tab.page_setup.params(tab.view.page, json!({"value":value}));
                     action_button(
                         id,
                         label,
@@ -366,7 +431,6 @@ impl Editor {
                     page.child(draft.controls(tab, unit, c, cx))
                 })
                 .child(orientation);
-            let current = skaf_docs::margins_preset_at(&tab.session);
             let mut title = if fields.mixed.contains(&true) {
                 "Mixed"
             } else {
@@ -374,7 +438,7 @@ impl Editor {
             }
             .to_string();
             let mut presets = Vec::new();
-            for ((key, [top, _, left, _]), name) in skaf_docs::MARGIN_PRESETS.into_iter().zip([
+            for ((key, values), name) in skaf_docs::MARGIN_PRESETS.into_iter().zip([
                 "Normal",
                 "Narrow",
                 "Moderate",
@@ -385,6 +449,7 @@ impl Editor {
                 if key == "mirrored" {
                     continue;
                 }
+                let [top, _, left, _] = values;
                 let label = if top == left {
                     format!("{name} · {} {unit} all sides", units.number(top, '.'))
                 } else {
@@ -394,11 +459,19 @@ impl Editor {
                         units.number(left, '.')
                     )
                 };
-                let checked = !fields.mixed.contains(&true) && current == Some(key);
+                let checked = !fields.mixed.contains(&true)
+                    && values
+                        .into_iter()
+                        .zip(fields.values)
+                        .all(|(wanted, value)| (wanted - value).abs() < 0.5);
                 if checked {
                     title.clone_from(&label);
                 }
-                presets.push((label, tab.page_setup.params(json!({"preset":key})), checked));
+                presets.push((
+                    label,
+                    tab.page_setup.params(tab.view.page, json!({"preset":key})),
+                    checked,
+                ));
             }
             let preset = self.word_choice(
                 "word-layout-margin-preset",
@@ -485,6 +558,11 @@ impl Editor {
                 .child(self.page_scope(tab, c, cx))
                 .child(section("word-layout-page", "Paper size", page))
                 .child(section("word-layout-margins", "Margins", margin_controls))
+                .child(section(
+                    "word-layout-columns",
+                    "Columns",
+                    self.column_controls(tab, fields, unit, c, cx),
+                ))
         } else {
             controls
         };
@@ -510,10 +588,12 @@ fn page_preview(sec: &SectionProps, fill: Option<Rgba>, mirrored: bool, c: Color
     let inside = (sec.margin_left + sec.gutter).max(0.) * scale;
     let outside = sec.margin_right.max(0.) * scale;
     let top = sec.margin_top.abs() * scale;
-    let text_width = (width - inside - outside).max(0.);
     let text_height = (height - top - sec.margin_bottom.abs() * scale).max(0.);
+    let mut columns = sec.column_boxes();
+    columns.sort_by(|left, right| left.0.total_cmp(&right.0));
     let sheet = |even: bool| {
         let count = (text_height / 4.).floor() as usize;
+        let left = if even { outside } else { inside };
         div()
             .relative()
             .flex_none()
@@ -531,22 +611,36 @@ fn page_preview(sec: &SectionProps, fill: Option<Rgba>, mirrored: bool, c: Color
             .border_1()
             .border_color(c.muted)
             .overflow_hidden()
-            .children((0..count).map(|i| {
-                let fraction = if i == 0 {
-                    0.68
-                } else if i == count - 1 {
-                    0.54
-                } else {
-                    1.
-                };
-                div()
-                    .absolute()
-                    .left(px(if even { outside } else { inside }))
-                    .top(px(top + i as f32 * 4.))
-                    .h(px(if i == 0 { 2. } else { 1. }))
-                    .w(px(text_width * fraction))
-                    .bg(ink.alpha(if i == 0 { 0.62 } else { 0.35 }))
+            .children(columns.iter().flat_map(|&(x, width)| {
+                (0..count).map(move |i| {
+                    let fraction = if i == 0 {
+                        0.68
+                    } else if i == count - 1 {
+                        0.54
+                    } else {
+                        1.
+                    };
+                    div()
+                        .absolute()
+                        .left(px(left + x * scale))
+                        .top(px(top + i as f32 * 4.))
+                        .h(px(if i == 0 { 2. } else { 1. }))
+                        .w(px(width * scale * fraction))
+                        .bg(ink.alpha(if i == 0 { 0.62 } else { 0.35 }))
+                })
             }))
+            .when(sec.columns.separator, |sheet| {
+                sheet.children(columns.windows(2).map(|pair| {
+                    let [(x, width), (next, _)] = [pair[0], pair[1]];
+                    div()
+                        .absolute()
+                        .left(px(left + (x + width + next) * scale / 2.))
+                        .top(px(top))
+                        .w(px(1.))
+                        .h(px(text_height))
+                        .bg(ink.alpha(0.55))
+                }))
+            })
     };
     row()
         .flex_none()

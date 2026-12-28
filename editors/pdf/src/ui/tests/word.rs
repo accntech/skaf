@@ -136,6 +136,69 @@ fn word_paste_special_uses_the_clicked_selection_and_clipboard_snapshot(cx: &mut
 }
 
 #[gpui::test]
+fn word_context_columns_formats_only_the_clicked_selection(cx: &mut TestAppContext) {
+    use skaf_docs::{
+        Selection,
+        doc::{Document, Pos},
+    };
+
+    let text = "Question\nFirst choice\nSecond choice\nThird choice\nFourth choice\nNext question";
+    let selection = Selection::new(Pos::body(1, 0), Pos::body(4, "Fourth choice".len()));
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |editor, cx| {
+            editor.add_word(Default::default(), Document::from_text(text), w, cx);
+            let session = &mut editor.word_mut().unwrap().session;
+            session.view.proofing = false;
+            session.set_selection(selection.clone());
+        });
+        w.draw(cx).clear(cx);
+    });
+    let paper = view.debug_bounds("word-paper").unwrap();
+    let click_at = |view: &mut VisualTestContext, pos: Pos| {
+        let at = view.update(|_, cx| {
+            editor.update(cx, |editor, _| {
+                let tab = editor.word_mut().unwrap();
+                let caret = tab.session.layout().caret_on(&pos, 0).unwrap();
+                let scale = tab.zoom_percent() / 75.;
+                paper.origin
+                    + point(
+                        px(caret.x * scale),
+                        px((caret.top + caret.height / 2.) * scale),
+                    )
+            })
+        });
+        view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+        view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+        view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+
+    click_at(&mut view, Pos::body(2, 3));
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_keystrokes("up up up right down enter");
+    view.run_until_parked();
+    let counts = |view: &mut VisualTestContext| {
+        view.update(|_, cx| {
+            let session = &editor.read(cx).word().unwrap().session;
+            assert_eq!(session.sel, selection);
+            assert_eq!(session.doc.plain_text(StoryRef::Body), text);
+            session
+                .doc
+                .sections()
+                .iter()
+                .map(|(_, section)| section.columns.count)
+                .collect::<Vec<_>>()
+        })
+    };
+    assert_eq!(counts(&mut view), [1, 2, 1]);
+    view.update(|w, cx| editor.update(cx, |editor, cx| editor.dispatch(Command::Undo, w, cx)));
+    assert_eq!(counts(&mut view), [1]);
+}
+
+#[gpui::test]
 fn word_tab_edits_unicode_and_keeps_mixed_tabs_separate(cx: &mut TestAppContext) {
     exercise_word_input(cx, 1300., 848., false);
 }

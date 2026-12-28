@@ -338,13 +338,16 @@ fn selected_columns_split_at_both_sides_and_reuse_an_existing_section() {
     let selected = whole.selected_text();
     command(&mut whole, "layout.columns", json!({"count":2}));
     assert_eq!(counts(&whole), [1, 2, 1]);
-    assert_eq!(paragraphs(&whole.doc), ["Intro", "Start", "", "red blue gold", "", "Last", "End"]);
+    assert_eq!(paragraphs(&whole.doc), TEXT.lines().collect::<Vec<_>>());
     assert_eq!(whole.selected_text(), selected);
     assert!(whole.doc.sections().iter().skip(1).all(|(_, setup)| setup.start == SectionStart::Continuous));
-    for (end, n) in [((4, 0), 3), ((5, 0), 2)] {
-        range(&mut whole, (3, 0), end);
-        command(&mut whole, "layout.columns", json!({"count":n}));
+    for (end, n) in [((2, "red blue gold".len()), 3), ((3, 0), 2)] {
+        range(&mut whole, (2, 0), end);
+        let selected = whole.selected_text();
+        let result = command(&mut whole, "layout.columns", json!({"count":n}));
         assert_eq!(counts(&whole), [1, n, 1]);
+        assert_eq!(whole.selected_text(), selected);
+        assert_eq!(result["columns"]["count"], n);
     }
     let mut clean = page(TEXT);
     range(&mut clean, (2, 0), (3, 0));
@@ -354,8 +357,8 @@ fn selected_columns_split_at_both_sides_and_reuse_an_existing_section() {
     assert_eq!(counts(&clean), [1]);
     for (selection, expected, widths) in [
         (((2, 8), (2, 4)), vec!["Intro", "Start", "red ", "blue", " gold", "Last", "End"], vec![1, 2, 1]),
-        (((0, 0), (1, 0)), vec!["Intro", "", "Start", "red blue gold", "Last", "End"], vec![2, 1]),
-        (((4, 0), (4, 3)), vec!["Intro", "Start", "red blue gold", "Last", "", "End"], vec![1, 2]),
+        (((0, 0), (1, 0)), TEXT.lines().collect(), vec![2, 1]),
+        (((4, 0), (4, 3)), TEXT.lines().collect(), vec![1, 2]),
     ] {
         let mut file = page(TEXT);
         range(&mut file, selection.0, selection.1);

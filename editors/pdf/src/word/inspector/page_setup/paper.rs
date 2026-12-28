@@ -70,39 +70,42 @@ impl Editor {
                 .child("Apply to"),
         );
         let count = tab.session.doc.sections().len();
-        if count == 1 {
-            return line.justify_between().child(
-                div()
-                    .h(px(24.))
-                    .flex()
-                    .items_center()
-                    .debug_selector(|| "word-layout-scope".into())
-                    .child("Whole document"),
-            );
-        }
         let range = skaf_docs::page_setup_range(&tab.session);
         let local = if range.start() == range.end() {
             format!("Section {} of {count}", range.start() + 1)
         } else {
             format!("Sections {}–{}", range.start() + 1, range.end() + 1)
         };
-        let all = tab.page_setup.document;
-        let title = if all { "Whole document" } else { &local };
+        let scope = match tab.page_setup.scope {
+            Scope::Sections if count == 1 => Scope::Document,
+            scope => scope,
+        };
+        let title = match scope {
+            Scope::Sections => &local,
+            Scope::Document => "Whole document",
+            Scope::Page => "This page",
+        };
         let weak = cx.weak_entity();
         let id = self.words.active;
         let control = word_choice_button("word-layout-scope", "Apply to", title.to_owned())
             .debug_selector(|| "word-layout-scope".into())
             .reveal_on_focus(&tab.inspector_scroll)
             .choice_menu(move |mut menu, _, _| {
-                for (document, label) in [(false, local.clone()), (true, "Whole document".into())] {
+                let choices = [
+                    (Scope::Sections, local.clone()),
+                    (Scope::Document, "Whole document".into()),
+                    (Scope::Page, "This page".into()),
+                ];
+                for (target, label) in choices.into_iter().skip(usize::from(count == 1)) {
                     let weak = weak.clone();
-                    menu = menu.item(PopupMenuItem::new(label).checked(document == all).on_click(
+                    menu = menu.item(PopupMenuItem::new(label).checked(target == scope).on_click(
                         move |_, _, cx| {
                             _ = weak.update(cx, |editor, cx| {
                                 if editor.words.active == id
                                     && let Some(tab) = editor.word_mut()
                                 {
-                                    tab.page_setup.document = document;
+                                    tab.page_setup.scope = target;
+                                    tab.page_setup.custom = None;
                                     cx.notify();
                                 }
                             });
@@ -201,7 +204,10 @@ impl Editor {
                     let name = paper.name.clone();
                     let dims = format_size(paper.size);
                     let label = format!("{name}, {dims}");
-                    let params = setup.params(json!({"width":paper.size.0, "height":paper.size.1}));
+                    let params = setup.params(
+                        tab.view.page,
+                        json!({"width":paper.size.0, "height":paper.size.1}),
+                    );
                     let item = PopupMenuItem::element(move |_, _| {
                         row()
                             .w(px(238.))
@@ -248,9 +254,10 @@ impl Editor {
         let Ok([width, height]) = draft.dimensions(tab, cx) else {
             return;
         };
-        let params = tab
-            .page_setup
-            .params(json!({"width":width,"height":height,"landscape":width > height}));
+        let params = tab.page_setup.params(
+            tab.view.page,
+            json!({"width":width,"height":height,"landscape":width > height}),
+        );
         tab.page_setup.custom = None;
         self.run_word("layout.size", params, w, cx);
     }
@@ -311,7 +318,13 @@ impl CustomSize {
             }
         }
         let [width, height] = values;
-        for &(_, section) in &tab.session.doc.sections()[tab.page_setup.range(&tab.session)] {
+        let range = tab
+            .page_setup
+            .fields
+            .as_ref()
+            .map(|fields| fields.sections.clone())
+            .unwrap_or(0..=0);
+        for &(_, section) in &tab.session.doc.sections()[range] {
             let mut target = section.clone();
             target.set_landscape(width > height);
             let [top, bottom, left, right] = margins(&target);

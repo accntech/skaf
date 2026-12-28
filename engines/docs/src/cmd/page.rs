@@ -20,6 +20,9 @@ const HEADER_OPTIONS: &str = "Header & Footer › Options";
 pub const MIN_PAGE_SIDE: f32 = 7.2;
 pub const MAX_PAGE_SIDE: f32 = 1584.0;
 pub const MIN_TEXT_ROOM: f32 = 36.0;
+pub const MAX_COLUMNS: u32 = 12;
+pub const MIN_COLUMN_WIDTH: f32 = 18.0;
+pub const MAX_COLUMN_GAP: f32 = 300.0;
 pub const MARGINS_DONT_FIT: &str = "The margins don't fit this paper size. Reduce them before resizing the page.";
 
 pub fn specs() -> Vec<CommandSpec> {
@@ -29,10 +32,10 @@ pub fn specs() -> Vec<CommandSpec> {
         };
     }
     vec![
-        setup!("margins", "Set page margins", margins, r#"{"preset"?: "normal|narrow|moderate|wide|mirrored|office2003", "top"?: pt, "bottom"?: pt, "left"?: pt, "right"?: pt, "gutter"?: pt, "mirror"?: bool, "apply"?: "section|document"}"#),
-        setup!("orientation", "Set page orientation", orientation, r#"{"value": "portrait|landscape", "apply"?: "section|document"}"#),
-        setup!("size", "Choose paper size", size, r#"{"name"?: paper name, "width"?: pt, "height"?: pt, "landscape"?: bool, "apply"?: "section|document"} (7.2–1584 pt per side)"#),
-        setup!("columns", "Set column layout", columns, r#"{"count"?: 1–12, "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width, space after], …], "apply"?: "section|document|forward|selection"}"#),
+        setup!("margins", "Set page margins", margins, r#"{"preset"?: "normal|narrow|moderate|wide|mirrored|office2003", "top"?: pt, "bottom"?: pt, "left"?: pt, "right"?: pt, "gutter"?: pt, "mirror"?: bool, "apply"?: "page|section|document", "page"?: zero-based page index}"#),
+        setup!("orientation", "Set page orientation", orientation, r#"{"value": "portrait|landscape", "apply"?: "page|section|document", "page"?: zero-based page index}"#),
+        setup!("size", "Choose paper size", size, r#"{"name"?: paper name, "width"?: pt, "height"?: pt, "landscape"?: bool, "apply"?: "page|section|document", "page"?: zero-based page index} (7.2–1584 pt per side)"#),
+        setup!("columns", "Set column layout", columns, r#"{"count"?: 1–12, "space"?: pt, "separator"?: bool, "preset"?: "left|right", "widths"?: [[width, space after], …], "apply"?: "page|section|document|forward|selection", "page"?: zero-based page index}"#),
         setup!("break", "Insert layout break", breaks, r#"Choose a break "kind" of page, column or textWrapping. Section options are nextPage, continuous, evenPage and oddPage. Pass zero-based "beforePage" to start a section at a rendered page boundary."#),
         setup!("removeSectionBreak", "Remove section break", remove_section_break, r#"{"section"?: number (zero-based section index after the first section; defaults to the active section)}"#),
         setup!("lineNumbers", "Number document lines", line_numbers, r#"{"value"?: "none|continuous|restartPage|restartSection", "start"?: 1–32767, "countBy"?: 1–100, "distance"?: pt (0 automatic)}"#),
@@ -79,12 +82,15 @@ fn setup_dialog(session: &mut Session, request: &Value) -> CmdResult {
 
 fn orientation(session: &mut Session, args: &Value) -> CmdResult {
     let landscape = match p::str(args, "value") {
-        Some("portrait") => false,
-        Some("landscape") => true,
-        _ => !sect_ref(session).landscape,
+        Some("portrait") => Some(false),
+        Some("landscape") => Some(true),
+        _ => None,
     };
-    update_page_sections(session, p::str(args, "apply"), |section| {
-        section.set_landscape(landscape);
+    let focused = sect_ref(session).landscape;
+    let on_page = p::str(args, "apply") == Some("page");
+    update_page_geometry(session, args, |section| {
+        let current = if on_page { section.landscape } else { focused };
+        section.set_landscape(landscape.unwrap_or(!current));
         Ok(())
     })
 }
@@ -342,12 +348,23 @@ fn update_page_sections(session: &mut Session, scope: Option<&str>, update: impl
         Some("document") => 0..=final_index,
         Some(unknown) => return Err(CmdError::Params(format!("unknown apply `{unknown:.80}` (section or document)"))),
     };
+    update_section_range(session, range, update)?;
+    section_value(session)
+}
+
+fn update_section_range(
+    session: &mut Session,
+    range: RangeInclusive<usize>,
+    update: impl Fn(&mut SectionProps) -> Result<(), CmdError>,
+) -> Result<(), CmdError> {
+    let sections = session.doc.sections();
+    let final_index = sections.len() - 1;
     // The final section is stored on the document. A last body paragraph can also own a section break.
     let ends: Vec<_> = range.map(|i| if i == final_index { session.doc.body.len() } else { sections[i].0 }).collect();
     for end in ends {
         update(session.doc.section_mut(end))?;
     }
-    section_value(session)
+    Ok(())
 }
 
 pub(crate) fn with_sect(session: &mut Session, assign: impl Fn(&mut SectionProps)) -> CmdResult {
@@ -355,6 +372,11 @@ pub(crate) fn with_sect(session: &mut Session, assign: impl Fn(&mut SectionProps
         assign(section);
         Ok(())
     })
+}
+
+fn update_page_geometry(session: &mut Session, args: &Value, update: impl Fn(&mut SectionProps) -> Result<(), CmdError>) -> CmdResult {
+    let scope = p::str(args, "apply");
+    if scope == Some("page") { current::update_page(session, args, update) } else { update_page_sections(session, scope, update) }
 }
 
 enum TextTarget {
@@ -510,12 +532,16 @@ pub fn margins_preset_at(session: &Session) -> Option<&'static str> {
 }
 
 pub fn columns_preset_at(session: &Session) -> Option<&'static str> {
-    let columns = &sect_ref(session).columns;
+    columns_preset(sect_ref(session))
+}
+
+pub fn columns_preset(section: &SectionProps) -> Option<&'static str> {
+    let columns = &section.columns;
     if columns.count == 1 {
         return Some("one");
     }
     if let (2, [first, second]) = (columns.count, columns.widths.as_slice()) {
-        let difference = first.0 - second.0;
+        let difference = if section.rtl { second.0 - first.0 } else { first.0 - second.0 };
         if difference < -0.5 {
             return Some("left");
         }
@@ -612,7 +638,7 @@ fn margins(session: &mut Session, args: &Value) -> CmdResult {
     let gutter = p::f32(args, "gutter").map(|n| n.max(0.0));
     let measure = preset.is_some() || gutter.is_some() || ["top", "bottom", "left", "right"].iter().any(|key| args.get(key).is_some());
     let result = if measure {
-        update_page_sections(session, p::str(args, "apply"), |section| {
+        update_page_geometry(session, args, |section| {
             let chosen = preset.unwrap_or_else(|| Margins::from_command(args, Margins::of(section)));
             let gutter = gutter.unwrap_or(section.gutter);
             if !chosen.fits(section.page_w, section.page_h, gutter, false) {
@@ -641,7 +667,7 @@ fn size(session: &mut Session, args: &Value) -> CmdResult {
     let short = raw.0.min(raw.1).clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
     let long = raw.0.max(raw.1).clamp(MIN_PAGE_SIDE, MAX_PAGE_SIDE);
     let landscape = p::bool(args, "landscape");
-    update_page_sections(session, p::str(args, "apply"), |section| {
+    update_page_geometry(session, args, |section| {
         if let Some(landscape) = landscape {
             section.set_landscape(landscape);
         }
@@ -657,73 +683,80 @@ fn size(session: &mut Session, args: &Value) -> CmdResult {
     })
 }
 
-fn parse_widths(raw: &Value, page: f32) -> Result<Vec<(f32, f32)>, CmdError> {
+fn parse_widths(raw: &Value) -> Result<Vec<(f32, f32)>, CmdError> {
     let bad = || CmdError::Params("Supply 1 to 12 [width, space after] pairs in points for widths.".into());
-    let measurements = raw.as_array().filter(|entries| (1..=12).contains(&entries.len())).ok_or_else(bad)?;
+    let measurements = raw.as_array().filter(|entries| (1..=MAX_COLUMNS as usize).contains(&entries.len())).ok_or_else(bad)?;
     let mut widths = Vec::with_capacity(measurements.len());
-    let mut total = 0.0;
     for (index, entry) in measurements.iter().enumerate() {
         let point = |slot: usize| entry.get(slot).and_then(Value::as_f64).map(|n| n as f32).filter(|n| n.is_finite());
         let width = point(0).ok_or_else(bad)?;
         let gap = if index + 1 == measurements.len() { 0.0 } else { point(1).unwrap_or(0.0) };
-        if width < 18.0 || !(0.0..=300.0).contains(&gap) {
+        if width < MIN_COLUMN_WIDTH || !(0.0..=MAX_COLUMN_GAP).contains(&gap) {
             return Err(CmdError::Params("Give each column at least 0.25 inches of width and between 0 and 300 points of space after it.".into()));
         }
         widths.push((width, gap));
-        total += width + gap;
-    }
-    if total > page + 1.0 {
-        return Err(CmdError::Params(format!("the columns ({total:.0} pt) are wider than the text ({page:.0} pt)")));
     }
     Ok(widths)
 }
 
 fn columns(session: &mut Session, args: &Value) -> CmdResult {
-    let text_width = sect_ref(session).text_width();
-    let gap = p::f32(args, "space").unwrap_or(36.0).clamp(0.0, 300.0);
+    let gap = p::f32(args, "space").unwrap_or(Columns::default().space).clamp(0.0, MAX_COLUMN_GAP);
     let preset = p::str(args, "preset");
     let separator = p::bool(args, "separator").unwrap_or(false);
-    let custom = args.get("widths").filter(|value| !value.is_null()).map(|value| parse_widths(value, text_width)).transpose()?;
+    let custom = args.get("widths").filter(|value| !value.is_null()).map(parse_widths).transpose()?;
     let count = custom
         .as_ref()
         .map(|widths| widths.len() as u64)
         .or_else(|| p::u64(args, "count"))
         .unwrap_or(if matches!(preset, Some("left" | "right")) { 2 } else { 1 });
-    if !(1..=12).contains(&count) {
+    if !(1..=u64::from(MAX_COLUMNS)).contains(&count) {
         return Err(CmdError::Params("Choose between 1 and 12 columns.".into()));
     }
-    let widths = if let Some(custom) = custom {
-        if custom.len() == 1 { Vec::new() } else { custom }
-    } else if count == 2 && matches!(preset, Some("left" | "right")) {
-        // Keep both widths positive on the smallest legal text area.
-        let ratio_gap = gap.min((text_width - 2.0).max(0.0));
-        let available = (text_width - ratio_gap).max(2.0);
-        let smaller = available / 3.0;
-        let larger = available * 2.0 / 3.0;
-        let (first, second) = if preset == Some("left") { (smaller, larger) } else { (larger, smaller) };
-        vec![(first, ratio_gap), (second, 0.0)]
-    } else {
-        Vec::new()
+    let update = |section: &mut SectionProps| {
+        let text_width = section.text_width();
+        let minimum = MIN_COLUMN_WIDTH * count as f32;
+        if text_width < minimum {
+            return Err(CmdError::Params(format!("The text area is too narrow for {count} columns.")));
+        }
+        let unequal_preset = count == 2 && matches!(preset, Some("left" | "right"));
+        let reserve = if unequal_preset { (3.0 * MIN_COLUMN_WIDTH).min(text_width) } else { minimum };
+        let gap = if count > 1 { gap.min((text_width - reserve) / (count - 1) as f32) } else { gap };
+        let widths = if let Some(custom) = &custom {
+            let total: f32 = custom.iter().map(|(width, gap)| width + gap).sum();
+            if total > text_width + 1.0 {
+                return Err(CmdError::Params(format!("The columns ({total:.0} pt) are wider than the text area ({text_width:.0} pt).")));
+            }
+            if count == 1 { Vec::new() } else { custom.clone() }
+        } else if unequal_preset {
+            let available = text_width - gap;
+            let smaller = (available / 3.0).max(MIN_COLUMN_WIDTH);
+            let larger = available - smaller;
+            let narrow_first = (preset == Some("left")) != section.rtl;
+            let (first, second) = if narrow_first { (smaller, larger) } else { (larger, smaller) };
+            vec![(first, gap), (second, 0.0)]
+        } else {
+            Vec::new()
+        };
+        section.columns = Columns { count: count as u32, space: widths.first().map_or(gap, |first| first.1), widths, separator };
+        Ok(())
     };
-    let layout = Columns { count: count as u32, space: widths.first().map_or(gap, |first| first.1), widths, separator };
     let scope = p::str(args, "apply").unwrap_or_else(|| if selection_sectionable(session) { "selection" } else { "section" });
     match scope {
-        "document" => {
-            let blocks: Vec<_> = session.doc.sections().into_iter().map(|(end, _)| end).collect();
-            for end in blocks {
-                session.doc.section_mut(end).columns.clone_from(&layout);
-            }
-            return section_value(session);
-        }
+        "page" => return current::update_page(session, args, update),
+        "document" | "section" => return update_page_sections(session, Some(scope), update),
         "forward" => {
             session.sel = Selection::caret(session.sel.ordered().0);
             insert_section_break(session, SectionStart::Continuous)?;
         }
-        "selection" => border_selection(session)?,
-        "section" => {}
-        unknown => return Err(CmdError::Params(format!("unknown apply `{unknown:.80}` (section, document, forward or selection)"))),
+        "selection" => {
+            let range = border_selection(session)?;
+            let focused = if session.sel.drag.start <= session.sel.drag.end { *range.end() } else { *range.start() };
+            update_section_range(session, range, update)?;
+            return Ok(serde_json::to_value(session.doc.sections()[focused].1).unwrap_or_default());
+        }
+        unknown => return Err(CmdError::Params(format!("unknown apply `{unknown:.80}` (page, section, document, forward or selection)"))),
     }
-    with_sect(session, |section| section.columns.clone_from(&layout))
+    update_page_sections(session, None, update)
 }
 
 pub fn selection_sectionable(session: &Session) -> bool {
@@ -736,37 +769,66 @@ fn drag_order(session: &mut Session, forward: bool, begin: Pos, finish: Pos) {
     session.sel = Selection::new(anchor, focus);
 }
 
-fn border_selection(session: &mut Session) -> Result<(), CmdError> {
+fn border_selection(session: &mut Session) -> Result<RangeInclusive<usize>, CmdError> {
     if !selection_sectionable(session) {
         return Err(CmdError::Params("Select text in the document body outside any table.".into()));
     }
     let forward = session.sel.drag.start <= session.sel.drag.end;
     let (begin, mut finish) = session.sel.ordered();
-    let is_end = |index: usize| session.doc.body.get(index).is_some_and(|block| block.as_para().is_some_and(|paragraph| paragraph.section.is_some()));
-    let at_boundary = |index: usize| index == 0 || index.checked_sub(1).is_some_and(is_end);
-    if finish.off == 0 && body_index(&finish) > body_index(&begin) && at_boundary(body_index(&finish)) {
-        let block = body_index(&finish) - 1;
-        let length = session.doc.body.get(block).and_then(|entry| entry.as_para()).map_or(0, |p| p.len());
-        finish = Pos::body(block, length);
-    }
-    let end_at = body_index(&finish);
-    let length = session.doc.para_at(&finish).map_or(0, |para| para.len());
-    let patch_end = finish.off != length || !(is_end(end_at) || end_at + 1 == session.doc.body.len());
-    let patch_begin = begin.off != 0 || !at_boundary(body_index(&begin));
-    if patch_end {
-        session.sel = Selection::caret(finish.clone());
-        insert_section_break(session, SectionStart::Continuous)?;
-    }
-    let first = if patch_begin {
-        session.sel = Selection::caret(begin.clone());
-        insert_section_break(session, SectionStart::Continuous)?;
-        let next = session.sel.drag.end.clone();
-        finish = after_split(&finish, &begin, &next);
-        next
+    let end_block = body_index(&finish);
+    // Close at the existing paragraph mark where possible so a list does not
+    // acquire an extra numbered item. A selection ending at offset zero keeps
+    // its endpoint there, but the next paragraph belongs to the following section.
+    let end_exclusive = if finish.off == 0 {
+        column_boundary_before(session, &finish)? == finish
     } else {
-        begin
+        let paragraph = session.doc.para_at(&finish).ok_or_else(|| CmdError::Failed("The selection has no ending paragraph.".into()))?;
+        if finish.off != paragraph.len() {
+            session.doc.split_paragraph(&finish)?;
+            mark_column_boundary(session, end_block)?;
+        } else if end_block + 1 < session.doc.body.len() {
+            mark_column_boundary(session, end_block)?;
+        }
+        false
     };
+    let first = column_boundary_before(session, &begin)?;
+    if first != begin {
+        finish = after_split(&finish, &begin, &first);
+    }
+    let first_section = session.doc.section_index_of(body_index(&first));
+    let last_section = session.doc.section_index_of(body_index(&finish) - usize::from(end_exclusive));
     drag_order(session, forward, first, finish);
+    Ok(first_section..=last_section)
+}
+
+fn column_boundary_before(session: &mut Session, at: &Pos) -> Result<Pos, CmdError> {
+    let block = body_index(at);
+    if at.off == 0 {
+        let Some(previous) = block.checked_sub(1) else { return Ok(at.clone()) };
+        if session.doc.body.get(previous).is_some_and(|entry| entry.as_para().is_some()) {
+            mark_column_boundary(session, previous)?;
+            return Ok(at.clone());
+        }
+        // A table cannot carry section properties. Put the mark between blocks.
+        session.doc.insert_block(StoryRef::Body, &at.path, document::Block::Text(document::Paragraph::new()))?;
+    } else {
+        session.doc.split_paragraph(at)?;
+    }
+    mark_column_boundary(session, block)?;
+    Ok(Pos::body(block + 1, 0))
+}
+
+fn mark_column_boundary(session: &mut Session, block: usize) -> Result<(), CmdError> {
+    let path = document::Path::top(block);
+    if session.doc.para(StoryRef::Body, &path).is_some_and(|para| para.section.is_some()) {
+        return Ok(());
+    }
+    let mut continuation = session.doc.section_mut(block).clone();
+    session.doc.para_mut(StoryRef::Body, &path)?.section = Some(Box::new(continuation.clone()));
+    continuation.start = SectionStart::Continuous;
+    continuation.page_num_start = None;
+    continuation.title_page = false;
+    *session.doc.section_mut(block + 1) = continuation;
     Ok(())
 }
 
@@ -898,6 +960,7 @@ fn after_split(pos: &Pos, split: &Pos, next: &Pos) -> Pos {
     result
 }
 
+mod current;
 mod fit_page;
 
 #[cfg(test)]

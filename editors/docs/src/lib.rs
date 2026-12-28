@@ -40,8 +40,9 @@ pub use skaf_docs_engine::{
         insert::{DropCapState, MAX_TABLE_ROWS, base64_encode, drop_cap_state, selection_is_one_line},
         objects::object_selection,
         page::{
-            MARGIN_PRESETS, MAX_PAGE_SIDE, MIN_PAGE_SIDE, margins_fit, margins_preset_at,
-            page_setup_range, section_index_of_focus,
+            MARGIN_PRESETS, MAX_COLUMN_GAP, MAX_COLUMNS, MAX_PAGE_SIDE, MIN_COLUMN_WIDTH,
+            MIN_PAGE_SIDE, columns_preset, margins_fit, margins_preset_at, page_setup_range,
+            section_index_of_focus, selection_sectionable,
         },
         para::selection_para,
         paste,

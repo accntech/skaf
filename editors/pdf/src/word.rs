@@ -42,6 +42,18 @@ mod watermark;
 use crate::ui::PAGES_WIDTH;
 use skaf_docs::doc::Pos;
 
+fn column_presets() -> [(&'static str, &'static str, serde_json::Value); 5] {
+    use serde_json::json;
+
+    [
+        ("one", "One", json!({"count": 1})),
+        ("two", "Two", json!({"count": 2})),
+        ("three", "Three", json!({"count": 3})),
+        ("left", "Left (narrow left)", json!({"preset": "left"})),
+        ("right", "Right (narrow right)", json!({"preset": "right"})),
+    ]
+}
+
 struct WordSaveTarget {
     path: PathBuf,
     replacement: Option<SaveReplacement>,
@@ -812,9 +824,13 @@ impl Editor {
             t.select_inserted_picture();
         }
         let link_warning = id == "insert.link" && result.get("warning").is_some();
+        let formats_viewed_page =
+            matches!(id, "layout.orientation" | "layout.size" | "layout.margins")
+                && params["apply"] == "page";
         let layout = t.session.layout();
         if !matches!(id, "insert.drawingAt" | "file.properties")
             && !(sidebar_action && matches!(id, "review.ignoreAll" | "review.addToDictionary"))
+            && !formats_viewed_page
             && !toggle_at
             && let Some(caret) = layout.caret_on(&t.session.sel.drag.end, t.session.page_hint)
         {
