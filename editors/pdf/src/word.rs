@@ -12,6 +12,8 @@ mod comments;
 mod crop;
 mod drop_cap;
 mod equation;
+mod exam_choices;
+pub(crate) use exam_choices::ExamChoices;
 mod font_color;
 mod font_size;
 mod fonts;
@@ -118,6 +120,7 @@ pub(crate) enum Action {
     InsertQrCode,
     EditQrCode,
     InsertCheckBox,
+    FormatExamChoices,
     #[cfg(test)]
     Export,
     Page(usize),
@@ -712,6 +715,14 @@ impl Editor {
         let result = match result {
             Ok(value) => value,
             Err(e) => {
+                if id == "para.formatExamChoices"
+                    && let Some(dialog) = self.dialog.as_mut()
+                    && dialog.exam_choices.is_some()
+                {
+                    dialog.error = Some(e.to_string());
+                    cx.notify();
+                    return;
+                }
                 self.word_error(e, cx);
                 return;
             }
@@ -1028,6 +1039,7 @@ impl Editor {
                     cx,
                 );
             }
+            Word(Action::FormatExamChoices) => self.open_exam_choices(w, cx),
             Word(Action::StartSectionOnPage(page)) => self.run_word(
                 "layout.break",
                 serde_json::json!({"beforePage": page}),

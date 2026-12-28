@@ -1,5 +1,6 @@
 //! Registry for paragraph, outline, list, and style commands.
 
+mod exam_choices;
 mod format;
 mod lists;
 mod outline;
@@ -161,6 +162,12 @@ pub fn specs() -> Vec<CommandSpec> {
         .params(r#"{"style": string (supply a style ID or display name), "value"?: bool (enabled by default)}"#),
 
 
+        Command::new("para.previewExamChoices", "Preview answer choice formatting", TOOLS, exam_choices::preview)
+            .params(r#"{"scope"?: "selection"|"all"|"manual", "layout"?: "auto"|"stacked"|"columns", "columns"?: 2|3|4, "only"?: integer}"#).pure(),
+        Command::new("para.formatExamChoices", "Format Answer Choices", TOOLS, exam_choices::apply)
+            .params(r#"{"scope"?: "selection"|"all"|"manual", "layout"?: "auto"|"stacked"|"columns", "columns"?: 2|3|4, "only"?: integer, "revision": string, "selection"?: Selection, "excluded"?: [integer]}"#),
+        Command::new("para.goToExamChoice", "Go to exam question", TOOLS, exam_choices::go_to)
+            .params(r#"{"id": integer, "revision": string}"#).pure(),
         Command::new("para.convertBreaks", "Turn Line Breaks into Paragraph Breaks", TOOLS, convert_breaks)
             .params(BATCH_SCOPE),
         Command::new("para.blankBetween", "Add Empty Paragraphs Between", TOOLS, blank_between)

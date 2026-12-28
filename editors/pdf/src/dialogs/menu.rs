@@ -67,6 +67,11 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::Word(word::Action::InsertCheckBox),
             ),
             (
+                "list",
+                "Format answer choices",
+                Command::Word(word::Action::FormatExamChoices),
+            ),
+            (
                 "drop-cap",
                 "Drop Cap",
                 Command::Word(word::Action::Panel(DocsPanel::DropCap)),
@@ -104,6 +109,7 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::Word(word::Action::InsertQrCode) => "qrcode generate add",
                 Command::Word(word::Action::EditQrCode) => "qrcode change update",
                 Command::Word(word::Action::InsertCheckBox) => "add checkbox checklist field",
+                Command::Word(word::Action::FormatExamChoices) => "exam test quiz multiple choice options tab align layout",
                 Command::Word(word::Action::Panel(word::DocsPanel::DropCap)) => {
                     "enlarge first letter dropped margin"
                 }

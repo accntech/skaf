@@ -24,6 +24,7 @@ pub(super) use print::PrintDefaults;
 pub enum Form {
     ChartData,
     WordStyle(Option<String>),
+    ExamChoices,
     Settings(SettingsSection),
     NewFile,
     Error(String),
@@ -107,6 +108,7 @@ struct WordQrInput {
 pub struct Dialog {
     pub(crate) chart: Option<Box<word::ChartWorksheet>>,
     pub(crate) style: Option<Box<word::StyleDraft>>,
+    pub(crate) exam_choices: Option<word::ExamChoices>,
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
@@ -246,6 +248,11 @@ impl Editor {
         } else {
             None
         };
+        let exam_choices = if matches!(form, Form::ExamChoices) {
+            self.make_exam_choices(w, cx)
+        } else {
+            None
+        };
         let mut qr = None;
         let word_qr = if let Form::WordQrCode { editing } = form {
             let (Some(tab), Some(document)) = (self.words.active, self.word()) else {
@@ -304,6 +311,7 @@ impl Editor {
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
             Form::ChartData => ("Chart data", String::new(), "Apply data", None),
+            Form::ExamChoices => ("Format answer choices", String::new(), "Apply", None),
             Form::WordStyle(id) => (
                 if id.is_some() {
                     "Edit Style"
@@ -523,6 +531,7 @@ impl Editor {
         self.dialog = Some(Dialog {
             chart,
             style,
+            exam_choices,
             field_options: if let Form::Field(i) = &form {
                 self.field_options(*i, None)
             } else {

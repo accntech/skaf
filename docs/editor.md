@@ -94,6 +94,16 @@ Shading covers the full paragraph even if you select only a few words. Choose **
 
 See the [compatibility results](word-processing-results.md) for tested examples and limitations.
 
+### Format answer choices in an exam
+
+Choose **More formatting → Format answer choices**. Use **Whole document**, or select complete questions and choose **Selected questions**. Skaf recognizes groups of two or more choices with consecutive letters starting at A or matching bullets. The labels can be typed or supplied by a Word list. Search by number or words and select a question to preview its choices.
+
+- Choose **Auto** or set a batch layout of **One per line** or **2**, **3**, or **4** columns. Lettered choices read down each column, from left to right. Review the layouts, clear **Include in batch** where needed, and choose **Apply**.
+- To format one question, select it in the list, set **Columns for this question**, and choose **Apply to this question**. Skaf excludes that question from the pending batch so its chosen layout is kept.
+- If Skaf misses a question, select its complete set of answers in the document, open the formatter, and choose **Selected answers**. You can include the numbered question in the selection when the answers have letter labels or bullets. For unlabeled answers, select just the answer paragraphs.
+
+Long choices move to one per line if they cannot fit the chosen columns at the current page width. Word lists keep their list formatting in the one-per-line layout and use text labels in columns. Picture bullets and choices that would change numbering elsewhere stay one per line. Wrapped lines align under the answer text. Use **Go to question** to inspect a skipped item. Each application can be undone in one step.
+
 ### Edit a shared Word copy
 
 1. In **Document tools → Live editing**, choose **Start copy…** and give the new folder a name ending in `.skaflive`. A separate tab opens. Your original stays in its own tab.

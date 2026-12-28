@@ -788,6 +788,15 @@ fn more_menu(
         .item(
             target
                 .command(
+                    "Format answer choices…",
+                    Command::Word(Action::FormatExamChoices),
+                )
+                .icon(menu_icon("list"))
+                .disabled(!enabled),
+        )
+        .item(
+            target
+                .command(
                     "Drop cap…",
                     Command::Word(Action::Panel(DocsPanel::DropCap)),
                 )

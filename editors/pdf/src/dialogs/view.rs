@@ -159,6 +159,7 @@ impl Editor {
                 || suggestion.is_some()
                 || stamped
                 || style_dialog
+                || d.exam_choices.is_some()
                 || d.form.has_qr_preview());
         let header = if let Some(chart) = d.chart.as_deref() {
             chart.dialog.handle(
@@ -204,6 +205,10 @@ impl Editor {
                 enabled = valid;
                 s.flex_1()
                     .child(setup.view(c, compact, preview_layout, window, cx))
+            })
+            .when_some(d.exam_choices.as_ref(), |s, exam| {
+                enabled = exam.changes() > 0;
+                s.child(exam.view(c, viewport, cx))
             })
             .when(!unlocking && !protecting && !stamped && compressed.is_none() && !d.detail.is_empty(), |s| {
                 s.child(::ui::smooth_scroll(
@@ -481,6 +486,8 @@ impl Editor {
         .w_full()
         .max_w(px(if style_dialog {
             330.
+        } else if d.exam_choices.is_some() {
+            900.
         } else if printing && !compact {
             920.
         } else if suggestion.is_some() || matches!(d.form, Form::NewFile) {
@@ -541,8 +548,17 @@ impl Editor {
                     })
                     .when(!printing || (narrow && !inset), |s| s.child(spacer()))
                     .when(!has_close_button, |s| {
+                        let cancel = if d
+                            .exam_choices
+                            .as_ref()
+                            .is_some_and(word::ExamChoices::applied_item)
+                        {
+                            "Close"
+                        } else {
+                            "Cancel"
+                        };
                         s.child(
-                            footer_button("cancel", "Cancel".into(), Command::Dismiss)
+                            footer_button("cancel", cancel.into(), Command::Dismiss)
                                 .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
                                 .outline(),
                         )

@@ -11,6 +11,194 @@ mod notes;
 mod picture;
 mod table;
 
+fn click_exam_control(view: &mut VisualTestContext, id: &'static str) {
+    view.run_until_parked();
+    view.update(|w, cx| w.draw(cx).clear(cx));
+    let at = view.debug_bounds(id).unwrap().center();
+    view.simulate_click(at, Modifiers::default());
+}
+
+#[gpui::test]
+fn exam_formatter_previews_then_applies_in_one_undo_step(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let original = "1. Which amount is right?\na) ₱1\tb) ₱2\tc) ₱3\td) ₱4";
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |editor, cx| {
+            editor.add_word(
+                Default::default(),
+                skaf_docs::doc::Document::from_text(original),
+                w,
+                cx,
+            );
+            editor.dispatch(Command::Word(Action::FormatExamChoices), w, cx);
+        });
+    });
+    click_exam_control(&mut view, "exam-layout-stacked");
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert_eq!(
+            editor
+                .dialog
+                .as_ref()
+                .unwrap()
+                .exam_choices
+                .as_ref()
+                .unwrap()
+                .changes(),
+            1
+        );
+        assert_eq!(
+            editor
+                .word()
+                .unwrap()
+                .session
+                .doc
+                .plain_text(StoryRef::Body),
+            original
+        );
+    });
+    click_exam_control(&mut view, "accept");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let tab = editor.word().unwrap();
+            let text = tab
+                .session
+                .doc
+                .plain_text(StoryRef::Body)
+                .replace('\t', " ");
+            assert_eq!(
+                text,
+                "1. Which amount is right?\na) ₱1\nb) ₱2\nc) ₱3\nd) ₱4"
+            );
+            assert_eq!(tab.session.undo_depth(), 1);
+            assert!(editor.dialog.is_none());
+            editor.dispatch(Command::Undo, w, cx);
+            assert_eq!(
+                editor
+                    .word()
+                    .unwrap()
+                    .session
+                    .doc
+                    .plain_text(StoryRef::Body),
+                original
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn exam_formatter_can_find_and_format_only_one_question(cx: &mut TestAppContext) {
+    use skaf_docs::doc::Document;
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let original =
+        "1. First question?\na) 1\tb) 2\tc) 3\td) 4\n2. Second question?\na) A\nb) B\nc) C\nd) D";
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            e.add_word(Default::default(), Document::from_text(original), w, cx);
+            e.dispatch(Command::Word(Action::FormatExamChoices), w, cx);
+        });
+    });
+    click_exam_control(&mut view, "exam-question-search");
+    view.simulate_input("2");
+    click_exam_control(&mut view, "exam-item-layout-three");
+    view.update(|_, cx| {
+        assert_eq!(
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session
+                .doc
+                .plain_text(StoryRef::Body),
+            original
+        );
+    });
+    click_exam_control(&mut view, "exam-apply-question");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let tab = e.word().unwrap();
+        let expected = "1. First question?\na) 1\tb) 2\tc) 3\td) 4\n2. Second question?\na) A\tb) B\tc) C\nd) D";
+        assert_eq!(tab.session.doc.plain_text(StoryRef::Body), expected);
+        assert_eq!(tab.session.undo_depth(), 1);
+        let formatter = e.dialog.as_ref().unwrap().exam_choices.as_ref().unwrap();
+        assert!(formatter.applied_item());
+        assert_eq!(formatter.changes(), 1);
+    });
+    click_exam_control(&mut view, "accept");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let content = e.word().unwrap().session.doc.plain_text(StoryRef::Body);
+        assert!(content.ends_with("a) A\tb) B\tc) C\nd) D"));
+    });
+}
+
+#[gpui::test]
+fn exam_formatter_can_format_selected_answers_with_an_unrecognized_stem(cx: &mut TestAppContext) {
+    use skaf_docs::{
+        Selection,
+        doc::{Document, Pos},
+    };
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let original = "Read the scenario and choose the best result.\na) 1\nb) 2\nc) 3\nd) 4\ne) 5\nNext section.";
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            e.add_word(Default::default(), Document::from_text(original), w, cx);
+            e.word_mut()
+                .unwrap()
+                .session
+                .set_selection(Selection::new(Pos::body(1, 0), Pos::body(5, "e) 5".len())));
+            e.dispatch(Command::Word(Action::FormatExamChoices), w, cx);
+        });
+    });
+    click_exam_control(&mut view, "exam-scope-manual");
+    click_exam_control(&mut view, "exam-layout-two");
+    click_exam_control(&mut view, "accept");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let tab = e.word().unwrap();
+        assert_eq!(
+            tab.session.doc.plain_text(StoryRef::Body),
+            "Read the scenario and choose the best result.\na) 1\tb) 2\nc) 3\td) 4\ne) 5\nNext section."
+        );
+        assert!(e.dialog.is_none());
+    });
+}
+
+#[gpui::test]
+fn exam_formatter_reflows_a_selected_question_and_its_stacked_answers(cx: &mut TestAppContext) {
+    use skaf_docs::{
+        Selection,
+        doc::{Document, Pos},
+    };
+
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let original = "16. Which amount applies?\na) 78,000\nb) 73,000\nc) 90,000\nd) 81,000  \n17. Next question?";
+    view.update(|w, cx| {
+        w.activate_window();
+        editor.update(cx, |e, cx| {
+            e.add_word(Default::default(), Document::from_text(original), w, cx);
+            let range = Selection::new(Pos::body(0, 0), Pos::body(4, "d) 81,000".len()));
+            e.word_mut().unwrap().session.set_selection(range);
+            e.dispatch(Command::Word(Action::FormatExamChoices), w, cx);
+        });
+    });
+    click_exam_control(&mut view, "exam-scope-manual");
+    click_exam_control(&mut view, "exam-layout-two");
+    click_exam_control(&mut view, "accept");
+    view.update(|_, cx| {
+        let e = editor.read(cx);
+        let tab = e.word().unwrap();
+        assert_eq!(tab.session.doc.plain_text(StoryRef::Body),
+            "16. Which amount applies?\na) 78,000\tb) 73,000\nc) 90,000\td) 81,000  \n17. Next question?");
+        assert!(e.dialog.is_none());
+    });
+}
+
 #[gpui::test]
 fn word_properties_author_edits_and_saves_document_metadata(cx: &mut TestAppContext) {
     use skaf_docs::Storage;

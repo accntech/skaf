@@ -37,6 +37,7 @@ impl Editor {
         }
         match form {
             Form::ChartData => return self.accept_chart_worksheet(w, cx),
+            Form::ExamChoices => return self.accept_exam_choices(w, cx),
             Form::WordStyle(id) => return self.accept_word_style(id.as_deref(), &text, w, cx),
             Form::Settings(_) => {
                 self.save_settings(w, cx);
