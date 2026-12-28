@@ -261,13 +261,22 @@ impl Editor {
             } else {
                 rgb(color)
             };
-            let body = col().children(items.into_iter().map(|mut item| {
-                if item.1 == "Protect PDF" && doc.security_summary().is_some() {
-                    item = ("lock-open", "Remove protection", Unprotect);
+            let has_password = doc.security_summary().is_some();
+            let mut entries = Vec::with_capacity(items.len() + usize::from(has_password));
+            for mut item in items {
+                let is_protect = matches!(item.2, Ask(Form::Protect));
+                if is_protect && has_password {
+                    item = ("lock-keyhole", "Change password", Ask(Form::Protect));
                 }
                 if self.grid && item.1 == "Organize pages" {
                     item = ("book-open", "Return to reader", Grid);
                 }
+                entries.push(item);
+                if is_protect && has_password {
+                    entries.push(("lock-open", "Remove password", Unprotect));
+                }
+            }
+            let body = col().children(entries.into_iter().map(|item| {
                 let is_panel = matches!(item.2, TogglePanel(_));
                 self.entry(item, color, cx)
                     .reveal_on_focus(&self.tools_scroll)

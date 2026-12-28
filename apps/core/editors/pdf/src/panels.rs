@@ -100,11 +100,15 @@ pub fn tools() -> Vec<(&'static str, u32, Vec<Item>)> {
             0xc56c27,
             vec![
                 ("compress-pdf", "Compress PDF", Compress),
-                ("lock-keyhole", "Protect PDF", Ask(Form::Protect)),
                 ("layers", "Layers", TogglePanel(Panel::Layers)),
                 ("paperclip", "Attachments", TogglePanel(Panel::Files)),
                 ("info", "Document info", TogglePanel(Panel::Properties)),
             ],
+        ),
+        (
+            "Security",
+            0x546474,
+            vec![("lock-keyhole", "Set password", Ask(Form::Protect))],
         ),
     ]
 }
@@ -187,7 +191,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
             ("layers-2", "Save flattened copy…", StaticCopy),
             ("folder-open", "Show last output in Finder", RevealOutput),
-            ("lock-keyhole", "Remove protection", Unprotect),
+            ("lock-open", "Remove password", Unprotect),
             tool_item(Tool::EditText, "Edit existing text"),
             artwork_tool(),
             tool_item(Tool::Move, "Move components"),

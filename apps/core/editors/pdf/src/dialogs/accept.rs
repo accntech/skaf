@@ -11,6 +11,60 @@ impl Editor {
         let Some(d) = self.dialog.as_ref() else {
             return Ok(());
         };
+        if let Form::ProtectWord(id) | Form::RemoveWordPassword(id) = d.form {
+            ensure!(
+                self.words.active == Some(id),
+                "Switch back to this document to manage its password."
+            );
+            let password = if matches!(d.form, Form::ProtectWord(_)) {
+                let input = d.input.as_ref().context("Enter the opening password.")?;
+                let confirmation = d
+                    .password_confirmation
+                    .as_ref()
+                    .context("Confirm the opening password.")?;
+                let password = skaf_docs::Password::new(&input.read(cx).value());
+                ensure!(!password.is_empty(), "Enter an opening password.");
+                if password.as_str() != confirmation.read(cx).value().as_str() {
+                    confirmation.focus_handle(cx).focus(w, cx);
+                    anyhow::bail!("The passwords don't match.");
+                }
+                Some(password)
+            } else {
+                None
+            };
+            let tab = self
+                .words
+                .tabs
+                .get_mut(&id)
+                .context("The document was closed.")?;
+            tab.check_can_manage_password()?;
+            let message = if let Some(password) = password {
+                let changing = tab.storage.is_encrypted();
+                tab.storage.set_open_password(password)?;
+                if changing {
+                    "Password changed. Save the document to apply it."
+                } else {
+                    "Password set. Save the document to apply it."
+                }
+            } else {
+                tab.storage.remove_open_password()?;
+                "Password removed. Save the document to apply the change."
+            };
+            tab.session.note_password_change();
+            self.close_dialog(w, cx);
+            self.message(message, cx);
+            return Ok(());
+        }
+        if let Form::UnlockWord(path) = &d.form {
+            if self.opening {
+                return Ok(());
+            }
+            let input = d.input.clone().context("Open the Word password dialog.")?;
+            let password = skaf_docs::Password::new(&input.read(cx).value());
+            ensure!(!password.is_empty(), "Enter the document password.");
+            self.unlock_word(path.clone(), input, password, w, cx);
+            return Ok(());
+        }
         let text = d
             .input
             .as_ref()
@@ -158,6 +212,17 @@ impl Editor {
             }
             Form::Compressed(data, _) => self.export("compressed.pdf".into(), data, w, cx),
             Form::Protect => {
+                let confirmation = d
+                    .password_confirmation
+                    .as_ref()
+                    .context("Confirm the opening password.")?;
+                if text != confirmation.read(cx).value().as_str() {
+                    confirmation.focus_handle(cx).focus(w, cx);
+                    anyhow::bail!("The passwords don't match.");
+                }
+                let changing = self
+                    .doc()
+                    .is_some_and(|doc| doc.security_summary().is_some());
                 self.edit(
                     Edit::Protect(Protection {
                         open_password: Some(text),
@@ -165,7 +230,21 @@ impl Editor {
                     }),
                     cx,
                 )?;
-                self.message("Password added. Save to apply.", cx);
+                self.message(
+                    if changing {
+                        "Password changed. Save the document to apply it."
+                    } else {
+                        "Password set. Save the document to apply it."
+                    },
+                    cx,
+                );
+            }
+            Form::RemovePdfPassword => {
+                self.edit(Edit::RemoveProtection, cx)?;
+                self.message(
+                    "Password removed. Save the document to apply the change.",
+                    cx,
+                );
             }
             Form::Unlock(path) => {
                 let id = self.session.open(
@@ -177,6 +256,9 @@ impl Editor {
                 self.restore_tab_pin(OpenDocument::Pdf(id));
                 self.switch(Some(id), cx);
                 self.prefs.remember(&path);
+            }
+            Form::UnlockWord(_) | Form::ProtectWord(_) | Form::RemoveWordPassword(_) => {
+                return Ok(());
             }
             Form::Documents => {
                 if let Some(entry) = d.documents.get(d.selected) {
@@ -196,5 +278,49 @@ impl Editor {
         }
         self.dispatch(Command::Dismiss, w, cx);
         Ok(())
+    }
+
+    fn unlock_word(
+        &mut self,
+        path: PathBuf,
+        field: Entity<InputState>,
+        password: skaf_docs::Password,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.opening = true;
+        if let Some(dialog) = self.dialog.as_mut() {
+            dialog.error = None;
+        }
+        field.update(cx, |input, cx| input.set_value("", w, cx));
+        let source = path.clone();
+        let job = cx.background_spawn(async move {
+            skaf_docs::Storage::open_encrypted_docx(&source, input::read(&source)?, password)
+        });
+        cx.spawn_in(w, async move |this, cx| {
+            let result = job.await;
+            let _ = cx.update(|w, cx| {
+                this.update(cx, |this, cx| {
+                    this.opening = false;
+                    let current = this
+                        .dialog
+                        .as_mut()
+                        .filter(|dialog| dialog.input.as_ref() == Some(&field));
+                    if let Some(dialog) = current {
+                        match result {
+                            Ok((storage, doc)) => {
+                                this.close_dialog(w, cx);
+                                this.add_word(storage, doc, w, cx);
+                                this.prefs.remember(&path);
+                            }
+                            Err(error) => dialog.error = Some(error.to_string()),
+                        }
+                    }
+                    this.open_next(w, cx);
+                    cx.notify();
+                })
+            });
+        })
+        .detach();
     }
 }

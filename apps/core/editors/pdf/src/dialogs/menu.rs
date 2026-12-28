@@ -12,6 +12,16 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
         }
         commands.extend([
             (
+                "lock-keyhole",
+                "Set password",
+                Command::Word(word::Action::Protect),
+            ),
+            (
+                "lock-open",
+                "Remove password",
+                Command::Word(word::Action::RemovePassword),
+            ),
+            (
                 "grid-2x2",
                 "Insert shapes",
                 Command::Word(word::Action::Panel(DocsPanel::Shapes)),
@@ -114,8 +124,14 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                     "enlarge first letter dropped margin"
                 }
                 Command::TogglePanel(Panel::Properties) => "properties metadata author title",
-                Command::Ask(Form::Protect) => "password encrypt security",
-                Command::Unprotect => "remove password unlock decrypt security",
+                Command::Ask(Form::Protect) => "change protect pdf opening password encrypt security",
+                Command::Word(word::Action::Protect) => {
+                    "change protect opening password word docx encrypt security"
+                }
+                Command::Word(word::Action::RemovePassword) => {
+                    "unprotect opening password word docx decrypt security"
+                }
+                Command::Unprotect => "remove protection unlock decrypt security",
                 Command::Ask(Form::Settings(SettingsSection::Appearance)) => {
                     "theme customize colors dark light accent contrast"
                 }

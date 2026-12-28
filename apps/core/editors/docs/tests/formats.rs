@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use serde_json::json;
 use skaf_docs::{
-    Session, Storage,
+    Password, Session, Storage, WordOpen,
     doc::{Document, StoryRef},
 };
 use skaf_docs_engine::io;
@@ -138,7 +138,7 @@ fn explicit_edit_and_write_restrictions_prevent_pdf_export() -> Result<()> {
 }
 
 #[test]
-fn encrypted_inputs_offer_no_write_or_export_path() -> Result<()> {
+fn encrypted_inputs_require_explicit_password_access() -> Result<()> {
     let folder = tempfile::tempdir()?;
     let doc = document()?;
     for ext in ["docx", "docm", "dotx", "dotm", "odt", "ott"] {
@@ -162,6 +162,173 @@ fn encrypted_inputs_offer_no_write_or_export_path() -> Result<()> {
         );
         assert_eq!(fs::read(path)?, bytes);
     }
+    Ok(())
+}
+
+#[test]
+fn encrypted_docx_can_be_edited_and_saved_with_its_password() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("encrypted.docx");
+    let copy = folder.path().join("edited.docx");
+    let password = || Password::new("fixture-password");
+    let bytes = docx::encrypt(&pack("encrypted.docx")?, password().as_str())?;
+    fs::write(&path, &bytes)?;
+    assert!(matches!(
+        Storage::open_for_editor(&path, bytes.clone())?,
+        WordOpen::PasswordRequired
+    ));
+    let wrong = Storage::open_encrypted_docx(&path, bytes.clone(), Password::new("wrong"))
+        .err()
+        .context("opened with an incorrect password")?;
+    assert!(matches!(
+        wrong.downcast_ref::<docx::DocxError>(),
+        Some(docx::DocxError::WrongPassword)
+    ));
+    let (mut storage, doc) = Storage::open_encrypted_docx(&path, bytes.clone(), password())?;
+    assert!(storage.is_encrypted());
+    assert!(!storage.read_only());
+    let mut session = Session::new(doc);
+    session.run("caret.docEnd", &json!({}))?;
+    session.run("text.insert", &json!({"text": " edited"}))?;
+    storage.save(&copy, &session.doc, true)?;
+    assert_eq!(fs::read(&path)?, bytes);
+    let saved = fs::read(&copy)?;
+    assert!(docx::is_encrypted(&saved));
+    assert!(matches!(
+        Storage::open_for_editor(&copy, saved.clone())?,
+        WordOpen::PasswordRequired
+    ));
+    let (mut reopened, doc) = Storage::open_encrypted_docx(&copy, saved, password())?;
+    assert_eq!(doc.plain_text(StoryRef::Body), format!("{TEXT} edited"));
+    assert!(reopened.can_overwrite());
+    reopened.save(&copy, &document()?, true)?;
+    let (_, doc) = Storage::open_encrypted_docx(&copy, fs::read(&copy)?, password())?;
+    assert_eq!(doc.plain_text(StoryRef::Body), TEXT);
+    Ok(())
+}
+
+#[test]
+fn a_clean_docx_saves_the_new_opening_password() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("document.docx");
+    let bytes = pack("document.docx")?;
+    fs::write(&path, &bytes)?;
+    let (mut storage, doc) = Storage::open(&path, bytes.clone())?;
+    assert!(storage.can_overwrite());
+    assert!(storage.set_open_password(Password::new("")).is_err());
+    assert!(!storage.password_pending());
+    storage.set_open_password(Password::new("fixture-password"))?;
+    assert!(storage.password_pending());
+    assert_eq!(fs::read(&path)?, bytes);
+
+    storage.save(&path, &doc, false)?;
+    assert!(!storage.password_pending());
+    let encrypted = fs::read(&path)?;
+    assert!(docx::is_encrypted(&encrypted));
+    let (_, reopened) =
+        Storage::open_encrypted_docx(&path, encrypted, Password::new("fixture-password"))?;
+    assert_eq!(reopened.plain_text(StoryRef::Body), TEXT);
+    Ok(())
+}
+
+#[test]
+fn a_password_requires_a_docx_destination_and_survives_a_failed_save() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let source = folder.path().join("template.dotx");
+    let template_copy = folder.path().join("template copy.dotx");
+    let document_copy = folder.path().join("template copy.docx");
+    let bytes = pack("template.dotx")?;
+    fs::write(&source, &bytes)?;
+    let (mut storage, doc) = Storage::open(&source, bytes.clone())?;
+    storage.set_open_password(Password::new("fixture-password"))?;
+    assert_eq!(storage.suggested_name(), "template copy.docx");
+
+    let error = storage.save(&template_copy, &doc, false).unwrap_err();
+    assert!(error.to_string().contains("Choose .docx"));
+    assert!(storage.password_pending());
+    assert!(!template_copy.exists());
+    assert_eq!(fs::read(source)?, bytes);
+    storage.save(&document_copy, &doc, false)?;
+    assert!(!storage.password_pending());
+    assert!(docx::is_encrypted(&fs::read(document_copy)?));
+    Ok(())
+}
+
+#[test]
+fn changing_the_opening_password_replaces_it_on_save() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("encrypted.docx");
+    let old_password = || Password::new("fixture-password");
+    let new_password = || Password::new("updated-fixture-password");
+    let original = docx::encrypt(&pack("encrypted.docx")?, old_password().as_str())?;
+    fs::write(&path, &original)?;
+    let (mut storage, doc) = Storage::open_encrypted_docx(&path, original.clone(), old_password())?;
+
+    storage.set_open_password(new_password())?;
+    assert!(storage.password_pending() && storage.is_encrypted());
+    let before_save = fs::read(&path)?;
+    assert_eq!(before_save, original);
+    Storage::open_encrypted_docx(&path, before_save, old_password())?;
+
+    storage.save(&path, &doc, false)?;
+    assert!(!storage.password_pending());
+    let after_save = fs::read(&path)?;
+    let failure = Storage::open_encrypted_docx(&path, after_save.clone(), old_password())
+        .err()
+        .context("the old password still opened the document")?;
+    assert!(matches!(
+        failure.downcast_ref::<docx::DocxError>(),
+        Some(docx::DocxError::WrongPassword)
+    ));
+    let (_, reopened) = Storage::open_encrypted_docx(&path, after_save, new_password())?;
+    assert_eq!(reopened.plain_text(StoryRef::Body), TEXT);
+    Ok(())
+}
+
+#[test]
+fn removing_the_opening_password_waits_for_a_successful_save() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let path = folder.path().join("encrypted.docx");
+    let occupied = folder.path().join("occupied.docx");
+    let copy = folder.path().join("unprotected.docx");
+    let password = Password::new("fixture-password");
+    let original = docx::encrypt(&pack("encrypted.docx")?, password.as_str())?;
+    fs::write(&path, &original)?;
+    fs::write(&occupied, b"existing file")?;
+    let (mut storage, doc) = Storage::open_encrypted_docx(&path, original.clone(), password)?;
+
+    storage.remove_open_password()?;
+    assert!(storage.password_pending());
+    assert!(!storage.can_start_live_editing());
+    assert!(storage.save(&occupied, &doc, false).is_err());
+    assert!(storage.password_pending());
+    assert!(!storage.can_start_live_editing());
+    assert_eq!(fs::read(occupied)?, b"existing file");
+    assert_eq!(fs::read(&path)?, original);
+
+    storage.save(&copy, &doc, false)?;
+    assert!(!storage.password_pending() && !storage.is_encrypted());
+    assert!(storage.can_start_live_editing());
+    let (_, reopened) = Storage::open(&copy, fs::read(&copy)?)?;
+    assert_eq!(reopened.plain_text(StoryRef::Body), TEXT);
+    assert_eq!(fs::read(path)?, original);
+    Ok(())
+}
+
+#[test]
+fn opening_an_encrypted_package_applies_inner_editing_restrictions() -> Result<()> {
+    let mut doc = document()?;
+    doc.settings.protection = Some("readOnly".into());
+    let plain = io::save_bytes("restricted.docx", &doc).map_err(anyhow::Error::msg)?;
+    let password = Password::new("fixture-password");
+    let encrypted = docx::encrypt(&plain, password.as_str())?;
+    let path = Path::new("restricted.docx");
+    let (mut storage, doc) = Storage::open_encrypted_docx(path, encrypted, password)?;
+    assert!(storage.read_only());
+    assert!(storage.set_open_password(Password::new("another")).is_err());
+    assert!(storage.remove_open_password().is_err());
+    assert!(storage.editable_source().is_none());
+    assert!(storage.pdf_bytes(&doc).is_err());
     Ok(())
 }
 

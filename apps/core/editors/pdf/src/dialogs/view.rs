@@ -14,10 +14,16 @@ impl Editor {
         let c = self.colors();
         let palette = d.form.is_menu();
         let documents = matches!(d.form, Form::Documents);
-        let unlocking = matches!(d.form, Form::Unlock(_));
+        let unlocking = d.form.unlock_path().is_some();
         let printing = d.print.is_some();
         let page_export = matches!(&d.form, Form::Output(form) if form.has_page_export());
         let protecting = matches!(d.form, Form::Protect);
+        let protecting_word = matches!(d.form, Form::ProtectWord(_));
+        let removing_password = matches!(
+            d.form,
+            Form::RemovePdfPassword | Form::RemoveWordPassword(_)
+        );
+        let password_dialog = unlocking || protecting || protecting_word || removing_password;
         let stamped = d.stamp.is_some();
         let style_dialog = d.style.is_some();
         let compressed = match &d.form {
@@ -73,6 +79,34 @@ impl Editor {
         };
         let inset = preview_layout == print::PreviewLayout::Inset;
         let title = || dialog::title(d.title.clone());
+        let password_header =
+            |symbol: &'static str, subtitle: Option<SharedString>, danger: bool| {
+                let badge = if danger {
+                    row()
+                        .size(px(44.))
+                        .flex_none()
+                        .justify_center()
+                        .squircle(px(11.), c.danger.alpha(if c.dark { 0.2 } else { 0.1 }))
+                        .child(::ui::icon(symbol, 22.).text_color(c.danger))
+                } else {
+                    row()
+                        .size(px(44.))
+                        .flex_none()
+                        .justify_center()
+                        .squircle_frame(px(11.), c.footer, c.line)
+                        .child(::ui::icon(symbol, 22.).text_color(c.accent))
+                };
+                row().flex_none().gap(px(12.)).child(badge).child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(2.))
+                        .child(title())
+                        .when_some(subtitle, |s, name| {
+                            s.child(document_name(name).text_color(c.muted))
+                        }),
+                )
+            };
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
                 self.doc()
@@ -85,19 +119,32 @@ impl Editor {
                 inset,
                 cx,
             )
-        } else if let Form::Unlock(path) = &d.form {
-            row()
-                .flex_none()
-                .gap(px(12.))
-                .child(::ui::icon("file-lock", 48.).text_color(c.accent))
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .gap(px(2.))
-                        .child(title())
-                        .child(document_name(document::name(path).into()).text_color(c.muted)),
-                )
+        } else if let Some(path) = d.form.unlock_path() {
+            password_header("lock", Some(document::name(path).into()), false)
+        } else if protecting {
+            password_header(
+                "lock-keyhole",
+                self.doc().map(|doc| doc.name.clone().into()),
+                false,
+            )
+        } else if let Form::ProtectWord(id) = d.form {
+            password_header(
+                "lock-keyhole",
+                self.words.tabs.get(&id).map(|tab| tab.name.clone().into()),
+                false,
+            )
+        } else if let Form::RemovePdfPassword = d.form {
+            password_header(
+                "lock-open",
+                self.doc().map(|doc| doc.name.clone().into()),
+                true,
+            )
+        } else if let Form::RemoveWordPassword(id) = d.form {
+            password_header(
+                "lock-open",
+                self.words.tabs.get(&id).map(|tab| tab.name.clone().into()),
+                true,
+            )
         } else if let Form::Output(form) = &d.form
             && let Some(summary) = self.image_export_summary(form)
         {
@@ -131,15 +178,18 @@ impl Editor {
                 .when(
                     matches!(
                         d.form,
-                        Form::New(_)
-                            | Form::Unlock(_)
-                            | Form::NumberPages
-                            | Form::Watermark
-                            | Form::Output(_)
-                    ) || d.form.has_qr_preview(),
+                        Form::New(_) | Form::NumberPages | Form::Watermark | Form::Output(_)
+                    ) || unlocking
+                        || protecting
+                        || protecting_word
+                        || d.form.has_qr_preview(),
                     |s| {
                         s.mt(px(8.))
-                            .max_h(px(if unlocking { 48. } else { 32. }))
+                            .max_h(px(if unlocking || protecting || protecting_word {
+                                48.
+                            } else {
+                                32.
+                            }))
                             .text_size(px(12.))
                             .line_height(px(16.))
                     },
@@ -210,7 +260,14 @@ impl Editor {
                 enabled = exam.changes() > 0;
                 s.child(exam.view(c, viewport, cx))
             })
-            .when(!unlocking && !protecting && !stamped && compressed.is_none() && !d.detail.is_empty(), |s| {
+            .when(
+                !unlocking
+                    && !protecting
+                    && !protecting_word
+                    && !stamped
+                    && compressed.is_none()
+                    && !d.detail.is_empty(),
+                |s| {
                 s.child(::ui::smooth_scroll(
                     div()
                         .id("dialog-detail")
@@ -245,6 +302,63 @@ impl Editor {
                 if let Some(style) = &d.style {
                     enabled = style.ready(i, cx);
                     return s.child(style.view(i, c, cx));
+                }
+                if let Some(confirmation) = &d.password_confirmation {
+                    let (score, strength_label) = password_strength(&i.read(cx).value());
+                    let password_field = |field, label| {
+                        col()
+                            .gap(px(6.))
+                            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(label))
+                            .child(
+                                ::ui::field(field, d.error.is_some(), |input| {
+                                    ::ui::input_height(input.aria_label(label).mask_toggle(), px(32.))
+                                })
+                                .m(px(-::ui::FIELD_GUTTER)),
+                            )
+                    };
+                    let strength = row()
+                        .gap(px(8.))
+                        .mt(px(2.))
+                        .child(row().flex_1().gap(px(4.)).children((0..4).map(|index| {
+                            div()
+                                .flex_1()
+                                .h(px(3.))
+                                .rounded(px(2.))
+                                .bg(if index < score { c.accent } else { c.line })
+                        })))
+                        .child(
+                            div()
+                                .flex_none()
+                                .text_size(px(11.5))
+                                .text_color(c.muted)
+                                .child(strength_label),
+                        );
+                    let hint = row()
+                        .items_start()
+                        .gap(px(7.))
+                        .mt(px(2.))
+                        .text_size(px(12.))
+                        .line_height(px(17.))
+                        .text_color(c.muted)
+                        .child(::ui::icon("info", 14.).mt(px(1.5)).text_color(c.muted))
+                        .child(
+                            div().flex_1().min_w_0().child(format!(
+                                "Takes effect when you save the {}. Passwords are case-sensitive and cannot be recovered if lost.",
+                                if protecting { "PDF" } else { "DOCX" },
+                            )),
+                        );
+                    return s.child(
+                        col()
+                            .mt(px(16.))
+                            .gap(px(12.))
+                            .child(password_field(i, "New password").child(strength))
+                            .child(
+                                password_field(confirmation, "Confirm password")
+                                    .debug_selector(|| "word-password-confirmation".into()),
+                            )
+                            .children(validation.take())
+                            .child(hint),
+                    );
                 }
                 if documents {
                     let close = button("dismiss", "Close document search", Command::Dismiss, cx)
@@ -281,23 +395,16 @@ impl Editor {
                         .build()
                 } else {
                     ::ui::field(i, d.error.is_some(), |input| {
-                        if protecting {
-                            ::ui::input_height(input.aria_label("Password to open the PDF").mask_toggle(), px(32.))
-                        } else {
-                            input
-                                .when(matches!(d.form, Form::Commands), |input| input.text_size(::ui::SEARCH_TEXT_SIZE))
-                                .when(unlocking, |input| input.mask_toggle())
-                                .when(!d.detail.is_empty(), |input| input.aria_label(d.detail.clone()))
-                        }
+                        input
+                            .when(matches!(d.form, Form::Commands), |input| {
+                                input.text_size(::ui::SEARCH_TEXT_SIZE)
+                            })
+                            .when(unlocking, |input| input.mask_toggle())
+                            .when(!d.detail.is_empty(), |input| {
+                                input.aria_label(d.detail.clone())
+                            })
                     })
                 };
-                if protecting {
-                    return s.child(col().flex_none().mt(px(20.)).gap(px(8.))
-                        .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Open password"))
-                        .child(field.m(px(-::ui::FIELD_GUTTER)))
-                        .child(div().text_size(px(12.)).line_height(px(17.)).text_color(c.muted)
-                            .child("The password is required to open this PDF. Save the document to apply protection.")));
-                }
                 if unlocking {
                     return s.child(
                         col()
@@ -492,6 +599,8 @@ impl Editor {
             920.
         } else if suggestion.is_some() || matches!(d.form, Form::NewFile) {
             416.
+        } else if password_dialog {
+            448.
         } else if d.settings.is_some() {
             892.
         } else {
@@ -563,12 +672,16 @@ impl Editor {
                                 .outline(),
                         )
                     })
-                    .child(
-                        footer_button("accept", action, Command::Accept)
+                    .child({
+                        let accept = footer_button("accept", action, Command::Accept)
                             .enabled(enabled)
-                            .track_focus(&d.submit)
-                            .primary(),
-                    ),
+                            .track_focus(&d.submit);
+                        if removing_password {
+                            accept.danger()
+                        } else {
+                            accept.primary()
+                        }
+                    }),
             )
         })
         .when_some(d.chart.as_deref(), |card, chart| {
@@ -605,5 +718,47 @@ impl Editor {
             .when(self.dialog.is_none(), |s| {
                 s.child(div().absolute().inset_0().occlude())
             })
+    }
+}
+
+fn password_strength(password: &str) -> (usize, &'static str) {
+    if password.is_empty() {
+        return (0, "Enter a password");
+    }
+    let mut score = 0;
+    if password.chars().count() >= 6 {
+        score += 1;
+    }
+    if password.chars().count() >= 10 {
+        score += 1;
+    }
+    if password.chars().any(char::is_uppercase) && password.chars().any(char::is_lowercase) {
+        score += 1;
+    }
+    if password.chars().any(char::is_numeric) && password.chars().any(|ch| !ch.is_alphanumeric()) {
+        score += 1;
+    }
+    let label = match score {
+        0 => "Too short",
+        1 => "Weak",
+        2 => "Fair",
+        3 => "Good",
+        _ => "Strong",
+    };
+    (score, label)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::password_strength;
+
+    #[test]
+    fn password_strength_scores_progressive_complexity() {
+        assert_eq!(password_strength(""), (0, "Enter a password"));
+        assert_eq!(password_strength("abc"), (0, "Too short"));
+        assert_eq!(password_strength("abcdef"), (1, "Weak"));
+        assert_eq!(password_strength("abcdefghij"), (2, "Fair"));
+        assert_eq!(password_strength("Abcdefghij"), (3, "Good"));
+        assert_eq!(password_strength("SkafDocs#2026"), (4, "Strong"));
     }
 }

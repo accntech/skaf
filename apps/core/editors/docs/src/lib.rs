@@ -35,7 +35,7 @@ pub use equation::{
 };
 pub use font_store::math::glyph_bounds;
 pub use skaf_docs_engine::{
-    CellRange, CmdError, PAPER_SIZES, Selection, Session,
+    CellRange, CmdError, PAPER_SIZES, Password, Selection, Session,
     cmd::{
         insert::{
             DropCapState, MAX_TABLE_ROWS, base64_encode, drop_cap_state, selected_qr_text,

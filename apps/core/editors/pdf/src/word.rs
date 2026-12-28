@@ -121,6 +121,8 @@ pub(crate) enum Action {
     EditQrCode,
     InsertCheckBox,
     FormatExamChoices,
+    Protect,
+    RemovePassword,
     #[cfg(test)]
     Export,
     Page(usize),
@@ -230,6 +232,15 @@ pub(crate) struct WordTab {
 }
 
 impl WordTab {
+    pub(crate) fn check_can_manage_password(&self) -> Result<()> {
+        ensure!(
+            self.live.is_none(),
+            "Leave live editing before changing the opening password."
+        );
+        ensure!(!self.storage.read_only(), "This document is read-only.");
+        Ok(())
+    }
+
     fn save_directory(&self) -> PathBuf {
         self.storage
             .path()
@@ -1051,6 +1062,21 @@ impl Editor {
                 );
             }
             Word(Action::FormatExamChoices) => self.open_exam_choices(w, cx),
+            Word(Action::Protect | Action::RemovePassword) => {
+                let tab = self.word().context("Open a Word document first.")?;
+                tab.check_can_manage_password()?;
+                let id = self.words.active.context("No Word document")?;
+                let form = if matches!(cmd, Word(Action::RemovePassword)) {
+                    ensure!(
+                        tab.storage.is_encrypted(),
+                        "This document has no opening password."
+                    );
+                    Form::RemoveWordPassword(id)
+                } else {
+                    Form::ProtectWord(id)
+                };
+                self.show(form, w, cx);
+            }
             Word(Action::StartSectionOnPage(page)) => self.run_word(
                 "layout.break",
                 serde_json::json!({"beforePage": page}),
@@ -1300,7 +1326,7 @@ impl Editor {
             };
             return self.finish_word_save(id, target, false, close, w, cx);
         }
-        let revision = tab.session.rev();
+        let revision = (tab.session.rev(), tab.session.password_rev());
         let dir = tab.save_directory();
         let name = if export {
             Path::new(&tab.name)
@@ -1338,7 +1364,9 @@ impl Editor {
                             if export {
                                 ext.eq_ignore_ascii_case("pdf")
                             } else {
-                                ext.eq_ignore_ascii_case("docx") || ext.eq_ignore_ascii_case("dotx")
+                                ext.eq_ignore_ascii_case("docx")
+                                    || (!this.words.tabs[&id].storage.is_encrypted()
+                                        && ext.eq_ignore_ascii_case("dotx"))
                             }
                         });
                         let replacement =
@@ -1401,12 +1429,12 @@ impl Editor {
         }
     }
 
-    fn check_word_save_revision(&self, id: WordId, revision: u64) -> Result<()> {
+    fn check_word_save_revision(&self, id: WordId, revision: (u64, u64)) -> Result<()> {
         ensure!(
             self.words
                 .tabs
                 .get(&id)
-                .is_some_and(|t| t.session.rev() == revision),
+                .is_some_and(|t| (t.session.rev(), t.session.password_rev()) == revision),
             WordSavePreflight("This document changed. Save it again.")
         );
         Ok(())

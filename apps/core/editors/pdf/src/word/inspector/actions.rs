@@ -52,6 +52,25 @@ impl Editor {
                 label,
             )
         };
+        let can_manage_password = tab.check_can_manage_password().is_ok();
+        let has_password = tab.storage.is_encrypted();
+        let password_label = if has_password {
+            "Change password"
+        } else {
+            "Set password"
+        };
+        let password_action = |id, label, symbol, action| {
+            crate::ui::button(id, label, Command::Word(action), cx)
+                .enabled(can_manage_password)
+                .reveal_on_focus(&tab.inspector_scroll)
+                .w_full()
+                .h(px(32.))
+                .px(px(4.))
+                .gap(px(5.))
+                .justify_start()
+                .child(::ui::icon(symbol, 16.).text_color(tint(0x546474)))
+                .child(div().flex_1().min_w_0().truncate().child(label))
+        };
         let picture = action_button(
             "word-insert-picture",
             "Picture",
@@ -145,6 +164,25 @@ impl Editor {
                     .child(entry(Mail, "word-panel-mail", "autofill", 0x546474))
                     .child(entry(Live, "word-panel-live", "monitor-pen", 0x546474))
                     .child(entry(Properties, "word-panel-properties", "info", 0x546474)),
+            ))
+            .child(group(
+                "word-tools-security",
+                "Security",
+                col()
+                    .child(password_action(
+                        "word-set-password",
+                        password_label,
+                        "lock-keyhole",
+                        Action::Protect,
+                    ))
+                    .when(has_password, |group| {
+                        group.child(password_action(
+                            "word-remove-password",
+                            "Remove password",
+                            "lock-open",
+                            Action::RemovePassword,
+                        ))
+                    }),
             ))
     }
 
@@ -864,7 +902,7 @@ impl Editor {
                     "Start live copy",
                     cx.listener(|editor, _, w, cx| editor.choose_live(true, w, cx)),
                 )
-                .enabled(!tab.storage.read_only())
+                .enabled(tab.storage.can_start_live_editing())
                 .primary()
                 .labeled("copy-plus", "Start live copy…"),
             )

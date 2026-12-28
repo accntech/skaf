@@ -15,10 +15,10 @@ impl Editor {
             return;
         };
         let Some(tab) = self.word() else { return };
-        if tab.live.is_some() || (create && tab.storage.read_only()) {
+        if tab.live.is_some() || (create && !tab.storage.can_start_live_editing()) {
             return;
         }
-        let revision = tab.session.rev();
+        let revision = (tab.session.rev(), tab.session.password_rev());
         let answer = if create {
             let name = Path::new(&tab.name).with_extension("skaflive");
             let root = tab
@@ -51,7 +51,9 @@ impl Editor {
                         return;
                     }
                     let Some(tab) = this.word() else { return };
-                    if tab.session.rev() != revision || tab.live.is_some() {
+                    if (tab.session.rev(), tab.session.password_rev()) != revision
+                        || tab.live.is_some()
+                    {
                         this.message("The document changed. Choose the live folder again.", cx);
                         return;
                     }

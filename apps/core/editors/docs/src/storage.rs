@@ -5,6 +5,7 @@ use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tempfile::NamedTempFile;
+use zeroize::Zeroizing;
 use zip::ZipArchive;
 
 enum ImportMode {
@@ -41,6 +42,8 @@ impl std::error::Error for InvalidSaveExtension {}
 pub struct Storage {
     path: Option<PathBuf>,
     repair_source: Option<PathBuf>,
+    password: Option<io::Password>,
+    password_update: PasswordUpdate,
     original: Vec<u8>,
     stamp: Option<io::FileStamp>,
     overwrite: bool,
@@ -51,9 +54,18 @@ pub struct Storage {
     needs_word_connection: bool,
 }
 
+#[derive(Default)]
+enum PasswordUpdate {
+    #[default]
+    Keep,
+    Set(io::Password),
+    Remove,
+}
+
 pub enum WordOpen {
     Original(Box<(Storage, Document)>),
     Repair(WordRepair),
+    PasswordRequired,
 }
 
 #[derive(Clone)]
@@ -373,6 +385,9 @@ impl Storage {
     }
 
     pub fn open_for_editor(path: &Path, bytes: Vec<u8>) -> Result<WordOpen> {
+        if extension(path) == "docx" && docx::is_encrypted(&bytes) {
+            return Ok(WordOpen::PasswordRequired);
+        }
         match Self::open_source(path, &bytes) {
             Ok((mut storage, doc)) => {
                 storage.original = bytes;
@@ -382,6 +397,24 @@ impl Storage {
                 .map(WordOpen::Repair)
                 .ok_or(error),
         }
+    }
+
+    pub fn open_encrypted_docx(
+        path: &Path,
+        bytes: Vec<u8>,
+        password: io::Password,
+    ) -> Result<(Self, Document)> {
+        ensure!(
+            extension(path) == "docx" && docx::is_encrypted(&bytes),
+            "Expected a password-encrypted DOCX."
+        );
+        let plain = Zeroizing::new(docx::decrypt(&bytes, Some(password.as_str()))?);
+        ensure!(plain.starts_with(b"PK\x03\x04"), "Invalid Word package.");
+        let (mut storage, doc) = Self::open_source(path, &plain)?;
+        storage.original = bytes;
+        storage.password = Some(password);
+        storage.allow_detached_copy = false;
+        Ok((storage, doc))
     }
 
     fn prepare_repair(path: &Path, bytes: &[u8]) -> Option<WordRepair> {
@@ -532,6 +565,43 @@ impl Storage {
         self.copy_only
     }
 
+    pub fn is_encrypted(&self) -> bool {
+        self.open_password().is_some()
+    }
+
+    fn open_password(&self) -> Option<&io::Password> {
+        match &self.password_update {
+            PasswordUpdate::Keep => self.password.as_ref(),
+            PasswordUpdate::Set(password) => Some(password),
+            PasswordUpdate::Remove => None,
+        }
+    }
+
+    pub fn password_pending(&self) -> bool {
+        !matches!(self.password_update, PasswordUpdate::Keep)
+    }
+
+    pub fn can_start_live_editing(&self) -> bool {
+        !self.read_only() && self.password.is_none() && !self.is_encrypted()
+    }
+
+    pub fn set_open_password(&mut self, password: io::Password) -> Result<()> {
+        ensure!(!self.read_only(), "This document is read-only.");
+        docx::check_password(password.as_str())?;
+        self.password_update = PasswordUpdate::Set(password);
+        Ok(())
+    }
+
+    pub fn remove_open_password(&mut self) -> Result<()> {
+        ensure!(!self.read_only(), "This document is read-only.");
+        ensure!(
+            self.is_encrypted(),
+            "This document has no opening password."
+        );
+        self.password_update = PasswordUpdate::Remove;
+        Ok(())
+    }
+
     /// A fully imported, unrestricted Office package may seed a separate tab.
     /// The saved snapshot has no edits or transient selection from the viewer.
     pub fn editable_source(&self) -> Option<&Document> {
@@ -554,7 +624,7 @@ impl Storage {
         };
         let ext = extension(path);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
-        let target = if self.copy_only || package(&ext) {
+        let target = if self.copy_only || (!self.is_encrypted() && package(&ext)) {
             ext.as_str()
         } else {
             "docx"
@@ -629,7 +699,11 @@ impl Storage {
         let source_ext = self.path().map(extension).unwrap_or_default();
         let upgrade_connection =
             self.needs_word_connection && matches!(ext.as_str(), "docx" | "dotx");
-        let raw_copy = !dirty && !upgrade_connection && self.path.is_some() && source_ext == ext;
+        let raw_copy = !dirty
+            && !self.password_pending()
+            && !upgrade_connection
+            && self.path.is_some()
+            && source_ext == ext;
         if raw_copy {
             ensure!(
                 self.preview_original
@@ -641,6 +715,10 @@ impl Storage {
         ensure!(
             raw_copy || package(&ext),
             InvalidSaveExtension("Choose a Word package (.docx).")
+        );
+        ensure!(
+            !self.is_encrypted() || ext == "docx",
+            InvalidSaveExtension("Choose .docx to keep the opening password.")
         );
         ensure!(
             raw_copy || !self.copy_only,
@@ -666,6 +744,10 @@ impl Storage {
             let bytes = crate::watermark::for_word(&output, bytes)?;
             if let Some(limit) = limit {
                 ensure!(
+                    self.can_start_live_editing(),
+                    "Encrypted documents cannot be shared live."
+                );
+                ensure!(
                     bytes.len() as u64 <= limit,
                     "Live copies must be at most 32 MiB."
                 );
@@ -675,12 +757,19 @@ impl Storage {
                     copy.can_overwrite(),
                     "This edit requires a separate Word copy."
                 );
+                bytes
+            } else if let Some(password) = self.open_password() {
+                let bytes = Zeroizing::new(bytes);
+                io::open_bytes(name(path)?, &bytes)
+                    .map_err(anyhow::Error::msg)
+                    .context("The generated Word package could not be reopened.")?;
+                docx::encrypt(&bytes, password.as_str())?
             } else {
                 io::open_bytes(name(path)?, &bytes)
                     .map_err(anyhow::Error::msg)
                     .context("The generated Word package could not be reopened.")?;
+                bytes
             }
-            bytes
         };
         // Commit the exact validated bytes. Re-serializing here could change
         // timestamps or generated part IDs after we checked the package.
@@ -696,6 +785,11 @@ impl Storage {
         };
         self.path = Some(path.into());
         self.original = candidate;
+        match std::mem::take(&mut self.password_update) {
+            PasswordUpdate::Keep => {}
+            PasswordUpdate::Set(password) => self.password = Some(password),
+            PasswordUpdate::Remove => self.password = None,
+        }
         self.needs_word_connection = false;
         self.stamp = io::file_stamp(path);
         Ok(())

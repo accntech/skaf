@@ -171,6 +171,9 @@ impl Editor {
                             Ok(Opened::Word(skaf_docs::WordOpen::Repair(repair))) => {
                                 this.show(Form::RepairWord(repair), window, cx);
                             }
+                            Ok(Opened::Word(skaf_docs::WordOpen::PasswordRequired)) => {
+                                this.show(Form::UnlockWord(path), window, cx);
+                            }
                             Ok(Opened::Pdf(prepared)) => {
                                 let id = this.session.commit_open(*prepared);
                                 this.restore_tab_pin(OpenDocument::Pdf(id));

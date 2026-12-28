@@ -55,6 +55,16 @@ fn dismiss(view: &mut VisualTestContext) {
     assert!(view.debug_bounds("dialog-card").is_none());
 }
 
+fn enter_opening_password(view: &mut VisualTestContext, password: &str, confirmation: &str) {
+    view.simulate_input(password);
+    let confirm = view
+        .debug_bounds("word-password-confirmation")
+        .unwrap()
+        .center();
+    view.simulate_click(confirm, Modifiers::default());
+    view.simulate_input(confirmation);
+}
+
 fn assert_existing(
     view: &mut VisualTestContext,
     editor: &Entity<Editor>,
@@ -91,11 +101,6 @@ fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContex
         .unwrap();
     let source_bytes = fs::read(&source).unwrap();
     let cases = [
-        (
-            "Encrypted.docx",
-            ENCRYPTED,
-            "Encrypted documents require a password-aware editor.",
-        ),
         (
             "Malformed.docx",
             b"PK\x03\x04".as_slice(),
@@ -212,6 +217,175 @@ fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContex
     assert_existing(&mut view, &editor, &source, &edited, false);
     let (_, saved) = Storage::open(&source, fs::read(&source).unwrap()).unwrap();
     assert_eq!(saved.plain_text(StoryRef::Body), edited);
+}
+
+#[gpui::test]
+fn encrypted_word_opens_after_retrying_the_password(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().canonicalize().unwrap().join("Encrypted.docx");
+    fs::write(&path, ENCRYPTED).unwrap();
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+        editor = Some(entity.clone());
+        Root::new(entity, window, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    dispatch(&mut view, &editor, Command::OpenPaths(vec![path.clone()]));
+    let field = view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.words.tabs.is_empty());
+        let dialog = editor.dialog.as_ref().unwrap();
+        assert!(matches!(&dialog.form, Form::UnlockWord(source) if source == &path));
+        dialog.input.clone().unwrap()
+    });
+
+    view.update(|w, cx| field.update(cx, |input, cx| input.set_value("wrong", w, cx)));
+    dispatch(&mut view, &editor, Command::Accept);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.words.tabs.is_empty());
+        let message = editor.dialog.as_ref().unwrap().error.as_deref().unwrap();
+        assert!(message.contains("the password is incorrect"));
+        assert!(field.read(cx).value().is_empty());
+    });
+
+    view.update(|w, cx| field.update(cx, |input, cx| input.set_value("fixture-password", w, cx)));
+    dispatch(&mut view, &editor, Command::Accept);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none());
+        let tab = editor.word().unwrap();
+        assert_eq!(tab.storage.path(), Some(path.as_path()));
+        assert!(tab.storage.is_encrypted() && !tab.storage.read_only());
+    });
+    assert_eq!(fs::read(path).unwrap(), ENCRYPTED);
+}
+
+#[gpui::test]
+fn word_sets_and_confirms_an_opening_password_before_save(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().canonicalize().unwrap().join("Protected.docx");
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+        editor = Some(entity.clone());
+        Root::new(entity, window, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    dispatch(&mut view, &editor, Command::New(FileFormat::Docs));
+    dispatch(&mut view, &editor, Command::Word(Action::Protect));
+    enter_opening_password(&mut view, "fixture-password", "mismatch");
+    dispatch(&mut view, &editor, Command::Accept);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let dialog = editor.dialog.as_ref().unwrap();
+        assert!(matches!(dialog.form, Form::ProtectWord(_)));
+        assert_eq!(dialog.error.as_deref(), Some("The passwords don't match."));
+        assert!(!editor.word().unwrap().storage.is_encrypted());
+    });
+    view.simulate_keystrokes("cmd-a");
+    view.simulate_input("fixture-password");
+    dispatch(&mut view, &editor, Command::Accept);
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        assert!(editor.dialog.is_none());
+        let tab = editor.word().unwrap();
+        assert!(tab.needs_save() && tab.storage.password_pending());
+    });
+    assert!(!path.exists());
+
+    view.dispatch_action(SaveFile);
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| Some(path.clone()));
+    view.run_until_parked();
+    let saved = fs::read(&path).unwrap();
+    assert!(matches!(
+        Storage::open_for_editor(&path, saved.clone()).unwrap(),
+        skaf_docs::WordOpen::PasswordRequired
+    ));
+    Storage::open_encrypted_docx(&path, saved, skaf_docs::Password::new("fixture-password"))
+        .unwrap();
+    view.update(|_, cx| {
+        let editor = editor.read(cx);
+        let tab = editor.word().unwrap();
+        assert!(tab.storage.is_encrypted() && !tab.needs_save());
+    });
+}
+
+#[gpui::test]
+fn word_changes_and_removes_the_opening_password_through_document_tools(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().canonicalize().unwrap().join("Protected.docx");
+    let initial_password = || skaf_docs::Password::new("fixture-password");
+    let mut initial = Storage::default();
+    initial.set_open_password(initial_password()).unwrap();
+    initial
+        .save(&path, &Document::from_text(TEXT), false)
+        .unwrap();
+    let original = fs::read(&path).unwrap();
+    let (storage, doc) =
+        Storage::open_encrypted_docx(&path, original.clone(), initial_password()).unwrap();
+
+    let mut editor = None;
+    let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
+        let entity = cx.new(|cx| Editor::new(vec![], Preferences::default(), window, cx));
+        editor = Some(entity.clone());
+        Root::new(entity, window, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    view.update(|window, cx| {
+        editor.update(cx, |editor, cx| editor.add_word(storage, doc, window, cx));
+    });
+    dispatch(&mut view, &editor, Command::Ask(Form::Commands));
+    view.simulate_input("change opening password");
+    dispatch(&mut view, &editor, Command::Accept);
+    enter_opening_password(
+        &mut view,
+        "updated-fixture-password",
+        "updated-fixture-password",
+    );
+    dispatch(&mut view, &editor, Command::Accept);
+    assert_eq!(fs::read(&path).unwrap(), original);
+    dispatch(&mut view, &editor, Command::Save(false));
+    let encrypted = fs::read(&path).unwrap();
+    Storage::open_encrypted_docx(
+        &path,
+        encrypted.clone(),
+        skaf_docs::Password::new("updated-fixture-password"),
+    )
+    .unwrap();
+
+    dispatch(&mut view, &editor, Command::Ask(Form::Commands));
+    view.simulate_input("remove opening password");
+    dispatch(&mut view, &editor, Command::Accept);
+    view.update(|_, cx| {
+        assert!(matches!(
+            editor.read(cx).dialog.as_ref().unwrap().form,
+            Form::RemoveWordPassword(_)
+        ));
+    });
+    dispatch(&mut view, &editor, Command::Accept);
+    assert_eq!(fs::read(&path).unwrap(), encrypted);
+    dispatch(&mut view, &editor, Command::Save(false));
+    assert_existing(&mut view, &editor, &path, TEXT, false);
+    let (_, reopened) = Storage::open(&path, fs::read(&path).unwrap()).unwrap();
+    assert_eq!(reopened.plain_text(StoryRef::Body), TEXT);
 }
 
 #[gpui::test]

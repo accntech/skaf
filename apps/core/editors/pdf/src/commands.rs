@@ -435,8 +435,12 @@ impl Editor {
             RemoveNote(target) => self.delete_comment(target, cx)?,
             Field(n) => self.open_form_field(n, window, cx)?,
             Unprotect => {
-                self.edit(Edit::RemoveProtection, cx)?;
-                self.message("Protection removed. Save to apply.", cx);
+                ensure!(
+                    self.doc()
+                        .is_some_and(|doc| doc.security_summary().is_some()),
+                    "This document has no opening password."
+                );
+                self.show(Form::RemovePdfPassword, window, cx);
             }
             ResetForm => {
                 self.edit(Edit::ResetForm { names: None }, cx)?;

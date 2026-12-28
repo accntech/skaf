@@ -12,6 +12,7 @@ use menu::menu_items;
 use skaf_docs::doc::Document as WordDocument;
 use skaf_pdf_engine::Protection;
 use skaf_pdf_engine::input;
+use std::path::Path;
 
 mod appearance;
 mod new_pdf;
@@ -47,7 +48,11 @@ pub enum Form {
     Studio(forms::studio::Property),
     Output(outputs::OutputForm),
     Protect,
+    RemovePdfPassword,
+    ProtectWord(word::WordId),
+    RemoveWordPassword(word::WordId),
     Unlock(PathBuf),
+    UnlockWord(PathBuf),
     Commands,
     Documents,
     QrCode,
@@ -57,6 +62,13 @@ pub enum Form {
 }
 
 impl Form {
+    fn unlock_path(&self) -> Option<&Path> {
+        match self {
+            Self::Unlock(path) | Self::UnlockWord(path) => Some(path),
+            _ => None,
+        }
+    }
+
     fn has_qr_preview(&self) -> bool {
         matches!(self, Self::QrCode | Self::WordQrCode { .. })
     }
@@ -117,6 +129,7 @@ pub struct Dialog {
     print: Option<Box<print::Setup>>,
     settings: Option<Box<preferences::Setup>>,
     pub(super) input: Option<Entity<InputState>>,
+    password_confirmation: Option<Entity<InputState>>,
     title: String,
     detail: String,
     action: &'static str,
@@ -464,16 +477,66 @@ impl Editor {
                 None,
             ),
             Form::Output(f) => (f.title(), String::new(), f.action(), None),
-            Form::Protect => (
-                "Protect PDF",
-                "Choose a password to open this PDF. Save to apply protection.".into(),
-                "Protect",
-                Some(String::new()),
+            Form::Protect => {
+                let changing = self.doc().is_some_and(|doc| doc.security_summary().is_some());
+                (
+                    if changing {
+                        "Change opening password"
+                    } else {
+                        "Set opening password"
+                    },
+                    "The password takes effect when you save the PDF. Keep it somewhere safe."
+                        .into(),
+                    if changing {
+                        "Change password"
+                    } else {
+                        "Set password"
+                    },
+                    Some(String::new()),
+                )
+            }
+            Form::RemovePdfPassword => (
+                "Remove opening password?",
+                "After you save, anyone with access to this PDF file can open it without a password."
+                    .into(),
+                "Remove password",
+                None,
+            ),
+            Form::ProtectWord(_) => {
+                let changing = self.word().is_some_and(|tab| tab.storage.is_encrypted());
+                (
+                    if changing {
+                        "Change opening password"
+                    } else {
+                        "Set opening password"
+                    },
+                    "The password takes effect when you save the DOCX. Keep it somewhere safe."
+                        .into(),
+                    if changing {
+                        "Change password"
+                    } else {
+                        "Set password"
+                    },
+                    Some(String::new()),
+                )
+            }
+            Form::RemoveWordPassword(_) => (
+                "Remove opening password?",
+                "After you save, anyone with access to this DOCX file can open it without a password."
+                    .into(),
+                "Remove password",
+                None,
             ),
             Form::Unlock(path) => (
                 "Open protected PDF",
                 format!("Password for {}", document::name(path)),
                 "Open PDF",
+                Some(String::new()),
+            ),
+            Form::UnlockWord(path) => (
+                "Open protected Word document",
+                format!("Password for {}", document::name(path)),
+                "Open document",
                 Some(String::new()),
             ),
             Form::Documents => (
@@ -485,7 +548,8 @@ impl Editor {
             Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
         };
         let input = initial.map(|val| {
-            let masked = matches!(form, Form::Protect | Form::Unlock(_))
+            let masked = matches!(form, Form::Protect | Form::ProtectWord(_))
+                || form.unlock_path().is_some()
                 || matches!(form,Form::Field(i) if self.password_field(i));
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx)
@@ -497,6 +561,10 @@ impl Editor {
                         "https://example.com"
                     } else if matches!(form, Form::WordStyle(None)) {
                         "Enter a style name"
+                    } else if form.unlock_path().is_some() {
+                        "Enter opening password"
+                    } else if matches!(form, Form::Protect | Form::ProtectWord(_)) {
+                        "Enter a new password"
                     } else {
                         ""
                     })
@@ -561,6 +629,26 @@ impl Editor {
             });
             input
         });
+        let password_confirmation =
+            matches!(form, Form::Protect | Form::ProtectWord(_)).then(|| {
+                let field = cx.new(|cx| {
+                    InputState::new(w, cx)
+                        .placeholder("Re-enter password")
+                        .masked(true)
+                });
+                cx.subscribe_in(&field, w, |editor, _, event, w, cx| match event {
+                    InputEvent::PressEnter { .. } => editor.dispatch(Command::Accept, w, cx),
+                    InputEvent::Change => {
+                        if let Some(dialog) = editor.dialog.as_mut() {
+                            dialog.error = None;
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                })
+                .detach();
+                field
+            });
         let submit = cx.focus_handle().tab_stop(true);
         if input.is_none()
             && word_qr.is_none()
@@ -622,6 +710,7 @@ impl Editor {
             scroll: ScrollHandle::new(),
             form,
             input,
+            password_confirmation,
             title,
             detail,
             action,
@@ -654,7 +743,19 @@ impl Editor {
             if let Form::Output(f) = &dialog.form {
                 f.cancel();
             }
-            let target = if matches!(dialog.form, Form::Protect | Form::Unlock(_))
+            if matches!(
+                dialog.form,
+                Form::Unlock(_) | Form::UnlockWord(_) | Form::Protect | Form::ProtectWord(_)
+            ) {
+                for input in [&dialog.input, &dialog.password_confirmation]
+                    .into_iter()
+                    .flatten()
+                {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+            let target = if matches!(dialog.form, Form::Protect)
+                || dialog.form.unlock_path().is_some()
                 || dialog.form.is_menu()
                 || (dialog.chart.is_some() && !dialog.return_focus.is_rendered(window))
             {

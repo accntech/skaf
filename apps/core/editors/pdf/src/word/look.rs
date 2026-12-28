@@ -40,6 +40,7 @@ impl WordTab {
 
     pub(crate) fn needs_save(&self) -> bool {
         self.session.dirty
+            || self.storage.password_pending()
             || self
                 .equation
                 .as_ref()

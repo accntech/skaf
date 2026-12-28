@@ -8535,6 +8535,7 @@ dependencies = [
  "tempfile",
  "url",
  "xmlparser",
+ "zeroize",
  "zip",
 ]
 

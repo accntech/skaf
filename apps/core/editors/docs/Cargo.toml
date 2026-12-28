@@ -26,3 +26,4 @@ tempfile = "3.27.0"
 url = "2.5"
 xmlparser = "0.13.6"
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+zeroize.workspace = true
