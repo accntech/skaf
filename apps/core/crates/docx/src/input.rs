@@ -473,6 +473,9 @@ fn decode_package(pkg: &mut LazyPackage<'_>, mode: Mode) -> Option<DecodedPackag
         Some(settings) => page::settings(&settings, &mut doc, &settings_links, copy_preview)?,
         None => None,
     };
+    if !page::section_margins_fit(&doc) {
+        return None;
+    }
     if let Some(props) = pkg.read_limited(CORE, 256 << 10).ok()? {
         page::properties(&props, &mut doc)?;
     }

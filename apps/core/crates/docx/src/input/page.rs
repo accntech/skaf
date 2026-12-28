@@ -288,11 +288,16 @@ fn section_record(e: &El, p: &mut SectionProps, related: &mut impl FnMut(PartKin
             return None;
         }
     }
-    (p.page_w >= 36.
-        && p.page_h >= 36.
-        && p.margin_left + p.margin_right + p.gutter + 12. <= p.page_w
-        && p.margin_top + p.margin_bottom + 36. <= p.page_h)
-        .then_some(())
+    (p.page_w >= 36. && p.page_h >= 36.).then_some(())
+}
+
+pub(super) fn section_margins_fit(doc: &Document) -> bool {
+    let fits = |props: &SectionProps| {
+        let page = props.binding_geometry(&doc.settings);
+        let top = if page.gutter != props.gutter { page.margin_top.abs() } else { page.margin_top };
+        page.margin_left + page.margin_right + page.gutter + 12. <= page.page_w && top + page.margin_bottom + 36. <= page.page_h
+    };
+    doc.sections().into_iter().all(|(_, section)| fits(section) && section.fmt_change.as_ref().is_none_or(|change| fits(&change.edit.previous)))
 }
 pub(super) fn settings(xml: &[u8], doc: &mut Document, links: &opc::Rels, copy_preview: bool) -> Option<Option<String>> {
     let e = crate::setting_parts::parse(xml)?;

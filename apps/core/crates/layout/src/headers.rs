@@ -1,6 +1,6 @@
 //! Select page headers and footers, resolve inherited parts, and place page references.
 
-use std::{collections::HashMap, collections::HashSet, sync::Arc};
+use std::{borrow::Cow, collections::HashMap, collections::HashSet, sync::Arc};
 
 use document::{
     Blocks, Document, InlineObject, PartKind, Path, SectionProps, StoryRef,
@@ -56,20 +56,38 @@ pub(crate) fn begins_section(sections: &[(usize, &SectionProps)], previous: Opti
 
 pub(crate) struct HfLinks<'a> {
     pub(crate) sections: Box<[(usize, &'a SectionProps)]>,
+    binding: Option<Box<[Cow<'a, SectionProps>]>>,
     pub(crate) heads: Linked,
     pub(crate) feet: Linked,
 }
 
 impl<'a> HfLinks<'a> {
-    pub(crate) fn new(sections: Vec<(usize, &'a SectionProps)>) -> Self {
+    pub(crate) fn new(doc: &'a Document, printed: bool) -> Self {
+        let sections = doc.sections();
         let heads = Linked::new(sections.iter().map(|&(_, section)| section.headers));
         let feet = Linked::new(sections.iter().map(|&(_, section)| section.footers));
-        Self { sections: sections.into_boxed_slice(), heads, feet }
+        let binding = (printed && doc.settings.gutter_at_top && !doc.settings.mirror_margins)
+            .then(|| sections.iter().map(|&(_, section)| section.binding_geometry(&doc.settings)).collect());
+        Self { sections: sections.into_boxed_slice(), binding, heads, feet }
+    }
+
+    pub(crate) fn section(&self, index: usize) -> Option<&SectionProps> {
+        if let Some(binding) = &self.binding {
+            return binding.get(index).map(AsRef::as_ref);
+        }
+        self.sections.get(index).map(|&(_, section)| section)
+    }
+
+    pub(crate) fn page_sections(&self) -> Cow<'_, [(usize, &SectionProps)]> {
+        match &self.binding {
+            Some(binding) => Cow::Owned(self.sections.iter().zip(binding).map(|(&(end, _), section)| (end, section.as_ref())).collect()),
+            None => Cow::Borrowed(&self.sections),
+        }
     }
 
     pub(crate) fn defining_width(&self, footer: bool, section: usize, part: Option<u32>) -> Option<f32> {
         work::steps(1);
-        let dest = self.sections.get(section)?.1;
+        let dest = self.section(section)?;
         let linked = if footer { &self.feet } else { &self.heads };
         let definitions = linked.definitions.get(&part?)?;
         let count = definitions.partition_point(|&index| index <= section);
@@ -77,7 +95,7 @@ impl<'a> HfLinks<'a> {
         if id == section {
             return None;
         }
-        let width = self.sections.get(id)?.1.text_width();
+        let width = self.section(id)?.text_width();
         ((width - dest.text_width()).abs() > 0.01).then_some(width)
     }
 }
@@ -219,7 +237,7 @@ pub(crate) fn header_table_areas(ctx: &mut Ctx, pb: &PageBuilder) -> Vec<Rect> {
     if let Some(occupied) = ctx.header_tables.get(&key) {
         return occupied.clone();
     }
-    let Some((_, section)) = links.sections.get(page.section).copied() else {
+    let Some(section) = links.section(page.section) else {
         return vec![];
     };
     if section.text_direction.is_turned() {

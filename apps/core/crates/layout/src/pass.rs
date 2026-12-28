@@ -144,7 +144,15 @@ pub fn share_base_on(doc: &Document, page: &Page, si: Option<usize>, opts: &Layo
         sections.get(page.section).map(|(_, s)| *s)
     };
     let Some(sect) = sect else { return 0. };
-    let mirror = doc.settings.mirror_margins && opts.view.sheets() == SheetMode::Print;
+    let print = opts.view.sheets() == SheetMode::Print;
+    let binding;
+    let sect = if print && si.is_none() {
+        binding = sect.binding_geometry(&doc.settings);
+        binding.as_ref()
+    } else {
+        sect
+    };
+    let mirror = doc.settings.mirror_margins && print;
     share_base(&PageFrame::new(sect, page.number, mirror), from, across)
 }
 
@@ -212,6 +220,7 @@ pub(super) fn with_flow_page(doc: &Document, test: impl FnOnce(&mut Ctx<'_>, &mu
 struct Architecture<'a> {
     index: usize,
     shape: &'a SectionProps,
+    previous: Option<&'a SectionProps>,
     format: NumFormat,
     start: SectionStart,
     rotation: TextDirection,
@@ -273,7 +282,7 @@ impl<'a> Architecture<'a> {
 
 fn blank_previous<'a>(ctx: &mut Ctx, page: &mut PageBuilder<'a>, hf: &HfLinks<'a>, upcoming: &Architecture<'a>, block: usize, totals: &Totals) {
     let Some(index) = upcoming.index.checked_sub(1) else { return };
-    let Some(&(_, shape)) = hf.sections.get(index) else { return };
+    let Some(shape) = upcoming.previous else { return };
     page.sect = shape;
     page.sect_idx = index;
     (page.page_format, ctx.fields.page_format) = (shape.page_num_format, shape.page_num_format);
@@ -586,7 +595,8 @@ pub(crate) fn layout_pass(
     ctx.chains = textbox::Chains::with_pages(Arc::clone(chain_pages));
     ctx.mirror = doc.settings.mirror_margins && mode == SheetMode::Print;
     let hf = Arc::clone(&ctx.hf);
-    let sections = &hf.sections;
+    let section_geometry = hf.page_sections();
+    let sections = section_geometry.as_ref();
     suppress_marks(&mut ctx, sections);
     let defaults = SectionProps::default();
     let original = sections.first().map_or(&defaults, |&(_, s)| s);
@@ -611,6 +621,7 @@ pub(crate) fn layout_pass(
         let section = Architecture {
             index,
             shape,
+            previous: index.checked_sub(1).map(|prev| sections[prev].1),
             rotation: if reflow.is_some() { TextDirection::Horizontal } else { source.text_direction },
             format: source.page_num_format,
             start: if index == 0 { SectionStart::NextPage } else { shape.start },
@@ -657,7 +668,7 @@ pub(crate) fn layout_pass(
 }
 
 fn refresh_eligible(doc: &Document, cache: &mut LayoutCache, opts: &LayoutOptions) -> Option<f32> {
-    let page = &doc.last_section;
+    let page = doc.last_section.binding_geometry(&doc.settings);
     if opts.view != ViewMode::Print
         || opts.comment_balloons
         || page.text_direction.is_turned()

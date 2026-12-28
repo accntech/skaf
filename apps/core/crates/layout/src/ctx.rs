@@ -206,7 +206,7 @@ impl<'layout> Ctx<'layout> {
             opts,
             fields,
             notes_hash,
-            hf: Arc::new(HfLinks::new(doc.sections())),
+            hf: Arc::new(HfLinks::new(doc, opts.view.sheets() == crate::settings::SheetMode::Print)),
             numbering: NumberingIndex::new(&doc.numbering),
             counters: Counters::default(),
             num_log: None,

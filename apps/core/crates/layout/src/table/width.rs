@@ -156,7 +156,7 @@ pub fn measure_table_columns(doc: &document::Document, table: &Table) -> Vec<(f3
     let style = table.props.style.as_deref().and_then(|id| doc.styles.table_style(id));
     let defaults = default_margins(table, style.as_ref());
     let count = grid_cols(table).clamp(1, document::table::MAX_COLS);
-    let page = doc.last_section.text_width();
+    let page = doc.last_section.binding_geometry(&doc.settings).text_width();
     let fields = crate::FieldCtx::default();
     let mut requirements = WidthRequirements::new(count);
     let mut remaining = MAX_SAMPLE_PARAGRAPHS;
@@ -284,7 +284,7 @@ pub(super) fn column_content(ctx: &mut Ctx, table: &Table, style: Option<&TableS
     let mut contains_text = false;
     let page_width = ctx.pct_base.unwrap_or_else(|| {
         let index = ctx.fields.section.saturating_sub(1) as usize;
-        ctx.hf.sections.get(index).map_or(&ctx.doc.last_section, |(_, props)| *props).text_width()
+        ctx.hf.section(index).unwrap_or(&ctx.doc.last_section).text_width()
     });
     let mut properties = HashMap::new();
     for (ri, row) in table.rows.iter().enumerate() {

@@ -413,7 +413,7 @@ impl Editor {
                     row()
                         .gap(px(10.))
                         .child(page_preview(
-                            sec,
+                            &sec.binding_geometry(&tab.session.doc.settings),
                             color.map(font_color::ink),
                             tab.session.doc.settings.mirror_margins,
                             c,

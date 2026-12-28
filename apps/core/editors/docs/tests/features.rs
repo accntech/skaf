@@ -194,6 +194,30 @@ fn exported_pdf_uses_embedded_horizontal_font_metrics() -> Result<()> {
 }
 
 #[test]
+fn docx_top_gutter_exports_with_the_equivalent_top_margin() -> Result<()> {
+    let mut doc = Document::from_text("Top-bound report");
+    doc.settings.gutter_at_top = true;
+    doc.last_section.page_w = 200.;
+    doc.last_section.gutter = 90.;
+    let path = Path::new("top-bound.docx");
+    let docx =
+        skaf_docs_engine::io::save_bytes("top-bound.docx", &doc).map_err(anyhow::Error::msg)?;
+    let bound = lopdf::Document::load_mem(&Storage::convert_to_pdf(path, &docx)?)?;
+
+    doc.settings.gutter_at_top = false;
+    doc.last_section.margin_top += 90.;
+    doc.last_section.gutter = 0.;
+    let expected = lopdf::Document::load_mem(&Storage::default().pdf_bytes(&doc)?)?;
+    let page_content = |pdf: &lopdf::Document| {
+        let pages = pdf.get_pages();
+        assert_eq!(pages.len(), 1);
+        pdf.get_page_content(pages[&1])
+    };
+    assert_eq!(page_content(&bound), page_content(&expected));
+    Ok(())
+}
+
+#[test]
 fn letter_merge_keeps_recipients_out_of_the_template() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let csv = dir.path().join("local.csv");

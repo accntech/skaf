@@ -132,6 +132,32 @@ fn binding_margin_and_gutter_mirror_on_even_pages() {
 }
 
 #[test]
+fn top_binding_gutter_leaves_the_horizontal_text_area_intact() {
+    let mut doc = Document::from_text("Recto\nVerso");
+    binding(&mut doc, false);
+    doc.settings.gutter_at_top = true;
+    doc.last_section.margin_top = 48.;
+    break_before(&mut doc, &[1]);
+
+    let placed = screen(&doc);
+    assert_eq!(placed.pages.len(), 2);
+    for page in &placed.pages {
+        close(page.body.x, 108.);
+        close(page.body.y, 58.);
+        close(page.body.w, doc.last_section.page_w - 144.);
+    }
+
+    doc.settings.mirror_margins = true;
+    let mirrored = screen(&doc);
+    close(mirrored.pages[0].body.x, 118.);
+    close(mirrored.pages[1].body.x, 36.);
+    for page in &mirrored.pages {
+        close(page.body.y, 48.);
+        close(page.body.w, doc.last_section.page_w - 154.);
+    }
+}
+
+#[test]
 fn floating_geometry_is_invariant_only_for_absolute_anchors() {
     crate::test_fonts();
     let mut d = Document::from_text("Recto\nVerso");

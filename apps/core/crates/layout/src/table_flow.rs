@@ -32,7 +32,7 @@ pub(crate) fn footer_table_wraps(ctx: &mut Ctx, page: &PageBuilder) -> Vec<WrapA
         return result.clone();
     }
     ctx.footer_wraps.insert(key, Vec::new());
-    let Some(&(_, section)) = links.sections.get(sheet.section) else { return vec![] };
+    let Some(section) = links.section(sheet.section) else { return vec![] };
     if section.text_direction.is_turned() {
         return vec![];
     }

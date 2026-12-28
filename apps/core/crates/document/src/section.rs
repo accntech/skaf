@@ -1,7 +1,9 @@
 //! Page geometry, running content and numbering rules for a document section.
 
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
+use crate::Settings;
 use crate::file_choices::file_choices;
 use crate::props::Borders;
 
@@ -866,6 +868,19 @@ impl SectionProps {
     pub fn text_width(&self) -> f32 {
         let occupied = [self.margin_left, self.margin_right, self.gutter].map(usable_measure).iter().sum::<f64>();
         limit_points((usable_measure(self.page_w) - occupied).max(18.))
+    }
+
+    /// Resolve the binding gutter into the physical page margins.
+    pub fn binding_geometry(&self, settings: &Settings) -> Cow<'_, Self> {
+        if !settings.gutter_at_top || settings.mirror_margins || self.gutter <= 0. {
+            return Cow::Borrowed(self);
+        }
+        let mut geometry = self.clone();
+        // Retain the overlap behavior of a negative top margin.
+        let top = self.margin_top.abs() + self.gutter;
+        geometry.margin_top = if self.margin_top < 0. { -top } else { top };
+        geometry.gutter = 0.;
+        Cow::Owned(geometry)
     }
 
     pub fn text_height(&self) -> f32 {
