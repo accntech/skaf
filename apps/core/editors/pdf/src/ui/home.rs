@@ -1,6 +1,8 @@
 use super::*;
 use ::ui::home::{self, Format};
+use gpui_component::menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenu, PopupMenuItem};
 use skaf_pdf_engine::OfficeKind;
+use std::path::Path;
 
 pub(crate) fn recent_icon(name: &str, missing: bool, c: Colors) -> gpui_component::Icon {
     let format = match OfficeKind::for_filename(name) {
@@ -126,12 +128,19 @@ impl Editor {
                 } else {
                     name.clone()
                 };
-                bind(("recent", i), label, Command::Recent(p.clone()), cx)
+                let editor = cx.weak_entity();
+                let path = p.clone();
+                let menu =
+                    move |menu: PopupMenu, window: &mut Window, _: &mut Context<PopupMenu>| {
+                        recent_menu(menu, window, &editor, &path, missing)
+                    };
+                let button_size = px(if touch { 32. } else { 24. });
+                let open = bind(("recent", i), label, Command::Recent(p.clone()), cx)
                     .debug_selector(move || format!("recent-{i}"))
                     .w_full()
                     .h(px(if narrow { 44. } else { 40. }))
                     .pl(px(6.))
-                    .pr(px(7.))
+                    .pr(button_size + px(17.))
                     .gap(px(10.))
                     .child(recent_icon(&name, missing, c))
                     .child(
@@ -158,26 +167,31 @@ impl Editor {
                             .truncate()
                             .text_color(muted)
                             .child(p.parent().map(document::name).unwrap_or_default()),
-                    )
+                    );
+                let more = action_button(
+                    format!("recent-actions-{i}"),
+                    format!("Actions for {name}"),
+                    |_, _, cx| cx.stop_propagation(),
+                )
+                .size(button_size)
+                .text_color(c.muted)
+                .child(icon("ellipsis", 16.))
+                .tip("More actions")
+                .dropdown_menu_with_anchor(Anchor::TopRight, menu.clone());
+                div()
+                    .id(("recent-row", i))
+                    .relative()
+                    .child(open)
                     .child(
-                        button(
-                            ("remove-recent", i),
-                            format!("Remove {name} from recent documents"),
-                            Command::RemoveRecent(p.clone()),
-                            cx,
-                        )
-                        .size(px(if touch { 32. } else { 24. }))
-                        .danger_on_hover()
-                        .text_color(c.muted)
-                        .child(icon("x", 12.))
-                        .tip("Remove from recent documents")
-                        .when(!touch, |button| {
-                            button
-                                .opacity(0.)
-                                .group_hover(::ui::surface::GROUP, |style| style.opacity(1.))
-                                .focus_visible(|style| style.opacity(1.))
-                        }),
+                        row()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .right(px(7.))
+                            .child(more),
                     )
+                    .context_menu(menu)
+                    .occlude(true)
             }),
         )
     }
@@ -228,4 +242,57 @@ impl Editor {
                 ),
         )
     }
+}
+
+fn recent_menu(
+    menu: PopupMenu,
+    window: &Window,
+    editor: &WeakEntity<Editor>,
+    path: &Path,
+    missing: bool,
+) -> PopupMenu {
+    let command = |label, symbol, command: Command| {
+        let editor = editor.clone();
+        PopupMenuItem::new(label)
+            .icon(icon(symbol, 15.))
+            .on_click(move |_, window, cx| {
+                _ = editor.update(cx, |e, cx| e.dispatch(command.clone(), window, cx));
+            })
+    };
+    let reveal = if cfg!(target_os = "macos") {
+        "Reveal in Finder"
+    } else if cfg!(windows) {
+        "Reveal in File Explorer"
+    } else {
+        "Show in folder"
+    };
+    let reveal_path = path.to_owned();
+    let copy_path = path.to_string_lossy().into_owned();
+    menu.accessibility_label("Recent document actions")
+        .min_w(px(220.).min(window.viewport_size().width - px(16.)))
+        .scrollable(true)
+        .item(command(
+            if missing { "Try opening again" } else { "Open" },
+            "file",
+            Command::Recent(path.to_owned()),
+        ))
+        .item(
+            PopupMenuItem::new(reveal)
+                .icon(icon("folder-open", 15.))
+                .disabled(missing)
+                .on_click(move |_, _, cx| cx.reveal_path(&reveal_path)),
+        )
+        .item(
+            PopupMenuItem::new("Copy path")
+                .icon(icon("link-2", 15.))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(copy_path.clone()));
+                }),
+        )
+        .separator()
+        .item(command(
+            "Remove from recent documents",
+            "x",
+            Command::RemoveRecent(path.to_owned()),
+        ))
 }

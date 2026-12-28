@@ -81,7 +81,7 @@ fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
+fn recent_menus_copy_and_remove_the_selected_path(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -105,21 +105,37 @@ fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
-    for (id, expected) in [("remove-recent-1", vec![keep]), ("remove-recent-0", vec![])] {
-        view.update(|w, cx| w.draw(cx).clear(cx));
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let choose = |view: &mut VisualTestContext, keys| {
+        draw(view);
+        assert!(view.debug_bounds("menu-panel").is_some());
+        view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+        draw(view);
+        view.simulate_keystrokes(keys);
+        view.run_until_parked();
+        draw(view);
+        assert!(view.debug_bounds("menu-panel").is_none());
+    };
+    draw(&mut view);
+    let at = view.debug_bounds("recent-1").unwrap().center();
+    view.simulate_mouse_down(at, MouseButton::Right, Modifiers::default());
+    view.simulate_mouse_up(at, MouseButton::Right, Modifiers::default());
+    choose(&mut view, "down down down enter");
+    view.update(|_, cx| {
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().unwrap(),
+            remove.to_string_lossy()
+        );
+    });
+
+    for (id, expected) in [
+        ("recent-actions-1", vec![keep]),
+        ("recent-actions-0", vec![]),
+    ] {
         let bounds = view.debug_bounds(id).unwrap();
         assert_eq!(bounds.size, size(px(24.), px(24.)));
-        view.simulate_mouse_move(bounds.center(), None, Modifiers::default());
-        view.update(|w, cx| {
-            w.draw(cx).clear(cx);
-            let face = bounds.scale(w.scale_factor());
-            let hover = editor.read(cx).colors().danger.alpha(0.1).into();
-            assert!(crate::ui::test_support::painted(w).any(|(paint, _)| {
-                paint.bounds == face && paint.color.as_solid() == Some(hover)
-            }));
-        });
         view.simulate_click(bounds.center(), Modifiers::default());
-        view.run_until_parked();
+        choose(&mut view, "up enter");
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(editor.active.is_none() && !editor.opening && editor.dialog.is_none());
@@ -173,7 +189,12 @@ fn missing_recent_document_can_be_kept_retried_or_removed(cx: &mut TestAppContex
     draw(&mut view);
     assert!(view.debug_bounds("missing-recent-0").is_some());
     assert!(view.debug_bounds("missing-recent-1").is_none());
-    click(&mut view, "recent-0");
+    click(&mut view, "recent-actions-0");
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_mouse_move(point(px(2.), px(2.)), None, Modifiers::default());
+    draw(&mut view);
+    view.simulate_keystrokes("down enter");
+    draw(&mut view);
     assert!(view.debug_bounds("remove-from-list").is_some());
     click(&mut view, "accept");
     assert!(view.debug_bounds("missing-recent-0").is_some());
