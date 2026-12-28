@@ -38,7 +38,7 @@ pub use field::{
     numeric_input,
 };
 pub use gpui_component::{
-    Root, init,
+    Root,
     input::{Input, InputState},
 };
 pub use icons::{RECTANGLE_TOOL, SolarIcons};
@@ -49,6 +49,11 @@ pub use theme::{Colors, palette};
 
 pub const TOOL_ICON_SIZE: f32 = 17.;
 pub const TOUCH_TARGET: f32 = 44.;
+
+pub fn init(cx: &mut App) {
+    theme::register_fonts(cx);
+    gpui_component::init(cx);
+}
 
 pub fn icon(name: &str, size: f32) -> gpui_component::Icon {
     gpui_component::Icon::default()

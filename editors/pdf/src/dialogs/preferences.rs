@@ -283,6 +283,7 @@ impl Editor {
         let theme_changed = prefs.follow_system != self.prefs.follow_system
             || prefs.dark != self.prefs.dark
             || prefs.themes != self.prefs.themes
+            || prefs.font_family != self.prefs.font_family
             || prefs.increase_contrast != self.prefs.increase_contrast
             || prefs.canvas_color != self.prefs.canvas_color;
         prefs.persist()?;

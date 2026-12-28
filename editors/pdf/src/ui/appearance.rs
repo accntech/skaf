@@ -38,7 +38,7 @@ fn install(prefs: &Preferences, window: &mut Window, cx: &mut App) -> Colors {
         colors.line = colors.bg.blend(colors.fg.alpha(0.5));
         colors.ring = colors.fg;
     }
-    set_theme(colors, window, cx);
+    set_theme(colors, prefs.font_family.clone().into(), window, cx);
     colors
 }
 

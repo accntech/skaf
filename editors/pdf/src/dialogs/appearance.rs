@@ -1,11 +1,16 @@
 //! Each color editor keeps incomplete values local until they are valid.
 use super::*;
 use ::ui::color::parse_hex;
-use ::ui::theme::ThemeValues;
-use gpui_component::slider::{Slider, SliderState};
+use ::ui::theme::{DEFAULT_FONT_FAMILY, ThemeValues, system_font_names};
+use gpui_component::{
+    IndexPath, Sizable as _,
+    select::{SearchableVec, Select, SelectEvent, SelectState},
+    slider::{Slider, SliderState},
+};
 
 pub(super) struct Setup {
     mode: ThemeMode,
+    fonts: Entity<SelectState<SearchableVec<String>>>,
     cards: [Card; 2],
 }
 
@@ -18,8 +23,33 @@ struct Card {
 
 impl Setup {
     pub(super) fn new(prefs: &Preferences, w: &mut Window, cx: &mut Context<Editor>) -> Self {
+        let mut names = system_font_names(cx);
+        names.retain(|name| name != DEFAULT_FONT_FAMILY);
+        names.insert(0, DEFAULT_FONT_FAMILY.into());
+        let selected = names.iter().position(|name| name == &prefs.font_family);
+        let fonts = cx.new(|cx| {
+            SelectState::new(
+                SearchableVec::new(names),
+                Some(IndexPath::new(selected.unwrap_or(0))),
+                w,
+                cx,
+            )
+            .searchable(true)
+        });
+        cx.subscribe_in(&fonts, w, |editor, select, _: &SelectEvent<_>, w, cx| {
+            if editor
+                .dialog
+                .as_ref()
+                .and_then(|dialog| dialog.settings.as_ref())
+                .is_some_and(|settings| settings.appearance.fonts == *select)
+            {
+                editor.save_settings(w, cx);
+            }
+        })
+        .detach();
         Self {
             mode: prefs.theme_mode(),
+            fonts,
             cards: [
                 Card::new(false, prefs.themes.light, w, cx),
                 Card::new(true, prefs.themes.dark, w, cx),
@@ -29,6 +59,9 @@ impl Setup {
 
     pub(super) fn update(&self, prefs: &mut Preferences, cx: &App) {
         prefs.set_theme_mode(self.mode);
+        if let Some(name) = self.fonts.read(cx).selected_value() {
+            prefs.font_family.clone_from(name);
+        }
         for (card, theme) in self
             .cards
             .iter()
@@ -86,6 +119,29 @@ impl Setup {
                     .gap(px(6.))
                     .child(div().font_weight(FontWeight::MEDIUM).child("Theme"))
                     .child(selector),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(div().font_weight(FontWeight::MEDIUM).child("App font"))
+                    .child(
+                        div()
+                            .id("app-font-frame")
+                            .debug_selector(|| "app-font".into())
+                            .w(px(220.))
+                            .max_w_full()
+                            .h(px(32.))
+                            .child(
+                                Select::new(&self.fonts)
+                                    .id("app-font")
+                                    .small()
+                                    .accessibility_label("App font")
+                                    .search_placeholder("Search fonts")
+                                    .size_full(),
+                            ),
+                    ),
             )
             .child(
                 div()
@@ -327,7 +383,7 @@ impl Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{Editor, Preferences, Root};
+    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, SearchableVec};
     use crate::preferences::theme::Themes;
     use crate::{OpenSettings, ToggleTheme, menus};
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, rgb, size};
@@ -337,6 +393,69 @@ mod tests {
         let legacy: Preferences = serde_json::from_str(r#"{"dark":true,"recent":[]}"#).unwrap();
         assert!(legacy.dark && !legacy.follow_system);
         assert_eq!(legacy.themes, Themes::default());
+        assert_eq!(legacy.font_family, DEFAULT_FONT_FAMILY);
+    }
+
+    #[gpui::test]
+    fn app_font_picker_searches_applies_and_resets(cx: &mut TestAppContext) {
+        use gpui_component::ActiveTheme as _;
+
+        cx.update(|cx| {
+            ::ui::init(cx);
+            menus::install(cx, Default::default());
+            cx.set_reduce_motion(true);
+        });
+        let mut editor = None;
+        let window = cx.open_window(size(px(1000.), px(760.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            editor = Some(view.clone());
+            Root::new(view, w, cx)
+        });
+        let editor = editor.unwrap();
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let click = |view: &mut VisualTestContext, id: &'static str| {
+            view.update(|w, cx| w.draw(cx).clear(cx));
+            let center = view.debug_bounds(id).unwrap().center();
+            view.simulate_click(center, Default::default());
+        };
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.dispatch_action(OpenSettings);
+        click(&mut view, "section-Appearance");
+        view.update(|w, cx| {
+            assert_eq!(cx.theme().font_family, DEFAULT_FONT_FAMILY);
+            let fonts = editor
+                .read(cx)
+                .dialog
+                .as_ref()
+                .unwrap()
+                .settings
+                .as_ref()
+                .unwrap()
+                .appearance
+                .fonts
+                .clone();
+            // Test platforms need not have any installed font families.
+            fonts.update(cx, |state, cx| {
+                state.set_items(
+                    SearchableVec::new(vec![DEFAULT_FONT_FAMILY.into(), "Arial".into()]),
+                    w,
+                    cx,
+                );
+            });
+        });
+        click(&mut view, "app-font");
+        view.update(|w, cx| w.draw(cx).clear(cx));
+        view.simulate_input("Arial");
+        view.run_until_parked();
+        view.simulate_keystrokes("enter");
+        view.run_until_parked();
+        assert_eq!(Preferences::load().font_family, "Arial");
+        click(&mut view, "theme-mode-Dark");
+        view.update(|_, cx| assert_eq!(cx.theme().font_family, "Arial"));
+        click(&mut view, "reset-section");
+        click(&mut view, "reset-section");
+        view.update(|_, cx| assert_eq!(cx.theme().font_family, DEFAULT_FONT_FAMILY));
+        assert_eq!(Preferences::load().font_family, DEFAULT_FONT_FAMILY);
     }
 
     #[gpui::test]

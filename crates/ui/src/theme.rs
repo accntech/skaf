@@ -3,6 +3,39 @@ use super::*;
 use anyhow::{Context as _, Result, ensure};
 use gpui_component::Theme;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
+
+pub const DEFAULT_FONT_FAMILY: &str = "Geist";
+
+struct BundledFontFamilies(Vec<String>);
+
+impl Global for BundledFontFamilies {}
+
+pub fn system_font_names(cx: &App) -> Vec<String> {
+    let mut names = cx.text_system().all_font_names();
+    if let Some(bundled) = cx.try_global::<BundledFontFamilies>() {
+        names.retain(|name| !bundled.0.contains(name));
+    }
+    names
+}
+
+pub(crate) fn register_fonts(cx: &mut App) {
+    const FONTS: [&[u8]; 4] = [
+        include_bytes!("../../../assets/fonts/Geist-Regular.ttf"),
+        include_bytes!("../../../assets/fonts/Geist-Medium.ttf"),
+        include_bytes!("../../../assets/fonts/Geist-SemiBold.ttf"),
+        include_bytes!("../../../assets/fonts/Geist-Bold.ttf"),
+    ];
+    let text = cx.text_system();
+    let installed = text.all_font_names();
+    if let Err(error) = text.add_fonts(FONTS.map(Cow::Borrowed).to_vec()) {
+        eprintln!("Could not load the bundled Geist font. {error}");
+        return;
+    }
+    let mut bundled = text.all_font_names();
+    bundled.retain(|name| installed.binary_search(name).is_err());
+    cx.set_global(BundledFontFamilies(bundled));
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ThemeMode {
@@ -231,7 +264,7 @@ impl Colors {
 
 impl Global for Colors {}
 
-pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
+pub fn set_theme(c: Colors, font_family: SharedString, window: &mut Window, cx: &mut App) {
     let dark = c.dark;
     cx.set_global(c);
     cx.set_global(gpui_component::menu::MenuSurfaces {
@@ -333,6 +366,7 @@ pub fn set_theme(c: Colors, window: &mut Window, cx: &mut App) {
             t.switch_thumb = rgb(0x8c8c8c).into();
         }
         theme.radius = surface::CONTROL;
+        theme.font_family = font_family;
     });
 }
 
@@ -345,7 +379,7 @@ pub fn palette(cx: &App) -> Colors {
 
 #[cfg(test)]
 mod tests {
-    use super::{ThemeValues, set_theme};
+    use super::{DEFAULT_FONT_FAMILY, ThemeValues, set_theme};
     use gpui::{
         Context, IntoElement, Modifiers, ParentElement, Render, Styled, Window, div, point, px, rgb,
     };
@@ -372,7 +406,7 @@ mod tests {
             }
             .colors(true);
             view.update(|w, cx| {
-                set_theme(colors, w, cx);
+                set_theme(colors, DEFAULT_FONT_FAMILY.into(), w, cx);
                 w.draw(cx).clear(cx);
                 for (track, thumb) in [(0x404040, 0x8c8c8c), (accent, checked_thumb)] {
                     assert!(super::contrast_ratio(rgb(track), rgb(thumb)) >= 3.);
@@ -409,7 +443,7 @@ mod tests {
             }
             .colors(dark);
             view.update(|w, cx| {
-                set_theme(colors, w, cx);
+                set_theme(colors, DEFAULT_FONT_FAMILY.into(), w, cx);
                 w.draw(cx).clear(cx);
                 assert!(w.rendered_scene().quads.iter().any(|quad| {
                     quad.bounds.contains(&pointer.scale(w.scale_factor()))

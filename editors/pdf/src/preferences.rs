@@ -4,6 +4,7 @@ pub(crate) mod theme;
 
 use crate::saving::{Destination, IMAGE_DPI, ImageKind};
 use ::ui::color::parse_hex;
+use ::ui::theme::DEFAULT_FONT_FAMILY;
 use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -43,6 +44,7 @@ pub struct Preferences {
     pub follow_system: bool,
     #[serde(default)]
     pub themes: theme::Themes,
+    pub font_family: String,
     #[serde(default)]
     pub comment_author: String,
     #[serde(default)]
@@ -74,6 +76,7 @@ impl Default for Preferences {
             dark: false,
             follow_system: true,
             themes: Default::default(),
+            font_family: DEFAULT_FONT_FAMILY.into(),
             comment_author: String::new(),
             combine: Default::default(),
             alignment: Default::default(),

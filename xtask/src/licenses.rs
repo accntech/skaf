@@ -320,6 +320,7 @@ fn font_notices(root: &Path, craft_fonts: Option<&Path>) -> Result<Vec<(String, 
     let mut notices: Vec<_> = [
         "Inter",
         "DancingScript",
+        "Geist",
         "JetBrainsMono",
         "SourceSans3",
         "SourceSerif4",
@@ -727,9 +728,13 @@ mod tests {
             "# heading\n\nFont Family | Regular | x | y | OFL-1.1 | LICENSE | extra\n",
         )?;
         let notices = font_notices(temp.path(), Some(Path::new("craft fonts")))?;
-        assert_eq!(notices.len(), 6);
+        assert_eq!(notices.len(), 7);
+        assert!(notices.contains(&(
+            "Geist".into(),
+            temp.path().join("assets/fonts/OFL-Geist.txt")
+        )));
         assert_eq!(
-            notices[5],
+            notices[6],
             (
                 "Font Family Regular (OFL-1.1)".to_owned(),
                 checkout.join("LICENSE").canonicalize()?

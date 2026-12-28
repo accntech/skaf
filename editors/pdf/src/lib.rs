@@ -179,6 +179,11 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        if prefs.font_family != ::ui::theme::DEFAULT_FONT_FAMILY
+            && !::ui::theme::system_font_names(cx).contains(&prefs.font_family)
+        {
+            prefs.font_family = ::ui::theme::DEFAULT_FONT_FAMILY.into();
+        }
         let system_reduce_motion = cx.reduce_motion();
         cx.set_reduce_motion(prefs.reduce_motion || system_reduce_motion);
         let left = prefs.reading.show_sidebar;

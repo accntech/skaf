@@ -382,7 +382,7 @@ pub(super) fn new_picker(
     w: &mut Window,
     cx: &mut Context<Editor>,
 ) -> Picker {
-    let mut names = cx.text_system().all_font_names();
+    let mut names = ::ui::theme::system_font_names(cx);
     names.extend(["Inter", "Arial", "Georgia", "Times New Roman"].map(str::to_owned));
     let fonts = FontList::new(names, current);
     cx.new(|cx| FontPicker::new(fonts, panel, w, cx))
