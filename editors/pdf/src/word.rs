@@ -115,6 +115,8 @@ pub(crate) enum Action {
     Pages,
     InsertEquation,
     EditEquation,
+    InsertQrCode,
+    EditQrCode,
     InsertCheckBox,
     #[cfg(test)]
     Export,
@@ -237,7 +239,7 @@ impl WordTab {
         self.inspector && self.panel == DocsPanel::Proof
     }
 
-    fn command_enabled(&self, id: &str) -> bool {
+    pub(super) fn command_enabled(&self, id: &str) -> bool {
         if self.storage.read_only() && matches!(id, "insert.editHeader" | "insert.editFooter") {
             return false;
         }
@@ -543,7 +545,7 @@ impl Editor {
         cx.notify();
     }
 
-    fn run_word(
+    pub(super) fn run_word(
         &mut self,
         id: &str,
         params: serde_json::Value,
@@ -820,7 +822,8 @@ impl Editor {
         {
             t.lists.remember(level, n.level());
         }
-        if id == "insert.picture" {
+        if id == "insert.picture" || (id == "insert.qrCode" && result.get("canvasMember").is_none())
+        {
             t.select_inserted_picture();
         }
         let link_warning = id == "insert.link" && result.get("warning").is_some();
@@ -989,6 +992,8 @@ impl Editor {
                         | Action::EditSection(_)
                         | Action::Panel(_)
                         | Action::TogglePanel(_)
+                        | Action::InsertQrCode
+                        | Action::EditQrCode
                 )
         ) && self.word().is_some()
             && !self.commit_word_equation(w, cx)
@@ -1014,6 +1019,15 @@ impl Editor {
             Save(new) => self.save_word(*new, false, None, w, cx)?,
             Word(Action::InsertEquation) => self.open_word_equation(w, cx),
             Word(Action::EditEquation) => self.edit_word_equation_at_caret(w, cx),
+            Word(Action::InsertQrCode | Action::EditQrCode) => {
+                self.show(
+                    Form::WordQrCode {
+                        editing: matches!(cmd, Word(Action::EditQrCode)),
+                    },
+                    w,
+                    cx,
+                );
+            }
             Word(Action::StartSectionOnPage(page)) => self.run_word(
                 "layout.break",
                 serde_json::json!({"beforePage": page}),

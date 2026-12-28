@@ -5,7 +5,7 @@ mod menu;
 mod view;
 use crate::ui::{btn, button, digits_only, labeled, spacer};
 use ::ui::surface::SurfaceExt as _;
-use gpui_component::label::Label;
+use gpui_component::{input::TextareaState, label::Label};
 #[cfg(test)]
 use menu::matching_tools;
 use menu::menu_items;
@@ -48,11 +48,18 @@ pub enum Form {
     Commands,
     Documents,
     QrCode,
+    WordQrCode {
+        editing: bool,
+    },
     Watermark,
     NumberPages,
 }
 
 impl Form {
+    fn has_qr_preview(&self) -> bool {
+        matches!(self, Self::QrCode | Self::WordQrCode { .. })
+    }
+
     fn is_picker(&self) -> bool {
         matches!(self, Self::NewFile | Self::More | Self::CompactTools)
     }
@@ -90,6 +97,13 @@ impl Form {
     }
 }
 
+struct WordQrInput {
+    input: Entity<TextareaState>,
+    tab: word::WordId,
+    revision: u64,
+    selection: skaf_docs::Selection,
+}
+
 pub struct Dialog {
     pub(crate) chart: Option<Box<word::ChartWorksheet>>,
     pub(crate) style: Option<Box<word::StyleDraft>>,
@@ -97,6 +111,7 @@ pub struct Dialog {
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
     qr: Option<qr_code::Preview>,
+    word_qr: Option<WordQrInput>,
     print: Option<Box<print::Setup>>,
     settings: Option<Box<preferences::Setup>>,
     pub(super) input: Option<Entity<InputState>>,
@@ -231,6 +246,60 @@ impl Editor {
         } else {
             None
         };
+        let mut qr = None;
+        let word_qr = if let Form::WordQrCode { editing } = form {
+            let (Some(tab), Some(document)) = (self.words.active, self.word()) else {
+                return;
+            };
+            let command = if editing { "qrCode.edit" } else { "insert.qrCode" };
+            if !document.command_enabled(command) {
+                if editing && skaf_docs::selected_qr_text(&document.session).is_none() {
+                    self.message("Select a QR code to edit its text.", cx);
+                }
+                return;
+            }
+            let revision = document.session.rev();
+            let selection = document.session.sel.clone();
+            let text = if editing {
+                skaf_docs::selected_qr_text(&document.session)
+                    .unwrap_or_default()
+                    .to_owned()
+            } else {
+                String::new()
+            };
+            qr = qr_code::Preview::new(&text).ok();
+            let input = cx.new(|cx| {
+                TextareaState::new(w, cx)
+                    .auto_grow(1, 4)
+                    .placeholder("https://example.com")
+                    .default_value(text)
+            });
+            cx.subscribe(&input, |editor, input, event, cx| match event {
+                InputEvent::Change => {
+                    if let Some(dialog) = editor.dialog.as_mut().filter(|dialog| {
+                        dialog.word_qr.as_ref().is_some_and(|qr| qr.input == input)
+                    }) {
+                        dialog.error = qr_code::update(&mut dialog.qr, &input.read(cx).value(), cx);
+                    }
+                    cx.notify();
+                }
+                InputEvent::Focus | InputEvent::Blur => cx.notify(),
+                _ => {}
+            })
+            .detach();
+            input.update(cx, |input, cx| {
+                input.focus(w, cx);
+                input.select_all(w, cx);
+            });
+            Some(WordQrInput {
+                input,
+                tab,
+                revision,
+                selection,
+            })
+        } else {
+            None
+        };
         self.closing = None;
         let doc = self.doc();
         let (title, detail, action, initial) = match &form {
@@ -260,6 +329,12 @@ impl Editor {
                 "Text or URL".into(),
                 "Save PNG…",
                 Some(String::new()),
+            ),
+            Form::WordQrCode { editing } => (
+                if *editing { "Edit QR code" } else { "Insert QR code" },
+                "Text or URL".into(),
+                if *editing { "Update" } else { "Insert" },
+                None,
             ),
             Form::Watermark => (
                 "Watermark",
@@ -434,7 +509,11 @@ impl Editor {
             input
         });
         let submit = cx.focus_handle().tab_stop(true);
-        if input.is_none() && chart.is_none() && !matches!(form, Form::Settings(_)) {
+        if input.is_none()
+            && word_qr.is_none()
+            && chart.is_none()
+            && !matches!(form, Form::Settings(_))
+        {
             w.focus(&submit, cx);
         }
         let title = match (&form, &style) {
@@ -450,7 +529,8 @@ impl Editor {
                 None
             },
             stamp: self.make_stamp(&form, w, cx),
-            qr: None,
+            qr,
+            word_qr,
             print: None,
             settings: if let Form::Settings(section) = form {
                 Some(Box::new(preferences::Setup::new(

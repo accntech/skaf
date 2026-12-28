@@ -22,6 +22,7 @@ pub mod cmd;
 pub mod keymap;
 pub mod math_gallery;
 pub mod print;
+pub mod qr_code;
 pub mod ribbon;
 pub mod sample;
 pub mod speech;

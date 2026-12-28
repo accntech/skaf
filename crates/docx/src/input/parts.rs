@@ -48,6 +48,7 @@ pub(super) const PREFIXES: &[(&str, &str)] = &[
     ("adec", "http://schemas.microsoft.com/office/drawing/2017/decorative"),
     ("a16", crate::DRAWING_CREATION_NS),
     ("sdf", "urn:skaf:docs:freeform"),
+    ("sqr", crate::QR_PICTURE_NS),
     ("wpc", drawing::WPC),
     ("v", "urn:schemas-microsoft-com:vml"),
     ("o", "urn:schemas-microsoft-com:office:office"),

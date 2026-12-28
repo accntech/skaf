@@ -971,6 +971,20 @@ impl Editor {
                 arrange::layers(self, tab, c, cx),
             ));
         }
+        let body = body.when(skaf_docs::selected_qr_text(&tab.session).is_some(), |body| {
+            body.child(
+                crate::ui::labeled(
+                    "word-edit-qr-code",
+                    "qr-code",
+                    "Edit QR code",
+                    Command::Word(Action::EditQrCode),
+                    cx,
+                )
+                .justify_start()
+                .reveal_on_focus(&tab.inspector_scroll)
+                .enabled(tab.command_enabled("qrCode.edit")),
+            )
+        });
         let unit = match tab.session.units().suffix().trim() {
             "\"" => "in",
             suffix => suffix,

@@ -10,6 +10,8 @@ const SCHEME: [&str; 12] = ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "a
 const ROW_IDS: [&str; 6] = ["w:rsidRPr", "w:rsidR", "w:rsidDel", "w:rsidTr", "w14:paraId", "w14:textId"];
 const DRAWING_CREATION_NS: &str = "http://schemas.microsoft.com/office/drawing/2014/main";
 const DRAWING_CREATION_EXT: &str = "{FF2B5EF4-FFF2-40B4-BE49-F238E27FC236}";
+const QR_PICTURE_NS: &str = "urn:skaf:docs:qr-picture:v1";
+const QR_PICTURE_EXT: &str = "{0BE85ECB-BC4F-4344-AB4B-4D9B2DC6F996}";
 
 fn valid_numbering_identity(id: u32) -> bool {
     (1..i32::MAX as u32).contains(&id)

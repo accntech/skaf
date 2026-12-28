@@ -11,6 +11,8 @@ use crate::wrap::WrapPolygon;
 pub const MAX_SHARE_LEN: f32 = 15_840.0;
 /// Maximum number of Unicode scalar values in alternative text.
 pub const MAX_ALT_TEXT: usize = 10_000;
+/// Maximum UTF-8 byte count of a QR payload. Numeric mode has the largest capacity.
+pub const MAX_QR_TEXT_BYTES: usize = 5596;
 
 const MAX_OWN_EXTENT: f32 = 4_000.0;
 const MAX_EFFECT_EXTENT: f32 = 1_584.0;
@@ -126,6 +128,8 @@ crate::native_record::native_record! {
         "alt" => alt: AltText => AltText::is_empty,
         /// Office drawing identity, separate from the numeric anchor ID.
         "creationId" => creation_id: Option<Arc<String>> => Option::is_none,
+        /// Editable QR payload attached to a picture drawing.
+        "qrText" => qr_text: Option<Arc<String>> => Option::is_none,
         "hidden" => hidden: bool => disabled,
         "outsideCell" => outside_cell: bool => disabled,
         "avoidOverlap" => avoid_overlap: bool => disabled,

@@ -5,6 +5,7 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
     let mut commands = panels::commands(has_doc);
     if has_word {
         use word::DocsPanel;
+        commands.retain(|(_, _, command)| !matches!(command, Command::Mode(Tool::QrCode)));
         if !has_doc {
             commands.push(("printer", "Print", Command::Ask(Form::Print)));
             commands.push(("focus", "Toggle focus mode", Command::ToggleFocusMode));
@@ -51,6 +52,16 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::Word(word::Action::EditEquation),
             ),
             (
+                "qr-code",
+                "Insert QR code",
+                Command::Word(word::Action::InsertQrCode),
+            ),
+            (
+                "qr-code",
+                "Edit QR code",
+                Command::Word(word::Action::EditQrCode),
+            ),
+            (
                 "square-check",
                 "Insert check box",
                 Command::Word(word::Action::InsertCheckBox),
@@ -90,6 +101,8 @@ pub(super) fn matching_tools(has_doc: bool, has_word: bool, query: &str) -> Vec<
                 Command::TogglePanel(Panel::Studio) => "prepare form add edit detect fillable fields checkbox radio button signature comb",
                 Command::Word(word::Action::InsertEquation) => "add math formula fraction",
                 Command::Word(word::Action::EditEquation) => "change math formula",
+                Command::Word(word::Action::InsertQrCode) => "qrcode generate add",
+                Command::Word(word::Action::EditQrCode) => "qrcode change update",
                 Command::Word(word::Action::InsertCheckBox) => "add checkbox checklist field",
                 Command::Word(word::Action::Panel(word::DocsPanel::DropCap)) => {
                     "enlarge first letter dropped margin"

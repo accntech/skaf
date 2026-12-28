@@ -34,7 +34,8 @@ log.workspace = true
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 regex = { version = "1", default-features = false, features = ["std", "unicode", "perf"] }
 regex-automata = { version = "0.4", default-features = false, features = ["std", "syntax", "meta", "nfa-pikevm", "unicode"] }
-image = { version = "0.25", default-features = false }
+image = { version = "0.25", default-features = false, features = ["png"] }
+qrcodegen = "1.8.0"
 zeroize.workspace = true
 base64 = "0.22"
 

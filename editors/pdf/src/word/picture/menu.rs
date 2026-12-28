@@ -8,6 +8,7 @@ enum Action {
     Copy,
     Crop,
     Replace,
+    EditQrCode,
     EditChartData,
     Format { alt_text: bool },
 }
@@ -55,6 +56,7 @@ impl MenuTarget {
                     Action::Copy => editor.word_clipboard("copy", w, cx),
                     Action::Crop => editor.begin_crop(w, cx),
                     Action::Replace => editor.pick_word_picture(true, w, cx),
+                    Action::EditQrCode => editor.show(Form::WordQrCode { editing: true }, w, cx),
                     Action::EditChartData => editor.open_chart_worksheet(w, cx),
                     Action::Format { alt_text } => {
                         editor.show_word_drawing_format(*alt_text, w, cx)
@@ -258,6 +260,15 @@ pub(in crate::word) fn context_menu(
                     }
                     if single {
                         actions.push(("word-drawing-copy", "Copy", "copy", true, Action::Copy));
+                    }
+                    if skaf_docs::selected_qr_text(&tab.session).is_some() {
+                        actions.push((
+                            "word-drawing-edit-qr-code",
+                            "Edit QR code…",
+                            "qr-code",
+                            tab.command_enabled("qrCode.edit"),
+                            Action::EditQrCode,
+                        ));
                     }
                     if is_picture {
                         actions.push((

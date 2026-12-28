@@ -135,9 +135,8 @@ impl Editor {
                             | Form::Unlock(_)
                             | Form::NumberPages
                             | Form::Watermark
-                            | Form::QrCode
                             | Form::Output(_)
-                    ),
+                    ) || d.form.has_qr_preview(),
                     |s| {
                         s.mt(px(8.))
                             .max_h(px(if unlocking { 48. } else { 32. }))
@@ -160,7 +159,7 @@ impl Editor {
                 || suggestion.is_some()
                 || stamped
                 || style_dialog
-                || matches!(d.form, Form::QrCode));
+                || d.form.has_qr_preview());
         let header = if let Some(chart) = d.chart.as_deref() {
             chart.dialog.handle(
                 header
@@ -331,9 +330,24 @@ impl Editor {
                         .mt(gap - px(::ui::FIELD_GUTTER)),
                 )
             })
-            .when(matches!(d.form, Form::QrCode), |s| {
+            .when_some(d.word_qr.as_ref(), |s, qr| {
+                s.child(
+                    div()
+                        .mt(px(14.))
+                        .debug_selector(|| "word-qr-text".into())
+                        .capture_action(cx.listener(|editor, enter: &gpui_component::input::Enter, w, cx| {
+                            if !enter.shift || enter.secondary {
+                                editor.dispatch(Command::Accept, w, cx);
+                                w.prevent_default();
+                                cx.stop_propagation();
+                            }
+                        }))
+                        .child(gpui_component::input::Textarea::new(&qr.input).aria_label(d.detail.clone())),
+                )
+            })
+            .when(d.form.has_qr_preview(), |s| {
                 enabled = d.qr.is_some();
-                s.child(self.qr_preview(d.qr.as_ref()))
+                s.child(self.qr_preview(d.qr.as_ref(), d.word_qr.is_some()))
             })
             .when_some(suggestion, |s, (index, kind)| {
                 s.children(validation.take())

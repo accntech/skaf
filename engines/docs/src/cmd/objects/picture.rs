@@ -935,8 +935,9 @@ pub(super) fn change_picture(editor: &mut Session, args: &Value) -> CmdResult {
     let extension = crate::cmd::insert::image_ext(&data);
     let replacement = editor.doc.add_media(data, extension);
     with_obj(editor, |object| {
-        if let InlineObject::Image { media, w, h, crop, .. } = object {
+        if let InlineObject::Image { media, w, h, crop, float, .. } = object {
             media.clone_from(&replacement);
+            float.qr_text = None;
             if pixels_wide > 0 && pixels_high > 0 && w.is_finite() && *w > 0. {
                 let height = *w * pixels_high as f32 / pixels_wide as f32;
                 if height.is_finite() && height > 0. {

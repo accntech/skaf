@@ -8559,6 +8559,7 @@ dependencies = [
  "page-render",
  "pdf-export",
  "proof",
+ "qrcodegen",
  "regex",
  "regex-automata",
  "rustix",

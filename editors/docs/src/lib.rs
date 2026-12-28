@@ -37,7 +37,10 @@ pub use font_store::math::glyph_bounds;
 pub use skaf_docs_engine::{
     CellRange, CmdError, PAPER_SIZES, Selection, Session,
     cmd::{
-        insert::{DropCapState, MAX_TABLE_ROWS, base64_encode, drop_cap_state, selection_is_one_line},
+        insert::{
+            DropCapState, MAX_TABLE_ROWS, base64_encode, drop_cap_state, selected_qr_text,
+            selection_is_one_line,
+        },
         objects::object_selection,
         page::{
             MARGIN_PRESETS, MAX_COLUMN_GAP, MAX_COLUMNS, MAX_PAGE_SIDE, MIN_COLUMN_WIDTH,
@@ -55,7 +58,8 @@ pub use skaf_docs_engine::{
         table_draw, table_mouse, table_resize,
         tools::plain_autocorrect,
     },
-    custom_dict::load_custom_dictionary, doc, layout, paper_name, parse_measure, render,
+    custom_dict::load_custom_dictionary,
+    doc, layout, paper_name, parse_measure, qr_code, render,
 };
 use skaf_docs_engine::{CommandSpec, Registry};
 pub use storage::{InvalidSaveExtension, SaveAsRequired, SaveReplacement, Storage};

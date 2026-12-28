@@ -1,4 +1,5 @@
 use super::*;
+use crate::word::DocsPanel;
 
 mod background;
 mod chart;
@@ -92,6 +93,52 @@ fn double_click(view: &mut VisualTestContext, position: Point<Pixels>) {
         ..Default::default()
     });
     draw(view);
+}
+
+#[gpui::test]
+fn docs_inserts_and_edits_a_qr_code_after_reopening(cx: &mut TestAppContext) {
+    let (editor, mut view) = open(cx);
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Panel(DocsPanel::Tools)), w, cx);
+        });
+    });
+    draw(&mut view);
+    reveal_in_inspector(&mut view, "word-insert-qr-code");
+    click(&mut view, "word-insert-qr-code");
+    assert!(view.debug_bounds("word-qr-text").is_some());
+    view.simulate_input("Café");
+    view.simulate_keystrokes("shift-enter");
+    view.simulate_input("東京");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    assert!(view.debug_bounds("word-qr-text").is_none());
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("qr-code.docx");
+    view.update(|w, cx| {
+        editor.update(cx, |editor, cx| {
+            let session = &editor.word().unwrap().session;
+            assert_eq!(skaf_docs::selected_qr_text(session), Some("Café\n東京"));
+            Storage::default().save(&path, &session.doc, true).unwrap();
+            let (storage, doc) = Storage::open(&path, std::fs::read(&path).unwrap()).unwrap();
+            editor.add_word(storage, doc, w, cx);
+            editor.word_mut().unwrap().session.sel =
+                Selection::new(Pos::body(0, 0), Pos::body(0, OBJ.len_utf8()));
+            editor.dispatch(Command::Word(Action::Panel(DocsPanel::Picture)), w, cx);
+        });
+    });
+    draw(&mut view);
+    click(&mut view, "word-edit-qr-code");
+    view.simulate_input("https://example.org");
+    view.simulate_keystrokes("enter");
+    draw(&mut view);
+    view.update(|_, cx| {
+        assert_eq!(
+            skaf_docs::selected_qr_text(&editor.read(cx).word().unwrap().session),
+            Some("https://example.org")
+        );
+    });
 }
 
 fn equation_point(view: &mut VisualTestContext, editor: &Entity<Editor>) -> Point<Pixels> {

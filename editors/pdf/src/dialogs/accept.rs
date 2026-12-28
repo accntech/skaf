@@ -47,6 +47,21 @@ impl Editor {
                 let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
                 self.export("QR code.png".into(), qr.png()?, w, cx);
             }
+            Form::WordQrCode { editing } => {
+                let field = d.word_qr.as_ref().context("Open the QR code editor.")?;
+                let command = if editing { "qrCode.edit" } else { "insert.qrCode" };
+                ensure!(
+                    self.words.active == Some(field.tab)
+                        && self.word().is_some_and(|tab| tab.session.rev() == field.revision
+                            && tab.session.sel == field.selection && tab.command_enabled(command)),
+                    "The document or selection changed. Reopen the QR code editor to continue."
+                );
+                ensure!(d.qr.is_some(), "Enter text or a URL that fits in a QR code.");
+                let text = field.input.read(cx).value();
+                self.close_dialog(w, cx);
+                self.run_word(command, serde_json::json!({"text": text.as_str()}), w, cx);
+                return Ok(());
+            }
             Form::Watermark | Form::NumberPages => {
                 if form.requires_number() {
                     number()?;

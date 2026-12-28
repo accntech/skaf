@@ -1,4 +1,5 @@
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod colors;
 mod geometry;
 mod ink;
@@ -650,6 +651,7 @@ impl Context<'_, '_> {
             return Some(None);
         };
         let media = self.cache.load_image(self.pkg, path, self.doc)?;
+        float.qr_text = source.qr_text.map(Arc::new);
         let alt = std::mem::take(&mut float.alt.text);
         Some(Some(InlineObject::Image { media, w, h, alt, float, crop: source.crop, fx: source.fx, ole: None }))
     }
@@ -762,32 +764,57 @@ struct ImageSource<'a> {
     id: &'a str,
     crop: [f32; 4],
     linked: bool,
+    qr_text: Option<String>,
 }
+
+fn qr_text(ext: &El) -> Option<String> {
+    let source = only_child(ext, "sqr:text")?;
+    formatting::leaf(source, &[])?;
+    let max_bytes = document::para::MAX_QR_TEXT_BYTES;
+    let encoded = source.text();
+    let encoded = encoded.trim();
+    if encoded.len() > max_bytes.div_ceil(3) * 4 {
+        return None;
+    }
+    let text = String::from_utf8(STANDARD.decode(encoded).ok()?).ok()?;
+    (text.len() <= max_bytes && !text.trim().is_empty()).then_some(text)
+}
+
 impl<'a> ImageSource<'a> {
     fn read(el: &'a El) -> Option<Self> {
         attrs(el, &[])?;
         let mut fx = document::picfx::PicFx::default();
         let mut blip = None;
         let mut crop = [0.; 4];
+        let mut qr_text_value = None;
         for e in el.elements() {
             match e.name.as_str() {
                 "a:blip" if blip.is_none() => {
                     attrs(e, &["r:embed", "r:link", "cstate"])?;
                     let mut tone = false;
                     let mut alpha = false;
+                    let mut extensions = false;
                     for effect in e.elements() {
                         match effect.name.as_str() {
                             // Width and height are explicit in the frame. The
                             // image DPI preference only controls initial sizing.
-                            "a:extLst" if effect.attrs.is_empty() && effect.elements().count() == 1 => {
-                                let ext = effect.child("a:ext")?;
-                                if ext.attrs.len() != 1 || ext.attr("uri")? != "{28A0092B-C50C-407E-A947-70E740481C1C}" || ext.elements().count() != 1
-                                {
-                                    return None;
+                            "a:extLst" if effect.attrs.is_empty() && !extensions => {
+                                extensions = true;
+                                for ext in effect.elements() {
+                                    if ext.name != "a:ext" {
+                                        return None;
+                                    }
+                                    attrs(ext, &["uri"])?;
+                                    match ext.attr("uri")? {
+                                        crate::QR_PICTURE_EXT => qr_text_value = qr_text(ext),
+                                        "{28A0092B-C50C-407E-A947-70E740481C1C}" => {
+                                            let dpi = only_child(ext, "a14:useLocalDpi")?;
+                                            formatting::leaf(dpi, &["val"])?;
+                                            crate::input::toggle(Some(dpi.attr("val")?))?;
+                                        }
+                                        _ => return None,
+                                    }
                                 }
-                                let dpi = ext.child("a14:useLocalDpi")?;
-                                formatting::leaf(dpi, &["val"])?;
-                                crate::input::toggle(Some(dpi.attr("val")?))?;
                             }
                             "a:lum" if !tone => {
                                 formatting::leaf(effect, &["bright", "contrast"])?;
@@ -818,7 +845,7 @@ impl<'a> ImageSource<'a> {
             }
         }
         let (id, linked) = blip?;
-        Some(Self { id, crop, linked, fx })
+        Some(Self { id, crop, linked, fx, qr_text: qr_text_value.filter(|_| !linked) })
     }
 }
 

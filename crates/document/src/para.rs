@@ -28,7 +28,7 @@ mod run;
 use document::para as run;
 
 pub use self::{
-    float::{AltText, Anchor, Float, FloatAlign, MAX_ALT_TEXT, MAX_SHARE_LEN, RelSize, SizeFrom, Wrap, WrapText, cap_alt, valid_creation_id},
+    float::{AltText, Anchor, Float, FloatAlign, MAX_ALT_TEXT, MAX_QR_TEXT_BYTES, MAX_SHARE_LEN, RelSize, SizeFrom, Wrap, WrapText, cap_alt, valid_creation_id},
     inline_kinds::{NoteKind, PTabAlign, PTabBase, RubyAlign, ShapeKind, ruby_offset, ruby_raise},
     inline_object::{CanvasStyle, GroupChild, InlineObject, MAX_GROUP_CHILDREN},
     run::{COLUMN_BREAK, LINE_BREAK, NB_HYPHEN, NBSP, OBJ, PAGE_BREAK, Run, SOFT_HYPHEN, next_rev},

@@ -1,48 +1,23 @@
 use super::*;
 use ::ui::surface::SurfaceExt as _;
-use image::{GrayImage, Luma};
-use qrcodegen::{QrCode, QrCodeEcc, QrSegment};
-use std::io::Cursor;
+use skaf_docs::qr_code::Code;
 
 pub(super) struct Preview {
-    code: QrCode,
+    code: Code,
     pub(super) image: Arc<RenderImage>,
 }
 
 impl Preview {
     pub(super) fn new(text: &str) -> Result<Self> {
-        const TOO_LONG: &str = "This text is too long for a QR code. Shorten it and try again.";
-        // Even numeric mode cannot fit more than 5,596 digits at level M.
-        ensure!(text.len() <= 5596, TOO_LONG);
-        ensure!(!text.trim().is_empty(), "Enter text or a URL.");
-        let mut segments = QrSegment::make_segments(text);
-        if !text.is_ascii() {
-            // Explicit UTF-8 for readers that would otherwise assume Latin-1.
-            segments.insert(0, QrSegment::make_eci(26));
-        }
-        let code =
-            QrCode::encode_segments(&segments, QrCodeEcc::Medium).map_err(|_| anyhow!(TOO_LONG))?;
-        let pixels = image::DynamicImage::ImageLuma8(render(&code, 288)).into_rgba8();
+        let code = Code::new(text).map_err(|message| anyhow!(message))?;
+        let pixels = image::DynamicImage::ImageLuma8(code.render(288)).into_rgba8();
         let image = Arc::new(RenderImage::new([image::Frame::new(pixels)]));
         Ok(Self { code, image })
     }
 
     pub(super) fn png(&self) -> Result<Arc<Vec<u8>>> {
-        let mut bytes = Cursor::new(Vec::new());
-        render(&self.code, 768).write_to(&mut bytes, image::ImageFormat::Png)?;
-        Ok(Arc::new(bytes.into_inner()))
+        Ok(Arc::new(self.code.png()?))
     }
-}
-
-// Keep whole pixels per module and the four-module white quiet zone in both outputs.
-fn render(code: &QrCode, target: u32) -> GrayImage {
-    let modules = code.size() as u32 + 8;
-    let scale = (target / modules).max(1);
-    let side = modules * scale;
-    GrayImage::from_fn(side, side, |x, y| {
-        let black = code.get_module((x / scale) as i32 - 4, (y / scale) as i32 - 4);
-        Luma([if black { 0 } else { 255 }])
-    })
 }
 
 pub(super) fn update(
@@ -66,14 +41,15 @@ pub(super) fn update(
 }
 
 impl Editor {
-    pub(super) fn qr_preview(&self, qr: Option<&Preview>) -> Div {
+    pub(super) fn qr_preview(&self, qr: Option<&Preview>, word: bool) -> Div {
         let colors = self.colors();
-        let hint = match self.doc() {
-            Some(doc) if doc.allows_modification() => {
+        let hint = match (word, self.doc()) {
+            (true, _) => "Microsoft Word displays the QR code as a picture.",
+            (false, Some(doc)) if doc.allows_modification() => {
                 "Save a standalone image without changing the document."
             }
-            Some(_) => "This document is read-only. You can save the code as a PNG.",
-            None => "Open an image or PDF to place a code on it.",
+            (false, Some(_)) => "This document is read-only. You can save the code as a PNG.",
+            (false, None) => "Open an image or PDF to place a code on it.",
         };
         let preview = row().size(px(144.)).flex_none().justify_center();
         let preview = match qr {
@@ -137,10 +113,13 @@ mod tests {
         cx.simulate_new_path_selection(|_| Some(path.clone()));
         view.run_until_parked();
         let png = image::open(path).unwrap().into_luma8();
-        let modules = Preview::new("Café • 東京").unwrap().code.size() as u32 + 8;
-        let scale = png.width() / modules;
-        assert_eq!(png.dimensions(), (modules * scale, modules * scale));
-        let edge = 4 * scale;
+        assert_eq!(png.width(), png.height());
+        let (edge, y, _) = png
+            .enumerate_pixels()
+            .find(|(_, _, pixel)| pixel[0] == 0)
+            .unwrap();
+        assert_eq!(edge, y);
+        assert!(edge >= 4 && edge % 4 == 0);
         assert_eq!(png.get_pixel(edge, edge)[0], 0);
         for (x, y, pixel) in png.enumerate_pixels() {
             if x.min(y) < edge || x.max(y) >= png.width() - edge {

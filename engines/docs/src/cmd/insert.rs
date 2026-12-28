@@ -4,6 +4,7 @@ mod header_footer;
 mod items;
 mod links;
 mod objects;
+mod qr;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
 use serde_json::{Value, json};
@@ -32,6 +33,7 @@ pub use items::{
 };
 pub use links::{bookmark_name_ok, bookmark_range, bookmark_span, selection_is_one_line};
 pub use objects::{MAX_TABLE_ROWS, base64_decode, base64_encode};
+pub use qr::selected_qr_text;
 
 const PAGES: &str = "Insert › Pages";
 const TABLES: &str = "Insert › Tables";
@@ -50,7 +52,7 @@ pub fn specs() -> Vec<CommandSpec> {
     pages_and_objects().into_iter().chain(links_and_bookmarks()).chain(page_bands()).chain(text_and_fields()).collect()
 }
 
-fn pages_and_objects() -> [CommandSpec; 8] {
+fn pages_and_objects() -> [CommandSpec; 10] {
     [
         CommandSpec::new("insert.pageBreak", "Start next page", PAGES, insert_page_break),
         CommandSpec::new("insert.blankPage", "Add blank page", PAGES, blank_page),
@@ -59,6 +61,11 @@ fn pages_and_objects() -> [CommandSpec; 8] {
         CommandSpec::new("insert.table", "Table", TABLES, table).params(r#"Give the row count in "rows" and column count in "cols". Optionally name the table "style"."#),
         CommandSpec::new("insert.picture", "Add image", ILLUSTRATIONS, picture)
             .params(r#"Use an image "path" or base64 "data". Optional "width" is in points and "alt" supplies the image description."#),
+        CommandSpec::new("insert.qrCode", "Insert QR code", ILLUSTRATIONS, qr::insert)
+            .params(r#"Supply the QR payload as "text". Optional "width" is in points."#),
+        CommandSpec::new("qrCode.edit", "Edit QR code", "Picture Format", qr::edit)
+            .params(r#"Supply the new QR payload as "text"."#)
+            .when(qr::edit_disabled),
         CommandSpec::new("insert.icon", "Add icon", ILLUSTRATIONS, icon)
             .params(r#"{"id"?: string (leave blank to browse available items), "color"?: "RRGGBB", "size"?: pt, "query"?: string, "category"?: string}"#),
         CommandSpec::new("insert.shape", "Draw a shape", ILLUSTRATIONS, shape)

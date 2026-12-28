@@ -29,7 +29,6 @@ impl Editor {
                 .reveal_on_focus(&tab.inspector_scroll)
                 .h(px(32.))
                 .min_w_0()
-                .flex_1()
                 .px(px(4.))
                 .gap(px(5.))
                 .justify_start()
@@ -53,59 +52,58 @@ impl Editor {
                 label,
             )
         };
-        let pair = |a: Button, b: Button| row().gap(px(4.)).child(a).child(b);
         let picture = action_button(
             "word-insert-picture",
             "Picture",
             cx.listener(|editor, _, w, cx| editor.pick_word_picture(false, w, cx)),
         )
         .enabled(tab.command_enabled("insert.picture"));
-        let gallery = col()
-            .child(pair(
-                run(
-                    "word-insert-blank-page",
-                    "Blank page",
-                    "file-plus",
-                    Action::Run("insert.blankPage"),
-                    "insert.blankPage",
-                ),
-                insert(picture, "image-plus", "Picture"),
+        let gallery = div()
+            .grid()
+            .grid_cols(2)
+            .gap_x(px(4.))
+            .child(run(
+                "word-insert-blank-page",
+                "Blank page",
+                "file-plus",
+                Action::Run("insert.blankPage"),
+                "insert.blankPage",
             ))
-            .child(pair(
-                run(
-                    "word-insert-page-break",
-                    "Page break",
-                    "files",
-                    Action::Run("insert.pageBreak"),
-                    "insert.pageBreak",
-                ),
-                open(Shapes, "word-panel-shapes", "grid-2x2"),
+            .child(insert(picture, "image-plus", "Picture"))
+            .child(run(
+                "word-insert-qr-code",
+                "QR code",
+                "qr-code",
+                Action::InsertQrCode,
+                "insert.qrCode",
             ))
-            .child(pair(
-                open(Table, "word-panel-table", "table"),
-                open(Chart, "word-panel-chart", "chart-column"),
+            .child(run(
+                "word-insert-page-break",
+                "Page break",
+                "files",
+                Action::Run("insert.pageBreak"),
+                "insert.pageBreak",
             ))
-            .child(pair(
-                open(TextBox, "word-panel-text-box", "text-cursor-input"),
-                open(Link, "word-panel-link", "link-2"),
+            .child(open(Shapes, "word-panel-shapes", "grid-2x2"))
+            .child(open(Table, "word-panel-table", "table"))
+            .child(open(Chart, "word-panel-chart", "chart-column"))
+            .child(open(TextBox, "word-panel-text-box", "text-cursor-input"))
+            .child(open(Link, "word-panel-link", "link-2"))
+            .child(open(Notes, "word-panel-notes", "bookmark"))
+            .child(run(
+                "word-tools-equation",
+                "Equation",
+                "equation",
+                Action::InsertEquation,
+                "insert.equation",
             ))
-            .child(pair(
-                open(Notes, "word-panel-notes", "bookmark"),
-                run(
-                    "word-tools-equation",
-                    "Equation",
-                    "equation",
-                    Action::InsertEquation,
-                    "insert.equation",
-                ),
-            ))
-            .child(row().child(run(
+            .child(run(
                 "word-tools-check-box",
                 "Check box",
                 "square-check",
                 Action::InsertCheckBox,
                 "developer.checkBox",
-            )));
+            ));
         crate::ui::section_list()
             .child(group(
                 "word-tools-write",

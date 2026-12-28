@@ -207,7 +207,7 @@ pub(crate) fn picture(session: &mut Session, args: &Value) -> CmdResult {
             return sel_result(session);
         }
     };
-    embed(session, data, p::f32(args, "width"), p::str(args, "alt").unwrap_or_default())
+    embed(session, data, p::f32(args, "width"), p::str(args, "alt").unwrap_or_default(), Float::default())
 }
 
 fn dimensions(bytes: &[u8]) -> Result<(f32, f32, &'static str), CmdError> {
@@ -223,7 +223,7 @@ fn dimensions(bytes: &[u8]) -> Result<(f32, f32, &'static str), CmdError> {
     }
 }
 
-fn embed(session: &mut Session, data: Vec<u8>, requested: Option<f32>, description: &str) -> CmdResult {
+pub(super) fn embed(session: &mut Session, data: Vec<u8>, requested: Option<f32>, description: &str, float: Float) -> CmdResult {
     let (width, height, extension) = dimensions(&data)?;
     let room = session.room_at(&session.sel.ordered().0);
     let scale = requested.map_or(1., |points| points.clamp(4., 1584.) / width.max(1.));
@@ -232,13 +232,13 @@ fn embed(session: &mut Session, data: Vec<u8>, requested: Option<f32>, descripti
         h *= room / w;
         w = room;
     }
-    let media = session.doc.add_media(data, extension);
+    let media = if float.qr_text.is_some() { session.doc.add_generated_media(data, extension) } else { session.doc.add_media(data, extension) };
     let image = InlineObject::Image {
         alt: description.to_owned(),
         crop: [0.; 4],
         fx: Default::default(),
         ole: None,
-        float: Float::default(),
+        float,
         media: media.clone(),
         w,
         h,
@@ -273,7 +273,7 @@ pub(super) fn icon(session: &mut Session, args: &Value) -> CmdResult {
     if data.is_empty() {
         return Err(CmdError::Failed("The icon could not be rendered.".into()));
     }
-    let mut response = embed(session, data, Some(points), entry.name)?;
+    let mut response = embed(session, data, Some(points), entry.name, Float::default())?;
     response["icon"] = Value::from(entry.id);
     Ok(response)
 }

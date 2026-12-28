@@ -1,5 +1,6 @@
 //! Encode editable DrawingML records, using the surrounding story's relationships.
 use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 mod geometry;
 pub(super) mod ink;
 pub(super) mod linked;
@@ -733,7 +734,8 @@ fn image<'a>(body: &mut Body<'a>, xml: &mut Xml, object: &'a InlineObject, at: P
         return false;
     }
     let blip = xml.tag("a:blip").attr("r:embed", relation);
-    if fx.is_identity() {
+    let qr_text = float.qr_text.as_deref().filter(|text| text.len() <= document::para::MAX_QR_TEXT_BYTES && !text.trim().is_empty());
+    if fx.is_identity() && qr_text.is_none() {
         blip.empty();
     } else {
         blip.open();
@@ -742,6 +744,14 @@ fn image<'a>(body: &mut Body<'a>, xml: &mut Xml, object: &'a InlineObject, at: P
         }
         if fx.changes_pixels() {
             xml.tag("a:lum").attr("bright", fx.bright).attr("contrast", fx.contrast).empty();
+        }
+        if let Some(text) = qr_text {
+            // Word reads the embedded picture normally. Skaf reads its source from the extension.
+            xml.open("a:extLst", &[]);
+            xml.open("a:ext", &[("uri", crate::QR_PICTURE_EXT)]);
+            xml.tag("sqr:text").attr("xmlns:sqr", crate::QR_PICTURE_NS).text(&STANDARD.encode(text));
+            xml.close();
+            xml.close();
         }
         xml.close();
     }
