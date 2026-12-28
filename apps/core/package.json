@@ -1,0 +1,11 @@
+{
+  "name": "@skaf/core",
+  "private": true,
+  "scripts": {
+    "build": "cargo xtask build",
+    "check": "bun scripts/cargo-workspaces.ts check",
+    "test": "bun scripts/cargo-workspaces.ts test",
+    "verify": "cargo xtask check",
+    "dev": "sh scripts/dev-hot-reload.sh"
+  }
+}

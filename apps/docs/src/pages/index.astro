@@ -1,0 +1,107 @@
+---
+import { Image } from 'astro:assets';
+import icon from '../../../core/assets/skaf.png';
+import editor from '../../../../docs/images/pdf.png';
+
+const repository = 'https://github.com/accntech/skaf';
+const description = 'Skaf is an open-source desktop app for editing PDF and Word documents on your computer.';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <link rel="icon" href={icon.src} type="image/png" />
+    <title>Skaf — Edit PDFs and Word documents on your computer</title>
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="/">
+        <Image src={icon} alt="" width={36} height={36} />
+        Skaf
+      </a>
+      <nav aria-label="Main">
+        <a href="#editors">Editors</a>
+        <a href={repository}>GitHub</a>
+      </nav>
+    </header>
+
+    <main>
+      <section class="hero" aria-labelledby="page-title">
+        <div>
+          <h1 id="page-title">Edit PDFs and Word documents on your computer.</h1>
+          <p>Keep your files local with an open-source desktop app.</p>
+          <a class="start" href={`${repository}#quick-start`}>Run Skaf from source <span aria-hidden="true">↗</span></a>
+        </div>
+        <figure>
+          <Image src={editor} alt="Skaf’s PDF editor with a document open, page thumbnails, and editing tools." width={1280} loading="eager" />
+          <figcaption>Skaf’s PDF editor</figcaption>
+        </figure>
+      </section>
+
+      <section id="editors" class="editors" aria-labelledby="editors-title">
+        <h2 id="editors-title">PDF and Word editors</h2>
+        <div>
+          <h3>PDF</h3>
+          <p>Change text and images, rearrange pages, fill forms, and add a signature.</p>
+        </div>
+        <div>
+          <h3>Word</h3>
+          <p>Write and format documents, review tracked changes, and save your work as DOCX or PDF.</p>
+        </div>
+      </section>
+    </main>
+
+    <footer>
+      <a href={`${repository}/blob/main/docs/editor.md`}>Editor guide</a>
+      <a href={`${repository}/blob/main/LICENSE`}>MIT license</a>
+    </footer>
+  </body>
+</html>
+
+<style is:global>
+  :root {
+    color: #1e2931;
+    background: #f5f6f2;
+    font: 100% / 1.55 system-ui, sans-serif;
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0 auto; max-width: 96rem; padding-inline: clamp(1rem, 5vw, 5rem); }
+  a { color: inherit; text-underline-offset: 0.2em; }
+  a:focus-visible { outline: 3px solid #4d438a; outline-offset: 4px; }
+  nav, .site-header, .brand, footer { display: flex; align-items: center; }
+  nav, footer { gap: 1.25rem; flex-wrap: wrap; }
+  .site-header { justify-content: space-between; gap: 0.75rem; padding-block: 1.15rem; }
+  .brand { gap: 0.45rem; font-size: 1.3rem; font-weight: 720; text-decoration: none; }
+  .hero {
+    display: grid;
+    grid-template-columns: minmax(0, 4fr) minmax(0, 6fr);
+    align-items: center;
+    gap: clamp(1.5rem, 4vw, 4rem);
+    padding: clamp(1.25rem, 4vw, 4rem);
+    background: #e6e9fa;
+    border-radius: 0.75rem;
+  }
+  h1, h2 { font-family: Palatino, "Palatino Linotype", Georgia, serif; }
+  h1 { margin: 0; font-size: clamp(2.5rem, 5vw, 5rem); font-weight: 500; line-height: 0.98; letter-spacing: -0.04em; }
+  .hero p { max-width: 33ch; margin-block: 1.25rem; }
+  .start { display: inline-block; padding: 0.65rem 1rem; border-radius: 0.35rem; background: #25352c; color: #fff; font-weight: 650; }
+  figure { margin: 0; }
+  figure img { display: block; width: 100%; height: auto; border-radius: 0.35rem; box-shadow: 0 0.8rem 2rem #24305930; }
+  figcaption { margin-top: 0.75rem; color: #414566; font-size: 0.875rem; }
+  .editors { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem; padding-block: clamp(2rem, 6vw, 5rem); }
+  h2 { margin: 0; font-size: 2rem; font-weight: 500; line-height: 1.1; }
+  h3 { margin: 0; font-size: 1rem; }
+  .editors p { margin: 0.4rem 0 0; max-width: 34ch; }
+  footer { border-top: 1px solid #c6ccc8; padding-block: 1rem; }
+
+  @media (max-width: 55rem) {
+    .hero { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 37rem) {
+    .editors { grid-template-columns: 1fr; }
+  }
+</style>

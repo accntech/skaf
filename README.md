@@ -1,5 +1,5 @@
 <h1 align="center">
-  <img src="assets/skaf.png" width="88" height="88" alt=""><br>
+  <img src="apps/core/assets/skaf.png" width="88" height="88" alt=""><br>
   Skaf
 </h1>
 
@@ -69,7 +69,7 @@ Drop a file into the window or choose **New**. **New PDF** opens the page setup 
 | Editor | File type | What you can edit today | Direct editing |
 | --- | --- | --- | --- |
 | PDF | PDF (`.pdf`) | The original PDF | Available |
-| Docs | Word document (`.docx`) | Text, formatting, tables and review marks | Available with [limits](engines/docs/README.md#local-word-codecs) |
+| Docs | Word document (`.docx`) | Text, formatting, tables and review marks | Available with [limits](apps/core/engines/docs/README.md#local-word-codecs) |
 | Sheets | Excel workbook (`.xlsx`) | A PDF copy | Planned |
 | Slides | PowerPoint presentation (`.pptx`) | A PDF copy | Planned |
 
@@ -79,7 +79,7 @@ Docs opens and edits Word files locally. Excel and PowerPoint files open as loca
 
 [Report a bug or suggest a feature](https://github.com/accntech/skaf/issues). For bugs, include your operating system, the steps to reproduce the problem and what you expected to happen. Use a sample file without personal information.
 
-The [desktop launcher](app/src/main.rs), [shared UI](crates/ui), [four editor packages](docs/development.md#editor-packages), [PDF engine](engines/pdf), [Docs engine](engines/docs/README.md) and [backend crates](crates) share a Cargo workspace. The [CLI](cli) builds separately.
+All Rust code lives under [`apps/core`](apps/core). The [launcher](apps/core/app/src/main.rs), [editors](docs/development.md#editor-packages), [engines](apps/core/engines) and [shared crates](apps/core/crates) share a Cargo workspace. The [CLI](apps/core/cli) and [build tools](apps/core/xtask) have their own Cargo workspaces there. The [public site](apps/docs) is an Astro app. Use [Turborepo](docs/development.md#monorepo-tasks) to build, check or test across the repository.
 
 For a pull request, describe the change and how you tested it. See the [development guide](docs/development.md#scope-and-verification) for formatting, tests and other checks.
 
@@ -90,9 +90,9 @@ Thank you to the teams and contributors behind these projects.
 - **[Rust](https://rust-lang.org/)** provides the language and tools we use to build Skaf’s desktop app, document engine and CLI.
 - **[GPUI](https://github.com/zed-industries/gpui)**, developed by Zed Industries, powers Skaf’s native desktop interface.
 - **[gpui-component](https://github.com/longbridge/gpui-kit)** from Longbridge’s GPUI Kit provides reusable interface components, including Skaf’s text inputs.
-- **[Solar Icon Set](https://github.com/480-Design/Solar-Icon-Set)** by 480 Design and Damir Tuarshe provides icons for Skaf’s toolbars, panels and cursors under [CC BY 4.0](assets/LICENSE-SOLAR).
-- **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft) contributors created the PDF engine and backend libraries that Skaf [adapted from PdfCraft 0.23.1](engines/pdf/NOTICE.md). Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs.
+- **[Solar Icon Set](https://github.com/480-Design/Solar-Icon-Set)** by 480 Design and Damir Tuarshe provides icons for Skaf’s toolbars, panels and cursors under [CC BY 4.0](apps/core/assets/LICENSE-SOLAR).
+- **[ArtCraft Team](https://github.com/storytold)** and the [PdfCraft](https://github.com/storytold/pdfcraft) and [WordCraft](https://github.com/storytold/wordcraft) contributors created the code that Skaf adapted for its PDF and Docs engines. Skaf’s engines began with [PdfCraft 0.23.1](apps/core/engines/pdf/NOTICE.md) and [WordCraft 0.21.0](apps/core/engines/docs/NOTICE), respectively. Skaf also uses their [Craft libraries](https://github.com/storytold/craft-libs) for document formats, fonts and image codecs.
 
 ## License
 
-Skaf is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain [their own licenses](licenses/README.md).
+Skaf is available under the [MIT License](LICENSE). Third-party code, fonts and icons retain [their own licenses](apps/core/licenses/README.md).

@@ -1,0 +1,16 @@
+{
+  "name": "skaf-monorepo",
+  "private": true,
+  "packageManager": "bun@1.5.0",
+  "workspaces": ["apps/*"],
+  "scripts": {
+    "build": "turbo run build",
+    "check": "turbo run check",
+    "test": "turbo run test",
+    "verify": "turbo run verify",
+    "dev": "turbo run dev"
+  },
+  "devDependencies": {
+    "turbo": "2.11.17"
+  }
+}

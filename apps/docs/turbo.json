@@ -1,0 +1,14 @@
+{
+  "extends": ["//"],
+  "tasks": {
+    "build": {
+      "cache": true,
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/core/assets/skaf.png",
+        "$TURBO_ROOT$/docs/images/pdf.png"
+      ],
+      "outputs": ["dist/**"]
+    }
+  }
+}
