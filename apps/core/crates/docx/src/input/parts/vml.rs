@@ -68,7 +68,7 @@ fn extent(rule: &str, name: &str, units: Option<(f32, f32)>, default: f32) -> Op
     Some(length)
 }
 
-fn flag(raw: Option<&str>, default: bool) -> Option<bool> {
+pub(super) fn flag(raw: Option<&str>, default: bool) -> Option<bool> {
     Some(match raw {
         None => default,
         Some("f" | "false" | "0" | "F" | "False") => false,

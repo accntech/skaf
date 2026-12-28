@@ -62,7 +62,9 @@ pub use skaf_docs_engine::{
     doc, layout, paper_name, parse_measure, qr_code, render,
 };
 use skaf_docs_engine::{CommandSpec, Registry};
-pub use storage::{InvalidSaveExtension, SaveAsRequired, SaveReplacement, Storage};
+pub use storage::{
+    InvalidSaveExtension, SaveAsRequired, SaveReplacement, Storage, WordOpen, WordRepair,
+};
 pub use table::{
     border_segment as table_border_segment, border_segment_on_axis as table_border_segment_on_axis,
     draw::preview as table_stroke,

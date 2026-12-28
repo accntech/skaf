@@ -44,6 +44,13 @@ impl Editor {
                 return Ok(());
             }
             Form::Error(_) | Form::MissingRecent(_) => {}
+            Form::RepairWord(repair) => {
+                let (storage, doc) = repair.into_copy();
+                self.close_dialog(w, cx);
+                self.add_word(storage, doc, w, cx);
+                self.open_next(w, cx);
+                return Ok(());
+            }
             Form::QrCode => {
                 let qr = d.qr.as_ref().context("Enter a shorter text or URL.")?;
                 self.export("QR code.png".into(), qr.png()?, w, cx);

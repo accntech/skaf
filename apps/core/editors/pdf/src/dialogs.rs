@@ -29,6 +29,7 @@ pub enum Form {
     Settings(SettingsSection),
     NewFile,
     Error(String),
+    RepairWord(skaf_docs::WordRepair),
     MissingRecent(PathBuf),
     Close(ClosePlan),
     SaveOverlap { command: Box<Command>, ticket: u64 },
@@ -385,6 +386,23 @@ impl Editor {
             ),
             Form::NewFile => ("New", String::new(), "Create", None),
             Form::Error(msg) => ("Couldn’t complete the action", msg.clone(), "OK", None),
+            Form::RepairWord(repair) => {
+                let removed = repair.removed();
+                let lines = if removed == 1 {
+                    "drawn line"
+                } else {
+                    "drawn lines"
+                };
+                (
+                    "Repair Word document?",
+                    format!(
+                        "Skaf can open a copy of “{}” by removing {removed} invalid {lines}. The original file will be kept.",
+                        document::name(repair.source())
+                    ),
+                    "Open repaired copy",
+                    None,
+                )
+            }
             Form::MissingRecent(path) => (
                 "File not found",
                 format!(

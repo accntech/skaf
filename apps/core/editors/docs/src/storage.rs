@@ -3,6 +3,7 @@ use anyhow::{Context, Result, ensure};
 use skaf_docs_engine::{doc::Document, io};
 use std::io::{Cursor, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tempfile::NamedTempFile;
 use zip::ZipArchive;
 
@@ -39,6 +40,7 @@ impl std::error::Error for InvalidSaveExtension {}
 #[derive(Default)]
 pub struct Storage {
     path: Option<PathBuf>,
+    repair_source: Option<PathBuf>,
     original: Vec<u8>,
     stamp: Option<io::FileStamp>,
     overwrite: bool,
@@ -47,6 +49,38 @@ pub struct Storage {
     allow_detached_copy: bool,
     protected: bool,
     needs_word_connection: bool,
+}
+
+pub enum WordOpen {
+    Original(Box<(Storage, Document)>),
+    Repair(WordRepair),
+}
+
+#[derive(Clone)]
+pub struct WordRepair {
+    source: PathBuf,
+    document: Arc<Document>,
+    removed: usize,
+}
+
+impl WordRepair {
+    pub fn source(&self) -> &Path {
+        &self.source
+    }
+
+    pub fn removed(&self) -> usize {
+        self.removed
+    }
+
+    pub fn into_copy(self) -> (Storage, Document) {
+        let doc = Arc::unwrap_or_clone(self.document);
+        let storage = Storage {
+            repair_source: Some(self.source),
+            needs_word_connection: crate::mail::needs_word_connection(&doc),
+            ..Storage::default()
+        };
+        (storage, doc)
+    }
 }
 
 fn extension(path: &Path) -> String {
@@ -333,8 +367,46 @@ fn publish_selected(path: &Path, bytes: &[u8], expected: Option<SaveReplacement>
 
 impl Storage {
     pub fn open(path: &Path, bytes: Vec<u8>) -> Result<(Self, Document)> {
+        let (mut storage, doc) = Self::open_source(path, &bytes)?;
+        storage.original = bytes;
+        Ok((storage, doc))
+    }
+
+    pub fn open_for_editor(path: &Path, bytes: Vec<u8>) -> Result<WordOpen> {
+        match Self::open_source(path, &bytes) {
+            Ok((mut storage, doc)) => {
+                storage.original = bytes;
+                Ok(WordOpen::Original(Box::new((storage, doc))))
+            }
+            Err(error) => Self::prepare_repair(path, &bytes)
+                .map(WordOpen::Repair)
+                .ok_or(error),
+        }
+    }
+
+    fn prepare_repair(path: &Path, bytes: &[u8]) -> Option<WordRepair> {
+        if extension(path) != "docx"
+            || !bytes.starts_with(b"PK\x03\x04")
+            || sensitive_package(bytes).ok()? != (false, false, false)
+        {
+            return None;
+        }
+        let (mut doc, removed) = io::repair_docx_lines(bytes)?;
+        if doc.settings.protection.is_some() || doc.settings.protect_formatting {
+            return None;
+        }
+        crate::charts::load(&mut doc);
+        crate::watermark::identify_imported(&mut doc, bytes);
+        Some(WordRepair {
+            source: path.into(),
+            document: Arc::new(doc),
+            removed,
+        })
+    }
+
+    fn open_source(path: &Path, bytes: &[u8]) -> Result<(Self, Document)> {
         let ext = extension(path);
-        let (mut storage, doc) = Self::import(path, &ext, &bytes, ImportMode::Open)?;
+        let (mut storage, doc) = Self::import(path, &ext, bytes, ImportMode::Open)?;
         storage.overwrite = ext == "docx"
             && !storage.copy_only
             && crate::charts::for_write(std::borrow::Cow::Borrowed(&doc))
@@ -342,7 +414,7 @@ impl Storage {
                     let raw = io::save_bytes(name(path)?, &d).map_err(anyhow::Error::msg)?;
                     // Earlier Skaf files stored picture watermarks as plain drawings.
                     // Allow lossless upgrades on the next edit to those files too.
-                    if same_parts(&bytes, &raw)? {
+                    if same_parts(bytes, &raw)? {
                         return Ok(true);
                     }
                     if !crate::watermark::has_picture(&d) {
@@ -354,11 +426,10 @@ impl Storage {
                     } else {
                         raw
                     };
-                    same_parts(&bytes, &crate::watermark::for_word(&prepared, raw)?)
+                    same_parts(bytes, &crate::watermark::for_word(&prepared, raw)?)
                 })
                 .unwrap_or(false);
         storage.path = Some(path.into());
-        storage.original = bytes;
         storage.stamp = io::file_stamp(path);
         Ok((storage, doc))
     }
@@ -454,12 +525,7 @@ impl Storage {
     }
 
     pub fn is_source(&self, path: &Path) -> bool {
-        self.path().is_some_and(|source| {
-            source == path
-                || path
-                    .canonicalize()
-                    .is_ok_and(|target| source.canonicalize().is_ok_and(|source| source == target))
-        })
+        self.path().is_some_and(|source| same_path(source, path))
     }
 
     pub fn read_only(&self) -> bool {
@@ -482,7 +548,9 @@ impl Storage {
 
     pub fn suggested_name(&self) -> String {
         let Some(path) = self.path() else {
-            return "Untitled.docx".into();
+            return self
+                .repaired_copy_name()
+                .unwrap_or_else(|| "Untitled.docx".into());
         };
         let ext = extension(path);
         let stem = path.file_stem().unwrap_or_default().to_string_lossy();
@@ -492,6 +560,12 @@ impl Storage {
             "docx"
         };
         format!("{stem} copy.{target}")
+    }
+
+    pub fn repaired_copy_name(&self) -> Option<String> {
+        let source = self.repair_source.as_deref()?;
+        let stem = source.file_stem().unwrap_or_default().to_string_lossy();
+        Some(format!("{stem} (repaired).docx"))
     }
 
     fn check_source(&self, path: &Path) -> Result<()> {
@@ -543,6 +617,13 @@ impl Storage {
         limit: Option<u64>,
         replacement: Option<SaveReplacement>,
     ) -> Result<()> {
+        ensure!(
+            !self
+                .repair_source
+                .as_deref()
+                .is_some_and(|source| same_path(source, path)),
+            "Choose a separate file for the repaired copy."
+        );
         let ext = extension(path);
         let same = self.is_source(path);
         let source_ext = self.path().map(extension).unwrap_or_default();
@@ -656,6 +737,13 @@ impl Storage {
     }
 }
 
+fn same_path(source: &Path, target: &Path) -> bool {
+    source == target
+        || target
+            .canonicalize()
+            .is_ok_and(|target| source.canonicalize().is_ok_and(|source| source == target))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -683,6 +771,83 @@ mod tests {
     #[test]
     fn malformed_package_is_rejected() {
         assert!(Storage::open(Path::new("bad.docx"), b"invalid".to_vec()).is_err());
+    }
+
+    fn docx_with_invalid_line(extra: Option<(&str, &str)>) -> Result<Vec<u8>> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        zip.start_file(
+            "word/document.xml",
+            zip::write::SimpleFileOptions::default(),
+        )?;
+        zip.write_all(
+            br#"<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+                  xmlns:v="urn:schemas-microsoft-com:vml">
+                <w:body><w:p><w:r><w:t>Report</w:t><w:pict><v:line stroked="invalid"/></w:pict></w:r></w:p></w:body>
+            </w:document>"#,
+        )?;
+        if let Some((part, xml)) = extra {
+            zip.start_file(part, zip::write::SimpleFileOptions::default())?;
+            zip.write_all(xml.as_bytes())?;
+            if part == "word/settings.xml" {
+                zip.start_file(
+                    "word/_rels/document.xml.rels",
+                    zip::write::SimpleFileOptions::default(),
+                )?;
+                zip.write_all(
+                    br#"<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+                        <Relationship Id="settings" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>
+                    </Relationships>"#,
+                )?;
+            }
+        }
+        Ok(zip.finish()?.into_inner())
+    }
+
+    #[test]
+    fn word_line_repair_saves_a_new_copy_and_protects_the_source() -> Result<()> {
+        use skaf_docs_engine::doc::StoryRef;
+
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("report.docx");
+        let original = docx_with_invalid_line(None)?;
+        fs::write(&path, &original)?;
+        assert!(Storage::open(&path, original.clone()).is_err());
+        let WordOpen::Repair(repair) = Storage::open_for_editor(&path, original.clone())? else {
+            panic!("expected a repair offer");
+        };
+        assert_eq!(repair.removed(), 1);
+        let (mut storage, doc) = repair.into_copy();
+        assert!(storage.path().is_none());
+        assert!(!storage.read_only());
+        assert_eq!(storage.suggested_name(), "report (repaired).docx");
+        assert_eq!(doc.plain_text(StoryRef::Body), "Report");
+        assert!(storage.save(&path, &doc, true).is_err());
+        #[cfg(unix)]
+        {
+            let alias = temp.path().join("alias.docx");
+            std::os::unix::fs::symlink(&path, &alias)?;
+            assert!(storage.save(&alias, &doc, true).is_err());
+        }
+        let copy = temp.path().join(storage.suggested_name());
+        storage.save(&copy, &doc, false)?;
+        let (_, reopened) = Storage::open(&copy, fs::read(&copy)?)?;
+        assert_eq!(reopened.plain_text(StoryRef::Body), "Report");
+        assert_eq!(fs::read(&path)?, original);
+        Ok(())
+    }
+
+    #[test]
+    fn word_line_repair_respects_package_policy() -> Result<()> {
+        let path = Path::new("report.docx");
+        let signature = docx_with_invalid_line(Some(("_xmlsignatures/sig1.xml", "<signature/>")))?;
+        assert!(Storage::open_for_editor(path, signature).is_err());
+        let protected = docx_with_invalid_line(Some((
+            "word/settings.xml",
+            r#"<w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:writeProtection/></w:settings>"#,
+        )))?;
+        assert!(io::repair_docx_lines(&protected).is_some());
+        assert!(Storage::open_for_editor(path, protected).is_err());
+        Ok(())
     }
 
     #[test]

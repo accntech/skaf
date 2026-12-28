@@ -2,7 +2,7 @@ use super::*;
 
 enum Opened {
     Pdf(Box<skaf_pdf_engine::PreparedDocument>),
-    Word(Box<(skaf_docs::Storage, skaf_docs::doc::Document)>),
+    Word(skaf_docs::WordOpen),
 }
 
 impl Editor {
@@ -114,8 +114,8 @@ impl Editor {
                                 .any(|x| ext.eq_ignore_ascii_case(x))
                         })
                 {
-                    return skaf_docs::Storage::open(&source, raw)
-                        .map(|word| Opened::Word(Box::new(word)))
+                    return skaf_docs::Storage::open_for_editor(&source, raw)
+                        .map(Opened::Word)
                         .map_err(FileOpenError::Word);
                 }
                 let raw = Arc::new(raw);
@@ -162,11 +162,14 @@ impl Editor {
                             this.refresh_recents(cx);
                         }
                         match result {
-                            Ok(Opened::Word(word)) => {
+                            Ok(Opened::Word(skaf_docs::WordOpen::Original(word))) => {
                                 let (storage, doc) = *word;
                                 this.add_word(storage, doc, window, cx);
                                 this.prefs.remember(&path);
                                 this.open_next(window, cx);
+                            }
+                            Ok(Opened::Word(skaf_docs::WordOpen::Repair(repair))) => {
+                                this.show(Form::RepairWord(repair), window, cx);
                             }
                             Ok(Opened::Pdf(prepared)) => {
                                 let id = this.session.commit_open(*prepared);

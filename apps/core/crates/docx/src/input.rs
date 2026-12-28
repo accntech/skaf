@@ -50,11 +50,30 @@ pub(super) fn read_with_options(input: &[u8], options: &crate::ContentOptions<'_
 }
 
 pub(super) fn read_copy_preview(input: &[u8], options: &crate::ContentOptions<'_>) -> Option<Document> {
-    read_document_impl(input, options, 0, &mut chunks::Budget::default(), true)
+    read_document_impl(input, options, 0, &mut chunks::Budget::default(), Mode::CopyPreview).map(|(doc, _)| doc)
+}
+
+pub(super) fn read_repairing_lines(input: &[u8], options: &crate::ContentOptions<'_>) -> Option<(Document, usize)> {
+    let (doc, removed) = read_document_impl(input, options, 0, &mut chunks::Budget::default(), Mode::RepairLines)?;
+    (removed > 0).then_some((doc, removed))
 }
 
 fn read_document(input: &[u8], options: &crate::ContentOptions<'_>, depth: usize, budget: &mut chunks::Budget) -> Option<Document> {
-    read_document_impl(input, options, depth, budget, false)
+    read_document_impl(input, options, depth, budget, Mode::Edit).map(|(doc, _)| doc)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Edit,
+    CopyPreview,
+    RepairLines,
+}
+
+struct DecodedPackage {
+    doc: Document,
+    types: Option<opc::ContentTypes>,
+    permissions: u32,
+    removed_lines: usize,
 }
 
 fn read_document_impl(
@@ -62,19 +81,19 @@ fn read_document_impl(
     options: &crate::ContentOptions<'_>,
     depth: usize,
     budget: &mut chunks::Budget,
-    copy_preview: bool,
-) -> Option<Document> {
+    mode: Mode,
+) -> Option<(Document, usize)> {
     // The archive layer checks the central directory, including ZIP64
     // and legal end-of-directory comments, before allocating entries.
     if !input.starts_with(b"PK\x03\x04") {
         return None;
     }
     let mut pkg = LazyPackage::open(input, &Limits::new(512, 32 << 20, budget.xml_left)).ok()?;
-    let decoded = decode_package(&mut pkg, copy_preview);
+    let decoded = decode_package(&mut pkg, mode);
     budget.xml_left = budget.xml_left.saturating_sub(pkg.spent());
-    let (mut doc, types, permissions) = decoded?;
+    let DecodedPackage { mut doc, types, permissions, removed_lines } = decoded?;
     chunks::expand(&mut doc, types.as_ref(), &mut pkg, options, depth, budget, permissions);
-    Some(doc)
+    Some((doc, removed_lines))
 }
 
 // A damaged optional stream is not a reason to lose an intact main story.
@@ -88,7 +107,8 @@ fn malformed_auxiliary(xml: &[u8]) -> bool {
     )
 }
 
-fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Document, Option<opc::ContentTypes>, u32)> {
+fn decode_package(pkg: &mut LazyPackage<'_>, mode: Mode) -> Option<DecodedPackage> {
+    let copy_preview = mode == Mode::CopyPreview;
     if !pkg.has(MAIN) {
         return None;
     }
@@ -137,6 +157,9 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     }
     let types = pkg.read_limited("[Content_Types].xml", 128 << 10).ok()?.map(|bytes| opc::ContentTypes::parse(&bytes));
     let mut cache = parts::Cache::default();
+    if mode == Mode::RepairLines {
+        cache.repair_lines = Some(0);
+    }
     if signature_origin {
         signature::claim(pkg, types.as_ref()?, &mut cache.files)?;
     }
@@ -466,7 +489,7 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     if let Some(theme) = theme {
         theme.apply(&mut doc, theme_bidi.as_deref())?;
     }
-    Some((doc, types, review.next_permission))
+    Some(DecodedPackage { doc, types, permissions: review.next_permission, removed_lines: cache.repair_lines.unwrap_or_default() })
 }
 #[derive(Debug)]
 struct Unsupported;

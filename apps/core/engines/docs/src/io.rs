@@ -182,6 +182,12 @@ fn open_prepared(name: &str, input: &[u8], key: Option<&str>, region: Option<&Re
 pub fn open_docx_copy_preview(input: &[u8]) -> Option<Document> {
     word::read_copy_preview(input, &word_options(None)).map(prepare)
 }
+
+pub fn repair_docx_lines(input: &[u8]) -> Option<(Document, usize)> {
+    let (doc, removed) = word::read_repairing_lines(input, &word_options(None))?;
+    Some((prepare(doc), removed))
+}
+
 fn word_options(password: Option<&str>) -> word::ReadOptions<'_> {
     word::ReadOptions::new(password).with_importer(&import_part)
 }

@@ -162,6 +162,84 @@ fn word_header_connector_round_trips_as_an_editable_line() {
     }
 }
 
+fn drawing_line(width: &str, height: &str, preset: &str) -> String {
+    format!(
+        r#"<w:drawing xmlns:a="{DML}main" xmlns:wp="{DML}wordprocessingDrawing" xmlns:wps="{SHAPE}">
+            <wp:inline><wp:extent cx="{width}" cy="{height}"/><wp:docPr id="1" name="Line"/>
+                <a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp>
+                    <wps:cNvSpPr/><wps:spPr><a:prstGeom prst="{preset}"><a:avLst/></a:prstGeom>
+                        <a:ln w="12700"><a:solidFill><a:srgbClr val="000000"/></a:solidFill></a:ln>
+                    </wps:spPr><wps:bodyPr/>
+                </wps:wsp></a:graphicData></a:graphic>
+            </wp:inline>
+        </w:drawing>"#,
+    )
+}
+
+#[test]
+fn repairing_lines_keeps_surrounding_text_and_valid_horizontal_and_vertical_lines() {
+    use super::Package;
+
+    let horizontal = drawing_line("508000", "-0", "line");
+    let vertical = drawing_line("0", "508000", "line");
+    let invalid = drawing_line("-1", "0", "line");
+    let invalid_transform = horizontal.replace("<wps:spPr>", r#"<wps:spPr><a:xfrm><a:ext cx="508000" cy="-1"/></a:xfrm>"#);
+    let mut package = Package::new(&format!(
+        r#"<w:p><w:r><w:t>Before</w:t>{horizontal}{invalid}{vertical}<w:t>After</w:t></w:r></w:p>
+           <w:sectPr><w:headerReference w:type="default" r:id="header"/></w:sectPr>"#,
+    ));
+    package.relations(super::LINKS, &[("header", "header", "header1.xml")]);
+    package.put(
+        "word/header1.xml",
+        format!(
+            r#"<w:hdr xmlns:w="{WORD}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                xmlns:wps="{SHAPE}" xmlns:v="urn:schemas-microsoft-com:vml">
+                <w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps">{invalid_transform}</mc:Choice>
+                    <mc:Fallback><w:pict><v:line/></w:pict></mc:Fallback></mc:AlternateContent>
+                    <w:pict><v:line stroked="invalid"/></w:pict><w:t>Header</w:t></w:r></w:p>
+            </w:hdr>"#,
+        ),
+    );
+    let bytes = opc::zip_entries(&package.0.into_iter().collect::<Vec<_>>()).unwrap();
+    assert!(docx::read(&bytes).is_err());
+    assert!(docx::read_copy_preview(&bytes, &Default::default()).is_none());
+    let (repaired, removed) = docx::read_repairing_lines(&bytes, &Default::default()).unwrap();
+    assert_eq!(removed, 3);
+    let reopened = cycle(&repaired);
+    for doc in [&repaired, &reopened] {
+        let paragraph = doc.body[0].as_para().unwrap();
+        assert_eq!(paragraph.text, "Before\u{fffc}\u{fffc}After");
+        assert!(matches!(
+            paragraph.objects.as_slice(),
+            [InlineObject::Shape { kind: ShapeKind::Line, w: 40., h: 0., .. }, InlineObject::Shape { kind: ShapeKind::Line, w: 0., h: 40., .. }]
+        ));
+        let header = doc.parts.values().find(|part| part.kind == PartKind::Header).unwrap();
+        assert_eq!(header.blocks[0].as_para().unwrap().text, "Header");
+    }
+}
+
+#[test]
+fn repairing_lines_does_not_skip_other_drawings_or_offer_repairs_for_valid_lines() {
+    use super::Package;
+
+    let invalid = drawing_line("-1", "0", "line");
+    let valid = drawing_line("508000", "0", "line");
+    let rectangle = drawing_line("-1", "0", "rect");
+    let rel_content = invalid.replace("<wps:bodyPr/>", r#"<wps:txbx><w:txbxContent><w:p/></w:txbxContent></wps:txbx><wps:bodyPr/>"#);
+    let alternate = format!(
+        r#"<mc:AlternateContent xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+            xmlns:wps="{SHAPE}" xmlns:v="urn:schemas-microsoft-com:vml">
+            <mc:Choice Requires="wps">{invalid}</mc:Choice>
+            <mc:Fallback><w:pict><v:rect/></w:pict></mc:Fallback>
+        </mc:AlternateContent>"#,
+    );
+    for drawing in [valid, format!("{invalid}{rectangle}"), rel_content, alternate] {
+        let package = Package::new(&format!("<w:p><w:r>{drawing}</w:r></w:p>"));
+        let bytes = opc::zip_entries(&package.0.into_iter().collect::<Vec<_>>()).unwrap();
+        assert!(docx::read_repairing_lines(&bytes, &Default::default()).is_none());
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Payload {
     NestedPicture,

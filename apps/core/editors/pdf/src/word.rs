@@ -318,6 +318,8 @@ impl Editor {
         self.words.next += 1;
         let id = WordId(self.words.next);
         let mut session = skaf_docs::editor_session(doc);
+        let repaired_name = storage.repaired_copy_name();
+        session.dirty = repaired_name.is_some();
         session.default_user_dict_path = self.docs_dictionary_path.clone();
         session.user_dict_path = self.docs_dictionary_path.clone();
         self.prefs.editing.apply_autocorrect(&mut session);
@@ -333,6 +335,7 @@ impl Editor {
         let name = storage
             .path()
             .map(document::name)
+            .or(repaired_name)
             .unwrap_or_else(|| format!("Document {}.docx", id.0));
         let inspector_find = cx.new(|cx| InputState::new(w, cx).placeholder("Find in document"));
         cx.subscribe_in(&inspector_find, w, move |this, field, event, w, cx| {

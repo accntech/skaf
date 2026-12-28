@@ -103,6 +103,12 @@ pub fn read_copy_preview(data: &[u8], options: &ReadOptions<'_>) -> Option<Docum
     Some(document)
 }
 
+/// Open an unencrypted Word package as a separate copy after removing
+/// malformed, standalone drawing lines. Returns the number of removed lines.
+pub fn read_repairing_lines(data: &[u8], options: &ReadOptions<'_>) -> Option<(Document, usize)> {
+    input::read_repairing_lines(data, &options.content)
+}
+
 fn require_writable_model(doc: &Document) -> Result<(), DocxError> {
     if doc.passthrough.contains_key(COPY_PREVIEW) {
         return Err(DocxError::ReadOnlyPreview);
