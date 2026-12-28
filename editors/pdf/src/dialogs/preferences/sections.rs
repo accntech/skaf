@@ -367,16 +367,40 @@ impl PanelView<'_> {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(APP_NAME),
             )
-            .child(div().text_color(self.c.muted).child(format!(
-                "Version {}",
-                skaf_pdf_engine::build_info::version()
-            )))
             .child(
                 div()
-                    .mt(px(18.))
-                    .child("Read, edit and annotate PDFs on your device."),
+                    .text_size(px(13.))
+                    .line_height(px(18.))
+                    .text_color(self.c.muted)
+                    .child(format!(
+                        "Version {}",
+                        skaf_pdf_engine::build_info::version()
+                    )),
             )
-            .child(self.hint("© 2026 Skaf contributors · MIT License"))
+            .child(
+                col()
+                    .w_full()
+                    .max_w(px(360.))
+                    .mt(px(14.))
+                    .gap(px(4.))
+                    .text_size(px(14.))
+                    .line_height(px(20.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("An open-source office suite"),
+                    )
+                    .child(div().child("Edit PDFs and Word documents on your computer."))
+                    .child(
+                        div()
+                            .text_color(self.c.muted)
+                            .child("Sheets and Slides are planned."),
+                    ),
+            )
+            .child(
+                self.hint("© 2026 Skaf contributors · MIT License")
+                    .mt(px(16.)),
+            )
     }
 
     pub(super) fn accessibility(&self) -> Div {
