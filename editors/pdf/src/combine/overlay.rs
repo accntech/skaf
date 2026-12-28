@@ -164,8 +164,6 @@ impl Editor {
                 }),
             );
             crate::ui::property_section(header, title, expanded, body.px(px(6.)).pb(px(8.)))
-                .border_b_1()
-                .border_color(c.line)
         };
         let output = group("combine-section-output", "Output", output);
         let source_files = group("combine-section-sources", "Source files", source_files);
@@ -406,8 +404,6 @@ fn overlay_footer(c: Colors) -> Div {
         .px(px(16.))
         .relative()
         .child(::ui::surface::footer(c.footer))
-        .border_t_1()
-        .border_color(c.line)
 }
 
 fn option_row(

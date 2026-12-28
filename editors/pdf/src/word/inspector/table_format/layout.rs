@@ -198,12 +198,18 @@ impl Measure {
 }
 
 impl Editor {
-    pub(in crate::word) fn begin_table_cell_split(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::word) fn begin_table_cell_split(
+        &mut self,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.word_command_enabled("table.split") {
             return;
         }
         if let Some(tab) = self.word_mut() {
-            tab.show_table_panel(crate::ui::compact_workspace(f32::from(w.viewport_size().width)));
+            tab.show_table_panel(crate::ui::compact_workspace(f32::from(
+                w.viewport_size().width,
+            )));
             tab.table.layout = true;
         }
         self.sync_table_layout_fields(w, cx);

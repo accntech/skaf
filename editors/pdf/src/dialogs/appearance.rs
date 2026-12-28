@@ -217,7 +217,7 @@ impl Card {
                 if self.copied { "check" } else { "copy" },
                 "Copy theme",
             ),
-            (Action::Reset, "rotate-ccw", "Reset theme"),
+            (Action::Reset, "reset", "Reset theme"),
         ];
         let header = row()
             .child(div().font_weight(FontWeight::SEMIBOLD).child(name))

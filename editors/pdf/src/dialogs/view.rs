@@ -37,19 +37,22 @@ impl Editor {
         };
         let short =
             (printing || suggestion.is_some() || d.chart.is_some()) && viewport.height < px(460.);
-        let padding = px(if documents {
-            10.
+        let padding = if documents {
+            px(10.)
         } else if style_dialog {
-            14.
+            px(14.)
         } else if d.chart.is_some() && width < 360. {
-            8.
+            px(8.)
         } else if d.chart.is_some() && compact {
-            12.
-        } else if compact {
-            16.
+            px(12.)
         } else {
-            24.
-        });
+            dialog::PADDING
+        };
+        let body_bottom_padding = if short || (printing && compact) {
+            px(8.)
+        } else {
+            padding
+        };
         let has_close_button = palette
             || d.settings.is_some()
             || matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
@@ -68,10 +71,7 @@ impl Editor {
             print::PreviewLayout::Below
         };
         let inset = preview_layout == print::PreviewLayout::Inset;
-        let title = || {
-            dialog::title(d.title.clone())
-                .when(style_dialog, |s| s.text_size(px(16.)).line_height(px(22.)))
-        };
+        let title = || dialog::title(d.title.clone());
         let header = if let Some(s) = d.print.as_ref() {
             s.header(
                 self.doc()
@@ -171,14 +171,8 @@ impl Editor {
             .when(body_scrolls, |s| s.overflow_y_scroll())
             .min_h_0()
             .px(padding)
-            .pt(padding)
-            .pb(if palette && !documents {
-                px(16.)
-            } else {
-                padding
-            })
-            .when(printing && compact, |s| s.pb(px(8.)))
-            .when(short, |s| s.py(px(8.)))
+            .pt(if short { px(8.) } else { padding })
+            .pb(body_bottom_padding)
             .when(!documents, |s| s.child(header))
             .when_some(d.chart.as_deref(), |s, chart| {
                 let width = (viewport.width - px(24.)).min(dialog::WIDTH) - padding * 2.;
@@ -207,7 +201,7 @@ impl Editor {
                         .mt(px(8.))
                         .text_color(c.muted)
                         .text_size(px(if style_dialog { 12. } else { 14. }))
-                        .line_height(px(if style_dialog { 17. } else { 21. }))
+                        .line_height(px(if style_dialog { 17. } else { 20. }))
                         .child(d.detail.clone()),
                 ))
             })
@@ -222,7 +216,7 @@ impl Editor {
                         .child(div().flex_1().text_color(c.muted).child(label))
                         .child(div().font_weight(FontWeight::MEDIUM).child(value))
                 };
-                s.child(col().mt(px(12.)).pt(px(8.)).border_t_1().border_color(c.line).text_size(px(13.))
+                s.child(col().mt(px(20.)).text_size(px(13.))
                     .child(measure("Original size", document::size_label(original)))
                     .child(measure("Compressed size", document::size_label(compressed)))
                     .child(measure("Space saved", format!("{} ({percentage:.1}%)", document::size_label(saved))))
@@ -245,6 +239,7 @@ impl Editor {
                         ::ui::field(i, d.error.is_some(), |input| {
                             input
                                 .aria_label("Search documents")
+                                .text_size(::ui::SEARCH_TEXT_SIZE)
                                 .prefix(icon("search", 15.).text_color(c.muted))
                                 .suffix(close)
                         })
@@ -272,14 +267,14 @@ impl Editor {
                             ::ui::input_height(input.aria_label("Password to open the PDF").mask_toggle(), px(32.))
                         } else {
                             input
+                                .when(matches!(d.form, Form::Commands), |input| input.text_size(::ui::SEARCH_TEXT_SIZE))
                                 .when(unlocking, |input| input.mask_toggle())
                                 .when(!d.detail.is_empty(), |input| input.aria_label(d.detail.clone()))
                         }
                     })
                 };
                 if protecting {
-                    return s.child(col().flex_none().mt(px(12.)).pt(px(8.)).gap(px(8.))
-                        .border_t_1().border_color(c.line)
+                    return s.child(col().flex_none().mt(px(20.)).gap(px(8.))
                         .child(div().font_weight(FontWeight::SEMIBOLD).text_size(px(13.)).child("Open password"))
                         .child(field.m(px(-::ui::FIELD_GUTTER)))
                         .child(div().text_size(px(12.)).line_height(px(17.)).text_color(c.muted)
@@ -310,16 +305,16 @@ impl Editor {
                 // Use the existing dialog padding for the gutter so the input
                 // border still aligns with the title and footer actions.
                 let gap = if suggestion.is_some() {
-                    6.
+                    px(6.)
                 } else if palette {
-                    14.
+                    px(14.)
                 } else {
-                    20.
+                    px(16.)
                 };
                 s.child(
                     field
                         .m(px(-::ui::FIELD_GUTTER))
-                        .mt(px(gap - ::ui::FIELD_GUTTER)),
+                        .mt(gap - px(::ui::FIELD_GUTTER)),
                 )
             })
             .when(matches!(d.form, Form::QrCode), |s| {
@@ -559,7 +554,7 @@ impl Editor {
                 s.children(
                     d.print
                         .as_ref()
-                        .and_then(|p| p.options_popup(viewport, compact, cx)),
+                        .and_then(|p| p.options_popup(viewport, compact, body_bottom_padding, cx)),
                 )
             })
             .when(self.dialog.is_none(), |s| {

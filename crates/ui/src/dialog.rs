@@ -4,6 +4,7 @@ use gpui_base::ElementExt as _;
 use std::{cell::Cell, rc::Rc};
 
 pub const WIDTH: Pixels = px(576.);
+pub const PADDING: Pixels = px(16.);
 
 pub fn card(id: &'static str, label: impl Into<SharedString>, c: Colors) -> Stateful<Div> {
     col()
@@ -20,21 +21,19 @@ pub fn card(id: &'static str, label: impl Into<SharedString>, c: Colors) -> Stat
 
 pub fn title(text: impl Into<SharedString>) -> Div {
     div()
-        .text_size(px(20.))
-        .line_height(px(28.))
-        .font_weight(FontWeight::SEMIBOLD)
+        .text_size(px(16.))
+        .line_height(px(20.))
+        .font_weight(FontWeight::MEDIUM)
         .child(text.into())
 }
 
 pub fn footer(c: Colors, padding: Pixels, short: bool) -> Div {
     row()
         .flex_none()
-        .border_t_1()
-        .border_color(c.line)
         .child(surface::footer(c.footer))
         .flex_wrap()
         .px(padding)
-        .py(px(if short { 8. } else { 16. }))
+        .py(if short { px(8.) } else { PADDING })
         .gap(px(8.))
         .text_size(px(14.))
 }

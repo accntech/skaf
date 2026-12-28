@@ -128,6 +128,7 @@ pub(crate) fn find_sidebar_controls(
                 ::ui::input_height(
                     input
                         .aria_label("Find in document")
+                        .text_size(::ui::SEARCH_TEXT_SIZE)
                         .cleanable(true)
                         .prefix(indicator),
                     px(32.),

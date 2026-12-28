@@ -65,14 +65,7 @@ impl Setup {
         inset: bool,
         cx: &Context<Editor>,
     ) -> Div {
-        let title = |name: &'static str| {
-            div()
-                .flex_none()
-                .text_size(px(20.))
-                .line_height(px(28.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child(name)
-        };
+        let title = |name: &'static str| ::ui::dialog::title(name).flex_none();
         if self.expanded {
             let spec = (!narrow)
                 .then(|| self.sheet_spec(true))

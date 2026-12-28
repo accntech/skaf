@@ -5,10 +5,12 @@ use gpui_component::ActiveTheme as _;
 #[derive(IntoElement)]
 pub struct Checkbox {
     base: gpui_base::Checkbox,
-    id: &'static str,
-    label: &'static str,
+    id: ElementId,
+    label: Option<SharedString>,
     checked: bool,
+    mixed: bool,
     enabled: bool,
+    focus: Option<FocusHandle>,
 }
 
 impl Checkbox {
@@ -18,9 +20,21 @@ impl Checkbox {
         checked: bool,
         change: impl Fn(&bool, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let base = gpui_base::Checkbox::new(id)
-            .debug_selector(move || id.into())
-            .accessibility_label(label)
+        Self::named(id, label, checked, change)
+    }
+
+    pub fn named(
+        id: impl Into<ElementId>,
+        label: impl Into<SharedString>,
+        checked: bool,
+        change: impl Fn(&bool, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        let id = id.into();
+        let label = label.into();
+        let debug_id = id.clone();
+        let base = gpui_base::Checkbox::new(id.clone())
+            .debug_selector(move || debug_id.to_string().into())
+            .accessibility_label(label.clone())
             .checked(checked)
             .on_change(move |next, _, w, cx| {
                 change(&(next == gpui_base::CheckboxState::Checked), w, cx)
@@ -28,14 +42,36 @@ impl Checkbox {
         Self {
             base,
             id,
-            label,
+            label: Some(label),
             checked,
+            mixed: false,
             enabled: true,
+            focus: None,
         }
     }
 
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.enabled = enabled;
+        self
+    }
+
+    pub fn indicator_only(mut self) -> Self {
+        self.label = None;
+        self
+    }
+
+    pub fn track_focus(mut self, focus: &FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
+    pub fn mixed(mut self, mixed: bool) -> Self {
+        self.mixed = mixed;
+        self.base = if mixed {
+            self.base.indeterminate(true)
+        } else {
+            self.base.checked(self.checked)
+        };
         self
     }
 }
@@ -48,10 +84,12 @@ impl Styled for Checkbox {
 
 impl RenderOnce for Checkbox {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let focus = surface::focus_handle(self.id.into(), w, cx);
+        let focus = self
+            .focus
+            .unwrap_or_else(|| surface::focus_handle(self.id, w, cx));
         let focused = self.enabled && focus.is_focused(w) && w.last_input_was_keyboard();
         let theme = cx.theme();
-        let (fill, border) = if self.checked {
+        let (fill, border) = if self.checked || self.mixed {
             (theme.primary, theme.primary)
         } else {
             (theme.input_background(), theme.input)
@@ -71,8 +109,9 @@ impl RenderOnce for Checkbox {
                         .inset(-(band + px(1.))),
                 )
             })
-            .when(self.checked, |s| {
-                s.child(icon("check", 14.).text_color(theme.primary_foreground))
+            .when(self.checked || self.mixed, |s| {
+                let mark = if self.mixed { "minus" } else { "check" };
+                s.child(icon(mark, 14.).text_color(theme.primary_foreground))
             });
         self.base
             .track_focus(&focus)
@@ -85,6 +124,6 @@ impl RenderOnce for Checkbox {
             .when(self.enabled, |s| s.cursor_pointer())
             .when(!self.enabled, |s| s.opacity(0.5).cursor_not_allowed())
             .child(indicator)
-            .child(self.label)
+            .children(self.label)
     }
 }

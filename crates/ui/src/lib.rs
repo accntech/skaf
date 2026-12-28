@@ -34,7 +34,8 @@ pub use button::{Button, action_button, tooltip};
 pub use checkbox::Checkbox;
 pub use control::{Control, control, reveal_focused};
 pub use field::{
-    FIELD_GUTTER, compact_field, digits_only, field, grid_field, input_height, numeric_input,
+    FIELD_GUTTER, SEARCH_TEXT_SIZE, compact_field, digits_only, field, grid_field, input_height,
+    numeric_input,
 };
 pub use gpui_component::{
     Root, init,

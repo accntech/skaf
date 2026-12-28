@@ -293,7 +293,7 @@ impl Editor {
             .flex_none()
             .border_r_1()
             .border_color(c.line)
-            .bg(c.soft)
+            .bg(c.bg)
             .child(top);
         if self.bookmarks {
             let mut list = vec![];

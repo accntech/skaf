@@ -56,10 +56,7 @@ fn comment_selector(rect: Rect, alpha: f32, out: &mut Vec<Draw>) {
     };
     out.push(path(outline.clone(), Rgb(149, 108, 200), 0.2));
     let height = ACCENT_HEIGHT.min(bounds.h);
-    out.push(Draw::Clip {
-        rect: Rect::new(x0, y1 - height, bounds.w, height),
-        items: vec![path(outline, Rgb(149, 108, 200), 1.0)],
-    });
+    out.push(Draw::Clip { rect: Rect::new(x0, y1 - height, bounds.w, height), items: vec![path(outline, Rgb(149, 108, 200), 1.0)] });
 }
 
 pub(super) fn autofill_fields(row: &Row<'_, '_, '_, '_>, out: &mut Vec<Draw>) {

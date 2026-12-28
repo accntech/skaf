@@ -90,11 +90,11 @@ fn editor_comment_highlights_pad_the_range_and_follow_the_rounded_accent() {
     let [original] = comment_highlights(&doc, &view)[..] else { panic!("expected one comment range") };
     let mut options = display::DisplayOptions { comment_selectors: true, ..Default::default() };
     let draws = display::page_display(&doc, &view.pages[0], &options);
-    let body = draws.iter().position(|draw| matches!(draw, display::Draw::Path {
-        fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), ..
-    })).unwrap();
-    let [display::Draw::Path { segs: body, .. }, display::Draw::Clip { items, rect }] = &draws[body..body + 2]
-    else { panic!("the accent should follow the filled selector") };
+    let body =
+        draws.iter().position(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. })).unwrap();
+    let [display::Draw::Path { segs: body, .. }, display::Draw::Clip { items, rect }] = &draws[body..body + 2] else {
+        panic!("the accent should follow the filled selector")
+    };
     let [display::Draw::Path { segs: accent, .. }] = items.as_slice() else { panic!("expected the clipped accent path") };
     assert_eq!(body, accent);
     assert!(body.iter().any(|seg| matches!(seg, document::graphic::PathSeg::Cubic(..))));
@@ -105,9 +105,11 @@ fn editor_comment_highlights_pad_the_range_and_follow_the_rounded_accent() {
     near(rect.h, 1.4);
 
     options.markup = false;
-    assert!(!display::page_display(&doc, &view.pages[0], &options).iter().any(|draw| matches!(
-        draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. }
-    )));
+    assert!(
+        !display::page_display(&doc, &view.pages[0], &options)
+            .iter()
+            .any(|draw| matches!(draw, display::Draw::Path { fill: Some(display::Paint::Solid(Rgb(149, 108, 200), _)), .. }))
+    );
 }
 
 #[test]

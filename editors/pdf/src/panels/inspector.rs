@@ -447,7 +447,7 @@ impl Editor {
                 self.has_form_rows(),
                 |panel| {
                     panel.child(self.form_rows(cx)).child(self.entry(
-                        ("rotate-ccw", "Reset fields", ResetForm),
+                        ("reset", "Reset fields", ResetForm),
                         c.muted,
                         cx,
                     ))

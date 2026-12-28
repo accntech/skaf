@@ -144,8 +144,8 @@ impl Editor {
                 "word-tools-document",
                 "Document",
                 col()
-                    .child(entry(Mail, "word-panel-mail", "user", 0x546474))
-                    .child(entry(Live, "word-panel-live", "user-round", 0x546474))
+                    .child(entry(Mail, "word-panel-mail", "autofill", 0x546474))
+                    .child(entry(Live, "word-panel-live", "monitor-pen", 0x546474))
                     .child(entry(Properties, "word-panel-properties", "info", 0x546474)),
             ))
     }

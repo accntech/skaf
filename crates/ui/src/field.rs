@@ -4,6 +4,7 @@ use gpui_component::ActiveTheme as _;
 // Keep the entire focus band inside the layout gutter, including during
 // panel transitions and when the adjacent content scrolls.
 pub const FIELD_GUTTER: f32 = 6.;
+pub const SEARCH_TEXT_SIZE: Pixels = px(12.);
 const BAND: Pixels = px(3.);
 
 pub fn digits_only(text: &str) -> bool {

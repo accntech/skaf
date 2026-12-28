@@ -295,8 +295,6 @@ impl Editor {
             col()
                 .gap(px(6.))
                 .pt(px(8.))
-                .border_t_1()
-                .border_color(c.line)
                 .child(
                     div()
                         .text_size(px(13.))

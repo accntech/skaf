@@ -28,7 +28,7 @@ impl Editor {
                     "Enter pages in output order, such as 3, 1-2.",
                     colors,
                 ));
-            fields = fields.child(output_section("Selection", range, colors));
+            fields = fields.child(output_section("Selection", range));
         }
         let mut naming =
             col()
@@ -42,10 +42,10 @@ impl Editor {
             };
             naming = naming.child(output_note(tokens, colors));
             if let Some(sources) = split.source_list(colors) {
-                fields = fields.child(output_section("PDFs to split", sources, colors));
+                fields = fields.child(output_section("PDFs to split", sources));
             }
         }
-        fields = fields.child(output_section("File naming", naming, colors));
+        fields = fields.child(output_section("File naming", naming));
         let destination = col()
             .gap(px(6.))
             .child(self.destination_controls(form, state.folder.as_deref(), cx))
@@ -64,7 +64,7 @@ impl Editor {
                     ))
                 },
             );
-        fields = fields.child(output_section("Destination folder", destination, colors));
+        fields = fields.child(output_section("Destination folder", destination));
         if state.busy {
             fields = fields.child(output_note("Preparing output…", colors));
         }
@@ -117,7 +117,6 @@ impl Editor {
                 fields = fields.child(output_section(
                     "Preview",
                     col().child(::ui::smooth_scroll(files)),
-                    colors,
                 ));
             }
             Err(error) => {
@@ -153,7 +152,6 @@ impl Editor {
         output_section(
             "Destination folder",
             self.destination_controls(form, folder, cx),
-            self.colors(),
         )
     }
 
@@ -207,12 +205,10 @@ fn output_note(text: &'static str, colors: Colors) -> Div {
         .child(text)
 }
 
-fn output_section(title: &'static str, body: Div, colors: Colors) -> Div {
+fn output_section(title: &'static str, body: Div) -> Div {
     col()
         .flex_none()
         .gap(px(6.))
-        .border_t_1()
-        .border_color(colors.line)
         .pt(px(8.))
         .child(
             div()

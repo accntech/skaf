@@ -47,7 +47,8 @@ pub use skaf_docs_engine::{
         paste,
         review::{
             ChangeSummary, change_summary, comment_anchor_ranges, comment_list,
-            comment_range_at_caret, discussion_root, inline_change_at, local_display_date, proofing,
+            comment_range_at_caret, discussion_root, inline_change_at, local_display_date,
+            proofing,
         },
         table::selected_cells,
         table_draw, table_mouse, table_resize,

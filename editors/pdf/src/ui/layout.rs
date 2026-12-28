@@ -444,7 +444,7 @@ impl Editor {
             );
         } else {
             window.set_window_title(APP_NAME);
-            root = root.child(self.home(width, cx).with_animation(
+            root = root.child(self.home(width, window, cx).with_animation(
                 "home-in",
                 motion::enter(180),
                 |view, t| view.opacity(t).relative().top(px(7. * (1. - t))),
@@ -474,6 +474,7 @@ impl Editor {
                     .justify_center()
                     .child(
                         row()
+                            .block_mouse_except_scroll()
                             .gap(px(12.))
                             .max_w(relative(0.92))
                             .text_color(c.bg)

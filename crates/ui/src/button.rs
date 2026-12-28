@@ -31,6 +31,7 @@ impl Interpolate for PaintColor {
 #[derive(Clone, Copy)]
 enum Variant {
     Ghost,
+    Plain,
     RowAction,
     TabAction,
     Outline,
@@ -46,6 +47,7 @@ impl Variant {
     fn colors(self, c: Colors, over: bool, idle: Hsla) -> (Rgba, Hsla, Rgba) {
         let text = if over { c.button_fg.into() } else { idle };
         match self {
+            Self::Plain => (c.bg.alpha(0.), idle, c.bg.alpha(0.)),
             Self::Primary => {
                 let hover = c.button_primary.alpha(0.8);
                 (
@@ -306,6 +308,13 @@ impl Button {
 
     pub fn primary(mut self) -> Self {
         self.variant = Variant::Primary;
+        self
+    }
+
+    /// Let a parent row paint hover feedback while keeping this button focusable.
+    pub fn plain(mut self) -> Self {
+        self.variant = Variant::Plain;
+        self.pressed_fill = false;
         self
     }
 

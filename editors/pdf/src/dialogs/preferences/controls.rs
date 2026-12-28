@@ -17,9 +17,7 @@ impl PanelView<'_> {
                 col()
                     .flex_none()
                     .squircle_frame(px(10.), self.c.bg, self.c.line)
-                    .children(rows.into_iter().enumerate().map(|(i, r)| {
-                        r.when(i != 0, |r| r.border_t_1().border_color(self.c.line))
-                    })),
+                    .children(rows),
             )
     }
 

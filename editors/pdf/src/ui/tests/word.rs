@@ -4600,6 +4600,39 @@ fn word_ruler_hanging_indent_keeps_first_line_still(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn closing_a_save_toast_over_the_word_ruler_does_not_edit_the_document(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::ActualSize);
+    let revision = view.update(|w, cx| {
+        let revision = editor.update(cx, |e, cx| {
+            e.message("Saved Word Mail Merge Sample.docx", cx);
+            e.word().unwrap().session.rev()
+        });
+        w.draw(cx).clear(cx);
+        revision
+    });
+    let close = view.debug_bounds("toast-close").unwrap().center();
+    let ruler = view.debug_bounds("word-ruler-text").unwrap();
+    assert!(
+        ruler.contains(&close),
+        "close button at {close:?} must overlap the ruler at {ruler:?}"
+    );
+
+    view.simulate_click(close, Modifiers::default());
+    view.update(|w, cx| {
+        let e = editor.read(cx);
+        assert!(e.toast.is_none());
+        assert_eq!(e.word().unwrap().session.rev(), revision);
+        w.draw(cx).clear(cx);
+    });
+
+    view.simulate_click(close, Modifiers::default());
+    view.update(|_, cx| {
+        let tab = editor.read(cx).word().unwrap();
+        assert_ne!(tab.session.rev(), revision);
+    });
+}
+
+#[gpui::test]
 fn word_save_notice_stays_inside_the_active_document(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let (storage, doc) = skaf_docs::Storage::open(

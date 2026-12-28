@@ -150,7 +150,7 @@ impl Editor {
                         )
                         .tip("Reset tool settings")
                         .size(px(32.))
-                        .child(icon("rotate-ccw", 15.)),
+                        .child(icon("reset", 15.)),
                     )
                 }),
         );

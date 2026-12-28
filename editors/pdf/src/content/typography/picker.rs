@@ -309,6 +309,7 @@ impl Editor {
             .child(::ui::field(&state.search, false, |input| {
                 ::ui::input_height(input, px(32.))
                     .aria_label("Search fonts")
+                    .text_size(::ui::SEARCH_TEXT_SIZE)
                     .prefix(icon("search", 16.).text_color(c.muted))
                     .cleanable(true)
             }))

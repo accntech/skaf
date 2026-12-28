@@ -108,6 +108,16 @@ fn removing_a_recent_document_only_forgets_its_path(cx: &mut TestAppContext) {
     for (id, expected) in [("remove-recent-1", vec![keep]), ("remove-recent-0", vec![])] {
         view.update(|w, cx| w.draw(cx).clear(cx));
         let bounds = view.debug_bounds(id).unwrap();
+        assert_eq!(bounds.size, size(px(24.), px(24.)));
+        view.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            let face = bounds.scale(w.scale_factor());
+            let hover = editor.read(cx).colors().danger.alpha(0.1).into();
+            assert!(crate::ui::test_support::painted(w).any(|(paint, _)| {
+                paint.bounds == face && paint.color.as_solid() == Some(hover)
+            }));
+        });
         view.simulate_click(bounds.center(), Modifiers::default());
         view.run_until_parked();
         view.update(|_, cx| {

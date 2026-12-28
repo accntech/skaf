@@ -178,6 +178,7 @@ impl Setup {
         &self,
         viewport: Size<Pixels>,
         compact: bool,
+        body_bottom_padding: Pixels,
         cx: &Context<Editor>,
     ) -> Option<AnyElement> {
         let picker = self.picker.as_ref()?;
@@ -195,13 +196,7 @@ impl Setup {
             (row * rows as f32 + choice::GAP * rows.saturating_sub(1) as f32 + choice::INSET * 2.)
                 .min(cap);
         let minimum = (row * 2. + choice::GAP + choice::INSET * 2.).min(needed);
-        // Dialog body bottom padding sits between the scroll list and the footer divider.
-        let body_pb = if compact || viewport.height < px(460.) {
-            px(8.)
-        } else {
-            px(24.)
-        };
-        let footer_limit = self.scroll.bounds().bottom() + body_pb - margin;
+        let footer_limit = self.scroll.bounds().bottom() + body_bottom_padding - margin;
         let viewport_below = viewport.height - bounds.bottom() - margin - gap;
         let below = (footer_limit - bounds.bottom() - gap).min(viewport_below);
         let above = bounds.top() - margin - gap;
@@ -334,7 +329,7 @@ mod tests {
 
     #[test]
     fn popup_opens_below_when_full_menu_fits_above_footer() {
-        // Three-row Subset menu (90 px) with 98 px left above the footer divider.
+        // Three-row Subset menu (90 px) with 98 px left above the footer.
         let (side, space) = popup_placement(px(98.), px(450.), px(210.), px(90.), px(62.));
         assert_eq!(side, Placement::Bottom);
         assert_eq!(space, px(98.));

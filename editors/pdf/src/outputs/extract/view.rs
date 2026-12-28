@@ -281,8 +281,6 @@ impl Editor {
                     .h(px(28.))
                     .justify_between()
                     .gap(px(4.))
-                    .border_b_1()
-                    .border_color(c.line)
                     .text_size(px(12.))
                     .child(div().text_color(c.muted).child("Pages selected"))
                     .child(self.selection.len().to_string()),
@@ -339,8 +337,6 @@ impl Editor {
                     .justify_end()
                     .mt(px(8.))
                     .pt(px(8.))
-                    .border_t_1()
-                    .border_color(c.line)
                     .child(
                         action_button(
                             "confirm-extract",

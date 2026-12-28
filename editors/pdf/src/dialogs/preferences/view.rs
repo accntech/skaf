@@ -77,8 +77,6 @@ impl Setup {
                 .px(px(16.))
                 .py(px(12.))
                 .justify_between()
-                .border_b_1()
-                .border_color(c.line)
                 .child(
                     ::ui::Button::new("settings-sections", format!("Settings section, {title}"))
                         .track_focus(&self.nav_focus)

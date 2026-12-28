@@ -19,7 +19,7 @@ pub(crate) fn recent_icon(name: &str, missing: bool, c: Colors) -> gpui_componen
 }
 
 impl Editor {
-    pub(super) fn home(&self, width: f32, cx: &Context<Self>) -> Stateful<Div> {
+    pub(super) fn home(&self, width: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let compact = width < 640.;
         let rail = width >= 844.;
@@ -77,7 +77,7 @@ impl Editor {
         let recents = if self.prefs.recent.is_empty() {
             self.empty_recents(compact, cx)
         } else {
-            self.recent_files(compact, cx)
+            self.recent_files(compact, window.last_input_was_touch(), cx)
         };
         root.child(::ui::smooth_scroll(
             col()
@@ -98,7 +98,7 @@ impl Editor {
         ))
     }
 
-    fn recent_files(&self, narrow: bool, cx: &Context<Self>) -> Div {
+    fn recent_files(&self, narrow: bool, touch: bool, cx: &Context<Self>) -> Div {
         let c = self.colors();
         let recent_heading = row()
             .h(px(32.))
@@ -166,10 +166,17 @@ impl Editor {
                             Command::RemoveRecent(p.clone()),
                             cx,
                         )
-                        .size(px(32.))
+                        .size(px(if touch { 32. } else { 24. }))
+                        .danger_on_hover()
                         .text_color(c.muted)
-                        .child(icon("x", 13.))
-                        .tip("Remove from recent documents"),
+                        .child(icon("x", 12.))
+                        .tip("Remove from recent documents")
+                        .when(!touch, |button| {
+                            button
+                                .opacity(0.)
+                                .group_hover(::ui::surface::GROUP, |style| style.opacity(1.))
+                                .focus_visible(|style| style.opacity(1.))
+                        }),
                     )
             }),
         )

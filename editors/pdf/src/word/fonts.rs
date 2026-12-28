@@ -269,6 +269,7 @@ impl Render for FontPicker {
         let field = ::ui::field(&self.query, false, |input| {
             ::ui::input_height(input, SEARCH_HEIGHT)
                 .aria_label("Search fonts")
+                .text_size(::ui::SEARCH_TEXT_SIZE)
                 .prefix(icon("search", 16.).text_color(c.muted))
                 .cleanable(true)
         });

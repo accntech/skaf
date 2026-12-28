@@ -198,8 +198,6 @@ impl Editor {
             .child(
                 row()
                     .flex_none()
-                    .border_t_1()
-                    .border_color(c.line)
                     .pt(px(6.))
                     .gap(px(4.))
                     .child(footer_action("new-document", "plus", "New…", &NewFile))
