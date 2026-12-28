@@ -79,6 +79,14 @@ fn measure(node: &El, key: &str) -> Option<f32> {
     emu(node.attr(key).unwrap_or("0"))
 }
 
+fn wrap_distance(node: &El, key: &str) -> Option<f32> {
+    // Word can serialize -1 EMU as an unsigned wrap distance.
+    if node.attr(key) == Some("4294967295") {
+        return Some(0.);
+    }
+    Some(measure(node, key)?.max(0.))
+}
+
 fn pair(el: &El, (x, y): (&str, &str)) -> Option<Pair> {
     formatting::leaf(el, &[x, y])?;
     Some((emu(el.attr(x)?)?, emu(el.attr(y)?)?))
@@ -291,9 +299,9 @@ impl Context<'_, '_> {
             return None;
         }
         let mut float = Float {
-            dist: measure(frame, "distL")?.max(measure(frame, "distR")?).max(0.),
-            dist_top: measure(frame, "distT")?.max(0.),
-            dist_bottom: measure(frame, "distB")?.max(0.),
+            dist: wrap_distance(frame, "distL")?.max(wrap_distance(frame, "distR")?),
+            dist_top: wrap_distance(frame, "distT")?,
+            dist_bottom: wrap_distance(frame, "distB")?,
             outside_cell: !flag(frame, "layoutInCell", true)?,
             avoid_overlap: !flag(frame, "allowOverlap", true)?,
             z: frame.attr_u32("relativeHeight").map(|n| n.saturating_add(1)).unwrap_or_default(),
@@ -468,6 +476,10 @@ impl Context<'_, '_> {
                 "wps:cNvCnPr" | "wp:cNvCnPr" => {
                     attrs(e, &[])?;
                     for child in e.elements() {
+                        if child.name == "a:cxnSpLocks" {
+                            formatting::leaf(child, &[])?;
+                            continue;
+                        }
                         formatting::leaf(child, &["id", "idx"])?;
                         let end = ConnEnd::new(
                             child.attr_u32("id")?,

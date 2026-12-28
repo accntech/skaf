@@ -59,9 +59,11 @@ fn color(el: &El, palette: &[Rgb], placeholder: Option<Rgb>) -> Option<(Rgb, f32
             return None;
         }
         formatting::leaf(modulator, &["val"])?;
-        let value = fixed(modulator.attr("val")?, 100000)?;
+        let max = if modulator.is("a:satMod") { i32::MAX as u32 } else { 100_000 };
+        let value = fixed(modulator.attr("val")?, max)?;
         match modulator.name.as_str() {
             "a:shade" | "a:tint" => rgb = shift(rgb, value / 100000., modulator.is("a:tint")),
+            "a:satMod" => rgb = rgb.modified("satMod", f64::from(value) / 100_000.),
             "a:alpha" => transparency = 100. - value / 1000.,
             _ => return None,
         }

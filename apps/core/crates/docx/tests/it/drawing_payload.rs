@@ -116,6 +116,52 @@ fn custom_drawing_preserves_cubic_controls_and_subpaths() {
     assert_eq!(form.curves.as_deref().unwrap().as_slice(), segments);
 }
 
+#[test]
+fn word_header_connector_round_trips_as_an_editable_line() {
+    use super::Package;
+    use document::connector::LineCompound;
+
+    let mut package = Package::new(r#"<w:p/><w:sectPr><w:headerReference w:type="default" r:id="header"/></w:sectPr>"#);
+    package.relations(super::LINKS, &[("header", "header", "header1.xml")]);
+    package.put(
+        "word/header1.xml",
+        format!(
+            r#"<w:hdr xmlns:w="{WORD}" xmlns:a="{DML}main" xmlns:wp="{DML}wordprocessingDrawing"
+                      xmlns:wps="{SHAPE}" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
+                      xmlns:v="urn:schemas-microsoft-com:vml">
+                <w:p><w:r><mc:AlternateContent><mc:Choice Requires="wps"><w:drawing>
+                    <wp:anchor distT="4294967295" distB="4294967295" distL="114300">
+                        <wp:extent cx="508000" cy="0"/><wp:wrapNone/><wp:docPr id="1" name="Header line"/>
+                        <a:graphic><a:graphicData uri="{SHAPE}"><wps:wsp>
+                            <wps:cNvCnPr><a:cxnSpLocks/></wps:cNvCnPr>
+                            <wps:spPr><a:prstGeom prst="line"><a:avLst/></a:prstGeom><a:noFill/>
+                                <a:ln w="38100" cap="flat" cmpd="dbl" algn="ctr">
+                                    <a:solidFill><a:sysClr val="windowText" lastClr="804040">
+                                        <a:satMod val="105000"/>
+                                    </a:sysClr></a:solidFill>
+                                </a:ln>
+                            </wps:spPr>
+                            <wps:bodyPr/>
+                        </wps:wsp></a:graphicData></a:graphic>
+                    </wp:anchor>
+                </w:drawing></mc:Choice><mc:Fallback><w:pict><v:line/></w:pict></mc:Fallback></mc:AlternateContent></w:r></w:p>
+            </w:hdr>"#,
+        ),
+    );
+
+    let opened = package.open();
+    for document in [&opened, &cycle(&opened)] {
+        let header = document.parts.values().find(|part| part.kind == PartKind::Header).unwrap();
+        let [InlineObject::Shape { kind, w, h, stroke, stroke_width, float, extra, .. }] = header.blocks[0].as_para().unwrap().objects.as_slice()
+        else {
+            panic!("expected an editable header line");
+        };
+        assert_eq!((*kind, *w, *h), (ShapeKind::Line, 40., 0.));
+        assert_eq!((*stroke, *stroke_width, extra.compound), (Some(Rgb(130, 62, 62)), 3., LineCompound::Double));
+        assert_eq!((float.dist, float.dist_top, float.dist_bottom), (9., 0., 0.));
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Payload {
     NestedPicture,

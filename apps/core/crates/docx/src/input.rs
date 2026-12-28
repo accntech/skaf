@@ -135,7 +135,6 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
             }
         }
     }
-    eprintln!("probe stage 1");
     let types = pkg.read_limited("[Content_Types].xml", 128 << 10).ok()?.map(|bytes| opc::ContentTypes::parse(&bytes));
     let mut cache = parts::Cache::default();
     if signature_origin {
@@ -213,7 +212,6 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
             return None;
         }
     }
-    eprintln!("probe stage 2");
     for (name, kind) in [(STYLES, "styles"), (SETTINGS, "settings"), (NUMBERING, "numbering")] {
         if pkg.has(name) != rels.list.iter().any(|r| r.kind() == kind && r.target == name) {
             return None;
@@ -228,7 +226,6 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     } else {
         crate::Flavor::Document
     };
-    eprintln!("probe stage 3");
     let xml = pkg.read(MAIN).ok()??;
     // The strict namespace is declared in the root before any body content.
     const STRICT: &[u8] = b"http://purl.oclc.org/ooxml/wordprocessingml/main";
@@ -254,7 +251,6 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
         doc.fit_state = Some(metadata::fit_state(part, &xml)?);
         cache.files.insert(opc::normalize(part));
     }
-    eprintln!("probe stage 4");
     let mut themes = rels.all("theme");
     let theme = if let Some(relation) = themes.next() {
         if themes.next().is_some() || pkg.has(&opc::rels_path(&relation.target)) {
@@ -270,10 +266,8 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     } else {
         None
     };
-    eprintln!("probe stage 5");
     let settings_data = pkg.read_limited(SETTINGS, 256 << 10).ok()?;
     review.palette = theme::Palette::new(theme.as_ref(), settings_data.as_deref())?;
-    eprintln!("probe stage 6");
     let (styles, builtin_style_sheet) = match pkg.read_limited(STYLES, 4 << 20).ok()? {
         Some(xml) if xml == crate::output::builtin_styles()? => (None, true),
         Some(xml) => match styles::decode_with_mode(&xml, &mut review, copy_preview) {
@@ -292,11 +286,9 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
                 .map(|style| style.id.clone()),
         );
     }
-    eprintln!("probe stage 7");
     let mut remaining = MAX_PARAGRAPHS;
     let notes = std::sync::Arc::new(notes::load(pkg, &rels, &mut doc, &mut cache, &mut remaining, &mut review)?);
     cache.note_references = std::sync::Arc::clone(&notes);
-    eprintln!("probe stage 8");
     let StoryBlocks { root, blocks: mut body, sections: section_breaks } =
         blocks(&xml, (2, "w:body"), &mut remaining, &mut review, &rels, &mut |object| {
             if matches!(object.name.as_str(), "w:contentPart" | "w:drawing" | "w:pict" | "w:object" | "mc:AlternateContent") {
@@ -317,12 +309,10 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
             roots.accept(r, true)?;
         }
     }
-    eprintln!("probe stage 9");
     roots.load(pkg, types.as_ref(), &mut doc, &mut cache.files)?;
     if root.name != "w:document" || !parts::document_attrs(&root) {
         return None;
     }
-    eprintln!("probe stage 10");
     let mut children = root.elements();
     let mut body_node = children.next()?;
     if body_node.name == "w:background" {
@@ -388,15 +378,13 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
         } else {
             section
         };
-        eprintln!("probe stage 11");
-    let mut section_props = doc.last_section.clone();
+        let mut section_props = doc.last_section.clone();
         page::section_with_parts(section, &mut section_props, &mut |kind, id| {
             cache.load_story(pkg, &rels, &mut doc, (kind, id), &mut remaining, &mut review)
         })?;
         page::section_revision(section, &mut section_props, &mut review)?;
         doc.last_section = section_props;
     }
-    eprintln!("probe stage 12");
     review::load_comments(pkg, &rels, &mut doc, &mut cache, &mut remaining, &mut review)?;
     let settings_links = pkg.rels(SETTINGS).ok()?;
     if settings_links.list.iter().any(|link| link.external && !matches!(link.kind(), "attachedTemplate" | "mailMergeSource")) {
@@ -419,7 +407,6 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
         body.push(para_block(Paragraph::new()));
     }
     doc.body = body;
-    eprintln!("probe stage 13");
     if let Some(xml) = pkg.read_limited(NUMBERING, 4 << 20).ok()? {
         let relationships = pkg.rels(NUMBERING).ok()?;
         if relationships.list.iter().any(|edge| edge.external || edge.kind() != "image") {
@@ -453,19 +440,16 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
     if !builtin_style_sheet {
         table::resolve_default_margins(&doc.styles, doc.body.iter_mut().chain(doc.parts.values_mut().flat_map(|part| &mut part.blocks)));
     }
-    eprintln!("probe stage 14");
     glossary::load(pkg, &rels, types.as_ref(), &mut remaining, &mut cache, &mut doc, &mut review)?;
     // Only an editor that keeps the source bytes for unchanged copies
     // may request a preview with unclaimed package parts.
     if !copy_preview && !cache.all_files_known(pkg, ALLOWED) {
         crate::supplement::collect(pkg, &cache.files, ALLOWED, &mut doc)?;
     }
-    eprintln!("probe stage 15");
     let theme_bidi = match settings_data {
         Some(settings) => page::settings(&settings, &mut doc, &settings_links, copy_preview)?,
         None => None,
     };
-    eprintln!("probe stage 16");
     if let Some(props) = pkg.read_limited(CORE, 256 << 10).ok()? {
         page::properties(&props, &mut doc)?;
     }
@@ -487,8 +471,7 @@ fn decode_package(pkg: &mut LazyPackage<'_>, copy_preview: bool) -> Option<(Docu
 #[derive(Debug)]
 struct Unsupported;
 impl From<xml_tree::Error> for Unsupported {
-    fn from(error: xml_tree::Error) -> Self {
-        eprintln!("probe xml {error}");
+    fn from(_: xml_tree::Error) -> Self {
         Self
     }
 }
@@ -552,7 +535,7 @@ fn blocks(
                     // A header cannot create sections or recursively select another header.
                     take_section(&mut node);
                     palette.resolve(&mut node);
-                    parse.block(&mut node, 0).ok_or_else(|| { eprintln!("probe story {owner} block {} after {}", node.name, parse.blocks.len()); Unsupported })
+                    parse.block(&mut node, 0).ok_or(Unsupported)
                 }
                 "w:moveToRangeStart" | "w:moveFromRangeStart" | "w:moveToRangeEnd" | "w:moveFromRangeEnd" => {
                     story.borrow_mut().move_range(&node, parse.review).ok_or(Unsupported)
@@ -576,7 +559,7 @@ fn blocks(
                         table_markup::expand(&mut node, 0).ok_or(Unsupported)?;
                     }
                     palette.resolve(&mut node);
-                    parse.block(&mut node, 0).ok_or_else(|| { eprintln!("probe story {owner} block {} after {}", node.name, parse.blocks.len()); Unsupported })
+                    parse.block(&mut node, 0).ok_or(Unsupported)
                 }
             },
         )
