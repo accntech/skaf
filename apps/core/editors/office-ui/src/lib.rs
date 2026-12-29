@@ -124,6 +124,9 @@ struct OfficeView {
     origin: (u32, u32),
     paragraph_page: usize,
     selected_shape: Option<u32>,
+    show_navigation: bool,
+    show_inspector: bool,
+    show_all_tools: bool,
     selection: Option<Target>,
     input: Entity<TextareaState>,
     go_to: Entity<InputState>,
@@ -150,6 +153,9 @@ impl OfficeView {
             origin: (0, 0),
             paragraph_page: 0,
             selected_shape: None,
+            show_navigation: true,
+            show_inspector: true,
+            show_all_tools: false,
             selection: None,
             input,
             go_to,
@@ -399,6 +405,7 @@ impl OfficeView {
         if !self.allow_navigation(cx) {
             return;
         }
+        self.selected_shape = None;
         self.selection = Some(target);
         self.baseline = self.value(target).unwrap_or_default();
         self.revert_draft(window, cx);
@@ -804,6 +811,49 @@ mod tests {
     use skaf_sheets_engine::{CellValue, WorkbookEditor};
 
     #[gpui::test]
+    fn office_document_tab_stays_between_the_docks(cx: &mut TestAppContext) {
+        cx.update(ui::init);
+        let directory = tempfile::tempdir().unwrap();
+        for (name, bytes) in [
+            ("sheets.xlsx", skaf_sheets_engine::new_workbook().unwrap()),
+            (
+                "slides.pptx",
+                skaf_slides_engine::new_presentation().unwrap(),
+            ),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, bytes).unwrap();
+            let window = cx.open_window(size(px(560.), px(440.)), |window, cx| {
+                let view =
+                    cx.new(|cx| OfficeView::new(Source::from_path(path).unwrap(), window, cx));
+                Root::new(view, window, cx)
+            });
+            let mut visual = VisualTestContext::from_window(window.into(), cx);
+            visual.run_until_parked();
+            visual.update(|window, cx| window.draw(cx).clear(cx));
+            let tabs = visual.debug_bounds("office-document-tab-strip").unwrap();
+            let navigation = visual.debug_bounds("office-navigation-panel").unwrap();
+            let inspector = visual.debug_bounds("office-properties-panel").unwrap();
+            assert_eq!(tabs.top(), navigation.top(), "{name}");
+            assert_eq!(tabs.top(), inspector.top(), "{name}");
+            assert_eq!(tabs.left(), navigation.right(), "{name}");
+            assert_eq!(tabs.right(), inspector.left(), "{name}");
+            for (toggle, panel) in [
+                ("office-toggle-navigation", "office-navigation-panel"),
+                ("office-toggle-inspector", "office-properties-panel"),
+            ] {
+                let button = visual.debug_bounds(toggle).unwrap();
+                visual.simulate_click(button.center(), gpui::Modifiers::default());
+                visual.update(|window, cx| window.draw(cx).clear(cx));
+                assert!(visual.debug_bounds(panel).is_none(), "{name}: {panel}");
+            }
+            let expanded = visual.debug_bounds("office-document-tab-strip").unwrap();
+            assert_eq!(expanded.left(), navigation.left(), "{name}");
+            assert_eq!(expanded.right(), inspector.right(), "{name}");
+        }
+    }
+
+    #[gpui::test]
     fn reopened_cells_keep_types_and_guard_type_only_changes(cx: &mut TestAppContext) {
         let source = skaf_sheets_engine::new_workbook().unwrap();
         let mut book = WorkbookEditor::open(&source).unwrap();
@@ -1029,5 +1079,38 @@ mod tests {
                 .any(|text| text == "Launch plan")
         );
         assert_eq!(std::fs::read(source_path).unwrap(), original);
+    }
+
+    #[gpui::test]
+    fn workspace_toolbar_follows_toolbar_alignment(cx: &mut TestAppContext) {
+        use ui::chrome::ToolbarAlignment;
+
+        let folder = tempfile::tempdir().unwrap();
+        let source_path = folder.path().join("deck.pptx");
+        let original = skaf_slides_engine::new_presentation().unwrap();
+        std::fs::write(&source_path, &original).unwrap();
+        let source = Source::from_path(source_path).unwrap();
+        cx.update(ui::init);
+        let window = cx.open_window(size(px(1040.), px(740.)), |w, cx| {
+            let view = cx.new(|cx| OfficeView::new(source, w, cx));
+            Root::new(view, w, cx)
+        });
+        let mut visual = VisualTestContext::from_window(window.into(), cx);
+        visual.run_until_parked();
+        let mut centers = Vec::new();
+        for alignment in ToolbarAlignment::ALL {
+            visual.update(|w, cx| {
+                ui::chrome::set_toolbar_alignment(alignment, cx);
+                w.draw(cx).clear(cx);
+            });
+            let tool = visual.debug_bounds("office-add-text-box").unwrap();
+            let save = visual.debug_bounds("save-office-copy").unwrap();
+            assert!(tool.right() <= save.left());
+            if alignment == ToolbarAlignment::Center {
+                assert!((tool.center().x - px(520.)).abs() <= px(2.));
+            }
+            centers.push(tool.center().x);
+        }
+        assert!(centers[0] < centers[1] && centers[1] < centers[2]);
     }
 }

@@ -1,3 +1,5 @@
+mod workspace;
+
 use gpui::{prelude::*, *};
 use gpui_component::input::Textarea;
 use ui::{Button, Colors, action_button, col, palette, row, spacer};
@@ -11,6 +13,8 @@ use crate::{
     slide_canvas,
 };
 
+use workspace::WorkspaceWidths;
+
 pub(crate) const PARAGRAPHS: usize = 24;
 
 impl Render for OfficeView {
@@ -19,6 +23,10 @@ impl Render for OfficeView {
         let source = self.source.title();
         let unsaved = self.history.dirty() || self.draft_changed(cx);
         let viewport = window.viewport_size();
+        let widths =
+            WorkspaceWidths::new(viewport.width, self.show_navigation, self.show_inspector);
+        let compact = viewport.width < px(810.);
+        let contents = self.opened.as_ref().map(|opened| &opened.contents);
         col()
             .track_focus(&self.focus)
             .key_context("SkafOffice")
@@ -42,55 +50,50 @@ impl Render for OfficeView {
             .bg(colors.bg)
             .text_color(colors.fg)
             .text_sm()
-            .child(
-                row()
-                    .px_4()
-                    .py_2()
-                    .gap_3()
-                    .flex_none()
-                    .border_b_1()
-                    .border_color(colors.line)
-                    .child(
-                        div()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .whitespace_nowrap()
-                            .text_ellipsis()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(source),
-                    )
-                    .child(spacer())
-                    .child(self.history_button(false, cx))
-                    .child(self.history_button(true, cx))
-                    .when(unsaved, |row| {
-                        row.child(
-                            div()
-                                .text_xs()
-                                .text_color(colors.muted)
-                                .child("Unsaved changes"),
+            .child(self.workspace_toolbar(contents, compact, colors, cx))
+            .when_some(contents, |this, contents| {
+                let canvas = match contents {
+                    Contents::Workbook { grid, .. } => self.workbook(grid, colors, cx),
+                    Contents::Slides { layout } => self
+                        .opened
+                        .as_ref()
+                        .and_then(|opened| opened.edits.presentation())
+                        .map_or_else(div, |deck| {
+                            self.slides(
+                                deck,
+                                layout.as_ref(),
+                                size(
+                                    viewport.width - widths.navigation - widths.inspector,
+                                    viewport.height,
+                                ),
+                                colors,
+                                cx,
+                            )
+                        }),
+                };
+                this.child(
+                    row()
+                        .debug_selector(|| "office-workspace".into())
+                        .items_stretch()
+                        .flex_1()
+                        .min_h_0()
+                        .when(widths.navigation > px(0.), |workspace| {
+                            workspace.child(self.navigator(contents, widths.navigation, colors, cx))
+                        })
+                        .child(
+                            col()
+                                .flex_1()
+                                .min_w_0()
+                                .min_h_0()
+                                .overflow_hidden()
+                                .child(self.document_tab(source, unsaved, colors, cx))
+                                .child(canvas)
+                                .child(self.page_navigation(contents, colors, cx)),
                         )
-                    })
-                    .child(
-                        action_button(
-                            "save-office-copy",
-                            "Save a Copy",
-                            cx.listener(|view, _, window, cx| view.save(window, cx)),
-                        )
-                        .labeled("", "Save a Copy")
-                        .primary()
-                        .enabled(!self.busy && self.opened.is_some()),
-                    ),
-            )
-            .when_some(self.opened.as_ref(), |this, opened| {
-                this.child(self.tab_bar(&opened.contents, colors, cx))
-                    .child(match &opened.contents {
-                        Contents::Workbook { grid, .. } => self.workbook(grid, colors, cx),
-                        Contents::Slides { layout } => {
-                            opened.edits.presentation().map_or_else(div, |deck| {
-                                self.slides(deck, layout.as_ref(), viewport, colors, cx)
-                            })
-                        }
-                    })
+                        .when(widths.inspector > px(0.), |workspace| {
+                            workspace.child(self.inspector(contents, widths.inspector, colors, cx))
+                        }),
+                )
             })
             .when(self.opened.is_none(), |outer| {
                 outer.child(
@@ -145,7 +148,6 @@ impl OfficeView {
             cx.listener(move |view, _, window, cx| view.step_history(redo, window, cx)),
         )
         .tool_icon(icon, label)
-        .outline()
         .enabled(!self.busy && !self.draft_changed(cx) && self.history.can_step(redo))
     }
 
@@ -168,8 +170,6 @@ impl OfficeView {
             .px_4()
             .py_2()
             .gap_1()
-            .border_t_1()
-            .border_color(colors.line)
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
@@ -236,106 +236,37 @@ impl OfficeView {
             }),
         ];
         let shape_id = shape.id;
-        row()
+        col()
             .flex_none()
-            .flex_wrap()
-            .gap_1()
-            .px_4()
-            .py_1()
-            .child(
-                div()
-                    .text_color(colors.muted)
-                    .text_xs()
-                    .child(short_text(&shape.name, 48)),
-            )
-            .children(actions.into_iter().map(|(id, label, change)| {
-                action_button(
-                    id,
-                    label,
-                    cx.listener(move |view, _, w, cx| {
-                        view.change_shape(shape_id, change, w, cx);
-                    }),
-                )
-                .labeled("", label)
-                .outline()
-                .enabled(!self.busy)
-            }))
-    }
-
-    fn tab_bar(&self, contents: &Contents, colors: Colors, cx: &Context<Self>) -> Div {
-        let total = self.tab_count();
-        let caption = match contents {
-            Contents::Workbook { names, .. } => names
-                .get(self.index)
-                .cloned()
-                .unwrap_or_else(|| "No worksheets".to_owned()),
-            Contents::Slides { .. } => self
-                .opened
-                .as_ref()
-                .and_then(|opened| opened.edits.presentation())
-                .and_then(|deck| deck.slides().get(self.index))
-                .map_or_else(
-                    || "No slides".to_owned(),
-                    |slide| {
-                        let name = slide
-                            .title
-                            .as_deref()
-                            .or(slide.name.as_deref())
-                            .unwrap_or("Untitled slide");
-                        format!("{} · {}", self.index + 1, short_text(name, 67))
-                    },
-                ),
-        };
-        row()
-            .px_4()
-            .py_2()
             .gap_2()
-            .flex_none()
-            .border_b_1()
-            .border_color(colors.line)
-            .child(
-                action_button(
-                    "office-prev-tab",
-                    "Previous page",
-                    cx.listener(|view, _, window, cx| {
-                        view.select_tab(view.index.saturating_sub(1), window, cx);
-                    }),
-                )
-                .labeled("", "Previous")
-                .outline()
-                .enabled(!self.busy && self.index > 0),
-            )
-            .child(
-                action_button(
-                    "office-next-tab",
-                    "Next page",
-                    cx.listener(|view, _, window, cx| {
-                        view.select_tab(view.index + 1, window, cx);
-                    }),
-                )
-                .labeled("", "Next")
-                .outline()
-                .enabled(!self.busy && self.index + 1 < total),
-            )
+            .p_3()
             .child(
                 div()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .min_w_0()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(caption),
+                    .child("Position and size"),
             )
-            .when(total > 0, |bar| {
-                bar.child(
-                    div()
-                        .ml_2()
-                        .flex_none()
-                        .text_xs()
-                        .text_color(colors.muted)
-                        .child(format!("{} of {total}", self.index + 1)),
-                )
-            })
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(colors.muted)
+                    .text_xs()
+                    .child(shape.name.clone()),
+            )
+            .child(row().flex_wrap().gap_1().children(actions.into_iter().map(
+                |(id, label, change)| {
+                    action_button(
+                        id,
+                        label,
+                        cx.listener(move |view, _, w, cx| {
+                            view.change_shape(shape_id, change, w, cx);
+                        }),
+                    )
+                    .labeled("", label)
+                    .outline()
+                    .enabled(!self.busy)
+                },
+            )))
     }
 
     fn workbook(
@@ -354,33 +285,16 @@ impl OfficeView {
         let (first_row, first_column) = self.origin;
         let editable = !self.busy && self.tab_count() > 0;
         let controls = row()
-            .px_4()
-            .py_2()
-            .gap_2()
-            .flex_wrap()
+            .px_2()
+            .h(px(33.))
+            .gap_1()
             .flex_none()
             .border_b_1()
             .border_color(colors.line)
-            .child(
-                div()
-                    .w(px(138.))
-                    .child(ui::field(&self.go_to, false, |input| {
-                        input.aria_label("Cell reference").disabled(!editable)
-                    })),
-            )
-            .child(
-                action_button(
-                    "office-go",
-                    "Go to cell",
-                    cx.listener(|view, _, window, cx| view.go_to(window, cx)),
-                )
-                .labeled("", "Go to Cell")
-                .outline()
-                .enabled(editable),
-            )
             .child(self.grid_navigation(
                 "office-rows-up",
                 "Rows Up",
+                "arrow-up",
                 first_row > 0,
                 (first_row.saturating_sub(ROWS), first_column),
                 cx,
@@ -388,6 +302,7 @@ impl OfficeView {
             .child(self.grid_navigation(
                 "office-rows-down",
                 "Rows Down",
+                "arrow-down",
                 first_row + ROWS < GRID_ROWS,
                 (first_row + ROWS, first_column),
                 cx,
@@ -395,6 +310,7 @@ impl OfficeView {
             .child(self.grid_navigation(
                 "office-cols-left",
                 "Columns Left",
+                "arrow-left",
                 first_column > 0,
                 (first_row, first_column.saturating_sub(COLUMNS)),
                 cx,
@@ -402,6 +318,7 @@ impl OfficeView {
             .child(self.grid_navigation(
                 "office-cols-right",
                 "Columns Right",
+                "arrow-right",
                 first_column + COLUMNS < GRID_COLUMNS,
                 (first_row, first_column + COLUMNS),
                 cx,
@@ -484,27 +401,22 @@ impl OfficeView {
                     })),
             );
         }
-        col()
-            .flex_1()
-            .min_h_0()
-            .min_w_0()
-            .child(controls)
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .min_w_0()
-                    .id("office-grid-scroll")
-                    .overflow_scroll()
-                    .child(table),
-            )
-            .child(self.edit_bar(colors, cx))
+        col().flex_1().min_h_0().min_w_0().child(controls).child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .min_w_0()
+                .id("office-grid-scroll")
+                .overflow_scroll()
+                .child(table),
+        )
     }
 
     fn grid_navigation(
         &self,
         id: &'static str,
         label: &'static str,
+        symbol: &'static str,
         enabled: bool,
         origin: (u32, u32),
         cx: &Context<Self>,
@@ -514,8 +426,8 @@ impl OfficeView {
             label,
             cx.listener(move |view, _, window, cx| view.load_grid(view.index, origin, window, cx)),
         )
-        .labeled("", label)
-        .outline()
+        .tool_icon(symbol, label)
+        .size(px(28.))
         .enabled(enabled && !self.busy && self.tab_count() > 0)
     }
 
@@ -563,9 +475,9 @@ impl OfficeView {
         let total = paragraphs.len();
         let start = start.min(total.saturating_sub(1) / PARAGRAPHS * PARAGRAPHS);
         let header = row()
-            .gap_2()
-            .px_4()
-            .py_2()
+            .gap_1()
+            .px_2()
+            .flex_wrap()
             .border_b_1()
             .border_color(colors.line)
             .flex_none()
@@ -583,18 +495,6 @@ impl OfficeView {
                 .outline()
                 .enabled(!self.busy),
             )
-            .when(layout.is_some(), |row| {
-                row.child(
-                    action_button(
-                        "office-add-text-box",
-                        "Insert text box",
-                        cx.listener(|view, _, window, cx| view.add_text_box(window, cx)),
-                    )
-                    .labeled("", "Insert Text Box")
-                    .outline()
-                    .enabled(!self.busy),
-                )
-            })
             .child(spacer())
             .when(total > PARAGRAPHS, |header| {
                 header
@@ -611,8 +511,8 @@ impl OfficeView {
             .min_h_0()
             .id("office-slide-scroll")
             .overflow_y_scroll()
-            .p_4()
-            .gap_2()
+            .p_2()
+            .gap_1()
             .when(total == 0, |list| {
                 list.child(
                     div()
@@ -657,7 +557,9 @@ impl OfficeView {
         col()
             .flex_1()
             .min_h_0()
-            .child(header)
+            .min_w_0()
+            .bg(colors.canvas)
+            .child(header.bg(colors.bg))
             .when_some(layout, |view, layout| {
                 let weak = cx.weak_entity();
                 view.child(
@@ -667,9 +569,10 @@ impl OfficeView {
                         f32::from(viewport.width) - 48.,
                         (f32::from(viewport.height) * 0.37).clamp(120., 320.),
                         colors,
-                        move |id, _, cx| {
+                        move |id, window, cx| {
                             let _ = weak.update(cx, |view, cx| {
                                 if view.allow_navigation(cx) {
+                                    view.clear_selection(window, cx);
                                     view.selected_shape = Some(id);
                                     cx.notify();
                                 }
@@ -678,25 +581,19 @@ impl OfficeView {
                     )
                     .pt_2(),
                 )
-                .when_some(
-                    self.selected_shape.and_then(|id| {
-                        layout
-                            .shapes
-                            .iter()
-                            .find(|shape| shape.id == id && shape.editable)
-                    }),
-                    |view, shape| view.child(self.geometry_controls(shape, colors, cx)),
-                )
             })
             .child(list)
-            .child(self.edit_bar(colors, cx))
     }
 
     fn paragraph_page_button(&self, forward: bool, enabled: bool, cx: &Context<Self>) -> Button {
-        let (id, label) = if forward {
-            ("office-more-paragraphs", "More Text")
+        let (id, label, symbol) = if forward {
+            ("office-more-paragraphs", "More Text", "chevron-right")
         } else {
-            ("office-previous-paragraphs", "Previous Text")
+            (
+                "office-previous-paragraphs",
+                "Previous Text",
+                "chevron-left",
+            )
         };
         action_button(
             id,
@@ -712,8 +609,8 @@ impl OfficeView {
                 }
             }),
         )
-        .labeled("", label)
-        .outline()
+        .tool_icon(symbol, label)
+        .size(px(24.))
         .enabled(enabled && !self.busy)
     }
 
@@ -723,8 +620,6 @@ impl OfficeView {
                 .flex_none()
                 .px_4()
                 .py_2()
-                .border_t_1()
-                .border_color(colors.line)
                 .text_color(colors.muted)
                 .child("Select a cell or paragraph to edit its text.");
         };
@@ -742,8 +637,6 @@ impl OfficeView {
             .flex_none()
             .p_3()
             .gap_2()
-            .border_t_1()
-            .border_color(colors.line)
             .child(
                 row()
                     .gap_2()
@@ -780,16 +673,14 @@ impl OfficeView {
                     }),
             )
             .child(
+                Textarea::new(&self.input)
+                    .aria_label(label)
+                    .h(px(82.))
+                    .disabled(self.busy),
+            )
+            .child(
                 row()
                     .gap_2()
-                    .child(
-                        div().min_w_0().flex_1().child(
-                            Textarea::new(&self.input)
-                                .aria_label(label)
-                                .h(px(56.))
-                                .disabled(self.busy),
-                        ),
-                    )
                     .child(
                         action_button(
                             "office-apply",
