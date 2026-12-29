@@ -107,7 +107,7 @@ craft-pdf = { path = "vendor/.prepared/craft-pdf" }
 craft-xml = { path = "vendor/compat/xml" }
 
 [workspace]
-members = ["app", "engines/*", "crates/*", "editors/*"]
+members = ["app", "mcp", "engines/*", "crates/*", "editors/*"]
 exclude = ["vendor", "cli", "xtask"]
 default-members = ["app", "engines/*", "crates/ui", "editors/*"]
 resolver = "3"

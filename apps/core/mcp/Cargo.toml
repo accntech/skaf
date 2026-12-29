@@ -1,0 +1,25 @@
+[package]
+name = "skaf-mcp"
+description = "Local MCP server for Skaf document tools"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1"
+confined-files = { version = "0.1.0", path = "../crates/confined-files" }
+desktop-control = { version = "0.1.0", path = "../crates/desktop-control" }
+serde.workspace = true
+serde_json.workspace = true
+skaf-docs-engine.workspace = true
+skaf-pdf-engine.workspace = true
+skaf-sheets-engine = { path = "../engines/sheets" }
+skaf-slides-engine = { path = "../engines/slides" }
+
+[dev-dependencies]
+tempfile = "3"

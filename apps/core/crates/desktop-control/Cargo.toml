@@ -1,0 +1,16 @@
+[package]
+name = "desktop-control"
+description = "In-process requests for the Skaf desktop presentation window"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-channel.workspace = true
+skaf-docs-engine = { version = "0.1.0", path = "../../engines/docs" }
+skaf-pdf-engine = { version = "0.1.0", path = "../../engines/pdf" }

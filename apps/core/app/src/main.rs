@@ -13,11 +13,33 @@ fn main() {
     .init();
 
     skaf_pdf_engine::sign::init_crypto();
-    let paths = std::env::args_os()
+    let mut args = std::env::args_os()
         .skip(1)
         .filter(|arg| !arg.to_string_lossy().starts_with("-psn_"))
-        .map(PathBuf::from)
-        .collect::<Vec<_>>();
+        .peekable();
+    let (paths, bridge) = if args.peek().is_some_and(|arg| arg == "--mcp") {
+        args.next();
+        let tools = skaf_mcp::folders(args).unwrap_or_else(|error| {
+            eprintln!("{error:#}");
+            std::process::exit(2);
+        });
+        let (client, receiver) = skaf_mcp::channel();
+        std::thread::Builder::new()
+            .name("MCP stdio".into())
+            .stack_size(64 << 20)
+            .spawn(move || {
+                if let Err(error) = skaf_mcp::serve(tools, Some(client)) {
+                    eprintln!("MCP server stopped. {error:#}");
+                }
+            })
+            .unwrap_or_else(|error| {
+                eprintln!("Cannot start the MCP server. {error}");
+                std::process::exit(1);
+            });
+        (Vec::new(), Some(receiver))
+    } else {
+        (args.map(PathBuf::from).collect::<Vec<_>>(), None)
+    };
     let app = gpui_platform::application().with_assets(ui::SolarIcons);
     let (send, receive) = async_channel::unbounded::<Vec<PathBuf>>();
     app.on_open_urls(move |urls| {
@@ -32,10 +54,11 @@ fn main() {
     app.run(move |cx| {
         ui::init(cx);
         let bounds = Bounds::centered(None, size(px(1300.), px(848.)), cx);
-        let window = skaf_pdf::open_window(
+        let window = skaf_pdf::open_controlled_window(
             cx,
             paths,
             receive,
+            bridge,
             WindowOptions {
                 window_bounds: Some(WindowBounds::Windowed(bounds)),
                 window_min_size: Some(size(px(320.), px(320.))),

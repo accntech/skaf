@@ -9,6 +9,7 @@ mod combine;
 mod commands;
 mod content;
 mod cursor;
+mod desktop_control_host;
 mod dialogs;
 mod document;
 mod editing;
@@ -515,6 +516,16 @@ pub fn open_window(
     receive: async_channel::Receiver<Vec<PathBuf>>,
     options: WindowOptions,
 ) -> Task<Result<WindowHandle<Root>>> {
+    open_controlled_window(cx, paths, receive, None, options)
+}
+
+pub fn open_controlled_window(
+    cx: &mut App,
+    paths: Vec<PathBuf>,
+    receive: async_channel::Receiver<Vec<PathBuf>>,
+    bridge: Option<desktop_control::Receiver>,
+    options: WindowOptions,
+) -> Task<Result<WindowHandle<Root>>> {
     let prefs = Preferences::load();
     menus::install(cx, prefs.alignment);
     cx.open_window(options, move |window, cx| {
@@ -523,7 +534,17 @@ pub fn open_window(
             while let Ok(mut more) = receive.try_recv() {
                 paths.append(&mut more);
             }
-            let editor = Editor::new(paths, prefs, window, cx);
+            // Suppress restore and new-file dialogs without persisting a preference change.
+            let startup = prefs.startup;
+            let mut prefs = prefs;
+            if bridge.is_some() {
+                prefs.startup = preferences::Startup::Home;
+            }
+            let mut editor = Editor::new(paths, prefs, window, cx);
+            editor.prefs.startup = startup;
+            if let Some(bridge) = bridge {
+                desktop_control_host::connect(bridge, window, cx);
+            }
             cx.spawn_in(window, async move |this, cx| {
                 while let Ok(paths) = receive.recv().await {
                     let _ = cx.update(|window, cx| {
