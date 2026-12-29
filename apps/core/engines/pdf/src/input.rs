@@ -12,10 +12,17 @@ use crate::{EditError, Session};
 pub const MAX_INPUT_BYTES: u64 = 512 * 1024 * 1024;
 
 fn regular_file(path: &Path) -> io::Result<(File, u64)> {
-    // Reject ordinary FIFO paths before a blocking open.
+    // Refuse special files before opening. The Unix open stays nonblocking
+    // even if the path changes between this check and the open itself.
     if !fs::metadata(path)?.is_file() {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "expected a regular file"));
     }
+    #[cfg(unix)]
+    let file = {
+        use rustix::fs::{Mode, OFlags, open};
+        File::from(open(path, OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC, Mode::empty()).map_err(io::Error::from)?)
+    };
+    #[cfg(not(unix))]
     let file = File::open(path)?;
     let metadata = file.metadata()?;
     if !metadata.is_file() {

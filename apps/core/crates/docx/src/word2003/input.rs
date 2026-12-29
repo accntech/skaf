@@ -119,7 +119,9 @@ impl Bridge {
                 Some(Node::El(last)) if last.is("w:p") && last.child("w:pPr").and_then(|e| e.child("w:sectPr")).is_none() => last,
                 _ => {
                     output.push(El::new("w:p"));
-                    let Some(Node::El(last)) = output.children.last_mut() else { unreachable!() };
+                    let Some(Node::El(last)) = output.children.last_mut() else {
+                        return Err(DocxError::Xml("Could not create the paragraph for a section break.".into()));
+                    };
                     last
                 }
             };

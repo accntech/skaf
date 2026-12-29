@@ -1,7 +1,9 @@
-use crate::{CT_RELATIONSHIPS, Error, NS_CONTENT_TYPES, NS_RELATIONSHIPS, RT_BASE, file_of, normalize, rels_path};
-use archive::{Compression as Encoding, Writer as Zip};
+use crate::{
+    CT_RELATIONSHIPS, Error, LazyPackage, Limits, NS_CONTENT_TYPES, NS_RELATIONSHIPS, RT_BASE, file_of, normalize, percent_decode, rels_path,
+};
+use archive::{Archive, Compression as Encoding, Writer as Zip};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
     hash::BuildHasher,
     sync::Arc,
 };
@@ -46,6 +48,67 @@ pub fn zip_entries(parts: &[(String, Vec<u8>)]) -> Result<Vec<u8>, Error> {
         out.add(name, bytes, compression_for(name))?;
     }
     out.finish()
+}
+
+/// Replace existing OPC parts while preserving untouched entries as compressed
+/// data. Keys are normalized OPC names. Signed packages cannot be modified
+/// without invalidating their signatures.
+pub fn rewrite_parts(bytes: &[u8], limits: &Limits, mut replacements: BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>, Error> {
+    if replacements.is_empty() {
+        return Ok(bytes.to_vec());
+    }
+    let mut package = LazyPackage::open(bytes, limits)?;
+    if package.rels("")?.list.iter().any(|link| link.ty.contains("/digital-signature/")) {
+        return Err(Error::Write("signed documents cannot be edited".into()));
+    }
+    let mut input = Archive::open(bytes, limits.directory)?;
+    if input.has_duplicate_names() || input.has_overlapping_files()? {
+        return Err(Error::Zip("ambiguous entries in document package".into()));
+    }
+    let mut seen = HashSet::with_capacity(input.len());
+    let mut output = Zip::new();
+    output.set_comment(input.comment())?;
+    let mut remaining = limits.max_total;
+    for index in 0..input.len() {
+        let name = input.entry_name(index)?.ok_or_else(|| Error::Zip("unsafe document part name".into()))?;
+        let key = normalize(&name);
+        let unescaped = percent_decode(&name);
+        let decoded = normalize(&unescaped);
+        if decoded.starts_with("_xmlsignatures/") {
+            return Err(Error::Write("signed documents cannot be edited".into()));
+        }
+        if archive::has_traversal_component(&unescaped)
+            || unescaped.contains('\\')
+            || unescaped.trim_end_matches('/').split('/').any(|part| matches!(part, "" | "."))
+            || !seen.insert(decoded)
+        {
+            return Err(Error::Zip("ambiguous or unsafe document part name".into()));
+        }
+        if let Some(replacement) = replacements.remove(&key) {
+            if input.entry_is_dir(index)? != Some(false)
+                || input.entry_is_symlink(index)? != Some(false)
+                || input.entry_is_encrypted(index)? != Some(false)
+            {
+                return Err(Error::Zip("replacement target is not a regular document part".into()));
+            }
+            let size = replacement.len() as u64;
+            if size > limits.max_part {
+                return Err(Error::PartTooLarge { part: name, limit: limits.max_part });
+            }
+            remaining = remaining.checked_sub(size).ok_or(Error::PackageTooLarge { limit: limits.max_total })?;
+            let compression = match compression_for(&name) {
+                Compression::Store => Encoding::Stored,
+                Compression::Deflate => Encoding::Deflated,
+            };
+            output.add(&name, &replacement, compression)?;
+        } else {
+            input.copy_entry_to(index, &mut output)?;
+        }
+    }
+    if !replacements.is_empty() {
+        return Err(Error::Write("replacement target is missing from the document package".into()));
+    }
+    Ok(output.finish()?)
 }
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RelOut<S = String> {

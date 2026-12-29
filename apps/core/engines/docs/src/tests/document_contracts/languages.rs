@@ -1,7 +1,6 @@
 use super::*;
 use crate::custom_dict::dict_test_lock;
 use crate::tests::czech_test_dict as cs;
-use proof;
 use proof::ProofLang;
 
 struct Dictionary {
@@ -25,7 +24,7 @@ impl Dictionary {
             "id_ID" => proof::id::install_dictionary(aff, &dic),
             "es_ES" => proof::es::install_dictionary(ProofLang::Es, aff, &dic),
             "es_UY" => proof::es::install_dictionary(ProofLang::EsUy, aff, &dic),
-            _ => unreachable!(),
+            _ => panic!("unknown fixture locale {}", self.locale),
         }
         .unwrap();
     }
@@ -132,7 +131,7 @@ fn localized_spelling_corrections_keep_the_grammar_finding() {
         assert_eq!(action(&mut e, "format.state")["lang"], normalized);
         let original = issues(&mut e);
         assert_eq!(original.len(), 2 + usize::from(extra.is_some()), "{original:?}");
-        assert!(original.iter().all(|i| i["lang"] == &tag[..2]));
+        assert!(original.iter().all(|i| i["lang"] == tag[..2]));
         assert!(original.iter().any(|issue| has(issue, bad, good)), "{original:?}");
         action(&mut e, "caret.docStart");
         assert_eq!(action(&mut e, "review.spelling")["text"], bad);

@@ -8,10 +8,7 @@ pub(super) enum OpenDocument {
 
 impl OpenDocument {
     pub(super) fn active(self, editor: &Editor) -> bool {
-        match self {
-            Self::Pdf(id) => editor.active == Some(id),
-            Self::Word(id) => editor.words.active == Some(id),
-        }
+        editor.active_document() == Some(self)
     }
 
     pub(super) fn switch_command(self) -> Command {
@@ -24,91 +21,127 @@ impl OpenDocument {
     pub(super) fn path(self, editor: &Editor) -> Option<&std::path::Path> {
         match self {
             Self::Pdf(id) => editor
+                .workspace
+                .primary
                 .session
                 .get(id)?
                 .path
                 .as_deref()
                 .map(std::path::Path::new),
-            Self::Word(id) => editor.words.tabs.get(&id)?.storage.path(),
+            Self::Word(id) => editor.workspace.secondary.get(id)?.path(),
         }
     }
 }
 
-pub(crate) struct TabInfo {
-    pub id: OpenDocument,
-    pub name: String,
-    pub dirty: bool,
-    pub pinned: bool,
-    pub zoom: Option<f32>,
-}
+pub(crate) type TabInfo = desktop_shell::workspace::TabInfo<OpenDocument>;
 
 impl Editor {
+    pub(super) fn active_document(&self) -> Option<OpenDocument> {
+        self.workspace.active()
+    }
+
+    pub(super) fn pdf_active(&self) -> Option<DocId> {
+        if let Some(OpenDocument::Pdf(id)) = self.active_document() {
+            Some(id)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn active_word(&self) -> Option<word::WordId> {
+        if let Some(OpenDocument::Word(id)) = self.active_document() {
+            Some(id)
+        } else {
+            None
+        }
+    }
+
+    pub(super) fn open_document_ids(&self) -> impl Iterator<Item = OpenDocument> + '_ {
+        self.workspace
+            .primary
+            .session
+            .docs()
+            .iter()
+            .map(|doc| OpenDocument::Pdf(doc.id))
+            .chain(self.workspace.secondary.ids().map(OpenDocument::Word))
+    }
+
+    pub(super) fn tab_dirty(&self, tab: OpenDocument) -> Option<bool> {
+        match tab {
+            OpenDocument::Pdf(id) => self.workspace.primary.session.get(id).map(|doc| doc.dirty),
+            OpenDocument::Word(id) => self
+                .workspace
+                .secondary
+                .get(id)
+                .map(word::WordTab::needs_save),
+        }
+    }
+
+    pub(super) fn activate_document(&mut self, tab: OpenDocument, cx: &mut Context<Self>) {
+        match tab {
+            OpenDocument::Pdf(id) => self.switch(Some(id), cx),
+            OpenDocument::Word(id) => self.switch_word(id, cx),
+        }
+    }
+
     pub(super) fn ordered_tabs(&self) -> Vec<TabInfo> {
-        let pdfs = self.session.docs().iter().map(|doc| TabInfo {
-            id: OpenDocument::Pdf(doc.id),
-            name: doc.display_name(),
-            dirty: doc.dirty,
-            pinned: self
-                .document_strip
-                .pinned
-                .contains(&OpenDocument::Pdf(doc.id)),
-            zoom: (self.active == Some(doc.id)).then_some(self.scale * 100.),
-        });
-        let words = self.words.tabs.iter().map(|(&id, tab)| TabInfo {
+        let pdfs = self
+            .workspace
+            .primary
+            .session
+            .docs()
+            .iter()
+            .map(|doc| TabInfo {
+                id: OpenDocument::Pdf(doc.id),
+                name: doc.display_name(),
+                dirty: doc.dirty,
+                pinned: false,
+                zoom: (self.pdf_active() == Some(doc.id)).then_some(self.scale * 100.),
+            });
+        let words = self.workspace.secondary.iter().map(|(id, tab)| TabInfo {
             id: OpenDocument::Word(id),
-            name: tab.name.clone(),
+            name: tab.display_name().to_owned(),
             dirty: tab.needs_save(),
-            pinned: self.document_strip.pinned.contains(&OpenDocument::Word(id)),
+            pinned: false,
             zoom: Some(tab.zoom_percent()).filter(|z| *z > 0.),
         });
-        let mut tabs = pdfs.chain(words).collect::<Vec<_>>();
-        if !self.document_strip.pinned.is_empty() {
-            tabs.sort_by_key(|tab| !tab.pinned);
-        }
-        tabs
+        self.workspace.order_tabs(pdfs.chain(words))
     }
 
     pub(super) fn go_home(&mut self, cx: &mut Context<Self>) {
-        if let Some(id) = self.active {
-            self.home_return = Some(OpenDocument::Pdf(id));
-        } else if let Some(id) = self.words.active {
-            self.home_return = Some(OpenDocument::Word(id));
-        }
+        self.workspace.leave_for_home();
         self.switch(None, cx);
     }
 
     pub(super) fn home_back_command(&self) -> Option<Command> {
-        match self.home_return {
-            Some(OpenDocument::Pdf(id)) if self.session.get(id).is_some() => {
-                Some(Command::Switch(id))
-            }
-            Some(OpenDocument::Word(id)) if self.words.tabs.contains_key(&id) => {
-                Some(Command::Word(word::Action::Switch(id)))
-            }
-            _ => self
-                .session
-                .docs()
-                .last()
-                .map(|doc| Command::Switch(doc.id))
-                .or_else(|| {
-                    self.words
-                        .tabs
-                        .keys()
-                        .next_back()
-                        .map(|&id| Command::Word(word::Action::Switch(id)))
-                }),
-        }
+        self.workspace
+            .return_from_home(
+                |tab| self.tab_dirty(tab).is_some(),
+                || {
+                    self.workspace
+                        .primary
+                        .session
+                        .docs()
+                        .last()
+                        .map(|doc| OpenDocument::Pdf(doc.id))
+                        .or_else(|| {
+                            self.workspace
+                                .secondary
+                                .ids()
+                                .next_back()
+                                .map(OpenDocument::Word)
+                        })
+                },
+            )
+            .map(OpenDocument::switch_command)
     }
 
     pub(super) fn switch(&mut self, id: Option<DocId>, cx: &mut Context<Self>) {
-        if id.is_some() && id == self.active {
+        if id.is_some() && id == self.pdf_active() {
             return;
         }
         self.leave_focus_mode();
-        self.end_word_input();
-        self.close_word_proof();
-        self.words.park_pages(cx);
-        self.words.active = None;
+        self.deactivate_word(cx);
         self.switch_preview(id, cx);
         self.page_stack = Default::default();
         self.animate_zoom = false;
@@ -120,17 +153,17 @@ impl Editor {
         self.metadata_input = None;
         self.inline_field = None;
         self.comment = None;
-        if let Some(old) = self.active {
-            self.session.suspend_view(old);
+        if let Some(old) = self.pdf_active() {
+            self.workspace.primary.session.suspend_view(old);
         }
-        self.active = id;
+        self.workspace.select(id.map(OpenDocument::Pdf));
         if id.is_none() {
             self.refresh_recents(cx);
         }
         self.content.clear();
         self.review = Default::default();
         self.markup.close();
-        self.notice_action = None;
+        self.notices.notice_action = None;
         self.grid = false;
         self.organizer.inspector_open = false;
         self.organizer.dismiss();
@@ -142,14 +175,16 @@ impl Editor {
         self.gesture = None;
         self.reset_search();
         self.wheel = Default::default();
-        self.toast = None;
+        self.notices.toast = None;
         self.grid_scroll.set_offset(Point::default());
         self.nav_scroll.set_offset(Point::default());
         self.bookmark_scroll.set_offset(Point::default());
-        self.ticket += 1;
+        self.notices.ticket += 1;
         if let Some(id) = id {
-            self.tabs
-                .open(id, || self.prefs.initial_reading_view(self.session.get(id)));
+            self.workspace.primary.tabs.open(id, || {
+                self.prefs
+                    .initial_reading_view(self.workspace.primary.session.get(id))
+            });
             if self.panel.is_some() {
                 self.panel = Some(Panel::Tools);
             }
@@ -167,16 +202,16 @@ impl Editor {
             return;
         }
         let animate = animate && self.continuous() && !self.grid;
-        let Some(page) = self.tabs.destination(
-            self.active,
+        let Some(page) = self.workspace.primary.tabs.destination(
+            self.pdf_active(),
             page,
             self.count(),
             animate && self.page_stack.animating_jump(),
         ) else {
             return;
         };
-        if let Some(id) = self.active
-            && self.tabs.view_mut(id).select(page)
+        if let Some(id) = self.pdf_active()
+            && self.workspace.primary.tabs.view_mut(id).select(page)
         {
             self.record_reading_position(cx);
         }

@@ -101,7 +101,12 @@ fn range_seed(locked: bool) -> Session {
     let mut edit = Session::new(Document::from_text("Cover page.\nStale reference\t8\nPlans\nDeadlines"));
     let p = edit.doc.para_mut(StoryRef::Body, &Path::top(1)).unwrap();
     p.insert_object(p.len(), InlineObject::FieldEnd, &CharProps::default()).unwrap();
-    p.insert_object(0, InlineObject::FieldStart { instr: r#"TOC \o "1-2" \h"#.into(), locked, dirty: false }, &CharProps::default()).unwrap();
+    p.insert_object(
+        0,
+        InlineObject::FieldStart { form: String::new(), instr: r#"TOC \o "1-2" \h"#.into(), locked, dirty: false },
+        &CharProps::default(),
+    )
+    .unwrap();
     heading(&mut edit, 2, 1);
     heading(&mut edit, 3, 2);
     reopen(&edit, "docx")
@@ -402,7 +407,7 @@ fn place(edit: &mut Session, index: usize, offset: usize, object: InlineObject) 
     edit.doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap().insert_object(offset, object, &CharProps::default()).unwrap();
 }
 fn start(instruction: &str, dirty: bool) -> InlineObject {
-    InlineObject::FieldStart { instr: instruction.into(), locked: false, dirty }
+    InlineObject::FieldStart { form: String::new(), instr: instruction.into(), locked: false, dirty }
 }
 fn surround(edit: &mut Session, index: usize, instruction: &str, dirty: bool) {
     let last = edit.doc.body[index].as_para().unwrap().len();
@@ -422,7 +427,7 @@ fn the_menu_offers_refresh_only_for_the_range_that_refresh_updates() {
     surround(&mut edit, 2, CONTENTS, false);
     for (row, offers_refresh) in [(0, true), (2, false)] {
         point(&mut edit, row, 1);
-        assert_eq!(crate::cmd::references::caret_in_toc(&mut edit), offers_refresh);
+        assert_eq!(crate::cmd::references::caret_in_toc(&edit), offers_refresh);
     }
 }
 

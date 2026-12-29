@@ -582,6 +582,7 @@ impl Context<'_, '_> {
         attrs(el, &[])?;
         let mut tr = Transform::default();
         let mut image = None;
+        let mut soft_edge = None;
         for e in el.elements() {
             match e.name.as_str() {
                 "pic:nvPicPr" => {
@@ -626,6 +627,12 @@ impl Context<'_, '_> {
                                     formatting::leaf(value, &[])?;
                                 }
                             }
+                            "a:effectLst" if soft_edge.is_none() => {
+                                attrs(prop, &[])?;
+                                let edge = only_child(prop, "a:softEdge")?;
+                                formatting::leaf(edge, &["rad"])?;
+                                soft_edge = Some(edge.attr("rad")?.parse::<i64>().ok().filter(|radius| *radius >= 0)?);
+                            }
                             "a:noFill" => formatting::leaf(prop, &[])?,
                             "a:ln" if prop.attrs.is_empty() && prop.children.is_empty() => {}
                             "a:ln" if prop.child("a:noFill").is_some() => {
@@ -655,7 +662,11 @@ impl Context<'_, '_> {
             }
         }
         tr.apply(&mut float);
-        Some(self.picture_object(image?, frame.or(tr.size)?, float)?.map(|image| (tr.at, image)))
+        let mut source = image?;
+        if let Some(radius) = soft_edge {
+            source.fx = source.fx.with_soft_edge_emu(radius);
+        }
+        Some(self.picture_object(source, frame.or(tr.size)?, float)?.map(|image| (tr.at, image)))
     }
 
     fn picture_object(&mut self, source: ImageSource<'_>, (w, h): Pair, mut float: Float) -> Option<Option<InlineObject>> {
@@ -730,16 +741,16 @@ impl Context<'_, '_> {
                                 return None;
                             }
                             let (sx, sy) = (w / ch_w, h / ch_h);
-                            for GroupChild { x: px, y: py, mut obj } in members {
+                            for GroupChild { x: px, y: py, mut obj, link } in members {
                                 super::vml::scale(&mut obj, sx, sy)?;
-                                children.push(GroupChild { x: x + sx * px, y: y + sy * py, obj });
+                                children.push(GroupChild { x: x + sx * px, y: y + sy * py, obj, link });
                             }
                         }
                         obj => {
                             if children.len() >= MAX_GROUP_CHILDREN {
                                 return None;
                             }
-                            children.push(GroupChild { x, y, obj });
+                            children.push(GroupChild { x, y, obj, link: None });
                         }
                     }
                 }

@@ -65,10 +65,11 @@ impl Kind {
                         used.extend(widget.on_state.as_deref());
                     }
                 }
-                let export = (1..)
+                let next = used.len() + 1;
+                let export = (1..next)
                     .map(|i| format!("Option {i}"))
                     .find(|s| !used.contains(s.as_str()))
-                    .unwrap();
+                    .unwrap_or_else(|| format!("Option {next}"));
                 NewField::Radio {
                     group: group.map(|f| f.name.clone()),
                     export,
@@ -216,10 +217,11 @@ pub(super) fn place(
             .iter()
             .map(|f| f.name.split('.').next().unwrap_or_default())
             .collect();
-        (1..)
+        let next = taken.len() + 1;
+        (1..next)
             .map(|i| format!("{base}{i}"))
             .find(|n| !taken.contains(n.as_str()))
-            .unwrap()
+            .unwrap_or_else(|| format!("{base}{next}"))
     };
     let add = Edit::AddField {
         page,

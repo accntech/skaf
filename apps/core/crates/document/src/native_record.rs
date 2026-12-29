@@ -271,7 +271,6 @@ mod adapter_tests {
         assert_eq!(glow.sanitized().falloff.radius, crate::effects::MAX_GLOW);
     }
 
-    #[cfg(not(feature = "reader-schema"))]
     #[test]
     fn equation_routes_keep_saved_scalar_offsets() {
         let caret = round_trip::<crate::math_edit::MathPos>(r#"{"path":[[2,1],[1,0]],"off":3}"#);

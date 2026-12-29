@@ -2,22 +2,20 @@
 //! and each record owns a bounded view of the stream. Ignore drawing records
 //! and executable formula bodies, reading only their saved results.
 use super::{Content, Pick, SparseRows, number, resolve};
-use cfb::CompoundFile;
-use std::io::{Cursor, Read};
+use compound::CompoundFile;
 
 const BAD: &str = "Invalid or truncated Excel workbook";
 const MAX_STREAM: u64 = 128 << 20;
 const CONTINUE: u16 = 0x003c;
 type Result<T> = std::result::Result<T, String>;
 
-fn container(bytes: &[u8]) -> Result<(CompoundFile<Cursor<&[u8]>>, &'static str)> {
-    if !bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+fn container(bytes: &[u8]) -> Result<(CompoundFile<'_>, &'static str)> {
+    if !compound::sniff(bytes) {
         return Err("Select an Excel or OpenDocument workbook".into());
     }
-    document::cfb_guard::check(bytes)?;
-    let book = CompoundFile::open(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let book = CompoundFile::open(bytes).map_err(|e| e.to_string())?;
     for path in ["/Workbook", "/Book"] {
-        if book.is_stream(path) {
+        if book.has_stream(path) {
             return Ok((book, path));
         }
     }
@@ -166,7 +164,7 @@ pub(super) fn special(value: u8, error: bool) -> String {
     .to_owned()
 }
 
-fn sheet(data: &[u8], pool: &[String]) -> Result<Vec<Vec<String>>> {
+fn sheet(data: &[u8], pool: &[String]) -> Result<crate::sheet::NumberedRows> {
     let mut input = Stream(data);
     if input.begin()? != 0x10 {
         return Err(BAD.into());
@@ -252,21 +250,12 @@ fn sheet(data: &[u8], pool: &[String]) -> Result<Vec<Vec<String>>> {
         };
         rows.push(r, c, || value)?;
     }
-    Ok(rows.into_rows())
+    Ok(rows.data)
 }
 
 pub(super) fn read(bytes: &[u8], pick: Option<Pick<'_>>) -> Result<Content> {
-    let (mut container, path) = container(bytes)?;
-    let file = container.open_stream(path).map_err(|e| e.to_string())?;
-    let len = file.len();
-    if len > MAX_STREAM || len > bytes.len() as u64 {
-        return Err("Invalid Excel stream length".into());
-    }
-    let mut buffer = Vec::new();
-    file.take(len + 1).read_to_end(&mut buffer).map_err(|e| e.to_string())?;
-    if buffer.len() as u64 != len {
-        return Err(BAD.into());
-    }
+    let (container, path) = container(bytes)?;
+    let buffer = container.read_path_capped(path, MAX_STREAM).map_err(|e| e.to_string())?;
     let mut records = Stream(&buffer);
     if records.begin()? != 5 {
         return Err(BAD.into());
@@ -309,7 +298,7 @@ pub(super) fn read(bytes: &[u8], pick: Option<Pick<'_>>) -> Result<Content> {
     }
     let rows = match pick {
         Some(key) => sheet(&buffer[offsets[resolve(&tabs, key)?]..], pool.as_deref().unwrap_or_default())?,
-        None => Vec::new(),
+        None => Default::default(),
     };
     Ok((tabs, rows))
 }
@@ -317,7 +306,6 @@ pub(super) fn read(bytes: &[u8], pick: Option<Pick<'_>>) -> Result<Content> {
 #[cfg(any(test, feature = "test-support"))]
 mod fixtures {
     use super::*;
-    use std::io::Write;
 
     fn record(data: &mut Vec<u8>, tag: u16, body: &[u8]) -> Result<()> {
         let len = u16::try_from(body.len()).map_err(|_| BAD)?;
@@ -385,12 +373,7 @@ mod fixtures {
             catalog[index..index + 4].copy_from_slice(&start.to_le_bytes());
             catalog.extend(body);
         }
-        let mut file = CompoundFile::create(Cursor::new(Vec::new())).map_err(|e| e.to_string())?;
-        {
-            let mut stream = file.create_stream("/Workbook").map_err(|e| e.to_string())?;
-            stream.write_all(&catalog).and_then(|_| stream.flush()).map_err(|e| e.to_string())?;
-        }
-        Ok(file.into_inner().into_inner())
+        compound::write_streams(compound::Version::V3, &[("/Workbook", &catalog)]).map_err(|e| e.to_string())
     }
 
     #[test]
@@ -399,8 +382,8 @@ mod fixtures {
         let bytes = xls_fixture(&[("People", vec![vec!["Name".into(), "Place".into()]]), ("データ", vec![vec![long.clone()]])]).unwrap();
         assert_eq!(super::super::detect(&bytes), Some(super::super::Kind::Xls));
         assert_eq!(super::super::sheet_names(&bytes).unwrap(), ["People", "データ"]);
-        assert_eq!(read(&bytes, Some(Pick::Name("people"))).unwrap().1, [["Name", "Place"]]);
-        assert_eq!(read(&bytes, Some(Pick::Index(1))).unwrap().1, [[long]]);
+        assert_eq!(read(&bytes, Some(Pick::Name("people"))).unwrap().1.into_values().collect::<Vec<_>>(), [["Name", "Place"]]);
+        assert_eq!(read(&bytes, Some(Pick::Index(1))).unwrap().1.into_values().collect::<Vec<_>>(), [[long]]);
         assert!(read(&bytes, Some(Pick::Index(2))).is_err());
     }
 
@@ -425,7 +408,10 @@ mod fixtures {
             }
         }
         record(&mut page, 10, &[]).unwrap();
-        assert_eq!(sheet(&page, &["shared".into()]).unwrap(), [["-3.5", "4.59", "#DIV/0!", "TRUE", "OK", "shared", "5.25", "1", "2"]]);
+        assert_eq!(
+            sheet(&page, &["shared".into()]).unwrap().into_values().collect::<Vec<_>>(),
+            [["-3.5", "4.59", "#DIV/0!", "TRUE", "OK", "shared", "5.25", "1", "2"]]
+        );
         assert!(sheet(&page, &[]).is_err());
         for end in 0..page.len() {
             assert!(sheet(&page[..end], &["test".into()]).is_err());

@@ -10,18 +10,18 @@ fn marker_preserves_dark_text_and_reuses_the_tinted_pixels() {
         ..Style::default()
     };
     let factor = highlight_factor(&style);
-    let tinted = raster.highlighted(factor);
+    let tinted = raster.highlighted(factor).unwrap();
     assert_eq!(
         tinted.as_bytes(0).unwrap(),
         &[0, 240, 255, 255, 0, 55, 18, 255]
     );
-    assert!(Arc::ptr_eq(&tinted, &raster.highlighted(factor)));
+    assert!(Arc::ptr_eq(&tinted, &raster.highlighted(factor).unwrap()));
     let blue = Style {
         color: [0., 0.5, 1.],
         opacity: 0.5,
         ..Style::default()
     };
-    let blue = raster.highlighted(highlight_factor(&blue));
+    let blue = raster.highlighted(highlight_factor(&blue)).unwrap();
     assert_eq!(
         blue.as_bytes(0).unwrap(),
         &[255, 191, 128, 255, 80, 44, 9, 255]

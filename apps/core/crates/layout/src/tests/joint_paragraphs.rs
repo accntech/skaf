@@ -364,7 +364,8 @@ fn joined_paragraphs_reuse_warm_cache_and_keep_the_active_typing_revision() {
                 _ => None,
             })
             .flatten()
-            .filter_map(|&(start, end, grammar)| (!grammar).then(|| &misspellings[start..end]))
+            .filter(|(_, _, grammar)| !grammar)
+            .map(|&(start, end, _)| &misspellings[start..end])
             .collect::<Vec<_>>()
     };
     let options = LayoutOptions { proofing: true, ..Default::default() };

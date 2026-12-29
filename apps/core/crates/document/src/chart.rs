@@ -121,7 +121,6 @@ macro_rules! chart_fields {
             #[derive(Clone, Debug, PartialEq, Serialize)]
             pub struct ChartSpec, ChartSeries;
             [
-                #[cfg(not(feature = "reader-schema"))]
                 #[serde(default)]
                 pub three_d: bool,
             ]
@@ -138,7 +137,6 @@ macro_rules! chart_fields {
             fn default() -> Self {
                 Self {
                     kind: ChartType::default(),
-                    #[cfg(not(feature = "reader-schema"))]
                     three_d: false,
                     categories: Vec::new(),
                     series: Vec::new(),
@@ -450,7 +448,6 @@ impl<'de> Deserialize<'de> for ChartSpec {
         let ChartInput { kind, _three_d, categories, series, title, legend, data_labels, cat_axis, val_axis } = ChartInput::deserialize(reader)?;
         Ok(Self {
             kind,
-            #[cfg(not(feature = "reader-schema"))]
             three_d: kind.supports_3d() && _three_d,
             categories,
             series: series.into_iter().map(|SeriesRecord(item)| item.convert(kind)).collect(),
@@ -490,10 +487,7 @@ impl ChartSpec {
 
     /// Bound the chart and align each series with its categories.
     pub fn sanitize(&mut self) {
-        #[cfg(not(feature = "reader-schema"))]
-        {
-            self.three_d &= self.kind.supports_3d();
-        }
+        self.three_d &= self.kind.supports_3d();
         self.series.truncate(MAX_SERIES);
         let mut points = self.categories.len();
         for series in &self.series {
@@ -529,10 +523,7 @@ mod tests {
     fn old_scatter_series_defaults_to_markers() {
         let chart: ChartSpec =
             serde_json::from_str(r#"{"type":"scatter","threeD":true,"series":[{"name":"markers"},{"name":"line","noLine":false}]}"#).unwrap();
-        #[cfg(not(feature = "reader-schema"))]
         assert!(!chart.three_d);
-        #[cfg(feature = "reader-schema")]
-        assert!(serde_json::to_value(&chart).unwrap().get("threeD").is_none());
         assert!(chart.series[0].no_line);
         assert!(!chart.series[1].no_line);
         assert_eq!(chart.val_axis, value_axis());
@@ -551,7 +542,6 @@ mod tests {
         assert_eq!(stored["series"][0], expected_series);
         assert_eq!(stored["type"], "barStacked");
         assert_eq!(stored["dataLabels"], true);
-        #[cfg(not(feature = "reader-schema"))]
         assert_eq!(stored["threeD"], true);
         assert_eq!(serde_json::from_value::<ChartSpec>(stored).unwrap(), chart);
         assert_eq!(ChartType::THREE_D.as_slice(), ChartType::ALL.into_iter().filter(|kind| kind.supports_3d()).collect::<Vec<_>>());

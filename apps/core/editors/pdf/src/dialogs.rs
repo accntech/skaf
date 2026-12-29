@@ -5,7 +5,7 @@ mod menu;
 mod view;
 use crate::ui::{btn, button, digits_only, labeled, spacer};
 use ::ui::surface::SurfaceExt as _;
-use gpui_component::{input::TextareaState, label::Label};
+use gpui_component::label::Label;
 #[cfg(test)]
 use menu::matching_tools;
 use menu::menu_items;
@@ -33,7 +33,10 @@ pub enum Form {
     RepairWord(skaf_docs::WordRepair),
     MissingRecent(PathBuf),
     Close(ClosePlan),
-    SaveOverlap { command: Box<Command>, ticket: u64 },
+    SaveOverlap {
+        command: Box<Command>,
+        ticket: u64,
+    },
     New(new_pdf::NewPdf),
     Print,
     Bookmark,
@@ -53,10 +56,17 @@ pub enum Form {
     RemoveWordPassword(word::WordId),
     Unlock(PathBuf),
     UnlockWord(PathBuf),
+    SignPdfCopy {
+        identity: PathBuf,
+        doc: DocId,
+        revision: u64,
+    },
     Commands,
     Documents,
     QrCode,
-    WordQrCode { editing: bool },
+    WordQrCode {
+        editing: bool,
+    },
     Watermark,
     NumberPages,
 }
@@ -110,24 +120,83 @@ impl Form {
     }
 }
 
-struct WordQrInput {
-    input: Entity<TextareaState>,
-    tab: word::WordId,
-    revision: u64,
-    selection: skaf_docs::Selection,
+use word::WordQrInput;
+
+/// Large, mutually exclusive editors share the same focus and dismissal logic.
+pub(crate) enum DialogBody {
+    Standard,
+    Word(skaf_docs_ui::WordDialog),
+    Print(Box<print::Setup>),
+    Settings(Box<preferences::Setup>),
+}
+
+impl DialogBody {
+    pub(crate) fn word(&self) -> Option<&skaf_docs_ui::WordDialog> {
+        if let Self::Word(dialog) = self {
+            Some(dialog)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn word_mut(&mut self) -> Option<&mut skaf_docs_ui::WordDialog> {
+        if let Self::Word(dialog) = self {
+            Some(dialog)
+        } else {
+            None
+        }
+    }
+    pub(crate) fn chart(&self) -> Option<&word::ChartWorksheet> {
+        self.word()?.chart()
+    }
+    pub(crate) fn chart_mut(&mut self) -> Option<&mut word::ChartWorksheet> {
+        self.word_mut()?.chart_mut()
+    }
+    pub(crate) fn exam_choices(&self) -> Option<&word::ExamChoices> {
+        self.word()?.exam_choices()
+    }
+    pub(crate) fn style(&self) -> Option<&word::StyleDraft> {
+        self.word()?.style()
+    }
+    pub(crate) fn style_mut(&mut self) -> Option<&mut word::StyleDraft> {
+        self.word_mut()?.style_mut()
+    }
+    fn print(&self) -> Option<&print::Setup> {
+        if let Self::Print(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    fn print_mut(&mut self) -> Option<&mut print::Setup> {
+        if let Self::Print(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    fn settings(&self) -> Option<&preferences::Setup> {
+        if let Self::Settings(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
+    fn settings_mut(&mut self) -> Option<&mut preferences::Setup> {
+        if let Self::Settings(value) = self {
+            Some(value)
+        } else {
+            None
+        }
+    }
 }
 
 pub struct Dialog {
-    pub(crate) chart: Option<Box<word::ChartWorksheet>>,
-    pub(crate) style: Option<Box<word::StyleDraft>>,
-    pub(crate) exam_choices: Option<word::ExamChoices>,
+    pub(crate) body: DialogBody,
     pub(super) form: Form,
     pub(super) field_options: Option<forms::FieldOptions>,
     pub(super) stamp: Option<stamps::Stamp>,
     qr: Option<qr_code::Preview>,
     word_qr: Option<WordQrInput>,
-    print: Option<Box<print::Setup>>,
-    settings: Option<Box<preferences::Setup>>,
     pub(super) input: Option<Entity<InputState>>,
     password_confirmation: Option<Entity<InputState>>,
     title: String,
@@ -192,7 +261,7 @@ impl Editor {
     pub fn modal_key(&mut self, ev: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         let key = ev.keystroke.key.as_str();
         if key == "escape"
-            && let Some(style) = self.dialog.as_mut().and_then(|d| d.style.as_mut())
+            && let Some(style) = self.dialog.as_mut().and_then(|d| d.body.style_mut())
             && style.dismiss_font_picker(w, cx)
         {
             w.prevent_default();
@@ -205,6 +274,7 @@ impl Editor {
             cx.stop_propagation();
             return;
         }
+        let active = self.active_document();
         let Some(d) = self.dialog.as_mut() else {
             return;
         };
@@ -225,8 +295,8 @@ impl Editor {
             } else {
                 menu_items(
                     &d.form,
-                    self.active.is_some(),
-                    self.words.active.is_some(),
+                    matches!(active, Some(OpenDocument::Pdf(_))),
+                    matches!(active, Some(OpenDocument::Word(_))),
                     &query,
                 )
                 .len()
@@ -265,60 +335,41 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let return_focus = w.focused(cx).unwrap_or_else(|| self.focus.clone());
-        let chart = if matches!(form, Form::ChartData) {
-            let Some(chart) = self.make_chart_worksheet(w, cx) else {
-                return;
-            };
-            Some(Box::new(chart))
-        } else {
-            None
-        };
-        let style = if let Form::WordStyle(id) = &form {
-            let Some(draft) = self.make_word_style_draft(id.as_deref(), w, cx) else {
-                return;
-            };
-            Some(Box::new(draft))
-        } else {
-            None
-        };
-        let exam_choices = if matches!(form, Form::ExamChoices) {
-            self.make_exam_choices(w, cx)
-        } else {
-            None
+        let body = match &form {
+            Form::ChartData => {
+                let Some(chart) = self.make_chart_worksheet(w, cx) else {
+                    return;
+                };
+                DialogBody::Word(skaf_docs_ui::WordDialog::Chart(Box::new(chart)))
+            }
+            Form::WordStyle(id) => {
+                let Some(style) = self.make_word_style_draft(id.as_deref(), w, cx) else {
+                    return;
+                };
+                DialogBody::Word(skaf_docs_ui::WordDialog::Style(Box::new(style)))
+            }
+            Form::ExamChoices => {
+                let Some(exam) = self.make_exam_choices(w, cx) else {
+                    return;
+                };
+                DialogBody::Word(skaf_docs_ui::WordDialog::ExamChoices(Box::new(exam)))
+            }
+            Form::Settings(section) => DialogBody::Settings(Box::new(preferences::Setup::new(
+                &self.prefs,
+                *section,
+                w,
+                cx,
+            ))),
+            _ => DialogBody::Standard,
         };
         let mut qr = None;
         let word_qr = if let Form::WordQrCode { editing } = form {
-            let (Some(tab), Some(document)) = (self.words.active, self.word()) else {
+            let Some((field, text)) = WordQrInput::new(self, editing, w, cx) else {
                 return;
-            };
-            let command = if editing {
-                "qrCode.edit"
-            } else {
-                "insert.qrCode"
-            };
-            if !document.command_enabled(command) {
-                if editing && skaf_docs::selected_qr_text(&document.session).is_none() {
-                    self.message("Select a QR code to edit its text.", cx);
-                }
-                return;
-            }
-            let revision = document.session.rev();
-            let selection = document.session.sel.clone();
-            let text = if editing {
-                skaf_docs::selected_qr_text(&document.session)
-                    .unwrap_or_default()
-                    .to_owned()
-            } else {
-                String::new()
             };
             qr = qr_code::Preview::new(&text).ok();
-            let input = cx.new(|cx| {
-                TextareaState::new(w, cx)
-                    .auto_grow(1, 4)
-                    .placeholder("https://example.com")
-                    .default_value(text)
-            });
-            cx.subscribe(&input, |editor, input, event, cx| match event {
+            let input = &field.input;
+            cx.subscribe(input, |editor, input, event, cx| match event {
                 InputEvent::Change => {
                     if let Some(dialog) = editor.dialog.as_mut().filter(|dialog| {
                         dialog.word_qr.as_ref().is_some_and(|qr| qr.input == input)
@@ -335,12 +386,7 @@ impl Editor {
                 input.focus(w, cx);
                 input.select_all(w, cx);
             });
-            Some(WordQrInput {
-                input,
-                tab,
-                revision,
-                selection,
-            })
+            Some(field)
         } else {
             None
         };
@@ -366,7 +412,7 @@ impl Editor {
                 } else {
                     "Create Style"
                 },
-                style.as_ref().map(|draft| draft.name.clone()),
+                body.style().map(|draft| draft.name.clone()),
             ),
             Form::Settings(_) => ("Settings", String::new(), "Done", None),
             Form::QrCode => (
@@ -503,7 +549,7 @@ impl Editor {
                 None,
             ),
             Form::ProtectWord(_) => {
-                let changing = self.word().is_some_and(|tab| tab.storage.is_encrypted());
+                let changing = self.word().is_some_and(|tab| tab.is_encrypted());
                 (
                     if changing {
                         "Change opening password"
@@ -539,6 +585,12 @@ impl Editor {
                 "Open document",
                 Some(String::new()),
             ),
+            Form::SignPdfCopy { identity, .. } => (
+                "Digitally sign PDF copy",
+                format!("Enter the password for {} to add an invisible digital signature to a copy.", document::name(identity)),
+                "Sign Copy",
+                Some(String::new()),
+            ),
             Form::Documents => (
                 "Search documents",
                 String::new(),
@@ -548,8 +600,10 @@ impl Editor {
             Form::Commands => ("Find a tool", "".into(), "Run", Some(String::new())),
         };
         let input = initial.map(|val| {
-            let masked = matches!(form, Form::Protect | Form::ProtectWord(_))
-                || form.unlock_path().is_some()
+            let masked = matches!(
+                form,
+                Form::Protect | Form::ProtectWord(_) | Form::SignPdfCopy { .. }
+            ) || form.unlock_path().is_some()
                 || matches!(form,Form::Field(i) if self.password_field(i));
             let input = cx.new(|cx| {
                 let state = InputState::new(w, cx)
@@ -563,6 +617,8 @@ impl Editor {
                         "Enter a style name"
                     } else if form.unlock_path().is_some() {
                         "Enter opening password"
+                    } else if matches!(form, Form::SignPdfCopy { .. }) {
+                        "Enter digital identity password"
                     } else if matches!(form, Form::Protect | Form::ProtectWord(_)) {
                         "Enter a new password"
                     } else {
@@ -652,19 +708,17 @@ impl Editor {
         let submit = cx.focus_handle().tab_stop(true);
         if input.is_none()
             && word_qr.is_none()
-            && chart.is_none()
+            && body.chart().is_none()
             && !matches!(form, Form::Settings(_))
         {
             w.focus(&submit, cx);
         }
-        let title = match (&form, &style) {
+        let title = match (&form, body.style()) {
             (Form::WordStyle(Some(_)), Some(draft)) => format!("Edit {}", draft.name),
             _ => title.to_owned(),
         };
         self.dialog = Some(Dialog {
-            chart,
-            style,
-            exam_choices,
+            body,
             field_options: if let Form::Field(i) = &form {
                 self.field_options(*i, None)
             } else {
@@ -673,17 +727,6 @@ impl Editor {
             stamp: self.make_stamp(&form, w, cx),
             qr,
             word_qr,
-            print: None,
-            settings: if let Form::Settings(section) = form {
-                Some(Box::new(preferences::Setup::new(
-                    &self.prefs,
-                    section,
-                    w,
-                    cx,
-                )))
-            } else {
-                None
-            },
             return_focus,
             scope: cx.focus_handle(),
             document: if matches!(form, Form::Close(_)) {
@@ -695,7 +738,7 @@ impl Editor {
                 })
                 .or_else(|| {
                     self.word()
-                        .map(|t| (t.name.clone().into(), "Word document".into()))
+                        .map(|t| (t.display_name().into(), "Word document".into()))
                 })
             } else {
                 None
@@ -734,7 +777,7 @@ impl Editor {
         if self
             .dialog
             .as_ref()
-            .and_then(|d| d.print.as_ref())
+            .and_then(|d| d.body.print())
             .is_some_and(|s| s.submitting)
         {
             return;
@@ -745,7 +788,11 @@ impl Editor {
             }
             if matches!(
                 dialog.form,
-                Form::Unlock(_) | Form::UnlockWord(_) | Form::Protect | Form::ProtectWord(_)
+                Form::Unlock(_)
+                    | Form::UnlockWord(_)
+                    | Form::Protect
+                    | Form::ProtectWord(_)
+                    | Form::SignPdfCopy { .. }
             ) {
                 for input in [&dialog.input, &dialog.password_confirmation]
                     .into_iter()
@@ -757,7 +804,7 @@ impl Editor {
             let target = if matches!(dialog.form, Form::Protect)
                 || dialog.form.unlock_path().is_some()
                 || dialog.form.is_menu()
-                || (dialog.chart.is_some() && !dialog.return_focus.is_rendered(window))
+                || (dialog.body.chart().is_some() && !dialog.return_focus.is_rendered(window))
             {
                 &self.focus
             } else {

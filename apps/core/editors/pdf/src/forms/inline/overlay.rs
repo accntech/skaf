@@ -83,7 +83,7 @@ impl Editor {
         let Some(active) = self
             .inline_field
             .as_ref()
-            .filter(|active| active.page == page && Some(active.document) == self.active)
+            .filter(|active| active.page == page && Some(active.document) == self.pdf_active())
         else {
             return vec![];
         };

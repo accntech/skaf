@@ -418,6 +418,7 @@ fn text_direction(session: &mut Session, args: &Value) -> CmdResult {
     let direction = match p::str(args, "value") {
         Some("horizontal" | "lrTb" | "horz") => TextDirection::Horizontal,
         Some("down" | "tbRl" | "vert" | "rotate90") => TextDirection::Down,
+        Some("downLeftToRight" | "tbLrV" | "lrV" | "mongolianVert") => TextDirection::DownLeftToRight,
         Some("up" | "btLr" | "vert270" | "rotate270") => TextDirection::Up,
         Some(unknown) => return Err(CmdError::Params(format!("unknown text direction `{unknown:.80}`"))),
         None => text_direction_at(session).next(),
@@ -428,6 +429,7 @@ fn text_direction(session: &mut Session, args: &Value) -> CmdResult {
             body.vert = match direction {
                 TextDirection::Horizontal => TextVert::Horz,
                 TextDirection::Down => TextVert::Vert,
+                TextDirection::DownLeftToRight => TextVert::VertLeftToRight,
                 TextDirection::Up => TextVert::Vert270,
             };
         }),

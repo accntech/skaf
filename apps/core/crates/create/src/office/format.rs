@@ -13,9 +13,9 @@ impl OfficeKind {
     /// File extensions accepted by this editor's Open dialog.
     pub const fn extensions(self) -> &'static [&'static str] {
         match self {
-            Self::Docs => skaf_docs::EXTENSIONS,
-            Self::Sheets => skaf_sheets::EXTENSIONS,
-            Self::Slides => skaf_slides::EXTENSIONS,
+            Self::Docs => office_formats::DOCS,
+            Self::Sheets => office_formats::SHEETS,
+            Self::Slides => office_formats::SLIDES,
         }
     }
 
@@ -32,7 +32,7 @@ impl OfficeKind {
 
 /// Keep the public file picker slice in sync with the editors, in registration order.
 pub const OFFICE_EXTENSIONS: &[&str] = &{
-    const COUNT: usize = skaf_docs::EXTENSIONS.len() + skaf_sheets::EXTENSIONS.len() + skaf_slides::EXTENSIONS.len();
+    const COUNT: usize = office_formats::DOCS.len() + office_formats::SHEETS.len() + office_formats::SLIDES.len();
     let mut all = [""; COUNT];
     let mut rest = all.as_mut_slice();
     let mut index = 0;

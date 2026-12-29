@@ -19,7 +19,7 @@ fn drop_cap_appears_in_write_and_edits_position_and_options(cx: &mut TestAppCont
     assert!(view.debug_bounds("word-drop-cap-hint").is_some());
     click(&mut view, "word-drop-cap-dropped");
     let state = |view: &mut VisualTestContext| {
-        view.update(|_, cx| drop_cap_state(&editor.read(cx).word().unwrap().session))
+        view.update(|_, cx| drop_cap_state(editor.read(cx).word().unwrap().session()))
     };
     assert_eq!(state(&mut view).position, "none");
 
@@ -85,9 +85,10 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
     // Move caret back to first paragraph and apply a 3-line dropped cap.
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let tab = editor.word_mut().unwrap();
-            tab.session.set_selection(Selection::caret(Pos::body(0, 0)));
-            tab.session
+            let tab = editor.test_word_mut().unwrap();
+            tab.session_mut()
+                .set_selection(Selection::caret(Pos::body(0, 0)));
+            tab.session_mut()
                 .run(
                     "insert.dropCap",
                     &serde_json::json!({"position": "dropped"}),
@@ -130,7 +131,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
         .center();
     drag(&mut view, bottom, bottom + point(px(0.), px(40.)));
     let lines_after_resize =
-        view.update(|_, cx| drop_cap_state(&editor.read(cx).word().unwrap().session).lines);
+        view.update(|_, cx| drop_cap_state(editor.read(cx).word().unwrap().session()).lines);
     assert!(
         lines_after_resize > 3,
         "expected > 3 lines, got {lines_after_resize}"
@@ -143,7 +144,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
         .center();
     drag(&mut view, right, right + point(px(24.), px(0.)));
     let distance_after_resize =
-        view.update(|_, cx| drop_cap_state(&editor.read(cx).word().unwrap().session).distance);
+        view.update(|_, cx| drop_cap_state(editor.read(cx).word().unwrap().session()).distance);
     assert!(
         distance_after_resize > 0.,
         "expected distance > 0, got {distance_after_resize}"
@@ -153,7 +154,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
     let frame = view.debug_bounds("word-drop-cap-frame").unwrap().center();
     drag(&mut view, frame, frame - point(px(48.), px(0.)));
     let pos_after_move =
-        view.update(|_, cx| drop_cap_state(&editor.read(cx).word().unwrap().session).position);
+        view.update(|_, cx| drop_cap_state(editor.read(cx).word().unwrap().session()).position);
     assert_eq!(pos_after_move, "margin");
 
     // Drag frame onto the second paragraph to move the drop cap there.
@@ -161,7 +162,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
     let second_target = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
                 .caret_window_point(&Pos::body(1, 0))
                 .unwrap()
@@ -170,7 +171,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
     });
     drag(&mut view, frame_bounds.center(), second_target);
     let (p0, p1) = view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         (
             doc.para(StoryRef::Body, &skaf_docs::doc::Path::top(0))
                 .unwrap()
@@ -188,7 +189,7 @@ fn drop_cap_frame_handles_resize_and_move(cx: &mut TestAppContext) {
     // Moving between paragraphs is a single undo step.
     click(&mut view, "word-undo");
     let (p0_undo, p1_undo) = view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         (
             doc.para(StoryRef::Body, &skaf_docs::doc::Path::top(0))
                 .unwrap()

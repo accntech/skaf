@@ -1,12 +1,4 @@
 //! Model properties preserved by document interchange.
-#[cfg(feature = "reader-schema")]
-impl crate::picfx::PicFx {
-    pub fn with_soft_edge_emu(mut self, radius: i64) -> Self {
-        let max = crate::effects::MAX_SOFT_EDGE as i64 * 12700;
-        self.soft_edge_emu = (radius > 0).then(|| radius.min(max) as u32);
-        self
-    }
-}
 impl crate::para::SizeFrom {
     pub fn from_ooxml(value: &str, horizontal: bool) -> Option<Self> {
         let side = Self::VALUES.iter().copied().find(|origin| origin.ooxml() == value)?;

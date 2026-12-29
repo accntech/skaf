@@ -25,9 +25,8 @@ impl PanelView<'_> {
                 }
                 Startup::New => "Open the New PDF dialog when you launch without a file.",
                 Startup::NewDocument => "Start with a blank Word document.",
-                Startup::NewSheet | Startup::NewSlide => {
-                    "This editor is coming soon. Skaf will show its availability notice at launch."
-                }
+                Startup::NewSheet => "Open a blank workbook in a new window.",
+                Startup::NewSlide => "Open a title slide in a new window.",
                 _ if !p.remember_recent => {
                     "Enable recent files in Privacy to restore tabs on launch."
                 }
@@ -246,7 +245,7 @@ impl PanelView<'_> {
             p.saving.remember_export_options,
             |p, v| p.saving.remember_export_options = v,
         ));
-        let recovery_hint = "After a crash, open a recovery PDF from this folder and save a copy. Originals stay unchanged.";
+        let recovery_hint = "After a crash, open a recovery file from this folder and save a copy. Recovery covers PDFs, Word documents, Sheets and Slides.";
         col()
             .flex_none()
             .child(self.group(
@@ -394,7 +393,7 @@ impl PanelView<'_> {
                     .child(
                         div()
                             .text_color(self.c.muted)
-                            .child("Sheets and Slides are planned."),
+                            .child("Edit workbook cells and slide text in separate windows."),
                     ),
             )
             .child(

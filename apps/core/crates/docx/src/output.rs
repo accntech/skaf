@@ -774,9 +774,13 @@ impl<'a> Body<'a> {
                 };
                 xml.tag("w:bookmarkEnd").attr("w:id", id).empty();
             }
-            InlineObject::FieldStart { instr, locked, dirty } if !deleted && self.field_depth < 32 && !instr.trim().is_empty() => {
+            InlineObject::FieldStart { instr, locked, dirty, form } if !deleted && self.field_depth < 32 && !instr.trim().is_empty() => {
+                let Some(legacy) = field_form(instr, form) else { return false };
+                if !field_start(xml, fmt, instr, (*locked, *dirty, false), false, legacy.as_deref()) {
+                    return false;
+                }
                 self.field_depth += 1;
-                return field_begin(xml, fmt, instr, *locked, *dirty, false);
+                field_marker(xml, "separate");
             }
             InlineObject::FieldEnd if !deleted && self.field_depth > self.field_base => {
                 self.field_depth -= 1;
@@ -809,15 +813,7 @@ impl<'a> Body<'a> {
                 } else {
                     fmt
                 };
-                let legacy = if form.is_empty() {
-                    None
-                } else {
-                    if !crate::input::legacy_form::instruction(instr) {
-                        return false;
-                    }
-                    let Some(xml) = crate::input::legacy_form::write(form) else { return false };
-                    Some(xml)
-                };
+                let Some(legacy) = field_form(instr, form) else { return false };
                 if !field_start(xml, character, instr, (*locked, *dirty, *code), deleted, legacy.as_deref()) {
                     return false;
                 }
@@ -1059,12 +1055,14 @@ fn field_marker(xml: &mut Xml, kind: &str) {
     xml.close();
 }
 
-fn field_begin(xml: &mut Xml, props: &CharProps, code: &str, locked: bool, dirty: bool, deleted: bool) -> bool {
-    if !field_start(xml, props, code, (locked, dirty, false), deleted, None) {
-        return false;
+fn field_form(instruction: &str, form: &str) -> Option<Option<String>> {
+    if form.is_empty() {
+        Some(None)
+    } else if crate::input::legacy_form::instruction(instruction) {
+        crate::input::legacy_form::write(form).map(Some)
+    } else {
+        None
     }
-    field_marker(xml, "separate");
-    true
 }
 
 fn field_start(
@@ -1325,9 +1323,9 @@ mod chart_contract {
         for (i, (item, reference)) in actual.iter().zip(expected).enumerate() {
             let same = match (item, reference) {
                 (
-                    GraphicItem::Shape { rect, kind, fill, stroke, stroke_width },
-                    GraphicItem::Shape { rect: before, kind: k, fill: f, stroke: s, stroke_width: w },
-                ) => kind == k && fill == f && stroke == s && near(*stroke_width, *w) && near_array(rect, before),
+                    GraphicItem::Shape { rect, kind, fill, stroke, stroke_width, alpha },
+                    GraphicItem::Shape { rect: before, kind: k, fill: f, stroke: s, stroke_width: w, alpha: a },
+                ) => kind == k && fill == f && stroke == s && near(*alpha, *a) && near(*stroke_width, *w) && near_array(rect, before),
                 (GraphicItem::Path { segs, fill, stroke, stroke_width }, GraphicItem::Path { segs: before, fill: f, stroke: s, stroke_width: w }) => {
                     fill == f
                         && stroke == s

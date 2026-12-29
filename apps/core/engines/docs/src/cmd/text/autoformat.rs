@@ -314,7 +314,7 @@ fn possible_label(level: &Level, typed: &str, prefix: bool) -> bool {
     if !typed.starts_with(before) {
         return false;
     }
-    let after = &template[placeholders().last().unwrap_or(first) + 2..];
+    let after = &template[placeholders().next_back().unwrap_or(first) + 2..];
     if typed.contains(char::is_whitespace)
         && !template.contains(char::is_whitespace)
         && level.custom_format.is_none()

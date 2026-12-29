@@ -148,7 +148,7 @@ impl Editor {
                 cx.listener(|this, event: &DragMoveEvent<PageToolbarDrag>, _, cx| {
                     let origin = this.word().map_or_else(
                         || this.canvas_scroll.bounds().origin,
-                        |tab| tab.scroll.bounds().origin,
+                        word::WordTab::canvas_origin,
                     );
                     let position = event.event.position - this.page_toolbar.grab - origin;
                     if this.focus_mode.is_some() {
@@ -248,8 +248,8 @@ impl Editor {
         let compact = width < px(if focus { 500. } else { 590. });
         let show_fit = width >= px(if focus { 400. } else { 410. });
         let fit = self
-            .active
-            .and_then(|id| self.tabs.get(&id))
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.tabs.get(&id))
             .map(|v| v.zoom);
         let target = if !compact || (!focus && width < px(320.)) {
             px(32.)

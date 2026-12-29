@@ -214,7 +214,7 @@ fn unequal_columns_break_continuation_lines_to_the_destination_width() {
             Placed::Lines { x, l0, l1, .. } => Some((*x, l1 - l0)),
             _ => None,
         })
-        .last()
+        .next_back()
         .unwrap();
     assert!(wide.0 > doc.last_section.margin_left + 73. && wide.1 <= 3, "{wide:?}");
 }

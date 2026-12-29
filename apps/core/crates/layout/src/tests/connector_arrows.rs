@@ -161,7 +161,7 @@ fn a_short_line_with_one_arrow_can_use_room_past_its_midpoint() {
 fn a_freeform_arrow_is_at_the_last_point_of_the_ink_path() {
     crate::test_fonts();
     let mut object = shape(ShapeKind::Freeform, (60.0, 40.0), 1.0, ShapeExtra { arrow_end: true, ..Default::default() });
-    let InlineObject::Shape { freeform, .. } = &mut object else { unreachable!() };
+    let InlineObject::Shape { freeform, .. } = &mut object else { panic!("expected a freeform connector shape") };
     *freeform = Some(Arc::new(Freeform {
         w: 60.0,
         h: 40.0,

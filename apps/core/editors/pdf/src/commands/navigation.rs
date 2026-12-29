@@ -53,7 +53,7 @@ impl Editor {
         if let Some(mode) = &mut self.focus_mode {
             mode.continuous = continuous;
         } else {
-            self.tabs.view_mut(id).continuous = continuous;
+            self.workspace.primary.tabs.view_mut(id).continuous = continuous;
         }
         self.grid = false;
         self.painted_page.set(None);
@@ -119,48 +119,49 @@ impl Editor {
         self.compact_navigation_open = false;
         self.compact_inspector_open = true;
         self.grid = false;
-        self.search.update(cx, |s, cx| {
+        self.find_ui.search.update(cx, |s, cx| {
             s.focus(window, cx);
             s.select_all(window, cx);
         });
-        if self.query.is_empty() {
-            self.find(self.search.read(cx).value().to_string(), true, cx);
+        if self.find_ui.query.is_empty() {
+            self.find(self.find_ui.search.read(cx).value().to_string(), true, cx);
         }
     }
 }
 
 impl Editor {
     pub(crate) fn reset_search(&mut self) {
-        self.search_version.fetch_add(1, Ordering::Relaxed);
-        self.query.clear();
-        self.searching = false;
-        self.no_text = false;
-        self.results.clear();
-        self.search_scroll.set_offset(Point::default());
-        self.result = 0;
+        self.find_ui.search_version.fetch_add(1, Ordering::Relaxed);
+        self.find_ui.query.clear();
+        self.find_ui.searching = false;
+        self.find_ui.no_text = false;
+        self.find_ui.results.clear();
+        self.find_ui.search_scroll.set_offset(Point::default());
+        self.find_ui.result = 0;
     }
 
     pub fn find(&mut self, query: String, jump_to_first: bool, cx: &mut Context<Self>) {
         self.reset_search();
-        self.query = query.trim().into();
+        self.find_ui.query = query.trim().into();
         cx.notify();
-        if self.query.is_empty() {
+        if self.find_ui.query.is_empty() {
             return;
         }
         let Some(doc) = self.doc() else { return };
         let id = doc.id;
-        let Some(config) = self.session.render_config(id) else {
+        let Some(config) = self.workspace.primary.session.render_config(id) else {
             return;
         };
         let data = doc.display.clone();
-        let query = self.query.clone();
+        let query = self.find_ui.query.clone();
         let needle = query.clone();
         let fuzzy = self
+            .find_ui
             .fuzzy_search
             .then(|| skaf_search::FuzzyQuery::new(&needle, false))
             .flatten();
-        self.searching = true;
-        let version = self.search_version.clone();
+        self.find_ui.searching = true;
+        let version = self.find_ui.search_version.clone();
         let token = version.load(Ordering::Relaxed);
         let timer = cx.background_executor().timer(Duration::from_millis(130));
         let job = cx.background_spawn(async move {
@@ -206,23 +207,25 @@ impl Editor {
         cx.spawn(async move |this, cx| {
             let (hits, no_text) = job.await;
             let _ = this.update(cx, |this, cx| {
-                if this.active == Some(id)
-                    && this.query == query
-                    && this.search_version.load(Ordering::Relaxed) == token
+                if this.pdf_active() == Some(id)
+                    && this.find_ui.query == query
+                    && this.find_ui.search_version.load(Ordering::Relaxed) == token
                 {
-                    this.searching = false;
-                    this.results = hits;
-                    this.no_text = no_text;
+                    this.find_ui.searching = false;
+                    this.find_ui.results = hits;
+                    this.find_ui.no_text = no_text;
                     if !jump_to_first {
                         let page = this.page();
-                        if let Some(index) = this.results.iter().position(|hit| hit.0 == page) {
-                            this.result = index;
-                            this.search_scroll.scroll_to_item(index);
+                        if let Some(index) =
+                            this.find_ui.results.iter().position(|hit| hit.0 == page)
+                        {
+                            this.find_ui.result = index;
+                            this.find_ui.search_scroll.scroll_to_item(index);
                         }
                     } else if this.panel == Some(Panel::Search)
                         && !this.grid
                         && this.dialog.is_none()
-                        && let Some((page, _, _)) = this.results.first()
+                        && let Some((page, _, _)) = this.find_ui.results.first()
                     {
                         this.goto(*page, cx);
                     }
@@ -234,11 +237,13 @@ impl Editor {
     }
 
     pub fn next_result(&mut self, back: bool, cx: &mut Context<Self>) {
-        let len = self.results.len();
+        let len = self.find_ui.results.len();
         if len > 0 {
-            self.result = (self.result + if back { len - 1 } else { 1 }) % len;
-            self.search_scroll.scroll_to_item(self.result);
-            self.goto(self.results[self.result].0, cx);
+            self.find_ui.result = (self.find_ui.result + if back { len - 1 } else { 1 }) % len;
+            self.find_ui
+                .search_scroll
+                .scroll_to_item(self.find_ui.result);
+            self.goto(self.find_ui.results[self.find_ui.result].0, cx);
         }
     }
 }

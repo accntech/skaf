@@ -20,8 +20,18 @@ fn text_drag_mode_moves_and_deletes_blocks_without_typing(cx: &mut TestAppContex
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(500., 620., 1).unwrap();
-            let id = e.session.open_new("Text.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 620., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Text.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             for (text, y) in [("Text to move", 460.), ("Neighbor", 240.)] {
                 e.edit(
@@ -113,7 +123,7 @@ fn text_drag_mode_moves_and_deletes_blocks_without_typing(cx: &mut TestAppContex
             assert_eq!(blocks.len(), 1);
             assert_eq!(blocks[0].text, "Neighbor");
             assert!(e.dialog.is_none() && e.content.draft.is_none());
-            assert!(matches!(e.notice_action, Some(Command::Undo)));
+            assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
         });
         view.simulate_keystrokes(undo);
     };
@@ -151,8 +161,18 @@ fn drag_text_handles_commit_each_adjustment_and_keep_selection(cx: &mut TestAppC
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(500., 620., 1).unwrap();
-            let id = e.session.open_new("Handles.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 620., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Handles.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Text), w, cx);
             e.prepare_content_targets(cx);

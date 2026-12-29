@@ -34,10 +34,10 @@ fn location(view: &mut VisualTestContext, editor: &Entity<Editor>, inside: bool)
     let origin = view.debug_bounds("word-paper").unwrap().origin;
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.word_mut().unwrap();
-            let layout = tab.session.layout();
+            let tab = e.test_word_mut().unwrap();
+            let layout = tab.session_mut().layout();
             let rect = layout.object(&Pos::body(0, 0), 0).unwrap().rect;
-            let scale = tab.zoom_percent() / 75.;
+            let scale = tab.viewport().zoom_percent() / 75.;
             origin
                 + point(
                     px((rect.x + if inside { rect.w / 2. } else { 0. }) * scale),
@@ -63,7 +63,7 @@ fn word_draw_shape_cancel_style_type_and_undo(cx: &mut TestAppContext) {
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .para_at(&Pos::body(0, 0))
                 .unwrap()
@@ -79,7 +79,7 @@ fn word_draw_shape_cancel_style_type_and_undo(cx: &mut TestAppContext) {
     click(&mut view, "word-shape.fill-swatch-6");
     assert!(view.debug_bounds("word-shape.fill-swatch-6").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((
             _,
             InlineObject::Shape {
@@ -99,12 +99,12 @@ fn word_draw_shape_cancel_style_type_and_undo(cx: &mut TestAppContext) {
     let mut client = view.update(|w, cx| Editor::test_word_input(editor.clone(), w, cx));
     client.replace_text_in_range(Some(0..1), "");
     view.update(|_, cx| {
-        assert!(skaf_docs::object_selection(&editor.read(cx).word().unwrap().session).is_some())
+        assert!(skaf_docs::object_selection(editor.read(cx).word().unwrap().session()).is_some())
     });
     client.replace_text_in_range(Some(0..1), "Caption");
     draw(&mut view);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(matches!(session.story(), StoryRef(Some(_))));
         assert_eq!(session.doc.plain_text(session.story()), "Caption");
         assert_eq!(
@@ -115,7 +115,7 @@ fn word_draw_shape_cancel_style_type_and_undo(cx: &mut TestAppContext) {
     click(&mut view, "word-undo");
     view.update(|_, cx| {
         assert!(matches!(
-            skaf_docs::object_selection(&editor.read(cx).word().unwrap().session),
+            skaf_docs::object_selection(editor.read(cx).word().unwrap().session()),
             Some((_, InlineObject::Shape { story: None, .. }))
         ))
     });
@@ -127,7 +127,7 @@ fn word_draw_shape_cancel_style_type_and_undo(cx: &mut TestAppContext) {
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .para_at(&Pos::body(0, 0))
                 .unwrap()
@@ -147,7 +147,7 @@ fn word_draw_text_box_edit_reenter_and_select_border(cx: &mut TestAppContext) {
     view.simulate_input("Inside");
     draw(&mut view);
     let story = view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         assert!(matches!(s.story(), StoryRef(Some(_))));
         assert_eq!(s.doc.plain_text(s.story()), "Inside");
         s.story()
@@ -157,14 +157,14 @@ fn word_draw_text_box_edit_reenter_and_select_border(cx: &mut TestAppContext) {
     draw(&mut view);
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.story(),
+            editor.read(cx).word().unwrap().session().story(),
             StoryRef::Body
         )
     });
     let center = location(&mut view, &editor, true);
     view.simulate_click(center, Modifiers::default());
     draw(&mut view);
-    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().session.story(), story));
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().session().story(), story));
     let edge = location(&mut view, &editor, false);
     view.simulate_click(edge, Modifiers::default());
     draw(&mut view);
@@ -173,7 +173,7 @@ fn word_draw_text_box_edit_reenter_and_select_border(cx: &mut TestAppContext) {
     view.simulate_input(" again");
     draw(&mut view);
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         assert_eq!(s.doc.plain_text(story), "Inside again");
         assert_eq!(
             s.doc.para_at(&Pos::body(0, 0)).unwrap().text,
@@ -217,7 +217,7 @@ fn check_frame_controls(cx: &mut TestAppContext, text_box: bool) {
     // Compare the unrounded document dimensions. Widget edges snap to whole pixels.
     let dimensions = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let paragraph = session.doc.para_at(&Pos::body(0, 0)).unwrap();
             let (w, h, _) = paragraph
                 .objects
@@ -251,7 +251,7 @@ fn check_frame_controls(cx: &mut TestAppContext, text_box: bool) {
         view.simulate_input(" again");
         draw(&mut view);
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             assert!(matches!(session.story(), StoryRef(Some(_))));
             assert_eq!(session.doc.plain_text(session.story()), "Inside again");
         });
@@ -294,14 +294,14 @@ fn word_canvas_grid_snaps_shape_placement_move_and_resize(cx: &mut TestAppContex
         draw(view);
     };
     let scale = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.read(cx).word().unwrap().zoom_percent() / 75.)
+        view.update(|_, cx| editor.read(cx).word().unwrap().viewport().zoom_percent() / 75.)
     };
     let frame = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let tab = editor.word_mut().unwrap();
+                let tab = editor.test_word_mut().unwrap();
                 let rect = tab
-                    .session
+                    .session_mut()
                     .layout()
                     .object(&Pos::body(0, 0), 0)
                     .unwrap()
@@ -356,7 +356,7 @@ fn word_draw_vertical_box_from_keyboard(cx: &mut TestAppContext) {
     view.simulate_input("Vertical");
     draw(&mut view);
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         let StoryRef(Some(id)) = s.story() else {
             panic!("caret outside box")
         };
@@ -384,7 +384,7 @@ fn word_freeform_draw_and_edit_points_undo_as_separate_steps(cx: &mut TestAppCon
     }
     assert!(view.debug_bounds("word-draw-overlay").is_some());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(
             session
                 .doc
@@ -398,7 +398,7 @@ fn word_freeform_draw_and_edit_points_undo_as_separate_steps(cx: &mut TestAppCon
     draw(&mut view);
     assert!(view.debug_bounds("word-draw-overlay").is_none());
     let original = view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (pos, shape) = skaf_docs::object_selection(session).expect("selected freeform");
         assert!(matches!(shape,
             InlineObject::Shape { kind: ShapeKind::Freeform, freeform: Some(f), fill: Some(_), .. }
@@ -418,7 +418,7 @@ fn word_freeform_draw_and_edit_points_undo_as_separate_steps(cx: &mut TestAppCon
     view.simulate_mouse_up(moved, MouseButton::Left, mods);
     draw(&mut view);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (pos, shape) = skaf_docs::object_selection(session).expect("edited freeform");
         assert_eq!(pos, original.0);
         assert_ne!(*shape, original.1);
@@ -428,7 +428,7 @@ fn word_freeform_draw_and_edit_points_undo_as_separate_steps(cx: &mut TestAppCon
     draw(&mut view);
     click(&mut view, "word-undo");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert_eq!(
             skaf_docs::object_selection(session),
             Some((original.0.clone(), &original.1))
@@ -436,7 +436,7 @@ fn word_freeform_draw_and_edit_points_undo_as_separate_steps(cx: &mut TestAppCon
     });
     click(&mut view, "word-undo");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(
             session
                 .doc
@@ -466,7 +466,7 @@ fn word_scribble_keeps_drag_samples_on_release(cx: &mut TestAppContext) {
     draw(&mut view);
     assert!(view.debug_bounds("word-draw-overlay").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(matches!(
             skaf_docs::object_selection(session),
             Some((_, InlineObject::Shape { kind: ShapeKind::Freeform, freeform: Some(f), fill: None, .. }))
@@ -501,7 +501,7 @@ fn word_shape_inspector_edits_geometry_and_solid_appearance(cx: &mut TestAppCont
         view.simulate_keystrokes("enter");
         draw(&mut view);
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             assert!(
                 skaf_docs::object_selection(session).is_some(),
                 "lost selection after {id}: {:?}",
@@ -515,7 +515,7 @@ fn word_shape_inspector_edits_geometry_and_solid_appearance(cx: &mut TestAppCont
     click(&mut view, "word-shape.effects-1");
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             let (
                 pos,
                 InlineObject::Shape {
@@ -566,7 +566,7 @@ fn word_shape_text_mode_prioritizes_text_and_exits_to_frame(cx: &mut TestAppCont
     assert!(text.origin.y < transform.origin.y);
     click(&mut view, "word-shape.alignText-1");
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         let StoryRef(Some(id)) = s.story() else {
             panic!("left text mode")
         };
@@ -646,7 +646,7 @@ fn word_shape_color_picker_grid_and_apply(cx: &mut TestAppContext) {
     click(&mut view, "word-shape.fill-apply");
     assert!(view.debug_bounds("word-shape.fill-hex").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((
             _,
             InlineObject::Shape {
@@ -688,7 +688,7 @@ fn word_shape_color_picker_custom_recent_and_sample(cx: &mut TestAppContext) {
     draw(&mut view);
     assert!(view.debug_bounds("word-sample-overlay").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((
             _,
             InlineObject::Shape {
@@ -718,7 +718,7 @@ fn word_shape_inline_gradient_hides_inapplicable_controls(cx: &mut TestAppContex
     assert!(view.debug_bounds("word-shape-opacity").is_some());
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("arrange.wrap", &json!({"wrap":Wrap::Inline}))
                 .unwrap();

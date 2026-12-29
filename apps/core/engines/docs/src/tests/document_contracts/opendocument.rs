@@ -22,6 +22,30 @@ fn older_reader_options_are_still_deserializable() {
 }
 
 #[test]
+fn save_as_can_use_modern_odf_password_protection() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("notes.odt");
+    let mut session = s();
+    session.doc = Document::from_text("Orchard notes");
+    run(&mut session, "file.saveAs", json!({"path":path,"password":"sample password","modernOdfEncryption":true}));
+
+    let bytes = std::fs::read(&path).unwrap();
+    let manifest = extract(&bytes, "META-INF/manifest.xml");
+    assert!(manifest.contains("argon2id"));
+    let (opened, protected) = crate::io::open_bytes_with("notes.odt", &bytes, Some("sample password")).unwrap();
+    assert!(protected);
+    assert_eq!(opened.plain_text(StoryRef::Body), "Orchard notes");
+
+    run(&mut session, "file.save", json!({}));
+    assert!(formats::odt::is_modern_encrypted(&std::fs::read(&path).unwrap()));
+
+    let mut reopened = s();
+    run(&mut reopened, "file.open", json!({"path":path,"password":"sample password"}));
+    run(&mut reopened, "file.save", json!({}));
+    assert!(formats::odt::is_modern_encrypted(&std::fs::read(&path).unwrap()));
+}
+
+#[test]
 fn imported_chart_names_and_series_are_stable_after_rendering() {
     for kind in ["column", "scatter"] {
         let mut e = s();
@@ -77,7 +101,7 @@ fn marker_normalization_is_specific_to_odf() {
         let mut d = e.doc.clone();
         crate::io_ext::draw_charts(&mut d, odf);
         let o = d.body[0].as_para().unwrap().objects.iter().find(|o| is_chart(o)).unwrap();
-        let InlineObject::Graphic { graphic, .. } = o else { unreachable!() };
+        let InlineObject::Graphic { graphic, .. } = o else { panic!("expected a graphic object") };
         let rows = &graphic.chart.as_ref().unwrap().series;
         assert!(!rows.is_empty());
         for series in rows {

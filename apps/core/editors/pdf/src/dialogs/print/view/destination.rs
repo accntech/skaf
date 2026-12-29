@@ -23,7 +23,7 @@ impl Controls<'_> {
         let selected = s.printer.or_else(|| s.can_save.then_some(s.printers.len()));
         block = block
             .child(self.selector("Printer", names, selected, |i, e, w, cx| {
-                if let Some(s) = e.dialog.as_mut().and_then(|d| d.print.as_deref_mut()) {
+                if let Some(s) = e.dialog.as_mut().and_then(|d| d.body.print_mut()) {
                     let index = (i < s.printers.len()).then_some(i);
                     if s.printer != index {
                         s.load_printer(index, &e.prefs.printing, w, cx);

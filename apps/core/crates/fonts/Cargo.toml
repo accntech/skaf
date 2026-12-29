@@ -12,7 +12,11 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 # Glyph outlines of the bundled script font (typed signatures); already in the tree via egui.
-skrifa = "0.50"
+skrifa.workspace = true
 # OpenType shaping for text written into PDFs.
-harfrust = "0.16.2"
+harfrust.workspace = true
 unicode-bidi = "0.3"
+font-pack = { workspace = true, features = ["inter"] }
+
+[build-dependencies]
+font-pack = { workspace = true, features = ["files"] }

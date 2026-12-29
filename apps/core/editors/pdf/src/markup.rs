@@ -438,7 +438,7 @@ impl Editor {
             return Ok(());
         }
         let (id, page, index) = (target.doc, target.page, target.index);
-        self.session.apply(
+        self.workspace.primary.session.apply(
             id,
             Edit::Batch {
                 label: FORMAT_MARKUP_LABEL.into(),
@@ -459,7 +459,7 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let updated = self.session.get(id).and_then(|doc| {
+        let updated = self.workspace.primary.session.get(id).and_then(|doc| {
             let annotation = doc
                 .info
                 .annotations

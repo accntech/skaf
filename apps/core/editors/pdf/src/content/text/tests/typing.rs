@@ -71,9 +71,21 @@ fn click_into_another_paragraph_keeps_the_next_keystrokes(cx: &mut TestAppContex
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(500., 620., 1).unwrap();
-            let id = e.session.open_new("Page.pdf", bytes).unwrap();
-            e.session
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 620., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Page.pdf", bytes)
+                .unwrap();
+            e.workspace
+                .primary
+                .session
                 .set_reading_colors(id, skaf_pdf_engine::render::ReadingColors::WHITE_ON_BLACK);
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Text), w, cx);

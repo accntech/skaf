@@ -99,8 +99,8 @@ impl Editor {
                 let selected = pages.iter().copied().collect();
                 if self.selection != selected {
                     self.selection = selected;
-                    if let Some(id) = self.active {
-                        self.tabs.view_mut(id).page = pages[0];
+                    if let Some(id) = self.pdf_active() {
+                        self.workspace.primary.tabs.view_mut(id).page = pages[0];
                     }
                     self.reveal_grid_page(pages[0]);
                 }
@@ -156,8 +156,10 @@ impl Editor {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .map_or_else(|| "Document".into(), safe_default_stem);
-        let source = Snapshot::capture(&self.session, doc, OutputKind::Extract)?;
+        let source = Snapshot::capture(&self.workspace.primary.session, doc, OutputKind::Extract)?;
         let open_files: Vec<_> = self
+            .workspace
+            .primary
             .session
             .docs()
             .iter()
@@ -249,12 +251,17 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let (tab, disk) = match output {
-            CompletedOutput::Tab(name, bytes) => (Some(self.session.open_new(name, bytes)?), None),
+            CompletedOutput::Tab(name, bytes) => (
+                Some(self.workspace.primary.session.open_new(name, bytes)?),
+                None,
+            ),
             CompletedOutput::Disk { path, count } => (None, Some((path, count))),
         };
         if let Some(&first) = deleted.first() {
             let removal = (|| -> Result<()> {
                 let source_doc = self
+                    .workspace
+                    .primary
                     .session
                     .get(source)
                     .context("The source PDF was closed.")?;
@@ -262,16 +269,20 @@ impl Editor {
                     source_doc.edit_generation() == revision,
                     "The source PDF changed during extraction."
                 );
-                self.session
+                self.workspace
+                    .primary
+                    .session
                     .apply(source, Edit::DeletePages { pages: deleted })?;
-                if self.active == Some(source) {
+                if self.pdf_active() == Some(source) {
                     self.changed(first, cx);
                     if self.grid {
                         self.sync_organizer_range(window, cx);
                     }
-                } else if let Some(view) = self.tabs.get_mut(&source) {
+                } else if let Some(view) = self.workspace.primary.tabs.get_mut(&source) {
                     view.page = first.min(
-                        self.session
+                        self.workspace
+                            .primary
+                            .session
                             .get(source)
                             .map_or(0, |doc| doc.info.pages.len().saturating_sub(1)),
                     );
@@ -280,7 +291,7 @@ impl Editor {
             })();
             if let Err(error) = removal {
                 if let Some(tab) = tab {
-                    self.session.close(tab);
+                    self.workspace.primary.session.close(tab);
                     return Err(error);
                 }
                 if let Some((path, count)) = disk {
@@ -310,8 +321,8 @@ impl Editor {
             },
             cx,
         );
-        self.last_output = Some(path);
-        self.notice_action = Some(Command::RevealOutput);
+        self.notices.last_output = Some(path);
+        self.notices.notice_action = Some(Command::RevealOutput);
     }
 }
 
@@ -356,4 +367,10 @@ fn extract_selection(
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod tests;

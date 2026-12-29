@@ -57,7 +57,7 @@ fn one_picture(lead: &str, spacing: LineSpacing, height: f32, position: f32, tai
     (doc, layout)
 }
 
-fn visible_layout<'a>(layout: &'a DocLayout, block: usize) -> &'a crate::para::ParaLayout {
+fn visible_layout(layout: &DocLayout, block: usize) -> &crate::para::ParaLayout {
     layout
         .pages
         .iter()
@@ -202,7 +202,7 @@ fn picture_lines_only_add_text_descent_if_they_contain_text() {
 
 fn rule(pct: f32, align: Align, width: f32) -> InlineObject {
     let mut line = rect_shape(width, 1.5, Default::default());
-    let InlineObject::Shape { extra, .. } = &mut line else { unreachable!() };
+    let InlineObject::Shape { extra, .. } = &mut line else { panic!("expected a shape for the horizontal rule") };
     extra.hr = Some(HorizontalRule { pct, align, standard: width == 0.0 });
     line
 }

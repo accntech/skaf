@@ -190,7 +190,7 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("panel-left", "Toggle navigation", ToggleLeft),
             ("file-input", "Insert pages", Pick(crate::Pick::Insert)),
             ("layers-2", "Save flattened copy…", StaticCopy),
-            ("folder-open", "Show last output in Finder", RevealOutput),
+            ("folder-open", "Reveal last output", RevealOutput),
             ("lock-open", "Remove password", Unprotect),
             tool_item(Tool::EditText, "Edit existing text"),
             artwork_tool(),
@@ -198,6 +198,48 @@ pub fn commands(has_doc: bool) -> Vec<Item> {
             ("user", "Set comment author", Ask(Form::CommentAuthor)),
             ("file-plus", "New…", Ask(Form::NewFile)),
             ("printer", "Print", Ask(Form::Print)),
+            (
+                "scan",
+                "Recognize text on this PDF page",
+                Command::RecognizePage,
+            ),
+            (
+                "file-text",
+                "Save accessibility report",
+                AccessibilityReport,
+            ),
+            (
+                "file-text",
+                "Save PDF/A-2b report",
+                PdfaReport(skaf_pdf_engine::pdfa::Level::A2b),
+            ),
+            (
+                "file-text",
+                "Save PDF/A-3b report",
+                PdfaReport(skaf_pdf_engine::pdfa::Level::A3b),
+            ),
+            ("combine", "Compare with PDF", Command::ComparePdf),
+            (
+                "signature",
+                "Create digitally signed copy",
+                ChooseSigningIdentity,
+            ),
+            (
+                "signature",
+                "Save signature validation report",
+                SignatureReport,
+            ),
+            (
+                "rectangle",
+                "Mark selected text for redaction",
+                MarkRedaction,
+            ),
+            (
+                "file-plus",
+                "Create redacted copy",
+                Command::CreateRedactedCopy,
+            ),
+            ("file-text", "Save redaction audit", AuditRedactions),
         ]);
         for (_, _, group) in tools() {
             list.extend(group);
@@ -263,7 +305,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         let c = self.colors();
-        let document = self.active.map_or(0, |id| id.0 as usize);
+        let document = self.pdf_active().map_or(0, |id| id.0 as usize);
         let triggers =
             [("Pages", false, 0.8), ("Bookmarks", true, 1.2)].map(|(label, bookmarks, weight)| {
                 (
@@ -382,53 +424,57 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        if self.no_text {
+        if self.find_ui.no_text {
             inner = inner.child(inspector_note(c, "No searchable text in this PDF. For scanned pages, run OCR on a copy, then reopen it to find or select text."))
                 .child(self.entry(tool_item(Tool::Text,"Add text"),c.accent,cx));
         }
-        inner
-            .track_scroll(&self.search_scroll)
-            .children(self.results.iter().enumerate().map(|(i, (page, _, text))| {
-                let page = *page;
-                active(
-                    control(("result", i), text.text.clone(), c),
-                    i == self.result,
-                    c,
-                )
-                .w_full()
-                .reveal_on_focus(&self.search_scroll)
-                .px(px(6.))
-                .py(px(7.))
-                .child(
-                    col()
-                        .w_full()
-                        .gap(px(3.))
-                        .child(
-                            div()
-                                .text_color(c.muted)
-                                .text_size(px(12.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(format!("Page {}", page + 1)),
-                        )
-                        .child(div().child(text.styled(c))),
-                )
-                .on_click(cx.listener(move |s, _, w, cx| {
-                    s.dispatch(SelectSearchResult { page, index: i }, w, cx);
-                }))
-            }))
+        inner.track_scroll(&self.find_ui.search_scroll).children(
+            self.find_ui
+                .results
+                .iter()
+                .enumerate()
+                .map(|(i, (page, _, text))| {
+                    let page = *page;
+                    active(
+                        control(("result", i), text.text.clone(), c),
+                        i == self.find_ui.result,
+                        c,
+                    )
+                    .w_full()
+                    .reveal_on_focus(&self.find_ui.search_scroll)
+                    .px(px(6.))
+                    .py(px(7.))
+                    .child(
+                        col()
+                            .w_full()
+                            .gap(px(3.))
+                            .child(
+                                div()
+                                    .text_color(c.muted)
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .child(format!("Page {}", page + 1)),
+                            )
+                            .child(div().child(text.styled(c))),
+                    )
+                    .on_click(cx.listener(move |s, _, w, cx| {
+                        s.dispatch(SelectSearchResult { page, index: i }, w, cx);
+                    }))
+                }),
+        )
     }
 
     fn animate_search_results(&self, inner: Stateful<Div>, has_matches: bool) -> AnyElement {
         if has_matches {
             // Keep the rows as direct children of the scroll container for scroll_to_item.
-            let search_version = self.search_version.load(Ordering::Relaxed);
+            let search_version = self.find_ui.search_version.load(Ordering::Relaxed);
             col()
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
                 .child(::ui::smooth_scroll_with(
                     inner.debug_selector(|| "find-results".into()),
-                    &self.search_scroll,
+                    &self.find_ui.search_scroll,
                 ))
                 .with_animation(
                     ("find-results-in", search_version),
@@ -441,31 +487,35 @@ impl Editor {
                 )
                 .into_any_element()
         } else {
-            ::ui::smooth_scroll_with(inner, &self.search_scroll).into_any_element()
+            ::ui::smooth_scroll_with(inner, &self.find_ui.search_scroll).into_any_element()
         }
     }
 
     fn inspector_search_controls(&self, has_matches: bool, c: Colors, cx: &Context<Self>) -> Div {
-        let status = if self.searching {
+        let status = if self.find_ui.searching {
             "Searching…".into()
         } else if has_matches {
             format!(
                 "{} of {}{}",
-                self.result + 1,
-                self.results.len(),
-                if self.results.len() >= 1000 { "+" } else { "" }
+                self.find_ui.result + 1,
+                self.find_ui.results.len(),
+                if self.find_ui.results.len() >= 1000 {
+                    "+"
+                } else {
+                    ""
+                }
             )
-        } else if self.no_text {
+        } else if self.find_ui.no_text {
             "No text layer".into()
-        } else if self.query.is_empty() {
+        } else if self.find_ui.query.is_empty() {
             String::new()
         } else {
             "No matches".into()
         };
         crate::ui::find_sidebar_controls(
-            &self.search,
+            &self.find_ui.search,
             status,
-            self.searching,
+            self.find_ui.searching,
             btn("prev-find", "chevron-up", "Previous match", Match(true), cx).enabled(has_matches),
             btn("next-find", "chevron-down", "Next match", Match(false), cx).enabled(has_matches),
             c,

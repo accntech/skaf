@@ -42,15 +42,23 @@ pub(super) fn install(cx: &mut App, alignment: alignment::Settings) {
         shortcut!("0", FitPage, None),
         shortcut!("l", GoToPage, None),
         shortcut!("shift-f", ToggleFocusMode, Some("Skaf")),
-        KeyBinding::new("ctrl-cmd-f", ToggleFullscreen, None),
+        KeyBinding::new(
+            if cfg!(target_os = "macos") {
+                "ctrl-cmd-f"
+            } else {
+                "f11"
+            },
+            ToggleFullscreen,
+            None,
+        ),
+        KeyBinding::new("ctrl-tab", NextTab, None),
+        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
     ]);
     #[cfg(target_os = "macos")]
     cx.bind_keys([
         KeyBinding::new("cmd-h", HideApp, None),
         KeyBinding::new("cmd-alt-h", HideOthers, None),
         KeyBinding::new("cmd-m", MinimizeWindow, None),
-        KeyBinding::new("ctrl-tab", NextTab, None),
-        KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
     ]);
     cx.on_action(|_: &HideApp, cx| cx.hide());
     cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
@@ -86,6 +94,7 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             ])),
             M::action("Open…", OpenFile),
             M::action("Show Recent Files", RecentFiles),
+            M::action("Show Recovery Folder", ShowRecoveryFolder),
             M::action("Combine Files…", CombineFiles),
             M::separator(),
             M::action("Close Tab", CloseTab),
@@ -95,6 +104,13 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
                 M::action("Pages as Images…", ExportImages),
                 M::action("Plain Text…", ExportText),
                 M::action("Flattened PDF…", SaveFlattenedCopy),
+                M::separator(),
+                M::action("Word Document (.docx)…", ExportOfficeDocx),
+                M::action("PowerPoint Presentation (.pptx)…", ExportOfficePptx),
+                M::action("Markdown…", ExportOfficeMarkdown),
+                M::action("Web Page (.html)…", ExportOfficeHtml),
+                M::action("Rich Text (.rtf)…", ExportOfficeRtf),
+                M::action("OpenDocument Text (.odt)…", ExportOfficeOdt),
             ])),
             M::separator(),
             M::action("Print", PrintFile),
@@ -136,6 +152,25 @@ pub(super) fn set(cx: &mut App, alignment: alignment::Settings) {
             // AppKit adds its own Enter/Exit Full Screen item to View.
             #[cfg(not(target_os = "macos"))]
             M::action("Toggle Full Screen", ToggleFullscreen),
+        ]),
+        Menu::new("PDF Tools").items([
+            M::action("Save Accessibility Report…", CheckAccessibility),
+            M::submenu(Menu::new("Check PDF/A").items([
+                M::action("Save PDF/A-2b Report…", CheckPdfa2b),
+                M::action("Save PDF/A-3b Report…", CheckPdfa3b),
+            ])),
+            M::action("Compare With PDF…", ComparePdf),
+            M::action("Recognize Text on This Page", RecognizePage),
+            M::action("Create Digitally Signed Copy…", SignPdfCopy),
+            M::action("Save Signature Validation Report…", SaveSignatureReport),
+            M::separator(),
+            M::action("Mark Selected Text for Redaction", RedactSelection),
+            M::action("Create Redacted Copy…", CreateRedactedCopy),
+            M::action("Save Redaction Audit…", SaveRedactionAudit),
+        ]),
+        Menu::new("Docs Review").items([
+            M::action("Compare With Document…", CompareWordDocuments),
+            M::action("Combine Revisions With Document…", CombineWordRevisions),
         ]),
         Menu::new("Go").items([
             M::action("First Page", FirstPage),
@@ -181,7 +216,7 @@ impl Editor {
             && self.inline_field.is_none()
             && self.page_toolbar.zoom_input.is_none()
             && !self.page_input.focus_handle(cx).is_focused(window)
-            && !self.search.focus_handle(cx).is_focused(window)
+            && !self.find_ui.search.focus_handle(cx).is_focused(window)
             && !self.studio_property_input_focused(window, cx)
             && !self.markup.input_focused(window, cx)
             && !self
@@ -229,12 +264,13 @@ impl Editor {
                 OpenFile => Command::Pick(Pick::Open),
                 CombineFiles => Command::Pick(Pick::Combine),
                 RecentFiles => Command::Home,
+                ShowRecoveryFolder => Command::ShowRecoveryFolder,
                 Palette => Command::Ask(Form::Commands),
                 ToggleTheme => Command::SwitchTheme,
                 UseSystemTheme => Command::SetTheme(ThemeMode::System),
             )
         })
-        .when_some(self.active.filter(|_| can_use_pdf), |root, id| {
+        .when_some(self.pdf_active().filter(|_| can_use_pdf), |root, id| {
             root.on_action(cx.listener(move |editor, _: &CloseTab, window, cx| {
                 editor.dispatch(Command::Close(id), window, cx)
             }))
@@ -245,48 +281,10 @@ impl Editor {
                 window.focus(&editor.focus, cx);
             }))
         })
-        .when_some(self.words.active.filter(|_| ready && !combine), |root, id| {
-            use word::Action;
-            let root = root.on_action(cx.listener(move |editor, _: &CloseTab, window, cx| {
-                editor.dispatch(Command::Word(Action::Close(id)), window, cx)
-            }));
-            let root = bind!(
-                root,
-                SaveFile => Command::Save(false),
-                SaveAs => Command::Save(true),
-                PrintFile => Command::Ask(Form::Print),
-                Find => Command::Search,
-                ZoomIn => Command::Zoom(1.2),
-                ZoomOut => Command::Zoom(1. / 1.2),
-                ActualSize => Command::Actual,
-                FitPage => Command::Fit,
-                FitWidth => Command::Width,
-                GoToPage => Command::GoToPage,
-                NextPage => Command::Next(1),
-                PreviousPage => Command::Next(-1),
-                ToggleSidebar => Command::Word(Action::Pages),
-                ToggleContinuous => Command::ToggleContinuous,
-                ToggleFocusMode => Command::ToggleFocusMode,
-                ToggleCanvasGrid => Command::Alignment(alignment::Change::ShowGrid),
-                ToggleGridSnap => Command::Alignment(alignment::Change::SnapGrid),
-            );
-            root.when(self.focus.is_focused(window), |root| {
-                let marker_selected = self.word().is_some_and(|tab| tab.selected_list_marker.is_some());
-                let root = bind!(
-                    root,
-                    Undo => Command::Undo,
-                    Redo => Command::Redo,
-                    SelectAll => Command::SelectAll,
-                    Paste => Command::Word(Action::Clipboard("paste")),
-                );
-                root.when(!marker_selected, |root| bind!(
-                    root,
-                    Copy => Command::Copy,
-                    Cut => Command::Word(Action::Clipboard("cut")),
-                ))
-            })
+        .when_some(self.active_word().filter(|_| ready && !combine), |root, id| {
+            self.word_menu_actions(root, id, window, cx)
         })
-        .when(ready && self.session.docs().len() + self.words.tabs.len() > usize::from(self.active.is_some() || self.words.active.is_some()), |root| {
+        .when(ready && self.workspace.primary.session.docs().len() + self.workspace.secondary.len() > usize::from(self.pdf_active().is_some() || self.active_word().is_some()), |root| {
             root.on_action(cx.listener(|editor, _: &PreviousTab, window, cx| {
                 editor.step_tab(true, window, cx)
             }))
@@ -301,6 +299,10 @@ impl Editor {
                 SaveAs => Command::Save(true),
                 PrintFile => Command::Ask(Form::Print),
                 DocumentInfo => Command::TogglePanel(Panel::Properties),
+                CheckAccessibility => Command::AccessibilityReport,
+                SaveSignatureReport => Command::SignatureReport,
+                CheckPdfa2b => Command::PdfaReport(skaf_pdf_engine::pdfa::Level::A2b),
+                CheckPdfa3b => Command::PdfaReport(skaf_pdf_engine::pdfa::Level::A3b),
                 Find => Command::Search,
                 Organize => Command::Grid,
                 ToggleSidebar => Command::ToggleLeft,
@@ -321,7 +323,7 @@ impl Editor {
                     TogglePageSnap => Command::Alignment(alignment::Change::SnapPage),
                 )
             })
-            .when(!self.results.is_empty(), |root| {
+            .when(!self.find_ui.results.is_empty(), |root| {
                 bind!(root, FindNext => Command::Match(false), FindPrevious => Command::Match(true))
             })
             .when(self.page() > 0, |root| {
@@ -342,12 +344,32 @@ impl Editor {
                 bind!(root, SaveFlattenedCopy => Command::StaticCopy)
             })
             .when(doc.allows_copying(), |root| {
-                bind!(root, ExportImages => Command::Images, ExportText => Command::Text).when(
+                use skaf_pdf_engine::compare::OfficeFormat;
+                bind!(
+                    root,
+                    ExportImages => Command::Images,
+                    ExportText => Command::Text,
+                    ComparePdf => Command::ComparePdf,
+                    SaveRedactionAudit => Command::AuditRedactions,
+                    ExportOfficeDocx => Command::ExportPdfOffice(OfficeFormat::Docx),
+                    ExportOfficePptx => Command::ExportPdfOffice(OfficeFormat::Pptx),
+                    ExportOfficeMarkdown => Command::ExportPdfOffice(OfficeFormat::Markdown),
+                    ExportOfficeHtml => Command::ExportPdfOffice(OfficeFormat::Html),
+                    ExportOfficeRtf => Command::ExportPdfOffice(OfficeFormat::Rtf),
+                ).when(
                     can_edit_pdf && self.selected_text.as_ref().is_some_and(|range| !range.is_empty()),
                     |root| bind!(root, Copy => Command::Copy),
                 )
             })
             .when(can_edit_pdf, |root| {
+                let root = root.when(doc.allows_modification(), |root| {
+                    root.when(self.recognizing.is_none(), |root| bind!(root, RecognizePage => Command::RecognizePage))
+                        .when(doc.allows_annotation(), |root| bind!(root, SignPdfCopy => Command::ChooseSigningIdentity))
+                        .when(!doc.is_signed(), |root| {
+                            root.when(doc.redaction_marks() > 0 && doc.info.attachments.is_empty(), |root| bind!(root, CreateRedactedCopy => Command::CreateRedactedCopy))
+                                .when(self.selected_text.as_ref().is_some_and(|range| !range.is_empty()), |root| bind!(root, RedactSelection => Command::MarkRedaction))
+                        })
+                });
                 root.when(doc.can_undo().is_some(), |root| bind!(root, Undo => Command::Undo))
                     .when(doc.can_redo().is_some(), |root| bind!(root, Redo => Command::Redo))
                     .when(self.grid || self.preview.text(self.page()).is_some_and(|text| !text.glyphs.is_empty()), |root| {
@@ -403,7 +425,7 @@ mod tests {
             assert!(w.is_action_available(&NextPage, cx));
             assert!(!w.is_action_available(&PreviousPage, cx));
             assert!(!w.is_action_available(&Undo, cx));
-            editor.read(cx).active
+            editor.read(cx).pdf_active()
         });
         view.dispatch_action(NextPage);
         view.update(|_, cx| assert_eq!(editor.read(cx).page(), 1));
@@ -432,13 +454,13 @@ mod tests {
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(!editor.combine_open());
-            assert_eq!(editor.active, document);
+            assert_eq!(editor.pdf_active(), document);
         });
 
         view.dispatch_action(RecentFiles);
         draw(&mut view);
         view.update(|w, cx| {
-            assert!(editor.read(cx).active.is_none());
+            assert!(editor.read(cx).pdf_active().is_none());
             assert!(!w.is_action_available(&CloseTab, cx));
             assert!(!w.is_action_available(&FitPage, cx));
             assert!(w.is_action_available(&CombineFiles, cx));
@@ -472,7 +494,7 @@ mod tests {
         view.dispatch_action(Undo);
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
-                assert!(editor.search.read(cx).value().is_empty());
+                assert!(editor.find_ui.search.read(cx).value().is_empty());
                 assert!(editor.doc().unwrap().can_undo().is_some());
                 w.focus(&editor.focus, cx);
             });

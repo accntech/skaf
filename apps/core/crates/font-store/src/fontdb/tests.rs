@@ -278,14 +278,39 @@ fn repeated_member(font: &[u8]) -> Vec<u8> {
     blob.extend([65536, N].into_iter().flat_map(u32::to_be_bytes));
     blob.extend(offset.to_be_bytes().repeat(N as usize));
     blob.extend_from_slice(font);
-    let sfnt = &mut blob[offset as usize..];
+    rebase_tables(&mut blob[offset as usize..], offset);
+    blob
+}
+
+fn rebase_tables(sfnt: &mut [u8], offset: u32) {
     let count = usize::from(u16::from_be_bytes([sfnt[4], sfnt[5]]));
     for row in sfnt[12..].as_chunks_mut::<16>().0.iter_mut().take(count) {
         let address = &mut row[8..12];
         let relative = u32::from_be_bytes(address[..].try_into().unwrap());
         address.copy_from_slice(&(offset + relative).to_be_bytes());
     }
-    blob
+}
+
+#[test]
+fn packaged_fonts_can_select_one_member_of_a_collection() {
+    static COLLECTION: OnceLock<Vec<u8>> = OnceLock::new();
+    let data = COLLECTION.get_or_init(|| {
+        let fonts = [font_pack::INTER_REGULAR, BUNDLED[0]];
+        let mut collection = b"ttcf".to_vec();
+        collection.extend([65_536_u32, 2, 20, 20 + fonts[0].len() as u32].into_iter().flat_map(u32::to_be_bytes));
+        for font in fonts {
+            let offset = collection.len();
+            collection.extend_from_slice(font);
+            rebase_tables(&mut collection[offset..], offset as u32);
+        }
+        collection
+    });
+    let packed = crate::PackagedFont::bundled(FALLBACK_FAMILY, "Regular", &["Latn"], data.as_slice()).with_index(Some(1));
+    let faces: Vec<_> = static_faces(packed.bytes, packed.index).collect();
+    assert_eq!(faces.len(), 1);
+    assert_eq!((faces[0].family.as_str(), faces[0].index), (FALLBACK_FAMILY, 1));
+    assert_eq!(static_faces(data, None).count(), 2);
+    assert_eq!(static_faces(data, Some(2)).count(), 0);
 }
 
 #[test]

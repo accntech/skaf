@@ -18,7 +18,10 @@ mod geometry;
 mod icons;
 mod markup;
 mod menus;
-mod motion;
+use desktop_shell::motion;
+mod docs_chrome;
+mod docs_files;
+mod docs_host;
 mod navigation;
 mod notices;
 mod outputs;
@@ -34,9 +37,8 @@ mod sidebar;
 mod stamps;
 mod ui;
 mod underline;
-mod word;
-mod workspace;
-use workspace::{Tabs, View, Zoom};
+use desktop_shell::workspace::{Tabs, View, Zoom};
+use skaf_docs_ui::{extensions::*, word};
 
 use ::ui::{Colors, col, icon, row};
 use ::ui::{color, home::Format as FileFormat};
@@ -92,30 +94,51 @@ struct Gesture {
     points: Vec<[f32; 2]>,
 }
 
-struct Editor {
+struct SearchState {
+    no_text: bool,
+    search: Entity<InputState>,
+    search_scroll: ScrollHandle,
+    query: String,
+    search_version: Arc<AtomicU64>,
+    searching: bool,
+    fuzzy_search: bool,
+    results: Vec<(usize, Range<usize>, ui::FindExcerpt)>,
+    result: usize,
+}
+
+struct Notices {
+    last_output: Option<PathBuf>,
+    notice_action: Option<Command>,
+    toast: Option<(u64, String)>,
+    ticket: u64,
+}
+
+struct OpenFiles {
+    missing_recents: BTreeSet<PathBuf>,
+    recent_check: Option<Task<()>>,
+    queued: Vec<PathBuf>,
+    opening: bool,
+}
+
+struct PdfDocuments {
     session: Session,
+    tabs: Tabs<DocId>,
+}
+
+struct Editor {
     combine: Option<combine::Workspace>,
-    active: Option<DocId>,
-    words: word::Words,
-    home_return: Option<navigation::OpenDocument>,
-    tabs: Tabs,
-    document_strip: crate::ui::documents::DocumentStrip,
+    workspace: desktop_shell::workspace::Workspace<OpenDocument, PdfDocuments, word::Words>,
     prefs: Preferences,
     docs_dictionary_path: Option<PathBuf>,
     reading_history_save: Option<Task<()>>,
-    quit_tabs: Option<Vec<(DocId, Option<PathBuf>)>>,
     pub(crate) recovery: crate::settings::Recovery,
     system_reduce_motion: bool,
     colors: Colors,
-    missing_recents: BTreeSet<PathBuf>,
-    recent_check: Option<Task<()>>,
     left: bool,
     bookmarks: bool,
     panel: Option<Panel>,
     last_panel: Panel,
     metadata_input: Option<panels::MetadataInput>,
-    pdf_navigation_width: Option<f32>,
-    pdf_inspector_width: Option<f32>,
     compact_navigation_open: bool,
     compact_inspector_open: bool,
     grid: bool,
@@ -127,9 +150,6 @@ struct Editor {
     content: content::Content,
     review: review::Review,
     markup: markup::Markup,
-    last_output: Option<PathBuf>,
-    notice_action: Option<Command>,
-    no_text: bool,
     gesture: Option<Gesture>,
     selected_text: Option<Range<usize>>,
     preview: Preview,
@@ -157,19 +177,11 @@ struct Editor {
     comment: Option<review::CommentDraft>,
     dialog: Option<Dialog>,
     closing: Option<Dialog>,
-    search: Entity<InputState>,
-    search_scroll: ScrollHandle,
-    query: String,
-    search_version: Arc<AtomicU64>,
-    searching: bool,
-    fuzzy_search: bool,
     wheel: canvas::Wheel,
-    results: Vec<(usize, Range<usize>, ui::FindExcerpt)>,
-    result: usize,
-    toast: Option<(u64, String)>,
-    ticket: u64,
-    queued: Vec<PathBuf>,
-    opening: bool,
+    recognizing: Option<Task<()>>,
+    find_ui: SearchState,
+    notices: Notices,
+    files: OpenFiles,
 }
 
 impl Editor {
@@ -212,7 +224,7 @@ impl Editor {
         })
         .detach();
         cx.observe_window_activation(window, |editor, w, cx| {
-            if w.is_window_active() && editor.active.is_none() {
+            if w.is_window_active() && editor.pdf_active().is_none() {
                 editor.refresh_recents(cx);
             }
             #[cfg(target_os = "macos")]
@@ -224,29 +236,25 @@ impl Editor {
         })
         .detach();
         let mut editor = Self {
-            session: document::session(),
             combine: None,
-            active: None,
-            words: Default::default(),
-            home_return: None,
-            tabs: Tabs::default(),
-            document_strip: Default::default(),
+            workspace: desktop_shell::workspace::Workspace::new(
+                PdfDocuments {
+                    session: document::session(),
+                    tabs: Tabs::default(),
+                },
+                word::Words::default(),
+            ),
             prefs,
             docs_dictionary_path: Preferences::load_custom_dictionary(),
             reading_history_save: None,
-            quit_tabs: None,
             recovery: Default::default(),
             system_reduce_motion,
             colors,
-            missing_recents: BTreeSet::new(),
-            recent_check: None,
             left,
             bookmarks: false,
             panel,
             last_panel: Panel::Tools,
             metadata_input: None,
-            pdf_navigation_width: None,
-            pdf_inspector_width: None,
             compact_navigation_open: false,
             compact_inspector_open: false,
             grid: false,
@@ -258,9 +266,6 @@ impl Editor {
             content: Default::default(),
             review: Default::default(),
             markup,
-            last_output: None,
-            notice_action: None,
-            no_text: false,
             gesture: None,
             selected_text: None,
             preview: Preview::default(),
@@ -288,19 +293,31 @@ impl Editor {
             comment: None,
             dialog: None,
             closing: None,
-            search,
-            search_scroll: ScrollHandle::new(),
-            query: String::new(),
-            search_version: Arc::default(),
-            searching: false,
-            fuzzy_search: false,
             wheel: Default::default(),
-            results: vec![],
-            result: 0,
-            toast: None,
-            ticket: 0,
-            queued: vec![],
-            opening: false,
+            recognizing: None,
+            find_ui: SearchState {
+                no_text: false,
+                search,
+                search_scroll: ScrollHandle::new(),
+                query: String::new(),
+                search_version: Arc::default(),
+                searching: false,
+                fuzzy_search: false,
+                results: vec![],
+                result: 0,
+            },
+            notices: Notices {
+                last_output: None,
+                notice_action: None,
+                toast: None,
+                ticket: 0,
+            },
+            files: OpenFiles {
+                missing_recents: BTreeSet::new(),
+                recent_check: None,
+                queued: vec![],
+                opening: false,
+            },
         };
         editor.start_recovery(cx);
         editor.refresh_recents(cx);
@@ -330,20 +347,25 @@ impl Editor {
     }
 
     fn doc(&self) -> Option<&Document> {
-        self.session.get(self.active?)
+        self.workspace.primary.session.get(self.pdf_active()?)
     }
     fn id(&self) -> Result<DocId> {
-        self.active.context("Open a PDF first.")
+        self.pdf_active().context("Open a PDF first.")
     }
     fn page(&self) -> usize {
-        self.tabs.page(self.active)
+        self.workspace.primary.tabs.page(self.pdf_active())
     }
     fn count(&self) -> usize {
         self.doc().map_or(0, |d| d.info.pages.len())
     }
     fn dirty(&self) -> bool {
-        self.session.docs().iter().any(|doc| doc.dirty)
-            || self.words.tabs.values().any(|t| t.needs_save())
+        self.workspace
+            .primary
+            .session
+            .docs()
+            .iter()
+            .any(|doc| doc.dirty)
+            || self.workspace.secondary.first_unsaved().is_some()
     }
     fn colors(&self) -> Colors {
         self.colors
@@ -358,9 +380,9 @@ impl Editor {
 
     fn refresh_after_change(&mut self, cx: &mut Context<Self>) {
         self.clear_notice();
-        if self.panel == Some(Panel::Search) && !self.query.is_empty() {
+        if self.panel == Some(Panel::Search) && !self.find_ui.query.is_empty() {
             // Rebuild the matches without navigating away from the edited page.
-            self.find(self.query.clone(), false, cx);
+            self.find(self.find_ui.query.clone(), false, cx);
         } else {
             self.reset_search();
         }
@@ -370,7 +392,7 @@ impl Editor {
         let page = self.page();
         let id = self.id()?;
         let filling_form = matches!(edit, Edit::SetFieldValue { .. } | Edit::ResetForm { .. });
-        self.session.apply(id, edit)?;
+        self.workspace.primary.session.apply(id, edit)?;
         // An XFA answer can reflow the document. Only reuse the visible pages
         // when the engine confirms the completed edit kept their layout.
         if filling_form && self.doc().is_some_and(Document::undo_preserves_pages) {
@@ -392,7 +414,7 @@ impl Editor {
     ) -> Result<()> {
         let page = self.page();
         let id = self.id()?;
-        self.session.apply(id, edit)?;
+        self.workspace.primary.session.apply(id, edit)?;
         self.preview.invalidate();
         self.reset_page_selection(page, cx);
         self.refresh_after_change(cx);
@@ -413,8 +435,15 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Self {
         let mut editor = Self::new(vec![], prefs, window, cx);
-        let pdf = editor.session.create_blank(612., 792., 6).unwrap();
+        let pdf = editor
+            .workspace
+            .primary
+            .session
+            .create_blank(612., 792., 6)
+            .unwrap();
         let id = editor
+            .workspace
+            .primary
             .session
             .open("Test document.pdf", None, pdf, None)
             .unwrap();
@@ -422,6 +451,8 @@ impl Editor {
         editor
     }
 }
+
+use desktop_shell::actions::*;
 
 actions!(
     skaf,
@@ -435,43 +466,38 @@ actions!(
         OpenFile,
         CombineFiles,
         RecentFiles,
+        ShowRecoveryFolder,
+        ExportOfficeDocx,
+        ExportOfficePptx,
+        CheckAccessibility,
+        CheckPdfa2b,
+        CheckPdfa3b,
+        ComparePdf,
+        SaveSignatureReport,
+        SignPdfCopy,
+        RecognizePage,
+        RedactSelection,
+        CreateRedactedCopy,
+        SaveRedactionAudit,
         DocumentInfo,
         ExportImages,
         ExportText,
         SaveFlattenedCopy,
-        PrintFile,
-        SaveFile,
-        SaveAs,
         NewFile,
         NewPdfFile,
         NewDocument,
         NewSheet,
         NewSlide,
-        CloseTab,
-        Find,
         FindNext,
         FindPrevious,
         Palette,
         Organize,
-        ToggleSidebar,
-        ToggleContinuous,
-        ToggleFocusMode,
         ToggleTheme,
         UseSystemTheme,
-        ToggleCanvasGrid,
-        ToggleGridSnap,
         TogglePageSnap,
-        ZoomIn,
-        ZoomOut,
-        FitPage,
-        FitWidth,
-        ActualSize,
         ToggleFullscreen,
         FirstPage,
-        PreviousPage,
-        NextPage,
         LastPage,
-        GoToPage,
         MinimizeWindow,
         ZoomWindow,
         PreviousTab,

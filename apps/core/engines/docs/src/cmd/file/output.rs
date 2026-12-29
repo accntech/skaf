@@ -43,6 +43,8 @@ pub fn export_options(s: &Session, params: &Value) -> ExportOptions {
         numeral: s.view.numeral.resolve(crate::session::system_locale()),
         flatten_radio_controls: p::bool(params, "flattenRadioControls").unwrap_or_default(),
         word2003: p::str(params, "format") == Some(FORMAT_WORD_2003),
+        word_line_metrics: false,
+        modern_odf_encryption: p::bool(params, "modernOdfEncryption").unwrap_or(s.modern_odf_encryption),
     }
 }
 pub fn radio_export_warning(doc: &Document, name: &str, v: &Value) -> Result<Option<&'static str>, String> {
@@ -130,8 +132,7 @@ impl Destination {
             {
                 #[cfg(not(target_arch = "wasm32"))]
                 if ext == "xml" {
-                    options.word2003 =
-                        io::read_file_head(&name, 65536).is_ok_and(|bytes| docx::sniff_xml(&bytes) == docx::XmlKind::WordMl2003);
+                    options.word2003 = io::read_file_head(&name, 65536).is_ok_and(|bytes| docx::sniff_xml(&bytes) == docx::XmlKind::WordMl2003);
                 }
             }
             Value::String(format) if ext == "xml" && matches!(format.as_str(), FORMAT_FLAT_OPC | FORMAT_WORD_2003) => {
@@ -195,6 +196,10 @@ impl Destination {
             (metadata.revision, metadata.modified, metadata.created, metadata.last_modified_by) = saved;
         }
         let stamp = write?;
+        if (self.adopts && !self.copy) || self.current {
+            s.modern_odf_encryption =
+                self.encrypted && self.options.modern_odf_encryption && matches!(io::ext_of(&self.path.to_string_lossy()).as_str(), "odt" | "ott");
+        }
         if let Some(message) = self.notice {
             result["warning"] = json!(message);
         }

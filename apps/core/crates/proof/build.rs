@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-fn main() {
+fn main() -> Result<(), Box<dyn std::error::Error>> {
     for name in ["SKAF_DOCS_LANGUAGE_DIR", "SKAF_DOCS_LANGUAGES", "CRAFT_I18N_DIR", "CRAFT_PROOF_EMBED", "CRAFT_I18N_REQUIRED"] {
         println!("cargo:rerun-if-env-changed={name}");
     }
@@ -44,17 +44,17 @@ fn main() {
                 println!("cargo:rerun-if-changed={}", path.display());
             }
             if let Some(path) = path.as_deref().filter(|path| path.is_file()) {
-                let abs = fs::canonicalize(path).expect("language data must be readable");
+                let abs = path.canonicalize().map_err(|error| format!("Cannot read language data {} ({error})", path.display()))?;
                 let include = if binary { "include_bytes" } else { "include_str" };
                 value = format!("{include}!({abs:?})");
                 if file != "LICENCE-SCOWL.txt" && !included.contains(&lang) {
                     included.push(lang);
                 }
             } else if strict {
-                panic!("required language file missing: {lang}/{file}");
+                return Err(format!("Required language file missing ({lang}/{file})").into());
             }
         }
-        writeln!(generated, "pub const {id}: {ty} = {value};").unwrap();
+        writeln!(generated, "pub const {id}: {ty} = {value};")?;
     }
 
     let mut notices = Vec::new();
@@ -62,15 +62,15 @@ fn main() {
         for &lang in &included {
             let folder = root.join(lang);
             println!("cargo:rerun-if-changed={}", folder.display());
-            for file in fs::read_dir(&folder).expect("language data directory must be readable") {
-                let item = file.expect("read language data entry");
+            for file in fs::read_dir(&folder).map_err(|error| format!("Cannot read language data directory {} ({error})", folder.display()))? {
+                let item = file?;
                 let name = item.file_name().to_string_lossy().into_owned();
                 let upper = name.to_ascii_uppercase();
                 if !(upper.starts_with("LICENCE") || upper.starts_with("LICENSE")) || name == "LICENCE-SCOWL.txt" && lang == "en-us" {
                     continue;
                 }
-                if item.file_type().expect("language notice type").is_file() {
-                    let path = item.path().canonicalize().expect("language notice path");
+                if item.file_type()?.is_file() {
+                    let path = item.path().canonicalize()?;
                     notices.push((format!("{lang} / {name}"), path));
                 }
             }
@@ -81,13 +81,14 @@ fn main() {
     if !included.contains(&"en-us") {
         included.insert(0, "en-us");
     }
-    writeln!(generated, "pub const LOCALES:&[&str]=&{included:?};").unwrap();
+    writeln!(generated, "pub const LOCALES:&[&str]=&{included:?};")?;
     notices.sort_unstable();
     generated.push_str("pub const OPTIONAL_NOTICES:&[(&str,&str)]=&[");
     for (title, path) in notices {
-        writeln!(generated, "({title:?}, include_str!({path:?})),").unwrap();
+        writeln!(generated, "({title:?}, include_str!({path:?})),")?;
     }
     generated.push_str("];");
-    let out = env::var_os("OUT_DIR").unwrap();
-    fs::write(Path::new(&out).join("embedded.rs"), generated).unwrap();
+    let out = env::var_os("OUT_DIR").ok_or("Cargo did not set OUT_DIR")?;
+    fs::write(Path::new(&out).join("embedded.rs"), generated)?;
+    Ok(())
 }

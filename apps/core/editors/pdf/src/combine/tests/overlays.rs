@@ -59,8 +59,13 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
     std::fs::write(&path, bytes.as_slice()).unwrap();
     let [first, second] = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let ids = ["First.pdf", "Second.pdf"]
-                .map(|name| e.session.open_new(name, bytes.clone()).unwrap());
+            let ids = ["First.pdf", "Second.pdf"].map(|name| {
+                e.workspace
+                    .primary
+                    .session
+                    .open_new(name, bytes.clone())
+                    .unwrap()
+            });
             cx.notify();
             ids
         })
@@ -93,7 +98,9 @@ fn open_files_filters_sources_and_adds_only_selected_tabs(cx: &mut TestAppContex
             assert_eq!(ws.sources[&0].doc, Some(first));
             assert!(ws.sources[&0].path.is_none());
             e.add_combine_paths(vec![path.clone()], w, cx);
-            e.session
+            e.workspace
+                .primary
+                .session
                 .open(
                     "Disk.pdf",
                     Some(path.to_string_lossy().into_owned()),
@@ -227,7 +234,7 @@ fn options_save_on_done_escape_and_backdrop_and_feed_the_next_merge(cx: &mut Tes
             let ws = e.combine.as_ref().unwrap();
             assert!(ws.overlay.is_none() && ws.error.is_none());
             assert_eq!(flags(e.prefs.combine), expected);
-            let plan = ws.merge_plan();
+            let plan = ws.merge_plan().unwrap();
             assert_eq!(flags(plan.options), expected);
             assert_eq!((plan.skipped, plan.inputs.len()), (1, 1));
             assert_eq!(ws.can_combine(), expected.1);
@@ -241,8 +248,17 @@ fn overlays_trap_focus_restore_the_opener_and_obey_merge_lock(cx: &mut TestAppCo
     let (editor, mut view) = empty_workspace(cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(300., 400., 1).unwrap();
-            e.session.open_new("Open.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 1)
+                .unwrap();
+            e.workspace
+                .primary
+                .session
+                .open_new("Open.pdf", bytes)
+                .unwrap();
             cx.notify();
         })
     });

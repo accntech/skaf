@@ -49,8 +49,18 @@ fn cancelling_after_export_staging_cleans_up_without_changing_dialog_feedback(
     let window = cx.open_window(size(px(800.), px(540.)), |w, cx| {
         let entity = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let bytes = editor.session.create_blank(144., 216., 2).unwrap();
-            let id = editor.session.open_new("Source.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(144., 216., 2)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Source.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
         });
@@ -70,8 +80,12 @@ fn cancelling_after_export_staging_cleans_up_without_changing_dialog_feedback(
                     panic!("expected image export dialog");
                 };
                 let form = form.clone();
-                let source =
-                    Snapshot::capture(&editor.session, editor.doc().unwrap(), form.kind).unwrap();
+                let source = Snapshot::capture(
+                    &editor.workspace.primary.session,
+                    editor.doc().unwrap(),
+                    form.kind,
+                )
+                .unwrap();
                 (form, source)
             })
         });
@@ -107,11 +121,11 @@ fn cancelling_after_export_staging_cleans_up_without_changing_dialog_feedback(
         assert!(folder.path().read_dir().unwrap().next().is_none());
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
-                let toast = editor.toast.clone();
-                let last_output = editor.last_output.clone();
+                let toast = editor.notices.toast.clone();
+                let last_output = editor.notices.last_output.clone();
                 editor.complete_output(&form, result, None, w, cx);
-                assert_eq!(editor.toast, toast);
-                assert_eq!(editor.last_output, last_output);
+                assert_eq!(editor.notices.toast, toast);
+                assert_eq!(editor.notices.last_output, last_output);
                 let dialog = editor.dialog.as_ref().unwrap();
                 assert!(dialog.error.is_none());
                 if replace_dialog {
@@ -137,8 +151,18 @@ fn partial_output_failure_preserves_another_dialog(cx: &mut gpui::TestAppContext
     let window = cx.open_window(size(px(800.), px(540.)), |w, cx| {
         let entity = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let bytes = editor.session.create_blank(612., 792., 1).unwrap();
-            let id = editor.session.open_new("Source.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Source.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
         });
@@ -181,7 +205,7 @@ fn partial_output_failure_preserves_another_dialog(cx: &mut gpui::TestAppContext
             editor.show(Form::Error("New dialog".into()), w, cx);
             assert!(!editor.is_current_output(&form));
             editor.complete_output(&form, Err(error), None, w, cx);
-            let message = &editor.toast.as_ref().unwrap().1;
+            let message = &editor.notices.toast.as_ref().unwrap().1;
             assert!(message.contains("Saved 1 of 3 files"));
             assert!(message.contains(path.to_str().unwrap()));
             assert!(message.contains("second.pdf"));
@@ -190,16 +214,16 @@ fn partial_output_failure_preserves_another_dialog(cx: &mut gpui::TestAppContext
             assert!(dialog.error.is_none());
 
             // The superseded form cannot take over a tab, but an external write still matters.
-            let previous = editor.active;
-            let count = editor.session.docs().len();
-            let bytes = editor.session.create_blank(200., 300., 1).unwrap();
+            let previous = editor.pdf_active();
+            let count = editor.workspace.primary.session.docs().len();
+            let bytes = editor.workspace.primary.session.create_blank(200., 300., 1).unwrap();
             editor.complete_output(&form, Ok(CompletedOutput::Tab("Late.pdf".into(), bytes)), None, w, cx);
-            assert_eq!(editor.active, previous);
-            assert_eq!(editor.session.docs().len(), count);
+            assert_eq!(editor.pdf_active(), previous);
+            assert_eq!(editor.workspace.primary.session.docs().len(), count);
             let saved = path.join("first.pdf");
             editor.complete_output(&form, Ok(CompletedOutput::Disk {path:saved.clone(), count:1}), None, w, cx);
-            assert_eq!(editor.last_output.as_deref(), Some(saved.as_path()));
-            assert!(editor.toast.as_ref().unwrap().1.contains("Saved first.pdf"));
+            assert_eq!(editor.notices.last_output.as_deref(), Some(saved.as_path()));
+            assert!(editor.notices.toast.as_ref().unwrap().1.contains("Saved first.pdf"));
             assert!(matches!(&editor.dialog.as_ref().unwrap().form, Form::Error(message) if message == "New dialog"));
             editor.close_dialog(w, cx);
             assert!(editor.dialog.is_none());
@@ -220,8 +244,15 @@ fn split_dialog_cancels_folder_picker_then_saves_without_opening_tabs(
     let window = cx.open_window(size(px(800.), px(540.)), |w, cx| {
         let entity = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let bytes = editor.session.create_blank(612., 792., 3).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 3)
+                .unwrap();
             let id = editor
+                .workspace
+                .primary
                 .session
                 .open_new("Original.pdf", Arc::clone(&bytes))
                 .unwrap();
@@ -273,7 +304,7 @@ fn split_dialog_cancels_folder_picker_then_saves_without_opening_tabs(
         assert!(editor.dialog.is_none());
         assert_eq!(editor.id().unwrap(), doc);
         assert_eq!(
-            editor.last_output.as_deref(),
+            editor.notices.last_output.as_deref(),
             Some(folder.path().canonicalize().unwrap().as_path())
         );
     });

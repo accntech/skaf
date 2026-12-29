@@ -1,52 +1,10 @@
 //! Bind shared controls to PDF commands.
 use super::*;
 
-pub fn button(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cmd: Command,
-    cx: &Context<Editor>,
-) -> Button {
-    action_button(
-        id,
-        label,
-        cx.listener(move |this, _, w, cx| {
-            cx.stop_propagation();
-            this.dispatch(cmd.clone(), w, cx)
-        }),
-    )
-}
-
-pub fn btn(
-    id: &'static str,
-    symbol: &'static str,
-    tip: &'static str,
-    cmd: Command,
-    cx: &Context<Editor>,
-) -> Button {
-    button(id, tip, cmd, cx).tool_icon(symbol, tip)
-}
-
-pub fn labeled(
-    id: &'static str,
-    symbol: &str,
-    label: &'static str,
-    cmd: Command,
-    cx: &Context<Editor>,
-) -> Button {
-    button(id, label, cmd, cx).labeled(symbol, label)
-}
-
-pub fn bind(
-    id: impl Into<ElementId>,
-    label: impl Into<SharedString>,
-    cmd: Command,
-    cx: &Context<Editor>,
-) -> Control {
-    control(id, label, palette(cx)).on_click(cx.listener(move |this, _, w, cx| {
-        cx.stop_propagation();
-        this.dispatch(cmd.clone(), w, cx)
-    }))
+impl desktop_shell::controls::WindowCommand<Editor> for Command {
+    fn invoke(self, editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>) {
+        editor.dispatch(self, w, cx);
+    }
 }
 
 pub(crate) fn overlap_action(
@@ -67,4 +25,10 @@ pub(crate) fn overlap_action(
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod tests;

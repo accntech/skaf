@@ -46,9 +46,19 @@ fn radio_groups_comb_and_choice_settings_survive_save(cx: &mut TestAppContext) {
     }
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("Saved.pdf", None, bytes, None).unwrap();
-            let fields = &e.session.get(id).unwrap().form;
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("Saved.pdf", None, bytes, None)
+                .unwrap();
+            let fields = &e.workspace.primary.session.get(id).unwrap().form;
             assert_eq!(fields.len(), 7);
             let radio = fields
                 .iter()

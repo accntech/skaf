@@ -34,6 +34,7 @@ impl Session {
             autosave: first.autosave,
             versions: first.versions,
             password: first.password,
+            modern_odf_encryption: first.modern_odf_encryption,
             password_rev: first.password_rev,
             protect_facts: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]

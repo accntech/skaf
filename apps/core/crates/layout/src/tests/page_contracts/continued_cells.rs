@@ -185,7 +185,7 @@ fn page_end_trimming_keeps_the_extent_of_a_floating_canvas_in_a_row() {
         ch_w: 73.0,
         ch_h: 113.0,
         float: basic_float(Wrap::InFrontOfText, 40.0),
-        children: vec![GroupChild { x: 11.0, y: 12.0, obj: rect_shape(36.0, 24.0, Default::default()) }],
+        children: vec![GroupChild { link: None, x: 11.0, y: 12.0, obj: rect_shape(36.0, 24.0, Default::default()) }],
         canvas: Some(CanvasStyle { fill: Some(Fill::solid(Rgb(200, 219, 246))), stroke: None, stroke_width: 0.0 }),
     };
     let mut p = table.rows[row].cells[1].blocks[0].as_para().unwrap().clone();

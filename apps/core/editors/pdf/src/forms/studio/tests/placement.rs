@@ -34,8 +34,13 @@ fn draw_move_resize_and_fill_a_saved_field(cx: &mut TestAppContext) {
             e.dispatch(Command::Undo, w, cx);
             assert_eq!(e.doc().unwrap().form[0].name, "Customer");
             let id = e.id().unwrap();
-            let out = e.session.save_bytes(id).unwrap();
-            let reopened = e.session.open("Saved.pdf", None, out, None).unwrap();
+            let out = e.workspace.primary.session.save_bytes(id).unwrap();
+            let reopened = e
+                .workspace
+                .primary
+                .session
+                .open("Saved.pdf", None, out, None)
+                .unwrap();
             e.switch(Some(reopened), cx);
             assert!(e.doc().unwrap().form[0].has(field_flags::REQUIRED));
             e.dispatch(Command::TogglePanel(Panel::Fields), w, cx);

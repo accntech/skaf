@@ -435,7 +435,12 @@ impl<'a> DocumentBuilder<'a> {
                     let Some(obj) = self.drawing(&entry.inline, group_depth + 1, story_depth) else { continue };
                     let link = drawing_target(entry.link.as_deref().or_else(|| drawing_link(&entry.inline)));
                     let link = self.limited(CharProps { link, ..CharProps::default() }).link;
-                    children.push(GroupChild { obj, link, x: bounded(entry.x, -1584., 1584., 0.), y: bounded(entry.y, -1584., 1584., 0.) });
+                    children.push(GroupChild {
+                        obj,
+                        link: link.map(Arc::from),
+                        x: bounded(entry.x, -1584., 1584., 0.),
+                        y: bounded(entry.y, -1584., 1584., 0.),
+                    });
                 }
                 (!children.is_empty()).then(|| InlineObject::Group {
                     w,

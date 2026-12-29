@@ -31,10 +31,14 @@ fn open_with_preferences(
             // The late-render tests need distinct pixels on otherwise identical sheets.
             let pages = ["One", "Two", "Three", "Four", "Five", "Six"].join("\u{c}");
             let pdf = editor
+                .workspace
+                .primary
                 .session
                 .create_from_text("Print test", &pages)
                 .unwrap();
             let id = editor
+                .workspace
+                .primary
                 .session
                 .open("Test document.pdf", None, pdf, None)
                 .unwrap();
@@ -55,7 +59,7 @@ fn open_with_preferences(
 }
 
 fn setup(editor: &Editor) -> &Setup {
-    editor.dialog.as_ref().unwrap().print.as_deref().unwrap()
+    editor.dialog.as_ref().unwrap().body.print().unwrap()
 }
 
 fn draw(view: &mut VisualTestContext) {

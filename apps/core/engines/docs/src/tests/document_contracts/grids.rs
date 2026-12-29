@@ -255,8 +255,8 @@ fn vertical_merge_divisibility_and_split_rows_preserve_spans() {
         let t = grid(&e);
         assert_eq!(t.rows.len(), height + 1);
         assert_eq!(t.rows[height].cells[0].span(), width);
-        for i in 0..height {
-            assert_eq!(t.rows[i].cells[width].props.vmerge, if i == 0 { VMerge::Restart } else { VMerge::Continue });
+        for (i, row) in t.rows[..height].iter().enumerate() {
+            assert_eq!(row.cells[width].props.vmerge, if i == 0 { VMerge::Restart } else { VMerge::Continue });
         }
         action(&mut e, "edit.undo");
         assert_eq!(rows(&e), ["w|x", "y|z"]);

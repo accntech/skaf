@@ -18,8 +18,18 @@ fn drag_overlaps_keep_offsets_and_print_settings_across_rotations(cx: &mut TestA
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let bytes = e.session.create_blank(300., 400., 1).unwrap();
-            let id = e.session.open_new("Overlapping marks.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Overlapping marks.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             for shape in [
                 Shape::Rectangle {
@@ -155,8 +165,18 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let bytes = e.session.create_blank(300., 400., 1).unwrap();
-            let id = e.session.open_new("Resize.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Resize.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             let shape = Shape::Rectangle {
                 rect: [50., 80., 150., 180.],
@@ -204,9 +224,13 @@ fn resizing_in_view_axes_survives_save_and_undo(cx: &mut TestAppContext) {
                 height.update(cx, |i, cx| i.set_value("9999", w, cx));
                 assert!(!e.finish_markup_size(w, cx));
                 height.update(cx, |i, cx| i.set_value("65", w, cx));
-                let bytes = e.session.save_bytes(id).unwrap();
-                e.session.mark_saved(id, bytes, None).unwrap();
-                let doc = e.session.get(id).unwrap();
+                let bytes = e.workspace.primary.session.save_bytes(id).unwrap();
+                e.workspace
+                    .primary
+                    .session
+                    .mark_saved(id, bytes, None)
+                    .unwrap();
+                let doc = e.workspace.primary.session.get(id).unwrap();
                 assert!(!resized.current(doc, 0));
                 e.markup.after_save(doc, resized.generation);
                 assert!(e.markup.size_fields().unwrap().frame.current(doc, 0));
@@ -247,8 +271,18 @@ fn star_note_uses_text_handles_for_resize_turn_and_move(cx: &mut TestAppContext)
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let blank = e.session.create_blank(400., 400., 1).unwrap();
-            let id = e.session.open_new("Star note.pdf", blank).unwrap();
+            let blank = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Star note.pdf", blank)
+                .unwrap();
             e.switch(Some(id), cx);
             let shape = Shape::Note {
                 at: [130., 220.],
@@ -366,9 +400,14 @@ fn star_note_uses_text_handles_for_resize_turn_and_move(cx: &mut TestAppContext)
                 e.doc().unwrap().comment_props(0, 0).unwrap().fill,
                 Some(green)
             );
-            let bytes = e.session.save_bytes(id).unwrap();
-            let saved = e.session.open("Saved star.pdf", None, bytes, None).unwrap();
-            let doc = e.session.get(saved).unwrap();
+            let bytes = e.workspace.primary.session.save_bytes(id).unwrap();
+            let saved = e
+                .workspace
+                .primary
+                .session
+                .open("Saved star.pdf", None, bytes, None)
+                .unwrap();
+            let doc = e.workspace.primary.session.get(saved).unwrap();
             let saved_frame = super::super::Frame::for_mark(doc, 0, &doc.info.annotations[0])
                 .unwrap()
                 .symbol

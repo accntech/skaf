@@ -17,7 +17,7 @@ pub fn is_office(name: &str, bytes: &[u8]) -> bool {
 fn convert_office(name: &str, bytes: &[u8], external: impl FnOnce(OfficeKind, &str) -> Result<Vec<u8>, CreateError>) -> Result<Vec<u8>, CreateError> {
     let (editor, ext) =
         OfficeKind::for_filename(name).ok_or_else(|| CreateError::Office(format!("{name}: expected a Word, Excel or PowerPoint file")))?;
-    if matches!(ext, "doc" | "docx") {
+    if editor == OfficeKind::Docs {
         // Never retry a rejected or protected Word document in an external application.
         let pdf =
             skaf_docs::Storage::convert_to_pdf(std::path::Path::new(name), bytes).map_err(|error| CreateError::Office(format!("{name}: {error}")))?;
@@ -30,7 +30,7 @@ fn convert_office(name: &str, bytes: &[u8], external: impl FnOnce(OfficeKind, &s
     external(editor, ext)
 }
 
-/// Convert DOC and DOCX with Skaf Docs. Other formats require desktop LibreOffice.
+/// Convert Word and OpenDocument text files with Skaf Docs. Spreadsheets and presentations use LibreOffice.
 pub fn office_to_pdf(name: &str, bytes: &[u8]) -> Result<Vec<u8>, CreateError> {
     #[cfg(target_arch = "wasm32")]
     return convert_office(name, bytes, |_, _| Err(CreateError::Office(format!("{name}: this format requires the desktop app and LibreOffice"))));
@@ -418,10 +418,19 @@ mod tests {
     }
 
     #[test]
+    fn native_conversion_handles_rtf_and_never_retries_invalid_docs_externally() {
+        let pdf = convert_office("letter.rtf", br"{\rtf1\ansi Native text}", |_, _| panic!("RTF must stay local")).unwrap();
+        assert!(pdf.starts_with(b"%PDF-"));
+        for extension in ["doc", "docx", "docm", "dot", "dotx", "dotm", "odt", "ott", "rtf"] {
+            let name = format!("invalid.{extension}");
+            let result = convert_office(&name, DOCX_HEAD, |_, _| panic!("unexpected external conversion of {name}"));
+            assert!(matches!(result, Err(CreateError::Office(_))), "{name}");
+        }
+    }
+
+    #[test]
     fn other_office_formats_still_use_the_external_converter() {
-        for (name, expected) in
-            [("book.XLSX", (OfficeKind::Sheets, "xlsx")), ("deck.pptx", (OfficeKind::Slides, "pptx")), ("letter.rtf", (OfficeKind::Docs, "rtf"))]
-        {
+        for (name, expected) in [("book.XLSX", (OfficeKind::Sheets, "xlsx")), ("deck.pptx", (OfficeKind::Slides, "pptx"))] {
             let pdf = convert_office(name, DOCX_HEAD, |editor, ext| {
                 assert_eq!((editor, ext), expected);
                 Ok(b"external".to_vec())

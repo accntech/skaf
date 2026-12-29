@@ -64,8 +64,8 @@ impl Editor {
         if let Some(mode) = &self.focus_mode {
             return mode.continuous;
         }
-        self.active
-            .and_then(|id| self.tabs.get(&id))
+        self.pdf_active()
+            .and_then(|id| self.workspace.primary.tabs.get(&id))
             .is_some_and(|view| view.continuous)
     }
 
@@ -81,7 +81,9 @@ impl Editor {
     }
 
     fn activate_scrolled_page(&mut self, page: usize, cx: &mut Context<Self>) {
-        if let Some(view) = self.active.and_then(|id| self.tabs.get_mut(&id))
+        if let Some(view) = self
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.tabs.get_mut(&id))
             && view.select(page)
         {
             self.record_reading_position(cx);
@@ -104,7 +106,7 @@ impl Editor {
         };
         let content = content.w_full().flex_none();
         let content = if let Some(label) = label {
-            let document = self.active.map_or(0, |id| id.0 as usize);
+            let document = self.pdf_active().map_or(0, |id| id.0 as usize);
             ::ui::tabs::reveal((label, document), content).into_any_element()
         } else {
             content.into_any_element()
@@ -178,10 +180,15 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(doc) = self.active.and_then(|id| self.session.get(id)) else {
+        let Some(doc) = self
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.session.get(id))
+        else {
             return;
         };
-        let view = self.tabs.get(&doc.id).expect("active document has a tab");
+        let Some(view) = self.workspace.primary.tabs.get(&doc.id) else {
+            return;
+        };
         let key = StackKey {
             document: doc.id,
             generation: doc.edit_generation(),

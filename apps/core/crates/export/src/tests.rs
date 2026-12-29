@@ -108,7 +108,7 @@ fn simple_html_has_no_css_or_layout_elements() {
 
 #[test]
 fn docx_is_a_word_package() {
-    let d = docx(&[page()], "Report");
+    let d = docx(&[page()], "Report").unwrap();
     assert!(d.starts_with(b"PK"));
     let names: Vec<&str> =
         ["[Content_Types].xml", "word/document.xml", "word/styles.xml", "word/_rels/document.xml.rels", "word/media/image1.png", "_rels/.rels"]
@@ -120,7 +120,7 @@ fn docx_is_a_word_package() {
 
 #[test]
 fn word_does_not_invent_borders_for_aligned_invoice_fields() {
-    let tables = docx_tables(&docx(&[table_page()], "Invoice"));
+    let tables = docx_tables(&docx(&[table_page()], "Invoice").unwrap());
     assert_eq!(tables.len(), 1);
     let single = |b: &Option<document::props::Border>| b.is_some_and(|b| b.style == document::props::BorderStyle::Single);
     let cells = tables[0].rows.iter().flat_map(|r| &r.cells).filter_map(|c| c.props.borders);
@@ -191,7 +191,7 @@ fn float_of(o: &document::InlineObject) -> Option<&document::para::Float> {
 fn word_keeps_a_page_with_a_clear_image_and_big_title_in_flow() {
     // page() has a picture between paragraphs and a 24 pt title over 11 pt body text, but
     // nothing overlaps: it must stay flowing paragraphs with the image inline.
-    let doc = docx::read(&docx(&[page()], "Report")).unwrap();
+    let doc = docx::read(&docx(&[page()], "Report").unwrap()).unwrap();
     let objects = body_objects(&doc);
     assert!(objects.iter().all(|o| !matches!(o, document::InlineObject::Shape { .. })), "nothing overlaps, so nothing floats: {objects:?}");
     assert!(
@@ -206,7 +206,7 @@ fn word_keeps_a_page_with_a_clear_image_and_big_title_in_flow() {
     // The same page with the picture moved over the body text floats.
     let mut over = page();
     over.images[0].rect = [72.0, 380.0, 272.0, 530.0];
-    let doc = docx::read(&docx(&[over], "Report")).unwrap();
+    let doc = docx::read(&docx(&[over], "Report").unwrap()).unwrap();
     assert!(body_objects(&doc).iter().any(|o| matches!(o, document::InlineObject::Shape { .. })), "an image over text floats the page");
 }
 
@@ -224,7 +224,7 @@ fn word_overlap_does_not_consume_invoice_body_space() {
         space_around: [false; 2],
     });
     p.images = page().images;
-    let d = docx(&[p], "Invoice");
+    let d = docx(&[p], "Invoice").unwrap();
     let doc = docx::read(&d).unwrap();
     use document::para::{Anchor, Wrap};
     assert!(doc.body.iter().all(|b| !matches!(&**b, document::Block::Grid(_))), "the source text boxes keep their positions");
@@ -250,7 +250,7 @@ fn word_rotated_pages_keep_separate_page_sizes_and_unique_shapes() {
     let mut second = p.clone();
     second.width = 400.0;
     second.height = 500.0;
-    let d = docx(&[p, second], "Two invoices");
+    let d = docx(&[p, second], "Two invoices").unwrap();
     let doc = docx::read(&d).unwrap();
     let meters: Vec<_> = body_objects(&doc).into_iter().filter(|o| shape_text(&doc, o) == "Meter").collect();
     assert_eq!(meters.len(), 2);
@@ -269,7 +269,7 @@ fn word_rotated_pages_keep_separate_page_sizes_and_unique_shapes() {
 #[test]
 fn docx_keeps_a_shared_page_background() {
     let teal = Page { background: Some([0.0, 0.5, 0.5]), ..page() };
-    let zip = docx(&[teal.clone(), teal.clone()], "Teal");
+    let zip = docx(&[teal.clone(), teal.clone()], "Teal").unwrap();
     assert_eq!(docx::read(&zip).unwrap().settings.page_color, Some(document::Rgb(0, 128, 128)));
     // Word shows the colour only when the settings say so.
     assert!(part(&zip, "word/document.xml").contains("<w:background w:color=\"008080\""));
@@ -281,7 +281,7 @@ fn docx_keeps_a_shared_page_background() {
         (vec![Page { background: Some([1.0; 3]), ..page() }], "white"),
         (vec![page()], "none"),
     ] {
-        let zip = docx(&pages, "Plain");
+        let zip = docx(&pages, "Plain").unwrap();
         assert_eq!(docx::read(&zip).unwrap().settings.page_color, None, "{why}");
         assert!(!part(&zip, "word/document.xml").contains("<w:background"), "{why}");
     }
@@ -312,7 +312,7 @@ fn word_and_html_take_the_documents_language() {
     let pages = [page()];
     // The document default languages Word reads back: (Latin, East Asian, right-to-left).
     let langs = |lang| {
-        let c = docx::read(&docx_with_language(&pages, "Report", lang)).unwrap().styles.default_chr.clone();
+        let c = docx::read(&docx_with_language(&pages, "Report", lang).unwrap()).unwrap().styles.default_chr.clone();
         (c.lang, c.lang_ea, c.lang_bidi)
     };
     let latin = |t: &str| (Some(t.to_string()), None, None);
@@ -381,7 +381,7 @@ fn word_opens_text_with_control_characters_and_long_pages() {
         rotation: 0.0,
         space_around: [false; 2],
     });
-    let d = docx(&[p.clone()], "Receipt\u{1}");
+    let d = docx(&[p.clone()], "Receipt\u{1}").unwrap();
     let xml = part(&d, "word/document.xml");
     assert!(!xml.chars().any(|c| !allowed(c)));
     let doc = docx::read(&d).unwrap();
@@ -392,7 +392,7 @@ fn word_opens_text_with_control_characters_and_long_pages() {
     assert!(rtf(&[p]).contains("Total 4.50\\tab GBP"));
     // A narrow page keeps room for text: margins shrink.
     let narrow = Page { width: 100.0, height: 200.0, ..page() };
-    let s = docx::read(&docx(&[narrow], "Narrow")).unwrap().last_section;
+    let s = docx::read(&docx(&[narrow], "Narrow").unwrap()).unwrap().last_section;
     assert_eq!([s.margin_top, s.margin_right, s.margin_bottom, s.margin_left], [25.0, 12.5, 25.0, 12.5]);
 }
 
@@ -402,7 +402,7 @@ fn text_colour_survives_every_format() {
     let mut p = page();
     p.blocks[1].color = [0.05, 0.23, 0.18];
     p.blocks[3].color = [f64::NAN, 2.0, -1.0];
-    let xml = part(&docx(&[p.clone()], "Colour"), "word/document.xml");
+    let xml = part(&docx(&[p.clone()], "Colour").unwrap(), "word/document.xml");
     assert!(xml.contains("<w:color w:val=\"0D3B2E\"/>"), "{xml}");
     assert!(xml.contains("<w:color w:val=\"00FF00\"/>"), "out-of-range values clamp: {xml}");
     // Black text keeps Word's default colour.
@@ -420,7 +420,7 @@ fn text_colour_survives_every_format() {
     // A table cell keeps its colour too.
     let mut t = table_page();
     t.blocks[0].color = [1.0, 0.0, 0.0];
-    let xml = part(&docx(&[t.clone()], "Grid"), "word/document.xml");
+    let xml = part(&docx(&[t.clone()], "Grid").unwrap(), "word/document.xml");
     assert!(xml.contains("<w:color w:val=\"FF0000\"/>"), "{xml}");
     assert!(html(&[t], "Grid").contains("style=\"color:#FF0000\""));
 }
@@ -587,7 +587,7 @@ fn grid_text_becomes_a_real_table_in_every_format() {
     assert!(h.contains("<td></td>"), "the hole is an empty cell: {h}");
     assert!(h.contains("<p>Notes follow"), "the paragraph after the table stays: {h}");
 
-    let d = docx(std::slice::from_ref(&p), "Bill");
+    let d = docx(std::slice::from_ref(&p), "Bill").unwrap();
     assert!(d.starts_with(b"PK"));
     assert!(d.windows(b"word/document.xml".len()).any(|w| w == b"word/document.xml"));
     let (tables, _) = tables(&p.blocks, &p.rules);
@@ -679,7 +679,7 @@ fn word_opens_tables_up_to_its_column_limit() {
         background: None,
         rules: Vec::new(),
     };
-    let grid_cols = |p: &Page| part(&docx(std::slice::from_ref(p), "Grid"), "word/document.xml").matches("<w:gridCol ").count();
+    let grid_cols = |p: &Page| part(&docx(std::slice::from_ref(p), "Grid").unwrap(), "word/document.xml").matches("<w:gridCol ").count();
     assert_eq!(grid_cols(&grid(63)), 63, "63 columns is still a table");
     // Word refuses to open a document with a 64-column table, so that grid stays text.
     assert_eq!(grid_cols(&grid(64)), 0);
@@ -764,7 +764,7 @@ fn table_spans_do_not_consume_text_they_do_not_emit() {
     assert!(consumed.iter().enumerate().all(|(index, used)| index == 1 || *used));
     let outputs = [
         html(std::slice::from_ref(&p), "Continuations"),
-        part(&docx(std::slice::from_ref(&p), "Continuations"), "word/document.xml"),
+        part(&docx(std::slice::from_ref(&p), "Continuations").unwrap(), "word/document.xml"),
         rtf(std::slice::from_ref(&p)),
         part(&pptx(std::slice::from_ref(&p), "Continuations"), "ppt/slides/slide1.xml"),
     ];
@@ -837,7 +837,7 @@ fn word_pictures_resolve_to_media_in_the_package() {
             p.images[0].rect = [72.0, 640.0, 272.0, 790.0];
             p.blocks[0].rect = [72.0, 700.0, 300.0, 760.0];
         }
-        let zip = docx(&[p], "T");
+        let zip = docx(&[p], "T").unwrap();
         let doc = docx::read(&zip).unwrap();
         let pictures: Vec<_> = body_objects(&doc).into_iter().filter(|o| matches!(o, document::InlineObject::Image { .. })).collect();
         assert_eq!(pictures.len(), 1);
@@ -855,7 +855,7 @@ fn word_export_bounds_the_number_of_pictures_and_skips_empty_ones() {
     let one = p.images[0].clone();
     p.images = vec![Image { bytes: [].as_slice().into(), ..one.clone() }];
     p.images.extend(std::iter::repeat_n(one, MAX_MEDIA + 10));
-    let zip = docx(&[p], "T");
+    let zip = docx(&[p], "T").unwrap();
     let doc = docx::read(&zip).unwrap();
     let placed = body_objects(&doc).into_iter().filter(|o| matches!(o, document::InlineObject::Image { .. })).count();
     assert_eq!(placed, MAX_MEDIA, "at most MAX_MEDIA pictures, and none for the empty one");
@@ -905,7 +905,7 @@ fn an_italic_word_stays_in_its_sentence() {
     let mut blocks = italic_sentence();
     blocks.push(block("The next line is a paragraph of its own.", 72.0, 684.0, 300.0, 696.0));
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Opinion"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Opinion").unwrap(), "word/document.xml");
     assert_eq!(
         word_paragraphs(&xml),
         vec![runs(&[("Before ", false), ("Chevron ", true), ("after.", false)]), runs(&[("The next line is a paragraph of its own.", false)])],
@@ -945,7 +945,7 @@ fn a_sentence_keeps_its_reading_order() {
     let mut blocks = vec![block("Then the next line.", 72.0, 684.0, 200.0, 696.0)];
     blocks.extend(italic_sentence().into_iter().rev());
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Opinion"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Opinion").unwrap(), "word/document.xml");
     assert_eq!(
         word_paragraphs(&xml),
         vec![runs(&[("Before ", false), ("Chevron ", true), ("after.", false)]), runs(&[("Then the next line.", false)])],
@@ -966,7 +966,7 @@ fn runs_keep_the_spaces_the_source_had_between_them() {
         Block { size: 8.0, ..block("2", 110.0, 665.0, 115.0, 673.0) },
     ];
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Spaces"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Spaces").unwrap(), "word/document.xml");
     assert_eq!(
         word_paragraphs(&xml),
         vec![runs(&[("Before ", false), ("Chevron ", true), ("after.", false)]), runs(&[("E = mc", false), ("2", false)])],
@@ -989,7 +989,7 @@ fn a_block_on_the_next_line_starts_a_paragraph() {
         Block { italic: true, ..block("and the next starts there.", 190.5, 690.0, 320.0, 702.0) },
     ];
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Lines"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Lines").unwrap(), "word/document.xml");
     assert_eq!(word_paragraphs(&xml), vec![runs(&[("The first line ends here", false)]), runs(&[("and the next starts there.", true)])], "{xml}");
 }
 
@@ -1006,7 +1006,7 @@ fn table_cells_are_not_runs_of_a_paragraph() {
     }
     blocks.extend(italic_sentence().into_iter().map(|b| Block { rect: [b.rect[0], b.rect[1] - 200.0, b.rect[2], b.rect[3] - 200.0], ..b }));
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Prizes"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Prizes").unwrap(), "word/document.xml");
     assert_eq!(xml.matches("<w:tbl>").count(), 1, "{xml}");
     for cell in ["st", "nd", "rd", "30,000"] {
         assert_eq!(xml.matches(&format!("preserve\">{cell}</w:t>")).count(), 1, "{cell}: {xml}");
@@ -1026,7 +1026,7 @@ fn a_paragraph_is_a_heading_only_when_its_text_is() {
         block("the year closed with more members than it opened with, and fewer debts.", 128.0, 700.0, 540.0, 712.0),
     ];
     let p = Page { width: 612.0, height: 792.0, blocks, images: Vec::new(), background: None, rules: Vec::new() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Report"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Report").unwrap(), "word/document.xml");
     assert_eq!(xml.matches("<w:pStyle w:val=\"Heading1\"/>").count(), 1, "{xml}");
     assert!(!xml.contains("Heading2"), "the lead-in made its paragraph a heading: {xml}");
     assert_eq!(word_paragraphs(&xml).len(), 2, "{xml}");
@@ -1137,7 +1137,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
     let expected_cols = ["Two columns", "A1 first paragraph", "B1 second paragraph", "B3 second paragraph", "C1 third paragraph"];
     for (fmt, out) in [
         ("html", html(std::slice::from_ref(&columns), "Columns")),
-        ("docx", part(&docx(std::slice::from_ref(&columns), "Columns"), "word/document.xml")),
+        ("docx", part(&docx(std::slice::from_ref(&columns), "Columns").unwrap(), "word/document.xml")),
         ("rtf", rtf(std::slice::from_ref(&columns))),
         ("md", markdown(std::slice::from_ref(&columns))),
         ("pptx", part(&pptx(std::slice::from_ref(&columns), "Columns"), "ppt/slides/slide1.xml")),
@@ -1174,7 +1174,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
     let expected_lines = ["Line one", "Line two", "Line three", "Line four"];
     for (fmt, out) in [
         ("html", html(std::slice::from_ref(&rotated), "Rotated")),
-        ("docx", part(&docx(std::slice::from_ref(&rotated), "Rotated"), "word/document.xml")),
+        ("docx", part(&docx(std::slice::from_ref(&rotated), "Rotated").unwrap(), "word/document.xml")),
         ("rtf", rtf(std::slice::from_ref(&rotated))),
         ("md", markdown(std::slice::from_ref(&rotated))),
         ("pptx", part(&pptx(std::slice::from_ref(&rotated), "Rotated"), "ppt/slides/slide1.xml")),
@@ -1189,7 +1189,7 @@ fn two_column_and_turned_text_export_in_reading_order() {
     shuffled.blocks.reverse();
     for (fmt, out) in [
         ("html", html(std::slice::from_ref(&shuffled), "Rotated")),
-        ("docx", part(&docx(std::slice::from_ref(&shuffled), "Rotated"), "word/document.xml")),
+        ("docx", part(&docx(std::slice::from_ref(&shuffled), "Rotated").unwrap(), "word/document.xml")),
         ("rtf", rtf(std::slice::from_ref(&shuffled))),
         ("md", markdown(std::slice::from_ref(&shuffled))),
         ("pptx", part(&pptx(std::slice::from_ref(&shuffled), "Rotated"), "ppt/slides/slide1.xml")),
@@ -1223,7 +1223,7 @@ fn a_ruled_two_by_two_grid_is_a_table() {
     assert_eq!(found[0].rows.len(), 2);
     assert!(consumed.iter().all(|used| *used));
     let p = Page { width: 320.0, height: 300.0, blocks: blocks.clone(), rules: grid, ..Page::default() };
-    let xml = part(&docx(std::slice::from_ref(&p), "Grid"), "word/document.xml");
+    let xml = part(&docx(std::slice::from_ref(&p), "Grid").unwrap(), "word/document.xml");
     assert_eq!(xml.matches("<w:tbl>").count(), 1, "{xml}");
     assert!(xml.contains("w:val=\"single\"") && !xml.contains("w:val=\"nil\""), "{xml}");
 
@@ -1269,7 +1269,7 @@ fn line(t: &str, x0: f64, x1: f64, y0: f64) -> Block {
 /// The text of each flowing paragraph Word gets for a page of `blocks`.
 fn word_texts(blocks: Vec<Block>) -> Vec<String> {
     let p = Page { width: 612.0, height: 792.0, blocks, ..Page::default() };
-    let xml = part(&docx(&[p], "Lines"), "word/document.xml");
+    let xml = part(&docx(&[p], "Lines").unwrap(), "word/document.xml");
     word_paragraphs(&xml).into_iter().map(|runs| runs.into_iter().map(|(t, _)| t).collect()).collect()
 }
 
@@ -1657,7 +1657,7 @@ fn rtf_keeps_hard_line_breaks_in_paragraphs_and_cells() {
 /// says it is a sans-serif, so a reader without it draws a like face.
 #[test]
 fn word_names_skaf_and_its_fonts() {
-    let zip = docx(&[page()], "Report");
+    let zip = docx(&[page()], "Report").unwrap();
     assert!(part(&zip, "docProps/app.xml").contains("<Application>Skaf</Application>"));
     let fonts = part(&zip, "word/fontTable.xml");
     assert!(fonts.contains(r#"<w:font w:name="Arial"><w:family w:val="swiss"/>"#), "{fonts}");
@@ -1670,7 +1670,7 @@ fn word_names_skaf_and_its_fonts() {
 fn word_text_boxes_have_a_fallback_for_word_2007() {
     let mut p = table_page();
     p.blocks[0].rotation = 45.0;
-    let xml = part(&docx(&[p], "Rotated"), "word/document.xml");
+    let xml = part(&docx(&[p], "Rotated").unwrap(), "word/document.xml");
     let boxes = xml.matches("<wps:txbx>").count();
     assert!(boxes > 0, "{xml}");
     assert_eq!(xml.matches("<mc:Fallback>").count(), boxes, "{xml}");
@@ -1693,7 +1693,7 @@ fn word_rotated_text_is_a_turned_line() {
         rotation: 90.0,
         space_around: [false; 2],
     });
-    let doc = docx::read(&docx(&[p], "Draft")).unwrap();
+    let doc = docx::read(&docx(&[p], "Draft").unwrap()).unwrap();
     let objects = body_objects(&doc);
     let draft = objects.iter().copied().find(|o| shape_text(&doc, o) == "DRAFT — DO NOT FILE").expect("the margin text");
     let document::InlineObject::Shape { w, h, float, .. } = draft else { panic!("not a shape") };
@@ -1709,14 +1709,14 @@ fn word_keeps_line_breaks_and_tabs_inside_paragraphs_and_cells() {
     p.blocks.truncate(1);
     p.blocks[0].text = "First\nSecond\r\nThird\tafter a tab".into();
     p.images.clear();
-    let doc = docx::read(&docx(&[p], "Breaks")).unwrap();
+    let doc = docx::read(&docx(&[p], "Breaks").unwrap()).unwrap();
     let texts: Vec<String> = body_paragraphs(&doc).iter().map(|p| p.plain_text()).filter(|t| !t.is_empty()).collect();
     assert_eq!(texts, ["First\nSecond\nThird\tafter a tab"]);
 
     let mut t = table_page();
     t.blocks[0].text = "Meter\nnumber".into();
     t.blocks[4].text = "kWh\tunit".into();
-    let tables = docx_tables(&docx(&[t], "Breaks"));
+    let tables = docx_tables(&docx(&[t], "Breaks").unwrap());
     let cells: Vec<String> = tables
         .iter()
         .flat_map(|t| t.rows.iter().flat_map(|r| &r.cells))

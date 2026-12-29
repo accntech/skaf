@@ -200,7 +200,6 @@ fn resetting_direct_styles_leaves_the_heading_style_effective() {
     assert_eq!(text(&editor), "Quarterly review—");
 }
 
-use proof;
 use std::path::Path;
 
 fn dictionary_guard() -> std::sync::MutexGuard<'static, ()> {

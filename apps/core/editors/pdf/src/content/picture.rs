@@ -65,8 +65,8 @@ pub(super) fn added_frame(info: &PageInfo, image: &AddedImage) -> BoxFrame {
 // Map the old local axes to the new ones in PDF user space. A resize
 // along the rotated edges must not stretch the axis-aligned bounding box.
 fn transform(info: &PageInfo, from: BoxFrame, to: BoxFrame) -> [f64; 6] {
-    let old = from.pdf(info);
-    let new = to.pdf(info);
+    let old = handles::to_pdf(from, info);
+    let new = handles::to_pdf(to, info);
     let (s, c) = old.rotation.to_radians().sin_cos();
     let (sin, cos) = new.rotation.to_radians().sin_cos();
     let sx = new.size[0] / old.size[0];

@@ -20,6 +20,9 @@ thiserror.workspace = true
 [target.'cfg(windows)'.dependencies]
 winprint = { version = "0.2.1", git = "https://github.com/storytold/winprint.rs", rev = "953f1ae5e4316d864585b89f69fbf0fab57db7c5", default-features = false }
 
+[target.'cfg(all(unix, not(target_arch = "wasm32")))'.dependencies]
+rustix = { version = "1", features = ["event"] }
+
 [dev-dependencies]
 render.workspace = true
 # Reads the renamed programs back with a parser that isn't ours.

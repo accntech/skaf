@@ -139,8 +139,8 @@ fn history_is_keyed_and_resets_separately_for_font_and_spacing() {
     current.body.swap(0, 1);
     check(&current, 1., 0.94);
     current.body.swap(0, 1);
-    for i in 0..2 {
-        para(&mut current, i).props = original.body[i].as_para().unwrap().props.clone();
+    for (i, block) in original.body[..2].iter().enumerate() {
+        para(&mut current, i).props = block.as_para().unwrap().props.clone();
     }
     check(&current, 1., 1.);
     para(&mut current, 1).runs[0].props.size = Some(15.);

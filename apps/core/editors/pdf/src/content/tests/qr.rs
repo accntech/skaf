@@ -9,8 +9,18 @@ fn move_tool_selects_imported_image_and_qr(cx: &mut TestAppContext) {
         .unwrap();
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(612., 792., 1).unwrap();
-            let id = e.session.open_new("Cover.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Cover.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.stage_image(file.path(), w, cx).unwrap();
         });
@@ -57,8 +67,18 @@ fn move_tool_selects_imported_image_and_qr(cx: &mut TestAppContext) {
     // Reopen the saved cover, then Shift-select and drag both objects together.
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("cover.pdf", None, bytes, None).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("cover.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Move), w, cx);
         });
@@ -151,8 +171,18 @@ fn move_tool_picks_qr_over_smaller_page_items(cx: &mut TestAppContext) {
     // Move still treats a reopened QR as a single page component.
     let underlying = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("saved.pdf", None, bytes, None).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("saved.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Move), w, cx);
             e.doc().unwrap().page_images(0)[0].rect
@@ -188,10 +218,17 @@ fn qr_placement_survives_pdf_reopen_and_image_export(cx: &mut TestAppContext) {
                         .write_to(&mut input, image::ImageFormat::Png)
                         .unwrap();
                     let (_, pdf) = e
+                        .workspace
+                        .primary
                         .session
                         .convert_to_pdf("photo.png", &Arc::new(input.into_inner()))
                         .unwrap();
-                    let id = e.session.open_new("photo.png.pdf", pdf).unwrap();
+                    let id = e
+                        .workspace
+                        .primary
+                        .session
+                        .open_new("photo.png.pdf", pdf)
+                        .unwrap();
                     e.switch(Some(id), cx);
                 }
                 e.dispatch(Command::Mode(Tool::QrCode), w, cx);
@@ -207,7 +244,7 @@ fn qr_placement_survives_pdf_reopen_and_image_export(cx: &mut TestAppContext) {
             editor.update(cx, |e, cx| {
                 let doc = e.doc().unwrap();
                 assert_eq!(doc.undo_depth(), depth + 1);
-                let bytes = e.session.save_bytes(doc.id).unwrap();
+                let bytes = e.workspace.primary.session.save_bytes(doc.id).unwrap();
                 let mut verify = crate::document::session();
                 let id = verify.open("saved.pdf", None, bytes, None).unwrap();
                 let saved = verify.get(id).unwrap();
@@ -291,8 +328,18 @@ fn qr_rotation_survives_inline_edit_undo_and_reopen(cx: &mut TestAppContext) {
             check(e, 45., "original");
             e.dispatch(Command::Redo, w, cx);
             check(e, 90., "original");
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("rotated.pdf", None, bytes, None).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("rotated.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::QrCode), w, cx);
             check(e, 90., "original");

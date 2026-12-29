@@ -4,6 +4,9 @@ use std::collections::HashMap;
 
 use crate::PrintError;
 
+#[path = "../../../cli/src/pdf/selection.rs"]
+mod selection;
+
 pub const MAX_SELECTED: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -111,17 +114,8 @@ pub fn select_pages(count: usize, range: Option<&str>, labels: &[String], subset
     }
 
     let max = count.max(MAX_SELECTED);
-    let mut budget = max;
-    let mut selected = Vec::new();
-    for part in range.split([',', ';']).map(str::trim).filter(|word| !word.is_empty()) {
-        let (start, end) = pages.parse_span(part)?;
-        budget = budget.checked_sub(start.abs_diff(end).saturating_add(1)).ok_or(PrintError::TooManySelected(max))?;
-        if start <= end {
-            selected.extend((start..=end).filter(|&page| subset.includes(page)));
-        } else {
-            selected.extend((end..=start).rev().filter(|&page| subset.includes(page)));
-        }
-    }
+    let spans = range.split([',', ';']).map(str::trim).filter(|word| !word.is_empty()).map(|part| pages.parse_span(part));
+    let selected = selection::expand(spans, max, |page| subset.includes(page).then_some(page), || PrintError::TooManySelected(max))?;
     finish(selected, reverse)
 }
 

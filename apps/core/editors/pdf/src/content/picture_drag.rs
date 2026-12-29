@@ -318,7 +318,12 @@ fn transformed_tile(
             return image::Rgba([0; 4]);
         }
         let index = 4 * (v as usize * sw as usize + u as usize);
-        image::Rgba(pixels[index..index + 4].try_into().unwrap())
+        image::Rgba(
+            pixels
+                .get(index..)
+                .and_then(|bytes| bytes.first_chunk().copied())
+                .unwrap_or([0; 4]),
+        )
     });
     let tile = Arc::new(RenderImage::new([image::Frame::new(output)]));
     frame(bounds, scale)

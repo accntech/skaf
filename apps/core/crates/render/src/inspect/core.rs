@@ -59,6 +59,16 @@ pub fn check_pages(bytes: Arc<Vec<u8>>, password: Option<&str>, expected: usize)
     if actual == expected { Ok(()) } else { Err(OpenError::Invalid(format!("the edit changed the page count from {expected} to {actual}"))) }
 }
 pub fn inspect(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<DocInfo, OpenError> {
+    inspect_input(bytes, password, None)
+}
+
+/// Inspect the encoded revision backing an editing document. Use the same
+/// bytes for page geometry and metadata, even if the editor has pending edits.
+pub fn inspect_opened(source: &craft_pdf::cos::Document, password: Option<&str>) -> Result<DocInfo, OpenError> {
+    inspect_input(source.bytes().clone(), password, Some(source))
+}
+
+fn inspect_input(bytes: Arc<Vec<u8>>, password: Option<&str>, opened: Option<&craft_pdf::cos::Document>) -> Result<DocInfo, OpenError> {
     use craft_pdf::syntax::page::Rotation;
     let input = crate::backend::open(Arc::clone(&bytes), password)?;
     let mut info = DocInfo { file_size: bytes.len(), pdf_version: version_label(&format!("{:?}", input.version())), ..Default::default() };
@@ -91,7 +101,11 @@ pub fn inspect(bytes: Arc<Vec<u8>>, password: Option<&str>) -> Result<DocInfo, O
     drop(input);
     inspect_structure(&mut info, |out| {
         let read_lazy = || {
-            let lazy = LazyStructure::new(bytes.clone(), password).ok()?;
+            let lazy = match opened {
+                Some(source) => LazyStructure::for_opened(source, password),
+                None => LazyStructure::new(bytes.clone(), password),
+            }
+            .ok()?;
             let view = Inspector::new(&lazy);
             if view.page_ids.len() != out.pages.len() {
                 return None;

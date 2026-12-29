@@ -143,8 +143,7 @@ crate::native_record::native_union! {
     #[serde(tag = "type")]
     GraphicItem {
         Shape {
-            #[cfg(feature = "reader-schema")]
-            #[serde(default = "opaque")]
+            #[serde(default = "opaque", skip_serializing_if = "is_opaque")]
             alpha: f32,
             rect: [f32; 4],
             kind: ShapeKind,
@@ -210,9 +209,13 @@ pub enum PathSeg {
     Close,
 }
 
-#[cfg(feature = "reader-schema")]
 fn opaque() -> f32 {
     1.0
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref, reason = "Serde passes the field by reference")]
+fn is_opaque(value: &f32) -> bool {
+    *value == 1.0
 }
 
 #[cfg(test)]

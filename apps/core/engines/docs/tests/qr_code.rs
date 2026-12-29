@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use archive::{Archive, Compression, Limits, Writer};
 use serde_json::json;
 use skaf_docs_engine::{

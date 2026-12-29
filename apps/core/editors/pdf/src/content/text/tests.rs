@@ -26,8 +26,18 @@ fn text_toolbar_view(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTe
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(500., 620., 2).unwrap();
-            let id = e.session.open_new("Page.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 620., 2)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Page.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Text), w, cx);
             e.prepare_content_targets(cx);

@@ -11,9 +11,6 @@ workspace = true
 [dependencies]
 craft-pdf.workspace = true
 craft-image-codecs.workspace = true
-# Use the upstream release tag so Craft and Boa can keep their registry ICU 2.3 data.
-icu_properties = { version = "2.4.0", git = "https://github.com/unicode-org/icu4x", tag = "icu@2.4.0" }
-idna = "1.1"
 image = { version = "0.25", default-features = false }
 a11y.workspace = true
 annot.workspace = true
@@ -40,8 +37,8 @@ xfa.workspace = true
 xfdf.workspace = true
 thiserror = "2"
 unicode-segmentation = "1.13"
-url = "2.5"
 quick-xml = "0.42"
+platform = { version = "0.1.0", path = "../../crates/platform" }
 
 [dev-dependencies]
 craft-cms.workspace = true
@@ -56,5 +53,5 @@ time = { version = "0.3.55", features = ["local-offset"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }
 
-[target.'cfg(target_os = "linux")'.dependencies]
+[target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["fs"] }

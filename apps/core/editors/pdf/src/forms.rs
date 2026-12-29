@@ -3,6 +3,12 @@ mod dialog;
 use super::*;
 use skaf_pdf_engine::{FieldValue, FormField, FormFieldKind, FormWidget, field_flags};
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod choice_tests;
 mod choices;
 use choices::{ChoiceKind, ChoiceState};
@@ -301,7 +307,12 @@ impl Editor {
                     && !(m.platform || m.alt || m.control || m.function)
                     && editor.dialog.is_none()
                     && editor.panel == Some(Panel::Search)
-                    && editor.search.read(cx).focus_handle(cx).is_focused(w)
+                    && editor
+                        .find_ui
+                        .search
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(w)
                 {
                     editor.next_result(m.shift, cx);
                     w.prevent_default();

@@ -136,7 +136,7 @@ fn tiff_jpeg_compression_is_rejected_without_mutating_media() {
     let directory = u32::from_le_bytes(tagged[4..8].try_into().unwrap()) as usize;
     let count = u16::from_le_bytes(tagged[directory..directory + 2].try_into().unwrap()) as usize;
     let fields = &mut tagged[directory + 2..directory + 2 + 12 * count];
-    let compress = fields.chunks_exact_mut(12).find(|item| item[..2] == 259u16.to_le_bytes()).unwrap();
+    let compress = fields.as_chunks_mut::<12>().0.iter_mut().find(|item| item[..2] == 259u16.to_le_bytes()).unwrap();
     compress[8..10].copy_from_slice(&7u16.to_le_bytes());
     assert_eq!(page_render::image_size(&tagged), Some((6, 3)));
     let mut s = state("");

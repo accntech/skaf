@@ -122,7 +122,7 @@ fn direction_alignment_and_links_round_trip() {
     }
     let opened = docx::read(&bytes).unwrap();
     let ids = boxes(&opened);
-    assert_eq!(opened.text_box_chains(), [ids.clone()]);
+    assert_eq!(opened.text_box_chains(), std::slice::from_ref(&ids));
     assert_eq!(opened.plain_text(document::StoryRef::part(ids[0])), "Continued");
     for (id, expected) in ids.into_iter().zip(settings) {
         let actual = opened.parts[&id].body;

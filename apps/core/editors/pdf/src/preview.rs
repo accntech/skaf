@@ -78,29 +78,23 @@ impl Raster {
 
     // PDF highlights use Multiply. Tint the raster once per style and clip
     // that texture to the selected lines as the pointer moves.
-    fn highlighted(&self, factor: HighlightFactor) -> Arc<RenderImage> {
-        self.highlights
-            .borrow_mut()
-            .entry(factor)
-            .or_insert_with(|| {
-                let size = self.image.size(0);
-                let mut bgra = self
-                    .image
-                    .as_bytes(0)
-                    .expect("single-frame PDF raster")
-                    .to_vec();
-                let scale = u32::from(u16::MAX);
-                let [blue, green, red] = factor.map(u32::from);
-                for [b, g, r, _] in bgra.as_chunks_mut::<4>().0 {
-                    *b = ((u32::from(*b) * blue + scale / 2) / scale) as u8;
-                    *g = ((u32::from(*g) * green + scale / 2) / scale) as u8;
-                    *r = ((u32::from(*r) * red + scale / 2) / scale) as u8;
-                }
-                let buf = image::RgbaImage::from_raw(size.width.into(), size.height.into(), bgra)
-                    .expect("unchanged PDF raster dimensions");
-                Arc::new(RenderImage::new([image::Frame::new(buf)]))
-            })
-            .clone()
+    fn highlighted(&self, factor: HighlightFactor) -> Option<Arc<RenderImage>> {
+        let mut highlights = self.highlights.borrow_mut();
+        if let Some(image) = highlights.get(&factor) {
+            return Some(image.clone());
+        }
+        let mut bgra = self.image.as_bytes(0)?.to_vec();
+        let size = self.image.size(0);
+        let scale = u32::from(u16::MAX);
+        let [blue, green, red] = factor.map(u32::from);
+        for [b, g, r, _] in bgra.as_chunks_mut::<4>().0 {
+            *b = ((u32::from(*b) * blue + scale / 2) / scale) as u8;
+            *g = ((u32::from(*g) * green + scale / 2) / scale) as u8;
+            *r = ((u32::from(*r) * red + scale / 2) / scale) as u8;
+        }
+        let image = ::ui::raster_bgra(size.width.into(), size.height.into(), bgra).ok()?;
+        highlights.insert(factor, image.clone());
+        Some(image)
     }
 }
 
@@ -111,7 +105,7 @@ impl Preview {
             return None;
         }
         self.raster(page, true)
-            .map(|raster| raster.highlighted(factor))
+            .and_then(|raster| raster.highlighted(factor))
     }
 
     pub(super) fn retain_highlights(&self, page: usize, current: &Style, cx: &mut App) {

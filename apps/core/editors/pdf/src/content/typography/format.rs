@@ -203,7 +203,7 @@ impl Editor {
                     let size = match change {
                         FormatChange::Step(step) => (actual.size + step).clamp(SIZE_MIN, SIZE_MAX),
                         FormatChange::Size(size) => size,
-                        _ => unreachable!(),
+                        _ => return,
                     };
                     if matches!(change, FormatChange::Step(_)) && size == actual.size {
                         return;
@@ -245,7 +245,7 @@ impl Editor {
                     };
                 }
                 FormatChange::Reflow => draft.reflow = !draft.reflow,
-                _ => unreachable!(),
+                _ => return,
             }
             compact(&mut style.ranges);
         }

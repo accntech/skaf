@@ -113,10 +113,11 @@ fn record(xml: &mut Xml, source: &Source) -> Option<()> {
     xml.open("b:Source", &[]);
     leaf(xml, "b:Tag", &source.tag);
     leaf(xml, "b:SourceType", kind);
-    if !source.author.is_empty() || !source.editor.is_empty() || !source.corporate.is_empty() {
+    if !source.author.is_empty() || !source.editor.is_empty() || !source.translator.is_empty() || !source.corporate.is_empty() {
         xml.open("b:Author", &[]);
         people(xml, "b:Author", &source.author, &source.corporate)?;
         people(xml, "b:Editor", &source.editor, "")?;
+        people(xml, "b:Translator", &source.translator, "")?;
         xml.close();
     }
     for (name, value) in [
@@ -221,6 +222,7 @@ mod tests {
                 title: "Ice & snow".into(),
                 author: "Doe, A; Ross, Ana".into(),
                 editor: "Lin, Em".into(),
+                translator: "Lee, Lin".into(),
                 accessed: "2025-07-01".into(),
                 doi: "10.1/test".into(),
                 ..Default::default()
@@ -228,7 +230,10 @@ mod tests {
             Source { tag: "B".into(), kind: "book".into(), corporate: "The Press".into(), ..Default::default() },
         ];
         let mut start = Paragraph::default();
-        start.push_object(InlineObject::FieldStart { instr: "ADDIN TEST {}".into(), locked: true, dirty: false }, &Default::default());
+        start.push_object(
+            InlineObject::FieldStart { form: String::new(), instr: "ADDIN TEST {}".into(), locked: true, dirty: false },
+            &Default::default(),
+        );
         start.push_text("A", &CharProps { italic: Some(true), ..Default::default() });
         let mut end = Paragraph::with_text("B", Default::default());
         end.push_object(InlineObject::FieldEnd, &Default::default());

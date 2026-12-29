@@ -244,22 +244,25 @@ pub(super) enum Property {
 }
 
 impl Property {
-    pub(super) fn number(self, appearance: &Appearance) -> f64 {
+    pub(super) fn number(self, appearance: &Appearance) -> Option<f64> {
         let style = &appearance.style;
-        match self {
+        Some(match self {
             Self::Opacity => style.opacity * 100.,
             Self::FillOpacity => style.fill_opacity.unwrap_or(style.opacity) * 100.,
             Self::Width => style.width,
             Self::Radius => appearance.corners.radius,
-            _ => unreachable!(),
-        }
+            Self::Color | Self::Fill => return None,
+        })
     }
     pub(super) fn value(self, appearance: &Appearance) -> String {
         let style = &appearance.style;
         match self {
             Self::Color => hex_value(style.color),
             Self::Fill => style.fill.map(hex_value).unwrap_or_default(),
-            _ => ((self.number(appearance) * 100.).round() / 100.).to_string(),
+            _ => self
+                .number(appearance)
+                .map(|v| ((v * 100.).round() / 100.).to_string())
+                .unwrap_or_default(),
         }
     }
     pub(super) fn bounds(self, tool: Tool) -> (f64, f64, f64) {

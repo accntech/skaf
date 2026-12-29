@@ -24,7 +24,7 @@ fn tools_disclosure_and_page_number_placement(cx: &mut TestAppContext) {
     reveal_in_inspector(&mut view, "word-number-bottom-right");
     click(&mut view, "word-number-bottom-right");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let id = doc.sections()[0].1.footers.default.unwrap();
         let footer = doc.story(StoryRef::part(id)).unwrap();
         let number = footer.last().unwrap().as_para().unwrap();
@@ -50,7 +50,7 @@ fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
     click(&mut view, "word-number-template-dashed");
     click(&mut view, "word-number-bottom-center");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let id = doc.sections()[0].1.footers.default.unwrap();
         let para = doc.story(StoryRef::part(id)).unwrap()[0].as_para().unwrap();
         assert_eq!(para.text, "- \u{fffc} -");
@@ -63,7 +63,7 @@ fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-number-template-dashed").is_none());
     click(&mut view, "word-number-top-right");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(doc.sections()[0].1.footers.default.is_none());
         let id = doc.sections()[0].1.headers.default.unwrap();
         let para = doc.story(StoryRef::part(id)).unwrap()[0].as_para().unwrap();
@@ -74,7 +74,7 @@ fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
     reveal_in_inspector(&mut view, "word-number-insert-cursor");
     click(&mut view, "word-number-insert-cursor");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let para = doc.story(StoryRef::Body).unwrap()[0].as_para().unwrap();
         assert_eq!(para.text, "Page \u{fffc} / \u{fffc}");
         assert_eq!(para.objects.len(), 2);
@@ -90,19 +90,19 @@ fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
     view.simulate_keystrokes("enter");
     draw(&mut view);
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(doc.sections()[0].1.page_num_start, Some(5));
     });
     reveal_in_inspector(&mut view, "word-number-start-continue");
     click(&mut view, "word-number-start-continue");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(doc.sections()[0].1.page_num_start, None);
     });
     reveal_in_inspector(&mut view, "word-number-show-first");
     click(&mut view, "word-number-show-first");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(doc.sections()[0].1.title_page);
     });
 
@@ -110,7 +110,7 @@ fn page_numbers_panel_templates_numbering_and_remove(cx: &mut TestAppContext) {
     reveal_in_inspector(&mut view, "word-number-remove");
     click(&mut view, "word-number-remove");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let sec = doc.sections()[0].1;
         assert!(sec.headers.default.is_none());
         assert!(sec.footers.default.is_none());
@@ -137,7 +137,7 @@ fn header_options_and_return_to_body(cx: &mut TestAppContext) {
             .is_some()
     );
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(session.doc.settings.even_odd_headers);
         assert!(session.doc.sections()[0].1.title_page);
         assert!(session.in_header_footer());
@@ -149,7 +149,7 @@ fn header_options_and_return_to_body(cx: &mut TestAppContext) {
     );
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.sel.drag.end.story,
+            editor.read(cx).word().unwrap().session().sel.drag.end.story,
             StoryRef::Body
         )
     });
@@ -173,7 +173,7 @@ fn find_options_update_matches_without_editing_text(cx: &mut TestAppContext) {
     draw(&mut view);
     let count = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             assert_eq!(session.doc.plain_text(StoryRef::Body), "Camp camp camper");
             session.find.results.len()
         })
@@ -216,9 +216,12 @@ fn find_result_jumps_to_its_match_on_another_page(cx: &mut TestAppContext) {
         click(&mut view, row);
         view.update(|_, cx| {
             let tab = editor.read(cx).word().unwrap();
-            assert_eq!(tab.view.page, index);
-            assert_eq!(tab.session.find.current, index);
-            assert_eq!(tab.session.sel.ordered(), tab.session.find.results[index]);
+            assert_eq!(tab.viewport().view.page, index);
+            assert_eq!(tab.session().find.current, index);
+            assert_eq!(
+                tab.session().sel.ordered(),
+                tab.session().find.results[index]
+            );
         });
     }
 }
@@ -228,13 +231,17 @@ fn double_click_edits_page_regions_and_remove_keeps_the_other_region(cx: &mut Te
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            editor.word_mut().unwrap().set_zoom(crate::Zoom::Fit);
+            editor
+                .test_word_mut()
+                .unwrap()
+                .viewport_mut()
+                .set_zoom(crate::Zoom::Fit);
             cx.notify();
         });
     });
     draw(&mut view);
     let story = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.read(cx).word().unwrap().session.story())
+        view.update(|_, cx| editor.read(cx).word().unwrap().session().story())
     };
     let margin = |view: &mut VisualTestContext, header: bool| {
         let paper = view.debug_bounds("word-paper").unwrap();
@@ -278,7 +285,7 @@ fn double_click_edits_page_regions_and_remove_keeps_the_other_region(cx: &mut Te
     assert!(view.debug_bounds("word-tool-Remove footer").is_some());
     assert_eq!(story(&mut view), StoryRef::Body);
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(doc.last_section.headers.default, None);
         assert_eq!(
             doc.last_section.footers.default.map(StoryRef::part),
@@ -293,7 +300,7 @@ fn double_click_edits_page_regions_and_remove_keeps_the_other_region(cx: &mut Te
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .last_section
                 .footers
@@ -327,7 +334,7 @@ fn double_click_uses_the_clicked_page_variant_and_preserves_word_selection(
     let caret = view.debug_bounds("word-caret").unwrap().center();
     double_click(&mut view, caret - point(px(5.), px(0.)));
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert_eq!(session.page_hint, 1);
         assert_eq!(session.doc.last_section.headers.default, None);
         assert_eq!(
@@ -340,7 +347,7 @@ fn double_click_uses_the_clicked_page_variant_and_preserves_word_selection(
     click(&mut view, "word-tool-Close header and footer");
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.story(),
+            editor.read(cx).word().unwrap().session().story(),
             StoryRef::Body
         );
     });

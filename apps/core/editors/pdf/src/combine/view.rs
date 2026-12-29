@@ -12,7 +12,9 @@ impl Editor {
         {
             ws.clear_drag();
         }
-        let ws = self.combine.as_ref().expect("active combine workspace");
+        let Some(ws) = &self.combine else {
+            return div().id("combine-workspace");
+        };
         let c = self.colors();
         let compact = crate::ui::compact_workspace(width);
         let locked = ws.merging || ws.overlay.is_some();
@@ -131,7 +133,13 @@ impl Editor {
                 .enabled(ws.overlay.is_none()),
             );
 
-        let has_open = self.session.docs().iter().any(|doc| !ws.has_open_doc(doc));
+        let has_open = self
+            .workspace
+            .primary
+            .session
+            .docs()
+            .iter()
+            .any(|doc| !ws.has_open_doc(doc));
         let body = col()
             .id(DROP_AREA)
             .group(DROP_AREA)
@@ -150,7 +158,7 @@ impl Editor {
             .child(if ws.items.is_empty() {
                 combine_empty(has_open, locked || ws.choosing, c, compact, cx).into_any_element()
             } else {
-                self.combine_items(width, cx).into_any_element()
+                self.combine_items(ws, width, cx).into_any_element()
             });
 
         let pages: usize = ws
@@ -276,7 +284,7 @@ impl Editor {
                     ),
             )
             .when_some(ws.overlay, |root, panel| {
-                root.child(self.combine_overlay(panel, width, c, window, cx))
+                root.child(self.combine_overlay(ws, panel, width, window, cx))
             })
     }
 }

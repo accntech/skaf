@@ -84,7 +84,7 @@ fn note_fixture(body_count: usize, repeats: usize, keep_ends: bool, no_space: bo
     in_wrap_test_font(&mut doc);
     if no_space {
         for block in &mut doc.body {
-            let Block::Text(p) = Arc::make_mut(block) else { unreachable!() };
+            let Block::Text(p) = Arc::make_mut(block) else { panic!("expected a body paragraph") };
             p.props.space_after = Some(0.0);
         }
     }

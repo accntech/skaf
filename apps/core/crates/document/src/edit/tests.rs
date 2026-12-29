@@ -746,13 +746,7 @@ fn pasted_box_counts_charge_handles_for_shared_content_and_byte_size_for_copies(
         ch_h: 3.,
         canvas: None,
         float: Default::default(),
-        children: vec![crate::para::GroupChild {
-            x: 0.,
-            y: 0.,
-            obj: object,
-            #[cfg(feature = "reader-schema")]
-            link: None,
-        }],
+        children: vec![crate::para::GroupChild { x: 0., y: 0., obj: object, link: None }],
     };
     let opaque = InlineObject::Opaque { format: "docx".into(), xml: "z".repeat(5000), text: String::new() };
     assert!(object_cost(&group(group(opaque))) >= 5000);
@@ -1486,13 +1480,7 @@ fn media_discovery_reaches_inside_graphics_and_groups() {
         ..Default::default()
     };
     let group = InlineObject::Group {
-        children: vec![crate::para::GroupChild {
-            x: 0.,
-            y: 0.,
-            obj: fixture_picture("group.jpeg"),
-            #[cfg(feature = "reader-schema")]
-            link: None,
-        }],
+        children: vec![crate::para::GroupChild { x: 0., y: 0., obj: fixture_picture("group.jpeg"), link: None }],
         w: 30.,
         h: 30.,
         float: Default::default(),

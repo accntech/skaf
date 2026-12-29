@@ -17,10 +17,10 @@ impl Editor {
     pub(super) fn document_entries(&self, query: &str) -> Vec<Entry> {
         let mut seen = BTreeSet::new();
         let mut entries = Vec::new();
-        for doc in self.session.docs() {
+        for doc in self.workspace.primary.session.docs() {
             let path = doc.path.as_deref().map(Path::new);
             seen.extend(path);
-            if Some(doc.id) != self.active {
+            if Some(doc.id) != self.pdf_active() {
                 entries.push(Entry {
                     name: doc.display_name().into(),
                     path: path.map(Path::to_owned),
@@ -28,12 +28,12 @@ impl Editor {
                 });
             }
         }
-        for (&id, tab) in &self.words.tabs {
-            let path = tab.storage.path();
+        for (id, tab) in self.workspace.secondary.iter() {
+            let path = tab.path();
             seen.extend(path);
-            if Some(id) != self.words.active {
+            if Some(id) != self.active_word() {
                 entries.push(Entry {
-                    name: tab.name.clone().into(),
+                    name: tab.display_name().into(),
                     path: path.map(Path::to_owned),
                     command: Command::Word(word::Action::Switch(id)),
                 });
@@ -109,7 +109,7 @@ impl Editor {
             .children(d.documents.iter().enumerate().map(|(i, entry)| {
                 let path = entry.path.as_deref();
                 let missing = matches!(entry.command, Command::Recent(_))
-                    && path.is_some_and(|p| self.missing_recents.contains(p));
+                    && path.is_some_and(|p| self.files.missing_recents.contains(p));
                 let status = match entry.command {
                     Command::Recent(_) if missing => "Not found",
                     Command::Recent(_) => "Recent",

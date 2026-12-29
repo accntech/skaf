@@ -13,8 +13,8 @@ fn clipped_text_runs_keep_file_offsets_and_stop_at_the_first_refusal() {
         .unwrap()
     );
     assert_eq!(seen, [(23, 92, 65)]);
-    assert!(run.read(0, usize::MAX, 1, &mut |_, _, _, _| unreachable!()).is_err());
-    assert!(run.read(0, 2, 2, &mut |_, _, _, _| unreachable!()).is_err());
+    assert!(run.read(0, usize::MAX, 1, &mut |_, _, _, _| panic!("Invalid range should fail before reading")).is_err());
+    assert!(run.read(0, 2, 2, &mut |_, _, _, _| panic!("Invalid range should fail before reading")).is_err());
     run.wide = false;
     for (page, expected) in [(None, 0x20ac), (Some(1251), 0x80)] {
         run.attrs.page = page;

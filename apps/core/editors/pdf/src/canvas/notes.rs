@@ -135,8 +135,18 @@ mod tests {
         let mut view = VisualTestContext::from_window(window.into(), cx);
         view.update(|_, cx| {
             editor.update(cx, |e, cx| {
-                let bytes = e.session.create_blank(300., 400., 1).unwrap();
-                let id = e.session.open_new("Hover.pdf", bytes).unwrap();
+                let bytes = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(300., 400., 1)
+                    .unwrap();
+                let id = e
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Hover.pdf", bytes)
+                    .unwrap();
                 e.switch(Some(id), cx);
                 e.annotate(
                     Shape::Note {

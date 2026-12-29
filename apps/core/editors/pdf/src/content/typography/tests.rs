@@ -23,9 +23,21 @@ fn formatting_view(cx: &mut TestAppContext, obstacle: bool) -> (Entity<Editor>, 
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(500., 600., 1).unwrap();
-            let id = e.session.open_new("Formatting.pdf", bytes).unwrap();
-            e.session
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 600., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Formatting.pdf", bytes)
+                .unwrap();
+            e.workspace
+                .primary
+                .session
                 .apply(
                     id,
                     Edit::AddText {
@@ -40,7 +52,9 @@ fn formatting_view(cx: &mut TestAppContext, obstacle: bool) -> (Entity<Editor>, 
                 )
                 .unwrap();
             if obstacle {
-                e.session
+                e.workspace
+                    .primary
+                    .session
                     .apply(
                         id,
                         Edit::AddField {
@@ -75,7 +89,12 @@ fn count_ink(editor: &Editor) -> usize {
     let doc = editor.doc().unwrap();
     let mut renderer = PageRenderer::new(
         doc.display.clone(),
-        editor.session.render_config(doc.id).unwrap(),
+        editor
+            .workspace
+            .primary
+            .session
+            .render_config(doc.id)
+            .unwrap(),
     );
     renderer
         .render(RenderRequest {
@@ -124,7 +143,7 @@ fn panel_waits_for_both_format_edits(cx: &mut TestAppContext) {
     assert!(intermediate.get(), "second validation was never observed");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.active,Some(id));
+        assert_eq!(e.pdf_active(),Some(id));
         assert_eq!(e.page(),0);
         assert_eq!(e.panel,Some(Panel::Comments));
         assert_eq!(e.doc().unwrap().undo_depth(),depth+2);
@@ -445,7 +464,7 @@ fn overlapping_formatting_waits_for_explicit_apply(cx: &mut TestAppContext) {
             panic!("Blocked draft vanished")
         };
         assert_eq!(e.tool, Tool::EditText);
-        assert!(e.toast.is_none());
+        assert!(e.notices.toast.is_none());
         assert_eq!(e.doc().unwrap().undo_depth(), depth);
         assert!(e.text_overlaps(draft), "{:?}", draft.preview.error);
     });
@@ -474,7 +493,7 @@ fn save_resumes_after_confirming_overlapping_text(cx: &mut TestAppContext) {
     let original_bytes = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let id = e.id().unwrap();
-            document::save(&mut e.session, id, &path).unwrap();
+            document::save(&mut e.workspace.primary.session, id, &path).unwrap();
             assert!(!e.compact_inspector_open);
             e.change_format(FormatChange::Size(42.), None, w, cx);
             e.dispatch(Command::Save(false), w, cx);

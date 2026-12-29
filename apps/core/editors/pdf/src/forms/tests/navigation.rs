@@ -171,8 +171,18 @@ fn dialog_details_follow_the_selected_linked_widget(cx: &mut TestAppContext) {
     let window = cx.open_window(size(px(940.), px(720.)), |w, cx| {
         let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 500., 1).unwrap();
-            let id = e.session.open_new("Linked.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 500., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Linked.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.edit(
                 Edit::AddField {
@@ -232,8 +242,18 @@ fn form_choices_and_tab_navigation_work_without_a_mouse(cx: &mut TestAppContext)
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let bytes = editor.session.create_blank(400., 500., 2).unwrap();
-            let id = editor.session.open_new("Choices.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 500., 2)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Choices.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor.panel = Some(Panel::Fields);
             let options = vec!["First".into(), "Second".into(), "Third".into()];

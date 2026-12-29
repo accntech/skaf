@@ -137,7 +137,7 @@ impl Editor {
 
     fn studio_apply(&mut self, edit: Edit, cx: &mut Context<Self>) -> Result<()> {
         let id = self.id()?;
-        self.session.apply(id, edit)?;
+        self.workspace.primary.session.apply(id, edit)?;
         self.preview.invalidate();
         self.refresh_after_change(cx);
         cx.notify();
@@ -196,12 +196,24 @@ impl Editor {
             );
         };
         let (title, detail, value) = match property {
-            Property::Suggestion { .. } => unreachable!(),
-            Property::Measure(measure) => {
-                let rect = widget_rect(
-                    &self.doc().unwrap().info.pages[self.page()],
-                    &field.widgets[i],
+            Property::Suggestion { .. } => {
+                return (
+                    "Field properties",
+                    "Select a suggestion first.".into(),
+                    "OK",
+                    None,
                 );
+            }
+            Property::Measure(measure) => {
+                let Some(page) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+                    return (
+                        "Field properties",
+                        "Select a page first.".into(),
+                        "OK",
+                        None,
+                    );
+                };
+                let rect = widget_rect(page, &field.widgets[i]);
                 (
                     measure.title(),
                     match measure {
@@ -250,11 +262,16 @@ impl Editor {
             return self.edit_suggestion(index, value, kind);
         }
         let (field, i) = self.studio_editable()?;
+        let doc = self.doc().context("The document was closed.")?;
         let mut props = FieldProps::default();
         match property {
-            Property::Suggestion { .. } => unreachable!(),
+            Property::Suggestion { .. } => return Ok(()),
             Property::Measure(measure) => {
-                let page = &self.doc().unwrap().info.pages[self.page()];
+                let page = doc
+                    .info
+                    .pages
+                    .get(self.page())
+                    .context("The page is unavailable.")?;
                 let rect = widget_rect(page, &field.widgets[i]);
                 let next = measure.updated(rect, value, [page.width.into(), page.height.into()])?;
                 props.rect = Some((i, crate::geometry::view_to_user(page, next)));
@@ -265,7 +282,7 @@ impl Editor {
                     return Ok(());
                 }
                 ensure!(
-                    !self.doc().unwrap().form.iter().any(|f| f.name == value),
+                    !doc.form.iter().any(|f| f.name == value),
                     "This field name is already in use."
                 );
                 props.name = Some(value.to_string());
@@ -396,8 +413,9 @@ impl Editor {
                     widget: Some(widget),
                 });
                 self.studio_panel_top();
-                if let Some((f, i)) = self.studio_target() {
-                    let info = &self.doc().unwrap().info.pages[self.page()];
+                if let Some((f, i)) = self.studio_target()
+                    && let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page()))
+                {
                     self.reveal_page_rect(widget_rect(info, &f.widgets[i]), px(18.));
                 }
             }
@@ -463,8 +481,15 @@ impl Editor {
     fn detect_page(&mut self, cx: &mut Context<Self>) -> Result<()> {
         let id = self.id()?;
         let page = self.page();
-        let generation = self.doc().unwrap().edit_generation();
-        let job = self.session.field_detection_job(id, page)?;
+        let generation = self
+            .doc()
+            .context("The document was closed.")?
+            .edit_generation();
+        let job = self
+            .workspace
+            .primary
+            .session
+            .field_detection_job(id, page)?;
         let task = cx.spawn(async move |this, cx| {
             let found = cx.background_executor().spawn(async move { job() }).await;
             let _ = this.update(cx, |editor, cx| {

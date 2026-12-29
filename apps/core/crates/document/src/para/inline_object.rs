@@ -85,7 +85,6 @@ pub enum InlineObject {
         dirty: bool,
         #[serde(default)]
         locked: bool,
-        #[cfg(feature = "reader-schema")]
         #[serde(default, skip_serializing_if = "String::is_empty")]
         form: String,
     },
@@ -168,9 +167,8 @@ pub struct GroupChild {
     pub obj: InlineObject,
     pub x: f32,
     pub y: f32,
-    #[cfg(feature = "reader-schema")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub link: Option<String>,
+    pub link: Option<std::sync::Arc<str>>,
 }
 
 /// Rendering limit on displayed members of one drawing group.

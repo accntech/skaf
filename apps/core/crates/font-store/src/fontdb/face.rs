@@ -32,9 +32,9 @@ pub(super) static BUNDLED: &[&[u8]] = &[
     packaged!("SourceSerif4", "Semibold"),
     packaged!("SourceSerif4", "Bold"),
     packaged!("SourceSerif4", "BoldIt"),
-    packaged!("Inter", "Regular"),
+    font_pack::INTER_REGULAR,
     packaged!("Inter", "Medium"),
-    packaged!("Inter", "SemiBold"),
+    font_pack::INTER_SEMIBOLD,
     packaged!("Inter", "Bold"),
     packaged!("Inter", "Italic"),
     packaged!("Inter", "BoldItalic"),
@@ -44,7 +44,7 @@ pub fn bundled() -> &'static [&'static [u8]] {
     BUNDLED
 }
 pub fn bundled_inter() -> [(&'static str, &'static [u8]); 2] {
-    [("Regular", packaged!("Inter", "Regular")), ("SemiBold", packaged!("Inter", "SemiBold"))]
+    [("Regular", font_pack::INTER_REGULAR), ("SemiBold", font_pack::INTER_SEMIBOLD)]
 }
 
 #[derive(Clone)]

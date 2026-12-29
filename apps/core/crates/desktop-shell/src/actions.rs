@@ -1,0 +1,31 @@
+//! Native menu actions shared by document editors.
+
+gpui::actions!(
+    skaf,
+    [
+        CloseTab,
+        SaveFile,
+        SaveAs,
+        ExportOfficeMarkdown,
+        ExportOfficeHtml,
+        ExportOfficeRtf,
+        ExportOfficeOdt,
+        PrintFile,
+        Find,
+        ZoomIn,
+        ZoomOut,
+        ActualSize,
+        FitPage,
+        FitWidth,
+        GoToPage,
+        NextPage,
+        PreviousPage,
+        ToggleSidebar,
+        ToggleContinuous,
+        ToggleFocusMode,
+        ToggleCanvasGrid,
+        ToggleGridSnap,
+        CompareWordDocuments,
+        CombineWordRevisions
+    ]
+);

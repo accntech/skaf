@@ -59,7 +59,8 @@ impl Inspector {
                     s.change_markup(
                         |a| {
                             let (min, max, delta) = prop.bounds(tool);
-                            let next = (prop.number(a) + sign * delta).clamp(min, max);
+                            let Some(value) = prop.number(a) else { return };
+                            let next = (value + sign * delta).clamp(min, max);
                             prop.parse(&next.to_string(), a, tool);
                         },
                         w,
@@ -79,14 +80,14 @@ impl Inspector {
     }
 
     pub(super) fn number_row(&self, prop: Property, cx: &Context<Editor>) -> Div {
-        let control = self.number_control(Number::Style(prop), cx);
         let label = match prop {
             Property::Radius => "Radius",
             Property::Opacity => "Opacity",
             Property::FillOpacity => "Fill opacity",
             Property::Width => "Stroke width",
-            _ => unreachable!(),
+            Property::Fill | Property::Color => return div(),
         };
+        let control = self.number_control(Number::Style(prop), cx);
         row()
             .w_full()
             .gap(px(4.))

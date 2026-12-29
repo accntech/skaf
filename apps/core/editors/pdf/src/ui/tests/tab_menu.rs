@@ -51,21 +51,21 @@ fn pin_and_close_to_right_follow_visible_order_on_background_tabs(cx: &mut TestA
     let pinned = view.debug_bounds("word-document-1").unwrap();
     let pdf = view.debug_bounds("pdf-document-1").unwrap();
     assert!(pinned.left() < pdf.left());
-    view.update(|_, cx| assert_eq!(editor.read(cx).words.active.unwrap().0, 2));
+    view.update(|_, cx| assert_eq!(editor.read(cx).active_word().unwrap().0, 2));
     choose(&mut view, "pdf-document-1", "up up enter");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.session.docs().len(), 1);
-        assert_eq!(e.words.tabs.len(), 1);
-        assert_eq!(e.words.active.unwrap().0, 1);
+        assert_eq!(e.workspace.primary.session.docs().len(), 1);
+        assert_eq!(e.workspace.secondary.len(), 1);
+        assert_eq!(e.active_word().unwrap().0, 1);
     });
     // Close all leaves the pinned Docs tab open, even from the PDF menu.
     choose(&mut view, "pdf-document-1", "up enter");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.document_strip.pinned.len(), 1);
-        assert_eq!(e.words.active.unwrap().0, 1);
-        assert!(e.session.docs().is_empty());
+        assert_eq!(e.workspace.strip.pinned.len(), 1);
+        assert_eq!(e.active_word().unwrap().0, 1);
+        assert!(e.workspace.primary.session.docs().is_empty());
     });
     assert!(view.debug_bounds("word-document-close-1").is_none());
     let pin = view.debug_bounds("word-document-unpin-1").unwrap();
@@ -84,7 +84,13 @@ fn pinned_tabs_stay_visible_and_skip_bulk_close(cx: &mut TestAppContext) {
     // Close to the right must skip the second pin, even when it is dirty.
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            e.words.tabs.values_mut().next().unwrap().session.dirty = true;
+            e.workspace
+                .secondary
+                .test_tabs_mut()
+                .next()
+                .unwrap()
+                .session_mut()
+                .dirty = true;
         })
     });
     choose(&mut view, "pdf-document-1", "up up enter");
@@ -128,7 +134,7 @@ fn pinned_tabs_stay_visible_and_skip_bulk_close(cx: &mut TestAppContext) {
     view.update(|_, cx| {
         let e = editor.read(cx);
         assert_eq!(e.ordered_tabs().len(), 3);
-        assert_eq!(e.document_strip.pinned.len(), 2);
+        assert_eq!(e.workspace.strip.pinned.len(), 2);
         assert!(e.dialog.is_none());
     });
 }
@@ -166,7 +172,7 @@ fn saved_pin_follows_save_as_and_respects_history(cx: &mut TestAppContext) {
             assert!(tabs[0].pinned && !tabs[1].pinned);
             // An explicit close releases the pin even when restore is enabled.
             e.dispatch(Command::CloseTabs(vec![tabs[0].id]), w, cx);
-            assert!(e.document_strip.pinned.is_empty());
+            assert!(e.workspace.strip.pinned.is_empty());
             assert!(Preferences::load().pinned_tabs.is_empty());
             e.set_tab_pinned(tabs[1].id, true, cx);
             assert_eq!(Preferences::load().pinned_tabs.len(), 1);
@@ -187,8 +193,8 @@ fn close_all_resumes_after_save_and_stops_on_cancel(cx: &mut TestAppContext) {
     };
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            for tab in e.words.tabs.values_mut() {
-                tab.session.dirty = true;
+            for tab in e.workspace.secondary.test_tabs_mut() {
+                tab.session_mut().dirty = true;
             }
         })
     });
@@ -196,7 +202,7 @@ fn close_all_resumes_after_save_and_stops_on_cancel(cx: &mut TestAppContext) {
     let check_prompt = |v: &mut VisualTestContext, id| {
         v.update(|_, cx| {
             let e = editor.read(cx);
-            assert_eq!(e.words.active.unwrap().0, id);
+            assert_eq!(e.active_word().unwrap().0, id);
             assert!(matches!(
                 e.dialog.as_ref().map(|d| &d.form),
                 Some(Form::Close(ClosePlan::Tabs(_)))
@@ -218,7 +224,7 @@ fn close_all_resumes_after_save_and_stops_on_cancel(cx: &mut TestAppContext) {
     check_prompt(&mut view, 1);
     dispatch(&mut view, Command::Dismiss);
     view.update(|_, cx| assert_eq!(editor.read(cx).ordered_tabs().len(), 2));
-    let id = view.update(|_, cx| editor.read(cx).words.active.unwrap());
+    let id = view.update(|_, cx| editor.read(cx).active_word().unwrap());
     dispatch(&mut view, Command::CloseTabs(vec![OpenDocument::Word(id)]));
     dispatch(&mut view, Command::Discard);
     view.update(|_, cx| {
@@ -235,7 +241,11 @@ fn file_actions_target_the_clicked_tab(cx: &mut TestAppContext) {
     view.simulate_input("Background text");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            e.dispatch(Command::Switch(e.session.docs()[0].id), w, cx)
+            e.dispatch(
+                Command::Switch(e.workspace.primary.session.docs()[0].id),
+                w,
+                cx,
+            )
         })
     });
     choose(&mut view, "word-document-2", "down down enter");
@@ -259,15 +269,21 @@ fn mixed_tabs_prompt_in_order_and_return_home_without_quitting(cx: &mut TestAppC
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
             let bytes = e
+                .workspace
+                .primary
                 .session
                 .create_from_text("Example", "Text from PDF")
                 .unwrap();
-            e.session.open_new("Example.pdf", bytes).unwrap();
-            e.words
-                .tabs
-                .get_mut(&e.words.active.unwrap())
-                .unwrap()
+            e.workspace
+                .primary
                 .session
+                .open_new("Example.pdf", bytes)
+                .unwrap();
+            e.workspace
+                .secondary
+                .test_tab_mut(e.active_word().unwrap())
+                .unwrap()
+                .session_mut()
                 .dirty = true;
             cx.notify();
         });
@@ -294,5 +310,56 @@ fn mixed_tabs_prompt_in_order_and_return_home_without_quitting(cx: &mut TestAppC
         let e = editor.read(cx);
         assert!(e.ordered_tabs().is_empty());
         assert!(e.dialog.is_none());
+    });
+}
+
+#[gpui::test]
+fn quit_restores_discarded_word_tabs_in_workspace_order(cx: &mut TestAppContext) {
+    let (editor, mut view) = workspace(cx);
+    let dir = tempfile::tempdir().unwrap();
+    let pdf_path = dir.path().join("report.pdf");
+    let word_path = dir.path().join("notes.docx");
+    let doc = skaf_docs::doc::Document::from_text("Saved notes");
+    skaf_docs::Storage::default()
+        .save(&word_path, &doc, true)
+        .unwrap();
+    let (storage, doc) =
+        skaf_docs::Storage::open(&word_path, std::fs::read(&word_path).unwrap()).unwrap();
+
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            let pdf = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
+            std::fs::write(&pdf_path, pdf.as_ref()).unwrap();
+            e.workspace
+                .primary
+                .session
+                .open(
+                    "report.pdf",
+                    Some(pdf_path.to_string_lossy().into_owned()),
+                    pdf,
+                    None,
+                )
+                .unwrap();
+            e.add_word(storage, doc, w, cx);
+            let id = e.active_word().unwrap();
+            e.test_word_mut().unwrap().session_mut().dirty = true;
+            e.prefs.remember_recent = true;
+            e.prefs.recent = vec![pdf_path.clone(), word_path.clone()];
+            e.dispatch(Command::Quit, w, cx);
+            assert!(matches!(
+                e.dialog.as_ref().map(|dialog| &dialog.form),
+                Some(Form::Close(ClosePlan::Quit))
+            ));
+
+            e.close_word(id, true, cx);
+            assert_eq!(e.restorable_tab_paths(), [pdf_path.clone(), word_path]);
+            e.dispatch(Command::Dismiss, w, cx);
+            assert_eq!(e.restorable_tab_paths(), [pdf_path]);
+        });
     });
 }

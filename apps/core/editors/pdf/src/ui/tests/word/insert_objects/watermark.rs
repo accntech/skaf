@@ -19,7 +19,7 @@ fn layout_groups_page_background_tools_and_watermarks_are_undoable(cx: &mut Test
     click(&mut view, "word-watermark-preset-1");
     let text = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             assert_eq!(
                 session.doc.plain_text(StoryRef::Body),
                 "Keep the document text"
@@ -58,9 +58,9 @@ fn custom_picture_watermark_transparency_is_editable_and_undoable(cx: &mut TestA
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(
                     "watermark.picture",
                     &serde_json::json!({"path":path,"washout":false}),
@@ -79,7 +79,7 @@ fn custom_picture_watermark_transparency_is_editable_and_undoable(cx: &mut TestA
     click(&mut view, "word-watermark-apply");
     let transparency = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let doc = &editor.read(cx).word().unwrap().session().doc;
             skaf_docs::watermark::picture_options(doc)
                 .unwrap()
                 .transparency
@@ -133,7 +133,7 @@ fn compact_watermark_tabs_preserve_drafts_and_validate_before_apply(cx: &mut Tes
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .settings
                 .watermark
@@ -142,7 +142,7 @@ fn compact_watermark_tabs_preserve_drafts_and_validate_before_apply(cx: &mut Tes
     });
     click(&mut view, "word-watermark-apply");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let watermark = doc.settings.watermark.as_ref().unwrap();
         assert_eq!(watermark.typography.text, "Review copy");
         assert_eq!(watermark.typography.font, "Georgia");

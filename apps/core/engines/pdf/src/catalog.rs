@@ -1,11 +1,5 @@
-//! The tool catalogue: Acrobat's "All tools" information architecture, as data.
-//!
-//! Every UI (the egui shell today, anything tomorrow) builds its tool panel, palette and menus
-//! from this table; nothing is hard-coded in the toolkit. Each item names the command it will
-//! dispatch and the milestone (plan/execution-plan.md) in which it ships, so the UI can be honest
-//! about what works today.
-//!
-//! Source of the inventory: plan/acrobat/02-ui-ux.md §2 (observed in Acrobat Pro 26.002).
+//! PDF tool groups, command IDs and availability for consumers of the engine catalogue.
+//! A ready item may need separate integration in a desktop editor or automation client.
 
 /// Where a tool or item stands.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,6 +39,7 @@ pub struct ToolGroup {
     /// Icon tint, as Acrobat colour-codes its tool families.
     pub hue: [u8; 3],
     pub badge: Option<&'static str>,
+    /// Ready when at least one child item is ready.
     pub availability: Availability,
     pub sections: &'static [ToolSection],
 }
@@ -124,7 +119,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         icon: "file-pen-line",
         hue: PINK,
         badge: None,
-        availability: Planned("M7"),
+        availability: Ready,
         sections: &[
             ToolSection {
                 title: "Modify page",
@@ -242,7 +237,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
                     item("Line", "minus", "comment.line", Ready),
                     item("Arrow", "move-right", "comment.arrow", Ready),
                     item("Cloud", "cloud", "comment.cloud", Planned("M5")),
-                    item("Stamp", "stamp", "comment.stamp", Planned("M5")),
+                    item("Stamp", "stamp", "comment.stamp", Ready),
                 ],
             },
             ToolSection {
@@ -278,7 +273,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         icon: "shield-check",
         hue: BLUE,
         badge: None,
-        availability: Planned("M8"),
+        availability: Ready,
         sections: &[
             ToolSection {
                 title: "Protect",
@@ -404,7 +399,7 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         icon: "printer",
         hue: PURPLE,
         badge: None,
-        availability: Planned("M11"),
+        availability: Ready,
         sections: &[ToolSection {
             title: "Print production",
             items: &[
@@ -523,8 +518,8 @@ pub static TOOL_GROUPS: &[ToolGroup] = &[
         sections: &[ToolSection {
             title: "JavaScript",
             items: &[
-                item("Console", "braces", "js.console", Planned("M6")),
-                item("Document JavaScripts", "file-text", "js.document", Planned("M6")),
+                item("Console", "braces", "tools.js_console", Planned("M6")),
+                item("Document JavaScripts", "file-text", "tools.document_js", Planned("M6")),
                 item("Document actions", "list-checks", "js.actions", Planned("M6")),
             ],
         }],
@@ -571,7 +566,32 @@ pub static TOOL_CATEGORIES: &[ToolCategory] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
+    use std::collections::{HashMap, HashSet};
+
+    #[test]
+    fn group_and_item_availability_is_consistent() {
+        let mut commands = HashMap::new();
+        for group in TOOL_GROUPS {
+            let mut ready = false;
+            for item in group.sections.iter().flat_map(|section| section.items) {
+                ready |= item.availability == Ready;
+                if let Some(previous) = commands.insert(item.command, item.availability) {
+                    assert_eq!(previous, item.availability, "{}", item.command);
+                }
+            }
+            assert_eq!(group.availability == Ready, ready, "{}", group.id);
+        }
+    }
+
+    #[test]
+    fn javascript_editor_items_point_to_registered_commands() {
+        let group = group("javascript").expect("JavaScript tool group");
+        let ids: Vec<&str> = group.sections.iter().flat_map(|section| section.items).map(|item| item.command).collect();
+        for command in ["tools.js_console", "tools.document_js"] {
+            assert!(ids.contains(&command));
+            assert!(crate::commands::command(command).is_some());
+        }
+    }
 
     #[test]
     fn ids_are_unique_and_every_group_has_items() {

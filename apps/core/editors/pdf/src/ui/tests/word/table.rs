@@ -41,7 +41,7 @@ fn dimensions(
             .read(cx)
             .word()
             .unwrap()
-            .session
+            .session()
             .doc
             .body
             .iter()
@@ -76,11 +76,11 @@ fn word_table_context_insert_targets_the_right_clicked_cell(cx: &mut TestAppCont
         let paper = view.debug_bounds("word-paper").unwrap();
         let at = view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let tab = e.word_mut().unwrap();
-                let layout = tab.session.layout();
+                let tab = e.test_word_mut().unwrap();
+                let layout = tab.session_mut().layout();
                 let pos = Pos::new(StoryRef::Body, Path(vec![0, 1, 0, 0]), 0);
                 let caret = layout.caret_on(&pos, 0).unwrap();
-                let scale = tab.zoom_percent() / 75.;
+                let scale = tab.viewport().zoom_percent() / 75.;
                 paper.origin
                     + point(
                         px((caret.x + 2.) * scale),
@@ -99,7 +99,7 @@ fn word_table_context_insert_targets_the_right_clicked_cell(cx: &mut TestAppCont
     view.simulate_keystrokes("down right enter");
     draw(&mut view);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let table = session.doc.body[0].as_table().unwrap();
         let value = |row: usize| {
             table.rows[row].cells[0].blocks[0]
@@ -119,7 +119,7 @@ fn word_table_context_insert_targets_the_right_clicked_cell(cx: &mut TestAppCont
     };
     let width = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            editor.read(cx).word().unwrap().session.doc.body[0]
+            editor.read(cx).word().unwrap().session().doc.body[0]
                 .as_table()
                 .unwrap()
                 .props
@@ -174,7 +174,7 @@ fn word_table_tools_follow_selection_without_moving_the_canvas(cx: &mut TestAppC
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .cell_range()
                 .is_some()
         )
@@ -363,7 +363,7 @@ fn word_table_draw_only_previews_and_commits_lines_that_split_cells(cx: &mut Tes
     choose_table_tool(&mut view, "Draw");
     let (center, next) = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.word_mut().unwrap();
+            let tab = e.test_word_mut().unwrap();
             (tab.test_cell_center(0, 0), tab.test_cell_center(1, 1))
         })
     });
@@ -392,7 +392,7 @@ fn word_table_draw_only_previews_and_commits_lines_that_split_cells(cx: &mut Tes
         );
         if expected.is_some() {
             view.update(|_, cx| {
-                let session = &editor.read(cx).word().unwrap().session;
+                let session = editor.read(cx).word().unwrap().session();
                 let table = session.doc.body.iter().find_map(|b| b.as_table()).unwrap();
                 let borders = table.rows[0].cells[0].props.borders.unwrap();
                 let edge = if extent == across {
@@ -478,7 +478,7 @@ fn word_table_edge_buttons_apply_individual_borders(cx: &mut TestAppContext) {
         click(&mut view, "word-table-none");
         click(&mut view, id);
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let (path, ..) = session.sel.drag.end.path.cell().unwrap();
             let table = session.doc.table(StoryRef::Body, &path).unwrap();
             let borders = table.props.borders.unwrap();
@@ -498,14 +498,15 @@ fn word_table_edge_buttons_apply_individual_borders(cx: &mut TestAppContext) {
 fn word_table_style_preview_and_popup_stay_compact(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-2");
-    let cell =
-        view.update(|_, cx| editor.update(cx, |e, _| e.word_mut().unwrap().test_cell_center(0, 1)));
+    let cell = view.update(|_, cx| {
+        editor.update(cx, |e, _| e.test_word_mut().unwrap().test_cell_center(0, 1))
+    });
     view.simulate_click(cell, Modifiers::default());
     draw(&mut view);
 
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let styles = &mut editor.word_mut().unwrap().session.doc.styles;
+            let styles = &mut editor.test_word_mut().unwrap().session_mut().doc.styles;
             std::sync::Arc::make_mut(styles).styles.retain(|style| {
                 style.kind != skaf_docs::doc::StyleKind::Table || style.id == "TableGrid"
             });
@@ -547,7 +548,9 @@ fn word_table_click_formats_the_active_cell_and_restores_the_previous_panel(
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-2");
     let cell = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.update(cx, |e, _| e.word_mut().unwrap().test_cell_center(1, 2)))
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| e.test_word_mut().unwrap().test_cell_center(1, 2))
+        })
     };
     let position = cell(&mut view);
     view.simulate_click(position, Modifiers::default());
@@ -563,7 +566,7 @@ fn word_table_click_formats_the_active_cell_and_restores_the_previous_panel(
     click(&mut view, "word-table-Right");
     click(&mut view, "word-table-Middle");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (path, r, c) = session.sel.drag.end.path.cell().unwrap();
         assert_eq!((r, c), (1, 2));
         let table = session.doc.table(StoryRef::Body, &path).unwrap();
@@ -665,7 +668,7 @@ fn word_table_move_and_resize_preview_cancel_and_undo(cx: &mut TestAppContext) {
     let mods = Modifiers::default();
     let current = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             session
                 .doc
                 .body
@@ -743,7 +746,7 @@ fn word_table_ruler_tracks_the_drawn_columns_at_different_zooms(cx: &mut TestApp
     for zoom in [crate::Zoom::Fit, crate::Zoom::Width] {
         view.update(|_, cx| {
             editor.update(cx, |e, cx| {
-                e.word_mut().unwrap().set_zoom(zoom);
+                e.test_word_mut().unwrap().viewport_mut().set_zoom(zoom);
                 cx.notify();
             })
         });
@@ -767,14 +770,15 @@ fn word_table_ruler_separates_cell_margins_from_indents_and_column_borders(
 ) {
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-2");
-    let pos =
-        view.update(|_, cx| editor.update(cx, |e, _| e.word_mut().unwrap().test_cell_center(0, 1)));
+    let pos = view.update(|_, cx| {
+        editor.update(cx, |e, _| e.test_word_mut().unwrap().test_cell_center(0, 1))
+    });
     let mods = Modifiers::default();
     view.simulate_click(pos, mods);
     draw(&mut view);
     let current = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let (path, row, col) = session.sel.drag.end.path.cell().unwrap();
             assert_eq!((row, col), (0, 1));
             let table = session.doc.table(StoryRef::Body, &path).unwrap();
@@ -842,7 +846,9 @@ fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext)
     let (editor, mut view) = open(cx);
     click(&mut view, "word-table-cell-3-3");
     let cell = |view: &mut VisualTestContext, r, c| {
-        view.update(|_, cx| editor.update(cx, |e, _| e.word_mut().unwrap().test_cell_center(r, c)))
+        view.update(|_, cx| {
+            editor.update(cx, |e, _| e.test_word_mut().unwrap().test_cell_center(r, c))
+        })
     };
     let start = cell(&mut view, 0, 0);
     view.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
@@ -856,7 +862,7 @@ fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext)
             .read(cx)
             .word()
             .unwrap()
-            .session
+            .session()
             .cell_range()
             .unwrap();
         assert_eq!((cells.rows, cells.cols), ((0, 1), (0, 1)));
@@ -875,7 +881,7 @@ fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext)
     draw(&mut view);
     view.simulate_input("hello");
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         assert!(s.cell_range().is_none());
         assert_eq!(s.sel.drag.end.off, 5);
     });
@@ -918,12 +924,12 @@ fn word_table_painter_previews_the_selected_pen_on_both_axes(cx: &mut TestAppCon
     choose_table_tool(&mut view, "Border painter");
     let (center, next, scale, rev) = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.word_mut().unwrap();
+            let tab = e.test_word_mut().unwrap();
             (
                 tab.test_cell_center(0, 0),
                 tab.test_cell_center(1, 1),
-                tab.zoom_percent() / 75.,
-                tab.session.rev(),
+                tab.viewport().zoom_percent() / 75.,
+                tab.session().rev(),
             )
         })
     });
@@ -937,7 +943,7 @@ fn word_table_painter_previews_the_selected_pen_on_both_axes(cx: &mut TestAppCon
         assert!((hover.center().x - hit.x).abs() <= px(1.));
         assert!((hover.center().y - hit.y).abs() <= px(1.));
         view.update(|w, cx| {
-            assert_eq!(editor.read(cx).word().unwrap().session.rev(), rev);
+            assert_eq!(editor.read(cx).word().unwrap().session().rev(), rev);
             let mut paints = Vec::new();
             for path in &w.rendered_scene().paths {
                 path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
@@ -970,7 +976,7 @@ fn word_table_painter_follows_the_drag_direction_at_intersections(cx: &mut TestA
     choose_table_tool(&mut view, "Border painter");
     let [first, middle, last, lower] = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.word_mut().unwrap();
+            let tab = e.test_word_mut().unwrap();
             [(0, 0), (0, 1), (0, 2), (1, 1)].map(|(row, col)| tab.test_cell_center(row, col))
         })
     });
@@ -1002,7 +1008,7 @@ fn word_table_painter_follows_the_drag_direction_at_intersections(cx: &mut TestA
     view.simulate_mouse_up(end, MouseButton::Left, mods);
     draw(&mut view);
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let table = doc.body.iter().find_map(|b| b.as_table()).unwrap();
         for row in &table.rows {
             assert!(row.cells[0].props.borders.unwrap_or_default().outer[1].is_none());
@@ -1020,7 +1026,7 @@ fn word_table_pens_drag_across_borders_and_undo_one_stroke(cx: &mut TestAppConte
     click(&mut view, "word-table-cell-2-3");
     let (first, right, last) = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.word_mut().unwrap();
+            let tab = e.test_word_mut().unwrap();
             (
                 tab.test_cell_center(0, 0),
                 tab.test_cell_center(0, 1),
@@ -1030,7 +1036,7 @@ fn word_table_pens_drag_across_borders_and_undo_one_stroke(cx: &mut TestAppConte
     });
     let table = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let doc = &editor.read(cx).word().unwrap().session().doc;
             doc.body.iter().find_map(|b| b.as_table()).unwrap().clone()
         })
     };
@@ -1099,7 +1105,7 @@ fn word_table_gridlines_paint_and_erase_on_the_page(cx: &mut TestAppContext) {
             assert_eq!(dimensions(&editor, &mut view), Some((2, 2)));
         } else {
             view.update(|_, cx| {
-                let s = &editor.read(cx).word().unwrap().session;
+                let s = editor.read(cx).word().unwrap().session();
                 let t = s.doc.body.iter().find_map(|b| b.as_table()).unwrap();
                 assert!(t.rows[0].cells[0].props.borders.unwrap().outer[1].is_some());
             });
@@ -1163,7 +1169,7 @@ fn word_table_layout_selects_cells_from_quick_actions(cx: &mut TestAppContext) {
     ] {
         choose_menu_with_keys(&mut view, "word-table-select", keys);
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             assert!(session.cell_range().is_some());
             assert_eq!(skaf_docs::selected_cells(session).len(), count, "{option}");
         });
@@ -1217,9 +1223,9 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
     click(&mut view, "word-table-cell-3-2");
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            e.word_mut()
+            e.test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("file.options", &serde_json::json!({"units":"centimeters"}))
                 .unwrap();
         })
@@ -1247,7 +1253,7 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
         draw(&mut view);
     }
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         let (path, r, c) = s.sel.drag.end.path.cell().unwrap();
         let table = s.doc.table(StoryRef::Body, &path).unwrap();
         assert!((table.rows[r].props.height.unwrap() - 36.).abs() < 0.001);
@@ -1261,7 +1267,7 @@ fn word_table_layout_applies_measurements_in_document_or_explicit_units(cx: &mut
     });
     undo(&editor, &mut view);
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         let (path, r, c) = s.sel.drag.end.path.cell().unwrap();
         let table = s.doc.table(StoryRef::Body, &path).unwrap();
         assert!((table.rows[r].props.height.unwrap() - 36.).abs() < 0.001);

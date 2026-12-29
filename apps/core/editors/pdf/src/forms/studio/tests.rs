@@ -31,16 +31,27 @@ pub(super) fn studio_window(
         w.activate_window();
         editor.update(cx, |e, cx| {
             let bytes = if printed {
-                e.session
+                e.workspace
+                    .primary
+                    .session
                     .create_from_text(
                         "Test",
                         "Name: ______________________\n\nEmail: ____________________",
                     )
                     .unwrap()
             } else {
-                e.session.create_blank(420., 530., 2).unwrap()
+                e.workspace
+                    .primary
+                    .session
+                    .create_blank(420., 530., 2)
+                    .unwrap()
             };
-            let id = e.session.open_new("Studio.pdf", bytes).unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Studio.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::TogglePanel(Panel::Studio), w, cx);
             assert!(e.in_studio());

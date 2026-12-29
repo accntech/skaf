@@ -898,7 +898,7 @@ fn cell_text_direction_round_trips() {
 
 fn textbox(doc: &mut Document, value: &str, width: f32, height: f32) -> InlineObject {
     let mut frame = drawing(ShapeKind::TextBox, [width, height], Float::default(), None, None);
-    let InlineObject::Shape { story, .. } = &mut frame else { unreachable!() };
+    let InlineObject::Shape { story, .. } = &mut frame else { panic!("Expected a shape") };
     *story = Some(doc.add_part(PartKind::TextBox, content(value)));
     frame
 }
@@ -1090,7 +1090,7 @@ fn field_dirty_flag_round_trips() {
 
 #[test]
 fn range_toc_dirty_flag_round_trips() {
-    let mut toc = inline([InlineObject::FieldStart { instr: r#"TOC \o "1-3" \h \z \u"#.into(), locked: false, dirty: false }]);
+    let mut toc = inline([InlineObject::FieldStart { form: String::new(), instr: r#"TOC \o "1-3" \h \z \u"#.into(), locked: false, dirty: false }]);
     toc.insert_text(toc.len(), "Refresh this index", &CharProps::default()).unwrap();
     append(&mut toc, InlineObject::FieldEnd, &CharProps::default());
     let restored = import_dirty_begin(&model([
@@ -1586,7 +1586,7 @@ fn group_box(
         ch_h: space[1],
         float,
         canvas,
-        children: children.into_iter().map(|([x, y], obj)| GroupChild { x, y, obj }).collect(),
+        children: children.into_iter().map(|([x, y], obj)| GroupChild { link: None, x, y, obj }).collect(),
     }
 }
 

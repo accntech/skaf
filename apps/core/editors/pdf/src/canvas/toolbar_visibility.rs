@@ -20,7 +20,8 @@ pub(super) struct AutoHide {
 
 impl Editor {
     pub(super) fn active_page_input(&self) -> &Entity<InputState> {
-        self.word().map_or(&self.page_input, |tab| &tab.page_input)
+        self.word()
+            .map_or(&self.page_input, word::WordTab::page_input)
     }
 
     // Start visible on each document. Dropping the old state cancels its timer
@@ -32,10 +33,9 @@ impl Editor {
         } else if self.focus_mode.is_some() {
             (!reading.always_show_focus_toolbar).then_some(Surface::Focus)
         } else if reading.auto_hide_page_toolbar {
-            self.words
-                .active
+            self.active_word()
                 .map(Surface::Docs)
-                .or_else(|| self.active.map(Surface::Pdf))
+                .or_else(|| self.pdf_active().map(Surface::Pdf))
         } else {
             None
         };

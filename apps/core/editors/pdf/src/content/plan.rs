@@ -1,4 +1,4 @@
-use super::handles::BoxFrame;
+use super::handles::{BoxFrame, to_pdf};
 use crate::geometry::Rect;
 use skaf_pdf_engine::{BlockStyle, ParagraphRequest, render::PageInfo};
 use std::sync::Arc;
@@ -32,7 +32,7 @@ pub(super) struct Paragraph {
 impl Paragraph {
     pub(super) fn request(self, info: &PageInfo) -> ParagraphRequest {
         let mut style = self.style;
-        let mut frame = self.framed.then(|| self.area.pdf(info));
+        let mut frame = self.framed.then(|| to_pdf(self.area, info));
         if self.block.is_some()
             && let Some(placement) = frame
         {

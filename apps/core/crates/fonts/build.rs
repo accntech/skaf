@@ -1,33 +1,23 @@
 //! Bind optional, locally provided fonts into the binary. Only manifest
 //! entries below the configured root may appear in generated include_bytes!.
+use font_pack::{PackRoot, Provenance};
 use std::{
     env,
     fmt::Write as _,
     fs,
-    io::Read as _,
     path::{Path, PathBuf},
 };
-#[path = "src/manifest.rs"]
-mod catalog;
 #[path = "src/cjk_scripts.rs"]
 mod cjk_scripts;
 
 fn manifest(dir: &Path, path: &Path, wasm: bool, strict: bool) -> Result<String, String> {
     use cjk_scripts::*;
-    let explain = |e: std::io::Error| format!("{}: {e}", path.display());
-    let root = dir.canonicalize().map_err(explain)?;
-    let file = path.canonicalize().map_err(explain)?;
-    if !file.starts_with(&root) || !file.is_file() {
-        return Err("font manifest lies outside the configured directory".into());
-    }
-    let mut text = String::new();
-    fs::File::open(file).map_err(explain)?.take(4 * 1024 * 1024 + 1).read_to_string(&mut text).map_err(explain)?;
-    if text.len() > 4 * 1024 * 1024 {
-        return Err("font manifest exceeds 4 MiB".into());
-    }
+    let root = PackRoot::open(dir)?;
+    let path = path.canonicalize().map_err(|error| format!("{}: {error}", path.display()))?;
+    let text = root.file(&path)?.read_manifest(4 * 1024 * 1024)?;
     let mut code = String::new();
     let mut hans = false;
-    for row in catalog::faces(&text) {
+    for row in font_pack::faces(&text, Provenance::Required) {
         let record = row?;
         let tags = &record.scripts;
         if wasm
@@ -36,13 +26,10 @@ fn manifest(dir: &Path, path: &Path, wasm: bool, strict: bool) -> Result<String,
         {
             continue;
         }
-        let face = root.join(record.file).canonicalize().map_err(explain)?;
-        if !face.starts_with(&root) || !face.is_file() || face.to_str().is_none_or(|name| name.contains(['\r', '\n'])) {
-            return Err(format!("invalid font path {:?}", record.file));
-        }
-        println!("cargo::rerun-if-changed={}", face.display());
+        let asset = root.file(Path::new(record.file))?;
+        println!("cargo::rerun-if-changed={}", asset.path.display());
         if tags.iter().any(|tag| is_cjk_script(tag)) {
-            match cjk_size_decision(record.family, face.metadata().map_err(explain)?.len(), wasm, strict) {
+            match cjk_size_decision(record.family, asset.size, wasm, strict) {
                 CjkSizeDecision::Skip => continue,
                 CjkSizeDecision::Reject => return Err(format!("{} exceeds its allowed CJK size", record.file)),
                 CjkSizeDecision::Embed => {}
@@ -52,7 +39,12 @@ fn manifest(dir: &Path, path: &Path, wasm: bool, strict: bool) -> Result<String,
         let _ = writeln!(
             code,
             "EmbeddedFace {{ family: {:?}, style: {:?}, scripts: &{:?}, bytes: include_bytes!({:?}), index: {}, role: {:?} }},",
-            record.family, record.style, tags, face, record.index, record.role
+            record.family,
+            record.style,
+            tags,
+            asset.path,
+            record.index.unwrap_or(0),
+            record.role
         );
     }
     if strict && !hans {
@@ -68,13 +60,15 @@ fn fonts(root: &Path, required: bool) -> Result<String, String> {
             continue;
         }
         let path = root.join("fonts").join(filename);
-        println!("cargo::rerun-if-changed={}", path.display());
+        if let Some(path) = path.to_str().filter(|name| !name.contains(['\r', '\n'])) {
+            println!("cargo::rerun-if-changed={path}");
+        }
         if extra && !required && !path.exists() {
             continue;
         }
         match manifest(root, &path, wasm, extra && required) {
             Ok(text) => rows.push_str(&text),
-            Err(e) if extra && !required => println!("cargo::warning=omitting optional fonts: {e}"),
+            Err(e) if extra && !required => println!("cargo::warning=omitting optional fonts: {}", e.replace(['\r', '\n'], " ")),
             Err(e) => return Err(e),
         }
     }
@@ -92,7 +86,7 @@ fn main() {
     };
     let rows = input.unwrap_or_else(|e| {
         let severity = if required { "error" } else { "warning" };
-        println!("cargo::{severity}={e}");
+        println!("cargo::{severity}={}", e.replace(['\r', '\n'], " "));
         String::new()
     });
     let src = format!("pub static CRAFT_FONTS: &[EmbeddedFace] = &[\n{rows}];\n");

@@ -8,3 +8,7 @@ rust-version.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+office-formats.workspace = true
+skaf-slides-engine = { path = "../../engines/slides" }

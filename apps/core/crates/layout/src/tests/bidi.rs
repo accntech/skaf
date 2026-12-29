@@ -141,7 +141,7 @@ fn persian_context_keeps_latin_compounds_in_typing_order() {
         let levels = bidi_levels(&sentence, rtl);
         assert_eq!(levels[first - 1], u8::from(rtl), "{sentence}");
         let span = &levels[first..];
-        assert!(span[0] % 2 == 0 && span.iter().all(|n| n == &span[0]), "{sentence}: {span:?}");
+        assert!(span[0].is_multiple_of(2) && span.iter().all(|n| n == &span[0]), "{sentence}: {span:?}");
         let layout = Example::one(&sentence, rtl);
         let x: Vec<_> = tail.char_indices().map(|(i, _)| layout.glyph_left(i + first)).collect();
         rising(&x);

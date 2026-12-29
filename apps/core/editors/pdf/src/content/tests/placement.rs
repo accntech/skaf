@@ -111,7 +111,15 @@ fn invalid_image_shows_a_toast_without_starting_placement(cx: &mut TestAppContex
         assert!(!editor.content.loading);
         assert!(editor.content.draft.is_none());
         assert!(editor.dialog.is_none());
-        assert!(editor.toast.as_ref().unwrap().1.contains("selected image"));
+        assert!(
+            editor
+                .notices
+                .toast
+                .as_ref()
+                .unwrap()
+                .1
+                .contains("selected image")
+        );
     });
 
     let missing = dir.path().join("missing.png");
@@ -121,7 +129,7 @@ fn invalid_image_shows_a_toast_without_starting_placement(cx: &mut TestAppContex
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.toast.is_none());
+        assert!(editor.notices.toast.is_none());
         assert!(editor.dialog.is_some());
     });
 }
@@ -138,7 +146,12 @@ fn placed_image_stays_editable_without_an_artwork_inventory(cx: &mut TestAppCont
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let pdf = page_fixture(&format!("q\n{clips}Q"));
-            let id = e.session.open_new("Clipped.pdf", pdf).unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Clipped.pdf", pdf)
+                .unwrap();
             e.switch(Some(id), cx);
             e.stage_image(file.path(), w, cx).unwrap();
         });
@@ -380,8 +393,18 @@ fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut Test
     let neighbor = [240., 200., 340., 280.];
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let blank = e.session.create_blank(500., 580., 1).unwrap();
-            let id = e.session.open_new("Images.pdf", blank).unwrap();
+            let blank = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 580., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Images.pdf", blank)
+                .unwrap();
             e.switch(Some(id), cx);
             let mut png = std::io::Cursor::new(Vec::new());
             image::RgbImage::new(40, 30)
@@ -431,7 +454,7 @@ fn delete_key_removes_only_the_selected_image_and_undo_restores_it(cx: &mut Test
         assert_eq!(images.len(), 1);
         assert_eq!(images[0].rect, neighbor);
         assert!(e.dialog.is_none() && e.content.draft.is_none());
-        assert!(matches!(e.notice_action, Some(Command::Undo)));
+        assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
     });
 
     let undo = if cfg!(target_os = "macos") {

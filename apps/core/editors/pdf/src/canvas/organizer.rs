@@ -22,7 +22,7 @@ impl Editor {
             && self.dragging_page.is_some_and(|drag| {
                 drag.source == n || (on && self.selection.contains(&drag.source))
             });
-        let button = thumbnail::Thumbnail {
+        let button = Thumbnail {
             page: n,
             grid,
             aspect,
@@ -62,10 +62,10 @@ impl Editor {
                     if !this.selection.insert(n) && this.selection.len() > 1 {
                         this.selection.remove(&n);
                         if n == this.page()
-                            && let Some(id) = this.active
+                            && let Some(id) = this.pdf_active()
                             && let Some(&first) = this.selection.first()
                         {
-                            this.tabs.view_mut(id).page = first;
+                            this.workspace.primary.tabs.view_mut(id).page = first;
                         }
                     }
                 } else {
@@ -135,7 +135,7 @@ impl Editor {
             .and_then(|doc| doc.info.pages.get(page))
             .map_or(0.77, |info| info.width / info.height.max(1.));
         let height = (126. / aspect).min(175.);
-        let paper = page_drag::paper(
+        let paper = thumbnail_paper(
             size(px(height * aspect), px(height)),
             self.preview.image(page, false),
         );

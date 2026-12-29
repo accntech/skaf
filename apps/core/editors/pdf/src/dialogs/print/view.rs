@@ -5,22 +5,8 @@ mod preview;
 mod settings;
 use gpui_component::live_region::LiveRegion;
 
-pub(super) fn scrollbar(scroll: &ScrollHandle) -> Div {
-    use gpui_component::scroll::{Scrollbar, ScrollbarMode};
-    div().absolute().inset_0().child(
-        Scrollbar::vertical(scroll)
-            .mode(ScrollbarMode::Always)
-            .viewport_from_layout(),
-    )
-}
-
-fn printer_name(p: &Printer) -> String {
-    if p.description.is_empty() {
-        p.name.clone()
-    } else {
-        p.description.clone()
-    }
-}
+use desktop_shell::print::printer_name;
+pub(super) use desktop_shell::print::scrollbar;
 
 struct Controls<'a> {
     setup: &'a Setup,
@@ -286,7 +272,8 @@ impl Controls<'_> {
                 100.,
             ),
             plan::Field::Overlap => ("Overlap", "mm", 0., f64::MAX, 5.),
-            _ => unreachable!("Page and sheet ranges take text"),
+            plan::Field::Range => return self.field("Pages", self.setup.fields.input(field)),
+            plan::Field::Sheets => return self.field("Sheets", self.setup.fields.input(field)),
         };
         let field = self.setup.fields.input(field);
         let input = ::ui::NumberControl::new(field, label, unit)

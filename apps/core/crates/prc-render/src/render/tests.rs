@@ -176,7 +176,7 @@ fn a_mesh_fit_ignores_empty_box_corners() {
     let (dir, up) = ([0.0, 0.0, -1.0], [1.0, -1.0, 0.0]);
     let height = |c: Camera| match c.projection {
         Projection::Orthographic { height } => height,
-        Projection::Perspective { .. } => unreachable!(),
+        Projection::Perspective { .. } => panic!("Expected orthographic projection"),
     };
     let boxed = height(Camera::fit(&Bounds::of(&meshes).unwrap(), dir, up, false, 2.0).unwrap());
     let tight = height(Camera::fit_meshes(&meshes, dir, up, false, 2.0).unwrap());

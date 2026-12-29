@@ -236,12 +236,16 @@ impl Session {
         (left, page(&end).unwrap_or(left).max(left))
     }
     pub fn print_pdf(&self, v: &Value) -> Result<(Vec<u8>, PrintPlan), CmdError> {
-        self.render_job(v, true)
+        self.render_job(v, true, false)
+    }
+    /// Render for the desktop Save as PDF flow, with Word-compatible selection metrics.
+    pub fn print_pdf_with_word_metrics(&self, v: &Value) -> Result<(Vec<u8>, PrintPlan), CmdError> {
+        self.render_job(v, true, true)
     }
     pub fn print_job_pdf(&self, v: &Value) -> Result<(Vec<u8>, PrintPlan), CmdError> {
-        self.render_job(v, false)
+        self.render_job(v, false, false)
     }
-    fn render_job(&self, v: &Value, links: bool) -> Result<(Vec<u8>, PrintPlan), CmdError> {
+    fn render_job(&self, v: &Value, links: bool, word_line_metrics: bool) -> Result<(Vec<u8>, PrintPlan), CmdError> {
         validate(v)?;
         let mode = imposition(v)?;
         let options = crate::cmd::file::export_options(self, v);
@@ -252,6 +256,7 @@ impl Session {
         let size = dimensions(v, mode, &layout, &job)?;
         let mut config = PdfOptions {
             links,
+            word_line_metrics,
             paper: size,
             imposition: mode,
             numeral: options.numeral,

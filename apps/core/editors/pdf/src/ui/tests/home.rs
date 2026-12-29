@@ -22,9 +22,9 @@ fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
     };
     let (pdf, word) = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let pdf = e.active.unwrap();
+            let pdf = e.pdf_active().unwrap();
             e.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
-            (pdf, e.words.active.unwrap())
+            (pdf, e.active_word().unwrap())
         })
     });
     for (width, active) in [(1120., (None, Some(word))), (360., (Some(pdf), None))] {
@@ -59,7 +59,7 @@ fn home_returns_to_the_last_active_document(cx: &mut TestAppContext) {
         click(&mut view, "home-back");
         view.update(|_, cx| {
             let e = editor.read(cx);
-            assert_eq!((e.active, e.words.active), active);
+            assert_eq!((e.pdf_active(), e.active_word()), active);
         });
         assert!(view.debug_bounds("home-back").is_none());
     }
@@ -138,7 +138,9 @@ fn recent_menus_copy_and_remove_the_selected_path(cx: &mut TestAppContext) {
         choose(&mut view, "up enter");
         view.update(|_, cx| {
             let editor = editor.read(cx);
-            assert!(editor.active.is_none() && !editor.opening && editor.dialog.is_none());
+            assert!(
+                editor.pdf_active().is_none() && !editor.files.opening && editor.dialog.is_none()
+            );
             assert_eq!(editor.prefs.recent, expected);
             assert_eq!(Preferences::load().recent, expected);
         });
@@ -221,7 +223,7 @@ fn missing_recent_document_can_be_kept_retried_or_removed(cx: &mut TestAppContex
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
-        assert!(editor.active.is_some());
+        assert!(editor.pdf_active().is_some());
         assert_eq!(editor.prefs.recent, std::slice::from_ref(&keep));
         assert_eq!(Preferences::load().recent, [keep]);
     });
@@ -244,13 +246,13 @@ fn expiring_a_notice_does_not_clear_its_replacement(cx: &mut TestAppContext) {
         view.executor().advance_clock(Duration::from_millis(2100));
         view.run_until_parked();
         view.update(|_, cx| {
-            let toast = editor.read(cx).toast.as_ref().unwrap();
+            let toast = editor.read(cx).notices.toast.as_ref().unwrap();
             assert_eq!(toast.1, message);
         });
     }
     view.executor().advance_clock(Duration::from_secs(2));
     view.run_until_parked();
-    view.update(|_, cx| assert!(editor.read(cx).toast.is_none()));
+    view.update(|_, cx| assert!(editor.read(cx).notices.toast.is_none()));
 }
 
 #[gpui::test]
@@ -276,7 +278,7 @@ fn closing_a_notice_removes_its_message_and_action(cx: &mut TestAppContext) {
     view.simulate_click(close.center(), Modifiers::default());
     view.update(|w, cx| {
         let editor = editor.read(cx);
-        assert!(editor.toast.is_none() && editor.notice_action.is_none());
+        assert!(editor.notices.toast.is_none() && editor.notices.notice_action.is_none());
         w.draw(cx).clear(cx);
     });
     assert!(view.debug_bounds("toast-close").is_none());
@@ -319,12 +321,6 @@ fn empty_recents_opens_the_picker_and_accepts_dropped_files(cx: &mut TestAppCont
     assert!(!cx.did_prompt_for_paths());
 }
 
-fn assert_coming_soon_toast(editor: &Editor, format: crate::FileFormat) {
-    assert!(editor.dialog.is_none());
-    let (_, message) = editor.toast.as_ref().expect("availability notice");
-    assert!(message.starts_with(&format!("Skaf {} is coming soon.", format.name())));
-}
-
 #[gpui::test]
 fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAppContext) {
     use crate::{FileFormat, Form};
@@ -347,14 +343,16 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
         v.simulate_click(bounds.center(), Modifiers::default());
         draw(v);
     };
+    let windows = std::cell::Cell::new(1usize);
     let check = |v: &mut VisualTestContext, expected| {
+        v.run_until_parked();
         draw(v);
         if expected == FileFormat::Docs {
             assert!(v.debug_bounds("word-paper").is_some());
             v.update(|w, cx| {
                 editor.update(cx, |e, cx| {
                     assert!(e.dialog.is_none());
-                    assert!(!e.word().unwrap().session.dirty);
+                    assert!(!e.word().unwrap().session().dirty);
                     e.dispatch(Command::Home, w, cx);
                 })
             });
@@ -363,20 +361,20 @@ fn new_file_choices_work_from_home_the_picker_and_native_actions(cx: &mut TestAp
         }
         v.update(|_, cx| {
             let e = editor.read(cx);
-            assert!(e.session.docs().is_empty());
+            assert!(e.workspace.primary.session.docs().is_empty());
             if expected == FileFormat::Pdf {
                 assert!(matches!(
                     e.dialog.as_ref().map(|d| &d.form),
                     Some(Form::New(_))
                 ));
             } else {
-                assert_coming_soon_toast(e, expected);
+                assert!(e.dialog.is_none());
+                windows.set(windows.get() + 1);
+                assert_eq!(cx.windows().len(), windows.get());
             }
         });
         if expected == FileFormat::Pdf {
             v.simulate_keystrokes("escape");
-        } else {
-            v.update(|_, cx| editor.update(cx, |e, _| e.clear_notice()));
         }
         draw(v);
         v.update(|_, cx| assert!(editor.read(cx).dialog.is_none()));
@@ -430,6 +428,7 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
         (Startup::NewSheet, FileFormat::Sheets, "new excel"),
         (Startup::NewSlide, FileFormat::Slides, "new powerpoint"),
     ] {
+        let before = cx.update(|cx| cx.windows().len());
         let prefs = Preferences {
             startup,
             ..Default::default()
@@ -441,7 +440,7 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
             if format == FileFormat::Docs {
                 assert!(view.read(cx).word().is_some());
             } else {
-                assert_coming_soon_toast(view.read(cx), format);
+                assert!(view.read(cx).dialog.is_none());
             }
             Root::new(view, w, cx)
         });
@@ -451,7 +450,8 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
             assert!(view.debug_bounds("word-paper").is_some());
         } else {
             assert!(view.debug_bounds("dialog-card").is_none());
-            view.update(|_, cx| editor.as_ref().unwrap().update(cx, |e, _| e.clear_notice()));
+            view.run_until_parked();
+            view.update(|_, cx| assert_eq!(cx.windows().len(), before + 2));
         }
         view.update(|w, cx| w.draw(cx).clear(cx));
         view.dispatch_action(crate::Palette);
@@ -463,9 +463,13 @@ fn startup_and_search_use_the_same_editor_for_each_format(cx: &mut TestAppContex
         view.update(|w, cx| w.draw(cx).clear(cx));
         let editor = editor.unwrap();
         if format == FileFormat::Docs {
-            view.update(|_, cx| assert_eq!(editor.read(cx).words.tabs.len(), 2));
+            view.update(|_, cx| assert_eq!(editor.read(cx).workspace.secondary.len(), 2));
         } else {
-            view.update(|_, cx| assert_coming_soon_toast(editor.read(cx), format));
+            view.run_until_parked();
+            view.update(|_, cx| {
+                assert!(editor.read(cx).dialog.is_none());
+                assert_eq!(cx.windows().len(), before + 3);
+            });
         }
     }
 }
@@ -482,7 +486,6 @@ fn capture_home() -> anyhow::Result<()> {
         ("home-narrow", 320., 530., false),
         ("home-medium", 700., 530., false),
         ("new-file", 920., 680., false),
-        ("coming-soon", 840., 600., true),
     ] {
         let mut cx = gpui::HeadlessAppContext::with_platform(
             gpui_platform::current_text_system(),
@@ -506,7 +509,6 @@ fn capture_home() -> anyhow::Result<()> {
                     editor.dispatch(Command::Home, w, cx);
                 }
                 "new-file" => editor.dispatch(Command::Ask(crate::Form::NewFile), w, cx),
-                "coming-soon" => editor.dispatch(Command::New(crate::FileFormat::Sheets), w, cx),
                 _ => {}
             });
             cx.new(|cx| Root::new(view, w, cx))

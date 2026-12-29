@@ -106,7 +106,7 @@ impl Source {
                 Err(_) if count < table_size => return Ok(None),
                 Err(error) => return Err(Error::Encryption(error.to_string())),
             };
-            key.decrypt_blocks(head, CLEAR_HEADER);
+            key.decrypt_blocks(head, CLEAR_HEADER).map_err(|error| Error::Encryption(error.to_string()))?;
             Some((key, clear))
         } else {
             None
@@ -117,8 +117,8 @@ impl Source {
         let mut word = file.read(id).map_err(|e| Error::Container(e.to_string()))?;
         let mut table = file.read(table_id).map_err(|e| Error::Container(e.to_string()))?;
         if let Some((key, clear)) = key {
-            key.decrypt_blocks(&mut word, CLEAR_HEADER);
-            key.decrypt_blocks(&mut table, clear);
+            key.decrypt_blocks(&mut word, CLEAR_HEADER).map_err(|error| Error::Encryption(error.to_string()))?;
+            key.decrypt_blocks(&mut table, clear).map_err(|error| Error::Encryption(error.to_string()))?;
         }
         Ok(Some(Self { word, table, count, lengths, core: super::metadata::core(&file), contiguous: None }))
     }

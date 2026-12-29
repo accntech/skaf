@@ -209,11 +209,13 @@ pub(super) fn custom_ranges(value: &str, pages: usize) -> Result<Vec<(usize, usi
         let (from, to) = group.split_once('-').unwrap_or((group, group));
         let first = from.trim().parse::<usize>().ok();
         let last = to.trim().parse::<usize>().ok();
-        ensure!(
-            first == Some(next) && last.is_some_and(|end| (next..=pages).contains(&end)),
-            "Use consecutive ranges from page 1 through {pages}, without gaps or overlaps."
-        );
-        let last = last.expect("validated page range");
+        let last = last
+            .filter(|end| first == Some(next) && (next..=pages).contains(end))
+            .with_context(|| {
+                format!(
+                    "Use consecutive ranges from page 1 through {pages}, without gaps or overlaps."
+                )
+            })?;
         ranges.push((next, last));
         next = last.saturating_add(1);
     }

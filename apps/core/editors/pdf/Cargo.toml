@@ -10,6 +10,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+zeroize.workspace = true
 gpui.workspace = true
 gpui-component.workspace = true
 gpui-base.workspace = true
@@ -22,16 +23,18 @@ tempfile = "3"
 dirs = "7"
 skaf-pdf-engine.workspace = true
 skaf-search = { path = "../../crates/search" }
-rfd = "0.18.0"
+desktop-shell = { path = "../../crates/desktop-shell" }
 ui.workspace = true
 skaf-docs.workspace = true
 nucleo-matcher = "0.3.1"
-unicode-segmentation = "1"
+skaf-docs-ui = { path = "../docs-ui" }
+skaf-office-ui = { version = "0.1.0", path = "../office-ui" }
 
 [dev-dependencies]
 gpui_platform = { workspace = true, features = ["test-support"] }
 gpui = { workspace = true, features = ["bench-support", "test-support"] }
 qrcodegen = "1.8.0"
+skaf-docs-ui = { path = "../docs-ui", features = ["test-support"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6.2"

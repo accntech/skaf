@@ -25,7 +25,12 @@ impl EmbeddedFace {
     }
 
     pub fn has_script(&self, tag: &str) -> bool {
-        self.scripts.iter().any(|code| *code == tag || (code.starts_with(tag) && code.as_bytes().get(tag.len()) == Some(&b'-')))
+        font_pack::supports_script(self.scripts, tag)
+    }
+
+    pub fn covers(&self, character: char) -> bool {
+        use skrifa::{FontRef, MetadataProvider as _};
+        FontRef::from_index(self.bytes, self.index).is_ok_and(|font| font.charmap().map(character).is_some())
     }
 
     pub fn is_cjk(&self) -> bool {
@@ -59,6 +64,13 @@ impl EmbeddedFace {
 #[cfg(test)]
 mod tests {
     use super::EmbeddedFace;
+    #[test]
+    fn a_collection_slot_is_respected_during_coverage_checks() {
+        let inter = EmbeddedFace::new("Inter", "Regular", &["Latn"], font_pack::INTER_REGULAR);
+        assert!(inter.covers('A'));
+        assert!(!inter.with_index(1).covers('A'));
+    }
+
     #[test]
     fn collection_face_uses_script_boundaries_and_compound_style_names() {
         const FACE: EmbeddedFace = EmbeddedFace::new("Harbor", "Semi-Bold Italic", &["Hant-HK", "Latn"], &[]).with_index(7);

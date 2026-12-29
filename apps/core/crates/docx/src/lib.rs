@@ -1,7 +1,7 @@
 //! Skaf Docs boundary for WordprocessingML, XML and Office packages.
-//! Package codecs operate on their own data types. This crate owns the mapping
-//! to editor state and distinguishes a failed conversion from a blank document.
-use document::{Document, Source, cfb_guard, chart::ChartSpec};
+//! Package codecs use the shared document model and validate inputs before
+//! passing them to the editor.
+use document::{Document, Source, chart::ChartSpec};
 
 const ENTITY: &str = "skaf:docx-comment-kind/";
 const ENTITY_URI: &str = "{CE6994B0-6A32-4C9F-8C6B-6E91EDA988CE}";
@@ -44,7 +44,6 @@ mod transfer;
 mod watermark;
 mod word2003;
 
-use transfer::convert_ref;
 pub use transfer::{from_shared_model, to_shared_model};
 
 pub type ChunkImporter<'a> = &'a dyn Fn(&AltChunk<'_>) -> Option<Document>;
@@ -81,15 +80,9 @@ pub fn read_with_password(data: &[u8], password: Option<&str>) -> Result<Documen
 }
 
 pub fn read_with(data: &[u8], options: &ReadOptions<'_>) -> Result<Document, DocxError> {
-    cfb_guard::check(data).map_err(DocxError::Limit)?;
     // Zeroize decrypted bytes on every exit from the importer.
-    let plaintext;
-    let data = if ::office::is_encrypted(data) {
-        plaintext = zeroize::Zeroizing::new(decrypt(data, options.password)?);
-        plaintext.as_slice()
-    } else {
-        data
-    };
+    let plaintext = office::decrypt_if_encrypted(data, options.password)?.map(zeroize::Zeroizing::new);
+    let data = plaintext.as_ref().map_or(data, |bytes| bytes.as_slice());
     input::read_with_options(data, &options.content).ok_or_else(|| diagnostic::classify(data))
 }
 
@@ -125,9 +118,6 @@ pub fn read_xml(data: &[u8]) -> Result<Document, DocxError> {
 }
 
 pub fn is_encrypted(data: &[u8]) -> bool {
-    if cfb_guard::check(data).is_err() {
-        return false;
-    }
     ::office::is_encrypted(data)
 }
 
@@ -214,5 +204,6 @@ pub fn chart_xml(spec: &ChartSpec) -> Vec<u8> {
 /// Convert paper geometry and section formatting without synthesizing a
 /// document, a default style sheet and an empty paragraph for each import.
 pub fn to_shared_section(section: &document::SectionProps) -> Result<document_reader::SectionProps, DocxError> {
-    convert_ref(section)
+    transfer::validate_section(section)?;
+    Ok(section.clone())
 }

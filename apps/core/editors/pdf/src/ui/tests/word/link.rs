@@ -67,7 +67,7 @@ fn word_link_inserts_a_label_and_saves_its_destination(cx: &mut TestAppContext) 
     view.simulate_keystrokes("enter");
     draw(&mut view);
     assert!(view.debug_bounds("word-link-error").is_some());
-    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session.dirty));
+    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session().dirty));
     view.simulate_keystrokes("cmd-a");
     let url = "https://example.org/guide?a=1&b=2#menu";
     view.simulate_input(url);
@@ -79,7 +79,7 @@ fn word_link_inserts_a_label_and_saves_its_destination(cx: &mut TestAppContext) 
     click(&mut view, "word-web-link-0");
     assert_eq!(view.opened_url().as_deref(), Some(url));
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(linked_text(doc), [("Café guide", url)]);
         assert!(!doc.plain_text(StoryRef::Body).contains(url));
         let dir = tempfile::tempdir().unwrap();
@@ -96,12 +96,12 @@ fn word_link_uses_selected_text_and_can_relabel_in_one_edit(cx: &mut TestAppCont
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, _| {
-            let session = &mut e
-                .words
-                .tabs
-                .get_mut(&e.words.active.unwrap())
+            let session = e
+                .workspace
+                .secondary
+                .test_tab_mut(e.active_word().unwrap())
                 .unwrap()
-                .session;
+                .session_mut();
             session
                 .run("select.text", &serde_json::json!({"text":"First"}))
                 .unwrap();
@@ -122,9 +122,12 @@ fn word_link_uses_selected_text_and_can_relabel_in_one_edit(cx: &mut TestAppCont
         draw(&mut view);
         view.update(|w, cx| {
             editor.update(cx, |e, cx| {
-                assert_eq!(linked_text(&e.word().unwrap().session.doc), [(label, url)]);
+                assert_eq!(
+                    linked_text(&e.word().unwrap().session().doc),
+                    [(label, url)]
+                );
                 e.dispatch(Command::Undo, w, cx);
-                let session = &e.word().unwrap().session;
+                let session = e.word().unwrap().session();
                 assert_eq!(session.selected_text(), "First");
                 assert!(linked_text(&session.doc).is_empty());
             });
@@ -158,9 +161,13 @@ fn word_link_click_opens_only_the_web_destination(cx: &mut TestAppContext) {
     let paper = view.debug_bounds("word-paper").unwrap();
     let [start, end, blocked] = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let tab = e.words.tabs.get_mut(&e.words.active.unwrap()).unwrap();
-            let scale = tab.zoom_percent() / 75.;
-            let layout = tab.session.layout();
+            let tab = e
+                .workspace
+                .secondary
+                .test_tab_mut(e.active_word().unwrap())
+                .unwrap();
+            let scale = tab.viewport().zoom_percent() / 75.;
+            let layout = tab.session_mut().layout();
             [1, 9, 16].map(|off| {
                 let caret = layout.caret_on(&Pos::body(0, off), 0).unwrap();
                 paper.origin
@@ -181,11 +188,11 @@ fn word_link_click_opens_only_the_web_destination(cx: &mut TestAppContext) {
     view.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     draw(&mut view);
     assert_eq!(view.opened_url(), None);
-    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session.sel.is_collapsed()));
+    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session().sel.is_collapsed()));
     view.simulate_click(end, Modifiers::default());
     draw(&mut view);
     assert_eq!(view.opened_url().as_deref(), Some(url));
-    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session.dirty));
+    view.update(|_, cx| assert!(!editor.read(cx).word().unwrap().session().dirty));
 }
 
 #[track_caller]
@@ -223,7 +230,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
             })
             .unwrap();
             e.add_word(Default::default(), doc, w, cx);
-            e.word().unwrap().session.sel.clone()
+            e.word().unwrap().session().sel.clone()
         })
     });
     draw(&mut view);
@@ -232,7 +239,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     choose_link_action(&mut view, hit, "down down down enter");
     view.update(|_, cx| {
         assert_eq!(cx.read_from_clipboard().unwrap().text().unwrap(), url);
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert_eq!(session.sel, original_selection);
         assert!(!session.dirty);
     });
@@ -240,7 +247,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     choose_link_action(&mut view, hit, "up enter");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let doc = &e.word().unwrap().session.doc;
+            let doc = &e.word().unwrap().session().doc;
             assert_eq!(doc.plain_text(StoryRef::Body), text);
             assert_eq!(linked_text(doc), [("Café", url)]);
             let para = doc.body[0].as_para().unwrap();
@@ -248,7 +255,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
             assert_eq!(para.props_at(13).style, None);
             e.dispatch(Command::Undo, w, cx);
             assert_eq!(
-                linked_text(&e.word().unwrap().session.doc),
+                linked_text(&e.word().unwrap().session().doc),
                 [("Café", url), ("Ca", url), ("fé", url)]
             );
         })
@@ -258,7 +265,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     choose_link_action(&mut view, hit, "down down enter");
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.selected_text(),
+            editor.read(cx).word().unwrap().session().selected_text(),
             "Café"
         )
     });
@@ -267,7 +274,7 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     draw(&mut view);
     click(&mut view, "word-link-update");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(
             linked_text(doc),
             [("Café", url), ("Ca", updated), ("fé", updated)]
@@ -280,12 +287,12 @@ fn word_link_menu_targets_the_whole_clicked_link_and_keeps_unlinked_text(cx: &mu
     click(&mut view, "word-link-update");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let doc = &e.word().unwrap().session.doc;
+            let doc = &e.word().unwrap().session().doc;
             assert_eq!(doc.plain_text(StoryRef::Body), "Café and Guide!");
             assert_eq!(linked_text(doc), [("Café", url), ("Guide", updated)]);
             e.dispatch(Command::Undo, w, cx);
             assert_eq!(
-                e.word().unwrap().session.doc.plain_text(StoryRef::Body),
+                e.word().unwrap().session().doc.plain_text(StoryRef::Body),
                 text
             );
         });

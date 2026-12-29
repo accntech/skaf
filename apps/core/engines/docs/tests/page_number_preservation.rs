@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use std::sync::Arc;
 
 use document::para::{GroupChild, InlineObject};
@@ -191,7 +193,7 @@ fn only_an_existing_page_field_suppresses_numbering() {
     let mut view = session();
     let part = Margin::Header.create(&mut view, "Printed ");
     let paragraph = update_first(&mut view, part);
-    append_object(paragraph, InlineObject::FieldStart { instr: "PAGE".into(), locked: true, dirty: true });
+    append_object(paragraph, InlineObject::FieldStart { form: String::new(), instr: "PAGE".into(), locked: true, dirty: true });
     paragraph.insert_text(paragraph.len(), "9", &CharProps::default()).unwrap();
     append_object(paragraph, InlineObject::FieldEnd);
     let imported = view.doc.clone();
@@ -258,7 +260,7 @@ fn a_margin_finds_numbers_in_anchored_and_grouped_box_stories_after_two_exports(
             if matches!(placement, BoxPlacement::Grouped) {
                 let anchor = anchor(&mut view, margin_part, box_part);
                 *anchor = InlineObject::Group {
-                    children: vec![GroupChild { x: 0., y: 0., obj: anchor.clone() }],
+                    children: vec![GroupChild { x: 0., y: 0., obj: anchor.clone(), link: None }],
                     w: 100.,
                     h: 50.,
                     ch_w: 100.,
@@ -583,7 +585,7 @@ fn inspector_updates_and_moves_imported_labeled_page_numbers() {
     let footer = Margin::Footer.create(&mut view, "Page ");
     let para = update_first(&mut view, footer);
     para.props.align = Some(Align::Center);
-    append_object(para, InlineObject::FieldStart { instr: " PAGE \\* MERGEFORMAT ".into(), locked: false, dirty: false });
+    append_object(para, InlineObject::FieldStart { form: String::new(), instr: " PAGE \\* MERGEFORMAT ".into(), locked: false, dirty: false });
     para.insert_text(para.len(), "1", &CharProps::default()).unwrap();
     append_object(para, InlineObject::FieldEnd);
 

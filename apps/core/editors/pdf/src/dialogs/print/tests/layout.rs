@@ -6,8 +6,15 @@ fn letter_print_uses_full_size_with_a_letter_capable_printer(cx: &mut TestAppCon
     click(&mut view, "cancel");
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let bytes = editor.session.create_blank(792., 612., 1).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(792., 612., 1)
+                .unwrap();
             let id = editor
+                .workspace
+                .primary
                 .session
                 .open("Letter.pdf", None, bytes, None)
                 .unwrap();
@@ -274,8 +281,18 @@ fn print_range_is_remembered_for_the_same_pdf(cx: &mut TestAppContext) {
 
     let other = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let bytes = editor.session.create_blank(612., 792., 4).unwrap();
-            editor.session.open("Other.pdf", None, bytes, None).unwrap()
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 4)
+                .unwrap();
+            editor
+                .workspace
+                .primary
+                .session
+                .open("Other.pdf", None, bytes, None)
+                .unwrap()
         })
     });
     assert_eq!(reopen(&mut view, Some(other)).as_ref(), "1-4");

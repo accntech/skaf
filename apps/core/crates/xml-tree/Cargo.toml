@@ -10,5 +10,5 @@ description = "Resource-limited XML events, trees and serialization for Skaf Doc
 workspace = true
 
 [dependencies]
-quick-xml = "0.41"
+quick-xml = "0.42"
 thiserror = "2"

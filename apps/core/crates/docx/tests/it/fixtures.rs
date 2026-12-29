@@ -451,7 +451,10 @@ fn toc_complex_field_spanning_paragraphs() {
     let doc = read_body(&contents);
     let [first, next, end, target, footer] = paras(&doc).try_into().expect("five fixture paragraphs");
     assert_eq!(first.text, "\u{FFFC}Intro\t\u{FFFC}");
-    assert_eq!(first.objects, [InlineObject::FieldStart { instr: code.into(), locked: false, dirty: false }, field_result(pageref, "4", false)],);
+    assert_eq!(
+        first.objects,
+        [InlineObject::FieldStart { form: String::new(), instr: code.into(), locked: false, dirty: false }, field_result(pageref, "4", false)],
+    );
     assert_eq!(first.props_of_char(3).link.as_deref(), Some("#_ChapterA"));
     assert_eq!(first.props.style.as_deref(), Some("TOC1"));
     assert_eq!(next.text, "Specifications\t6");
@@ -2980,7 +2983,7 @@ fn includepicture_keeps_its_embedded_picture() {
         each_generation(open_fixture(&input), 1, |_, doc| {
             let objects = &doc.body[0].as_para().unwrap().objects;
             let [start, InlineObject::Image { media, .. }, end] = objects.as_slice() else { panic!("expected field with one embedded picture") };
-            assert_eq!(*start, InlineObject::FieldStart { instr: instruction.into(), locked, dirty: false });
+            assert_eq!(*start, InlineObject::FieldStart { form: String::new(), instr: instruction.into(), locked, dirty: false });
             assert_eq!(doc.media[media].as_slice(), raster);
             assert_eq!(*end, InlineObject::FieldEnd);
         });
@@ -5011,10 +5014,8 @@ fn written_band_sizes(style: &xml_tree::El) -> Vec<(&str, u32)> {
     style
         .children("w:tblPr")
         .flat_map(|props| props.elements())
-        .filter_map(|el| {
-            matches!(el.name.as_str(), "w:tblStyleRowBandSize" | "w:tblStyleColBandSize")
-                .then(|| (el.name.as_str(), el.attr_u32("w:val").expect("band size")))
-        })
+        .filter(|el| matches!(el.name.as_str(), "w:tblStyleRowBandSize" | "w:tblStyleColBandSize"))
+        .map(|el| (el.name.as_str(), el.attr_u32("w:val").expect("band size")))
         .collect()
 }
 

@@ -100,12 +100,12 @@ pub enum Placed {
     },
 }
 
-use TextDirection::{Down, Horizontal, Up};
+use TextDirection::{Down, DownLeftToRight, Horizontal, Up};
 
 /// Map a position within a writing frame to a page point.
 pub fn turn_point(direction: TextDirection, x: f32, y: f32, along: f32, across: f32) -> (f32, f32) {
     let (dx, dy) = match direction {
-        Down => (-across, along),
+        Down | DownLeftToRight => (-across, along),
         Up => (across, -along),
         Horizontal => (along, across),
     };
@@ -116,7 +116,7 @@ pub fn turn_point(direction: TextDirection, x: f32, y: f32, along: f32, across: 
 pub fn unturn_point(direction: TextDirection, x: f32, y: f32, px: f32, py: f32) -> (f32, f32) {
     let (dx, dy) = (px - x, py - y);
     match direction {
-        Down => (dy, -dx),
+        Down | DownLeftToRight => (dy, -dx),
         Up => (-dy, dx),
         Horizontal => (dx, dy),
     }
@@ -129,7 +129,7 @@ pub fn turn_rect(direction: TextDirection, x: f32, y: f32, local: Rect) -> Rect 
     match direction {
         Horizontal => Rect { x: left, y: top, ..local },
         Up => Rect::new(left, top - local.w, local.h, local.w),
-        Down => Rect::new(left - local.h, top, local.h, local.w),
+        Down | DownLeftToRight => Rect::new(left - local.h, top, local.h, local.w),
     }
 }
 

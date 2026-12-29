@@ -23,12 +23,12 @@ fn word_chart_picker_applies_grid_data_as_one_undoable_edit(cx: &mut TestAppCont
         view.update(|_, cx| {
             let tab = editor.read(cx).word().unwrap();
             assert!(
-                tab.session
+                tab.session()
                     .doc
                     .plain_text(StoryRef::Body)
                     .contains("Keep this text")
             );
-            let (_, object) = skaf_docs::object_selection(&tab.session).unwrap();
+            let (_, object) = skaf_docs::object_selection(tab.session()).unwrap();
             let InlineObject::Graphic { graphic, .. } = object else {
                 panic!("expected a chart");
             };
@@ -79,7 +79,7 @@ fn word_chart_gallery_inserts_editable_three_d_column(cx: &mut TestAppContext) {
     click(&mut view, "word-insert-chart-column3d");
     assert!(view.debug_bounds("word-chart-grid-value-0-0").is_some());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (_, InlineObject::Graphic { graphic, .. }) =
             skaf_docs::object_selection(session).unwrap()
         else {
@@ -96,9 +96,9 @@ fn word_chart_drag_resize_and_locks_work_on_the_canvas(cx: &mut TestAppContext) 
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let tab = editor.word_mut().unwrap();
-            tab.view.zoom = crate::Zoom::Scale(0.5);
-            tab.session
+            let tab = editor.test_word_mut().unwrap();
+            tab.viewport_mut().view.zoom = crate::Zoom::Scale(0.5);
+            tab.session_mut()
                 .run("insert.chart", &json!({"type": "column3d"}))
                 .unwrap();
             cx.notify();
@@ -108,13 +108,13 @@ fn word_chart_drag_resize_and_locks_work_on_the_canvas(cx: &mut TestAppContext) 
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let tab = editor.word_mut().unwrap();
-                let (pos, object) = skaf_docs::object_selection(&tab.session).unwrap();
+                let tab = editor.test_word_mut().unwrap();
+                let (pos, object) = skaf_docs::object_selection(tab.session()).unwrap();
                 let (width, height, _) = object.frame().unwrap();
                 let hit = tab
-                    .session
+                    .session_mut()
                     .layout()
-                    .object(&pos, tab.session.page_hint)
+                    .object(&pos, tab.session().page_hint)
                     .unwrap();
                 (width, height, hit.rect.x, hit.rect.y, hit.floating())
             })
@@ -168,7 +168,7 @@ fn word_chart_drag_resize_and_locks_work_on_the_canvas(cx: &mut TestAppContext) 
     assert_eq!(state(&mut view), before);
     click(&mut view, "accept");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (_, InlineObject::Graphic { graphic, .. }) =
             skaf_docs::object_selection(session).unwrap()
         else {
@@ -249,9 +249,9 @@ fn word_chart_worksheet_is_floating_and_cancel_is_non_destructive(cx: &mut TestA
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"column"}))
                 .unwrap();
             cx.notify();
@@ -299,8 +299,9 @@ fn word_chart_worksheet_is_floating_and_cancel_is_non_destructive(cx: &mut TestA
     draw(&mut view);
     let moved = view.debug_bounds("dialog-card").unwrap();
     assert_eq!(moved.origin, sheet.origin + delta);
-    let revision =
-        |v: &mut VisualTestContext| v.update(|_, cx| editor.read(cx).word().unwrap().session.rev());
+    let revision = |v: &mut VisualTestContext| {
+        v.update(|_, cx| editor.read(cx).word().unwrap().session().rev())
+    };
     let original = revision(&mut view);
     click(&mut view, "word-chart-grid-value-0-2");
     view.dispatch_action(SelectAll);
@@ -341,9 +342,9 @@ fn word_chart_worksheet_keeps_drafts_across_pages_and_blocks_background_edits(
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"column"}))
                 .unwrap();
             cx.notify();
@@ -371,7 +372,7 @@ fn word_chart_worksheet_keeps_drafts_across_pages_and_blocks_background_edits(
     click(&mut view, "accept");
     assert!(view.debug_bounds("word-chart-worksheet").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (_, InlineObject::Graphic { graphic, .. }) =
             skaf_docs::object_selection(session).unwrap()
         else {
@@ -394,9 +395,9 @@ fn word_chart_compact_worksheet_returns_to_properties(cx: &mut TestAppContext) {
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type": "column"}))
                 .unwrap();
             cx.notify();
@@ -481,9 +482,9 @@ fn word_chart_dialog_keeps_actions_visible_in_short_windows(cx: &mut TestAppCont
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"column"}))
                 .unwrap();
             editor.open_chart_worksheet(w, cx);
@@ -539,9 +540,9 @@ fn word_chart_pie_dialog_shows_only_relevant_guidance_and_applies_on_enter(
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"pie"}))
                 .unwrap();
             cx.notify();
@@ -563,7 +564,7 @@ fn word_chart_pie_dialog_shows_only_relevant_guidance_and_applies_on_enter(
     draw(&mut view);
     assert!(view.debug_bounds("dialog-card").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (_, InlineObject::Graphic { graphic, .. }) =
             skaf_docs::object_selection(session).unwrap()
         else {
@@ -582,9 +583,9 @@ fn word_chart_title_updates_live_preserves_spaces_and_undoes_as_one_edit(cx: &mu
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(
                     "insert.chart",
                     &json!({"type":"column", "title":"Original"}),
@@ -596,7 +597,7 @@ fn word_chart_title_updates_live_preserves_spaces_and_undoes_as_one_edit(cx: &mu
     draw(&mut view);
     let title = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let (_, InlineObject::Graphic { graphic, .. }) =
                 skaf_docs::object_selection(session).unwrap()
             else {
@@ -606,7 +607,7 @@ fn word_chart_title_updates_live_preserves_spaces_and_undoes_as_one_edit(cx: &mu
         })
     };
     let undo_depth = |v: &mut VisualTestContext| {
-        v.update(|_, cx| editor.read(cx).word().unwrap().session.undo_depth())
+        v.update(|_, cx| editor.read(cx).word().unwrap().session().undo_depth())
     };
     let initial_depth = undo_depth(&mut view);
     click(&mut view, "word-chart-title");
@@ -648,9 +649,9 @@ fn word_chart_type_menu_shows_all_previews_and_updates_the_trigger(cx: &mut Test
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"pie"}))
                 .unwrap();
             cx.notify();
@@ -722,9 +723,9 @@ fn word_chart_delete_row_preserves_other_rows_across_series_and_pages(cx: &mut T
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"column"}))
                 .unwrap();
             cx.notify();
@@ -733,7 +734,7 @@ fn word_chart_delete_row_preserves_other_rows_across_series_and_pages(cx: &mut T
     draw(&mut view);
     let selected = |v: &mut VisualTestContext| {
         v.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let (_, InlineObject::Graphic { graphic, .. }) =
                 skaf_docs::object_selection(session).unwrap()
             else {
@@ -796,9 +797,9 @@ fn word_chart_properties_follow_the_selected_frame(cx: &mut TestAppContext) {
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("insert.chart", &json!({"type":"column"}))
                 .unwrap();
             cx.notify();
@@ -831,7 +832,7 @@ fn word_chart_properties_follow_the_selected_frame(cx: &mut TestAppContext) {
     }
     view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             let (pos, _) = skaf_docs::object_selection(session).unwrap();
             let r = session.layout().object(&pos, 0).unwrap().rect;
             assert!(
@@ -849,7 +850,7 @@ fn word_chart_appearance_restores_theme_and_legend_position(cx: &mut TestAppCont
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let s = &mut e.word_mut().unwrap().session;
+            let s = e.test_word_mut().unwrap().session_mut();
             s.run("insert.chart", &json!({"type":"column"})).unwrap();
             s.run("chart.legend", &json!({"pos":"left"})).unwrap();
             cx.notify();
@@ -858,7 +859,7 @@ fn word_chart_appearance_restores_theme_and_legend_position(cx: &mut TestAppCont
     draw(&mut view);
     let model = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let s = &editor.read(cx).word().unwrap().session;
+            let s = editor.read(cx).word().unwrap().session();
             let (_, InlineObject::Graphic { graphic, .. }) =
                 skaf_docs::object_selection(s).unwrap()
             else {

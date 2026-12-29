@@ -1,4 +1,7 @@
 //! Integration checks grouped by the format or editing contract they exercise.
+
+#![cfg(test)]
+
 mod comment_anchors;
 mod comment_ids;
 mod content_controls;

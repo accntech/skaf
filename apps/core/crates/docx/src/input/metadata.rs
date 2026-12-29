@@ -138,34 +138,6 @@ pub(super) fn fit_state(part: &str, xml: &[u8]) -> Option<FitState> {
     serde_json::from_str(content.text().as_ref()).ok()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn preserves_unknown_extensions_for_the_full_reader() {
-        let custom = format!(
-            r#"<Properties xmlns="{CUSTOM_NS}" xmlns:vt="{VARIANT_NS}" xmlns:ext="urn:example:odf">
-                <property fmtid="{FORMAT_ID}" pid="2" name="Field" ext:odfUserField="true"><vt:lpwstr>Value</vt:lpwstr></property>
-            </Properties>"#
-        );
-        assert!(custom_properties(custom.as_bytes()).is_none());
-        let unknown_variant = custom.replace("<vt:lpwstr>", "<ext:lpwstr>").replace("</vt:lpwstr>", "</ext:lpwstr>");
-        assert!(custom_properties(unknown_variant.replace(r#" ext:odfUserField="true""#, "").as_bytes()).is_none());
-    }
-
-    #[test]
-    fn reads_the_legacy_fit_alias_and_rejects_dtds() {
-        let expected = FitState { cum_delta: 2.5, cum_space: 0.91, ..Default::default() };
-        let json = xml_tree::esc(&serde_json::to_string(&expected).unwrap());
-        let text = format!(r#"<{LEGACY_FIT_ROOT} kind="{LEGACY_FIT_KIND}"><fitState>{json}</fitState></{LEGACY_FIT_ROOT}>"#);
-        assert_eq!(fit_state(LEGACY_FIT_PART, text.as_bytes()), Some(expected));
-        assert!(fit_state(FIT, text.as_bytes()).is_none());
-        let dtd = format!(r#"<!DOCTYPE {LEGACY_FIT_ROOT}>{text}"#);
-        assert!(fit_state(LEGACY_FIT_PART, dtd.as_bytes()).is_none());
-    }
-}
-
 pub(super) const BIB_ITEM: &str = "customXml/item1.xml";
 
 // A custom XML store may contain bibliographic fields the model doesn't know.
@@ -238,4 +210,32 @@ pub(crate) fn property_vector(el: &El) -> Option<String> {
     }
     out.close();
     (count == size).then(|| out.finish())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_unknown_extensions_for_the_full_reader() {
+        let custom = format!(
+            r#"<Properties xmlns="{CUSTOM_NS}" xmlns:vt="{VARIANT_NS}" xmlns:ext="urn:example:odf">
+                <property fmtid="{FORMAT_ID}" pid="2" name="Field" ext:odfUserField="true"><vt:lpwstr>Value</vt:lpwstr></property>
+            </Properties>"#
+        );
+        assert!(custom_properties(custom.as_bytes()).is_none());
+        let unknown_variant = custom.replace("<vt:lpwstr>", "<ext:lpwstr>").replace("</vt:lpwstr>", "</ext:lpwstr>");
+        assert!(custom_properties(unknown_variant.replace(r#" ext:odfUserField="true""#, "").as_bytes()).is_none());
+    }
+
+    #[test]
+    fn reads_the_legacy_fit_alias_and_rejects_dtds() {
+        let expected = FitState { cum_delta: 2.5, cum_space: 0.91, ..Default::default() };
+        let json = xml_tree::esc(&serde_json::to_string(&expected).unwrap());
+        let text = format!(r#"<{LEGACY_FIT_ROOT} kind="{LEGACY_FIT_KIND}"><fitState>{json}</fitState></{LEGACY_FIT_ROOT}>"#);
+        assert_eq!(fit_state(LEGACY_FIT_PART, text.as_bytes()), Some(expected));
+        assert!(fit_state(FIT, text.as_bytes()).is_none());
+        let dtd = format!(r#"<!DOCTYPE {LEGACY_FIT_ROOT}>{text}"#);
+        assert!(fit_state(LEGACY_FIT_PART, dtd.as_bytes()).is_none());
+    }
 }

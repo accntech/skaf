@@ -433,7 +433,7 @@ impl ScriptSession {
         let (sender, jobs) = mpsc::sync_channel::<WorkerJob>(1);
         std::thread::Builder::new()
             .name("skaf-document-js".into())
-            .stack_size(crate::run::DOCUMENT_WORKER_STACK)
+            .stack_size(crate::SCRIPT_STACK)
             .spawn(move || {
                 let _reserved = (permit, lifetime);
                 let mut realm = Realm::new();

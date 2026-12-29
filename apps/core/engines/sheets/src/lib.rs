@@ -1,0 +1,74 @@
+//! Inspect worksheets and edit literal cell values in Excel XML workbooks.
+
+use formats::sheet::{self, Pick};
+
+mod new;
+pub use new::new_workbook;
+
+mod editing;
+pub use editing::session::{CellEdit, CellInfo, CellState, WorkbookSession};
+pub use editing::{CellKind, CellValue, GridCell, WorkbookEditor};
+
+const MAX_WORKBOOK_BYTES: usize = 256 << 20;
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("The workbook exceeds 256 MiB.")]
+    TooLarge,
+    #[error("Cannot read the workbook. {0}")]
+    Read(String),
+    #[error("No worksheet at index {0}.")]
+    SheetIndex(usize),
+    #[error("This format does not support native workbook editing.")]
+    UnsupportedEdit,
+    #[error("Cannot edit the workbook. {0}")]
+    Edit(&'static str),
+    #[error(transparent)]
+    Package(#[from] opc::Error),
+}
+
+#[derive(Debug)]
+pub struct Workbook<'a> {
+    bytes: &'a [u8],
+    names: Vec<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Worksheet {
+    pub name: String,
+    /// Populated rows in source order. Interior column gaps are empty
+    /// strings. Entirely blank rows are omitted.
+    pub rows: Vec<Vec<String>>,
+    /// Absolute zero-based position of each populated row.
+    pub row_indices: Vec<u32>,
+}
+
+impl<'a> Workbook<'a> {
+    pub fn open(bytes: &'a [u8]) -> Result<Self, Error> {
+        if bytes.len() > MAX_WORKBOOK_BYTES {
+            return Err(Error::TooLarge);
+        }
+        let names = sheet::sheet_names(bytes).map_err(Error::Read)?;
+        Ok(Self { bytes, names })
+    }
+
+    pub fn sheet_names(&self) -> &[String] {
+        &self.names
+    }
+
+    /// Load one worksheet by zero-based index, using cached formula values.
+    pub fn read_sheet(&self, index: usize) -> Result<Worksheet, Error> {
+        let name = self.names.get(index).ok_or(Error::SheetIndex(index))?;
+        let (_, rows) =
+            sheet::read_numbered_rows(self.bytes, Pick::Index(index)).map_err(Error::Read)?;
+        let (row_indices, rows) = rows.into_iter().unzip();
+        Ok(Worksheet {
+            row_indices,
+            name: name.clone(),
+            rows,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

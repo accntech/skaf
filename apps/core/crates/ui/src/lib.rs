@@ -19,6 +19,7 @@ mod icons;
 pub mod inspector;
 pub mod motion;
 mod number;
+mod page_wheel;
 mod raster;
 mod scroll;
 pub mod surface;
@@ -43,6 +44,7 @@ pub use gpui_component::{
 };
 pub use icons::{RECTANGLE_TOOL, SolarIcons};
 pub use number::NumberControl;
+pub use page_wheel::PageWheel;
 pub use raster::{raster, raster_bgra};
 pub use scroll::{ScrollArea, ScrollMotion, smooth_scroll, smooth_scroll_with};
 pub use theme::{Colors, palette};

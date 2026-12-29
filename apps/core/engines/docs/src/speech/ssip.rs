@@ -188,13 +188,16 @@ enum Started {
 }
 
 /// Own the child through launch, polling and cancellation.
-struct StartingServer(Option<Child>);
+struct StartingServer {
+    child: Child,
+    exited: bool,
+}
 
 impl Drop for StartingServer {
     fn drop(&mut self) {
-        if let Some(mut child) = self.0.take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if !self.exited {
+            let _ = self.child.kill();
+            let _ = self.child.wait();
         }
     }
 }
@@ -206,11 +209,11 @@ fn start_server(command: &mut Command, deadline: Instant, stop: &dyn Fn() -> boo
         Err(err) if err.kind() == ErrorKind::NotFound => return Started::Missing,
         Err(err) => return Started::Failed(err),
     };
-    let mut owned = StartingServer(Some(child));
-    while let Some(child) = owned.0.as_mut() {
-        match child.try_wait() {
+    let mut owned = StartingServer { child, exited: false };
+    loop {
+        match owned.child.try_wait() {
             Ok(Some(status)) => {
-                owned.0 = None;
+                owned.exited = true;
                 return Started::Exited(status.success());
             }
             Err(err) => return Started::Failed(err),
@@ -225,7 +228,6 @@ fn start_server(command: &mut Command, deadline: Instant, stop: &dyn Fn() -> boo
         }
         std::thread::sleep(POLL.min(remaining));
     }
-    unreachable!("the process handle stays active until its exit is observed")
 }
 
 fn is_local(name: &str) -> bool {

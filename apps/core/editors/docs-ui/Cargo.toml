@@ -1,0 +1,39 @@
+[package]
+name = "skaf-docs-ui"
+description = "Skaf Docs desktop components"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+gpui.workspace = true
+gpui-base.workspace = true
+gpui-component.workspace = true
+ui.workspace = true
+nucleo-matcher = "0.3.1"
+unicode-segmentation = "1"
+desktop-shell = { version = "0.1.0", path = "../../crates/desktop-shell" }
+skaf-docs.workspace = true
+anyhow = "1"
+serde_json = "1"
+dirs = "7"
+async-channel.workspace = true
+tempfile = "3"
+serde = { version = "1", features = ["derive"] }
+platform = { version = "0.1.0", path = "../../crates/platform" }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+
+[features]
+test-support = ["gpui/test-support"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSPasteboard"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["NSArray", "NSData", "NSString", "NSURL"] }

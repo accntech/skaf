@@ -1,5 +1,8 @@
 //! Round-trip checks use an in-memory package so each test controls the original
 //! contents and can inspect every exported relationship before reopening it.
+
+#![cfg(test)]
+
 use document::Document;
 use std::collections::BTreeMap;
 

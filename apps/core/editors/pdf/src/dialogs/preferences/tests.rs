@@ -1,5 +1,6 @@
 use super::{Editor, Form, Preferences, Root};
 use gpui::{AppContext as _, Entity, VisualTestContext, px, size};
+use skaf_docs_ui::extensions::WordEditorExt;
 use std::{sync::Arc, time::Duration};
 
 fn workspace(cx: &mut gpui::TestAppContext) -> (Entity<Editor>, VisualTestContext) {
@@ -38,10 +39,10 @@ fn autocorrect_setting_applies_to_open_and_new_docs(cx: &mut gpui::TestAppContex
     };
     let assert_tabs = |view: &mut VisualTestContext, count, enabled| {
         view.update(|_, cx| {
-            let tabs = &editor.read(cx).words.tabs;
+            let tabs = &editor.read(cx).workspace.secondary;
             assert_eq!(tabs.len(), count);
-            for tab in tabs.values() {
-                let options = &tab.session.prefs.autocorrect;
+            for (_, tab) in tabs.iter() {
+                let options = &tab.session().prefs.autocorrect;
                 assert_eq!(options.replace_text, enabled);
                 assert_eq!(options.bullets, enabled);
                 assert_eq!(options.numbering, enabled);
@@ -100,7 +101,7 @@ fn about_opens_settings_and_reuses_the_current_draft(cx: &mut gpui::TestAppConte
         view.update(|w, cx| {
             w.draw(cx).clear(cx);
             let dialog = editor.read(cx).dialog.as_ref().unwrap();
-            let setup = dialog.settings.as_ref().unwrap();
+            let setup = dialog.body.settings().unwrap();
             assert_eq!(setup.section, super::About);
             assert!(setup.nav_focus.is_focused(w));
         });
@@ -122,7 +123,7 @@ fn about_opens_settings_and_reuses_the_current_draft(cx: &mut gpui::TestAppConte
     view.update(|w, cx| {
         w.draw(cx).clear(cx);
         let dialog = editor.read(cx).dialog.as_ref().unwrap();
-        let dpi = dialog.settings.as_ref().unwrap().dpi.clone();
+        let dpi = dialog.body.settings().unwrap().dpi.clone();
         dpi.update(cx, |input, cx| {
             input.set_value("0", w, cx);
             input.focus(w, cx);
@@ -135,7 +136,7 @@ fn about_opens_settings_and_reuses_the_current_draft(cx: &mut gpui::TestAppConte
     click(&mut view, "section-Saving");
     view.update(|_, cx| {
         let dialog = editor.read(cx).dialog.as_ref().unwrap();
-        assert_eq!(dialog.settings.as_ref().unwrap().dpi.read(cx).value(), "0");
+        assert_eq!(dialog.body.settings().unwrap().dpi.read(cx).value(), "0");
     });
 }
 
@@ -165,8 +166,8 @@ fn settings_controls_use_contours_and_save_valid_changes(cx: &mut gpui::TestAppC
             .dialog
             .as_ref()
             .unwrap()
-            .settings
-            .as_ref()
+            .body
+            .settings()
             .unwrap();
         (setup.dpi.clone(), setup.canvas.clone())
     });
@@ -197,8 +198,8 @@ fn settings_controls_use_contours_and_save_valid_changes(cx: &mut gpui::TestAppC
             .dialog
             .as_ref()
             .unwrap()
-            .settings
-            .as_ref()
+            .body
+            .settings()
             .unwrap();
         assert_eq!(setup.section, super::Appearance);
     });
@@ -222,8 +223,8 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
             .dialog
             .as_ref()
             .unwrap()
-            .settings
-            .as_ref()
+            .body
+            .settings()
             .unwrap()
             .dpi
             .clone();
@@ -249,7 +250,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
     view.update(|_, cx| {
         let e = editor.read(cx);
         let d = e.dialog.as_ref().unwrap();
-        assert!(d.error.is_none() && d.settings.as_ref().unwrap().pending.is_some());
+        assert!(d.error.is_none() && d.body.settings().unwrap().pending.is_some());
         assert_eq!(e.prefs.saving.dpi, before);
     });
     view.executor().advance_clock(Duration::from_millis(2));
@@ -260,7 +261,7 @@ fn delayed_settings_write_is_published_only_after_a_successful_retry(
     view.update(|_, cx| {
         let e = editor.read(cx);
         let d = e.dialog.as_ref().unwrap();
-        assert!(d.error.is_some() && d.settings.as_ref().unwrap().pending.is_none());
+        assert!(d.error.is_some() && d.body.settings().unwrap().pending.is_none());
         assert_eq!(e.prefs.saving.dpi, before);
         assert_eq!(dpi.read(cx).value().as_str(), "300");
     });

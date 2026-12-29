@@ -1,6 +1,6 @@
 //! Allocate bounded Type 3 subsets for words outside WinAnsi. Layout
 //! records each word's encoding in its original position, including gaps.
-use crate::{EmbeddedFace, GlyphOutline, craft_glyph, face_has, fits_win_ansi, win_ansi_char};
+use crate::{EmbeddedFace, GlyphOutline, craft_glyph, fits_win_ansi, win_ansi_char};
 use craft_pdf::cos::ObjRef;
 use std::collections::HashMap;
 
@@ -44,7 +44,7 @@ impl Coverage {
         {
             self.lookups += 1;
         }
-        let covered = face_has(face.bytes, ch);
+        let covered = face.covers(ch);
         if self.cache.len() < MAX_PLAN_GLYPHS * 32 {
             self.cache.insert(key, covered);
         }
@@ -173,7 +173,7 @@ mod tests {
         let first = (0..50).map(|_| choose_face(&faces, "日本語", &mut coverage)).last().flatten();
         assert!(first.is_some());
         assert!(coverage.lookups <= faces.len() * 3, "{} lookups for 3 characters", coverage.lookups);
-        assert_eq!(coverage.has(0, face, '日'), face_has(face.bytes, '日'));
+        assert_eq!(coverage.has(0, face, '日'), face.covers('日'));
     }
 
     /// A page's vocabulary: German umlauts are WinAnsi, and a character no bundled face has

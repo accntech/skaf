@@ -4,59 +4,8 @@ use super::*;
 use crate::{navigation::TabInfo, word::Action};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 
-pub(crate) const HEIGHT: f32 = 34.;
+pub(crate) use desktop_shell::controls::DOCUMENT_STRIP_HEIGHT as HEIGHT;
 const MENU_WIDTH: f32 = 26.;
-const FADE_WIDTH: f32 = 16.;
-
-#[derive(Default)]
-pub(crate) struct DocumentStrip {
-    pub(crate) pinned: std::collections::HashSet<OpenDocument>,
-    scroll: ScrollHandle,
-    pin_scroll: ScrollHandle,
-    overflow: Rc<Cell<bool>>,
-    pub(crate) last_layout: Option<(usize, Pixels, usize)>,
-}
-
-impl DocumentStrip {
-    fn edges(&self, reserved: Pixels, hidden_pins: bool, color: Rgba) -> impl IntoElement + use<> {
-        let scroll = self.scroll.clone();
-        let overflow = self.overflow.clone();
-        // Paint after the viewport so both fades track the current scroll position
-        // without intercepting pointer events on the tabs beneath them.
-        canvas(
-            move |_, window, _| {
-                let limit = scroll.max_offset().x;
-                // Compare with the full strip so the button can't cause its own overflow.
-                let needed = hidden_pins || limit > reserved;
-                if overflow.replace(needed) != needed {
-                    window.request_animation_frame();
-                }
-                (scroll.bounds(), -scroll.offset().x, limit)
-            },
-            move |_, (bounds, left, limit), window, _| {
-                let width = px(FADE_WIDTH).min(bounds.size.width * 0.5);
-                for (distance, x, angle) in [
-                    (left, bounds.left(), 90.),
-                    (limit - left, bounds.right() - width, 270.),
-                ] {
-                    if distance > px(0.) && width > px(0.) {
-                        let strength = (distance / width).min(1.);
-                        let fade = linear_gradient(
-                            angle,
-                            linear_color_stop(color.opacity(strength), 0.),
-                            linear_color_stop(color.opacity(0.), 1.),
-                        );
-                        let area =
-                            Bounds::new(point(x, bounds.top()), size(width, bounds.size.height));
-                        window.paint_quad(fill(area, fade));
-                    }
-                }
-            },
-        )
-        .absolute()
-        .inset_0()
-    }
-}
 
 impl OpenDocument {
     pub(super) fn controls(
@@ -135,7 +84,7 @@ impl Editor {
                         .on_click(move |_, w, cx| {
                             _ = editor.update(cx, |editor, cx| {
                                 // The current tab may have been scrolled out of view too.
-                                editor.document_strip.last_layout = None;
+                                editor.workspace.strip.last_layout = None;
                                 editor.dispatch(command.clone(), w, cx);
                                 cx.notify();
                             });
@@ -161,8 +110,8 @@ impl Editor {
 
     pub(crate) fn document_strip(&mut self, width: Pixels, cx: &Context<Self>) -> Div {
         let c = self.colors();
-        let scroll = &self.document_strip.scroll;
-        let show_menu = self.document_strip.overflow.get();
+        let scroll = &self.workspace.strip.scroll;
+        let show_menu = self.workspace.strip.overflow.get();
         let reserved = if show_menu { px(MENU_WIDTH) } else { px(0.) };
         let mut tabs = self.ordered_tabs();
         let tab_count = tabs.len();
@@ -178,7 +127,7 @@ impl Editor {
         let active = tabs.iter().position(|tab| tab.id.active(self));
         let reveal = active.filter(|&index| {
             let layout = (index, viewport, tab_count);
-            self.document_strip.last_layout.replace(layout) != Some(layout)
+            self.workspace.strip.last_layout.replace(layout) != Some(layout)
         });
 
         let render = |(index, info): (usize, TabInfo)| {
@@ -201,7 +150,7 @@ impl Editor {
             let select = select
                 .without_pressed_fill()
                 .reveal_on_focus(if pinned {
-                    &self.document_strip.pin_scroll
+                    &self.workspace.strip.pin_scroll
                 } else {
                     scroll
                 })
@@ -240,7 +189,7 @@ impl Editor {
         };
         let regular = tabs.split_off(pins);
         let pinned_strip = (pins > 0).then(|| {
-            let handle = &self.document_strip.pin_scroll;
+            let handle = &self.workspace.strip.pin_scroll;
             let lane = row()
                 .id("pinned-tabs")
                 .debug_selector(|| "pinned-tabs".into())
@@ -264,10 +213,12 @@ impl Editor {
             .overflow_x_scroll()
             .track_scroll(scroll)
             .children((pins..).zip(regular).map(render));
-        let strip = ::ui::smooth_scroll_with(strip, scroll)
-            .when_some(reveal.and_then(|i| i.checked_sub(pins)), |strip, index| {
-                strip.reveal_horizontal_item(index, px(FADE_WIDTH))
-            });
+        let strip = ::ui::smooth_scroll_with(strip, scroll).when_some(
+            reveal.and_then(|i| i.checked_sub(pins)),
+            |strip, index| {
+                strip.reveal_horizontal_item(index, px(desktop_shell::documents::FADE_WIDTH))
+            },
+        );
         row()
             .h(px(HEIGHT))
             .flex_none()
@@ -278,7 +229,7 @@ impl Editor {
             .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
             .children(pinned_strip)
             .child(strip)
-            .child(self.document_strip.edges(reserved, pins > slots, c.soft))
+            .child(self.workspace.strip.edges(reserved, pins > slots, c.soft))
             .when(show_menu, |strip| {
                 strip.child(
                     row()

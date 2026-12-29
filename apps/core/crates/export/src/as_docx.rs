@@ -22,13 +22,13 @@ pub(crate) fn hex(rgb: [f64; 3]) -> Option<String> {
     let [r, g, b] = rgb8(rgb);
     (r | g | b != 0).then(|| format!("{r:02X}{g:02X}{b:02X}"))
 }
-pub fn docx(pages: &[Page], title: &str) -> Vec<u8> {
+pub fn docx(pages: &[Page], title: &str) -> Result<Vec<u8>, docx::DocxError> {
     docx_with_language(pages, title, None)
 }
-pub fn docx_with_language(pages: &[Page], title: &str, language: Option<&str>) -> Vec<u8> {
+pub fn docx_with_language(pages: &[Page], title: &str, language: Option<&str>) -> Result<Vec<u8>, docx::DocxError> {
     let settings = as_word::Meta { title, language, font: "Arial" };
     let document = as_word::word_doc(pages, &settings);
-    docx::write_pdf_conversion(document).unwrap_or_default()
+    docx::write_pdf_conversion(document)
 }
 #[cfg(test)]
 pub(crate) use crate::MAX_MEDIA;

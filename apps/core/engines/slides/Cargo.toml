@@ -1,0 +1,19 @@
+[package]
+name = "skaf-slides-engine"
+description = "Headless presentation inspection and editing for Skaf Slides"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+archive = { path = "../../crates/archive" }
+export = { version = "0.1.0", path = "../../crates/export" }
+opc = { path = "../../crates/opc" }
+thiserror.workspace = true
+units = { version = "0.1.0", path = "../../crates/units", features = ["image"] }
+xml-tree = { path = "../../crates/xml-tree" }

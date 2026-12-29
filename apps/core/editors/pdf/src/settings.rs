@@ -2,40 +2,75 @@
 //! becomes the document's save destination or clears its unsaved state.
 use super::*;
 use crate::preferences::Startup;
-use std::{fs, io::Write};
+use desktop_shell::recovery::{Format, Pending};
+use std::fs;
 use tempfile::TempPath;
 
 #[derive(Default)]
 pub(crate) struct Recovery {
     timer: Option<Task<()>>,
-    copies: HashMap<DocId, (u64, TempPath)>,
+    copies: HashMap<OpenDocument, ((u64, u64), TempPath)>,
+}
+
+enum Snapshot {
+    Pdf(skaf_pdf_engine::RecoverySnapshot),
+    Word(Box<skaf_docs::WordRecovery>),
 }
 
 impl Recovery {
+    fn configured_folder() -> Option<PathBuf> {
+        Some(Preferences::config_dir()?.join("skaf/recovery"))
+    }
+
     pub fn folder() -> Result<PathBuf> {
-        let path = Preferences::config_dir()
-            .context("Missing settings directory")?
-            .join("skaf/recovery");
+        let path = Self::configured_folder().context("Missing settings directory")?;
         fs::create_dir_all(&path)?;
         Ok(path)
     }
 
-    pub fn remove(&mut self, id: DocId) {
+    pub(super) fn remove(&mut self, id: OpenDocument) {
         self.copies.remove(&id);
     }
 
-    fn write(snapshot: skaf_pdf_engine::RecoverySnapshot, folder: PathBuf) -> Result<TempPath> {
-        let mut file = tempfile::Builder::new()
-            .prefix("Recovered-")
-            .suffix(".pdf")
-            .tempfile_in(folder)?;
-        file.write_all(&snapshot.bytes)?;
-        file.as_file().sync_all()?;
-        Ok(file.into_temp_path())
+    fn write(snapshot: Snapshot, folder: PathBuf) -> Result<Pending> {
+        match snapshot {
+            Snapshot::Pdf(pdf) => Pending::write(&folder, Format::Pdf, &pdf.bytes),
+            Snapshot::Word(word) => Pending::write(&folder, Format::Docx, &word.into_bytes()?),
+        }
     }
 }
 
 impl Editor {
+    fn recovery_revision(&self, id: OpenDocument) -> Option<(u64, u64)> {
+        match id {
+            OpenDocument::Pdf(id) => self
+                .workspace
+                .primary
+                .session
+                .get(id)
+                .filter(|doc| doc.dirty)
+                .map(|doc| (doc.edit_generation(), 0)),
+            OpenDocument::Word(id) => self.workspace.secondary.get(id)?.recovery_revision(),
+        }
+    }
+
+    fn recovery_snapshot(&self, id: OpenDocument) -> Option<Snapshot> {
+        match id {
+            OpenDocument::Pdf(id) => self
+                .workspace
+                .primary
+                .session
+                .recovery_snapshot(id)
+                .map(Snapshot::Pdf),
+            OpenDocument::Word(id) => self
+                .workspace
+                .secondary
+                .get(id)?
+                .recovery_snapshot()
+                .map(|snapshot| Snapshot::Word(Box::new(snapshot))),
+        }
+    }
+
     pub(crate) fn remember_open_tabs(&mut self) {
         self.recovery = Recovery::default();
         self.flush_reading_history();
@@ -49,6 +84,7 @@ impl Editor {
 
     pub(crate) fn start_recovery(&mut self, cx: &mut Context<Self>) {
         let minutes = self.prefs.recovery_minutes;
+        skaf_office_ui::configure_recovery(minutes, Recovery::configured_folder(), cx);
         if minutes == 0 {
             self.recovery = Recovery::default();
             return;
@@ -59,47 +95,37 @@ impl Editor {
                     .timer(Duration::from_secs(60 * u64::from(minutes)))
                     .await;
                 let Ok(jobs) = editor.update(cx, |e, _| {
-                    let mut jobs = Vec::new();
-                    for (id, generation, dirty) in e.session.autosave_docs() {
-                        if !dirty {
-                            e.recovery.remove(id);
-                        } else if !e
-                            .recovery
-                            .copies
-                            .get(&id)
-                            .is_some_and(|(saved, _)| *saved == generation)
-                        {
-                            jobs.push((id, generation));
-                        }
-                    }
-                    jobs
+                    let ids = e.open_document_ids().collect::<Vec<_>>();
+                    ids.into_iter()
+                        .filter_map(|id| {
+                            let Some(revision) = e.recovery_revision(id) else {
+                                e.recovery.remove(id);
+                                return None;
+                            };
+                            let saved = e.recovery.copies.get(&id).map(|(saved, _)| *saved);
+                            (saved != Some(revision)).then_some((id, revision))
+                        })
+                        .collect::<Vec<_>>()
                 }) else {
                     break;
                 };
-                for (id, generation) in jobs {
-                    let Ok(Some(snapshot)) =
-                        editor.update(cx, |e, _| e.session.recovery_snapshot(id))
-                    else {
+                for (id, revision) in jobs {
+                    let Ok(Some(snapshot)) = editor.update(cx, |e, _| {
+                        (e.recovery_revision(id) == Some(revision))
+                            .then(|| e.recovery_snapshot(id))
+                            .flatten()
+                    }) else {
                         continue;
-                    };
-                    let Ok(folder) = Recovery::folder() else {
-                        let _ = editor.update(cx, |e, cx| {
-                            e.message("Cannot open the recovery folder.", cx)
-                        });
-                        break;
                     };
                     let copy = cx
                         .background_executor()
-                        .spawn(async move { Recovery::write(snapshot, folder) })
+                        .spawn(async move { Recovery::write(snapshot, Recovery::folder()?) })
                         .await;
                     let _ = editor.update(cx, |e, cx| {
-                        if e.session
-                            .get(id)
-                            .is_some_and(|doc| doc.dirty && doc.edit_generation() == generation)
-                        {
-                            match copy {
+                        if e.recovery_revision(id) == Some(revision) {
+                            match copy.and_then(Pending::publish) {
                                 Ok(path) => {
-                                    e.recovery.copies.insert(id, (generation, path));
+                                    e.recovery.copies.insert(id, (revision, path));
                                 }
                                 Err(error) => e.message(
                                     format!("Could not save a recovery copy. {error}"),
@@ -116,7 +142,7 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::Recovery;
+    use super::{OpenDocument, Recovery, Snapshot};
 
     #[test]
     fn recovery_copy_leaves_document_dirty_and_is_removed_on_close() {
@@ -125,13 +151,18 @@ mod tests {
         let id = session.open_new("draft.pdf", pdf.clone()).unwrap();
         let folder = tempfile::tempdir().unwrap();
         let snapshot = session.recovery_snapshot(id).unwrap();
-        let file = Recovery::write(snapshot, folder.path().to_owned()).unwrap();
+        let file = Recovery::write(Snapshot::Pdf(snapshot), folder.path().to_owned())
+            .unwrap()
+            .publish()
+            .unwrap();
         let path = file.to_path_buf();
         assert_eq!(std::fs::read(&path).unwrap(), *pdf);
         assert!(session.get(id).unwrap().dirty);
         let mut recovery = Recovery::default();
-        recovery.copies.insert(id, (0, file));
-        recovery.remove(id);
+        recovery
+            .copies
+            .insert(OpenDocument::Pdf(id), ((0, 0), file));
+        recovery.remove(OpenDocument::Pdf(id));
         assert!(!path.exists());
     }
 }

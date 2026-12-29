@@ -395,7 +395,7 @@ fn changed_original_is_rechecked_after_the_move() {
     };
     let error = prepared(&path, b"unexpected").commit_with_ops(&path, STANDARD, &mut guard, &mut ops).unwrap_err();
     assert!(seen && error.to_string().contains("prior version mismatch"));
-    assert_eq!(names(dir.path()), [path.clone()]);
+    assert_eq!(names(dir.path()), std::slice::from_ref(&path));
     assert_eq!(fs::read(&path).unwrap(), b"previous");
 }
 #[test]
@@ -416,7 +416,7 @@ fn failed_install_restores_or_preserves_both_versions() {
             assert_eq!(fs::read(backup).unwrap(), b"previous");
         } else {
             assert_eq!(err.kind(), ErrorKind::AlreadyExists);
-            assert_eq!(files, [path.clone()]);
+            assert_eq!(files, std::slice::from_ref(&path));
             assert_eq!(fs::read(path).unwrap(), b"previous");
         }
     }

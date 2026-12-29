@@ -1,9 +1,9 @@
 //! Editing drawing canvases and the shapes and pictures they contain.
 
-use serde_json::{Value, json};
-use units::Rect;
 use document::para::{CanvasStyle, Float, GroupChild, InlineObject, MAX_GROUP_CHILDREN, OBJ};
 use document::{Block, PartKind, Pos, StoryRef};
+use serde_json::{Value, json};
+use units::Rect;
 
 use super::objects::{first_drawing, selected_marker};
 use super::{delete_selection, sel_result};
@@ -204,7 +204,7 @@ pub fn add_member(editor: &mut Session, mut object: InlineObject) -> Result<Opti
     if let Some(placement) = object.float_mut() {
         *placement = Float::default();
     }
-    let item = GroupChild { x: centre(cw - width), y: centre(ch - height), obj: object };
+    let item = GroupChild { link: None, x: centre(cw - width), y: centre(ch - height), obj: object };
     update_canvas(editor, &position, |_, items| {
         items.push(item);
         Ok(())

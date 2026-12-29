@@ -62,20 +62,15 @@ on run argv
                         set previousLevel to 2
                     else if oldSecurity is msoAutomationSecurityForceDisable then
                         set previousLevel to 3
-                    else if oldSecurity is missing value and __ALLOW_MISSING_SECURITY__ then
-                        -- Modern PowerPoint advertises this property but may not implement it.
-                        -- Leave its existing macro policy untouched when it cannot be restored.
-                        set previousLevel to 0
                     else
-                        error "Unrecognized Office automation security setting"
+                        error "Cannot confirm the Office macro setting"
                     end if
                     set conversionStage to "recording macro settings"
                     my writeState(statePath, previousLevel as text)
                     set restoreNeeded to (previousLevel > 0)
-                    if restoreNeeded then
-                        set conversionStage to "disabling macros"
-                        set automation security to msoAutomationSecurityForceDisable
-                    end if
+                    set conversionStage to "disabling macros"
+                    set automation security to msoAutomationSecurityForceDisable
+                    if automation security is not msoAutomationSecurityForceDisable then error "Office did not disable macros"
                     set conversionStage to "opening document"
                     __OPEN__
                     repeat with candidate in (get __DOCUMENTS__)

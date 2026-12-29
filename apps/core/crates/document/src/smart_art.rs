@@ -180,20 +180,13 @@ pub struct SmartArtItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Rgb>,
     /// Percentage of an override color to display.
-    #[cfg(feature = "reader-schema")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opacity: Option<u8>,
 }
 
 impl SmartArtItem {
     pub fn new(text: impl Into<String>, level: u8) -> Self {
-        Self {
-            text: text.into(),
-            level,
-            color: None,
-            #[cfg(feature = "reader-schema")]
-            opacity: None,
-        }
+        Self { text: text.into(), level, color: None, opacity: None }
     }
 }
 
@@ -268,13 +261,10 @@ impl SmartArtSpec {
                 item.text = text.into_owned();
             }
             item.level = item.level.min(allowed_level);
-            #[cfg(feature = "reader-schema")]
-            {
-                item.opacity = match (item.color, item.opacity) {
-                    (Some(_), Some(percent)) => Some(percent.min(100)),
-                    _ => None,
-                };
-            }
+            item.opacity = match (item.color, item.opacity) {
+                (Some(_), Some(percent)) => Some(percent.min(100)),
+                _ => None,
+            };
             allowed_level = (item.level + 1).min(MAX_LEVEL);
         }
     }
@@ -296,10 +286,7 @@ impl SmartArtSpec {
     pub fn clear_custom_colors(&mut self) {
         for item in &mut self.items {
             item.color = None;
-            #[cfg(feature = "reader-schema")]
-            {
-                item.opacity = None;
-            }
+            item.opacity = None;
         }
     }
 
@@ -493,10 +480,7 @@ mod tests {
         assert_eq!(item["color"], json!([12, 34, 56]));
         assert_eq!(item["level"], 0);
 
-        #[cfg(feature = "reader-schema")]
         assert_eq!(item["opacity"], 71);
-        #[cfg(not(feature = "reader-schema"))]
-        assert!(item.get("opacity").is_none());
 
         let empty = serde_json::to_value(SmartArtItem::new("", 0)).unwrap();
         assert_eq!(empty, json!({"text": "", "level": 0}));
@@ -504,7 +488,6 @@ mod tests {
         assert!(layout_only.items.is_empty());
     }
 
-    #[cfg(feature = "reader-schema")]
     #[test]
     fn opacity_is_a_percentage_of_an_explicit_color() {
         let mut spec: SmartArtSpec = serde_json::from_value(json!({

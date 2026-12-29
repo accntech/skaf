@@ -164,7 +164,7 @@ fn glyphs_in<'a>(draw: &'a [display::Draw], matching: &str) -> Option<&'a displa
 fn glyph_start(draw: &[display::Draw], matching: &str) -> (Rgb, f32) {
     match glyphs_in(draw, matching).unwrap_or_else(|| panic!("missing glyph run for {matching}")) {
         display::Draw::Glyphs { color, glyphs, .. } => (*color, glyphs.first().unwrap().1),
-        _ => unreachable!(),
+        _ => panic!("expected a glyph run"),
     }
 }
 
@@ -178,7 +178,7 @@ fn line_through(draw: &[display::Draw], at: f32) -> bool {
 fn ids(item: &display::Draw) -> Vec<u32> {
     match item {
         display::Draw::Glyphs { glyphs, .. } => glyphs.iter().map(|glyph| glyph.0).collect(),
-        _ => unreachable!(),
+        _ => panic!("expected a glyph run"),
     }
 }
 

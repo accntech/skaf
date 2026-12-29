@@ -5,8 +5,6 @@ use cmd::{
     citations,
     references::{self, FieldCode},
 };
-use serde_json::{Value, json};
-use layout::{DocLayout, Placed, ViewMode, para::ClKind};
 use document::{
     InlineObject, Paragraph, Path, Pos, StoryRef,
     collate::{SortKey, heading_letter, sort_key},
@@ -15,6 +13,8 @@ use document::{
     props::{CharProps, TabAlign, TabLeader, TabStop},
     section::{SectionProps, SectionStart},
 };
+use layout::{DocLayout, Placed, ViewMode, para::ClKind};
+use serde_json::{Value, json};
 use std::collections::{BTreeMap, HashMap, HashSet};
 const BODY: StoryRef = StoryRef::Body;
 const ENTRY_STYLE: &str = "ListEntry";
@@ -515,7 +515,7 @@ mod tests {
         index_field(s).unwrap().0
     }
     fn wrap(p: &mut Paragraph, at: usize) {
-        let code = InlineObject::FieldStart { locked: false, dirty: false, instr: index_instr(&json!({})) };
+        let code = InlineObject::FieldStart { form: String::new(), locked: false, dirty: false, instr: index_instr(&json!({})) };
         for op in [InlineObject::FieldEnd, code] {
             p.insert_object(at, op, &CharProps::default()).unwrap();
         }
@@ -585,7 +585,7 @@ mod tests {
         let offset = head.object_offsets()[0];
         head.delete(0, offset).unwrap();
         let raw = inline(head).unwrap().to_owned();
-        head.objects[0] = InlineObject::FieldStart { instr: raw, locked: false, dirty: false };
+        head.objects[0] = InlineObject::FieldStart { form: String::new(), instr: raw, locked: false, dirty: false };
         head.touch();
         let tail = s.doc.para_mut(BODY, &Path::top(i + 2)).unwrap();
         tail.insert_object(tail.len(), InlineObject::FieldEnd, &CharProps::default()).unwrap();

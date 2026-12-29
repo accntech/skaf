@@ -20,3 +20,9 @@ futures-lite = "2"
 zbus = { version = "6.6.0", default-features = false, features = ["default-rt", "p2p", "proxy", "service"] }
 async-channel = "2"
 futures-lite = "2"
+
+[dependencies]
+# Use the upstream release tag so Craft and Boa can keep their registry ICU 2.3 data.
+icu_properties = { git = "https://github.com/unicode-org/icu4x", tag = "icu@2.4.0", version = "2.4.0" }
+idna = "1.1"
+url = "2.5"

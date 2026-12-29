@@ -1,5 +1,10 @@
 use super::*;
 
+enum Unlocked {
+    Pdf(Box<skaf_pdf_engine::PreparedDocument>),
+    Word(Box<(skaf_docs::Storage, skaf_docs::doc::Document)>),
+}
+
 impl Editor {
     pub(super) fn run_command(&mut self, cmd: Command, w: &mut Window, cx: &mut Context<Self>) {
         self.close_dialog(w, cx);
@@ -12,58 +17,41 @@ impl Editor {
             return Ok(());
         };
         if let Form::ProtectWord(id) | Form::RemoveWordPassword(id) = d.form {
-            ensure!(
-                self.words.active == Some(id),
-                "Switch back to this document to manage its password."
+            return self.accept_word_password(
+                id,
+                matches!(d.form, Form::ProtectWord(_)),
+                d.input.clone(),
+                d.password_confirmation.clone(),
+                w,
+                cx,
             );
-            let password = if matches!(d.form, Form::ProtectWord(_)) {
-                let input = d.input.as_ref().context("Enter the opening password.")?;
-                let confirmation = d
-                    .password_confirmation
-                    .as_ref()
-                    .context("Confirm the opening password.")?;
-                let password = skaf_docs::Password::new(&input.read(cx).value());
-                ensure!(!password.is_empty(), "Enter an opening password.");
-                if password.as_str() != confirmation.read(cx).value().as_str() {
-                    confirmation.focus_handle(cx).focus(w, cx);
-                    anyhow::bail!("The passwords don't match.");
-                }
-                Some(password)
-            } else {
-                None
-            };
-            let tab = self
-                .words
-                .tabs
-                .get_mut(&id)
-                .context("The document was closed.")?;
-            tab.check_can_manage_password()?;
-            let message = if let Some(password) = password {
-                let changing = tab.storage.is_encrypted();
-                tab.storage.set_open_password(password)?;
-                if changing {
-                    "Password changed. Save the document to apply it."
-                } else {
-                    "Password set. Save the document to apply it."
-                }
-            } else {
-                tab.storage.remove_open_password()?;
-                "Password removed. Save the document to apply the change."
-            };
-            tab.session.note_password_change();
-            self.close_dialog(w, cx);
-            self.message(message, cx);
-            return Ok(());
         }
-        if let Form::UnlockWord(path) = &d.form {
-            if self.opening {
+        if let Form::Unlock(path) | Form::UnlockWord(path) = &d.form {
+            if self.files.opening {
                 return Ok(());
             }
-            let input = d.input.clone().context("Open the Word password dialog.")?;
+            let input = d.input.clone().context("Open the password dialog.")?;
             let password = skaf_docs::Password::new(&input.read(cx).value());
             ensure!(!password.is_empty(), "Enter the document password.");
-            self.unlock_word(path.clone(), input, password, w, cx);
+            let pdf = matches!(d.form, Form::Unlock(_))
+                .then(|| self.workspace.primary.session.open_context());
+            self.unlock_document(path.clone(), input, password, pdf, w, cx);
             return Ok(());
+        }
+        if let Form::SignPdfCopy {
+            identity,
+            doc,
+            revision,
+        } = &d.form
+        {
+            let password = d
+                .input
+                .as_ref()
+                .context("Open the digital identity password dialog.")?;
+            let password = skaf_docs::Password::new(&password.read(cx).value());
+            let (identity, doc, revision) = (identity.clone(), *doc, *revision);
+            self.close_dialog(w, cx);
+            return self.sign_pdf_copy(identity, doc, revision, password, w, cx);
         }
         let text = d
             .input
@@ -110,29 +98,8 @@ impl Editor {
                 self.export("QR code.png".into(), qr.png()?, w, cx);
             }
             Form::WordQrCode { editing } => {
-                let field = d.word_qr.as_ref().context("Open the QR code editor.")?;
-                let command = if editing {
-                    "qrCode.edit"
-                } else {
-                    "insert.qrCode"
-                };
-                ensure!(
-                    self.words.active == Some(field.tab)
-                        && self
-                            .word()
-                            .is_some_and(|tab| tab.session.rev() == field.revision
-                                && tab.session.sel == field.selection
-                                && tab.command_enabled(command)),
-                    "The document or selection changed. Reopen the QR code editor to continue."
-                );
-                ensure!(
-                    d.qr.is_some(),
-                    "Enter text or a URL that fits in a QR code."
-                );
-                let text = field.input.read(cx).value();
-                self.close_dialog(w, cx);
-                self.run_word(command, serde_json::json!({"text": text.as_str()}), w, cx);
-                return Ok(());
+                let field = d.word_qr.clone().context("Open the QR code editor.")?;
+                return self.accept_word_qr(&field, editing, d.qr.is_some(), w, cx);
             }
             Form::Watermark | Form::NumberPages => {
                 if form.requires_number() {
@@ -145,14 +112,28 @@ impl Editor {
             Form::New(settings) => {
                 let count = number()?;
                 let (width, height) = settings.points();
-                let bytes = self.session.create_blank(width, height, count)?;
-                let id = self.session.open_new("Untitled.pdf", bytes)?;
+                let bytes = self
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(width, height, count)?;
+                let id = self
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Untitled.pdf", bytes)?;
                 self.switch(Some(id), cx);
             }
             Form::Close(plan) => {
                 self.close_dialog(w, cx);
                 if self.word().is_some() {
-                    self.save_word(false, false, Some(plan), w, cx)?;
+                    self.save_word(
+                        false,
+                        false,
+                        Some(crate::docs_host::docs_close_plan(plan)),
+                        w,
+                        cx,
+                    )?;
                 } else {
                     self.save_dialog(false, Some(plan), w, cx)?;
                 }
@@ -183,10 +164,9 @@ impl Editor {
             }
             Form::CommentAuthor => {
                 self.prefs.set_comment_author(&text)?;
-                let author = self.prefs.annotation_author().to_owned();
-                for tab in self.words.tabs.values_mut() {
-                    tab.session.author.clone_from(&author);
-                }
+                self.workspace
+                    .secondary
+                    .set_annotation_author(self.prefs.annotation_author());
             }
             Form::EditNote(page, index, _) => {
                 self.edit(Edit::SetAnnotationContents { page, index, text }, cx)?
@@ -246,18 +226,11 @@ impl Editor {
                     cx,
                 );
             }
-            Form::Unlock(path) => {
-                let id = self.session.open(
-                    document::name(&path),
-                    Some(path.to_string_lossy().into_owned()),
-                    Arc::new(input::read(&path)?),
-                    Some(&text),
-                )?;
-                self.restore_tab_pin(OpenDocument::Pdf(id));
-                self.switch(Some(id), cx);
-                self.prefs.remember(&path);
-            }
-            Form::UnlockWord(_) | Form::ProtectWord(_) | Form::RemoveWordPassword(_) => {
+            Form::Unlock(_)
+            | Form::UnlockWord(_)
+            | Form::SignPdfCopy { .. }
+            | Form::ProtectWord(_)
+            | Form::RemoveWordPassword(_) => {
                 return Ok(());
             }
             Form::Documents => {
@@ -267,11 +240,16 @@ impl Editor {
                 return Ok(());
             }
             Form::NewFile | Form::Commands | Form::More | Form::CompactTools => {
-                let cmd = menu_items(&form, self.active.is_some(), self.word().is_some(), &text)
-                    .into_iter()
-                    .nth(d.selected)
-                    .context("No matching command.")?
-                    .2;
+                let cmd = menu_items(
+                    &form,
+                    self.pdf_active().is_some(),
+                    self.word().is_some(),
+                    &text,
+                )
+                .into_iter()
+                .nth(d.selected)
+                .context("No matching command.")?
+                .2;
                 self.run_command(cmd, w, cx);
                 return Ok(());
             }
@@ -280,37 +258,58 @@ impl Editor {
         Ok(())
     }
 
-    fn unlock_word(
+    fn unlock_document(
         &mut self,
         path: PathBuf,
         field: Entity<InputState>,
         password: skaf_docs::Password,
+        pdf: Option<skaf_pdf_engine::OpenContext>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.opening = true;
+        self.files.opening = true;
         if let Some(dialog) = self.dialog.as_mut() {
             dialog.error = None;
         }
         field.update(cx, |input, cx| input.set_value("", w, cx));
         let source = path.clone();
         let job = cx.background_spawn(async move {
-            skaf_docs::Storage::open_encrypted_docx(&source, input::read(&source)?, password)
+            let bytes = input::read(&source)?;
+            if let Some(pdf) = pdf {
+                let prepared = pdf.prepare_open(
+                    document::name(&source),
+                    Some(source.to_string_lossy().into_owned()),
+                    Arc::new(bytes),
+                    Some(password.as_str()),
+                )?;
+                Ok::<_, anyhow::Error>(Unlocked::Pdf(Box::new(prepared)))
+            } else {
+                let word = skaf_docs::Storage::open_encrypted(&source, bytes, password)?;
+                Ok(Unlocked::Word(Box::new(word)))
+            }
         });
         cx.spawn_in(w, async move |this, cx| {
             let result = job.await;
             let _ = cx.update(|w, cx| {
                 this.update(cx, |this, cx| {
-                    this.opening = false;
+                    this.files.opening = false;
                     let current = this
                         .dialog
                         .as_mut()
                         .filter(|dialog| dialog.input.as_ref() == Some(&field));
                     if let Some(dialog) = current {
                         match result {
-                            Ok((storage, doc)) => {
+                            Ok(Unlocked::Word(word)) => {
+                                let (storage, doc) = *word;
                                 this.close_dialog(w, cx);
                                 this.add_word(storage, doc, w, cx);
+                                this.prefs.remember(&path);
+                            }
+                            Ok(Unlocked::Pdf(prepared)) => {
+                                this.close_dialog(w, cx);
+                                let id = this.workspace.primary.session.commit_open(*prepared);
+                                this.restore_tab_pin(OpenDocument::Pdf(id));
+                                this.switch(Some(id), cx);
                                 this.prefs.remember(&path);
                             }
                             Err(error) => dialog.error = Some(error.to_string()),

@@ -159,7 +159,7 @@ mod tests {
         for quota in [5, 6, 10, 11, 12] {
             let images = Pictures::new(&parts.leaves, ROOT, quota);
             let retained: Vec<_> = (0..3).filter_map(|_| images.load("tile.png")).collect();
-            assert_eq!(retained.len(), quota as usize / 6);
+            assert_eq!(retained.len(), quota / 6);
         }
     }
 }

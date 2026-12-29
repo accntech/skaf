@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use document::{CharProps, Document, Path, Pos, StoryRef};
 use layout::outline;
 use serde_json::{Value, json};

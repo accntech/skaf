@@ -33,7 +33,7 @@ impl Checkbox {
         let label = label.into();
         let debug_id = id.clone();
         let base = gpui_base::Checkbox::new(id.clone())
-            .debug_selector(move || debug_id.to_string().into())
+            .debug_selector(move || debug_id.to_string())
             .accessibility_label(label.clone())
             .checked(checked)
             .on_change(move |next, _, w, cx| {

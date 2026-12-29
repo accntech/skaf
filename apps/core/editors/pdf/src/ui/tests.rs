@@ -12,6 +12,7 @@ use gpui::{
     AppContext as _, Focusable as _, Modifiers, MouseButton, Point, TestAppContext,
     VisualTestContext, point, px, size,
 };
+use skaf_docs_ui::extensions::*;
 use std::time::Duration;
 
 fn single_page_preferences() -> Preferences {

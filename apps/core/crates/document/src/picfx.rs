@@ -19,7 +19,6 @@ const IDENTITY: [u8; 256] = {
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
 pub struct PicFx {
-    #[cfg(feature = "reader-schema")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soft_edge_emu: Option<u32>,
 
@@ -27,6 +26,8 @@ pub struct PicFx {
     pub contrast: i32,
     pub transparency: i32,
 }
+
+const MAX_SOFT_EDGE_EMU: u32 = (crate::effects::MAX_SOFT_EDGE * units::EMU_PER_PT) as u32;
 
 fn correction(value: i32) -> i32 {
     value.clamp(-FX_MAX, FX_MAX)
@@ -46,25 +47,25 @@ fn tone(sample: f64) -> u8 {
 
 impl PicFx {
     pub fn new(bright: i32, contrast: i32, transparency: i32) -> Self {
-        Self {
-            bright,
-            contrast,
-            transparency,
-            #[cfg(feature = "reader-schema")]
-            soft_edge_emu: None,
-        }
-        .clamped()
+        Self { bright, contrast, transparency, soft_edge_emu: None }.clamped()
+    }
+
+    /// Preserve the DrawingML soft-edge radius in English Metric Units.
+    pub fn with_soft_edge_emu(mut self, radius: i64) -> Self {
+        self.soft_edge_emu = (radius > 0).then(|| radius.min(i64::from(MAX_SOFT_EDGE_EMU)) as u32);
+        self
     }
 
     pub fn clamped(mut self) -> Self {
         self.bright = correction(self.bright);
         self.contrast = correction(self.contrast);
         self.transparency = self.transparency.clamp(0, FX_MAX);
+        self.soft_edge_emu = self.soft_edge_emu.filter(|radius| *radius > 0).map(|radius| radius.min(MAX_SOFT_EDGE_EMU));
         self
     }
 
     pub fn is_identity(&self) -> bool {
-        !self.changes_pixels() && self.transparency == 0
+        !self.changes_pixels() && self.transparency == 0 && self.soft_edge_emu.is_none()
     }
 
     pub fn changes_pixels(&self) -> bool {
@@ -182,13 +183,7 @@ mod tests {
             assert_eq!(fx.table(), fx.clamped().table());
         }
         for extreme in [i32::MIN, -100_001, 0, 100_001, i32::MAX] {
-            let fx = PicFx {
-                bright: extreme,
-                contrast: extreme,
-                transparency: extreme,
-                #[cfg(feature = "reader-schema")]
-                soft_edge_emu: None,
-            };
+            let fx = PicFx { bright: extreme, contrast: extreme, transparency: extreme, soft_edge_emu: None };
             assert_eq!(fx.table(), fx.clamped().table());
             assert!((0.0..=1.0).contains(&fx.opacity()));
             let mut pixel = [1, 2, 3, 4];

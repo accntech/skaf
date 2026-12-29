@@ -66,7 +66,7 @@ fn range_results_include_line_breaks_and_limit_only_the_overlong_value() {
         for (row, line) in rows.iter().enumerate() {
             let mut p = Paragraph::new();
             if row == 0 {
-                p.insert_object(0, Item::FieldStart { instr: instr.into(), locked: false, dirty: false }, &style).unwrap();
+                p.insert_object(0, Item::FieldStart { form: String::new(), instr: instr.into(), locked: false, dirty: false }, &style).unwrap();
             }
             p.insert_text(p.len(), line, &style).unwrap();
             if row + 1 == rows.len() {

@@ -1,4 +1,4 @@
-use super::{Options, Orientation, PAPERS, PaperChoice, SizeMode, paper_choices};
+use super::{Options, Orientation, PaperChoice, SizeMode, paper_choices};
 
 fn paper(label: &str, dimensions: (f64, f64)) -> (String, (f64, f64)) {
     (label.to_owned(), dimensions)
@@ -16,7 +16,7 @@ fn printer_default_is_used_for_a_new_destination() {
 
 #[test]
 fn matches_a_legacy_saved_paper_after_a_driver_renames_it() {
-    let (legacy_label, size) = PAPERS[0];
+    let (legacy_label, size) = super::pdf::PAPERS[0];
     let a4 = paper("A4", (595., 842.));
     let (choices, index) = paper_choices(
         vec![a4.clone(), paper("Letter", size)],
@@ -56,7 +56,7 @@ fn letter_document_prefers_letter_over_saved_a4_settings() {
         paper_choices(vec![a4.clone(), letter], Some(a4), None, Some("A4"), true);
     assert_eq!(choices[index].label, "US Letter (driver)");
 
-    let preset = Options {
+    let preset: super::Preset = Options {
         orientation: Orientation::Landscape,
         grayscale: true,
         ..Options::default()
@@ -76,7 +76,8 @@ fn letter_document_prefers_letter_over_saved_a4_settings() {
 fn printer_presets_round_trip_layout_and_image_options() {
     use super::{Binding, BookletSubset, Layout, Mode, PageOrder, Preset};
     let restore = |options: Options, layout| {
-        let json = serde_json::to_string(&options.preset(layout, "A4")).unwrap();
+        let json =
+            serde_json::to_string(&options.preset::<super::DocumentJob>(layout, "A4")).unwrap();
         let preset: Preset = serde_json::from_str(&json).unwrap();
         Options::from_preset(Some(&preset), false)
     };
@@ -89,7 +90,7 @@ fn printer_presets_round_trip_layout_and_image_options() {
             rotate: false,
             as_image: true,
             dpi: 150,
-            ..Options::from_preset(None, false)
+            ..Options::from_preset::<super::DocumentJob>(None, false)
         },
         Layout::multiple(6),
     );
@@ -104,7 +105,7 @@ fn printer_presets_round_trip_layout_and_image_options() {
             mode: Mode::Booklet,
             binding: Binding::Right,
             sides: BookletSubset::BackOnly,
-            ..Options::from_preset(None, false)
+            ..Options::from_preset::<super::DocumentJob>(None, false)
         },
         Layout::Booklet {
             binding: Binding::Right,
@@ -119,7 +120,7 @@ fn printer_presets_round_trip_layout_and_image_options() {
 
 #[test]
 fn legacy_presets_keep_default_layout_controls() {
-    let preset = serde_json::from_str(r#"{"paper":"A4","duplex":"off","grayscale":false,"content":"document","sizing":"custom","scale":85,"orientation":"auto"}"#).unwrap();
+    let preset: super::Preset = serde_json::from_str(r#"{"paper":"A4","duplex":"off","grayscale":false,"content":"document","sizing":"custom","scale":85,"orientation":"auto"}"#).unwrap();
     let options = Options::from_preset(Some(&preset), false);
     assert_eq!(options.sizing, SizeMode::Custom(85.));
     assert!(options.mode == super::Mode::Size && options.rotate);

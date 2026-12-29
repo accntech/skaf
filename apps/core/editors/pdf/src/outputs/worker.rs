@@ -172,7 +172,9 @@ pub(super) fn run_output_with_cancellation(
         let mut writer = StagedOutput::new(&destination, &files, &open_files)?;
         let source = source.context("The source PDF was closed.")?;
         match operation {
-            Operation::Split(..) => unreachable!("split output stages its own files"),
+            Operation::Split(..) => {
+                anyhow::bail!("Split output needs a separate destination for each file.")
+            }
             Operation::Extract(pages) => {
                 let (session, id) = source.for_editing()?;
                 let bytes = session.extract(id, &pages)?;

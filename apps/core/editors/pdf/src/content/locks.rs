@@ -125,7 +125,7 @@ impl Editor {
         let page = self.page();
         let key = self.inventory_key();
         let target = selection.target;
-        self.session.apply(
+        self.workspace.primary.session.apply(
             id,
             Edit::LockContent {
                 page,
@@ -195,8 +195,18 @@ mod tests {
         let mut view = VisualTestContext::from_window(window.into(), cx);
         view.update(|_, cx| {
             editor.update(cx, |e, cx| {
-                let bytes = e.session.create_blank(400., 450., 1).unwrap();
-                let id = e.session.open_new("Objects.pdf", bytes).unwrap();
+                let bytes = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(400., 450., 1)
+                    .unwrap();
+                let id = e
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Objects.pdf", bytes)
+                    .unwrap();
                 e.switch(Some(id), cx);
                 e.edit(
                     Edit::AddText {
@@ -250,7 +260,7 @@ mod tests {
                 let rect = match target {
                     ContentTarget::Image(i) => items.images[i].rect,
                     ContentTarget::Text(i) => items.blocks[i].rect,
-                    _ => unreachable!(),
+                    _ => panic!("Expected image or text content"),
                 };
                 let page = &e.doc().unwrap().info.pages[0];
                 let [x, y] = BoxFrame::from_rect(user_to_view(page, rect)).center;

@@ -1,4 +1,7 @@
 //! Bound the XML size when a sparse equation needs rectangular padding.
+
+#![cfg(test)]
+
 use archive::{Archive, Limits};
 use document::{
     Document, InlineObject, Path, StoryRef,

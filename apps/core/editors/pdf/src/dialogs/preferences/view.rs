@@ -33,7 +33,8 @@ impl Setup {
                     label,
                     cx.listener(move |e, _, w, cx| {
                         if confirming {
-                            if let Some(setup) = e.dialog.as_mut().and_then(|d| d.settings.as_mut())
+                            if let Some(setup) =
+                                e.dialog.as_mut().and_then(|d| d.body.settings_mut())
                             {
                                 setup.confirm = None;
                                 setup.reset(w, cx);
@@ -61,7 +62,10 @@ impl Setup {
         cx: &Context<Editor>,
     ) -> Stateful<Div> {
         let compact = width < 700.;
-        let title = SECTIONS.iter().find(|s| s.0 == self.section).unwrap().1;
+        let title = SECTIONS
+            .iter()
+            .find(|s| s.0 == self.section)
+            .map_or("Settings", |section| section.1);
         let autosave = || {
             div()
                 .text_size(px(12.))

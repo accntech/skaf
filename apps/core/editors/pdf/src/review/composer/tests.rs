@@ -20,8 +20,18 @@ fn setup(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 500., 2).unwrap();
-            let id = e.session.open_new("Notes.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 500., 2)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Notes.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.prefs.comment_author = "Reviewer".into();
         });
@@ -128,8 +138,18 @@ fn qr_click_edits_in_place_and_survives_reopen(cx: &mut TestAppContext) {
             e.dispatch(Command::Undo, w, cx);
             assert_eq!(e.qr_at([220., 270.]).unwrap().2, "original");
             e.dispatch(Command::Redo, w, cx);
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("reopened.pdf", None, bytes, None).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("reopened.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::QrCode), w, cx);
         });
@@ -173,9 +193,21 @@ fn placement_respects_annotation_and_modification_permissions(cx: &mut TestAppCo
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             for (changes, can_note) in [(Changes::None, false), (Changes::CommentFillSign, true)] {
-                let blank = e.session.create_blank(400., 500., 1).unwrap();
-                let owner = e.session.open_new("Owner.pdf", blank).unwrap();
-                e.session
+                let blank = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(400., 500., 1)
+                    .unwrap();
+                let owner = e
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Owner.pdf", blank)
+                    .unwrap();
+                e.workspace
+                    .primary
+                    .session
                     .apply(
                         owner,
                         Edit::Protect(Protection {
@@ -186,8 +218,13 @@ fn placement_respects_annotation_and_modification_permissions(cx: &mut TestAppCo
                         }),
                     )
                     .unwrap();
-                let bytes = e.session.save_bytes(owner).unwrap();
-                let id = e.session.open("Reader.pdf", None, bytes, None).unwrap();
+                let bytes = e.workspace.primary.session.save_bytes(owner).unwrap();
+                let id = e
+                    .workspace
+                    .primary
+                    .session
+                    .open("Reader.pdf", None, bytes, None)
+                    .unwrap();
                 e.switch(Some(id), cx);
                 let doc = e.doc().unwrap();
                 assert_eq!(doc.allows_annotation(), can_note);
@@ -195,12 +232,15 @@ fn placement_respects_annotation_and_modification_permissions(cx: &mut TestAppCo
                 let depth = doc.undo_depth();
                 e.start_qr([30., 40.], w, cx);
                 assert!(e.comment.is_none());
-                assert_eq!(e.toast.as_ref().unwrap().1, "This document is read-only.");
+                assert_eq!(
+                    e.notices.toast.as_ref().unwrap().1,
+                    "This document is read-only."
+                );
                 e.start_note([30., 40.], w, cx);
                 assert_eq!(e.comment.is_some(), can_note);
                 if !can_note {
                     assert_eq!(
-                        e.toast.as_ref().unwrap().1,
+                        e.notices.toast.as_ref().unwrap().1,
                         "This PDF does not permit annotations."
                     );
                 }
@@ -354,9 +394,19 @@ fn note_at_rotated_page_edge_cancels_then_saves_once_on_click_away(cx: &mut Test
             assert_eq!(e.tool, Tool::Select);
             assert_eq!(e.panel, Some(Panel::Comments));
             assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
-            let saved = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("Reopened.pdf", None, saved, None).unwrap();
-            let doc = e.session.get(id).unwrap();
+            let saved = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("Reopened.pdf", None, saved, None)
+                .unwrap();
+            let doc = e.workspace.primary.session.get(id).unwrap();
             let [a] = doc.info.annotations.as_slice() else {
                 panic!("expected one note")
             };

@@ -415,6 +415,7 @@ fn repeated_drawing_canvas_respects_header_budget() {
         .map(|tile| {
             let side = SIDE / 10.0;
             GroupChild {
+                link: None,
                 x: 1.0 + (tile % 8) as f32 * side,
                 y: 1.0 + (tile % 7) as f32 * side,
                 obj: InlineObject::Shape {

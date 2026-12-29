@@ -129,7 +129,20 @@ pub fn check(bytes: &[u8]) -> Result<(), Error> {
 
 pub fn decrypt(bytes: &[u8], password: Option<&str>) -> Result<Vec<u8>, Error> {
     let file = CompoundFile::open(bytes)?;
-    let info = metadata(&file)?;
+    decrypt_file(&file, password)
+}
+
+/// Reuse the guarded compound reader for detection and decryption.
+pub fn decrypt_if_encrypted(bytes: &[u8], password: Option<&str>) -> Result<Option<Vec<u8>>, Error> {
+    if !compound::sniff(bytes) {
+        return Ok(None);
+    }
+    let file = CompoundFile::open(bytes)?;
+    file.has_stream(PACKAGE).then(|| decrypt_file(&file, password)).transpose()
+}
+
+fn decrypt_file(file: &CompoundFile<'_>, password: Option<&str>) -> Result<Vec<u8>, Error> {
+    let info = metadata(file)?;
     Method::parse(&info)?.open(password, || Ok(Cow::Owned(file.read_path(PACKAGE)?)))
 }
 

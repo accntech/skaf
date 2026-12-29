@@ -37,7 +37,9 @@ impl Editor {
         let start = self.position(ev.position).map(f64::from);
         let page = self.page();
         let Some(doc) = self.doc() else { return };
-        let info = &doc.info.pages[page];
+        let Some(info) = doc.info.pages.get(page) else {
+            return;
+        };
         if self.studio.reviewing() {
             if let Some(name) = self.studio.suggestions.iter().rev().find_map(|edit| {
                 let Edit::AddField {
@@ -93,10 +95,10 @@ impl Editor {
                     self.focus_studio_name(w, cx);
                     return;
                 }
-                (
-                    Operation::Move,
-                    widget_rect(&self.doc().unwrap().info.pages[page], &field.widgets[index]),
-                )
+                let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(page)) else {
+                    return;
+                };
+                (Operation::Move, widget_rect(info, &field.widgets[index]))
             }
         };
         self.studio.drag = Some(Drag {
@@ -112,7 +114,9 @@ impl Editor {
         let Some(drag) = self.studio.drag else {
             return;
         };
-        let info = &self.doc().unwrap().info.pages[self.page()];
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return;
+        };
         let page = [f64::from(info.width), f64::from(info.height)];
         let preview = drag.update(
             self.position(position).map(f64::from),
@@ -133,7 +137,9 @@ impl Editor {
             return;
         }
         let page = self.page();
-        let info = &self.doc().unwrap().info.pages[page];
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(page)) else {
+            return;
+        };
         let rect = crate::geometry::view_to_user(info, drag.preview);
         if rect[2] - rect[0] < 4. || rect[3] - rect[1] < 4. {
             self.message(
@@ -215,7 +221,12 @@ impl Editor {
     fn place_field(&mut self, kind: Kind, rect: Rect, cx: &mut Context<Self>) -> Result<()> {
         let page = self.page();
         let doc = self.doc().context("Open a PDF first.")?;
-        let rotation = doc.info.pages[page].rotation;
+        let rotation = doc
+            .info
+            .pages
+            .get(page)
+            .context("The page is unavailable.")?
+            .rotation;
         let group = self
             .studio_target()
             .map(|(f, _)| f)
@@ -226,7 +237,7 @@ impl Editor {
         self.studio.placing = None;
         self.studio.selected = self
             .doc()
-            .unwrap()
+            .context("The document was closed.")?
             .form
             .iter()
             .position(|f| f.name == name)
@@ -300,7 +311,9 @@ impl Editor {
             "down" => [0., step],
             _ => return false,
         };
-        let info = &self.doc().unwrap().info.pages[self.page()];
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(self.page())) else {
+            return false;
+        };
         let original = widget_rect(info, &f.widgets[i]);
         let moved = translated(original, delta, [info.width.into(), info.height.into()]);
         if moved != original

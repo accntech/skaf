@@ -328,7 +328,7 @@ fn grouped_merges_align_in_each_fragment_and_preserve_the_adjacent_cells() {
                             (VAlign::Center, _) => assert!((bounds.x + bounds.w * 0.5 - midpoint).abs() < 2.0),
                             (VAlign::Bottom, TextDirection::Up) => assert!(bounds.x > midpoint),
                             (VAlign::Bottom, TextDirection::Down) => assert!(bounds.right() < midpoint),
-                            _ => unreachable!(),
+                            _ => panic!("expected vertical text and edge alignment"),
                         }
                     } else {
                         let (top, bottom) = item.vertical_span();

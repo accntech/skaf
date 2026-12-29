@@ -46,7 +46,8 @@ fn links(doc: &Document) -> Vec<Option<String>> {
     let paragraph = doc.body[0].as_para().unwrap();
     paragraph
         .objects_with_offsets()
-        .filter_map(|(at, obj)| matches!(obj, InlineObject::Image { .. }).then(|| paragraph.props_of_char(at).link.clone()))
+        .filter(|(_, obj)| matches!(obj, InlineObject::Image { .. }))
+        .map(|(at, _)| paragraph.props_of_char(at).link.clone())
         .collect()
 }
 

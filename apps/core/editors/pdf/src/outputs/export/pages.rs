@@ -57,7 +57,7 @@ impl Editor {
         let info = doc.info.pages.get(page)?;
         let aspect = (info.width / info.height.max(1.)).max(0.01);
         let height = max_h.min(max_w / aspect);
-        let preview = (self.active == Some(doc.id))
+        let preview = (self.pdf_active() == Some(doc.id))
             .then(|| {
                 self.preview
                     .image(page, false)
@@ -82,7 +82,9 @@ impl Editor {
             .iter()
             .copied()
             .collect();
-        let doc = form.document.and_then(|(id, _)| self.session.get(id));
+        let doc = form
+            .document
+            .and_then(|(id, _)| self.workspace.primary.session.get(id));
         let visible = export.thumbnail_range(form.page_count);
         let shown: Vec<_> = visible.clone().collect();
         let columns = if compact { 3 } else { THUMBNAILS };

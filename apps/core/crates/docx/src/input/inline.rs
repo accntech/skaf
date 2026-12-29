@@ -322,7 +322,10 @@ impl Fields {
         if instruction.is_empty() || !item.form.is_empty() {
             return None;
         }
-        output.push_object(InlineObject::FieldStart { instr: instruction.to_owned(), locked: item.locked, dirty: item.dirty }, &item.props);
+        output.push_object(
+            InlineObject::FieldStart { instr: instruction.to_owned(), locked: item.locked, dirty: item.dirty, form: String::new() },
+            &item.props,
+        );
         if !item.cached.is_empty() {
             output.push_text(&std::mem::take(&mut item.cached), &item.props);
         }
@@ -347,7 +350,10 @@ impl Fields {
         item.mode = if nested_in_code {
             FieldMode::Value
         } else if ["ADDIN", "TOC", "INCLUDEPICTURE"].iter().any(|tag| kind.eq_ignore_ascii_case(tag)) {
-            out.push_object(InlineObject::FieldStart { instr: instr.to_owned(), locked: item.locked, dirty: item.dirty }, &item.props);
+            out.push_object(
+                InlineObject::FieldStart { instr: instr.to_owned(), locked: item.locked, dirty: item.dirty, form: String::new() },
+                &item.props,
+            );
             FieldMode::Range
         } else if let Some(target) =
             document::link::hyperlink_target(instr).filter(|target| target.len() <= 8192 && !target.chars().any(char::is_control))
@@ -394,7 +400,7 @@ impl Fields {
                     if matches!(item.mode, FieldMode::Instruction)
                         && instr.split_ascii_whitespace().next().is_some_and(|kind| kind.eq_ignore_ascii_case("ADDIN"))
                     {
-                        out.push_object(InlineObject::FieldStart { instr, locked: item.locked, dirty: item.dirty }, &item.props);
+                        out.push_object(InlineObject::FieldStart { instr, locked: item.locked, dirty: item.dirty, form: String::new() }, &item.props);
                         out.push_object(InlineObject::FieldEnd, end_props);
                     } else if !instr.is_empty() {
                         out.push_object(

@@ -104,7 +104,7 @@ fn query_modes_and_errors_are_local_to_each_document() {
 
 fn headline(e: &mut Session) -> Span {
     let story = StoryRef::part(e.doc.add_part(PartKind::Header, Document::from_text("fox").body));
-    let at = |off| Pos::new(story.clone(), Path::top(0), off);
+    let at = |off| Pos::new(story, Path::top(0), off);
     (at(0), at(3))
 }
 #[test]

@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use document::{CharProps, Document, InlineObject, para::Float};
 use std::sync::Arc;
 
@@ -65,7 +67,7 @@ fn nested_shapes_keep_creation_ids_and_decorative_metadata() {
         float: Float { wrap: document::para::Wrap::Square, avoid_overlap: true, ..Default::default() },
         ch_w: 20.,
         ch_h: 12.,
-        children: vec![document::para::GroupChild { x: 0., y: 0., obj: shape }],
+        children: vec![document::para::GroupChild { link: None, x: 0., y: 0., obj: shape }],
         canvas: None,
     };
     let mut p = document::Paragraph::new();

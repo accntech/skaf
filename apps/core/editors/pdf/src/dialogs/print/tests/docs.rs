@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use skaf_docs_ui::extensions::WordEditorExt;
 
 fn open_docs(
     cx: &mut TestAppContext,
@@ -149,20 +150,20 @@ fn docs_print_markup_selection_and_collate_follow_document_and_copies(cx: &mut T
     let text = ["First page", "Second page", "Third page"].join("\u{c}");
     let doc = skaf_docs::doc::Document::from_text(&text);
     let (mut view, editor) = open_docs(cx, doc, |editor, _, _| {
-        let tab = editor.word_mut().unwrap();
-        tab.session.prefs.print_markup = true;
-        tab.session
+        let tab = editor.test_word_mut().unwrap();
+        tab.session_mut().prefs.print_markup = true;
+        tab.session_mut()
             .run("review.newComment", &json!({"text": "Check totals"}))
             .unwrap();
         // Select across pages 2 and 3.
-        let layout = tab.session.layout();
+        let layout = tab.session_mut().layout();
         let start = layout
             .hit(1, 0., 0., skaf_docs::doc::StoryRef::Body)
             .unwrap();
         let end = layout
             .hit(2, 50., 0., skaf_docs::doc::StoryRef::Body)
             .unwrap();
-        tab.session
+        tab.session_mut()
             .set_selection(skaf_docs::Selection::new(start, end));
     });
 
@@ -249,8 +250,8 @@ fn docs_print_markup_selection_and_collate_follow_document_and_copies(cx: &mut T
 fn docs_print_save_pdf_keeps_links_and_remembers_range(cx: &mut TestAppContext) {
     let doc = skaf_docs::doc::Document::from_text(&["Alpha", "Beta", "Gamma"].join("\u{c}"));
     let (mut view, editor) = open_docs(cx, doc, |editor, _, _| {
-        let tab = editor.word_mut().unwrap();
-        tab.session
+        let tab = editor.test_word_mut().unwrap();
+        tab.session_mut()
             .run(
                 "insert.link",
                 &json!({"url": "https://example.org", "text": "Reference"}),
@@ -299,10 +300,7 @@ fn docs_print_save_pdf_keeps_links_and_remembers_range(cx: &mut TestAppContext) 
 
     view.update(|_, cx| {
         assert!(editor.read(cx).dialog.is_none());
-        assert_eq!(
-            editor.read(cx).word().unwrap().print_range.as_deref(),
-            Some("1-2")
-        );
+        assert_eq!(editor.read(cx).word().unwrap().print_range(), Some("1-2"));
     });
 
     // Reopen and verify the remembered range is restored.
@@ -325,17 +323,17 @@ fn docs_print_save_pdf_keeps_links_and_remembers_range(cx: &mut TestAppContext) 
 fn docs_print_match_document_preserves_mixed_section_sizes(cx: &mut TestAppContext) {
     let doc = skaf_docs::doc::Document::from_text("Portrait section");
     let (mut view, editor) = open_docs(cx, doc, |editor, _, _| {
-        let tab = editor.word_mut().unwrap();
-        tab.session
+        let tab = editor.test_word_mut().unwrap();
+        tab.session_mut()
             .run("layout.break", &json!({"kind": "nextPage"}))
             .unwrap();
-        tab.session
+        tab.session_mut()
             .run("text.insert", &json!({"text": "Landscape legal section"}))
             .unwrap();
-        tab.session
+        tab.session_mut()
             .run("layout.size", &json!({"name": "Legal"}))
             .unwrap();
-        tab.session
+        tab.session_mut()
             .run("layout.orientation", &json!({"value": "landscape"}))
             .unwrap();
     });

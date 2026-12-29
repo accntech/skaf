@@ -94,7 +94,7 @@ pub(super) fn shared_strings(input: &[u8]) -> Result<Vec<Box<str>>> {
     Ok(items)
 }
 
-pub(super) fn read_sheet(input: &[u8], strings: &[Box<str>]) -> Result<Vec<Vec<String>>> {
+pub(super) fn read_sheet(input: &[u8], strings: &[Box<str>]) -> Result<crate::sheet::NumberedRows> {
     let mut rows = SparseRows::default();
     let mut current = None;
     let mut grid = false;
@@ -143,7 +143,7 @@ pub(super) fn read_sheet(input: &[u8], strings: &[Box<str>]) -> Result<Vec<Vec<S
     if grid {
         return Err(INVALID.into());
     }
-    Ok(rows.into_rows())
+    Ok(rows.data)
 }
 
 #[cfg(test)]
@@ -158,7 +158,7 @@ mod tests {
             data.extend(value);
         }
         data.extend([0x92, 1, 0]);
-        assert_eq!(read_sheet(&data, &pool).unwrap(), [["AB", "", "TRUE", "42", "#DIV/0!"]]);
+        assert_eq!(read_sheet(&data, &pool).unwrap().into_values().collect::<Vec<_>>(), [["AB", "", "TRUE", "42", "#DIV/0!"]]);
         assert!(read_sheet(&data, &[]).is_err());
         data.pop();
         assert!(read_sheet(&data, &pool).is_err());

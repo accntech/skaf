@@ -6,7 +6,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     fs::{self, File, Metadata},
-    io::{self, ErrorKind, Read},
+    io::{self, ErrorKind, Read, Write},
     path::PathBuf,
 };
 
@@ -33,7 +33,7 @@ fn describe(path: &Path) -> impl Fn(io::Error) -> String + '_ {
 }
 
 pub fn is_empty_file(path: &Path) -> bool {
-    readable(path).is_ok() && path.metadata().is_ok_and(|m| m.is_file() && m.len() == 0)
+    readable(path).is_ok() && regular(path, false).is_ok_and(|(_, m)| m.len() == 0)
 }
 pub(crate) fn canonical(path: &Path) -> Option<PathBuf> {
     readable(path).ok()?;
@@ -44,6 +44,31 @@ pub(crate) fn canonical(path: &Path) -> Option<PathBuf> {
 /// also covers an intervening replacement with a FIFO.
 fn regular(path: &Path, write: bool) -> Result<(File, Metadata), String> {
     let error = describe(path);
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, if write { grants::Access::Write } else { grants::Access::Read })?;
+        let file = if write {
+            let (dir, leaf) = root.scoped_path(&relative)?;
+            if !dir.symlink_metadata(leaf).map_err(&error)?.is_file() {
+                return Err(format!("{}: not a regular file", path.display()));
+            }
+            let mut flags = confined_files::OpenOptions::new();
+            flags.write(true);
+            #[cfg(unix)]
+            {
+                use confined_files::OpenOptionsExt;
+                flags.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+            }
+            dir.open_with(leaf, &flags).map_err(&error)?
+        } else {
+            root.open_regular(&relative, u64::MAX)?.1
+        }
+        .into_std();
+        let stat = file.metadata().map_err(&error)?;
+        if !stat.is_file() {
+            return Err(format!("{}: not a regular file", path.display()));
+        }
+        return Ok((file, stat));
+    }
     let before = path.metadata().map_err(&error)?;
     if !before.is_file() {
         return Err(format!("{}: not a file", path.display()));
@@ -258,6 +283,33 @@ impl DirEntry {
 }
 pub fn list_dir(path: &Path, max: usize) -> Result<(Vec<DirEntry>, bool), String> {
     readable(path)?;
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, grants::Access::Read)?;
+        let (dir, name) = root.scoped_path(&relative)?;
+        let folder = dir.open_dir(name).map_err(describe(path))?;
+        let mut entries = folder.entries().map_err(describe(path))?;
+        let batch = entries
+            .by_ref()
+            .take(max)
+            .filter_map(Result::ok)
+            .filter_map(|entry| {
+                let name = entry.file_name();
+                let stat = folder.symlink_metadata(&name).ok()?;
+                if !stat.is_file() && !stat.is_dir() {
+                    return None;
+                }
+                let modified = stat.modified().ok()?.into_std().duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+                Some(DirEntry {
+                    path: path.join(&name),
+                    name: name.to_string_lossy().into_owned(),
+                    dir: stat.is_dir(),
+                    len: if stat.is_dir() { 0 } else { stat.len() },
+                    modified,
+                })
+            })
+            .collect();
+        return Ok((batch, entries.next().is_some()));
+    }
     let mut entries = path.read_dir().map_err(describe(path))?;
     let batch = entries.by_ref().take(max).filter_map(Result::ok).filter_map(DirEntry::from_disk).collect();
     Ok((batch, entries.next().is_some()))
@@ -281,15 +333,34 @@ pub(crate) fn read_app_file(path: &Path, limit: u64) -> Result<Option<Vec<u8>>, 
     }
 }
 pub(crate) fn write_app_file(path: &Path, content: &[u8]) -> Result<(), String> {
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, grants::Access::Write)?;
+        if let Some(parent) = relative.parent().filter(|p| !p.as_os_str().is_empty()) {
+            root.create_directories(parent)?;
+        }
+        return root.save_document_bytes(&relative, content).map(drop);
+    }
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(describe(parent))?;
     }
     publish(path, content)
 }
 pub(crate) fn remove_app_file(path: &Path) -> Result<(), String> {
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, grants::Access::Write)?;
+        let (dir, name) = root.scoped_path(&relative)?;
+        return match dir.remove_file(name) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(describe(path)(e)),
+            _ => Ok(()),
+        };
+    }
     fs::remove_file(path).or_else(|error| if error.kind() == ErrorKind::NotFound { Ok(()) } else { Err(describe(path)(error)) })
 }
 fn publish(path: &Path, data: &[u8]) -> Result<(), String> {
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, grants::Access::Write)?;
+        return root.save_document_bytes(&relative, data).map(drop);
+    }
     safe_save::publish_profile_bytes(path, data).map_err(describe(path))
 }
 
@@ -306,6 +377,34 @@ pub fn rename_file(source: &Path, target: &Path) -> Result<(), String> {
     writable(source)?;
     writable(target)?;
     let failure = |e: io::Error| format!("Rename failed for this document ({e})");
+    if let Some(rules) = grants::current() {
+        let (root, old) = rules.binding(source, grants::Access::Write)?;
+        let (_, new) = rules.binding(target, grants::Access::Write)?;
+        let (dir, old) = root.scoped_path(&old)?;
+        if source.symlink_metadata().map_err(failure)?.is_symlink() || !dir.symlink_metadata(old).map_err(failure)?.is_file() || target.is_symlink() {
+            return Err("Only regular documents can be renamed".into());
+        }
+        #[cfg(any(target_vendor = "apple", target_os = "linux"))]
+        {
+            // Pin both parents before using the single-component syscall.
+            let parent = |p: &Path| dir.open_dir(p.parent().filter(|d| !d.as_os_str().is_empty()).unwrap_or(Path::new("."))).map_err(failure);
+            let from = parent(old)?;
+            let to = parent(&new)?;
+            return rustix::fs::renameat_with(
+                &from,
+                old.file_name().ok_or("Missing source name")?,
+                &to,
+                new.file_name().ok_or("Missing output name")?,
+                rustix::fs::RenameFlags::NOREPLACE,
+            )
+            .map_err(|e| failure(e.into()));
+        }
+        #[cfg(not(any(target_vendor = "apple", target_os = "linux")))]
+        {
+            dir.hard_link(old, dir, &new).map_err(failure)?;
+            return dir.remove_file(old).map_err(failure);
+        }
+    }
     if let Err(e) = fs::hard_link(source, target) {
         return if e.kind() == ErrorKind::AlreadyExists && can_recase(source, target) {
             fs::rename(source, target).map_err(failure)
@@ -326,6 +425,9 @@ pub fn rename_file(source: &Path, target: &Path) -> Result<(), String> {
 }
 
 impl FileStamp {
+    fn of_scoped(info: &confined_files::Metadata) -> Self {
+        Self { observed: (info.len(), info.modified().ok().map(|time| time.into_std())) }
+    }
     pub(super) fn of(info: &Metadata) -> Self {
         Self { observed: (info.len(), info.modified().ok()) }
     }
@@ -337,6 +439,12 @@ impl FileStamp {
     }
 }
 pub fn file_stamp(path: &Path) -> Option<FileStamp> {
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(path, grants::Access::Read).or_else(|_| rules.binding(path, grants::Access::Write)).ok()?;
+        let (dir, name) = root.scoped_path(&relative).ok()?;
+        let stat = dir.metadata(name).ok()?;
+        return stat.is_file().then(|| FileStamp::of_scoped(&stat));
+    }
     let stat = path.metadata().ok()?;
     stat.is_file().then(|| FileStamp::of(&stat))
 }
@@ -378,6 +486,24 @@ impl<'a> Publication<'a> {
         Err(io::Error::other(SaveConflict(name.to_string_lossy().into_owned())))
     }
     fn finish(self, data: &[u8], locked: bool) -> Result<FileStamp, String> {
+        if let Some(rules) = grants::current() {
+            let (root, relative) = rules.binding(self.file, grants::Access::Write)?;
+            let (_, staged) = root.save_checked(
+                &relative,
+                true,
+                |out| out.write_all(data),
+                |stat| {
+                    if stat.is_some_and(|s| s.permissions().readonly()) {
+                        return Err(format!("{}: file is read-only", self.file.display()));
+                    }
+                    if self.prior.is_some() && stat.map(FileStamp::of_scoped) != self.prior {
+                        return Err(SaveConflict(self.file.display().to_string()).to_string());
+                    }
+                    Ok(())
+                },
+            )?;
+            return Ok(FileStamp::of_scoped(&staged));
+        }
         let policy = match (locked, self.config.allow_in_place) {
             (true, _) => FallbackPolicy::AtomicOnly,
             (_, true) => FallbackPolicy::AllowInPlace,
@@ -450,6 +576,9 @@ pub(crate) fn save_pdf_with_font_notices(
 /// Publish an automation export without converting its path to Unicode.
 /// Check grants for the original entry and any redirected destination.
 pub fn write_export(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    if grants::current().is_some() {
+        return Publication::begin(path, None, DocumentSaveTarget::default())?.finish(bytes, false).map(drop);
+    }
     let mut file = path.to_owned();
     for _ in 0..=40 {
         writable(&file)?;
@@ -477,6 +606,10 @@ pub(crate) fn write_dictionary_file(path: &str, bytes: &[u8], expected: Option<F
         return Publication::begin(file, expected, DocumentSaveTarget::default())?.finish(bytes, false).map(drop);
     }
     writable(file)?;
+    if let Some(rules) = grants::current() {
+        let (root, relative) = rules.binding(file, grants::Access::Write)?;
+        return root.save_bytes(&relative, bytes).map(drop);
+    }
     safe_save::write_new(file, bytes).map_err(describe(file))
 }
 
@@ -528,4 +661,36 @@ pub fn write_file_beside_open(path: &str, bytes: &[u8], opened: &[PathBuf]) -> R
         return Err(OPEN_DOCUMENT_FILE.to_owned());
     }
     publish(destination, bytes)
+}
+
+#[cfg(all(test, unix))]
+mod grant_tests {
+    use super::*;
+
+    #[test]
+    fn replacing_a_root_does_not_redirect_reads_or_saves() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let saved = tmp.path().join("original");
+        fs::create_dir(&root).unwrap();
+        let file = root.join("letter.txt");
+        fs::write(&file, b"original").unwrap();
+        let grant = grants::AutomationRoots::new(Some(&root), Some(&root)).unwrap();
+        fs::rename(&root, &saved).unwrap();
+        fs::create_dir(&root).unwrap();
+        fs::write(&file, b"private").unwrap();
+        grants::confine(grant.as_ref(), || {
+            assert_eq!(read_document(&file).unwrap(), b"original");
+            let stamp = file_stamp(&file).unwrap();
+            let written = save_text_path_checked(&file, "edited", Some(stamp)).unwrap();
+            assert_eq!(file_stamp(&file), Some(written));
+            assert!(save_text_path_checked(&file, "stale", Some(stamp)).is_err());
+            write_export(&root.join("new.txt"), b"export").unwrap();
+            assert_eq!(list_dir(&root, 10).unwrap().0.len(), 2);
+        });
+        assert_eq!(fs::read(&file).unwrap(), b"private");
+        assert_eq!(fs::read(saved.join("letter.txt")).unwrap(), b"edited");
+        assert_eq!(fs::read(saved.join("new.txt")).unwrap(), b"export");
+        assert!(!root.join("new.txt").exists());
+    }
 }

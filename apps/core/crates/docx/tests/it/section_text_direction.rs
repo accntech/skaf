@@ -28,6 +28,20 @@ fn vertical_section_directions_survive_and_follow_schema_order() {
 }
 
 #[test]
+fn vertical_left_to_right_cells_and_sections_keep_their_direction() {
+    let cell = r#"<w:tbl><w:tblPr/><w:tblGrid><w:gridCol w:w="1800"/></w:tblGrid><w:tr><w:tc><w:tcPr><w:textDirection w:val="lrV"/></w:tcPr><w:p/></w:tc></w:tr></w:tbl>"#;
+    let section = r#"<w:sectPr><w:textDirection w:val="tbLrV"/></w:sectPr>"#;
+    let input = fixture(&format!("{cell}<w:p/>{section}"), None, &[]);
+    let saved = docx::write(&input).unwrap();
+    let xml = part(&saved, "word/document.xml");
+    assert_eq!(tags(&xml, "w:textDirection").collect::<Vec<_>>(), [r#"w:textDirection w:val="tbLrV"/"#; 2]);
+    let reopened = docx::read(&saved).unwrap();
+    assert_eq!(reopened.last_section.text_direction, TextDirection::DownLeftToRight);
+    let document::Block::Grid(table) = reopened.body[0].as_ref() else { panic!("expected table") };
+    assert_eq!(table.rows[0].cells[0].props.text_direction, TextDirection::DownLeftToRight);
+}
+
+#[test]
 fn horizontal_sections_and_cells_distinguish_explicit_from_implicit() {
     for value in ["", r#"<w:textDirection w:val="lrTb"/>"#] {
         let body = format!(

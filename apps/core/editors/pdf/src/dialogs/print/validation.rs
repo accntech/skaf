@@ -136,7 +136,9 @@ impl Setup {
                 .filter_map(|page| page.label.strip_prefix('('))
                 .map(|label| label.len() - label.trim_start_matches(' ').len())
                 .collect();
-            let spaces = (0..).find(|spaces| !occupied.contains(spaces)).unwrap();
+            let spaces = (0..occupied.len())
+                .find(|spaces| !occupied.contains(spaces))
+                .unwrap_or(occupied.len());
             format!("({:spaces$}", "")
         });
         let number = |page: usize| match &position_prefix {

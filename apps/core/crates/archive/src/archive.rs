@@ -1,7 +1,7 @@
 use crate::{Budget, Error, check_entry_count, has_traversal_component, has_traversal_component_bytes, sanitize_path};
 use std::{
     borrow::Cow,
-    io::{Cursor, Read},
+    io::{Cursor, Read, Seek, Write},
     sync::Arc,
 };
 
@@ -19,14 +19,21 @@ impl Limits {
     /// Reject oversized ZIP64 declarations before the central directory allocates.
     /// Validate the physical directory separately because entry counts can disagree.
     fn index<'a>(self, input: Source<'a>) -> Result<Archive<'a>, Error> {
-        check_entry_count(input.as_ref(), self.entries)?;
-        let container = zip::ZipArchive::new(Cursor::new(input)).map_err(invalid)?;
-        let declared = container.len() as u64;
-        if declared > self.entries {
-            return Err(Error::TooManyEntries { declared, limit: self.entries });
-        }
+        let container = open_zip(input, self.entries)?;
         Ok(Archive { container, allowance: self.allowance })
     }
+}
+
+/// Open a ZIP index with an entry limit, for callers that need raw ZIP metadata
+/// or need to copy compressed entries. Callers bound their own decoded reads.
+pub fn open_zip<T: AsRef<[u8]>>(input: T, max_entries: u64) -> Result<zip::ZipArchive<Cursor<T>>, Error> {
+    check_entry_count(input.as_ref(), max_entries)?;
+    let container = zip::ZipArchive::new(Cursor::new(input)).map_err(invalid)?;
+    let declared = container.len() as u64;
+    if declared > max_entries {
+        return Err(Error::TooManyEntries { declared, limit: max_entries });
+    }
+    Ok(container)
 }
 
 #[derive(Clone)]
@@ -146,8 +153,19 @@ impl<'a> Archive<'a> {
     pub fn entry_is_symlink(&mut self, index: usize) -> Result<Option<bool>, Error> {
         Ok(self.safe_raw(index)?.map(|entry| entry.is_symlink()))
     }
+    pub fn entry_is_encrypted(&mut self, index: usize) -> Result<Option<bool>, Error> {
+        Ok(self.safe_raw(index)?.map(|entry| entry.encrypted()))
+    }
     pub fn entry_sizes(&mut self, index: usize) -> Result<Option<(u64, u64)>, Error> {
         Ok(self.safe_raw(index)?.map(|entry| (entry.size(), entry.compressed_size())))
+    }
+    /// Copy a safe, unencrypted entry as compressed data without expanding it.
+    pub fn copy_entry_to<W: Write + Seek>(&mut self, index: usize, output: &mut crate::Writer<W>) -> Result<(), Error> {
+        let entry = self.safe_raw(index)?.filter(|entry| !entry.encrypted() && !entry.is_symlink()).ok_or_else(|| invalid("unsafe ZIP entry"))?;
+        output.copy_compressed(entry)
+    }
+    pub fn comment(&self) -> &[u8] {
+        self.container.comment()
     }
     pub fn declared_size(&mut self, name: &str) -> Option<u64> {
         let index = self.index(name)?;

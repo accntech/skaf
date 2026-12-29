@@ -2,8 +2,8 @@
 //! operations so a failed read never replaces the current editing session.
 use crate::{CmdError, CmdResult, CommandSpec, Session, cmd, io, p};
 use cmd::md_source::{self, FileText};
-use serde_json::{Value, json};
 use document::{Document, StoryRef};
+use serde_json::{Value, json};
 use std::path::Path;
 
 mod output;
@@ -80,21 +80,27 @@ struct Imported {
     doc: Document,
     markdown: FileText,
     locked: bool,
+    modern_odf_encryption: bool,
 }
 fn load(s: &mut Session, name: &str, v: &Value) -> Result<Imported, CmdError> {
     let path = Path::new(name);
     let markdown = md_source::is_markdown_file(path);
+    let odf = matches!(io::ext_of(name).as_str(), "odt" | "ott");
     let mut source = FileText::default();
+    let mut modern_odf_encryption = false;
     let password = p::str(v, "password");
     let bytes = match p::str(v, "data") {
         Some(input) => Some(cmd::insert::base64_decode(input).ok_or_else(|| CmdError::Params("The base64 value could not be decoded.".into()))?),
-        None if markdown => Some(io::read_file(name).map_err(CmdError::Failed)?),
+        None if markdown || odf => Some(io::read_file(name).map_err(CmdError::Failed)?),
         None => None,
     };
     let (mut doc, locked) = match bytes {
         Some(buffer) if buffer.is_empty() => (s.normal_document(), false),
         Some(buffer) => {
             let parsed = io::open_bytes_in(name, &buffer, password, &s.region()).map_err(CmdError::Failed)?;
+            if odf && parsed.1 {
+                modern_odf_encryption = formats::odt::is_modern_encrypted(&buffer);
+            }
             if markdown {
                 source = FileText::from_bytes(&buffer);
             }
@@ -106,7 +112,7 @@ fn load(s: &mut Session, name: &str, v: &Value) -> Result<Imported, CmdError> {
     if markdown || matches!(io::ext_of(name).as_str(), "txt" | "text") {
         s.apply_normal_to_import(&mut doc);
     }
-    Ok(Imported { doc, markdown: source, locked })
+    Ok(Imported { doc, markdown: source, locked, modern_odf_encryption })
 }
 fn open(s: &mut Session, v: &Value) -> CmdResult {
     let Some(name) = p::str(v, "path") else { return request(s, json!({"open":"openFile"})) };
@@ -130,6 +136,7 @@ fn open(s: &mut Session, v: &Value) -> CmdResult {
         s.path = Some(path.to_owned());
         s.md_file = file.markdown;
         s.disk_stamp = stamp;
+        s.modern_odf_encryption = file.modern_odf_encryption;
         if file.locked {
             s.password = p::str(v, "password").map(io::Password::new);
         }
@@ -201,7 +208,7 @@ pub fn specs() -> Vec<CommandSpec> {
     const EXPORT: &str = "File › Export";
     const PRINT: &str = "File › Print";
     const SETTINGS: &str = "File › Options › Save";
-    const SAVE: &str = r#"{"path"?: string, "password"?: string, "copy"?: bool, "ifUnchanged"?: bool, "strict"?: bool, "markup"?: bool, "format"?: "wordml2003" | "flatopc", "flattenRadioControls"?: bool, "metricFontNotices"?: bool}"#;
+    const SAVE: &str = r#"{"path"?: string, "password"?: string, "copy"?: bool, "ifUnchanged"?: bool, "strict"?: bool, "markup"?: bool, "format"?: "wordml2003" | "flatopc", "flattenRadioControls"?: bool, "metricFontNotices"?: bool, "modernOdfEncryption"?: bool}"#;
     let action = |key, label, place, run| CommandSpec::new(key, label, place, run).pure();
     vec![
         action("file.rename", "Rename Document", "File › Info", rename).params(r#"{"name": string} The extension is preserved."#),

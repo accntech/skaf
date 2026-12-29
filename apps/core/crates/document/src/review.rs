@@ -6,7 +6,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default)]
 pub struct Comment {
-    #[cfg(feature = "reader-schema")]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<String>,
 

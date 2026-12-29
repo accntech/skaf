@@ -19,12 +19,12 @@ impl Editor {
                 .filter(|p| p.metadata().is_err_and(|e| is_missing(&e)))
                 .collect::<BTreeSet<_>>()
         });
-        self.recent_check = Some(cx.spawn(async move |this, cx| {
+        self.files.recent_check = Some(cx.spawn(async move |this, cx| {
             let mut missing = check.await;
             let _ = this.update(cx, |this, cx| {
                 missing.retain(|p| this.prefs.recent.contains(p));
-                if this.missing_recents != missing {
-                    this.missing_recents = missing;
+                if this.files.missing_recents != missing {
+                    this.files.missing_recents = missing;
                     cx.notify();
                 }
             });
@@ -37,7 +37,7 @@ impl Editor {
         updated.prune_history();
         updated.persist()?;
         self.prefs = updated;
-        self.missing_recents.remove(path);
+        self.files.missing_recents.remove(path);
 
         Ok(())
     }
@@ -48,7 +48,7 @@ impl Editor {
         if !self.finish_comment(window, cx) || !self.finish_inline_field(window, cx) {
             return;
         }
-        self.queued.extend(paths);
+        self.files.queued.extend(paths);
         self.open_next(window, cx);
     }
 
@@ -66,7 +66,7 @@ impl Editor {
     }
 
     pub(crate) fn open_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.opening
+        if self.files.opening
             || self.dialog.is_some()
             || self.comment.is_some()
             || self.inline_field.is_some()
@@ -76,12 +76,14 @@ impl Editor {
         {
             return;
         }
-        while !self.queued.is_empty() {
-            let requested = self.queued.remove(0);
+        while !self.files.queued.is_empty() {
+            let requested = self.files.queued.remove(0);
             let path = requested
                 .canonicalize()
                 .unwrap_or_else(|_| requested.clone());
             if let Some(doc) = self
+                .workspace
+                .primary
                 .session
                 .docs()
                 .iter()
@@ -90,17 +92,19 @@ impl Editor {
                 self.switch(Some(doc.id), cx);
                 continue;
             }
-            if let Some((&id, _)) = self
-                .words
-                .tabs
-                .iter()
-                .find(|(_, tab)| tab.storage.path() == Some(&path))
-            {
+            if let Some(id) = self.workspace.secondary.find_by_path(&path) {
                 self.switch_word(id, cx);
                 continue;
             }
-            self.opening = true;
-            let context = self.session.open_context();
+            if skaf_office_ui::supports(&path) {
+                match skaf_office_ui::open(path.clone(), cx) {
+                    Ok(()) => self.prefs.remember(&path),
+                    Err(error) => self.error(error, window, cx),
+                }
+                continue;
+            }
+            self.files.opening = true;
+            let context = self.workspace.primary.session.open_context();
             let source = path.clone();
             let job = cx.background_spawn(async move {
                 let raw = input::read(&source).map_err(FileOpenError::Read)?;
@@ -146,7 +150,7 @@ impl Editor {
                 let result = job.await;
                 let _ = cx.update(|window, cx| {
                     this.update(cx, |this, cx| {
-                        this.opening = false;
+                        this.files.opening = false;
                         if this.dialog.is_some()
                             || this.comment.is_some()
                             || this.inline_field.is_some()
@@ -154,7 +158,7 @@ impl Editor {
                                 && !this.clean_text_format(cx)
                                 && !this.clean_picture_selection())
                         {
-                            this.queued.insert(0, requested);
+                            this.files.queued.insert(0, requested);
                             return;
                         }
                         // A retry can find a restored file even if its contents are invalid.
@@ -175,7 +179,7 @@ impl Editor {
                                 this.show(Form::UnlockWord(path), window, cx);
                             }
                             Ok(Opened::Pdf(prepared)) => {
-                                let id = this.session.commit_open(*prepared);
+                                let id = this.workspace.primary.session.commit_open(*prepared);
                                 this.restore_tab_pin(OpenDocument::Pdf(id));
                                 this.switch(Some(id), cx);
                                 this.prefs.remember(&path);
@@ -184,7 +188,7 @@ impl Editor {
                             Err(FileOpenError::Read(error))
                                 if is_missing(&error) && this.prefs.recent.contains(&requested) =>
                             {
-                                this.missing_recents.insert(requested.clone());
+                                this.files.missing_recents.insert(requested.clone());
                                 this.show(Form::MissingRecent(requested), window, cx);
                             }
                             Err(FileOpenError::Read(error)) => {
@@ -253,10 +257,17 @@ impl Editor {
                         let page = this.page();
                         match which {
                             Pick::Open | Pick::OpenFormat(_) => this.enqueue(paths, window, cx),
-                            Pick::Combine => unreachable!("Combine uses its own workspace"),
+                            Pick::Combine => {
+                                anyhow::bail!("Open the Combine Files workspace first.")
+                            }
                             Pick::Insert => {
                                 let id = this.id()?;
-                                document::insert_files(&mut this.session, id, page, paths)?;
+                                document::insert_files(
+                                    &mut this.workspace.primary.session,
+                                    id,
+                                    page,
+                                    paths,
+                                )?;
                                 this.changed(page + 1, cx);
                             }
                             Pick::Attach => {

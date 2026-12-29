@@ -22,7 +22,7 @@ fn open(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestContext) {
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |editor,cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session.run("insert.picture", &serde_json::json!({
                 "width":160, "data":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="
             })).unwrap();
@@ -35,7 +35,7 @@ fn open(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestContext) {
     let sheet = view.debug_bounds("word-paper").unwrap();
     let center = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let layout = editor.word_mut().unwrap().session.layout();
+            let layout = editor.test_word_mut().unwrap().session_mut().layout();
             let r = layout.object(&Pos::body(0, 0), 0).unwrap().rect;
             let scale = f32::from(sheet.size.width) / layout.pages[0].w;
             sheet.origin + point(px((r.x + r.w / 2.) * scale), px((r.y + r.h / 2.) * scale))
@@ -91,11 +91,11 @@ fn word_picture_shadow_checks_before_its_bitmap_commits(cx: &mut TestAppContext)
         );
     };
     let (revision, steps) = view.update(|w, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let before = (session.rev(), session.undo_history().len());
         check(w, cx);
         w.draw(cx).clear(cx);
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert_eq!(session.rev(), before.0);
         assert!(
             !skaf_docs::picture_appearance::settings(session)
@@ -113,7 +113,7 @@ fn word_picture_shadow_checks_before_its_bitmap_commits(cx: &mut TestAppContext)
 
     draw(&mut view);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert_ne!(session.rev(), revision);
         assert_eq!(session.undo_history().len(), steps + 1);
         assert!(
@@ -150,7 +150,15 @@ fn word_picture_shadow_checks_before_its_bitmap_commits(cx: &mut TestAppContext)
 fn word_picture_select_resize_cancel_undo_and_return_to_text(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let history = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.read(cx).word().unwrap().session.undo_history().len())
+        view.update(|_, cx| {
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session()
+                .undo_history()
+                .len()
+        })
     };
     let steps = history(&mut view);
     let original = view.debug_bounds("picture-frame").unwrap();
@@ -206,7 +214,7 @@ fn two_drawings(cx: &mut TestAppContext) -> (gpui::Entity<Editor>, VisualTestCon
     let (editor, mut view) = open(cx);
     let (picture, shape) = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("arrange.wrap", &json!({"wrap":"inFrontOfText"}))
                 .unwrap();
@@ -253,7 +261,7 @@ fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
     let (editor, mut view, picture, _) = two_drawings(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":picture}))
                 .unwrap();
@@ -270,7 +278,7 @@ fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
         let sheet = view.debug_bounds("word-paper").unwrap();
         let scale = view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let layout = editor.word_mut().unwrap().session.layout();
+                let layout = editor.test_word_mut().unwrap().session_mut().layout();
                 f32::from(sheet.size.width) / layout.pages[0].w
             })
         });
@@ -296,9 +304,9 @@ fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
     let bounds = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .layout()
                 .object(&picture, 0)
                 .unwrap()
@@ -311,9 +319,9 @@ fn word_picture_hover_uses_drawing_and_handle_cursors(cx: &mut TestAppContext) {
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(drawing::LOCK_POSITION, &json!({"locked":true}))
                 .unwrap();
             cx.notify();
@@ -331,7 +339,7 @@ fn word_picture_multiselects_drawings_from_the_canvas(cx: &mut TestAppContext) {
         let sheet = view.debug_bounds("word-paper").unwrap();
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let layout = e.word_mut().unwrap().session.layout();
+                let layout = e.test_word_mut().unwrap().session_mut().layout();
                 let scale = f32::from(sheet.size.width) / layout.pages[0].w;
                 let r = layout.object(pos, 0).unwrap().rect;
                 sheet.origin + point(px((r.x + r.w / 2.) * scale), px((r.y + r.h / 2.) * scale))
@@ -340,7 +348,7 @@ fn word_picture_multiselects_drawings_from_the_canvas(cx: &mut TestAppContext) {
     };
     let selection = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             (
                 skaf_docs::object_selection(session).map(|(pos, _)| pos),
                 session.also_selected.clone(),
@@ -417,7 +425,7 @@ fn word_picture_drags_selected_drawings_and_offers_group_and_lock_actions(cx: &m
         let sheet = view.debug_bounds("word-paper").unwrap();
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let layout = e.word_mut().unwrap().session.layout();
+                let layout = e.test_word_mut().unwrap().session_mut().layout();
                 let r = layout.object(pos, 0).unwrap().rect;
                 let scale = f32::from(sheet.size.width) / layout.pages[0].w;
                 sheet.origin + point(px((r.x + r.w / 2.) * scale), px((r.y + r.h / 2.) * scale))
@@ -441,7 +449,15 @@ fn word_picture_drags_selected_drawings_and_offers_group_and_lock_actions(cx: &m
             .map(|id| view.debug_bounds(id).unwrap().center())
     };
     let history = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.read(cx).word().unwrap().session.undo_history().len())
+        view.update(|_, cx| {
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session()
+                .undo_history()
+                .len()
+        })
     };
     let right_click = |view: &mut VisualTestContext, at| {
         view.simulate_mouse_down(at, MouseButton::Right, plain);
@@ -471,7 +487,7 @@ fn word_picture_drags_selected_drawings_and_offers_group_and_lock_actions(cx: &m
     click(&mut view, "word-drawing-lock");
     let locks = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             drawing::selection(session)
                 .iter()
                 .map(|pos| drawing::is_locked(session, pos))
@@ -493,7 +509,7 @@ fn word_picture_drags_selected_drawings_and_offers_group_and_lock_actions(cx: &m
     right_click(&mut view, unlocked[0]);
     click(&mut view, "word-drawing-group");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(matches!(skaf_docs::object_selection(session), Some((_, InlineObject::Group { children, .. })) if children.len() == 2));
     });
     let group = view.debug_bounds("picture-frame").unwrap().center();
@@ -511,7 +527,7 @@ fn word_picture_align_and_delete_act_on_every_selected_drawing(cx: &mut TestAppC
     let picks = [picture, shape];
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             for pos in &picks {
                 session
                     .run("select.addObject", &json!({"pos":pos}))
@@ -524,7 +540,7 @@ fn word_picture_align_and_delete_act_on_every_selected_drawing(cx: &mut TestAppC
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let positions = picks
                     .each_ref()
@@ -572,7 +588,7 @@ fn word_picture_aligns_tops_middles_and_bottoms_with_one_undo_each(cx: &mut Test
     let picks = [shape, picture];
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":picks[0]}))
                 .unwrap();
@@ -589,7 +605,7 @@ fn word_picture_aligns_tops_middles_and_bottoms_with_one_undo_each(cx: &mut Test
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let boxes = picks
                     .each_ref()
@@ -642,7 +658,7 @@ fn word_picture_aligns_to_a_picked_key_without_moving_it(cx: &mut TestAppContext
     let (editor, mut view, picture, _) = two_drawings(cx);
     let picks = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":picture}))
                 .unwrap();
@@ -680,7 +696,7 @@ fn word_picture_aligns_to_a_picked_key_without_moving_it(cx: &mut TestAppContext
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let frames = picks
                     .each_ref()
@@ -730,7 +746,7 @@ fn word_picture_matches_the_key_size_and_keeps_the_selection(cx: &mut TestAppCon
     let (editor, mut view, picture, shape) = two_drawings(cx);
     let picks = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":shape}))
                 .unwrap();
@@ -767,7 +783,7 @@ fn word_picture_matches_the_key_size_and_keeps_the_selection(cx: &mut TestAppCon
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 (
                     session.undo_history().len(),
@@ -816,7 +832,7 @@ fn word_picture_matches_key_position_on_each_axis(cx: &mut TestAppContext) {
     let (editor, mut view, key, peer) = two_drawings(cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":peer}))
                 .unwrap();
@@ -839,7 +855,7 @@ fn word_picture_matches_key_position_on_each_axis(cx: &mut TestAppContext) {
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 (
                     session.undo_history().len(),
@@ -872,7 +888,7 @@ fn word_picture_matches_key_position_on_each_axis(cx: &mut TestAppContext) {
 
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session.also_selected.clear();
             session
                 .run("select.addObject", &json!({"pos":key}))
@@ -900,7 +916,7 @@ fn word_picture_matches_all_selected_rotations_with_one_undo(cx: &mut TestAppCon
     let (editor, mut view, picture, shape) = two_drawings(cx);
     let picks = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("insert.shape", &json!({"kind":"ellipse"}))
                 .unwrap();
@@ -954,7 +970,7 @@ fn word_picture_matches_all_selected_rotations_with_one_undo(cx: &mut TestAppCon
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 (
                     session.undo_history().len(),
@@ -1004,7 +1020,7 @@ fn word_picture_matches_flip_axes_to_the_key(cx: &mut TestAppContext) {
     let (editor, mut view, key, peer) = two_drawings(cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             for (pos, degrees, flip_h, flip_v) in
                 [(&key, 71, true, false), (&peer, 23, false, true)]
             {
@@ -1029,7 +1045,7 @@ fn word_picture_matches_flip_axes_to_the_key(cx: &mut TestAppContext) {
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 (
                     session.undo_history().len(),
@@ -1073,7 +1089,7 @@ fn word_picture_matches_the_key_shapes_fill_border_and_effects(cx: &mut TestAppC
     let (editor, mut view, _, peer) = two_drawings(cx);
     let key = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("insert.shape", &json!({"kind":"ellipse"}))
                 .unwrap();
@@ -1120,7 +1136,7 @@ fn word_picture_matches_the_key_shapes_fill_border_and_effects(cx: &mut TestAppC
     draw(&mut view);
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             (
                 session.undo_history().len(),
                 drawing::selection(session),
@@ -1185,7 +1201,7 @@ fn word_picture_aligns_to_selection_bounds_and_undoes_each_axis(cx: &mut TestApp
     let (editor, mut view, picture, shape) = two_drawings(cx);
     let picks = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":shape}))
                 .unwrap();
@@ -1210,7 +1226,7 @@ fn word_picture_aligns_to_selection_bounds_and_undoes_each_axis(cx: &mut TestApp
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let frames = picks
                     .each_ref()
@@ -1263,7 +1279,7 @@ fn word_picture_distributes_drawings_on_both_axes_with_one_undo_each(cx: &mut Te
     let (editor, mut view, picture, shape) = two_drawings(cx);
     let picks = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             session
                 .run("select.addObject", &json!({"pos":shape}))
                 .unwrap();
@@ -1305,7 +1321,7 @@ fn word_picture_distributes_drawings_on_both_axes_with_one_undo_each(cx: &mut Te
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let boxes = picks
                     .each_ref()
@@ -1371,7 +1387,7 @@ fn word_picture_format_size_and_alt_text_survive_save(cx: &mut TestAppContext) {
         assert!(view.debug_bounds("word-picture-format").is_some());
     }
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (pos, _) = skaf_docs::object_selection(session).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("picture.docx");
@@ -1394,7 +1410,7 @@ fn word_picture_free_drag_resize_and_padlocks(cx: &mut TestAppContext) {
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let session = &mut editor.word_mut().unwrap().session;
+                let session = editor.test_word_mut().unwrap().session_mut();
                 let (pos, _) = skaf_docs::object_selection(session).unwrap();
                 let hit = session.layout().object(&pos, 0).unwrap();
                 (
@@ -1465,7 +1481,7 @@ fn word_picture_alt_drag_stays_inline_and_reopens_picture_format(cx: &mut TestAp
     view.simulate_mouse_up(end, MouseButton::Left, mods);
     draw(&mut view);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (pos, object) = skaf_docs::object_selection(session).unwrap();
         assert_eq!(pos, Pos::body(0, "First".len()));
         assert!(!object.is_floating());
@@ -1491,9 +1507,9 @@ fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let steps = view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let tab = e.word_mut().unwrap();
-            tab.view.continuous = true;
-            let session = &mut tab.session;
+            let tab = e.test_word_mut().unwrap();
+            tab.viewport_mut().view.continuous = true;
+            let session = tab.session_mut();
             let bottom = session.layout().pages[0].h;
             session
                 .run("arrange.wrap", &serde_json::json!({"wrap":"through"}))
@@ -1515,6 +1531,7 @@ fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
             .read(cx)
             .word()
             .unwrap()
+            .viewport()
             .scroll
             .set_offset(point(px(0.), -height * 0.45));
     });
@@ -1532,7 +1549,13 @@ fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
     assert!((preview.center().x - start.x).abs() < px(1.));
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.undo_history().len(),
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session()
+                .undo_history()
+                .len(),
             steps
         );
     });
@@ -1541,7 +1564,7 @@ fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
     assert_eq!(view.debug_bounds("picture-frame").unwrap(), preview);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             let (pos, object) = skaf_docs::object_selection(session).unwrap();
             let (_, _, float) = object.frame().unwrap();
             assert_eq!(float.wrap, Wrap::Through);
@@ -1555,7 +1578,7 @@ fn word_picture_drags_through_wrap_onto_next_page(cx: &mut TestAppContext) {
     draw(&mut view);
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let session = &mut e.word_mut().unwrap().session;
+            let session = e.test_word_mut().unwrap().session_mut();
             let (pos, _) = skaf_docs::object_selection(session).unwrap();
             let layout = session.layout();
             let hit = layout.object(&pos, 0).unwrap();
@@ -1570,7 +1593,7 @@ fn word_picture_rotates_from_handle_and_sidebar(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let angle = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let Some((_, InlineObject::Image { float, .. })) = skaf_docs::object_selection(session)
             else {
                 panic!("no picture selected")
@@ -1613,7 +1636,7 @@ fn word_picture_wrap_menu_changes_text_flow(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let wrap = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let (_, picture) = skaf_docs::object_selection(session).unwrap();
             picture.frame().unwrap().2.wrap
         })
@@ -1643,7 +1666,7 @@ fn word_picture_effect_menu_previews_before_applying(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let state = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let Some((_, InlineObject::Image { media, .. })) = skaf_docs::object_selection(session)
             else {
                 panic!("expected a selected picture");
@@ -1686,7 +1709,7 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
     click(&mut view, "word-picture-crop-apply");
     assert!(view.debug_bounds("word-picture-tabs").is_some());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((
             _,
             InlineObject::Image {
@@ -1730,7 +1753,7 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
         draw(&mut view);
     }
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
         else {
             panic!("no picture")
@@ -1743,7 +1766,7 @@ fn word_picture_crop_flip_adjust_and_layers(cx: &mut TestAppContext) {
     click(&mut view, "word-picture-remove-border");
     assert!(view.debug_bounds("word-picture-remove-border").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let appearance = skaf_docs::picture_appearance::settings(session).unwrap();
         assert_eq!(appearance.border_width, 0);
         assert_eq!(appearance.border_color, [0x17, 0x5A, 0xC7]);
@@ -1941,7 +1964,7 @@ fn word_picture_sliders_preserve_each_other_and_the_source(cx: &mut TestAppConte
     click(&mut view, "word-picture-adjust");
     let values = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let s = &editor.read(cx).word().unwrap().session;
+            let s = editor.read(cx).word().unwrap().session();
             let Some((_, InlineObject::Image { fx, media, .. })) = skaf_docs::object_selection(s)
             else {
                 panic!("no image")
@@ -1976,7 +1999,7 @@ fn word_picture_sliders_preserve_each_other_and_the_source(cx: &mut TestAppConte
         view.update(|_, cx| {
             editor.update(cx, |e, _| {
                 let preview = e
-                    .word_mut()
+                    .test_word_mut()
                     .unwrap()
                     .preview_adjustments()
                     .unwrap_or_else(|| panic!("no live preview for {id}"));
@@ -1991,7 +2014,7 @@ fn word_picture_sliders_preserve_each_other_and_the_source(cx: &mut TestAppConte
     assert!(adjusted.bright > 0 && adjusted.contrast > 0 && adjusted.transparency > 0);
     assert_eq!(before.1, media);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("adjusted.docx");
         Storage::default().save(&path, &session.doc, true).unwrap();
@@ -2013,7 +2036,7 @@ fn word_picture_crop_drag_move_cancel_and_undo(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     let snapshot = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
             else {
                 panic!("no image")
@@ -2093,7 +2116,7 @@ fn word_picture_crop_numeric_offsets_are_drafts(cx: &mut TestAppContext) {
     view.simulate_input("10");
     click(&mut view, "word-picture-crop-apply");
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
         else {
             panic!("no picture")
@@ -2118,7 +2141,7 @@ fn word_picture_crop_outside_paper(cx: &mut TestAppContext) {
     for top_left in [true, false] {
         view.update(|_, cx| {
             editor.update(cx, |e, cx| {
-                let session = &mut e.word_mut().unwrap().session;
+                let session = e.test_word_mut().unwrap().session_mut();
                 let layout = session.layout();
                 let page = &layout.pages[0];
                 let (x, y) = if top_left {
@@ -2182,7 +2205,7 @@ fn word_picture_crop_outside_paper(cx: &mut TestAppContext) {
             original_paper.size
         );
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let Some((_, InlineObject::Image { crop, .. })) = skaf_docs::object_selection(session)
             else {
                 panic!("lost selected picture")
@@ -2244,9 +2267,9 @@ fn word_picture_properties_show_contextual_transform_and_quick_actions(cx: &mut 
     click(&mut view, "word-picture-arrange");
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            e.word_mut()
+            e.test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(
                     "arrange.bounds",
                     &serde_json::json!({"page":0, "x":110., "y":160.}),
@@ -2265,7 +2288,7 @@ fn word_picture_properties_show_contextual_transform_and_quick_actions(cx: &mut 
     }
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let s = &mut e.word_mut().unwrap().session;
+            let s = e.test_word_mut().unwrap().session_mut();
             let (pos, _) = skaf_docs::object_selection(s).unwrap();
             let r = s.layout().object(&pos, 0).unwrap().rect;
             assert!(
@@ -2285,7 +2308,7 @@ fn word_picture_adjustment_fields_validate_and_undo(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-picture-crop").is_none());
     let values = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let s = &editor.read(cx).word().unwrap().session;
+            let s = editor.read(cx).word().unwrap().session();
             let (_, InlineObject::Image { fx, .. }) = skaf_docs::object_selection(s).unwrap()
             else {
                 panic!("no image")

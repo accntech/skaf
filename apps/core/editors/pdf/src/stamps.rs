@@ -549,8 +549,18 @@ mod tests {
         let mut view = VisualTestContext::from_window(window.into(), cx);
         view.update(|w, cx| {
             entity.unwrap().update(cx, |editor, cx| {
-                let pdf = editor.session.create_blank(612., 792., 5).unwrap();
-                let id = editor.session.open_new("Stamps.pdf", pdf).unwrap();
+                let pdf = editor
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(612., 792., 5)
+                    .unwrap();
+                let id = editor
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Stamps.pdf", pdf)
+                    .unwrap();
                 editor.switch(Some(id), cx);
                 for form in [Form::Watermark, Form::NumberPages] {
                     editor.dispatch(Command::Ask(form), w, cx);

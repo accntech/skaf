@@ -67,7 +67,7 @@ fn deleting_or_splitting_at_a_vertical_merge_keeps_valid_row_states() {
 #[test]
 fn splitting_a_repeating_row_control_closes_and_reopens_it_without_duplicating_the_id() {
     let mut edit = table_from("A\tB\nC\tD\nE\tF\nG\tH");
-    let Block::Grid(table) = Arc::make_mut(&mut edit.doc.body[0]) else { unreachable!() };
+    let Block::Grid(table) = Arc::make_mut(&mut edit.doc.body[0]) else { panic!("expected a table at the start of the document") };
     for (start, end, name, id) in [(0, 3, "container", 9), (1, 1, "nested", 10)] {
         table.rows[start].boundary.edit().open.push(ContentControl { id: Some(id), tag: name.into(), ..Default::default() });
         table.rows[end].boundary.edit().end_markers.add();

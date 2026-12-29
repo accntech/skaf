@@ -25,10 +25,27 @@ impl Editor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dir = dirs::document_dir().unwrap_or_default();
-        let rx = cx.prompt_for_new_path(&dir, Some(&name));
+        let tab = self.active_document();
+        let dir = self
+            .prefs
+            .saving
+            .folder(tab.and_then(|tab| tab.path(self)))
+            .or_else(dirs::document_dir)
+            .unwrap_or_default();
+        self.export_in(name, data, dir, window, cx);
+    }
+
+    pub(super) fn export_in(
+        &self,
+        name: String,
+        data: Arc<Vec<u8>>,
+        directory: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let chosen = file_picker::save(window, cx, &directory, &name);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(answer) = rx.await else { return };
+            let answer = chosen.await;
             let _ = cx.update(|window, cx| {
                 this.update(cx, |this, cx| {
                     let res = answer.and_then(|path| {
@@ -52,32 +69,50 @@ impl Editor {
         data: &[u8],
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let target = path.canonicalize().unwrap_or_else(|_| path.clone());
-        for open_path in self
-            .session
-            .docs()
-            .iter()
-            .filter_map(|d| d.path.as_deref())
-            .map(Path::new)
-        {
-            ensure!(
-                open_path != path && open_path.canonicalize().as_ref().ok() != Some(&target),
-                SavePickerWarning("Choose a different name from the open file.")
-            );
-        }
+        ensure!(
+            !self.output_targets_open_tab(&path, None),
+            SavePickerWarning("Choose a different name from the open file.")
+        );
         document::write_file(&path, data, true)?;
+        self.report_saved_output(&path, true, cx);
+        Ok(())
+    }
+
+    pub(crate) fn output_targets_open_tab(
+        &self,
+        path: &Path,
+        except: Option<OpenDocument>,
+    ) -> bool {
+        let target = path.canonicalize().ok();
+        self.open_document_ids()
+            .filter(|tab| Some(*tab) != except)
+            .filter_map(|tab| tab.path(self))
+            .any(|open| {
+                open == path
+                    || target
+                        .as_ref()
+                        .is_some_and(|target| open.canonicalize().as_ref().ok() == Some(target))
+            })
+    }
+
+    pub(crate) fn report_saved_output(
+        &mut self,
+        path: &Path,
+        export: bool,
+        cx: &mut Context<Self>,
+    ) {
         if self.prefs.saving.record_folder(path.parent())
             && let Err(error) = self.prefs.persist()
         {
             eprintln!("Could not save the last output folder. {error}");
         }
-        if self.prefs.saving.reveal_export {
-            cx.reveal_path(&path);
+        if export && self.prefs.saving.reveal_export {
+            cx.reveal_path(path);
         }
-        self.message(format!("Exported {}", document::name(&path)), cx);
-        self.last_output = Some(path);
-        self.notice_action = Some(Command::RevealOutput);
-        Ok(())
+        let verb = if export { "Exported" } else { "Saved" };
+        self.message(format!("{verb} {}", document::name(path)), cx);
+        self.notices.last_output = Some(path.to_owned());
+        self.notices.notice_action = Some(Command::RevealOutput);
     }
 
     pub fn save_dialog(
@@ -94,7 +129,7 @@ impl Editor {
         if !as_new && let Some(path) = prev.as_ref() {
             let result = self.finish_save(id, path, SaveMode::Current, close, window, cx);
             if result.is_err() && quitting {
-                self.quit_tabs = None;
+                self.workspace.cancel_quit();
             }
             return result;
         }
@@ -122,7 +157,7 @@ impl Editor {
                     let result = answer.and_then(|path| {
                         let Some(path) = path else {
                             if quitting {
-                                this.quit_tabs = None;
+                                this.workspace.cancel_quit();
                             }
                             return Ok(());
                         };
@@ -130,7 +165,7 @@ impl Editor {
                     });
                     if let Err(error) = result {
                         if quitting {
-                            this.quit_tabs = None;
+                            this.workspace.cancel_quit();
                         }
                         this.report_pdf_save_picker_error(error, window, cx);
                     }
@@ -173,7 +208,10 @@ impl Editor {
             return self.finish_save(id, &path, SaveMode::Current, close, window, cx);
         }
 
-        self.session.check_tab_save_destination(id, &path)?;
+        self.workspace
+            .primary
+            .session
+            .check_tab_save_destination(id, &path)?;
         let Some(replacement) = SaveReplacement::prepare(&path)? else {
             return self.finish_save(id, &path, SaveMode::Selected(None), close, window, cx);
         };
@@ -185,7 +223,7 @@ impl Editor {
                 this.update(cx, |this, cx| {
                     if !replace {
                         if quitting {
-                            this.quit_tabs = None;
+                            this.workspace.cancel_quit();
                         }
                         return;
                     }
@@ -204,7 +242,7 @@ impl Editor {
                         });
                     if let Err(error) = result {
                         if quitting {
-                            this.quit_tabs = None;
+                            this.workspace.cancel_quit();
                         }
                         this.report_pdf_save_picker_error(error, window, cx);
                     }
@@ -216,7 +254,9 @@ impl Editor {
     }
 
     fn pdf_at_save_generation(&self, id: DocId, generation: u64) -> Result<&Document> {
-        self.session
+        self.workspace
+            .primary
+            .session
             .get(id)
             .filter(|doc| doc.edit_generation() == generation)
             .ok_or_else(|| SavePickerWarning("This document changed. Save it again.").into())
@@ -250,35 +290,39 @@ impl Editor {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let previous = self
+            .workspace
+            .primary
             .session
             .get(id)
             .context("The document was closed")?
             .edit_generation();
         let tab = OpenDocument::Pdf(id);
         let old_path = tab.path(self).map(PathBuf::from);
+        ensure!(
+            !self.output_targets_open_tab(path, Some(tab)),
+            SavePickerWarning("Choose a different name from the open file.")
+        );
         match mode {
-            SaveMode::Current => document::save(&mut self.session, id, path)?,
+            SaveMode::Current => document::save(&mut self.workspace.primary.session, id, path)?,
             SaveMode::Selected(replacement) => {
-                document::save_selected(&mut self.session, id, path, replacement)?;
+                document::save_selected(
+                    &mut self.workspace.primary.session,
+                    id,
+                    path,
+                    replacement,
+                )?;
             }
         }
-        self.recovery.remove(id);
-        if self.active == Some(id) {
-            if let Some(doc) = self.session.get(id) {
+        self.recovery.remove(OpenDocument::Pdf(id));
+        if self.pdf_active() == Some(id) {
+            if let Some(doc) = self.workspace.primary.session.get(id) {
                 self.markup.after_save(doc, previous);
             }
             self.preview.refresh_preserving_marks();
         }
-        if self.prefs.saving.record_folder(path.parent())
-            && let Err(error) = self.prefs.persist()
-        {
-            eprintln!("Could not save the last output folder. {error}");
-        }
         self.remember_saved_tab(tab, old_path, path);
         self.record_reading_position(cx);
-        self.last_output = Some(path.to_path_buf());
-        self.message(format!("Saved {}", document::name(path)), cx);
-        self.notice_action = Some(Command::RevealOutput);
+        self.report_saved_output(path, false, cx);
         if let Some(plan) = close {
             self.close_after_confirmation(id, matches!(plan, ClosePlan::Quit), cx);
             self.continue_close(plan, window, cx);

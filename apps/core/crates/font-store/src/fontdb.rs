@@ -119,8 +119,12 @@ pub struct FontDb {
     system_miss_hook: Hook,
 }
 
-fn static_faces(bytes: &'static [u8]) -> impl Iterator<Item = Arc<FontFace>> {
-    enumerate_faces(bytes, MAX_FILE_FACES).into_iter().filter_map(move |info| info.open(FontBytes::Static(bytes)).map(Arc::new))
+fn static_faces(bytes: &'static [u8], index: Option<u32>) -> impl Iterator<Item = Arc<FontFace>> {
+    let faces = match index {
+        Some(slot) => skrifa::FontRef::from_index(bytes, slot).map(|font| names::font_faces(&font, slot)).unwrap_or_default(),
+        None => enumerate_faces(bytes, MAX_FILE_FACES),
+    };
+    faces.into_iter().take(MAX_FILE_FACES).filter_map(move |info| info.open(FontBytes::Static(bytes)).map(Arc::new))
 }
 
 fn read_registry<T>(lock: &RwLock<T>) -> RwLockReadGuard<'_, T> {
@@ -166,17 +170,17 @@ impl FontDb {
     pub fn with_font_dirs(font_dirs: Vec<PathBuf>) -> Self {
         let mut optional = crate::japanese_document_fonts();
         optional.extend(crate::FONT_PACK.iter().filter(|font| !font.supports_script("Jpan")));
-        let files = BUNDLED.iter().copied().chain(optional.into_iter().map(|font| font.bytes));
-        Self::with_static_fonts(font_dirs, files, true)
+        let bundled = BUNDLED.iter().flat_map(|bytes| static_faces(bytes, None));
+        let supplied = optional.into_iter().flat_map(|entry| static_faces(entry.bytes, entry.index));
+        Self::with_initial_faces(font_dirs, bundled.chain(supplied).collect(), true)
     }
 
-    fn with_static_fonts(font_dirs: Vec<PathBuf>, files: impl Iterator<Item = &'static [u8]>, system: bool) -> Self {
+    fn with_initial_faces(font_dirs: Vec<PathBuf>, initial: Vec<Arc<FontFace>>, system: bool) -> Self {
         // Charge actual path elements. A very large glyph is still rendered,
         // but must not evict the entire hot set just to memoize it.
         const MIB: usize = 1 << 20;
         #[cfg(target_arch = "wasm32")]
         let _ = system;
-        let initial: Vec<_> = files.flat_map(static_faces).collect();
         Self {
             font_dirs,
             faces: initial.into(),
@@ -288,7 +292,7 @@ impl FontDb {
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn test_fonts() -> Self {
-        Self::with_static_fonts(Vec::new(), BUNDLED.iter().copied(), false)
+        Self::with_initial_faces(Vec::new(), BUNDLED.iter().flat_map(|bytes| static_faces(bytes, None)).collect(), false)
     }
 
     /// Returns true only when the global registry was installed here.

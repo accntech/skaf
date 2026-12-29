@@ -515,7 +515,7 @@ impl Painter<'_, '_> {
         match item {
             Placed::Lines { story, path, para, l0, l1, x, y, turn } => {
                 let is_turned = turn.is_turned();
-                let down = *turn == TextDirection::Down;
+                let down = matches!(turn, TextDirection::Down | TextDirection::DownLeftToRight);
                 let render = LineRender {
                     doc: self.doc,
                     story: *story,

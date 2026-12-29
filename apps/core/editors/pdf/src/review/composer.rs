@@ -322,9 +322,9 @@ impl Editor {
                 let Some(edit) = plan::contents_edit(doc, page, *index, text)? else {
                     return Ok(());
                 };
-                self.session.apply(draft.doc, edit)?;
+                self.workspace.primary.session.apply(draft.doc, edit)?;
                 // Only the message changed. Keep the page position and mark selection.
-                if let Some(doc) = self.session.get(draft.doc) {
+                if let Some(doc) = self.workspace.primary.session.get(draft.doc) {
                     self.markup.after_save(doc, draft.generation);
                 }
                 self.preview.annotated(page, None);
@@ -506,4 +506,10 @@ impl Editor {
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod tests;

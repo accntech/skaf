@@ -110,7 +110,7 @@ fn table_frame(view: ViewMode, indent: f32, rtl: bool, fixed: bool, align: Optio
     if fixed {
         doc.settings.compat_mode = Some(15);
     }
-    let Block::Grid(table) = Arc::make_mut(&mut doc.body[1]) else { unreachable!("table inserted above") };
+    let Block::Grid(table) = Arc::make_mut(&mut doc.body[1]) else { panic!("expected the table inserted above") };
     table.props.indent = Some(indent);
     table.props.bidi_visual = rtl;
     table.props.align = align;
@@ -346,7 +346,7 @@ fn invisible_soft_hyphens_do_not_draw_a_hyphen() {
         let doc = style.marked(&word, range, 26.0, false);
         for visible in [true, false] {
             let result = configured(&doc, &style.options(visible));
-            let Placed::Lines { para, .. } = paragraph_item(&result, 0) else { unreachable!() };
+            let Placed::Lines { para, .. } = paragraph_item(&result, 0) else { panic!("expected laid-out paragraph lines") };
             let drawn = para.lines.iter().filter(|line| line.hyphen.is_some()).count();
             assert_eq!(drawn, usize::from(visible), "{style:?}");
         }
@@ -364,7 +364,7 @@ fn invisible_spaces_and_soft_hyphens_do_not_offer_a_line_break() {
         let source = style.marked(&word, start..end, 40.0, true);
         for (visible, second_start) in [(true, end), (false, leading.len())] {
             let laid_out = configured(&source, &style.options(visible));
-            let Placed::Lines { para, .. } = paragraph_item(&laid_out, 0) else { unreachable!() };
+            let Placed::Lines { para, .. } = paragraph_item(&laid_out, 0) else { panic!("expected laid-out paragraph lines") };
             let starts = para.lines.iter().map(|line| para.clusters.get(line.c0).map_or(usize::MAX, |cluster| cluster.start)).collect::<Vec<_>>();
             assert_eq!(starts, [0, second_start], "{style:?} {mark:?}");
         }

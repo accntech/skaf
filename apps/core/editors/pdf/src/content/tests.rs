@@ -62,6 +62,8 @@ fn picture_view(cx: &mut TestAppContext, overlap: bool) -> (Entity<Editor>, Visu
         w.activate_window();
         editor.update(cx, |e, cx| {
             let id = e
+                .workspace
+                .primary
                 .session
                 .open_new(
                     "Picture edits.pdf",
@@ -72,7 +74,9 @@ fn picture_view(cx: &mut TestAppContext, overlap: bool) -> (Entity<Editor>, Visu
             image::RgbImage::new(40, 30)
                 .write_to(&mut png, image::ImageFormat::Png)
                 .unwrap();
-            e.session
+            e.workspace
+                .primary
+                .session
                 .apply(
                     id,
                     Edit::AddImage {
@@ -84,7 +88,9 @@ fn picture_view(cx: &mut TestAppContext, overlap: bool) -> (Entity<Editor>, Visu
                 )
                 .unwrap();
             if overlap {
-                e.session
+                e.workspace
+                    .primary
+                    .session
                     .apply(
                         id,
                         Edit::AddField {

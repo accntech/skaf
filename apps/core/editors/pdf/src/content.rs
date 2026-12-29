@@ -381,7 +381,7 @@ fn picture_corner(rect: Rect, at: [f64; 2], tolerance: f64) -> Option<usize> {
 
 fn resized(drag: Drag, at: [f64; 2], page_size: [f64; 2], freeform: bool) -> Rect {
     match drag.kind {
-        DragKind::Move | DragKind::Rotate => unreachable!("only sizing gestures resize a picture"),
+        DragKind::Move | DragKind::Rotate => drag.initial.rect(),
         DragKind::Place if freeform => normalized(drag.from, at),
         DragKind::Place => {
             let [width, height] = drag.initial.size;

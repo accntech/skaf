@@ -55,9 +55,9 @@ impl ShapedScript {
         static CACHE: [OnceLock<Option<Face>>; 4] = [const { OnceLock::new() }; 4];
         CACHE[self.index()]
             .get_or_init(|| {
-                let bytes = self.font()?.bytes;
-                let font = FontRef::new(bytes).ok()?;
-                let shaping = Font::new(bytes, 0)?;
+                let selected = self.font()?;
+                let font = FontRef::from_index(selected.bytes, selected.index).ok()?;
+                let shaping = Font::new(selected.bytes, selected.index)?;
                 Some(Face { font, shaping })
             })
             .as_ref()

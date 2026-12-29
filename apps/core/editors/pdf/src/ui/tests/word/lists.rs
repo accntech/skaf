@@ -17,7 +17,7 @@ fn marker(
     view: &mut VisualTestContext,
 ) -> Option<(NumFormat, String)> {
     view.update(|_, cx| {
-        let s = &editor.read(cx).word().unwrap().session;
+        let s = editor.read(cx).word().unwrap().session();
         let n = s
             .doc
             .styles
@@ -80,7 +80,7 @@ fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
     let target = |view: &mut VisualTestContext, index| {
         view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let layout = editor.word_mut().unwrap().session.layout();
+                let layout = editor.test_word_mut().unwrap().session_mut().layout();
                 let (_, rect, _) = layout.list_markers(0, StoryRef::Body).nth(index).unwrap();
                 let scale = paper.size.width / layout.pages[0].w;
                 paper.origin
@@ -108,7 +108,7 @@ fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some("unchanged")
         );
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let number = session.doc.body[0]
             .as_para()
             .unwrap()
@@ -143,7 +143,7 @@ fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
     assert!(view.debug_bounds("word-selected-list-marker-0-0").is_none());
     assert!(view.debug_bounds("word-caret").is_some());
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert_eq!(doc.body[0].as_para().unwrap().text, "First");
     });
     let bullet = target(&mut view, 3);
@@ -157,7 +157,7 @@ fn word_lists_select_and_format_peers_on_the_page(cx: &mut TestAppContext) {
     let positions = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
             editor.update(cx, |editor, _| {
-                let layout = editor.word_mut().unwrap().session.layout();
+                let layout = editor.test_word_mut().unwrap().session_mut().layout();
                 (0..8)
                     .map(|i| {
                         let pos = skaf_docs::doc::Pos::body(i, 0);
@@ -216,7 +216,7 @@ fn word_lists_numbering_can_be_selected_with_the_keyboard(cx: &mut TestAppContex
     view.simulate_keystrokes("right tab");
     view.update(|_, cx| {
         let tab = editor.read(cx).word().unwrap();
-        assert_eq!(tab.session.doc.body[0].as_para().unwrap().text, "F\tirst");
+        assert_eq!(tab.session().doc.body[0].as_para().unwrap().text, "F\tirst");
     });
     view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Undo, w, cx)));
     click(&mut view, "word-number-picker");
@@ -354,7 +354,7 @@ fn word_lists_named_style_and_heading_presets(cx: &mut TestAppContext) {
     view.simulate_keystrokes("c l a u s e s");
     click(&mut view, "word-list-apply");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(doc.styles.find("clauses").is_some());
     });
     click(&mut view, "word-multilevel-picker");
@@ -414,7 +414,7 @@ fn word_lists_change_level_and_style_before_applying(cx: &mut TestAppContext) {
     assert_eq!(marker(&editor, &mut view), None);
     click(&mut view, "word-list-apply");
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let num = doc.numbering.nums.last().unwrap().id;
         assert_eq!(
             doc.numbering.level(num, 0).unwrap().format,

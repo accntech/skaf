@@ -22,8 +22,18 @@ fn move_tool_drags_and_deletes_a_mixed_selection(cx: &mut TestAppContext) {
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|_, cx| {
         editor.update(cx, |e, cx| {
-            let blank = e.session.create_blank(500., 580., 1).unwrap();
-            let id = e.session.open_new("Components.pdf", blank).unwrap();
+            let blank = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 580., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Components.pdf", blank)
+                .unwrap();
             e.switch(Some(id), cx);
             for (contents, rect) in [
                 ("Selected", [60., 410., 230., 495.]),

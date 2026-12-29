@@ -176,7 +176,7 @@ mod tests {
             command.follow_page_edit(before, doc);
             let (crate::Command::EditComment(row) | crate::Command::SetCommentLock(row)) = command
             else {
-                unreachable!()
+                panic!("Expected a comment command")
             };
             if follows {
                 assert_eq!(key(row.resolve(doc).unwrap()), (page, index));

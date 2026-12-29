@@ -97,7 +97,12 @@ fn find_run(words: &[compare::Word], text: &str, from: usize, page: usize, rects
 impl crate::Document {
     /// Standards ▸ Verify PDF/A: the rules the document breaks for `level`.
     pub fn pdfa_verify(&self, level: preflight::Level) -> Vec<preflight::Issue> {
-        self.editor.as_ref().map(|e| preflight::verify(&e.cos, level)).unwrap_or_default()
+        self.pdfa_verify_checked(level).unwrap_or_default()
+    }
+
+    /// Return no report when the underlying PDF structure isn't available.
+    pub fn pdfa_verify_checked(&self, level: preflight::Level) -> Option<Vec<preflight::Issue>> {
+        self.editor.as_ref().map(|e| preflight::verify(&e.cos, level))
     }
 
     /// The standards the document declares (Standards panel).
@@ -440,6 +445,14 @@ pub struct OfficeExport {
     pub truncated_pages: Vec<usize>,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum OfficeExportError {
+    #[error(transparent)]
+    Pdf(#[from] EditError),
+    #[error(transparent)]
+    Word(#[from] export::DocxExportError),
+}
+
 /// An image object prepared for Office export: its file extension and encoded bytes, or why it is
 /// left out (`Err(true)`: past [`MAX_EXPORT_IMAGE_BYTES`], or what the export may decode;
 /// `Err(false)`: it can't be encoded).
@@ -562,20 +575,21 @@ impl crate::Document {
     }
 
     /// The document as a Word, PowerPoint, HTML or RTF file.
-    pub fn export_office(&self, format: OfficeFormat) -> Vec<u8> {
-        self.export_office_checked(format).bytes
+    pub fn export_office(&self, format: OfficeFormat) -> Result<Vec<u8>, OfficeExportError> {
+        self.export_office_checked(format).map(|export| export.bytes)
     }
 
     /// [`Self::export_office`], and the pages whose text it had to leave out
     /// ([`OfficeExport::truncated_pages`]).
-    pub fn export_office_checked(&self, format: OfficeFormat) -> OfficeExport {
+    pub fn export_office_checked(&self, format: OfficeFormat) -> Result<OfficeExport, OfficeExportError> {
+        self.check_copying()?;
         // Markdown leaves pictures out.
         let (pages, mut truncated_pages) = self.export_pages_checked(!matches!(format, OfficeFormat::Markdown), MAX_EXPORT_IMAGE_BYTES);
         let title = self.info.title.clone().unwrap_or_else(|| self.name.trim_end_matches(".pdf").to_string());
         // Word and HTML name the document's language (`/Lang`), so spelling is checked in it.
         let language = self.initial_view().language;
         let bytes = match format {
-            OfficeFormat::Docx => export::docx_with_language(&pages, &title, language.as_deref()),
+            OfficeFormat::Docx => export::docx_with_language(&pages, &title, language.as_deref())?,
             OfficeFormat::Pptx => export::pptx(&pages, &title),
             OfficeFormat::Html => export::html_with_language(&pages, &title, language.as_deref()).into_bytes(),
             OfficeFormat::HtmlSimple => export::html_simple_with_language(&pages, &title, language.as_deref()).into_bytes(),
@@ -588,7 +602,7 @@ impl crate::Document {
             }
             OfficeFormat::Markdown => export::markdown(&pages).into_bytes(),
         };
-        OfficeExport { bytes, truncated_pages }
+        Ok(OfficeExport { bytes, truncated_pages })
     }
 }
 

@@ -69,7 +69,7 @@ fn a_numbering_font_is_reported_only_when_its_label_is_painted() {
     let name = "Unavailable Survey Numeral Typeface";
     for hidden in [false, true] {
         for (row, block) in doc.body.iter_mut().enumerate() {
-            let Block::Text(p) = Arc::make_mut(block) else { unreachable!() };
+            let Block::Text(p) = Arc::make_mut(block) else { panic!("expected a numbered body paragraph") };
             p.props.numbering = Some(NumRef::new(list, 0));
             if row == 1 {
                 p.mark.font = Some(name.into());

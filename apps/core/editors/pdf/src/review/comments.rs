@@ -27,7 +27,7 @@ impl Editor {
         let scope = ::ui::tabs::segmented(
             (
                 "pdf-comments-scope",
-                self.active.map_or(0, |id| id.0 as usize),
+                self.pdf_active().map_or(0, |id| id.0 as usize),
             ),
             "Comment scope",
             usize::from(self.review.current),

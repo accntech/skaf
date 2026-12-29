@@ -8,12 +8,12 @@ struct Index {
     body: String,
     ends: Vec<u32>,
 }
-static BASE: LazyLock<Index> = LazyLock::new(|| {
-    let raw = decompress_to_vec_zlib_with_limit(include_bytes!("../../data/english.z"), 4 << 20).expect("valid built-in vocabulary");
-    let body = String::from_utf8(raw).expect("English entries are UTF-8");
+static BASE: LazyLock<Option<Index>> = LazyLock::new(|| {
+    let raw = decompress_to_vec_zlib_with_limit(include_bytes!("../../data/english.z"), 4 << 20).ok()?;
+    let body = String::from_utf8(raw).ok()?;
     let mut ends: Vec<_> = body.match_indices('\n').map(|(at, _)| at as u32).collect();
     ends.push(body.len() as u32);
-    Index { body, ends }
+    Some(Index { body, ends })
 });
 
 impl Index {
@@ -37,10 +37,10 @@ impl Index {
 }
 
 pub(crate) fn break_mask(word: &str) -> Option<u64> {
-    static MASKS: LazyLock<Vec<u8>> =
-        LazyLock::new(|| decompress_to_vec_zlib_with_limit(include_bytes!("../../data/breaks.z"), 2 << 20).expect("valid built-in hyphenation data"));
-    let start = BASE.find(word)? * 8;
-    Some(u64::from_le_bytes(MASKS.get(start..start + 8)?.try_into().ok()?))
+    static MASKS: LazyLock<Option<Vec<u8>>> =
+        LazyLock::new(|| decompress_to_vec_zlib_with_limit(include_bytes!("../../data/breaks.z"), 2 << 20).ok());
+    let start = BASE.as_ref()?.find(word)? * 8;
+    Some(u64::from_le_bytes(MASKS.as_ref()?.get(start..start + 8)?.try_into().ok()?))
 }
 
 pub(super) fn supplement(word: &str) -> bool {
@@ -293,7 +293,7 @@ pub(super) fn supplement(word: &str) -> bool {
     )
 }
 pub(super) fn in_core(s: &str) -> bool {
-    BASE.find(s).is_some()
+    BASE.as_ref().is_some_and(|base| base.find(s).is_some())
 }
 pub(super) fn root(s: &str) -> bool {
     supplement(s) || in_core(s) || en_variants::recognized(s) || ordinal(s)
@@ -441,14 +441,15 @@ mod tests {
     use super::*;
     #[test]
     fn sorted_vocabulary_and_inflection() {
-        assert!(BASE.ends.len() > 150_000);
-        assert!((1..BASE.ends.len()).all(|i| BASE.word(i - 1) < BASE.word(i)));
+        let base = BASE.as_ref().expect("valid built-in vocabulary");
+        assert!(base.ends.len() > 150_000);
+        assert!((1..base.ends.len()).all(|i| base.word(i - 1) < base.word(i)));
         for w in ["hello", "world", "documents", "workflows", "calling", "reopened", "accessible", "stopped"] {
             assert!(inflected(w, root), "{w}");
         }
         assert!(!root("helo"));
         assert_eq!(break_mask("computer"), Some((1 << 3) | (1 << 6)));
         assert_eq!(break_mask("hyphenation"), Some((1 << 2) | (1 << 6) | (1 << 7)));
-        assert!(break_mask(BASE.word(BASE.ends.len() - 1)).is_some());
+        assert!(break_mask(base.word(base.ends.len() - 1)).is_some());
     }
 }

@@ -95,8 +95,7 @@ pub fn document_japanese_fonts_for_style(serif: bool, bold: bool) -> Vec<Face> {
 const fn inter(style: &'static str, bytes: &'static [u8]) -> EmbeddedFace {
     EmbeddedFace { bytes, family: "Inter", style, scripts: &["Latn", "Cyrl", "Grek"], index: 0, role: None }
 }
-static LATIN: [EmbeddedFace; 2] =
-    [inter("Regular", crate::INTER_REGULAR), inter("SemiBold", include_bytes!("../../../assets/fonts/Inter-SemiBold.ttf"))];
+static LATIN: [EmbeddedFace; 2] = [inter("Regular", crate::INTER_REGULAR), inter("SemiBold", font_pack::INTER_SEMIBOLD)];
 pub fn document_latin_fonts(bold: bool) -> Vec<Face> {
     vec![&LATIN[usize::from(bold)]]
 }

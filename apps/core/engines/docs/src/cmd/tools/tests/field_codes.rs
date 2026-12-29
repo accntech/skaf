@@ -164,7 +164,7 @@ fn enabled_field_comparison_tracks_code_only_edits_and_preserves_the_field_objec
 fn wrapped_fields_report_the_scope_limit_and_preserve_default_behavior() {
     let mut containing = Document::from_text("Page 4");
     let p = containing.para_mut(BODY, &Path::top(0)).unwrap();
-    let field = InlineObject::FieldStart { instr: "PAGE".into(), dirty: false, locked: false };
+    let field = InlineObject::FieldStart { form: String::new(), instr: "PAGE".into(), dirty: false, locked: false };
     p.insert_object("Page ".len(), field, &CharProps::default()).unwrap();
     p.insert_object(p.len(), InlineObject::FieldEnd, &CharProps::default()).unwrap();
     for enabled in [true, false] {

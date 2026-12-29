@@ -60,10 +60,9 @@ impl Workspace {
             && !self.choosing
             && self.items.iter().any(|item| {
                 !item.pages.included().is_empty()
-                    || matches!(
-                        self.sources[&item.source].status,
-                        SourceStatus::QueuedOffice(_)
-                    )
+                    || self.sources.get(&item.source).is_some_and(|source| {
+                        matches!(source.status, SourceStatus::QueuedOffice(_))
+                    })
             })
             && self.sources.values().all(|source| match source.status {
                 SourceStatus::Loading => false,
@@ -198,7 +197,11 @@ impl Workspace {
         let Some(Overlay::Preview(requested)) = self.overlay else {
             return Vec::new();
         };
-        let SourceStatus::Ready(ready) = &self.sources[&requested.source].status else {
+        let Some(SourceStatus::Ready(ready)) = self
+            .sources
+            .get(&requested.source)
+            .map(|source| &source.status)
+        else {
             return Vec::new();
         };
         let (previous, next) = requested.neighbors(ready.render.sizes.len());
@@ -207,7 +210,7 @@ impl Workspace {
         keys
     }
 
-    pub(super) fn merge_plan(&self) -> MergePlan {
+    pub(super) fn merge_plan(&self) -> Result<MergePlan> {
         MergePlan::build(&self.sources, &self.items, self.options)
     }
 }

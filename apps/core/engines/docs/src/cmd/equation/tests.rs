@@ -119,11 +119,11 @@ fn no_edit(editor: &mut Session, action: &str, params: Value) {
 
 fn initial_columns(arg: &mut Arg) {
     for node in arg {
-        if let MNode::Matrix { rows, col_jc, .. } = node {
-            if col_jc.is_empty() {
-                let width = rows.iter().map(Vec::len).max().unwrap_or(0);
-                col_jc.resize(width, ColJc::Center);
-            }
+        if let MNode::Matrix { rows, col_jc, .. } = node
+            && col_jc.is_empty()
+        {
+            let width = rows.iter().map(Vec::len).max().unwrap_or(0);
+            col_jc.resize(width, ColJc::Center);
         }
         for index in 0..me::child_count(node) {
             if let Some(child) = me::child_mut(node, index) {

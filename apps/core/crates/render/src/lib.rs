@@ -1,10 +1,10 @@
 //! render — page rasterization and document inspection.
 //!
-//! **Bootstrap status (see ADR-0004):** rasterization uses the shared `craft-pdf` facade over `hayro`
-//! (hayro-interpret + vello_cpu). Inspection uses the lazy `cos` reader with a read-only lopdf
-//! object adapter and retains `lopdf` loading for compatibility repairs. The renderer and that
-//! adapter are replaced by `model` and the DisplayList design in M1–M2. The public API is what the engine and UI rely on, so
-//! the swap stays internal to this crate.
+//! Page rasterization uses the shared craft-pdf facade over Hayro and Vello.
+//! Inspection reuses the editor's COS reader when objects are directly
+//! addressable. Compressed object streams use a separately bounded reader.
+//! A read-only adapter exposes both to the panel inspector. If it cannot
+//! complete the walk, lopdf provides the compatibility repair path.
 
 #![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic, clippy::unimplemented, clippy::todo, clippy::unreachable)]
 
@@ -22,8 +22,8 @@ pub mod transition;
 pub use inspect::{
     Annotation, Attachment, AttachmentSource, DestView, DocInfo, Field, FieldKind, FontInfo, Layer, LayerItem, LayerOp, LayerRow, Link, LinkTarget,
     MAX_GROUP_DEPTH, OutlineItem, PageInfo, PageTransition, Popup, Portfolio, PortfolioView, RemoteDestination, ReviewStates, TransitionStyle, Xfa,
-    attachment_data, check_pages, fill_group_text, group_primaries, inspect, link_replies, looks_like_pdf, named_destination, pretty_date,
-    thread_tops,
+    attachment_data, check_pages, fill_group_text, group_primaries, inspect, inspect_opened, link_replies, looks_like_pdf, named_destination,
+    pretty_date, thread_tops,
 };
 pub use link_area::{MAX_LINK_QUADS, MAX_URI_BASE_BYTES, link_quads, quad_contains, resolve_uri};
 pub use pixels::Pixels;

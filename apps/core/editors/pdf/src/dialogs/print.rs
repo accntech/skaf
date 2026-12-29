@@ -4,11 +4,10 @@ mod preset;
 mod printer;
 mod submission;
 mod validation;
-use preset::{is_letter, paper_choices};
-use serde::{Deserialize, Serialize};
+pub(super) use desktop_shell::print::PreviewLayout;
+use desktop_shell::print::{Mode, Options, PaperChoice, PreviewZoom, is_letter, paper_choices};
 use skaf_pdf_engine::print::{
-    self as pdf, Binding, BookletSubset, Content, Layout, Orientation, PAPERS, PageOrder, SizeMode,
-    Subset,
+    self as pdf, Binding, BookletSubset, Content, Layout, Orientation, PageOrder, SizeMode, Subset,
     spool::{Duplex, Printer},
 };
 use skaf_pdf_engine::render::PageInfo;
@@ -18,177 +17,10 @@ mod picker;
 mod plan;
 mod view;
 
-#[derive(Clone, Copy, PartialEq)]
-pub(super) enum PreviewLayout {
-    Below,
-    Beside,
-    Inset,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-enum PreviewZoom {
-    #[default]
-    Fit,
-    Percent(u16),
-}
-
-impl PreviewZoom {
-    const STEPS: &[u16] = &[75, 100, 125, 150, 200];
-
-    fn factor(self) -> f32 {
-        match self {
-            Self::Fit => 1.0,
-            Self::Percent(percent) => f32::from(percent) / 100.,
-        }
-    }
-
-    fn label(self) -> SharedString {
-        match self {
-            Self::Fit => "Fit".into(),
-            Self::Percent(percent) => format!("{percent}%").into(),
-        }
-    }
-
-    fn is_zoomed(self) -> bool {
-        matches!(self, Self::Percent(percent) if percent > 100)
-    }
-
-    fn toggle(self) -> Self {
-        match self {
-            Self::Fit => Self::Percent(150),
-            Self::Percent(_) => Self::Fit,
-        }
-    }
-
-    fn zoom_in(self) -> Self {
-        match self {
-            Self::Fit => Self::Percent(125),
-            Self::Percent(percent) => Self::STEPS
-                .iter()
-                .copied()
-                .find(|&step| step > percent)
-                .map_or(Self::Percent(200), Self::Percent),
-        }
-    }
-
-    fn zoom_out(self) -> Self {
-        match self {
-            Self::Fit => Self::Percent(75),
-            Self::Percent(100 | 125) => Self::Fit,
-            Self::Percent(percent) => Self::STEPS
-                .iter()
-                .rev()
-                .copied()
-                .find(|&step| step < percent)
-                .map_or(Self::Percent(75), Self::Percent),
-        }
-    }
-
-    fn zoom_by(self, scale: f32) -> Self {
-        let current = match self {
-            Self::Fit => 100.,
-            Self::Percent(percent) => f32::from(percent),
-        };
-        let next = (current * scale).round().clamp(50., 300.) as u16;
-        if (98..=102).contains(&next) {
-            Self::Fit
-        } else {
-            Self::Percent(next)
-        }
-    }
-
-    fn can_zoom_in(self) -> bool {
-        !matches!(self, Self::Percent(percent) if percent >= 200)
-    }
-
-    fn can_zoom_out(self) -> bool {
-        !matches!(self, Self::Percent(percent) if percent <= 75)
-    }
-}
-
-#[derive(Default)]
-struct PreviewWheel {
-    last: Option<Instant>,
-    distance: f32,
-    turned: bool,
-}
-
-impl PreviewWheel {
-    fn turn(&mut self, event: &ScrollEvent) -> i32 {
-        let delta = event.delta.pixel_delta(px(48.));
-        let travel = if delta.y.abs() >= delta.x.abs() {
-            f32::from(delta.y)
-        } else {
-            f32::from(delta.x)
-        };
-        if travel == 0. {
-            return 0;
-        }
-        if self
-            .last
-            .is_none_or(|last| last.elapsed() > Duration::from_millis(170))
-            || event.touch_phase == TouchPhase::Started
-            || self.distance.signum() != travel.signum()
-        {
-            self.distance = 0.;
-            self.turned = false;
-        }
-        self.last = Some(Instant::now());
-        self.distance += travel;
-        if !self.turned && self.distance.abs() >= 38. {
-            self.turned = true;
-            return if self.distance < 0. { 1 } else { -1 };
-        }
-        0
-    }
-}
-
 // Remember reusable printer settings only. Never carry a range or copy count to another PDF.
 pub(crate) type PrintDefaults = HashMap<String, Preset>;
 
-fn default_true() -> bool {
-    true
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(default)]
-pub(crate) struct Preset {
-    paper: String,
-    duplex: String,
-    #[serde(default = "default_true")]
-    collate: bool,
-    grayscale: bool,
-    content: String,
-    sizing: String,
-    scale: f64,
-    orientation: String,
-    mode: Mode,
-    per_sheet: usize,
-    order: String,
-    border: bool,
-    rotate: bool,
-    binding: String,
-    sides: String,
-    tile: String,
-    overlap_mm: String,
-    cuts: bool,
-    as_image: bool,
-    dpi: usize,
-    reverse: bool,
-    more: bool,
-    driver: Vec<(String, String)>,
-    letter_paper: Option<PaperChoice>,
-    letter_sizing: bool,
-    letter_orientation: bool,
-    #[serde(skip)]
-    job: Option<DocumentJob>,
-}
-
-impl Default for Preset {
-    fn default() -> Self {
-        Options::from_preset(None, false).preset(Layout::default(), "")
-    }
-}
+pub(crate) type Preset = desktop_shell::print::Preset<DocumentJob>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Source {
@@ -197,18 +29,20 @@ enum Source {
     Autofill(word::WordId, u64),
 }
 
+type RenderedDocs = ((bool, bool), Arc<Vec<u8>>, Vec<PageInfo>);
+
 struct DocsState {
     snapshot: skaf_docs::print::PrintSource,
     has_markup: bool,
     markup: bool,
-    rendered: Option<((bool, bool), Arc<Vec<u8>>, Vec<PageInfo>)>,
+    rendered: Option<RenderedDocs>,
     pages: Vec<PageInfo>,
     autofill_records: Option<usize>,
 }
 
 // Only the same open document revision can reuse job-specific values.
 #[derive(Clone)]
-struct DocumentJob {
+pub(crate) struct DocumentJob {
     source: Source,
     copies: u32,
     pages: Pages,
@@ -224,44 +58,6 @@ enum Pages {
     Current,
     Range,
     Selection,
-}
-
-#[derive(Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-enum Mode {
-    Poster,
-    Multiple,
-    Booklet,
-    #[default]
-    #[serde(other)]
-    Size,
-}
-
-#[derive(Default)]
-struct Options {
-    paper: usize,
-    orientation: Orientation,
-    grayscale: bool,
-    duplex: Duplex,
-    collate: bool,
-    content: Content,
-    sizing: SizeMode,
-    mode: Mode,
-    order: PageOrder,
-    per_sheet: usize,
-    border: bool,
-    rotate: bool,
-    cuts: bool,
-    binding: Binding,
-    sides: BookletSubset,
-    as_image: bool,
-    dpi: usize,
-}
-
-#[derive(Clone, Serialize, Deserialize)]
-struct PaperChoice {
-    label: String,
-    size: (f64, f64),
 }
 
 struct Fields {
@@ -285,7 +81,7 @@ impl Fields {
     }
 }
 
-pub(super) struct Setup {
+pub(crate) struct Setup {
     source: Source,
     docs: Option<DocsState>,
     match_document: bool,
@@ -330,7 +126,7 @@ pub(super) struct Setup {
     following_thumb: Cell<Option<Pixels>>,
     pending_scroll: Cell<Option<usize>>,
     preview_pan: Option<(Point<Pixels>, Point<Pixels>)>,
-    preview_wheel: PreviewWheel,
+    preview_wheel: ::ui::PageWheel,
     displayed_image: Option<Arc<RenderImage>>,
     displayed_sides: usize,
     displayed_spec: Option<String>,
@@ -418,7 +214,7 @@ impl Setup {
             return "Mixed paper sizes".into();
         }
         pdf::matching_paper(base)
-            .map(|i| PAPERS[i].0.to_string())
+            .map(|i| pdf::PAPERS[i].0.to_string())
             .unwrap_or_else(|| {
                 format!("{:.1} × {:.1} mm", base.0 * 25.4 / 72., base.1 * 25.4 / 72.)
             })
@@ -676,32 +472,13 @@ impl Setup {
     }
 }
 
-fn docs_layout_pages(layout: &skaf_docs::layout::DocLayout) -> Vec<PageInfo> {
-    layout
-        .pages
-        .iter()
-        .enumerate()
-        .map(|(i, page)| PageInfo {
-            width: page.w,
-            height: page.h,
-            label: (i + 1).to_string(),
-            crop: [0., 0., page.w, page.h],
-            rotation: 0,
-        })
-        .collect()
-}
-
 impl Editor {
     fn print_setup(&mut self) -> Option<&mut Setup> {
-        self.dialog.as_mut()?.print.as_deref_mut()
+        self.dialog.as_mut()?.body.print_mut()
     }
 
     fn focus_print_range(&self, previous: Pages, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = self
-            .dialog
-            .as_ref()
-            .and_then(|dialog| dialog.print.as_deref())
-        else {
+        let Some(setup) = self.dialog.as_ref().and_then(|dialog| dialog.body.print()) else {
             return;
         };
         let pages = match setup.source {
@@ -738,6 +515,8 @@ impl Editor {
                         .iter()
                         .all(|page| is_letter((f64::from(page.width), f64::from(page.height))));
                 let remembered_range = self
+                    .workspace
+                    .primary
                     .tabs
                     .get(&doc.id)
                     .and_then(|view| view.print_range.as_ref())
@@ -759,54 +538,36 @@ impl Editor {
                     self.page(),
                     selection,
                 )
-            } else if let Some(id) = self.words.active {
+            } else if let Some(id) = self.active_word() {
                 if autofill.is_none() {
                     let _ = self.commit_word_equation(w, cx);
                 }
-                let tab = self
-                    .words
-                    .tabs
-                    .get_mut(&id)
+                let word::printing::PrintRequest {
+                    revision,
+                    snapshot,
+                    pages,
+                    current,
+                    selection,
+                    range,
+                    letter: letter_document,
+                    autofill_records,
+                } = self
+                    .print_request(id, autofill, |i, width, height| PageInfo {
+                        width,
+                        height,
+                        label: (i + 1).to_string(),
+                        crop: [0., 0., width, height],
+                        rotation: 0,
+                    })
                     .context("Open a document to print.")?;
-                let layout = tab.session.layout();
-                let letter_document = !layout.pages.is_empty()
-                    && layout
-                        .pages
-                        .iter()
-                        .all(|page| is_letter((f64::from(page.w), f64::from(page.h))));
-                let rev = tab.session.rev();
-                let autofill_records = autofill.as_ref().map(|(_, records)| *records);
-                let (source, snapshot, pages, remembered_range, current, selection) =
-                    if let Some((document, _)) = autofill {
-                        (
-                            Source::Autofill(id, rev),
-                            skaf_docs::print::PrintSource::from_document(&tab.session, document),
-                            Vec::new(),
-                            String::new(),
-                            0,
-                            Vec::new(),
-                        )
-                    } else {
-                        let pages = docs_layout_pages(&layout);
-                        let selection = skaf_docs::print::selected_pages(&tab.session, &layout);
-                        let current = tab.view.page.min(pages.len().saturating_sub(1));
-                        let remembered_range = tab
-                            .print_range
-                            .as_ref()
-                            .filter(|range| {
-                                plan::range_pages(&pages, range, Subset::All, false).is_ok()
-                            })
-                            .cloned()
-                            .unwrap_or_default();
-                        (
-                            Source::Docs(id, rev),
-                            skaf_docs::print::PrintSource::capture(&tab.session),
-                            pages,
-                            remembered_range,
-                            current,
-                            selection,
-                        )
-                    };
+                let source = if autofill_records.is_some() {
+                    Source::Autofill(id, revision)
+                } else {
+                    Source::Docs(id, revision)
+                };
+                let remembered_range = range
+                    .filter(|range| plan::range_pages(&pages, range, Subset::All, false).is_ok())
+                    .unwrap_or_default();
                 let has_markup = snapshot.has_markup();
                 let markup = has_markup && snapshot.print_markup();
                 (
@@ -870,7 +631,7 @@ impl Editor {
             let printers = search.await;
             let _ = cx.update(|w, cx| {
                 editor.update(cx, |e, cx| {
-                    let Some(setup) = e.dialog.as_mut().and_then(|d| d.print.as_deref_mut()) else {
+                    let Some(setup) = e.dialog.as_mut().and_then(|d| d.body.print_mut()) else {
                         return;
                     };
                     let preferred = printers
@@ -890,7 +651,7 @@ impl Editor {
         let (papers, paper) = paper_choices(Vec::new(), None, None, None, letter_document);
         let mut options = Options {
             paper,
-            ..Options::from_preset(None, letter_document)
+            ..Options::from_preset::<DocumentJob>(None, letter_document)
         };
         if is_docs {
             options.sizing = SizeMode::Actual;
@@ -942,7 +703,7 @@ impl Editor {
             following_thumb: Cell::new(None),
             pending_scroll: Cell::new(None),
             preview_pan: None,
-            preview_wheel: PreviewWheel::default(),
+            preview_wheel: ::ui::PageWheel::default(),
             displayed_image: None,
             displayed_sides: 0,
             displayed_spec: None,
@@ -969,13 +730,14 @@ impl Editor {
             #[cfg(test)]
             submission_gate: None,
         };
-        self.dialog.as_mut().context("Print dialog closed.")?.print = Some(Box::new(setup));
+        self.dialog.as_mut().context("Print dialog closed.")?.body =
+            DialogBody::Print(Box::new(setup));
         self.refresh_print(w, cx);
         Ok(())
     }
 
     fn remember_print_range(&mut self, cx: &App) {
-        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.body.print()) else {
             return;
         };
         if setup.pages != Pages::Range {
@@ -992,33 +754,23 @@ impl Editor {
                     return;
                 }
                 let previous = self
+                    .workspace
+                    .primary
                     .tabs
                     .get(&id)
                     .and_then(|view| view.print_range.as_ref());
                 if previous.map(String::as_str) != Some(range.as_ref())
                     && plan::range_pages(&doc.info.pages, &range, Subset::All, false).is_ok()
                 {
-                    self.tabs.view_mut(id).print_range = Some(range.to_string());
+                    self.workspace.primary.tabs.view_mut(id).print_range = Some(range.to_string());
                 }
             }
             Source::Docs(id, rev) => {
                 let Some(docs) = setup.docs.as_ref() else {
                     return;
                 };
-                if self.words.active != Some(id)
-                    || self
-                        .words
-                        .tabs
-                        .get(&id)
-                        .is_none_or(|tab| tab.session.rev() != rev)
-                {
-                    return;
-                }
-                if plan::range_pages(&docs.pages, &range, Subset::All, false).is_ok()
-                    && let Some(tab) = self.words.tabs.get_mut(&id)
-                    && tab.print_range.as_deref() != Some(range.as_ref())
-                {
-                    tab.print_range = Some(range.to_string());
+                if plan::range_pages(&docs.pages, &range, Subset::All, false).is_ok() {
+                    WordPrintingExt::remember_print_range(self, id, rev, &range);
                 }
             }
             Source::Autofill(..) => {}
@@ -1027,7 +779,7 @@ impl Editor {
 
     fn refresh_print(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.remember_print_range(cx);
-        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.body.print()) else {
             return;
         };
         match setup.source {
@@ -1039,7 +791,7 @@ impl Editor {
     }
 
     fn refresh_pdf_print(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.body.print()) else {
             return;
         };
         let plan = self
@@ -1047,7 +799,10 @@ impl Editor {
             .context("The source PDF was closed.")
             .and_then(|doc| {
                 let plan = setup.plan_pdf(doc, cx)?;
-                Ok((plan, backend::capture(&self.session, doc.id)?))
+                Ok((
+                    plan,
+                    backend::capture(&self.workspace.primary.session, doc.id)?,
+                ))
             });
         let Some(setup) = self.print_setup() else {
             return;
@@ -1135,19 +890,8 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let active_error = if self.words.active != Some(id) {
-            Some("The source document was closed.")
-        } else if self
-            .words
-            .tabs
-            .get(&id)
-            .is_none_or(|tab| tab.session.rev() != rev)
-        {
-            Some("Reopen Print to refresh the document.")
-        } else {
-            None
-        };
-        let Some(setup) = self.dialog.as_ref().and_then(|d| d.print.as_deref()) else {
+        let active_error = self.print_tab(id, rev).err();
+        let Some(setup) = self.dialog.as_ref().and_then(|d| d.body.print()) else {
             return;
         };
         let Some(docs) = setup.docs.as_ref() else {
@@ -1162,8 +906,8 @@ impl Editor {
         let snapshot = docs.snapshot.clone();
         let match_document = setup.match_document;
         let input = setup.docs_plan_input(cx);
-        let cached_plan = if let Some(msg) = active_error {
-            Err(anyhow::anyhow!(msg))
+        let cached_plan = if let Some(error) = active_error {
+            Err(error)
         } else if let Some((bytes, pages)) = cached {
             input
                 .resolve(&pages)

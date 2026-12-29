@@ -2,7 +2,7 @@ use super::*;
 
 #[gpui::test]
 fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
-    cx.update(|cx| ::ui::init(cx));
+    cx.update(::ui::init);
     let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
         let mut prefs = Preferences::default();
         prefs.reading.show_sidebar = true;
@@ -308,7 +308,13 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert_eq!(
-            editor.tabs.get(&editor.active.unwrap()).unwrap().zoom,
+            editor
+                .workspace
+                .primary
+                .tabs
+                .get(&editor.pdf_active().unwrap())
+                .unwrap()
+                .zoom,
             crate::Zoom::Width
         );
         assert_eq!(editor.canvas_scroll.max_offset().x, px(0.));
@@ -318,7 +324,7 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         let editor = editor.read(cx);
         assert_eq!(editor.panel, Some(crate::Panel::Search));
         assert!(editor.compact_inspector_open);
-        assert!(editor.search.focus_handle(cx).is_focused(w));
+        assert!(editor.find_ui.search.focus_handle(cx).is_focused(w));
     });
     click(&mut view, "tools");
     view.update(|_, cx| assert!(!editor.read(cx).compact_inspector_open));
@@ -359,8 +365,18 @@ fn phone_page_toolbar_fits_a_four_digit_page_number(cx: &mut TestAppContext) {
     let window = cx.open_window(size(px(320.), px(640.)), |w, cx| {
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let pdf = editor.session.create_blank(300., 400., 1000).unwrap();
-            let id = editor.session.open_new("Long document.pdf", pdf).unwrap();
+            let pdf = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 1000)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Long document.pdf", pdf)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor.goto(999, cx);
             editor
@@ -390,7 +406,7 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
     });
     let editor = editor.unwrap();
     let mut view = VisualTestContext::from_window(window.into(), cx);
-    let original = view.update(|_, cx| editor.read(cx).active.unwrap());
+    let original = view.update(|_, cx| editor.read(cx).pdf_active().unwrap());
     let click = |view: &mut VisualTestContext, id: &'static str| {
         view.update(|w, cx| w.draw(cx).clear(cx));
         let center = view.debug_bounds(id).unwrap().center();
@@ -776,7 +792,13 @@ fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut T
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert_eq!(
-                editor.tabs.get(&editor.active.unwrap()).unwrap().zoom,
+                editor
+                    .workspace
+                    .primary
+                    .tabs
+                    .get(&editor.pdf_active().unwrap())
+                    .unwrap()
+                    .zoom,
                 expected
             );
         });
@@ -866,7 +888,7 @@ fn zoom_buttons_animate_and_accumulate_steps_in_both_page_layouts(cx: &mut TestA
 
 #[gpui::test]
 fn pdf_document_info_edits_metadata_inline(cx: &mut TestAppContext) {
-    cx.update(|cx| ::ui::init(cx));
+    cx.update(::ui::init);
     let mut handle = None;
     let window = cx.open_window(size(px(926.), px(780.)), |w, cx| {
         let editor = cx.new(|cx| Editor::with_test_document(w, cx));
@@ -933,7 +955,7 @@ fn pdf_document_info_edits_metadata_inline(cx: &mut TestAppContext) {
         let e = editor.read(cx);
         let doc = e.doc().unwrap();
         assert_eq!(doc.info_value("Author").as_deref(), Some("Zoë Reyes"));
-        let bytes = e.session.save_bytes(doc.id).unwrap();
+        let bytes = e.workspace.primary.session.save_bytes(doc.id).unwrap();
         let mut reopened = crate::document::session();
         let id = reopened.open_new("Saved.pdf", bytes).unwrap();
         let doc = reopened.get(id).unwrap();
@@ -973,7 +995,7 @@ fn pdf_sections_remember_each_open_documents_layout(cx: &mut TestAppContext) {
     let first = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             show_properties(e, w, cx);
-            e.active.unwrap()
+            e.pdf_active().unwrap()
         })
     });
     draw(&mut view);
@@ -989,8 +1011,18 @@ fn pdf_sections_remember_each_open_documents_layout(cx: &mut TestAppContext) {
     );
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(612., 792., 1).unwrap();
-            let other = e.session.open_new("Another.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
+            let other = e
+                .workspace
+                .primary
+                .session
+                .open_new("Another.pdf", bytes)
+                .unwrap();
             e.switch(Some(other), cx);
             show_properties(e, w, cx);
         })

@@ -24,8 +24,18 @@ fn fixture(
     view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 700., pages).unwrap();
-            let id = e.session.open_new("Form choices.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 700., pages)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Form choices.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             for &(page, name, rect, ref kind) in fields {
                 e.edit(

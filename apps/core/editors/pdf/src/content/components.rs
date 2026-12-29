@@ -439,7 +439,9 @@ impl Editor {
                 offset,
             });
         match edit.and_then(|edit| {
-            self.session
+            self.workspace
+                .primary
+                .session
                 .apply(id, edit)
                 .map_err(|error| error.to_string())
         }) {

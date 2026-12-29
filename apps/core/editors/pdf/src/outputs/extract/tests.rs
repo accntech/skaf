@@ -12,8 +12,15 @@ fn open_organizer(cx: &mut TestAppContext) -> (VisualTestContext, Entity<Editor>
     let window = cx.open_window(size(px(780.), px(530.)), |window, cx| {
         let view = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), window, cx);
-            let bytes = editor.session.create_blank(612., 792., 4).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 4)
+                .unwrap();
             let id = editor
+                .workspace
+                .primary
                 .session
                 .open("Original.pdf", None, bytes, None)
                 .unwrap();
@@ -136,7 +143,18 @@ fn organizer_extract_uses_live_selection_and_an_anchored_popover(cx: &mut TestAp
         assert_eq!(result.name, "Original extracted.pdf");
         assert_eq!(result.info.pages.len(), 2);
         assert!(result.dirty && result.path.is_none());
-        assert_eq!(editor.session.get(source).unwrap().info.pages.len(), 4);
+        assert_eq!(
+            editor
+                .workspace
+                .primary
+                .session
+                .get(source)
+                .unwrap()
+                .info
+                .pages
+                .len(),
+            4
+        );
     });
 }
 
@@ -172,9 +190,9 @@ fn separate_extraction_cancels_cleanly_and_removes_pages_only_after_writing(
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert_eq!(editor.active, Some(source));
+        assert_eq!(editor.pdf_active(), Some(source));
         assert_eq!(editor.count(), 2);
-        assert_eq!(editor.session.docs().len(), 1);
+        assert_eq!(editor.workspace.primary.session.docs().len(), 1);
         assert!(editor.doc().unwrap().dirty);
         assert!(editor.doc().unwrap().can_undo().is_some());
         assert!(!editor.organizer.extract_open);
@@ -210,8 +228,15 @@ fn changed_source_keeps_its_pages_and_reports_published_files(cx: &mut TestAppCo
     view.update(|window, cx| {
         editor.update(cx, |editor, cx| {
             let revision = editor.doc().unwrap().edit_generation();
-            let bytes = editor.session.extract(source, &[0]).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .extract(source, &[0])
+                .unwrap();
             editor
+                .workspace
+                .primary
                 .session
                 .apply(source, Edit::DeletePages { pages: vec![3] })
                 .unwrap();
@@ -234,7 +259,7 @@ fn changed_source_keeps_its_pages_and_reports_published_files(cx: &mut TestAppCo
                     .unwrap()
                     .contains("changed during extraction")
             );
-            assert_eq!(editor.session.docs().len(), 1);
+            assert_eq!(editor.workspace.primary.session.docs().len(), 1);
             assert_eq!(editor.count(), 3);
 
             std::fs::write(&path, &*bytes).unwrap();
@@ -259,9 +284,10 @@ fn changed_source_keeps_its_pages_and_reports_published_files(cx: &mut TestAppCo
             );
             assert_eq!(editor.count(), 3);
             assert_eq!(std::fs::read(&path).unwrap(), *bytes);
-            assert_eq!(editor.last_output.as_deref(), Some(path.as_path()));
+            assert_eq!(editor.notices.last_output.as_deref(), Some(path.as_path()));
             assert!(
                 editor
+                    .notices
                     .toast
                     .as_ref()
                     .unwrap()
@@ -284,7 +310,8 @@ fn rejected_source_removal_discards_staged_separate_extraction(cx: &mut TestAppC
             editor.organizer.busy = true;
             let doc = editor.doc().unwrap();
             (
-                Snapshot::capture(&editor.session, doc, OutputKind::Extract).unwrap(),
+                Snapshot::capture(&editor.workspace.primary.session, doc, OutputKind::Extract)
+                    .unwrap(),
                 doc.edit_generation(),
             )
         })
@@ -306,16 +333,16 @@ fn rejected_source_removal_discards_staged_separate_extraction(cx: &mut TestAppC
     assert!(folder.path().read_dir().unwrap().next().is_none());
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let toast = editor.toast.clone();
+            let toast = editor.notices.toast.clone();
             editor.complete_extraction(result.map(Some), source, revision, deleted, w, cx);
             assert!(!editor.organizer.busy());
             assert!(editor.organizer.extract_open);
             assert!(editor.organizer.extract_error.is_some());
-            assert_eq!(editor.active, Some(source));
+            assert_eq!(editor.pdf_active(), Some(source));
             assert_eq!(editor.count(), 4);
-            assert_eq!(editor.session.docs().len(), 1);
-            assert!(editor.last_output.is_none());
-            assert_eq!(editor.toast, toast);
+            assert_eq!(editor.workspace.primary.session.docs().len(), 1);
+            assert!(editor.notices.last_output.is_none());
+            assert_eq!(editor.notices.toast, toast);
         })
     });
 }

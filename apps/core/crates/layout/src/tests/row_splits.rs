@@ -50,7 +50,7 @@ fn line_counts(view: &DocLayout, address: [u32; 4]) -> Vec<usize> {
             placed_paragraph(page, address)
                 .map(|item| match item {
                     Placed::Lines { l0, l1, .. } => l1 - l0,
-                    _ => unreachable!(),
+                    _ => panic!("expected laid-out paragraph lines"),
                 })
                 .sum()
         })
@@ -59,7 +59,7 @@ fn line_counts(view: &DocLayout, address: [u32; 4]) -> Vec<usize> {
 
 fn bottoms(view: &DocLayout, paragraph: u32) -> Vec<f32> {
     let item = placed_paragraph(&view.pages[0], [1, 0, 0, paragraph]).next().unwrap();
-    let Placed::Lines { para, y, l0, l1, .. } = item else { unreachable!() };
+    let Placed::Lines { para, y, l0, l1, .. } = item else { panic!("expected laid-out paragraph lines") };
     (*l0 + 1..=*l1).map(|end| item_bottom(*y, para, *l0, end).unwrap()).collect()
 }
 
@@ -80,7 +80,7 @@ fn multi_page_rows_preserve_every_line_and_may_split_when_taller_than_a_page() {
             let counts = line_counts(&view, address);
             assert!(counts[0] > 0 && counts[1] > 0);
             let mut ranges = view.pages.iter().flat_map(|page| placed_paragraph(page, address));
-            let Placed::Lines { para, .. } = ranges.next().unwrap() else { unreachable!() };
+            let Placed::Lines { para, .. } = ranges.next().unwrap() else { panic!("expected laid-out paragraph lines") };
             assert_eq!(counts.into_iter().sum::<usize>(), para.lines.len());
             for page in &view.pages[..view.pages.len() - 1] {
                 assert!(page.items.iter().filter(|item| matches!(item, Placed::Lines { .. })).all(|item| item.vertical_span().1 <= BOTTOM + 0.5));
@@ -287,7 +287,9 @@ fn row_splitting_handles_invalid_boundaries_margins_and_cell_ranges() {
     use crate::table::{CellPart, RowLayout, split_row};
     crate::test_fonts();
     let view = lay(&Document::from_text("Line"));
-    let Placed::Lines { story, path, para, .. } = placed_paragraph(&view.pages[0], [0]).next().unwrap() else { unreachable!() };
+    let Placed::Lines { story, path, para, .. } = placed_paragraph(&view.pages[0], [0]).next().unwrap() else {
+        panic!("expected laid-out paragraph lines")
+    };
     let row = |height, bottom| RowLayout {
         cant_split: false,
         header: false,

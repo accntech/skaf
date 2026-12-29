@@ -30,14 +30,9 @@ const MAX_ARROW_FUNCTIONS: usize = 256;
 /// Bound active chains, rather than the total operators in independent statements.
 const MAX_RIGHT_ASSOCIATIVE_OPERATORS: usize = 4096;
 
-/// The script thread's stack.
+/// Script worker stack. Parser and compiler bounds are tested on this size.
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) const SCRIPT_STACK: usize = 1 << 30;
-
-/// Persistent document-worker stack, bounded separately from transient legacy runners.
-/// Parser/compiler boundary and hostile-input regressions run through the real worker.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) const DOCUMENT_WORKER_STACK: usize = 64 << 20;
+pub(crate) const SCRIPT_STACK: usize = 64 << 20;
 
 mod preflight;
 

@@ -17,7 +17,7 @@ impl Editor {
 
     fn try_submit_print(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let dialog = self.dialog.as_ref().context("Print dialog closed.")?;
-        let setup = dialog.print.as_deref().context("Print dialog closed.")?;
+        let setup = dialog.body.print().context("Print dialog closed.")?;
         if !setup.action(cx).1 {
             return Ok(());
         }
@@ -29,23 +29,15 @@ impl Editor {
                 (doc.name.clone(), setup.plan_pdf(doc, cx)?, None)
             }
             Source::Docs(id, rev) | Source::Autofill(id, rev) => {
-                ensure!(
-                    self.words.active == Some(id),
-                    "The source document was closed."
-                );
-                let tab = self
-                    .words
-                    .tabs
-                    .get(&id)
-                    .context("The source document was closed.")?;
-                ensure!(
-                    tab.session.rev() == rev,
-                    "Reopen Print to refresh the document."
-                );
+                let tab = self.print_tab(id, rev)?;
                 let docs = setup.docs.as_ref().context("Document unavailable.")?;
                 let markup = (docs.has_markup && matches!(setup.source, Source::Docs(..)))
                     .then_some((id, docs.markup));
-                (tab.name.clone(), setup.plan_docs(&docs.pages, cx)?, markup)
+                (
+                    tab.display_name().to_owned(),
+                    setup.plan_docs(&docs.pages, cx)?,
+                    markup,
+                )
             }
         };
         let collate = setup.collate();
@@ -59,11 +51,7 @@ impl Editor {
                 cx,
             );
             let driver_options = defaults.driver.clone();
-            if let Some((id, markup)) = docs_markup
-                && let Some(tab) = self.words.tabs.get_mut(&id)
-            {
-                tab.session.prefs.print_markup = markup;
-            }
+            self.remember_print_markup(docs_markup);
             // A later spooler result must never overwrite a newer Print click.
             self.prefs.last_printer = Some(printer.name.clone());
             self.prefs.printing.insert(printer.name.clone(), defaults);
@@ -108,11 +96,7 @@ impl Editor {
             })
             .detach();
         } else {
-            if let Some((id, markup)) = docs_markup
-                && let Some(tab) = self.words.tabs.get_mut(&id)
-            {
-                tab.session.prefs.print_markup = markup;
-            }
+            self.remember_print_markup(docs_markup);
             let stem = doc_name
                 .rsplit_once('.')
                 .map_or(doc_name.as_str(), |(stem, _)| stem);
@@ -160,7 +144,7 @@ impl Editor {
 
     fn print_submission_is_current(&self, scope: &FocusHandle) -> bool {
         self.dialog.as_ref().is_some_and(|dialog| {
-            dialog.scope == *scope && dialog.print.as_ref().is_some_and(|setup| setup.submitting)
+            dialog.scope == *scope && dialog.body.print().is_some_and(|setup| setup.submitting)
         })
     }
 

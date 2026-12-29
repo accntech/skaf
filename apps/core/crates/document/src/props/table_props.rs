@@ -38,24 +38,15 @@ pub fn anchor_ooxml(value: VAlign) -> &'static str {
 pub enum TextDirection {
     #[default]
     Horizontal,
-    #[cfg_attr(not(feature = "reader-schema"), serde(alias = "downLeftToRight"))]
     Down,
-    #[cfg(feature = "reader-schema")]
     DownLeftToRight,
     Up,
 }
 
 impl TextDirection {
-    // Readers preserve the column order of rotated Mongolian text. Editor documents
-    // from either schema can display the same downward orientation.
-    #[cfg(feature = "reader-schema")]
-    const VERTICAL_LTR: Self = Self::DownLeftToRight;
-    #[cfg(not(feature = "reader-schema"))]
-    const VERTICAL_LTR: Self = Self::Down;
-
     pub fn from_ooxml(value: &str) -> Self {
         match value {
-            "tbLrV" | "lrV" => Self::VERTICAL_LTR,
+            "tbLrV" | "lrV" => Self::DownLeftToRight,
             "btLr" | "lr" => Self::Up,
             "tbRl" | "tbRlV" | "rl" | "rlV" => Self::Down,
             _ => Self::Horizontal,
@@ -67,7 +58,6 @@ impl TextDirection {
             Self::Up => "btLr",
             Self::Down => "tbRl",
             Self::Horizontal => "lrTb",
-            #[cfg(feature = "reader-schema")]
             Self::DownLeftToRight => "tbLrV",
         }
     }
@@ -88,25 +78,18 @@ impl TextDirection {
 pub enum TextVert {
     #[default]
     Horz,
-    #[cfg_attr(not(feature = "reader-schema"), serde(alias = "vertLeftToRight"))]
     Vert,
     Vert270,
     Stacked,
-    #[cfg(feature = "reader-schema")]
     VertLeftToRight,
 }
 
 impl TextVert {
-    #[cfg(feature = "reader-schema")]
-    const MONGOLIAN: Self = Self::VertLeftToRight;
-    #[cfg(not(feature = "reader-schema"))]
-    const MONGOLIAN: Self = Self::Vert;
-
     pub fn from_ooxml(value: &str) -> Self {
         match value {
             "wordArtVert" | "wordArtVertRtl" => Self::Stacked,
             "vert270" => Self::Vert270,
-            "mongolianVert" => Self::MONGOLIAN,
+            "mongolianVert" => Self::VertLeftToRight,
             "eaVert" | "vert" => Self::Vert,
             _ => Self::Horz,
         }
@@ -118,7 +101,6 @@ impl TextVert {
             Self::Vert270 => "vert270",
             Self::Vert => "vert",
             Self::Horz => "horz",
-            #[cfg(feature = "reader-schema")]
             Self::VertLeftToRight => "mongolianVert",
         }
     }
@@ -129,7 +111,6 @@ impl TextVert {
             Self::Stacked | Self::Horz => TextDirection::Horizontal,
             Self::Vert270 => TextDirection::Up,
             Self::Vert => TextDirection::Down,
-            #[cfg(feature = "reader-schema")]
             Self::VertLeftToRight => TextDirection::DownLeftToRight,
         }
     }
@@ -644,12 +625,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn directional_aliases_match_the_active_schema() {
+    fn directional_aliases_preserve_column_order() {
         for token in ["tbLrV", "lrV"] {
             let direction = TextDirection::from_ooxml(token);
             assert!(direction.is_turned());
             assert_eq!(direction.next(), TextDirection::Up);
-            assert_eq!(direction.ooxml(), if cfg!(feature = "reader-schema") { "tbLrV" } else { "tbRl" });
+            assert_eq!(direction.ooxml(), "tbLrV");
         }
         let saved: TextVert = serde_json::from_str(r#""vertLeftToRight""#).unwrap();
         assert_eq!(saved, TextVert::from_ooxml("mongolianVert"));

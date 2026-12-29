@@ -56,6 +56,7 @@ pub struct Session {
     pub disk_stamp: Option<crate::io::FileStamp>,
     /// Password supplied by the host for saving this document.
     pub password: Option<crate::io::Password>,
+    pub(crate) modern_odf_encryption: bool,
     password_rev: u64,
     pub dirty: bool,
     untitled: u32,

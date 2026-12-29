@@ -7,7 +7,6 @@ crate::native_record::native_record! {
     #[derive(Debug, Default, Clone, PartialEq)]
     #[serde(default)]
     Source {
-        (cfg(feature = "reader-schema"))
         "translator" => translator: String => String::is_empty,
         /// Identifier referenced by a CITATION field.
         "tag" => tag: String,
@@ -515,7 +514,7 @@ mod settings_contract {
         let source: Source = serde_json::from_str(r#"{"translator":"N. Example","tag":"b-12"}"#).unwrap();
         let value = serde_json::to_value(source).unwrap();
         assert_eq!(value["tag"], "b-12");
-        assert_eq!(value.get("translator").and_then(|v| v.as_str()), cfg!(feature = "reader-schema").then_some("N. Example"));
+        assert_eq!(value.get("translator").and_then(|v| v.as_str()), Some("N. Example"));
         assert!(serde_json::to_value(Source::default()).unwrap().get("translator").is_none());
     }
 }

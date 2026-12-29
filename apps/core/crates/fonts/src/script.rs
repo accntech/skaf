@@ -9,7 +9,7 @@ use skrifa::{
 };
 
 static SIGNATURE_FACE: &[u8] = include_bytes!("../../../assets/fonts/DancingScript.ttf");
-pub static INTER_REGULAR: &[u8] = include_bytes!("../../../assets/fonts/Inter-Regular.ttf");
+pub use font_pack::INTER_REGULAR;
 pub const MAX_SIGNATURE_CHARS: usize = 256;
 
 type Point = [f64; 2];
@@ -189,7 +189,7 @@ pub fn face_has(bytes: &[u8], character: char) -> bool {
 }
 
 pub fn craft_glyph(face: &crate::EmbeddedFace, ch: char) -> Result<GlyphOutline, GlyphError> {
-    let face = FontRef::new(face.bytes).map_err(|_| GlyphError::Missing)?;
+    let face = FontRef::from_index(face.bytes, face.index).map_err(|_| GlyphError::Missing)?;
     let id = face.charmap().map(ch).ok_or(GlyphError::Missing)?;
     let width = f64::from(face.glyph_metrics(Size::unscaled(), LocationRef::default()).advance_width(id).unwrap_or_default()) * em(&face);
     if width <= 0.0 || width > 2.0 || !width.is_finite() {

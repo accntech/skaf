@@ -145,6 +145,14 @@ fn common_tool_names_find_the_intended_command() {
         Command::Mode(crate::Tool::Highlight)
     ));
     assert!(matches!(first("search document"), Command::Search));
+    assert!(matches!(first("ocr"), Command::RecognizePage));
+    assert!(matches!(first("redaction audit"), Command::AuditRedactions));
+    assert!(matches!(
+        super::matching_tools(false, true, "combine word revisions")
+            .remove(0)
+            .2,
+        Command::CompareWord { combine: true }
+    ));
     assert!(super::matching_tools(false, false, "marker").is_empty());
     assert!(matches!(
         super::matching_tools(false, true, "math formula")
@@ -399,15 +407,15 @@ fn search_advances_exactly_one_result_per_return(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         entity.update(cx, |e, cx| {
             e.dispatch(Command::Search, w, cx);
-            e.results = vec![(0, 0..2, crate::ui::FindExcerpt::new("ab", 0..2)); 5];
+            e.find_ui.results = vec![(0, 0..2, crate::ui::FindExcerpt::new("ab", 0..2)); 5];
             cx.notify();
         });
         w.draw(cx).clear(cx);
     });
     view.simulate_keystrokes("enter");
-    view.update(|_, cx| assert_eq!(entity.read(cx).result, 1));
+    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result, 1));
     view.simulate_keystrokes("shift-enter");
-    view.update(|_, cx| assert_eq!(entity.read(cx).result, 0));
+    view.update(|_, cx| assert_eq!(entity.read(cx).find_ui.result, 0));
 }
 
 #[gpui::test]

@@ -12,31 +12,16 @@ use std::{collections::BTreeMap, sync::Arc};
 
 pub const APPLICATION_NAME: &str = "Skaf Docs";
 
-// Data shared across both record layouts. Reuse these types at the reader
-// boundary so importing a paragraph can move the whole vector of runs.
-#[cfg(feature = "reader-schema")]
-pub use ::document::{effects, fill, wordart};
 pub use code_pages as encoding;
-#[cfg(feature = "reader-schema")]
-pub use equations::{math, math_latex, math_linear, math_symbols, math_tree, symbol_fonts};
 pub use units as geom;
-#[cfg(not(feature = "reader-schema"))]
 pub mod effects;
-#[cfg(not(feature = "reader-schema"))]
 pub mod fill;
-#[cfg(not(feature = "reader-schema"))]
 pub mod math;
-#[cfg(not(feature = "reader-schema"))]
 pub mod math_edit;
-#[cfg(not(feature = "reader-schema"))]
 pub mod math_latex;
-#[cfg(not(feature = "reader-schema"))]
 pub mod math_linear;
-#[cfg(not(feature = "reader-schema"))]
 pub mod math_symbols;
-#[cfg(not(feature = "reader-schema"))]
 pub mod symbol_fonts;
-#[cfg(not(feature = "reader-schema"))]
 pub mod wordart;
 
 // Document storage and traversal.
@@ -119,7 +104,6 @@ pub mod interop;
 pub mod kept;
 mod reader;
 mod reader_styles;
-pub mod zip_guard;
 
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]

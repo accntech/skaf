@@ -103,25 +103,25 @@ fn reselecting_the_tool_cancels_the_waiting_panel_silently(cx: &mut TestAppConte
     let (id, depth) = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let before = (e.id().unwrap(), e.doc().unwrap().undo_depth());
-            let toast = e.toast.clone();
+            let toast = e.notices.toast.clone();
             assert!(e.nudge_image([15., 0.], w, cx));
             e.dispatch(Command::TogglePanel(Panel::Comments), w, cx);
             assert!(e.content.pending_command.is_some());
             e.dispatch(Command::Mode(e.tool), w, cx);
             assert!(e.content.pending_command.is_none());
-            assert_eq!(e.toast, toast);
+            assert_eq!(e.notices.toast, toast);
             before
         })
     });
     view.run_until_parked();
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.active, Some(id));
+        assert_eq!(e.pdf_active(), Some(id));
         assert_eq!(e.page(), 0);
         assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
         assert!(e.content.effects.is_empty() && e.content.pending_command.is_none());
         assert_eq!(e.panel, Some(Panel::Edit));
-        assert!(e.toast.is_none());
+        assert!(e.notices.toast.is_none());
     });
 }
 
@@ -160,7 +160,7 @@ fn rejected_picture_preview_drops_the_waiting_panel(cx: &mut TestAppContext) {
                 .as_ref()
                 .is_some_and(|msg| !msg.is_empty())
         );
-        assert_eq!(e.active, Some(id));
+        assert_eq!(e.pdf_active(), Some(id));
         assert_eq!(e.page(), 0);
         let doc = e.doc().unwrap();
         assert_eq!(doc.undo_depth(), depth);
@@ -288,7 +288,7 @@ fn only_the_last_waiting_panel_opens(cx: &mut TestAppContext) {
         assert!(matches!(e.content.effects.as_slice(),
             [(Command::TogglePanel(Panel::Comments), target, 0, at)] if *target == id && *at == depth + 1));
         assert_eq!(e.panel, Some(Panel::Comments));
-        assert_eq!(e.active, Some(id));
+        assert_eq!(e.pdf_active(), Some(id));
         assert_eq!(e.page(), 0);
         assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
         assert!(e.content.pending_command.is_none());
@@ -320,7 +320,7 @@ fn inspector_opens_after_pending_picture_adjustment(cx: &mut TestAppContext) {
         );
         assert_eq!(e.panel, Some(crate::Panel::Comments));
         assert!(!e.content.is_editing());
-        assert_eq!(e.active, Some(id));
+        assert_eq!(e.pdf_active(), Some(id));
         assert_eq!(e.page(), 0);
         assert_eq!(e.doc().unwrap().undo_depth(), depth + 1);
         assert!(e.content.pending_command.is_none());

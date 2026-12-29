@@ -3,8 +3,8 @@ use crate::{
     CmdError, CmdResult, CommandSpec, Selection, Session, p,
     speech::{self, State},
 };
-use serde_json::Value;
 use document::{Document, InlineObject, Pos, para::OBJ};
+use serde_json::Value;
 
 pub fn specs() -> Vec<CommandSpec> {
     let action = |id, title, handler| CommandSpec::new(id, title, "Review › Speech", handler).pure();
@@ -155,11 +155,11 @@ fn jump(s: &mut Session, _: &Value) -> CmdResult {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use document::{CharProps, Paragraph, StoryRef, para_block};
+    use serde_json::json;
 
     fn field(p: &mut Paragraph, code: &str) {
-        p.push_object(InlineObject::FieldStart { instr: code.into(), dirty: false, locked: false }, &CharProps::default());
+        p.push_object(InlineObject::FieldStart { form: String::new(), instr: code.into(), dirty: false, locked: false }, &CharProps::default());
     }
 
     fn reference(p: &mut Paragraph, label: &str) {

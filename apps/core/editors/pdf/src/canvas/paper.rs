@@ -47,8 +47,10 @@ impl Editor {
         studio_strip: bool,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
+        let Some(info) = self.doc().and_then(|doc| doc.info.pages.get(n)) else {
+            return div().id("paper");
+        };
         let c = self.colors();
-        let info = &self.doc().expect("active document").info.pages[n];
         let z = self.scale;
         let (pw, ph) = (info.width * z, info.height * z);
         let alignment = self.prefs.alignment;
@@ -195,6 +197,7 @@ impl Editor {
         // Search matches stay above both the pending and rendered annotations.
         if let Some(text) = self.preview.text(n) {
             let matches = self
+                .find_ui
                 .results
                 .iter()
                 .enumerate()
@@ -202,7 +205,7 @@ impl Editor {
                 .map(|(i, hit)| {
                     (
                         hit.1.clone(),
-                        if i == self.result {
+                        if i == self.find_ui.result {
                             rgba(0xff8c0077)
                         } else {
                             rgba(0xffd60061)
@@ -311,7 +314,7 @@ impl Editor {
                 self.scroll_viewport(cx)
                     .when(stage_height <= viewport.size.height + px(0.5), |s| {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
-                            let step = this.wheel.turn(e);
+                            let step = this.wheel.vertical(e);
                             if step != 0
                                 && !this.studio.dragging()
                                 && this.gesture.is_none()

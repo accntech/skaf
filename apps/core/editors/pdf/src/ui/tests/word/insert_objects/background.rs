@@ -56,7 +56,7 @@ fn page_color_swatches_custom_and_no_color_round_trip(cx: &mut TestAppContext) {
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .settings
                 .page_color
@@ -68,7 +68,7 @@ fn page_color_swatches_custom_and_no_color_round_trip(cx: &mut TestAppContext) {
     view.simulate_keystrokes("enter");
     draw(&mut view);
     assert_eq!(current(&mut view), Some(Rgb(19, 87, 155)));
-    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone());
+    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session().doc.clone());
     assert_eq!(reopen(&doc).settings.page_color, Some(Rgb(19, 87, 155)));
     click(&mut view, "word-page-color-none");
     assert_eq!(current(&mut view), None);
@@ -81,7 +81,7 @@ fn page_borders_auto_apply_by_section_or_document_and_round_trip(cx: &mut TestAp
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run("layout.break", &json!({"kind":"nextPage"}))
                 .unwrap();
@@ -96,7 +96,7 @@ fn page_borders_auto_apply_by_section_or_document_and_round_trip(cx: &mut TestAp
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .sections()
                 .iter()
@@ -146,7 +146,7 @@ fn page_borders_auto_apply_by_section_or_document_and_round_trip(cx: &mut TestAp
         assert_eq!(border.metrics.width, 3.);
         assert_eq!(border.color, Some(Rgb(0, 32, 96)));
     }
-    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone());
+    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session().doc.clone());
     assert_eq!(reopen(&doc).sections()[1].1.page_borders, Some(sides));
     click(&mut view, "word-page-border-scope-document");
     assert_eq!(border_state(&mut view), vec![Some(sides); 2]);
@@ -179,7 +179,7 @@ fn page_border_edge_icons_toggle_only_the_named_side(cx: &mut TestAppContext) {
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .last_section
                 .page_borders
@@ -210,7 +210,7 @@ fn page_border_pen_and_custom_hex_apply_without_confirmation(cx: &mut TestAppCon
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .last_section
                 .page_borders
@@ -261,7 +261,7 @@ fn page_border_picker_applies_compound_patterned_and_shaded_styles(cx: &mut Test
                 .read(cx)
                 .word()
                 .unwrap()
-                .session
+                .session()
                 .doc
                 .last_section
                 .page_borders
@@ -297,7 +297,7 @@ fn page_border_art_gallery_paginates_preserves_sizes_and_switches_back_to_lines(
         click(&mut view, key);
     }
     let current = |view: &mut VisualTestContext| {
-        view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone())
+        view.update(|_, cx| editor.read(cx).word().unwrap().session().doc.clone())
     };
     let section = reopen(&current(&mut view)).last_section;
     assert!(

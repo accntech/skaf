@@ -196,7 +196,8 @@ fn split_radio_group(
                     continue;
                 };
                 let base = format!("{group} {export}").replace('.', " ");
-                let unique = (1..)
+                let next = taken.len() + 1;
+                let unique = (1..next)
                     .map(|i| {
                         if i == 1 {
                             base.clone()
@@ -205,7 +206,13 @@ fn split_radio_group(
                         }
                     })
                     .find(|candidate| !taken.iter().any(|n| conflicting_names(candidate, n)))
-                    .unwrap();
+                    .unwrap_or_else(|| {
+                        if next == 1 {
+                            base
+                        } else {
+                            format!("{base} {next}")
+                        }
+                    });
                 taken.push(unique.clone());
                 if skipped {
                     excluded.insert(unique.clone());

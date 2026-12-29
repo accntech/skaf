@@ -111,6 +111,8 @@ pub struct ExportOptions {
     pub numeral: layout::NumeralMode,
     pub revisions: layout::display::MarkupOptions,
     pub strict: bool,
+    pub word_line_metrics: bool,
+    pub modern_odf_encryption: bool,
 }
 
 #[derive(Default, Clone, Eq, PartialEq)]
@@ -487,6 +489,9 @@ fn encode_for_publication(name: &str, book: &Document, password: Option<&str>, o
     let Some((key, protected)) = password.zip(ProtectedFormat::from_extension(&ext)) else { return Ok((output, false)) };
     let plain = zeroize::Zeroizing::new(output);
     let encrypted = match protected {
+        ProtectedFormat::OpenDocument if options.modern_odf_encryption => {
+            formats::odt::encrypt_modern(&plain, key).map_err(|error| error.to_string())
+        }
         ProtectedFormat::OpenDocument => formats::odt::encrypt(&plain, key).map_err(|error| error.to_string()),
         ProtectedFormat::Word => word::encrypt(&plain, key).map_err(|error| error.to_string()),
     }?;

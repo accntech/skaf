@@ -33,7 +33,7 @@ fn default_accent(i: usize) -> Rgb {
 }
 
 fn shape(rect: Rect, kind: ShapeKind, fill: Option<Rgb>, stroke: Option<Rgb>, stroke_width: f32) -> GraphicItem {
-    GraphicItem::Shape { rect, kind, fill, stroke, stroke_width }
+    GraphicItem::Shape { rect, kind, fill, stroke, stroke_width, alpha: 1. }
 }
 
 fn path(segs: Vec<PathSeg>, fill: Option<Rgb>, stroke: Option<Rgb>, stroke_width: f32) -> GraphicItem {
@@ -110,7 +110,7 @@ mod tests {
                 })
                 .collect();
             assert_eq!(labels.len(), 9);
-            for (row, group) in labels.chunks_exact(3).enumerate() {
+            for (row, group) in labels.as_chunks::<3>().0.iter().enumerate() {
                 let start = if legend == LegendPos::Top { 6.0 } else { 188.9 };
                 let expected = start + row as f32 * 11.7;
                 assert!(group.iter().all(|(_, y)| (y - expected).abs() < 0.01));

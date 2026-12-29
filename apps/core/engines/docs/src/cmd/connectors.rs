@@ -2,17 +2,17 @@
 
 use std::collections::{HashMap, HashSet};
 
-use serde_json::{Value, json};
-use units::{Rect, Spin};
-use layout::{
-    DocLayout, Placed,
-    hit::{ObjectHit, ObjectIndex},
-};
 use document::{
     Document, Path, Pos, StoryRef,
     connector::{ConnEnd, Frame, ends, nearest_site, route, site_point},
     para::{Anchor, InlineObject, ShapeKind, Wrap},
 };
+use layout::{
+    DocLayout, Placed,
+    hit::{ObjectHit, ObjectIndex},
+};
+use serde_json::{Value, json};
+use units::{Rect, Spin};
 
 use crate::{CmdError, CmdResult, CommandSpec, Session, p};
 
@@ -438,8 +438,13 @@ mod tests {
             float: Float { rot: 25.0, flip_h: true, ..Default::default() },
             canvas: None,
             children: vec![
-                GroupChild { x: 100.0, y: 200.0, obj: drawing(ShapeKind::Rectangle, Float::default(), ShapeExtra { id: 7, ..Default::default() }) },
-                GroupChild { x: 10.0, y: 30.0, obj: connector },
+                GroupChild {
+                    link: None,
+                    x: 100.0,
+                    y: 200.0,
+                    obj: drawing(ShapeKind::Rectangle, Float::default(), ShapeExtra { id: 7, ..Default::default() }),
+                },
+                GroupChild { link: None, x: 10.0, y: 30.0, obj: connector },
             ],
         }
     }

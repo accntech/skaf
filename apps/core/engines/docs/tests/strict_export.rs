@@ -1,5 +1,8 @@
 //! End-to-end strict export contract. Each case owns a temporary directory,
 //! including when a command is expected to fail before opening the output.
+
+#![cfg(test)]
+
 use document::{Document, MissingPicture, MissingPictureReason, PagePicture, Watermark};
 use font_store::{FontDb, word};
 use serde_json::{Value, json};

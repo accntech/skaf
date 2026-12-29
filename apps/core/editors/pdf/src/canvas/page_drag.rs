@@ -1,7 +1,6 @@
 use super::*;
 
 const SETTLE: Duration = Duration::from_millis(180);
-pub(crate) const DRAG_SOURCE_OPACITY: f32 = 0.35;
 
 #[derive(Clone, Copy)]
 pub(crate) struct DragPage {
@@ -22,14 +21,6 @@ impl DragPage {
     fn can_drop_on(self, target: Self) -> bool {
         self.doc == target.doc && self.revision == target.revision && self.source != target.source
     }
-}
-
-pub(crate) fn paper(size: Size<Pixels>, image: Option<Arc<RenderImage>>) -> Div {
-    div()
-        .w(size.width)
-        .h(size.height)
-        .bg(white())
-        .when_some(image, |s, image| s.child(img(image).size_full()))
 }
 
 pub(super) fn drop_marker(target: DragPage, colors: Colors) -> Div {
@@ -97,7 +88,7 @@ impl Render for Preview {
                 let half = point(size.width / 2., size.height / 2.);
                 let origin = grab + (center - half - grab) * scale;
                 root.child(
-                    paper(
+                    thumbnail_paper(
                         gpui::size(size.width * scale, size.height * scale),
                         image.clone(),
                     )

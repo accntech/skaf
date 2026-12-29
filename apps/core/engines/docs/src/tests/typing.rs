@@ -1618,8 +1618,12 @@ mod hyperlink_typing {
         let p = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
         let props = Default::default();
         let start = p.len();
-        p.insert_object(start, InlineObject::FieldStart { instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(), locked: false, dirty: false }, &props)
-            .unwrap();
+        p.insert_object(
+            start,
+            InlineObject::FieldStart { form: String::new(), instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(), locked: false, dirty: false },
+            &props,
+        )
+        .unwrap();
         let n = p.insert_text(p.len(), "(Marin 2021)", &props).unwrap();
         p.insert_object(start + OBJ.len_utf8() + n, InlineObject::FieldEnd, &props).unwrap();
         let mut edit = Session::new(doc);
@@ -2756,8 +2760,12 @@ mod paragraph_boundaries {
         let props = Default::default();
         let p = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
         let before = p.len();
-        p.insert_object(before, InlineObject::FieldStart { instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(), locked: false, dirty: false }, &props)
-            .unwrap();
+        p.insert_object(
+            before,
+            InlineObject::FieldStart { form: String::new(), instr: "ADDIN ZOTERO_ITEM CSL_CITATION {}".into(), locked: false, dirty: false },
+            &props,
+        )
+        .unwrap();
         let n = p.insert_text(p.len(), "(Jara 2025)", &props).unwrap();
         p.insert_object(before + OBJ.len_utf8() + n, InlineObject::FieldEnd, &props).unwrap();
         let end = p.len();
@@ -3420,7 +3428,7 @@ mod live_spelling {
             .flat_map(|page| &page.items)
             .find_map(|entry| match entry {
                 layout::Placed::Lines { path, para, l0: 0, story: StoryRef::Body, .. } if *path == key => {
-                    Some(para.issues.iter().filter_map(|&(start, end, grammar)| (!grammar).then(|| paragraph.text[start..end].into())).collect())
+                    Some(para.issues.iter().filter(|&&(_, _, grammar)| !grammar).map(|&(start, end, _)| paragraph.text[start..end].into()).collect())
                 }
                 _ => None,
             })
@@ -4448,9 +4456,9 @@ mod equation_input {
             _ => panic!("Expected a superscript, got {nodes:?}"),
         };
         script(&nodes, "u");
-        let [MNode::Script { sup, .. }] = &nodes[..] else { unreachable!() };
+        let [MNode::Script { sup, .. }] = &nodes[..] else { panic!("expected a superscript") };
         script(sup, "v");
-        let [MNode::Script { sup, .. }] = &sup[..] else { unreachable!() };
+        let [MNode::Script { sup, .. }] = &sup[..] else { panic!("expected a nested superscript") };
         assert!(matches!(sup.as_slice(),[MNode::Run(r)]if r.text=="w"));
     }
 }
@@ -4770,7 +4778,8 @@ mod paste_spacing {
             let mut doc = Document::new();
             let p = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
             let props = Default::default();
-            p.insert_object(0, InlineObject::FieldStart { instr: "ADDIN Local".into(), locked: false, dirty: false }, &props).unwrap();
+            p.insert_object(0, InlineObject::FieldStart { form: String::new(), instr: "ADDIN Local".into(), locked: false, dirty: false }, &props)
+                .unwrap();
             p.insert_text(p.len(), "Ready.", &props).unwrap();
             let before_end = p.len();
             p.insert_object(before_end, InlineObject::FieldEnd, &props).unwrap();

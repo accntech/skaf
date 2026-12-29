@@ -57,8 +57,8 @@ fn capture_form_studio() -> anyhow::Result<()> {
                 let sample = if duplicates {
                     sample.replace("Phone number:", "Compromise:").replace("Full Payment:", "Compromise:")
                 } else { sample.to_owned() };
-                let bytes = e.session.create_from_text("Registration", &sample).unwrap();
-                let id = e.session.open_new("Registration.pdf", bytes).unwrap();
+                let bytes = e.workspace.primary.session.create_from_text("Registration", &sample).unwrap();
+                let id = e.workspace.primary.session.open_new("Registration.pdf", bytes).unwrap();
                 e.switch(Some(id), cx);
                 e.dispatch(Command::TogglePanel(Panel::Studio), w, cx);
             });

@@ -942,6 +942,7 @@ fn flat_group_axes_export_stroked_paths_and_lengthless_lines_are_omitted() {
         count_glyphs_and_paths(&untagged(&one_object(group, "Anchor"))).1
     };
     let child = |x, y, w, h| GroupChild {
+        link: None,
         x,
         y,
         obj: InlineObject::Shape {
@@ -1850,7 +1851,7 @@ fn rotated_group_describes_only_the_child_figure_with_meaning() {
     let decoration = Float { alt: AltText { decorative: true, ..Default::default() }, ..Default::default() };
     let children = [(3., "Separator glyph", decoration), (86., "Choice of bearings", Float::default())]
         .into_iter()
-        .map(|(x, alt, float)| GroupChild { x, y: 7., obj: emf_picture(&mut document, alt, float) })
+        .map(|(x, alt, float)| GroupChild { link: None, x, y: 7., obj: emf_picture(&mut document, alt, float) })
         .collect();
     let group =
         InlineObject::Group { w: 170., h: 68., ch_w: 170., ch_h: 68., float: Float { rot: 31., ..Default::default() }, children, canvas: None };
@@ -2758,7 +2759,7 @@ fn jpeg_uses_dct_for_unmodified_pixels_and_flate_for_color_corrections() {
     let [corrected]: [PdfRaster; 1] = pdf_images(&single(PicFx::new(80_000, -80_000, 0))).try_into().unwrap();
     assert_eq!(corrected.filters, ["FlateDecode"]);
     assert!(corrected.pixels().flatten().all(|channel| channel.abs_diff(244) <= 3));
-    let unusual = PicFx { bright: i32::MAX, contrast: i32::MIN, transparency: -7 };
+    let unusual = PicFx { soft_edge_emu: None, bright: i32::MAX, contrast: i32::MIN, transparency: -7 };
     assert_eq!(pdf_images(&single(unusual)).len(), 1);
 }
 
@@ -4255,7 +4256,7 @@ fn viewer_title_update_is_idempotent_and_ignores_incomplete_streams() {
     let mut doc = Document::from_text("Document body");
     doc.core.title = "A pencil inventory".into();
     let pdf = export(&doc, &PdfOptions::default()).unwrap();
-    let apply = |bytes: &[u8]| crate::viewer_prefs::apply(bytes.to_vec(), true, std::iter::empty()).unwrap();
+    let apply = |bytes: &[u8]| crate::viewer_prefs::apply(bytes.to_vec(), true, false, std::iter::empty()).unwrap();
     assert_eq!(apply(&pdf), pdf);
     for invalid in [b"".as_slice(), b"startxref", b"%PDF-1.7\nstartxref\n90000\n%%EOF", &pdf[..10], &pdf[..pdf.len() / 2], &pdf[..pdf.len() - 3]] {
         assert_eq!(apply(invalid), invalid);

@@ -43,7 +43,7 @@ fn assert_toast(view: &mut VisualTestContext, editor: &Entity<Editor>, reason: &
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none(), "{reason}");
-        assert_eq!(editor.toast.as_ref().unwrap().1, reason);
+        assert_eq!(editor.notices.toast.as_ref().unwrap().1, reason);
     });
     assert!(view.debug_bounds("dialog-card").is_none(), "{reason}");
 }
@@ -74,12 +74,12 @@ fn assert_existing(
 ) {
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.session.docs().is_empty());
-        assert_eq!(editor.words.tabs.len(), 1);
+        assert!(editor.workspace.primary.session.docs().is_empty());
+        assert_eq!(editor.workspace.secondary.len(), 1);
         let tab = editor.word().unwrap();
-        assert_eq!(tab.storage.path(), Some(source));
-        assert_eq!(tab.session.doc.plain_text(StoryRef::Body), text);
-        assert_eq!(tab.session.dirty, dirty);
+        assert_eq!(tab.storage().path(), Some(source));
+        assert_eq!(tab.session().doc.plain_text(StoryRef::Body), text);
+        assert_eq!(tab.session().dirty, dirty);
     });
 }
 
@@ -147,7 +147,8 @@ fn rejected_word_opens_leave_no_document_to_edit_or_write(cx: &mut TestAppContex
         view.update(|_, cx| {
             let editor = editor.read(cx);
             assert!(
-                editor.words.tabs.is_empty() && editor.session.docs().is_empty(),
+                editor.workspace.secondary.is_empty()
+                    && editor.workspace.primary.session.docs().is_empty(),
                 "{filename}"
             );
             assert!(editor.dialog.is_none(), "{filename}");
@@ -239,7 +240,7 @@ fn encrypted_word_opens_after_retrying_the_password(cx: &mut TestAppContext) {
     dispatch(&mut view, &editor, Command::OpenPaths(vec![path.clone()]));
     let field = view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.words.tabs.is_empty());
+        assert!(editor.workspace.secondary.is_empty());
         let dialog = editor.dialog.as_ref().unwrap();
         assert!(matches!(&dialog.form, Form::UnlockWord(source) if source == &path));
         dialog.input.clone().unwrap()
@@ -249,7 +250,7 @@ fn encrypted_word_opens_after_retrying_the_password(cx: &mut TestAppContext) {
     dispatch(&mut view, &editor, Command::Accept);
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.words.tabs.is_empty());
+        assert!(editor.workspace.secondary.is_empty());
         let message = editor.dialog.as_ref().unwrap().error.as_deref().unwrap();
         assert!(message.contains("the password is incorrect"));
         assert!(field.read(cx).value().is_empty());
@@ -261,8 +262,8 @@ fn encrypted_word_opens_after_retrying_the_password(cx: &mut TestAppContext) {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         let tab = editor.word().unwrap();
-        assert_eq!(tab.storage.path(), Some(path.as_path()));
-        assert!(tab.storage.is_encrypted() && !tab.storage.read_only());
+        assert_eq!(tab.storage().path(), Some(path.as_path()));
+        assert!(tab.storage().is_encrypted() && !tab.storage().read_only());
     });
     assert_eq!(fs::read(path).unwrap(), ENCRYPTED);
 }
@@ -292,7 +293,7 @@ fn word_sets_and_confirms_an_opening_password_before_save(cx: &mut TestAppContex
         let dialog = editor.dialog.as_ref().unwrap();
         assert!(matches!(dialog.form, Form::ProtectWord(_)));
         assert_eq!(dialog.error.as_deref(), Some("The passwords don't match."));
-        assert!(!editor.word().unwrap().storage.is_encrypted());
+        assert!(!editor.word().unwrap().storage().is_encrypted());
     });
     view.simulate_keystrokes("cmd-a");
     view.simulate_input("fixture-password");
@@ -301,7 +302,7 @@ fn word_sets_and_confirms_an_opening_password_before_save(cx: &mut TestAppContex
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         let tab = editor.word().unwrap();
-        assert!(tab.needs_save() && tab.storage.password_pending());
+        assert!(tab.needs_save() && tab.storage().password_pending());
     });
     assert!(!path.exists());
 
@@ -314,12 +315,11 @@ fn word_sets_and_confirms_an_opening_password_before_save(cx: &mut TestAppContex
         Storage::open_for_editor(&path, saved.clone()).unwrap(),
         skaf_docs::WordOpen::PasswordRequired
     ));
-    Storage::open_encrypted_docx(&path, saved, skaf_docs::Password::new("fixture-password"))
-        .unwrap();
+    Storage::open_encrypted(&path, saved, skaf_docs::Password::new("fixture-password")).unwrap();
     view.update(|_, cx| {
         let editor = editor.read(cx);
         let tab = editor.word().unwrap();
-        assert!(tab.storage.is_encrypted() && !tab.needs_save());
+        assert!(tab.storage().is_encrypted() && !tab.needs_save());
     });
 }
 
@@ -339,7 +339,7 @@ fn word_changes_and_removes_the_opening_password_through_document_tools(cx: &mut
         .unwrap();
     let original = fs::read(&path).unwrap();
     let (storage, doc) =
-        Storage::open_encrypted_docx(&path, original.clone(), initial_password()).unwrap();
+        Storage::open_encrypted(&path, original.clone(), initial_password()).unwrap();
 
     let mut editor = None;
     let window = cx.open_window(size(px(1100.), px(770.)), |window, cx| {
@@ -364,7 +364,7 @@ fn word_changes_and_removes_the_opening_password_through_document_tools(cx: &mut
     assert_eq!(fs::read(&path).unwrap(), original);
     dispatch(&mut view, &editor, Command::Save(false));
     let encrypted = fs::read(&path).unwrap();
-    Storage::open_encrypted_docx(
+    Storage::open_encrypted(
         &path,
         encrypted.clone(),
         skaf_docs::Password::new("updated-fixture-password"),
@@ -424,7 +424,7 @@ fn new_word_document_cannot_be_saved_as_an_unsupported_type(cx: &mut TestAppCont
         );
         dismiss(&mut view);
         assert_eq!(fs::read(&path).unwrap(), original);
-        view.update(|_, cx| assert!(editor.read(cx).word().unwrap().storage.path().is_none()));
+        view.update(|_, cx| assert!(editor.read(cx).word().unwrap().storage().path().is_none()));
     }
     for ext in [
         "doc", "docm", "dot", "dotm", "dotx", "odt", "ott", "rtf", "zip",
@@ -443,7 +443,7 @@ fn new_word_document_cannot_be_saved_as_an_unsupported_type(cx: &mut TestAppCont
         assert_toast(&mut view, &editor, reason);
         assert!(!target.exists());
         view.update(|_, cx| {
-            assert!(editor.read(cx).word().unwrap().storage.path().is_none());
+            assert!(editor.read(cx).word().unwrap().storage().path().is_none());
         });
     }
 }
@@ -491,7 +491,7 @@ fn saving_over_a_word_template_shows_a_toast(cx: &mut TestAppContext) {
         let editor = editor.read(cx);
         assert!(editor.dialog.is_none());
         assert_eq!(
-            editor.toast.as_ref().unwrap().1,
+            editor.notices.toast.as_ref().unwrap().1,
             "This file requires Save As to preserve its original contents."
         );
     });

@@ -1,4 +1,5 @@
 //! Desktop rectangles in PDF user space or top-left page view coordinates.
+pub(crate) use desktop_shell::handles::move_within;
 use skaf_pdf_engine::render::PageInfo;
 
 pub(crate) type Rect = [f64; 4];
@@ -26,13 +27,6 @@ pub(crate) fn normalized(a: [f64; 2], b: [f64; 2]) -> Rect {
 
 pub(crate) fn dimensions(rect: Rect) -> [f64; 2] {
     [rect[2] - rect[0], rect[3] - rect[1]]
-}
-
-pub(crate) fn move_within(rect: Rect, delta: [f64; 2], page_size: [f64; 2]) -> Rect {
-    let [w, h] = dimensions(rect);
-    let x = (rect[0] + delta[0]).clamp(0., (page_size[0] - w).max(0.));
-    let y = (rect[1] + delta[1]).clamp(0., (page_size[1] - h).max(0.));
-    [x, y, x + w.min(page_size[0]), y + h.min(page_size[1])]
 }
 
 #[cfg(test)]

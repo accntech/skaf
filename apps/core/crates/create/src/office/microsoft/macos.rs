@@ -1,3 +1,10 @@
+#[path = "excel.rs"]
+mod excel;
+#[path = "powerpoint.rs"]
+mod powerpoint;
+#[path = "word.rs"]
+mod word;
+
 use std::env;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
@@ -17,17 +24,17 @@ const OSASCRIPT: &str = "/usr/bin/osascript";
 impl Application {
     fn bundle_id(self) -> &'static str {
         match self {
-            Self::Word => skaf_docs::macos::BUNDLE_ID,
-            Self::Excel => skaf_sheets::macos::BUNDLE_ID,
-            Self::PowerPoint => skaf_slides::macos::BUNDLE_ID,
+            Self::Word => word::BUNDLE_ID,
+            Self::Excel => excel::BUNDLE_ID,
+            Self::PowerPoint => powerpoint::BUNDLE_ID,
         }
     }
 
     fn documents(self) -> &'static str {
         match self {
-            Self::Word => skaf_docs::macos::COLLECTION,
-            Self::Excel => skaf_sheets::macos::COLLECTION,
-            Self::PowerPoint => skaf_slides::macos::COLLECTION,
+            Self::Word => word::COLLECTION,
+            Self::Excel => excel::COLLECTION,
+            Self::PowerPoint => powerpoint::COLLECTION,
         }
     }
 
@@ -40,14 +47,11 @@ impl Application {
 
     fn script(self) -> String {
         let (open, save) = match self {
-            Self::Word => skaf_docs::macos::OPEN_AND_SAVE,
-            Self::Excel => skaf_sheets::macos::OPEN_AND_SAVE,
-            Self::PowerPoint => skaf_slides::macos::OPEN_AND_SAVE,
+            Self::Word => word::OPEN_AND_SAVE,
+            Self::Excel => excel::OPEN_AND_SAVE,
+            Self::PowerPoint => powerpoint::OPEN_AND_SAVE,
         };
-        self.render_script(include_str!("macos.applescript"))
-            .replace("__ALLOW_MISSING_SECURITY__", if self == Self::PowerPoint { "true" } else { "false" })
-            .replace("__OPEN__", open)
-            .replace("__SAVE__", save)
+        self.render_script(include_str!("macos.applescript")).replace("__OPEN__", open).replace("__SAVE__", save)
     }
 }
 

@@ -31,10 +31,10 @@ pub fn md5(data: &[u8]) -> [u8; 16] {
 pub struct Rc4(rc4::Rc4);
 
 impl Rc4 {
-    pub fn new(key: &[u8]) -> Self {
+    pub fn new(key: &[u8]) -> Result<Self, Error> {
         // For compatibility, an empty key behaves like one zero byte, and excess bytes are ignored.
         let bounded = if key.is_empty() { &[0] } else { &key[..key.len().min(256)] };
-        Self(rc4::Rc4::new_from_slice(bounded).expect("RC4 accepts 1 through 256 key bytes"))
+        rc4::Rc4::new_from_slice(bounded).map(Self).map_err(|_| Error::Unsupported("legacy Word RC4 key length".into()))
     }
 
     pub fn apply(&mut self, data: &mut [u8]) {
@@ -190,7 +190,7 @@ impl Key {
     pub fn open(info: &[u8], password: &str) -> Result<(Self, usize), Error> {
         let header = Header::read(info)?;
         let key = Self(Material::derive(header.profile, header.salt, password));
-        let mut stream = key.cipher(0);
+        let mut stream = key.cipher(0)?;
         let mut verifier = Zeroizing::new([0; 16]);
         verifier.copy_from_slice(header.verifier);
         stream.apply(verifier.as_mut());
@@ -231,27 +231,28 @@ impl Key {
         Zeroizing::new(key[..count].to_vec())
     }
 
-    pub fn cipher(&self, block: u32) -> Rc4 {
+    pub fn cipher(&self, block: u32) -> Result<Rc4, Error> {
         let (key, count) = self.block_material(block);
         Rc4::new(&key[..count])
     }
 
     /// Transform a Word stream, keeping the unencrypted prefix in place.
-    pub fn decrypt_blocks(&self, data: &mut [u8], skip: usize) {
+    pub fn decrypt_blocks(&self, data: &mut [u8], skip: usize) -> Result<(), Error> {
         if skip >= data.len() {
-            return;
+            return Ok(());
         }
         let first_block = skip / BLOCK;
         let prefix = skip % BLOCK;
         for (index, segment) in data.chunks_mut(BLOCK).enumerate().skip(first_block) {
-            let Ok(number) = u32::try_from(index) else { break };
-            let mut cipher = self.cipher(number);
+            let number = u32::try_from(index).map_err(|_| Error::TooLarge("legacy Word RC4 stream".into()))?;
+            let mut cipher = self.cipher(number)?;
             let clear = if index == first_block { prefix } else { 0 };
             if clear != 0 {
                 cipher.skip_prefix(clear);
             }
             cipher.apply(&mut segment[clear..]);
         }
+        Ok(())
     }
 }
 
@@ -297,17 +298,17 @@ mod tests {
         let (key, _) = Key::open(&CLASSIC, PASSWORD).expect("binary fixture");
         let plain = (0..1280).map(|i| i as u8).collect::<Vec<_>>();
         let mut data = plain.clone();
-        key.decrypt_blocks(&mut data, 534);
+        key.decrypt_blocks(&mut data, 534).expect("decrypt fixture");
         assert_eq!(data[..534], plain[..534]);
         assert_eq!(data[534..546], [0xaa, 0xdc, 0x22, 0xb3, 0xed, 0xea, 0xd4, 0xb5, 0x85, 0xdc, 0xad, 0x2f]);
         assert_eq!(data[1020..1032], [0xde, 0x7c, 0x58, 0x9b, 0x0c, 0x5d, 0x18, 0x1a, 0x26, 0xb5, 0xf7, 0x64]);
-        key.decrypt_blocks(&mut data, 534);
+        key.decrypt_blocks(&mut data, 534).expect("restore fixture");
         assert_eq!(data, plain);
 
         for clear in [0, BLOCK, data.len() - 1, data.len(), usize::MAX] {
-            key.decrypt_blocks(&mut data, clear);
+            key.decrypt_blocks(&mut data, clear).expect("decrypt fixture");
             assert_eq!(data[..clear.min(plain.len())], plain[..clear.min(plain.len())]);
-            key.decrypt_blocks(&mut data, clear);
+            key.decrypt_blocks(&mut data, clear).expect("restore fixture");
             assert_eq!(data, plain);
         }
     }

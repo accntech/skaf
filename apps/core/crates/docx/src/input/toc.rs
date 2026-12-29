@@ -185,7 +185,7 @@ pub(crate) fn use_entry_ranges(body: &document::Blocks) -> Option<document::Bloc
             && head.section.is_none()
             && !head.objects.iter().any(|o| matches!(o, InlineObject::ControlStart { .. } | InlineObject::ControlEnd));
         let repair_existing = existing.is_some() && prior_end.is_none_or(|(block, _)| block < pos - 1);
-        let open = InlineObject::FieldStart { instr: instr.clone(), locked: *locked, dirty: *dirty };
+        let open = InlineObject::FieldStart { instr: instr.clone(), locked: *locked, dirty: *dirty, form: String::new() };
         let draft = output.get_or_insert_with(|| body.clone());
         let mut field_offset = at;
         if repair_existing

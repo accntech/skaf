@@ -9,7 +9,7 @@ mod reader;
 mod styles;
 mod writer;
 
-pub use crate::{CryptError, TEMPLATE_MIME, TEXT_MIME, decrypt, encrypt, is_encrypted};
+pub use crate::{CryptError, TEMPLATE_MIME, TEXT_MIME, decrypt, encrypt, encrypt_modern, is_encrypted, is_modern_encrypted};
 
 const OFFICE: &str = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
 const TEXT: &str = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";

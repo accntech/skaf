@@ -74,7 +74,7 @@ fn footer(doc: &mut Document, objects: impl IntoIterator<Item = InlineObject>) -
     doc.add_part(PartKind::Footer, vec![paragraph("", objects)])
 }
 
-fn values<'a>(items: &'a [Placed], story: Option<StoryRef>) -> Vec<&'a str> {
+fn values(items: &[Placed], story: Option<StoryRef>) -> Vec<&str> {
     items
         .iter()
         .filter_map(|it| match it {
@@ -745,7 +745,7 @@ fn last_body_line_can_use_trailing_leading_outside_the_text_area() {
                     }
                     Bottom::Tall => repeat("Footer line", 4),
                     Bottom::Offset => repeat("6", 1),
-                    Bottom::Margin => unreachable!(),
+                    Bottom::Margin => panic!("the margin-only case has no footer part"),
                 };
                 let id = doc.add_part(PartKind::Footer, content);
                 if matches!(region, Bottom::FirstEmpty) {

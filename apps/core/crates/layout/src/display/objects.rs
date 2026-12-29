@@ -44,8 +44,10 @@ pub fn graphic_draws(doc: &Document, graphic: &Graphic, rect: Rect, alpha: f32) 
                 dash: Vec::new(),
                 cap: LineCap::default(),
             }),
-            GraphicItem::Shape { rect, kind, fill, stroke, stroke_width } => {
-                draws.push(Draw::plain_shape(space.rect(rect), *kind, fill.map(Paint::solid), *stroke, stroke_width * space.weight));
+            GraphicItem::Shape { rect, kind, fill, stroke, stroke_width, alpha: opacity } => {
+                let opacity = if opacity.is_finite() { opacity.clamp(0., 1.) } else { 1. };
+                let fill = fill.map(|color| Paint::Solid(color, opacity * alpha));
+                draws.push(Draw::plain_shape(space.rect(rect), *kind, fill, *stroke, stroke_width * space.weight));
             }
             GraphicItem::Image { rect, media } => draws.push(space.image(rect, media, alpha)),
         }

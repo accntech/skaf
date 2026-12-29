@@ -99,9 +99,9 @@ fn a_rotated_group_repositions_its_members_and_preserves_each_shadow_mode() {
     let mut children = Vec::new();
     for (x, rotation, with_shape) in [(0.0, 0.0, false), (62.0, 12.0, true)] {
         let mut obj = rect_shape(62.0, 36.0, Float { rot: rotation, ..Default::default() });
-        let InlineObject::Shape { effects, .. } = &mut obj else { unreachable!() };
+        let InlineObject::Shape { effects, .. } = &mut obj else { panic!("expected a rectangular contour shape") };
         *effects = ShapeEffects { shadow: Some(Shadow { angle: 0.0, rot_with_shape: with_shape, ..Default::default() }), ..Default::default() };
-        children.push(GroupChild { x, y: 0.0, obj });
+        children.push(GroupChild { link: None, x, y: 0.0, obj });
     }
     let float =
         Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 99.0, y: 98.0, rot: 90.0, ..Default::default() };

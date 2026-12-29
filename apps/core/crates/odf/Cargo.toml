@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 aes = "0.9"
+aes-gcm = { version = "0.10", default-features = false, features = ["aes", "zeroize"] }
+argon2 = { version = "0.5", default-features = false, features = ["zeroize"] }
 base64 = "0.23"
 cbc = { version = "0.2", features = ["zeroize"] }
 document-reader.workspace = true
@@ -27,4 +29,5 @@ document = { version = "0.1.0", path = "../document" }
 xml-tree = { version = "0.1.0", path = "../xml-tree" }
 thiserror = "2"
 zeroize = "1"
+subtle = "2"
 

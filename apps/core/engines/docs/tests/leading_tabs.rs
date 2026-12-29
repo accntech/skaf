@@ -1,4 +1,7 @@
 //! Measure caret placement before and after saving two leading tab stops.
+
+#![cfg(test)]
+
 use archive::{Compression, Writer};
 use document::{Document, Pos};
 use docx::{read, write};

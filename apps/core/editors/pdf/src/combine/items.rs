@@ -1,8 +1,12 @@
 use super::*;
 
 impl Editor {
-    pub(super) fn combine_items(&self, width: f32, cx: &Context<Self>) -> impl IntoElement + use<> {
-        let ws = self.combine.as_ref().unwrap();
+    pub(super) fn combine_items(
+        &self,
+        ws: &Workspace,
+        width: f32,
+        cx: &Context<Self>,
+    ) -> impl IntoElement + use<> {
         let list = ws.mode == ViewMode::List;
         let columns = if list {
             1
@@ -55,10 +59,10 @@ impl Editor {
                                 .pb(px(8.))
                                 .gap(px(GAP))
                                 .items_stretch()
-                                .children((start..last).map(|i| {
+                                .children((start..last).filter_map(|i| {
                                     let settle =
                                         reorder.and_then(|(reorder, t)| reorder.tile(i, list, t));
-                                    editor.combine_item(i, columns, settle, cx)
+                                    editor.combine_item(ws, i, columns, settle, cx)
                                 }))
                         })
                         .collect::<Vec<_>>()
@@ -75,15 +79,15 @@ impl Editor {
 
     fn combine_item(
         &self,
+        ws: &Workspace,
         index: usize,
         columns: usize,
         settle: Option<(Point<Pixels>, f32)>,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        let ws = self.combine.as_ref().unwrap();
+    ) -> Option<Stateful<Div>> {
         let c = self.colors();
-        let item = &ws.items[index];
-        let source = &ws.sources[&item.source];
+        let item = ws.items.get(index)?;
+        let source = ws.sources.get(&item.source)?;
         let list = ws.mode == ViewMode::List;
         let locked = ws.merging || ws.overlay.is_some();
         let selected = ws.selected == Some(index);
@@ -107,7 +111,7 @@ impl Editor {
         let pickup_image = art.clone();
         let preview_bounds = Rc::new(Cell::<Option<Bounds<Pixels>>>::default());
         let measured_bounds = preview_bounds.clone();
-        let select = ::ui::control(format!("select-{focus_id}"), label, c)
+        let select = ::ui::control(format!("select-{focus_id}"), label.clone(), c)
             .on_click(cx.listener(move |editor, event: &ClickEvent, w, cx| {
                 let Some(ws) = editor
                     .combine_workspace(workspace)
@@ -164,12 +168,12 @@ impl Editor {
         .render(
             c,
             select,
-            (!locked).then(|| self.combine_item_actions(ws, index, preview_key, cx)),
+            (!locked).then(|| self.combine_item_actions(ws, index, item, preview_key, label, cx)),
         );
         if locked {
-            return card;
+            return Some(card);
         }
-        self.attach_combine_drag(
+        Some(self.attach_combine_drag(
             card,
             CombineItemDrag {
                 workspace,
@@ -179,20 +183,19 @@ impl Editor {
                 pickup_image,
             },
             cx,
-        )
+        ))
     }
 
     fn combine_item_actions(
         &self,
         ws: &Workspace,
         index: usize,
+        item: &Item,
         preview_key: Option<PreviewKey>,
+        preview_title: String,
         cx: &Context<Self>,
     ) -> Div {
         let workspace = ws.id;
-        let item = &ws.items[index];
-        let source = &ws.sources[&item.source];
-        let preview_title = item_label(item, source);
         let expanding = matches!(item.pages, Pages::File(_));
         let list = ws.mode == ViewMode::List;
         let c = self.colors();

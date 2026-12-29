@@ -136,7 +136,11 @@ impl Session {
         let cos = std::panic::catch_unwind(|| craft_pdf::cos::Document::open_with_password(bytes.clone(), password));
         // The renderer authenticates on its own. It cannot use the owner password of R2–R4
         // files, so give it the user password that owner authentication recovers.
-        let (info, render_password) = match inspect(bytes.clone(), password) {
+        let inspect_original = |password: Option<&str>| match &cos {
+            Ok(Ok(source)) => render::inspect_opened(source, password),
+            _ => inspect(bytes.clone(), password),
+        };
+        let (info, render_password) = match inspect_original(password) {
             Ok(info) => (info, password.map(str::to_owned)),
             Err(OpenError::WrongPassword) => {
                 let user = match &cos {
@@ -144,7 +148,7 @@ impl Session {
                     _ => None,
                 };
                 let user = user.ok_or(OpenError::WrongPassword)?;
-                (inspect(bytes.clone(), Some(&user))?, Some(user))
+                (inspect_original(Some(&user))?, Some(user))
             }
             Err(e) => return Err(e),
         };
@@ -159,8 +163,8 @@ impl Session {
         // about damage repaired while reading the file stay with it (Document Properties), once.
         let rebase = |work: &craft_pdf::cos::Document| -> Result<(Arc<Vec<u8>>, DocInfo, craft_pdf::cos::Document), String> {
             let new_bytes = write_incremental(work, &opts).map(Arc::new).map_err(|e| e.to_string())?;
-            let new_info = inspect(new_bytes.clone(), render_password.as_deref()).map_err(|e| e.to_string())?;
             let mut new_cos = craft_pdf::cos::Document::open_with_password(new_bytes.clone(), password).map_err(|e| e.to_string())?;
+            let new_info = render::inspect_opened(&new_cos, render_password.as_deref()).map_err(|e| e.to_string())?;
             for line in work.repair_log() {
                 if !new_cos.repair_log().contains(line) {
                     new_cos.note_repair(line.clone());

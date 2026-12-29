@@ -18,8 +18,18 @@ fn dividers_toggle_and_save_exact_ranges(cx: &mut gpui::TestAppContext) {
     let window = cx.open_window(size(px(650.), px(600.)), |w, cx| {
         let entity = cx.new(|cx| {
             let mut editor = Editor::new(vec![], prefs, w, cx);
-            let bytes = editor.session.create_blank(612., 792., 4).unwrap();
-            let id = editor.session.open_new("Source.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 4)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Source.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
         });

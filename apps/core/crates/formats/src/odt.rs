@@ -5,7 +5,7 @@ use std::sync::Arc;
 use document::{Block, Document, SectionProps};
 use odf::text as codec;
 
-pub use codec::{CryptError, TEMPLATE_MIME, TEXT_MIME, decrypt, encrypt, is_encrypted};
+pub use codec::{CryptError, TEMPLATE_MIME, TEXT_MIME, decrypt, encrypt, encrypt_modern, is_encrypted, is_modern_encrypted};
 
 const MIN_TEXT_ROOM: f32 = 36.0;
 

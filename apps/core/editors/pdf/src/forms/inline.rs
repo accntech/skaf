@@ -84,6 +84,12 @@ pub(crate) struct ActiveField {
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 impl ActiveField {
     pub(super) fn mark_input(&self, w: &mut Window, cx: &mut App) {
         use gpui::EntityInputHandler as _;
@@ -305,7 +311,7 @@ impl Editor {
         let Some(mut active) = self.inline_field.take() else {
             return true;
         };
-        if self.active != Some(active.document) || self.page() != active.page {
+        if self.pdf_active() != Some(active.document) || self.page() != active.page {
             w.focus(&self.focus, cx);
             cx.notify();
             return true;

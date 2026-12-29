@@ -54,6 +54,12 @@ impl<W: Write + Seek> Writer<W> {
     pub fn to_writer(destination: W) -> Self {
         Self { inner: ZipWriter::new(destination), legacy: false }
     }
+    pub fn set_comment(&mut self, comment: &[u8]) -> Result<(), Error> {
+        self.inner.set_raw_comment(comment.into()).map_err(fail)
+    }
+    pub(crate) fn copy_compressed<R: std::io::Read>(&mut self, entry: zip::read::ZipFile<'_, R>) -> Result<(), Error> {
+        self.inner.raw_copy_file(entry).map_err(fail)
+    }
     pub fn finish_into(self) -> Result<W, Error> {
         if self.legacy {
             return Err(fail("use finish for legacy UTF-8 headers"));

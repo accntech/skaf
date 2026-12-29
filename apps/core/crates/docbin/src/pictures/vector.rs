@@ -255,6 +255,7 @@ fn element(record: Record<'_>, visited: &mut usize, depth: usize) -> Option<Elem
                 images.push(image);
             }
             children.push(GroupChild {
+                link: None,
                 x: (bounds.x - group.x) as f32,
                 y: (bounds.y - group.y) as f32,
                 obj: member.vector.object(w, h, Float::default()),

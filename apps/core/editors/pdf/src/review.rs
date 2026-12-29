@@ -305,11 +305,11 @@ impl Editor {
         }
         let (page, index) = change.key;
         let select = page == self.page() && !self.grid && is_comment;
-        self.session.apply(change.doc, edit)?;
+        self.workspace.primary.session.apply(change.doc, edit)?;
         // The flag changes interaction only. Keep the raster, zoom and current page.
         if select {
             self.select_comment(page, index, w, cx)?;
-        } else if let Some(doc) = self.session.get(change.doc) {
+        } else if let Some(doc) = self.workspace.primary.session.get(change.doc) {
             self.markup.after_save(doc, change.generation);
         }
         Ok(())
@@ -359,7 +359,7 @@ impl Editor {
         {
             return;
         }
-        let Some(config) = self.session.render_config(id) else {
+        let Some(config) = self.workspace.primary.session.render_config(id) else {
             return;
         };
         let data = doc.display.clone();

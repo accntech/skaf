@@ -47,20 +47,13 @@ enum Choice {
 
 impl ExportOptions {
     pub(super) fn new(
-        kind: OutputKind,
+        format: Format,
         current: usize,
         defaults: &saving::Settings,
         default_name: &str,
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) -> Self {
-        let format = match kind {
-            OutputKind::Images => {
-                Format::Image(defaults.image_format.format(defaults.jpeg_quality))
-            }
-            OutputKind::Text => Format::Text,
-            _ => unreachable!("expected a page export"),
-        };
         let dpi = defaults.dpi.clamp(*IMAGE_DPI.start(), *IMAGE_DPI.end());
         Self {
             current,
@@ -159,7 +152,7 @@ impl Editor {
         if form.kind != OutputKind::Images {
             return None;
         }
-        let doc = self.session.get(form.document?.0)?;
+        let doc = self.workspace.primary.session.get(form.document?.0)?;
         let count = form.page_count;
         let unit = if count == 1 { "page" } else { "pages" };
         Some(format!("{} · {count} {unit}", doc.name).into())
@@ -424,7 +417,7 @@ impl Editor {
                 extras,
             ));
         }
-        if images {
+        if let Format::Image(image_format) = export.format {
             let formats = [
                 ImageFormat::Png,
                 ImageFormat::Jpeg { quality: 90 },
@@ -445,8 +438,8 @@ impl Editor {
             ));
             let error = export.format_for_output(cx).err();
             invalid |= error.is_some();
-            let (label, options) = match export.format {
-                Format::Image(ImageFormat::Jpeg { .. }) => (
+            let (label, options) = match image_format {
+                ImageFormat::Jpeg { .. } => (
                     "JPEG quality",
                     ::ui::reveal_focused(
                         export_number(
@@ -462,7 +455,7 @@ impl Editor {
                         export.jpeg_quality.focus_handle(cx),
                     ),
                 ),
-                Format::Image(ImageFormat::Png) => (
+                ImageFormat::Png | ImageFormat::PngTransparent => (
                     "Background",
                     row().children([
                         option(
@@ -479,7 +472,7 @@ impl Editor {
                         ),
                     ]),
                 ),
-                Format::Image(ImageFormat::Tiff) => (
+                ImageFormat::Tiff | ImageFormat::TiffUncompressed => (
                     "Compression",
                     row().children([
                         option(
@@ -496,7 +489,6 @@ impl Editor {
                         ),
                     ]),
                 ),
-                _ => unreachable!("expected image format"),
             };
             fields = fields.child(setting(label, options, None));
 
@@ -559,7 +551,9 @@ impl Editor {
     ) -> Div {
         let c = self.colors();
         let images = matches!(export.format, Format::Image(_));
-        let doc = form.document.and_then(|(id, _)| self.session.get(id));
+        let doc = form
+            .document
+            .and_then(|(id, _)| self.workspace.primary.session.get(id));
         let label = if export.rename {
             "Done"
         } else if images {
@@ -776,4 +770,10 @@ impl Plan {
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod tests;

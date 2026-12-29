@@ -1,12 +1,12 @@
 //! Document fields can occupy one inline object or wrap ordinary content.
 //! Selection uses the opening marker. Unlinking a range keeps its contents.
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
-use serde_json::{Value, json};
-use layout::fields::{FieldCtx, field_text};
 use document::{
     Pos, StoryRef,
     para::{InlineObject, OBJ},
 };
+use layout::fields::{FieldCtx, field_text};
+use serde_json::{Value, json};
 
 const PARTS: &str = "Insert › Text › Quick Parts";
 const WIDTH: usize = OBJ.len_utf8();
@@ -23,7 +23,9 @@ pub fn specs() -> Vec<CommandSpec> {
     });
     vec![
         view.key("Alt+F9").params(r#"{"value"?: bool}"#).pure(),
-        CommandSpec::new("fields.toggleCode", "Switch field code view", PARTS, toggle).key("Shift+F9").params(r#"{"at"?: Pos} Toggle one inline field or the selected fields."#),
+        CommandSpec::new("fields.toggleCode", "Switch field code view", PARTS, toggle)
+            .key("Shift+F9")
+            .params(r#"{"at"?: Pos} Toggle one inline field or the selected fields."#),
         CommandSpec::new("fields.setCode", "Edit field instruction", PARTS, edit).params(r#"{"code": string}"#),
         CommandSpec::new("fields.unlink", "Convert field to text", PARTS, unlink).key("Mod+Shift+F9"),
         CommandSpec::new("fields.lock", "Lock selected fields", PARTS, |s, _| modify(s, Change::Lock(true))).key("Mod+F11"),
@@ -537,7 +539,12 @@ mod tests {
         for (index, instr) in [(0, "AUTHOR"), (1, "REF label"), (2, "TITLE")] {
             let para = doc.para_mut(StoryRef::Body, &Path::top(index)).unwrap();
             if index == 1 {
-                para.insert_object(0, InlineObject::FieldStart { instr: instr.into(), locked: true, dirty: false }, &Default::default()).unwrap();
+                para.insert_object(
+                    0,
+                    InlineObject::FieldStart { form: String::new(), instr: instr.into(), locked: true, dirty: false },
+                    &Default::default(),
+                )
+                .unwrap();
                 para.push_object(InlineObject::FieldEnd, &Default::default());
             } else {
                 para.insert_object(
@@ -563,7 +570,13 @@ mod tests {
         let mut doc = Document::from_text("retained text");
         let paragraph = doc.para_mut(StoryRef::Body, &Path::top(0)).unwrap();
         paragraph.push_object(InlineObject::FieldEnd, &Default::default());
-        paragraph.insert_object(0, InlineObject::FieldStart { instr: "REF place".into(), locked: true, dirty: false }, &Default::default()).unwrap();
+        paragraph
+            .insert_object(
+                0,
+                InlineObject::FieldStart { form: String::new(), instr: "REF place".into(), locked: true, dirty: false },
+                &Default::default(),
+            )
+            .unwrap();
         let mut app = Session::new(doc);
         run(&mut app, "fields.next");
         assert_eq!(run(&mut app, "fields.selected")[0]["range"], true);

@@ -29,7 +29,7 @@ fn selecting_the_pdf_under_combine_reveals_its_existing_preview(cx: &mut TestApp
     let (editor, mut view) = open_editor(cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let id = e.active.unwrap();
+            let id = e.pdf_active().unwrap();
             e.preview.page = Some((RenderRequest::default(), pixels()));
             let image = e.preview.image(0, true).unwrap();
             e.dispatch(Command::Pick(crate::Pick::Combine), w, cx);
@@ -46,9 +46,19 @@ fn returning_to_a_tab_reuses_only_its_unchanged_page_and_thumbnails(cx: &mut Tes
     let (editor, mut view) = open_editor(cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let first = e.active.unwrap();
-            let bytes = e.session.create_blank(612., 792., 6).unwrap();
-            let second = e.session.open_new("Second.pdf", bytes).unwrap();
+            let first = e.pdf_active().unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 6)
+                .unwrap();
+            let second = e
+                .workspace
+                .primary
+                .session
+                .open_new("Second.pdf", bytes)
+                .unwrap();
             e.preview.page = Some((RenderRequest::default(), pixels()));
             e.preview.thumbs.insert(0, pixels());
             let image = e.preview.image(0, true).unwrap();
@@ -64,7 +74,9 @@ fn returning_to_a_tab_reuses_only_its_unchanged_page_and_thumbnails(cx: &mut Tes
 
             e.dispatch(Command::Switch(second), w, cx);
             assert!(Arc::ptr_eq(&other, &e.preview.image(0, true).unwrap()));
-            e.session
+            e.workspace
+                .primary
+                .session
                 .apply(first, crate::Edit::DeletePages { pages: vec![0] })
                 .unwrap();
             e.dispatch(Command::Switch(first), w, cx);

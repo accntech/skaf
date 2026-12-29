@@ -183,7 +183,7 @@ fn toc_entry(label: &str, page: &str, indent: f32, tab: TabStop) -> Document {
     let mut doc = Document::from_text(&format!("{label}\t{page}"));
     change(&mut doc, 0, |props| {
         props.indent_right = Some(indent);
-        props.tabs = Some(vec![tab.clone()]);
+        props.tabs = Some(vec![tab]);
     });
     doc
 }

@@ -1209,7 +1209,7 @@ mod geometry {
 
     fn same_ink(a: &[u8], b: &[u8], limit: usize) {
         assert_eq!(a.len(), b.len());
-        let change = a.chunks_exact(4).zip(b.chunks_exact(4)).filter(|(x, y)| x != y).count();
+        let change = a.as_chunks::<4>().0.iter().zip(b.as_chunks::<4>().0).filter(|(x, y)| x != y).count();
         assert!(change <= limit, "{change} changed pixels");
     }
 

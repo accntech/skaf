@@ -200,10 +200,17 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
         let editor = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
             let pdf = editor
+                .workspace
+                .primary
                 .session
                 .create_from_text("Notes", "Selected text")
                 .unwrap();
-            let id = editor.session.open_new("Notes.pdf", pdf).unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Notes.pdf", pdf)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
         });
@@ -236,7 +243,7 @@ fn underline_width_follows_the_selection_and_edits_keep_the_tool_default(cx: &mu
             let doc = e.doc().unwrap();
             let mut renderer = PageRenderer::new(
                 doc.display.clone(),
-                e.session.render_config(doc.id).unwrap(),
+                e.workspace.primary.session.render_config(doc.id).unwrap(),
             );
             let text = renderer
                 .render(RenderRequest {
@@ -313,8 +320,18 @@ fn note_controls_auto_apply_and_undo_each_adjustment(cx: &mut TestAppContext) {
     let before = view.update(|w, cx| {
         w.activate_window();
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(300., 400., 1).unwrap();
-            let id = e.session.open_new("Sticky notes.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Sticky notes.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Mode(Tool::Note), w, cx);
             assert_eq!(e.markup.style(Tool::Note).fill, None);

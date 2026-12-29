@@ -779,7 +779,7 @@ impl Row {
     }
 }
 
-fn read_sheet(input: &str, strings: &[Box<str>], date_1904: bool) -> Result<Vec<Vec<String>>, String> {
+fn read_sheet(input: &str, strings: &[Box<str>], date_1904: bool) -> Result<super::NumberedRows, String> {
     let mut xml = Xml::new(input);
     let root = xml.root(&[Tag::Worksheet, Tag::Chartsheet, Tag::Dialogsheet, Tag::Macrosheet])?;
     let mut output = SparseRows::default();
@@ -855,7 +855,7 @@ fn read_sheet(input: &str, strings: &[Box<str>], date_1904: bool) -> Result<Vec<
             _ => {}
         }
     }
-    Ok(output.into_rows())
+    Ok(output.data)
 }
 
 #[derive(Default)]
@@ -916,7 +916,7 @@ fn binary_part(path: &str) -> bool {
     path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("bin"))
 }
 
-pub(super) fn read(book: &mut Archive<'_>, pick: Option<Pick<'_>>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub(super) fn read(book: &mut Archive<'_>, pick: Option<Pick<'_>>) -> Result<super::Content, String> {
     let root = relationships(book, "_rels/.rels", "")?;
     let conventional = if !book.has("xl/workbook.xml") && book.has("xl/workbook.bin") { "xl/workbook.bin" } else { "xl/workbook.xml" };
     let path = root.first(RelationKind::Office).map(|target| target.lookup(book)).filter(|target| book.has(target)).unwrap_or(conventional);
@@ -930,7 +930,7 @@ pub(super) fn read(book: &mut Archive<'_>, pick: Option<Pick<'_>>) -> Result<(Ve
     let (date_1904, tabs) = if binary_types.is_some() { binary::workbook(&book.part(path)?)? } else { workbook(&part_xml(book, path)?)? };
     let names: Vec<String> = tabs.iter().map(|item| item.name.clone()).collect();
     let Some(pick) = pick else {
-        return Ok((names, Vec::new()));
+        return Ok((names, Default::default()));
     };
     let tab = &tabs[resolve(&names, pick)?];
 
@@ -995,9 +995,9 @@ mod tests {
         ]);
         let names = ["Dispatch & Orders", "Graph", "Remote", "Lost"];
         let mut book = Archive::open(&package).unwrap();
-        assert_eq!(read(&mut book, None).unwrap(), (names.map(str::to_owned).to_vec(), Vec::new()));
+        assert_eq!(read(&mut book, None).unwrap(), (names.map(str::to_owned).to_vec(), Default::default()));
         let mut book = Archive::open(&package).unwrap();
-        assert_eq!(read(&mut book, Some(Pick::Name("dispatch & orders"))).unwrap().1, [["Kit 42", "1.5"]]);
+        assert_eq!(read(&mut book, Some(Pick::Name("dispatch & orders"))).unwrap().1.into_values().collect::<Vec<_>>(), [["Kit 42", "1.5"]]);
         let mut book = Archive::open(&package).unwrap();
         assert!(read(&mut book, Some(Pick::Index(1))).unwrap().1.is_empty());
         for index in [2, 3] {
@@ -1030,6 +1030,8 @@ mod tests {
             <row r="100001"><c><v>2</v></c></row>
         </sheetData></worksheet>"#;
         let rows = read_sheet(contents, &strings, false).unwrap();
+        assert!(rows.contains_key(&7));
+        let rows = rows.into_values().collect::<Vec<_>>();
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0], ["", "   hello <world>", "😃", "45351.5", "do & not", "_x0020_ 🌍", "TRUE", "#REF!", "60.25", "#VALUE!"]);
         assert_eq!(rows[1], ["", "south"]);
@@ -1045,13 +1047,13 @@ mod tests {
             ("xl/styles.xml", br#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#),
         ]);
         let mut book = Archive::open(&standard).unwrap();
-        assert_eq!(read(&mut book, Some(Pick::Index(0))).unwrap().1, [["Date", "45292", "45292"]]);
+        assert_eq!(read(&mut book, Some(Pick::Index(0))).unwrap().1.into_values().collect::<Vec<_>>(), [["Date", "45292", "45292"]]);
     }
 
     #[test]
     fn malformed_rows_are_never_partially_committed_and_entities_are_refused() {
         let broken = "<worksheet><sheetData><row><c><v>7</v></c></row><row><c><v>99</v></c><c><v>unclosed";
-        assert_eq!(read_sheet(broken, &[], false).unwrap(), [["7"]]);
+        assert_eq!(read_sheet(broken, &[], false).unwrap().into_values().collect::<Vec<_>>(), [["7"]]);
         let expansion = r#"<!DOCTYPE worksheet [<!ENTITY item SYSTEM "file:///guess.xml">]><worksheet><sheetData/></worksheet>"#;
         assert!(read_sheet(expansion, &[], false).is_err());
         assert!(read_sheet("<worksheet><sheetData><row><c t=\"str\"><v>&unknown;</v></c></row></sheetData></worksheet>", &[], false).is_err());
@@ -1065,7 +1067,7 @@ mod tests {
         assert_eq!(shared_strings(&styles).unwrap()[0].chars().count(), MAX_CELL_CHARS);
         let escapes = "_xD83D__xDCE5_".repeat(MAX_CELL_CHARS + 50);
         let worksheet = format!("<worksheet><sheetData><row><c t=\"str\"><v>{escapes}</v></c></row></sheetData></worksheet>");
-        assert_eq!(read_sheet(&worksheet, &[], false).unwrap()[0][0], "📥".repeat(MAX_CELL_CHARS));
+        assert_eq!(read_sheet(&worksheet, &[], false).unwrap()[&0][0], "📥".repeat(MAX_CELL_CHARS));
 
         let nested = format!("<worksheet>{}{}</worksheet>", "<a>".repeat(MAX_XML_DEPTH), "</a>".repeat(MAX_XML_DEPTH));
         assert!(read_sheet(&nested, &[], false).unwrap_err().contains("nested too deeply"));

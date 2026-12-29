@@ -185,7 +185,7 @@ fn serialize(
 
     match pdf.finish() {
         Ok(bytes) => {
-            let bytes = crate::viewer_prefs::apply(bytes, titled, exporter.embedded_faces())?;
+            let bytes = crate::viewer_prefs::apply(bytes, titled, opts.word_line_metrics, exporter.embedded_faces())?;
             Ok(SerialResult::Bytes(bytes))
         }
         Err(KrillaError::Font(failed_font, detail)) => {

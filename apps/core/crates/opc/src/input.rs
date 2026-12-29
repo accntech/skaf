@@ -11,6 +11,22 @@ fn archive<'a>(bytes: &'a [u8], limits: &Limits) -> Result<Archive<'a>, Error> {
 fn xml(part: &str, bytes: &[u8], options: &Options<'_>) -> Result<El, Error> {
     options.parse(bytes).map_err(|error| Error::Xml { part: part.to_owned(), error })
 }
+
+/// Retain source element names and declarations when editing namespace-aware
+/// elements. Both trees have the same node positions.
+pub fn editable_xml(part: &str, bytes: &[u8], names: &xml_tree::Canonical<'_>) -> Result<(El, El), Error> {
+    let original = Options { doctype: xml_tree::Doctype::Reject, comments: true, pis: true, cdata: true, ..Options::default().strict() };
+    let canonical = Options { names: xml_tree::Names::Canonical(names), ns_decls: false, ..original };
+    Ok((xml(part, bytes, &original)?, xml(part, bytes, &canonical)?))
+}
+
+/// Serialize an edited tree with its original qualified names.
+pub fn encode_xml(root: &El) -> Vec<u8> {
+    let mut writer = xml_tree::Writer::new();
+    writer.decl(false);
+    writer.tree(root);
+    writer.into_bytes()
+}
 #[derive(Clone, Debug, Default)]
 pub struct Package {
     files: BTreeMap<String, Arc<Vec<u8>>>,

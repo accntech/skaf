@@ -236,7 +236,7 @@ fn only_an_inline_header_panel_reserves_its_full_height() {
             let caption = Paragraph::with_text("Internal", Default::default());
             let id = doc.add_part(PartKind::TextBox, vec![para_block(caption)]);
             let mut panel = rect_shape(374., 460., f);
-            let InlineObject::Shape { story, kind, .. } = &mut panel else { unreachable!() };
+            let InlineObject::Shape { story, kind, .. } = &mut panel else { panic!("expected a floating text-box shape") };
             *story = Some(id);
             *kind = document::para::ShapeKind::TextBox;
             slot.insert_object(0, panel, &Default::default()).unwrap();

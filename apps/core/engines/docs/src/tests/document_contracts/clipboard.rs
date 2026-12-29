@@ -106,7 +106,7 @@ fn recursively_grouped_text_is_live_and_pastes_as_a_new_story() {
     let body = e.doc.para_mut(StoryRef::Body, &document::Path::top(0)).unwrap();
     let mut holder = body.objects.pop().unwrap();
     for width in [90., 110., 140.] {
-        let child = GroupChild { obj: holder, x: 3., y: 2. };
+        let child = GroupChild { link: None, obj: holder, x: 3., y: 2. };
         holder = InlineObject::Group { children: vec![child], canvas: None, w: width, h: 70., ch_w: width, ch_h: 70., float: Default::default() };
     }
     body.objects.push(holder);

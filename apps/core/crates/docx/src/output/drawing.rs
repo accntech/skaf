@@ -729,13 +729,12 @@ fn image<'a>(body: &mut Body<'a>, xml: &mut Xml, object: &'a InlineObject, at: P
     xml.empty("pic:cNvPicPr", &[]);
     xml.close();
     xml.open("pic:blipFill", &[]);
-    let clipped = document::picfx::PicFx::new(fx.bright.clamp(-100000, 100000), fx.contrast.clamp(-100000, 100000), fx.transparency.clamp(0, 100000));
-    if *fx != clipped {
+    if *fx != fx.clamped() {
         return false;
     }
     let blip = xml.tag("a:blip").attr("r:embed", relation);
     let qr_text = float.qr_text.as_deref().filter(|text| text.len() <= document::para::MAX_QR_TEXT_BYTES && !text.trim().is_empty());
-    if fx.is_identity() && qr_text.is_none() {
+    if !fx.changes_pixels() && fx.transparency == 0 && qr_text.is_none() {
         blip.empty();
     } else {
         blip.open();
@@ -773,6 +772,11 @@ fn image<'a>(body: &mut Body<'a>, xml: &mut Xml, object: &'a InlineObject, at: P
     xml.open("a:prstGeom", &[("prst", "rect")]);
     xml.empty("a:avLst", &[]);
     xml.close();
+    if let Some(radius) = fx.soft_edge_emu {
+        xml.open("a:effectLst", &[]);
+        xml.tag("a:softEdge").attr("rad", radius).empty();
+        xml.close();
+    }
     xml.close();
     xml.close();
     true

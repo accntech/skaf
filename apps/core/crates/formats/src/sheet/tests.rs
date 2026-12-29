@@ -167,3 +167,12 @@ fn elapsed_time_accepts_ordered_units_and_carries_seconds_and_minutes() {
         assert_eq!(iso_time(malformed), None, "{malformed}");
     }
 }
+
+#[test]
+fn numbered_ods_rows_preserve_repeated_blank_rows() {
+    let book = workbook(&[("Data", row(&["<table:table-cell/>".into()], 9) + &row(&[value("float", "value", "90", "90")], 1))]);
+    let (_, rows) = read_numbered_rows(&book, Pick::Index(0)).unwrap();
+    assert_eq!(rows.keys().copied().collect::<Vec<_>>(), [9]);
+    assert_eq!(rows[&9], ["90"]);
+    assert_eq!(read_rows(&book, Pick::Index(0)).unwrap().1, [["90"]]);
+}

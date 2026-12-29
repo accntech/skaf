@@ -136,10 +136,12 @@ struct Untracked(Stateful<Div>);
 
 impl RenderOnce for Untracked {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let id = Element::id(&self.0).expect("scroll viewport needs an id");
+        let Some(id) = Element::id(&self.0) else {
+            return self.0.into_any_element();
+        };
         let handle = w.use_keyed_state((id, "handle"), cx, |_, _| ScrollHandle::new());
         let handle = handle.read(cx);
-        smooth_scroll_with(self.0.track_scroll(handle), handle)
+        smooth_scroll_with(self.0.track_scroll(handle), handle).into_any_element()
     }
 }
 
@@ -150,7 +152,7 @@ pub fn smooth_scroll(viewport: Stateful<Div>) -> impl IntoElement {
 /// Wrap a viewport already tracking this handle. Keep fixed scrollbars outside.
 pub fn smooth_scroll_with(viewport: impl Element, handle: &ScrollHandle) -> ScrollArea {
     ScrollArea {
-        id: viewport.id().expect("scroll viewport needs an id"),
+        id: viewport.id(),
         handle: handle.clone(),
         child: viewport.into_any_element(),
         on_input: None,
@@ -163,7 +165,7 @@ type Motion = Rc<RefCell<Point<ScrollMotion>>>;
 
 #[derive(IntoElement)]
 pub struct ScrollArea {
-    id: ElementId,
+    id: Option<ElementId>,
     handle: ScrollHandle,
     child: AnyElement,
     on_input: Option<Input>,
@@ -189,9 +191,12 @@ impl ScrollArea {
 
 impl RenderOnce for ScrollArea {
     fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        let motion = w.use_keyed_state((self.id.clone(), "motion"), cx, |_, _| Motion::default());
+        let Some(id) = self.id else {
+            return self.child;
+        };
+        let motion = w.use_keyed_state((id.clone(), "motion"), cx, |_, _| Motion::default());
         ScrollBounce::new(
-            (self.id, "gesture"),
+            (id, "gesture"),
             &self.handle,
             WheelView {
                 handle: self.handle.clone(),
@@ -209,6 +214,7 @@ impl RenderOnce for ScrollArea {
                 .with_response(Duration::from_millis(430))
                 .without_momentum(),
         )
+        .into_any_element()
     }
 }
 

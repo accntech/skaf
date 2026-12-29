@@ -31,7 +31,7 @@ fn set_part(doc: &mut Document, kind: PartKind, items: Vec<Arc<Block>>) -> u32 {
     match kind {
         PartKind::Header => doc.last_section.headers.default = Some(id),
         PartKind::Footer => doc.last_section.footers.default = Some(id),
-        _ => unreachable!(),
+        _ => panic!("expected a header or footer part"),
     }
     id
 }

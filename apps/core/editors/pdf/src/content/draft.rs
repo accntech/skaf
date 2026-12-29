@@ -313,7 +313,7 @@ impl Editor {
         let offset = self.canvas_scroll.offset();
         // The preview was rendered from this exact edit, including any reordered
         // text blocks. Keep it for the next click while the main raster reloads.
-        let target = (self.active, self.page());
+        let target = (self.pdf_active(), self.page());
         let (after, applied_image) = match self.content.draft.as_mut() {
             Some(Draft::Text(text)) => (text.after.take(), text.preview.image.clone()),
             _ => (None, None),
@@ -321,7 +321,7 @@ impl Editor {
         match self.edit(edit, cx) {
             Ok(()) => {
                 self.content.clear();
-                if target == (self.active, self.page()) {
+                if target == (self.pdf_active(), self.page()) {
                     self.install_text_preview(target.1, after, applied_image, cx);
                 }
                 self.canvas_scroll.set_offset(offset);

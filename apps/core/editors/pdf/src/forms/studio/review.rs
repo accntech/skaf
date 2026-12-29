@@ -146,7 +146,12 @@ impl Editor {
     }
 
     pub(super) fn edit_suggestion(&mut self, index: usize, value: &str, kind: Kind) -> Result<()> {
-        let doc = self.session.get(self.id()?).context("Open a PDF first.")?;
+        let doc = self
+            .workspace
+            .primary
+            .session
+            .get(self.id()?)
+            .context("Open a PDF first.")?;
         self.studio.review_name = suggestions::revise(
             &mut self.studio.suggestions,
             &mut self.studio.excluded,

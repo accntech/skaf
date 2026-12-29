@@ -3,11 +3,14 @@
 mod archive;
 mod directory;
 mod writer;
-pub use archive::{Archive, Limits};
+pub use archive::{Archive, Limits, open_zip};
 #[cfg(any(test, feature = "test-support"))]
 pub use directory::zip64_entry_count_sample;
 pub use directory::{check_entry_count, stored_mimetype};
 pub use writer::{Compression, Writer};
+
+/// Word packages can contain thousands of parts, but their ZIP indexes are bounded.
+pub const OFFICE_MAX_ZIP_ENTRIES: u64 = 20_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

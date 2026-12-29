@@ -3,6 +3,7 @@
 use craft_pdf::cos::{Document, Object as CosObject};
 use lopdf::{Dictionary, Error, Object, ObjectId, Result};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
         Arc, OnceLock,
@@ -108,20 +109,37 @@ impl Structure for lopdf::Document {
         Self::get_page_fonts(self, page)
     }
 }
-pub(crate) struct LazyStructure {
-    source: Document,
+pub(crate) struct LazyStructure<'a> {
+    source: Cow<'a, Document>,
     trailer: Dictionary,
     objects: HashMap<u32, OnceLock<Option<Box<Object>>>>,
     failed: AtomicBool,
 }
-impl LazyStructure {
+impl<'a> LazyStructure<'a> {
     pub(crate) fn new(bytes: Arc<Vec<u8>>, password: Option<&str>) -> std::result::Result<Self, String> {
         let source = Document::open_with_stream_limit(bytes, password, 1 << 28).map_err(|err| err.to_string())?;
+        let ids = source.object_numbers();
+        Self::from_source(Cow::Owned(source), ids)
+    }
+
+    /// The editing reader permits larger object streams. Reuse its index only
+    /// when every object is directly addressable, so a lazy lookup cannot
+    /// expand a stream past the inspection budget.
+    pub(crate) fn for_opened(source: &'a Document, password: Option<&str>) -> std::result::Result<Self, String> {
+        let ids = source.object_numbers();
+        if !source.modified_objects().is_empty()
+            || ids.iter().any(|&n| matches!(source.xref_entry(n), Some(craft_pdf::cos::XrefEntry::InStream { .. })))
+        {
+            return Self::new(source.bytes().clone(), password);
+        }
+        Self::from_source(Cow::Borrowed(source), ids)
+    }
+
+    fn from_source(source: Cow<'a, Document>, ids: Vec<u32>) -> std::result::Result<Self, String> {
         if !(source.rebuilt_unlinked_update() || source.repair_log().is_empty()) {
             return Err("the structure requires compatibility repair".to_owned());
         }
         let trailer = to_dictionary(source.trailer(), 128).map_err(|err| err.to_string())?;
-        let ids = source.object_numbers();
         let mut objects = HashMap::new();
         objects.try_reserve(ids.len()).map_err(|e| e.to_string())?;
         for n in ids {
@@ -137,7 +155,7 @@ impl LazyStructure {
         to_object(&source, 128).ok().map(Box::new)
     }
 }
-impl Structure for LazyStructure {
+impl Structure for LazyStructure<'_> {
     fn trailer(&self) -> &Dictionary {
         &self.trailer
     }
@@ -272,7 +290,9 @@ trailer
         source.save_to(&mut bytes).unwrap();
         let expected = [(31, 0), (12, 0), (42, 0)];
         let eager = lopdf::Document::load_mem(&bytes).unwrap();
-        let lazy = LazyStructure::new(Arc::new(bytes), None).unwrap();
+        let document = Document::open(Arc::new(bytes)).unwrap();
+        let lazy = LazyStructure::for_opened(&document, None).unwrap();
+        assert!(matches!(&lazy.source, std::borrow::Cow::Borrowed(_)));
         assert_eq!(Structure::page_ids(&eager), expected);
         assert_eq!(Structure::page_ids(&lazy), expected);
     }
@@ -295,7 +315,11 @@ trailer
         let compressed = craft_pdf::cos::write_full(&cos, &craft_pdf::cos::SaveOptions::default()).unwrap();
         let eager = lopdf::Document::load_mem(&compressed).unwrap();
         let expected = Structure::page_ids(&eager);
-        let view = LazyStructure::new(Arc::new(compressed), None).unwrap();
+        let document = Document::open(Arc::new(compressed)).unwrap();
+        let view = LazyStructure::for_opened(&document, None).unwrap();
+        if document.object_numbers().into_iter().any(|n| matches!(document.xref_entry(n), Some(craft_pdf::cos::XrefEntry::InStream { .. }))) {
+            assert!(matches!(&view.source, std::borrow::Cow::Owned(_)));
+        }
         assert_eq!(view.page_ids().len(), 1);
         assert_eq!(view.page_ids(), expected);
         assert!(!view.failed());

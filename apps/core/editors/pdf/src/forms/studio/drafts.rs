@@ -8,14 +8,14 @@ impl Editor {
             && let Some(origin) = self.studio.origin
         {
             let draft = std::mem::take(&mut self.studio);
-            if self.session.get(origin.0).is_some() {
+            if self.workspace.primary.session.get(origin.0).is_some() {
                 self.studio_drafts.insert(origin, draft);
             }
         }
     }
 
     pub(crate) fn navigate_studio_review(&mut self, page: usize) {
-        let destination = self.active.map(|id| (id, page));
+        let destination = self.pdf_active().map(|id| (id, page));
         if self.studio.origin.is_none() || self.studio.origin != destination {
             self.park_studio_review();
             self.studio.reset_page();
@@ -29,7 +29,7 @@ impl Editor {
             self.studio = Studio::default();
             return;
         }
-        let Some(id) = self.active else { return };
+        let Some(id) = self.pdf_active() else { return };
         let key = (id, self.page());
         if self.studio.origin.is_none()
             && let Some(draft) = self.studio_drafts.remove(&key)
@@ -53,7 +53,13 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         let key = (id, page);
-        let Some(current) = self.session.get(id).map(Document::edit_generation) else {
+        let Some(current) = self
+            .workspace
+            .primary
+            .session
+            .get(id)
+            .map(Document::edit_generation)
+        else {
             return;
         };
         let draft = if self.studio.origin == Some(key) {
@@ -123,8 +129,18 @@ mod tests {
                 assert!(!e.studio.reviewing());
                 e.goto(0, cx);
                 assert!(e.studio.excluded.contains("Company"));
-                let bytes = e.session.create_blank(300., 400., 1).unwrap();
-                let other = e.session.open_new("Another.pdf", bytes).unwrap();
+                let bytes = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(300., 400., 1)
+                    .unwrap();
+                let other = e
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Another.pdf", bytes)
+                    .unwrap();
                 e.switch(Some(other), cx);
                 e.dispatch(Command::TogglePanel(Panel::Studio), w, cx);
                 assert!(!e.studio.reviewing());
@@ -147,8 +163,18 @@ mod tests {
             editor.update(cx, |e, cx| {
                 let id = e.id().unwrap();
                 e.dispatch(Command::Studio(Action::Detect), w, cx);
-                let bytes = e.session.create_blank(300., 400., 1).unwrap();
-                let other = e.session.open_new("Another.pdf", bytes).unwrap();
+                let bytes = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(300., 400., 1)
+                    .unwrap();
+                let other = e
+                    .workspace
+                    .primary
+                    .session
+                    .open_new("Another.pdf", bytes)
+                    .unwrap();
                 e.switch(Some(other), cx);
                 id
             })
@@ -176,7 +202,9 @@ mod tests {
                 e.studio.origin = Some((id, 0));
                 e.studio.generation = Some(e.doc().unwrap().edit_generation());
                 e.goto(1, cx);
-                e.session
+                e.workspace
+                    .primary
+                    .session
                     .apply(
                         id,
                         Edit::RotatePages {

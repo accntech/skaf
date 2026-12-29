@@ -329,15 +329,15 @@ fn object(
                     return None;
                 }
                 let (sx, sy) = (w / ch_w, h / ch_h);
-                for GroupChild { x, y, mut obj } in nested {
+                for GroupChild { x, y, mut obj, link } in nested {
                     scale(&mut obj, sx, sy)?;
-                    children.push(GroupChild { x: dx + x * sx, y: dy + y * sy, obj });
+                    children.push(GroupChild { x: dx + x * sx, y: dy + y * sy, obj, link });
                 }
             } else {
                 if children.len() >= MAX_GROUP_CHILDREN {
                     return None;
                 }
-                children.push(GroupChild { x: dx, y: dy, obj: child });
+                children.push(GroupChild { x: dx, y: dy, obj: child, link: None });
             }
         }
         if children.is_empty() {

@@ -1,3 +1,4 @@
+use font_pack::{PackRoot, Provenance};
 use std::env;
 use std::fmt::Write as _;
 use std::fs;
@@ -9,37 +10,19 @@ use pack::PackagedFont;
 
 type Font<'a> = PackagedFont<&'a str, Vec<&'a str>, PathBuf>;
 
-// Reject path escapes before emitting any metadata or include_bytes! calls.
-// In particular, a manifest entry may point through a symbolic link.
-fn asset(root: &Path, name: &str, limit: u64) -> Result<PathBuf, String> {
-    let path = root.join(name).canonicalize().map_err(|e| e.to_string())?;
-    if !path.starts_with(root) || path.to_str().is_none_or(|s| s.contains(['\n', '\r'])) {
-        return Err("invalid asset path in font pack".into());
-    }
-    let info = path.metadata().map_err(|e| e.to_string())?;
-    if !info.is_file() || info.len() > limit {
-        return Err("expected a size-limited regular file in the font pack".into());
-    }
-    Ok(path)
-}
-
-fn read_manifest<'a>(contents: &'a str, directory: &Path, web: bool) -> Result<Vec<Font<'a>>, String> {
+fn read_manifest<'a>(contents: &'a str, root: &PackRoot, web: bool) -> Result<Vec<Font<'a>>, String> {
     let mut fonts = Vec::new();
-    for row in contents.lines().map(str::trim) {
-        if row.is_empty() || row.starts_with('#') {
+    for row in font_pack::faces(contents, Provenance::Optional) {
+        let face = row?;
+        if web && !face.scripts.iter().any(|script| matches!(*script, "Arab" | "Geor")) {
             continue;
         }
-        let mut fields = row.split(" | ").map(str::trim);
-        let [Some(family), Some(style), Some(file), Some(scripts)] = std::array::from_fn(|_| fields.next()) else {
-            return Err(format!("malformed manifest line: {row}"));
-        };
-        let scripts: Vec<_> = scripts.split(',').map(str::trim).collect();
-        if web && !scripts.iter().any(|script| matches!(*script, "Arab" | "Geor")) {
-            continue;
+        let file = root.file(Path::new(face.file))?;
+        if file.size > 50 * 1024 * 1024 {
+            return Err(format!("font pack asset {} exceeds 50 MiB", face.file));
         }
-        let path = asset(directory, file, 50 * 1024 * 1024)?;
-        println!("cargo::rerun-if-changed={}", path.display());
-        fonts.push(Font::bundled(family, style, scripts, path));
+        println!("cargo::rerun-if-changed={}", file.path.display());
+        fonts.push(Font::bundled(face.family, face.style, face.scripts, file.path).with_index(face.index));
     }
     Ok(fonts)
 }
@@ -47,19 +30,22 @@ fn read_manifest<'a>(contents: &'a str, directory: &Path, web: bool) -> Result<V
 fn emit_font_table(fonts: Vec<Font<'_>>) -> String {
     let mut rust = String::from("pub static FONT_PACK: &[PackagedFont] = &[\n");
     for font in fonts {
-        let PackagedFont { face: pack::FaceName { family, style }, scripts, bytes: path } =
-            font.map_asset(|p| p.into_os_string().into_string().expect("validated UTF-8 path"));
-        let _ = writeln!(rust, "PackagedFont::bundled({family:?}, {style:?}, &{scripts:?}, include_bytes!({path:?})),");
+        let PackagedFont { face: pack::FaceName { family, style }, scripts, bytes: path, index } =
+            font.map_asset(|p| p.to_string_lossy().into_owned());
+        let _ = writeln!(
+            rust,
+            "PackagedFont::<&str, &[&str], &[u8]>::bundled({family:?}, {style:?}, &{scripts:?}, include_bytes!({path:?})).with_index({index:?}),"
+        );
     }
     rust.push_str("];\n");
     rust
 }
 
 fn generate(directory: &Path, required: bool) -> Result<String, String> {
-    let root = directory.canonicalize().map_err(|e| e.to_string())?;
-    let manifest = asset(&root, "fonts/manifest.txt", 1024 * 1024)?;
-    println!("cargo::rerun-if-changed={}", manifest.display());
-    let contents = fs::read_to_string(&manifest).map_err(|err| format!("{}: {err}", manifest.display()))?;
+    let root = PackRoot::open(directory)?;
+    let manifest = root.file(Path::new("fonts/manifest.txt"))?;
+    println!("cargo::rerun-if-changed={}", manifest.path.display());
+    let contents = manifest.read_manifest(1024 * 1024)?;
     let web = env::var("CARGO_CFG_TARGET_ARCH").as_deref() == Ok("wasm32");
     let fonts = read_manifest(&contents, &root, web)?;
     if required && !web {

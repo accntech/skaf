@@ -3,102 +3,10 @@ use gpui_base::{Spring, spring};
 
 const THUMB_SCROLL: Spring = Spring::new(Duration::from_millis(185)).with_epsilon(0.25);
 
-fn stage_bg(c: Colors) -> Rgba {
-    if c.dark {
-        c.canvas
-    } else {
-        c.bg.blend(c.fg.alpha(0.075))
-    }
-}
-
-fn paper_edge(c: Colors) -> Rgba {
-    if c.dark {
-        rgba(0xffffff1a)
-    } else {
-        rgba(0x00000018)
-    }
-}
-
-fn hud_bg(c: Colors) -> Rgba {
-    if c.dark {
-        c.bg.blend(c.fg.alpha(0.06)).alpha(0.94)
-    } else {
-        c.bg.alpha(0.94)
-    }
-}
-
-fn hud_divider(c: Colors) -> Div {
-    div().w(px(1.)).h(px(16.)).flex_none().mx(px(3.)).bg(c.line)
-}
-
-fn stage_frame(c: Colors, inner: impl IntoElement) -> Div {
-    // Keep overflow clipping on an inner wrapper so the -1px squircle outline is never clipped
-    // and paints cleanly above child backgrounds (such as the thumbnail rail).
-    div()
-        .relative()
-        .flex_1()
-        .min_h_0()
-        .min_w_0()
-        .rounded(px(10.))
-        .border_1()
-        .child(::ui::surface::fill(px(10.), stage_bg(c)).inset(px(-1.)))
-        .child(
-            div()
-                .size_full()
-                .rounded(px(9.))
-                .overflow_hidden()
-                .child(inner),
-        )
-        .child(::ui::surface::outline(px(10.), px(1.), c.line))
-}
-
-fn fit_dimensions(raw_w: f32, raw_h: f32, available: Size<Pixels>) -> Size<Pixels> {
-    let rw = raw_w.max(1.);
-    let rh = raw_h.max(1.);
-    let aw = f32::from(available.width).max(40.);
-    let ah = f32::from(available.height).max(40.);
-    let scale = (aw / rw).min(ah / rh);
-    size(
-        px((rw * scale).round().max(1.)),
-        px((rh * scale).round().max(1.)),
-    )
-}
-
-fn fit_sheet(image: &RenderImage, available: Size<Pixels>) -> Size<Pixels> {
-    let raw = image.size(0);
-    fit_dimensions(raw.width.0 as f32, raw.height.0 as f32, available)
-}
-
-fn fit_sheet_points(sheet_size: (f64, f64), available: Size<Pixels>) -> Size<Pixels> {
-    fit_dimensions(sheet_size.0 as f32, sheet_size.1 as f32, available)
-}
-
-fn thumb_dimensions(sheet_size: (f64, f64)) -> Size<Pixels> {
-    let w = (sheet_size.0 as f32).max(1.);
-    let h = (sheet_size.1 as f32).max(1.);
-    let scale = (64. / w).min(82. / h);
-    size(
-        px((w * scale).round().max(24.)),
-        px((h * scale).round().max(24.)),
-    )
-}
-
-fn measure_bounds(cell: std::rc::Rc<Cell<Bounds<Pixels>>>) -> Canvas<()> {
-    gpui::canvas(
-        move |bounds, w, _| {
-            let previous = cell.get();
-            let dx = (f32::from(bounds.size.width) - f32::from(previous.size.width)).abs();
-            let dy = (f32::from(bounds.size.height) - f32::from(previous.size.height)).abs();
-            cell.set(bounds);
-            if dx > 0.5 || dy > 0.5 {
-                w.refresh();
-            }
-        },
-        |_, _, _, _| (),
-    )
-    .absolute()
-    .inset_0()
-}
+use desktop_shell::print::{
+    fit_sheet, fit_sheet_points, hud_bg, hud_divider, hud_pill, measure_bounds, paper_edge,
+    stage_frame, thumb_dimensions,
+};
 
 fn track_continuous_scroll(
     scroll: ScrollHandle,
@@ -123,17 +31,6 @@ fn track_continuous_scroll(
     )
     .absolute()
     .inset_0()
-}
-
-fn hud_pill(c: Colors) -> Div {
-    row()
-        .flex_none()
-        .items_center()
-        .gap(px(2.))
-        .p(px(4.))
-        .squircle_frame(px(11.), hud_bg(c), c.line)
-        .shadow_md()
-        .occlude()
 }
 
 impl Setup {
@@ -405,7 +302,7 @@ impl Setup {
                     return;
                 }
                 if !s.preview_zoom.is_zoomed() {
-                    let step = s.preview_wheel.turn(event);
+                    let step = s.preview_wheel.dominant(event);
                     if step != 0 {
                         let next = s.index.saturating_add_signed(step as isize);
                         cx.stop_propagation();
@@ -1065,7 +962,7 @@ impl Setup {
             .when(!continuous, |s| {
                 s.on_scroll(controls.cx.listener(|e, event: &ScrollEvent, _, cx| {
                     if let Some(s) = e.print_setup() {
-                        let step = s.preview_wheel.turn(event);
+                        let step = s.preview_wheel.dominant(event);
                         if step != 0 {
                             let next = s.index.saturating_add_signed(step as isize);
                             cx.stop_propagation();

@@ -74,32 +74,26 @@ pub(super) use native::submit;
 #[cfg(all(unix, not(target_arch = "wasm32")))]
 mod native {
     use super::{Job, args};
+    use crate::spool::{Running, timed_out};
+    use rustix::event::{PollFd, PollFlags, Timespec, poll};
     use std::{
         fmt,
         io::{self, Read, Write},
-        os::unix::process::ExitStatusExt,
-        process::{Child, Command, ExitStatus, Stdio},
-        thread,
+        os::{
+            fd::OwnedFd,
+            unix::{net::UnixStream, process::ExitStatusExt},
+        },
+        process::{Command, ExitStatus},
+        time::{Duration, Instant},
     };
 
+    const SUBMISSION_TIMEOUT: Duration = Duration::from_secs(120);
     const CAPTURE_BYTES: usize = 64 * 1024;
     // CUPS destination names and their numeric job IDs fit in one such line.
     const RECEIPT_LINE_BYTES: usize = 1024;
 
     pub(crate) fn submit(pdf: &[u8], job: &Job) -> Result<String, Failure> {
         send(Command::new("lp"), pdf, job)
-    }
-
-    struct Reap(Child);
-
-    impl Drop for Reap {
-        fn drop(&mut self) {
-            // try_wait does not signal a reused PID after a successful wait.
-            if !matches!(self.0.try_wait(), Ok(Some(_))) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-            }
-        }
     }
 
     #[derive(Debug)]
@@ -142,109 +136,167 @@ mod native {
 
     impl std::error::Error for Failure {}
 
-    pub(super) fn send(mut program: Command, pdf: &[u8], job: &Job) -> Result<String, Failure> {
-        let process = program
-            .args(args(job))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|err| Failure::before_send(format!("the print spooler is not available: {err}")))?;
+    pub(super) fn send(program: Command, pdf: &[u8], job: &Job) -> Result<String, Failure> {
+        send_within(program, pdf, job, SUBMISSION_TIMEOUT)
+    }
 
-        thread::scope(move |scope| {
-            // This guard is local to the closure. On an early return, it stops
-            // CUPS before the scope joins any already-spawned pipe reader.
-            let mut process = Reap(process);
-            let mut stdin = process.0.stdin.take().ok_or_else(|| setup_error("stdin"))?;
-            let stdout = process.0.stdout.take().ok_or_else(|| setup_error("stdout"))?;
-            let stderr = process.0.stderr.take().ok_or_else(|| setup_error("stderr"))?;
+    pub(super) fn send_within(mut program: Command, mut pdf: &[u8], job: &Job, limit: Duration) -> Result<String, Failure> {
+        let unavailable = |error| Failure::before_send(format!("the print spooler is not available: {error}"));
+        let (stdin, child_input) = socket().map_err(unavailable)?;
+        let (stdout, child_output) = socket().map_err(unavailable)?;
+        let (stderr, child_diagnostics) = socket().map_err(unavailable)?;
+        let mut process =
+            Running(program.args(args(job)).stdin(child_input).stdout(child_output).stderr(child_diagnostics).spawn().map_err(unavailable)?);
+        // Keep only the parent ends so the streams see EOF when the child closes them.
+        drop(program);
 
-            let output =
-                thread::Builder::new().name("CUPS receipt".into()).spawn_scoped(scope, move || drain(stdout, true)).map_err(setup_thread_error)?;
-            let diagnostics = thread::Builder::new()
-                .name("CUPS diagnostics".into())
-                .spawn_scoped(scope, move || drain(stderr, false))
-                .map_err(setup_thread_error)?;
-
-            let delivered = stdin.write_all(pdf);
-            drop(stdin);
-            let status =
-                process.0.wait().map_err(|err| Failure::indeterminate(format!("could not retrieve the print spooler result: {err}"), None, None))?;
-            let output = collect(output, status, None)?;
-            let receipt = output.receipt;
-            let diagnostics = collect(diagnostics, status, receipt.clone())?;
-            if !status.success() {
-                let report = String::from_utf8_lossy(&diagnostics.prefix);
-                let report = report.trim();
-                let detail = if report.is_empty() { "the print command failed" } else { report };
-                return Err(Failure::indeterminate(detail.to_owned(), Some(status), receipt));
+        let start = Instant::now();
+        let mut input = Some(stdin);
+        let mut output = Capture::new(stdout);
+        let mut diagnostics = Capture::new(stderr);
+        let mut delivered = Ok(());
+        let mut status = None;
+        loop {
+            let receipt = |output: &Capture| output.line.job.clone();
+            if status.is_none() {
+                status = process.0.try_wait().map_err(|err| result_error(err, None, receipt(&output)))?;
             }
-            if let Err(err) = delivered {
-                return Err(Failure::indeterminate(format!("the print job could not be sent to the spooler: {err}"), Some(status), receipt));
+            let remaining = limit.saturating_sub(start.elapsed());
+            if remaining.is_zero() {
+                return Err(result_error(timed_out(limit), status, receipt(&output)));
             }
-            if output.truncated
-                && let Some(receipt) = receipt
+
+            let mut progress = output.read(true).map_err(|err| result_error(err, status, receipt(&output)))?;
+            progress |= diagnostics.read(false).map_err(|err| result_error(err, status, receipt(&output)))?;
+
+            if let Some(writer) = &mut input {
+                match writer.write(pdf) {
+                    Ok(n) if n == pdf.len() => input = None,
+                    Ok(0) => {
+                        delivered = Err(io::Error::from(io::ErrorKind::WriteZero));
+                        input = None;
+                    }
+                    Ok(n) => {
+                        pdf = &pdf[n..];
+                        progress = true;
+                    }
+                    Err(err) if retry_pipe(&err) => {}
+                    Err(err) => {
+                        delivered = Err(err);
+                        input = None;
+                    }
+                }
+            }
+            if let Some(status) = status
+                && input.is_none()
+                && output.ended
+                && diagnostics.ended
             {
-                return Ok(format!("request id is {receipt}"));
+                return finish(status, delivered, output, diagnostics);
             }
-            let report = String::from_utf8_lossy(&output.prefix);
-            let trimmed = report.trim();
-            Ok(trimmed.strip_suffix("(0 file(s))").map_or(trimmed, str::trim_end).to_owned())
-        })
+            if !progress {
+                wait_for_pipes(input.as_ref(), &output, &diagnostics, remaining).map_err(|err| result_error(err, status, receipt(&output)))?;
+            }
+        }
     }
 
-    fn setup_error(pipe: &str) -> Failure {
-        Failure::indeterminate(format!("could not connect to the print spooler's {pipe}"), None, None)
+    fn socket() -> io::Result<(UnixStream, OwnedFd)> {
+        let (parent, child) = UnixStream::pair()?;
+        parent.set_nonblocking(true)?;
+        Ok((parent, child.into()))
     }
 
-    fn setup_thread_error(err: io::Error) -> Failure {
-        Failure::indeterminate(format!("the print job could not be sent to the spooler: {err}"), None, None)
+    fn retry_pipe(error: &io::Error) -> bool {
+        matches!(error.kind(), io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted)
     }
 
-    fn collect(reader: thread::ScopedJoinHandle<'_, io::Result<Capture>>, status: ExitStatus, job: Option<String>) -> Result<Capture, Failure> {
-        let detail = match reader.join() {
-            Ok(Ok(bytes)) => return Ok(bytes),
-            Ok(Err(err)) => format!("could not retrieve the print spooler result: {err}"),
-            Err(_) => "could not retrieve the print spooler result".to_owned(),
-        };
-        Err(Failure::indeterminate(detail, Some(status), job))
+    fn wait_for_pipes(input: Option<&UnixStream>, output: &Capture, diagnostics: &Capture, remaining: Duration) -> io::Result<()> {
+        let mut fds: Vec<_> = [
+            input.map(|pipe| PollFd::new(pipe, PollFlags::OUT)),
+            (!output.ended).then(|| PollFd::new(&output.pipe, PollFlags::IN)),
+            (!diagnostics.ended).then(|| PollFd::new(&diagnostics.pipe, PollFlags::IN)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        // With no pipes left, check for process exit periodically until the deadline.
+        let wait = if fds.is_empty() { remaining.min(Duration::from_millis(10)) } else { remaining };
+        let timeout = Timespec::try_from(wait).map_err(io::Error::other)?;
+        match poll(&mut fds, Some(&timeout)) {
+            Ok(_) | Err(rustix::io::Errno::INTR) => Ok(()),
+            Err(error) => Err(error.into()),
+        }
+    }
+
+    fn result_error(error: io::Error, status: Option<ExitStatus>, receipt: Option<String>) -> Failure {
+        Failure::indeterminate(format!("could not retrieve the print spooler result: {error}"), status, receipt)
+    }
+
+    fn finish(status: ExitStatus, delivered: io::Result<()>, output: Capture, diagnostics: Capture) -> Result<String, Failure> {
+        let receipt = output.line.job;
+        if !status.success() {
+            let report = String::from_utf8_lossy(&diagnostics.prefix);
+            let report = report.trim();
+            let detail = if report.is_empty() { "the print command failed" } else { report };
+            return Err(Failure::indeterminate(detail.to_owned(), Some(status), receipt));
+        }
+        if let Err(err) = delivered {
+            return Err(Failure::indeterminate(format!("the print job could not be sent to the spooler: {err}"), Some(status), receipt));
+        }
+        if output.truncated
+            && let Some(receipt) = receipt
+        {
+            return Ok(format!("request id is {receipt}"));
+        }
+        let report = String::from_utf8_lossy(&output.prefix);
+        let trimmed = report.trim();
+        Ok(trimmed.strip_suffix("(0 file(s))").map_or(trimmed, str::trim_end).to_owned())
     }
 
     struct Capture {
+        pipe: UnixStream,
+        ended: bool,
         truncated: bool,
         prefix: Vec<u8>,
-        receipt: Option<String>,
+        line: ReceiptLine,
     }
 
-    fn drain(mut pipe: impl Read, scan_receipt: bool) -> io::Result<Capture> {
-        let mut prefix = Vec::new();
-        let mut bytes = [0u8; 8192];
-        let mut line = ReceiptLine::default();
-        let mut truncated = false;
-        loop {
-            let size = match pipe.read(&mut bytes) {
-                Ok(0) => break,
+    impl Capture {
+        fn new(pipe: UnixStream) -> Self {
+            Self { pipe, ended: false, truncated: false, prefix: Vec::new(), line: ReceiptLine::default() }
+        }
+
+        fn read(&mut self, scan_receipt: bool) -> io::Result<bool> {
+            if self.ended {
+                return Ok(false);
+            }
+            let mut bytes = [0u8; 8192];
+            let size = match self.pipe.read(&mut bytes) {
+                Ok(0) => {
+                    self.ended = true;
+                    if scan_receipt {
+                        self.line.close_line();
+                    }
+                    return Ok(true);
+                }
                 Ok(size) => size,
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+                Err(err) if retry_pipe(&err) => return Ok(false),
                 Err(err) => return Err(err),
             };
             let chunk = &bytes[..size];
-            let keep = size.min(CAPTURE_BYTES - prefix.len());
-            truncated |= keep < size;
-            let needed = prefix.len() + keep;
-            if needed > prefix.capacity() {
-                let growth = prefix.capacity().saturating_mul(2).max(needed).min(CAPTURE_BYTES);
-                prefix.try_reserve_exact(growth - prefix.len()).map_err(io::Error::other)?;
+            let keep = size.min(CAPTURE_BYTES - self.prefix.len());
+            self.truncated |= keep < size;
+            let needed = self.prefix.len() + keep;
+            if needed > self.prefix.capacity() {
+                let growth = self.prefix.capacity().saturating_mul(2).max(needed).min(CAPTURE_BYTES);
+                self.prefix.try_reserve_exact(growth - self.prefix.len()).map_err(io::Error::other)?;
             }
-            prefix.extend_from_slice(&chunk[..keep]);
-            if scan_receipt && line.job.is_none() {
-                line.feed(chunk);
+            self.prefix.extend_from_slice(&chunk[..keep]);
+            if scan_receipt && self.line.job.is_none() {
+                self.line.feed(chunk);
             }
+            Ok(true)
         }
-        if scan_receipt {
-            line.close_line();
-        }
-        Ok(Capture { truncated, prefix, receipt: line.job })
     }
 
     struct ReceiptLine {
@@ -452,6 +504,16 @@ mod tests {
             let detail = error.to_string();
             assert!(detail.starts_with("the print job could not be sent to the spooler:"), "{detail}");
             assert!(detail.contains("(queue job Office-7) (process exit 0)"), "{detail}");
+        }
+
+        #[test]
+        fn deadline_bounds_a_spooler_that_stops_reading_the_pdf() {
+            let command = mock("printf 'request id is Office-1\n'; exec /bin/sleep 30");
+            let pdf = vec![0; 2 * 1024 * 1024];
+            let error = native::send_within(command, &pdf, &Job::default(), std::time::Duration::from_millis(250)).unwrap_err();
+            let detail = error.to_string();
+            assert!(detail.contains("the command did not answer"), "{detail}");
+            assert!(detail.contains("The final outcome is unknown"), "{detail}");
         }
 
         #[test]

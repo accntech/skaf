@@ -20,8 +20,15 @@ fn comment_rows_select_reveal_and_protect_the_page_handles(cx: &mut TestAppConte
     let mut view = VisualTestContext::from_window(window.into(), cx);
     let locked = view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(612., 792., 2).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 2)
+                .unwrap();
             let id = e
+                .workspace
+                .primary
                 .session
                 .open_new("Select from comments.pdf", bytes)
                 .unwrap();
@@ -141,8 +148,18 @@ fn lock_commands_in_comments_and_inspector_survive_reopening(cx: &mut TestAppCon
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let blank = e.session.create_blank(400., 500., 2).unwrap();
-            let id = e.session.open_new("Lock.pdf", blank).unwrap();
+            let blank = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 500., 2)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Lock.pdf", blank)
+                .unwrap();
             e.switch(Some(id), cx);
             e.goto(1, cx);
             e.annotate(
@@ -193,8 +210,18 @@ fn lock_commands_in_comments_and_inspector_survive_reopening(cx: &mut TestAppCon
         editor.update(cx, |e, cx| {
             assert!(locked(e));
             assert!(e.markup.inspector.is_none());
-            let bytes = e.session.save_bytes(e.id().unwrap()).unwrap();
-            let id = e.session.open("Saved.pdf", None, bytes, None).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .save_bytes(e.id().unwrap())
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open("Saved.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(id), cx);
             e.goto(1, cx);
             assert!(locked(e));
@@ -253,8 +280,18 @@ fn lock_commands_cover_each_markup_tool_and_keep_pending_edits(cx: &mut TestAppC
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let blank = e.session.create_blank(400., 500., 1).unwrap();
-            let id = e.session.open_new("Marks.pdf", blank).unwrap();
+            let blank = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 500., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Marks.pdf", blank)
+                .unwrap();
             e.switch(Some(id), cx);
             let text = |kind| Shape::TextMarkup {
                 kind,

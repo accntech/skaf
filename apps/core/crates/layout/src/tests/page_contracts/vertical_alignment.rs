@@ -8,7 +8,7 @@ use document::{
 fn compact(sections: &[&str], alignment: PageVAlign) -> Document {
     let mut doc = Document::from_text(&sections.join("\n"));
     for block in &mut doc.body {
-        let Block::Text(p) = Arc::make_mut(block) else { unreachable!() };
+        let Block::Text(p) = Arc::make_mut(block) else { panic!("expected a body paragraph") };
         p.props = ParaProps { space_before: Some(0.), space_after: Some(0.), line_spacing: Some(LineSpacing::fixed(15.)), ..Default::default() };
     }
     doc.last_section.valign = alignment;
@@ -165,7 +165,7 @@ fn shading_and_floating_objects_use_their_required_paint_order() {
     for (wrap, drawn_above_shading) in [(Wrap::Square, true), (Wrap::InFrontOfText, true), (Wrap::BehindText, false)] {
         let mut doc = Document::from_text("Introduction\n\n\n\n\n\n\nLast");
         for block in &mut doc.body {
-            let Block::Text(p) = Arc::make_mut(block) else { unreachable!() };
+            let Block::Text(p) = Arc::make_mut(block) else { panic!("expected a body paragraph") };
             p.props.shading = Some(Rgb(232, 228, 218));
         }
         let anchored = Float { wrap, h_rel: Anchor::Column, v_rel: Anchor::Paragraph, x: 94., y: 6., ..Default::default() };

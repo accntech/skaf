@@ -26,6 +26,7 @@ pub(super) fn object_cost(root: &InlineObject) -> usize {
         }
         let [next, rest @ ..] = siblings else { return used.0 };
         siblings = rest;
+        used += Bytes(next.link.as_deref().map_or(0, str::len));
         node = &next.obj;
     }
 }
@@ -38,7 +39,7 @@ fn payload(node: &InlineObject) -> Bytes<usize> {
         BookmarkStart { name } | BookmarkEnd { name } => text(name),
         NoteRef { custom, .. } => text(custom),
         PermStart { group, editor, .. } => text(group) + text(editor),
-        FieldStart { instr, .. } => text(instr),
+        FieldStart { instr, form, .. } => text(instr) + text(form),
         Field { instr, result, form, .. } => text(instr) + text(form) + text(result),
         ControlStart { control } => Bytes(size_of::<crate::control::ContentControl>()) + Bytes(serialized_len(control)),
         Ruby { base, ruby, lang, props, .. } => {
@@ -63,16 +64,7 @@ mod tests {
     use super::*;
 
     fn group(items: Vec<InlineObject>) -> InlineObject {
-        let children = items
-            .into_iter()
-            .map(|obj| GroupChild {
-                obj,
-                x: 0.,
-                y: 0.,
-                #[cfg(feature = "reader-schema")]
-                link: None,
-            })
-            .collect();
+        let children = items.into_iter().map(|obj| GroupChild { obj, x: 0., y: 0., link: None }).collect();
         let mut float = crate::para::Float::default();
         float.alt.title = "图".into();
         InlineObject::Group { children, float, w: 1., h: 1., ch_w: 1., ch_h: 1., canvas: None }

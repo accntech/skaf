@@ -107,7 +107,7 @@ fn writing_axes_place_text_at_each_frames_inset() {
         match (anchor, vert) {
             (VAlign::Top, TextVert::Horz) => measure(y, rect.y + BOX_INSET_Y, 1.),
             (_, TextVert::Horz) => assert!(y > last_y.unwrap() + 40. && y < rect.bottom() - BOX_INSET_Y),
-            (_, TextVert::Vert) => {
+            (_, TextVert::Vert | TextVert::VertLeftToRight) => {
                 measure(x, rect.right() - BOX_INSET_X, 1.);
                 measure(y, rect.y + BOX_INSET_Y, 1.);
             }
@@ -306,7 +306,7 @@ fn grouped_warp_produces_the_same_outline_in_both_drawing_paths() {
             ch_w: 240.,
             ch_h: 100.,
             canvas: None,
-            children: vec![GroupChild { x: 20., y: 20., obj }],
+            children: vec![GroupChild { link: None, x: 20., y: 20., obj }],
         };
         doc.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
         let report = render(&doc);

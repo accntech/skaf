@@ -256,7 +256,7 @@ fn parked_edits_and_password_changes_are_isolated() {
     assert_eq!(app.document_id(), ids[1]);
     assert_ne!(app.recovery_slot.id.as_ref(), Some(&first));
     app.run("file.encrypt", &json!({"password":SECRET})).unwrap();
-    assert_eq!(home.keys(), [first.clone()]);
+    assert_eq!(home.keys(), std::slice::from_ref(&first));
     drop(app);
     assert_eq!(contents_for(&mut home.expect_record(&first), &first), "Parked!");
 }

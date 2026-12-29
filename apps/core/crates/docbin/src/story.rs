@@ -248,7 +248,10 @@ impl<'a> Story<'a> {
                     }
                     self.toc_end = Some(end);
                     let instr = self.instruction.take().unwrap_or_default().trim().to_owned();
-                    self.para.push_object(InlineObject::FieldStart { instr, locked: flags.locked, dirty: flags.dirty }, &CharProps::default());
+                    self.para.push_object(
+                        InlineObject::FieldStart { form: String::new(), instr, locked: flags.locked, dirty: flags.dirty },
+                        &CharProps::default(),
+                    );
                     return Ok(());
                 }
                 let extent = context.fields.matching_end(self.field_start, self.toc_end.is_some() || self.link_range.is_some());

@@ -111,7 +111,7 @@ impl Editor {
             Panel::Files => self.inspector_files(inner, doc, c, cx),
             Panel::Properties => self.inspector_properties(inner, doc, c, window, cx),
         };
-        let has_matches = !self.results.is_empty();
+        let has_matches = !self.find_ui.results.is_empty();
         let inner = if p == Panel::Tools {
             col()
                 .relative()
@@ -177,10 +177,10 @@ impl Editor {
                         ::ui::Checkbox::new(
                             "pdf-find-fuzzy",
                             "Fuzzy search",
-                            self.fuzzy_search,
+                            self.find_ui.fuzzy_search,
                             cx.listener(|editor, checked: &bool, _, cx| {
-                                editor.fuzzy_search = *checked;
-                                let query = editor.search.read(cx).value().to_string();
+                                editor.find_ui.fuzzy_search = *checked;
+                                let query = editor.find_ui.search.read(cx).value().to_string();
                                 editor.find(query, true, cx);
                             }),
                         )
@@ -219,18 +219,18 @@ impl Editor {
         title: &'static str,
         cx: &Context<Self>,
     ) -> (::ui::Button, bool) {
-        let active = self.active;
+        let active = self.pdf_active();
         let expanded = !active
             .as_ref()
-            .and_then(|doc| self.tabs.get(doc))
+            .and_then(|doc| self.workspace.primary.tabs.get(doc))
             .is_some_and(|view| view.collapsed_groups.contains(id));
         let header = ::ui::action_button(
             id,
             title,
             cx.listener(move |editor, _, _, cx| {
                 if let Some(doc) = active
-                    && editor.active == active
-                    && let Some(view) = editor.tabs.get_mut(&doc)
+                    && editor.pdf_active() == active
+                    && let Some(view) = editor.workspace.primary.tabs.get_mut(&doc)
                 {
                     if !view.collapsed_groups.remove(id) {
                         view.collapsed_groups.insert(id);
@@ -642,7 +642,7 @@ impl Editor {
                     title.clone(),
                     title.clone(),
                     cx.listener(move |editor, _, w, cx| {
-                        if editor.active == Some(id)
+                        if editor.pdf_active() == Some(id)
                             && editor
                                 .metadata_input
                                 .as_ref()
@@ -706,7 +706,7 @@ impl Editor {
                         edit.clone(),
                         edit.clone(),
                         cx.listener(move |editor, _, w, cx| {
-                            if editor.active == Some(id) {
+                            if editor.pdf_active() == Some(id) {
                                 editor.start_metadata_edit(key, placeholder, w, cx);
                             }
                         }),

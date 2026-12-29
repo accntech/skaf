@@ -108,6 +108,7 @@ fn source(e: &El) -> Source {
         kind,
         doi,
         editor: contribution(e, "Editor"),
+        translator: contribution(e, "Translator"),
         tag: get("Tag"),
         title: get("Title"),
         year: get("Year"),
@@ -145,11 +146,11 @@ pub fn visit_sources(data: &[u8], mut emit: impl FnMut(Source)) -> Result<Source
             }
             let item = source(&e);
             let insert = if item.tag.is_empty() {
-                let first = [&item.author, &item.corporate, &item.editor]
+                let first = [&item.author, &item.corporate, &item.editor, &item.translator]
                     .into_iter()
                     .find(|name| !name.is_empty())
                     .cloned()
-                    .unwrap_or_else(|| contribution(&e, "Translator"));
+                    .unwrap_or_default();
                 (!first.is_empty() || !item.title.is_empty()) && pairs.insert((item.title.clone(), first))
             } else {
                 tags.insert(item.tag.clone())

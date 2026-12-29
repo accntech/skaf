@@ -1,3 +1,5 @@
+#![cfg(test)]
+
 use document::{Document, Pos, StoryRef};
 use serde_json::{Value, json};
 use skaf_docs_engine::{Selection, Session};

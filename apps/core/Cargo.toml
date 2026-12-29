@@ -18,6 +18,13 @@ opt-level = 1
 [profile.dev.package.skaf-pdf]
 opt-level = 1
 
+# The desktop integration tests link the full editor and its GPUI fixtures.
+# Keep their unwind data under the Apple linker’s 16 MiB limit without
+# changing normal app builds or disabling stack unwinding.
+[profile.test.package.skaf-pdf]
+opt-level = "z"
+codegen-units = 16
+
 [profile.dev.package.skaf-pdf-engine]
 opt-level = 1
 
@@ -114,11 +121,16 @@ publish = false
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)", 'cfg(feature, values("reader-schema"))'] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(coverage)"] }
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
-todo = "warn"
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "deny"
+unimplemented = "deny"
+unreachable = "deny"
 disallowed_methods = "deny"
 disallowed_types = "deny"
 
@@ -130,15 +142,17 @@ gpui_platform = { version = "0.3.0", features = ["runtime_shaders", "font-kit", 
 async-channel = "2"
 ui = { path = "crates/ui" }
 skaf-pdf = { path = "editors/pdf" }
-skaf-docs = { path = "editors/docs" }
-skaf-sheets = { path = "editors/sheets" }
-skaf-slides = { path = "editors/slides" }
+skaf-docs = { path = "crates/docs-controller" }
+office-formats = { path = "crates/office-formats" }
 document = { path = "crates/document" }
 document-reader = { path = "crates/document/reader" }
 proof = { path = "crates/proof" }
 docbin = { path = "crates/docbin" }
 docx = { path = "crates/docx" }
 skaf-docs-engine = { path = "engines/docs" }
+font-pack = { path = "crates/font-pack" }
+harfrust = "0.16.2"
+skrifa = "0.50"
 font-store = { path = "crates/font-store" }
 formats = { path = "crates/formats", default-features = false }
 units = { path = "crates/units" }
@@ -163,7 +177,6 @@ ocr = { path = "crates/ocr" }
 optimize = { path = "crates/optimize" }
 oracle = { path = "crates/oracle" }
 organize = { path = "crates/organize" }
-prc-render = { path = "crates/prc-render" }
 preflight = { path = "crates/preflight" }
 print = { path = "crates/print" }
 redact = { path = "crates/redact" }

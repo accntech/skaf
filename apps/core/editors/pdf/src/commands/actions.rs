@@ -23,13 +23,13 @@ impl Editor {
                 return Ok(false);
             }
             let same_pages = doc.undo_preserves_pages();
-            (same_pages, self.session.undo(id)?)
+            (same_pages, self.workspace.primary.session.undo(id)?)
         } else {
             if doc.can_redo().is_none() {
                 return Ok(false);
             }
             let same_pages = doc.redo_preserves_pages();
-            (same_pages, self.session.redo(id)?)
+            (same_pages, self.workspace.primary.session.redo(id)?)
         };
         if same_pages {
             self.preview.invalidate();
@@ -112,7 +112,7 @@ impl Editor {
     ) -> Result<()> {
         let id = self.id()?;
         let old = self.doc().context("No document")?.bytes.len();
-        let (data, _, _) = self.session.reduced_bytes(id)?;
+        let (data, _, _) = self.workspace.primary.session.reduced_bytes(id)?;
         if data.len() >= old {
             self.message(
                 format!(
@@ -138,7 +138,10 @@ impl Editor {
         let doc = self.doc().context("No document")?;
         let layer = doc.info.layers.get(i).context("Layer not found")?;
         ensure!(
-            self.session.set_layer_visible(doc.id, i, !layer.visible),
+            self.workspace
+                .primary
+                .session
+                .set_layer_visible(doc.id, i, !layer.visible),
             "The layer could not be changed."
         );
         self.changed(page, cx);
@@ -187,7 +190,10 @@ impl Editor {
         let len = pages.len();
         // The PDF keeps the moved pages in their original relative order.
         let moved: BTreeSet<_> = pages.iter().copied().collect();
-        self.session.apply(id, Edit::MovePages { pages, to })?;
+        self.workspace
+            .primary
+            .session
+            .apply(id, Edit::MovePages { pages, to })?;
         let mut order: Vec<_> = (0..count).filter(|n| !moved.contains(n)).collect();
         let to = to.min(order.len());
         order.splice(to..to, moved);
@@ -240,7 +246,7 @@ impl Editor {
             } else {
                 Edit::AddAnnotation(annotation)
             };
-        self.session.apply(self.id()?, edit)?;
+        self.workspace.primary.session.apply(self.id()?, edit)?;
         // Annotation edits keep text, search hits and the current scroll offset valid.
         self.selected_text = None;
         self.clear_notice();

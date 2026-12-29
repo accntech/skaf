@@ -209,24 +209,16 @@ fn set_typeface(
     update: FontChoice,
     weight: (bool, bool),
 ) {
+    // Installed fonts are loaded asynchronously and returned as resources.
+    let (face, selected) = match update {
+        FontChoice::Original => (None, None),
+        FontChoice::Standard(new) => (Some((new, weight.0, weight.1)), None),
+        FontChoice::Resource(name) => (None, Some(name)),
+        FontChoice::Installed(_) => return,
+    };
     let set = |family: &mut Option<(FontFamily, bool, bool)>, resource: &mut Option<String>| {
-        match &update {
-            FontChoice::Original => {
-                *family = None;
-                *resource = None;
-            }
-            FontChoice::Standard(new) => {
-                *family = Some((*new, weight.0, weight.1));
-                *resource = None;
-            }
-            FontChoice::Resource(name) => {
-                *family = None;
-                *resource = Some(name.clone());
-            }
-            FontChoice::Installed(_) => {
-                unreachable!("the file must be loaded before applying its face")
-            }
-        }
+        *family = face;
+        resource.clone_from(&selected);
     };
     if target.is_empty() {
         set(&mut style.family, &mut style.resource);

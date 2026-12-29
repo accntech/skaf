@@ -88,15 +88,15 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                     } else if vector {
                         page_fixture("0.12 0.35 0.65 rg 60 300 170 90 re f")
                     } else {
-                        e.session.create_blank(612., 792., 6).unwrap()
+                        e.workspace.primary.session.create_blank(612., 792., 6).unwrap()
                     };
-                    let id = e.session.open_new("Field notes.pdf", pdf).unwrap();
+                    let id = e.workspace.primary.session.open_new("Field notes.pdf", pdf).unwrap();
                     for (page, title) in ["Field notes", "Observations", "Survey sites"]
                         .into_iter()
                         .take(if vector || name=="layers" { 0 } else { 3 })
                         .enumerate()
                     {
-                        e.session
+                        e.workspace.primary.session
                             .apply(
                                 id,
                                 Edit::AddBookmark {
@@ -109,7 +109,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                                 },
                             )
                             .unwrap();
-                        e.session
+                        e.workspace.primary.session
                             .apply(
                                 id,
                                 Edit::AddText {
@@ -130,7 +130,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                                 at: [72., 600.],
                                 icon: Default::default(),
                             };
-                            e.session
+                            e.workspace.primary.session
                                 .apply(
                                     id,
                                     Edit::AddAnnotation(NewAnnotation {
@@ -144,7 +144,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                                 .unwrap();
                         }
                         "fill" | "studio" => {
-                            e.session
+                            e.workspace.primary.session
                                 .apply(
                                     id,
                                     Edit::AddField {
@@ -161,7 +161,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                             image::RgbImage::from_pixel(40, 30, image::Rgb([50, 112, 142]))
                                 .write_to(&mut png, image::ImageFormat::Png)
                                 .unwrap();
-                            e.session
+                            e.workspace.primary.session
                                 .apply(
                                     id,
                                     Edit::AddImage {
@@ -174,7 +174,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                                 .unwrap();
                         }
                         "attachments" => {
-                            e.session
+                            e.workspace.primary.session
                                 .apply(
                                     id,
                                     Edit::AddAttachment {
@@ -211,7 +211,7 @@ fn capture_pdf_panels() -> anyhow::Result<()> {
                             e.select_picture(0, [60., 242., 260., 392.], false, w, cx);
                         }
                         if name == "find" {
-                            e.search.update(cx, |s, cx| s.set_value("notes", w, cx));
+                            e.find_ui.search.update(cx, |s, cx| s.set_value("notes", w, cx));
                             e.find("notes".to_owned(),false,cx);
                         }
                         if e.panel.is_some() && !e.grid {

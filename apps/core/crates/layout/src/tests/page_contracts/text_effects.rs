@@ -217,7 +217,7 @@ fn canvases_rotate_the_background_clip_and_member_together() {
             ch_w: 190.0,
             ch_h: 94.0,
             float: anchor,
-            children: vec![GroupChild { x: 18.0, y: 25.0, obj: rect_shape(58.0, 37.0, Float { rot: 11.0, ..Default::default() }) }],
+            children: vec![GroupChild { link: None, x: 18.0, y: 25.0, obj: rect_shape(58.0, 37.0, Float { rot: 11.0, ..Default::default() }) }],
             canvas: Some(CanvasStyle { fill: Some(Fill::solid(color)), stroke: None, stroke_width: 0.0 }),
         };
         let at = Pos::body(0, 0);

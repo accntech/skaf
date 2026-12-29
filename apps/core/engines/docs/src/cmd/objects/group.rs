@@ -4,11 +4,11 @@ use super::arrange::{MAX_OFFSET, move_object, unalign};
 use super::availability::{FROZEN, INK_GROUP, holds_ink, movable_story};
 use super::select::{min_size, object_ref, object_selection, picked_objects, select_object, selected, shown_members};
 use super::{CmdError, CmdResult, Float, InlineObject, Pos, Session, Spin, StoryRef, Value, Wrap, json, sel_result};
-use units::Rect;
 use document::{
     CharProps,
     para::{GroupChild, MAX_GROUP_CHILDREN, OBJ, RelSize},
 };
+use units::Rect;
 
 const MARKER_LEN: usize = OBJ.len_utf8();
 
@@ -70,7 +70,7 @@ impl<'a> Member<'a> {
             *placement = Float { alt, ..Float::default() };
             placement.set_spin(self.spin);
         }
-        GroupChild { x: self.rect.x - x, y: self.rect.y - y, obj: object }
+        GroupChild { link: None, x: self.rect.x - x, y: self.rect.y - y, obj: object }
     }
 }
 

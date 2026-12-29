@@ -26,7 +26,7 @@ fn toolbar_switches_after_applying_text(cx: &mut TestAppContext) {
         };
         assert!(e.text_input_focused(w, cx));
         assert_eq!(draft.input.read(cx).value().as_str(), "abc");
-        assert!(e.toast.is_none());
+        assert!(e.notices.toast.is_none());
     });
     let pan_tool = view.debug_bounds("Pan  H").unwrap().center();
     view.simulate_click(pan_tool, Modifiers::default());
@@ -77,8 +77,8 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
     let path = folder.path().join("Controls.pdf");
     let id = view.update(|_, cx| {
         editor.update(cx, |e, _| {
-            let id = e.active.unwrap();
-            document::save(&mut e.session, id, &path).unwrap();
+            let id = e.pdf_active().unwrap();
+            document::save(&mut e.workspace.primary.session, id, &path).unwrap();
             id
         })
     });
@@ -162,7 +162,7 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         let e = editor.read(cx);
         assert_eq!(e.panel, Some(Panel::Search));
-        assert!(e.search.read(cx).focus_handle(cx).is_focused(w));
+        assert!(e.find_ui.search.read(cx).focus_handle(cx).is_focused(w));
     });
 
     start_draft(&mut view, 210.);
@@ -223,7 +223,7 @@ fn document_controls_apply_text_before_acting(cx: &mut TestAppContext) {
     has_text(&mut view, 1, "f");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.active, Some(id));
+        assert_eq!(e.pdf_active(), Some(id));
         assert_eq!(e.page(),1);
         assert_eq!(e.doc().unwrap().undo_depth(),depth+1);
         assert!(matches!(e.content.effects.as_slice(),
@@ -244,8 +244,18 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
     let (origin, other, at) = view.update(|w, cx| {
         w.draw(cx).clear(cx);
         editor.update(cx, |e, _| {
-            let bytes = e.session.create_blank(500., 620., 1).unwrap();
-            let other = e.session.open_new("Other.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(500., 620., 1)
+                .unwrap();
+            let other = e
+                .workspace
+                .primary
+                .session
+                .open_new("Other.pdf", bytes)
+                .unwrap();
             let at = e.page_bounds.get().origin + point(px(80. * e.scale), px(110. * e.scale));
             (e.id().unwrap(), other, at)
         })
@@ -257,7 +267,7 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
             e.dispatch(Command::Switch(origin), w, cx);
             assert!(e.content.is_editing());
             e.dispatch(Command::Switch(other), w, cx);
-            assert_eq!(e.active, Some(origin));
+            assert_eq!(e.pdf_active(), Some(origin));
             assert!(
                 matches!(e.content.pending_command.as_ref().map(|p| &p.command),
             Some(Command::Switch(id)) if *id == other)
@@ -267,14 +277,14 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
     view.run_until_parked();
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            assert_eq!(e.active, Some(other));
+            assert_eq!(e.pdf_active(), Some(other));
             assert!(e.content.pending_command.is_none());
             assert!(e.doc().unwrap().text_blocks(0).is_empty());
             e.dispatch(Command::Switch(origin), w, cx);
             assert_eq!(e.doc().unwrap().text_blocks(0)[0].text, "a");
             e.dispatch(Command::Save(false), w, cx);
             e.dispatch(Command::Switch(other), w, cx);
-            assert_eq!(e.active, Some(other));
+            assert_eq!(e.pdf_active(), Some(other));
         })
     });
     assert!(!path.exists());
@@ -282,10 +292,10 @@ fn a_pending_text_edit_and_delayed_save_stay_with_the_original_tab(cx: &mut Test
     view.run_until_parked();
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.active, Some(other));
+        assert_eq!(e.pdf_active(), Some(other));
         assert!(e.dialog.is_none() && e.doc().unwrap().path.is_none());
         assert!(e.doc().unwrap().text_blocks(0).is_empty());
-        assert!(!e.session.get(origin).unwrap().dirty);
+        assert!(!e.workspace.primary.session.get(origin).unwrap().dirty);
     });
     let mut check = crate::document::session();
     let id = check
@@ -330,18 +340,28 @@ fn deferred_commands_ignore_another_document_or_page(cx: &mut TestAppContext) {
             e.content.clear();
             for (other_doc, pending) in held {
                 if other_doc {
-                    let bytes = e.session.create_blank(500., 620., 1).unwrap();
-                    let id = e.session.open_new("Other.pdf", bytes).unwrap();
+                    let bytes = e
+                        .workspace
+                        .primary
+                        .session
+                        .create_blank(500., 620., 1)
+                        .unwrap();
+                    let id = e
+                        .workspace
+                        .primary
+                        .session
+                        .open_new("Other.pdf", bytes)
+                        .unwrap();
                     e.switch(Some(id), cx);
                 } else {
                     e.goto(1, cx);
                 }
-                assert_eq!(e.active != Some(origin), other_doc);
+                assert_eq!(e.pdf_active() != Some(origin), other_doc);
                 assert_eq!(e.page(), usize::from(!other_doc));
                 let state = |e: &Editor| {
                     let doc = e.doc().unwrap();
                     (
-                        e.active,
+                        e.pdf_active(),
                         e.page(),
                         e.selection.clone(),
                         e.panel,

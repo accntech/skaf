@@ -347,7 +347,7 @@ fn column_insertion_and_skipped_grid_columns_keep_cell_widths_synchronized() {
 
     let mut edit = grid(false, 2, 3, &[]);
     let index = edit.doc.body.iter().position(|b| b.as_table().is_some()).unwrap();
-    let Block::Grid(table) = Arc::make_mut(&mut edit.doc.body[index]) else { unreachable!() };
+    let Block::Grid(table) = Arc::make_mut(&mut edit.doc.body[index]) else { panic!("expected a table at block {index}") };
     table.grid = vec![72., 95., 122.];
     table.rows[1].props.grid_before = 1;
     table.rows[1].cells.pop();

@@ -8,30 +8,6 @@ const MAX_NAV_WIDTH: f32 = 400.;
 const MIN_INSPECTOR_WIDTH: f32 = 224.;
 const MAX_INSPECTOR_WIDTH: f32 = 480.;
 
-impl Editor {
-    pub(crate) fn compact_drawer(
-        content: impl IntoElement,
-        width: f32,
-        right: bool,
-        progress: f32,
-    ) -> Stateful<Div> {
-        let id = if right { "right-drawer" } else { "left-drawer" };
-        let offset = px(-(width + 16.) * (1. - progress));
-        row()
-            .id(id)
-            .debug_selector(move || id.into())
-            .absolute()
-            .top_0()
-            .bottom_0()
-            .when(right, |s| s.right(offset))
-            .when(!right, |s| s.left(offset))
-            .occlude()
-            .items_stretch()
-            .shadow_lg()
-            .child(content)
-    }
-}
-
 fn inspector_content(
     content: Div,
     id: DocId,
@@ -97,7 +73,8 @@ impl Editor {
         let size = window.viewport_size();
         let (width, height) = (f32::from(size.width), f32::from(size.height));
         let compact = compact_workspace(width);
-        let focus = self.focus_mode.is_some() && self.active.is_some() && !self.combine_open();
+        let focus =
+            self.focus_mode.is_some() && self.pdf_active().is_some() && !self.combine_open();
         let transition = motion::focus_transition(focus, window, cx);
         let chrome = transition.chrome;
         let inline_organizer = self.grid && !compact_organizer(width);
@@ -119,11 +96,15 @@ impl Editor {
         let default_inspector_width = inspector_width(width);
         let panel_widths = |left: f32, right: f32| {
             let nav = self
-                .pdf_navigation_width
+                .prefs
+                .panel_widths
+                .navigation
                 .unwrap_or(PAGES_WIDTH)
                 .min(sidebar_space - MIN_INSPECTOR_WIDTH * right);
             let inspector = self
-                .pdf_inspector_width
+                .prefs
+                .panel_widths
+                .inspector
                 .unwrap_or(default_inspector_width)
                 .min(sidebar_space - nav * left);
             (nav, inspector)
@@ -225,7 +206,7 @@ impl Editor {
         if self.combine_open() {
             window.set_window_title(&format!("Combine files — {APP_NAME}"));
             root = root.child(self.combine_view(width, window, cx));
-        } else if let Some(id) = self.active {
+        } else if let Some(id) = self.pdf_active() {
             self.prepare_review_excerpts(cx);
             let colors = self.colors();
             let chrome = transition.chrome;
@@ -370,7 +351,7 @@ impl Editor {
                             MIN_NAV_WIDTH..=MAX_NAV_WIDTH.min(sidebar_space - right_space),
                             colors,
                             cx,
-                            |editor| &mut editor.pdf_navigation_width,
+                            |editor, width, cx| editor.resize_panel(Sidebar::Navigation, width, cx),
                         ))
                     })
                     .when(resize_inspector, |s| {
@@ -381,7 +362,7 @@ impl Editor {
                                 ..=MAX_INSPECTOR_WIDTH.min(sidebar_space - left_space),
                             colors,
                             cx,
-                            |editor| &mut editor.pdf_inspector_width,
+                            |editor, width, cx| editor.resize_panel(Sidebar::Inspector, width, cx),
                         ))
                     })
                     .when(
@@ -421,24 +402,26 @@ impl Editor {
                             self.organizer_panel(cx).into_any_element()
                         };
                         s.child(
-                            Self::compact_drawer(content, width, false, progress).opacity(chrome),
+                            Sidebar::Navigation
+                                .drawer(content, width, progress)
+                                .opacity(chrome),
                         )
                     })
                     .when_some(inspector_progress, |s, progress| {
                         s.child(
-                            Self::compact_drawer(
-                                self.inspector(
+                            Sidebar::Inspector
+                                .drawer(
+                                    self.inspector(
+                                        inspector_width,
+                                        body_height,
+                                        self.last_panel,
+                                        window,
+                                        cx,
+                                    ),
                                     inspector_width,
-                                    body_height,
-                                    self.last_panel,
-                                    window,
-                                    cx,
-                                ),
-                                inspector_width,
-                                true,
-                                progress,
-                            )
-                            .opacity(chrome),
+                                    progress,
+                                )
+                                .opacity(chrome),
                         )
                     }),
             );
@@ -459,11 +442,15 @@ impl Editor {
         cx: &Context<Self>,
     ) -> Stateful<Div> {
         let c = self.colors();
-        if self.opening || self.toast.is_some() {
-            let message = if self.opening {
+        if self.files.opening || self.notices.toast.is_some() {
+            let message = if self.files.opening {
                 "Opening document…".into()
             } else {
-                self.toast.as_ref().map(|t| t.1.clone()).unwrap_or_default()
+                self.notices
+                    .toast
+                    .as_ref()
+                    .map(|t| t.1.clone())
+                    .unwrap_or_default()
             };
             root = root.child(
                 row()
@@ -484,12 +471,17 @@ impl Editor {
                             .shadow_md()
                             .child(div().min_w_0().child(message))
                             .when_some(
-                                self.notice_action.clone().filter(|_| !self.opening),
+                                self.notices
+                                    .notice_action
+                                    .clone()
+                                    .filter(|_| !self.files.opening),
                                 |s, cmd| {
                                     let label = if matches!(cmd, Command::Undo) {
                                         "Undo"
-                                    } else {
+                                    } else if cfg!(target_os = "macos") {
                                         "Show in Finder"
+                                    } else {
+                                        "Show in folder"
                                     };
                                     s.child(
                                         button("toast-action", label, cmd, cx)
@@ -501,7 +493,11 @@ impl Editor {
                                 },
                             )
                             .when_some(
-                                self.toast.as_ref().filter(|_| !self.opening).map(|t| t.0),
+                                self.notices
+                                    .toast
+                                    .as_ref()
+                                    .filter(|_| !self.files.opening)
+                                    .map(|t| t.0),
                                 |s, ticket| {
                                     s.child(
                                         action_button(
@@ -510,6 +506,7 @@ impl Editor {
                                             cx.listener(move |editor, _, _, cx| {
                                                 cx.stop_propagation();
                                                 if editor
+                                                    .notices
                                                     .toast
                                                     .as_ref()
                                                     .is_some_and(|t| t.0 == ticket)
@@ -527,7 +524,7 @@ impl Editor {
                                 },
                             )
                             .with_animation(
-                                ("status-in", self.ticket as usize),
+                                ("status-in", self.notices.ticket as usize),
                                 motion::enter(180),
                                 |msg, t| msg.relative().top(px(-8. * (1. - t))).opacity(t),
                             ),

@@ -421,7 +421,13 @@ impl Editor {
                         dy,
                     })
                 };
-                match edit.and_then(|e| self.session.apply(drag.doc, e).map_err(Into::into)) {
+                match edit.and_then(|e| {
+                    self.workspace
+                        .primary
+                        .session
+                        .apply(drag.doc, e)
+                        .map_err(Into::into)
+                }) {
                     Ok(()) => {
                         let transform = Transform {
                             from: drag.hit.bounds,
@@ -448,7 +454,7 @@ impl Editor {
     fn refresh_mark(&mut self, drag: &Drag, w: &mut Window, cx: &mut Context<Self>) {
         let page = drag.page;
         let index = drag.hit.index;
-        let Some(doc) = self.session.get(drag.doc) else {
+        let Some(doc) = self.workspace.primary.session.get(drag.doc) else {
             return;
         };
         let frame = doc

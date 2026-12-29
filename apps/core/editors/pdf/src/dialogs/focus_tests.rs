@@ -97,10 +97,12 @@ fn input_rings_fit_in_both_themes(cx: &mut TestAppContext) {
             cx.update(|w, cx| {
                 cx.set_reduce_motion(true);
                 editor.update(cx, |s, cx| {
-                    s.search
+                    s.find_ui
+                        .search
                         .update(cx, |field, cx| field.set_value("wind", w, cx));
-                    s.results = vec![(0, 0..4, crate::ui::FindExcerpt::new("wind", 0..4)); 30];
-                    s.search_scroll.scroll_to_item(24);
+                    s.find_ui.results =
+                        vec![(0, 0..4, crate::ui::FindExcerpt::new("wind", 0..4)); 30];
+                    s.find_ui.search_scroll.scroll_to_item(24);
                     cx.notify();
                 });
             });

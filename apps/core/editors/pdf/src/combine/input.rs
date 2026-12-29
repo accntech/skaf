@@ -71,6 +71,8 @@ impl Editor {
         let selected = std::mem::take(&mut ws.open_selection);
         let mut pending = Vec::new();
         for doc in self
+            .workspace
+            .primary
             .session
             .docs()
             .iter()
@@ -85,7 +87,7 @@ impl Editor {
                 doc.path.as_ref().map(PathBuf::from),
                 Some(doc.id),
             );
-            match self.session.output_copy_job(doc.id) {
+            match self.workspace.primary.session.output_copy_job(doc.id) {
                 Ok(job) => pending.push((id, name, InputFile::Open(Box::new(job)))),
                 Err(error) => ws.install(id, Err(error.into())),
             }

@@ -221,8 +221,8 @@ impl Editor {
                                 editor.selection = pages;
                                 editor.sync_organizer_range(window, cx);
                                 if let Some(&page) = editor.selection.first() {
-                                    if let Some(id) = editor.active {
-                                        editor.tabs.view_mut(id).page = page;
+                                    if let Some(id) = editor.pdf_active() {
+                                        editor.workspace.primary.tabs.view_mut(id).page = page;
                                     }
                                     editor.reveal_grid_page(page);
                                 }

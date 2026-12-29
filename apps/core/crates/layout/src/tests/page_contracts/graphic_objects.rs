@@ -81,8 +81,14 @@ fn show(doc: &Document) -> Vec<Draw> {
 
 #[test]
 fn graphics_reserve_their_height_and_scale_their_draws_into_the_accessible_figure() {
-    let box_item =
-        GraphicItem::Shape { rect: [16.0, 12.0, 80.0, 60.0], kind: ShapeKind::Rectangle, fill: None, stroke: Some(Rgb::BLACK), stroke_width: 4.0 };
+    let box_item = GraphicItem::Shape {
+        alpha: 1.,
+        rect: [16.0, 12.0, 80.0, 60.0],
+        kind: ShapeKind::Rectangle,
+        fill: None,
+        stroke: Some(Rgb::BLACK),
+        stroke_width: 4.0,
+    };
     let path_item = GraphicItem::Path {
         segs: vec![PathSeg::Move(8.0, 20.0), PathSeg::Line(51.0, 78.0), PathSeg::Close],
         fill: None,

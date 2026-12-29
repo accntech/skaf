@@ -1,4 +1,4 @@
-//! Update catalog settings on PDF bytes produced by the writer.
+//! Update catalog settings and embedded font objects on PDF bytes produced by the writer.
 
 use crate::{FaceRef, PdfError};
 use std::{
@@ -15,10 +15,23 @@ use write_fonts::{
 const XREF_ENTRY: usize = 20;
 const LAST_CLASSIC_OFFSET: u64 = 9_999_999_999;
 
-pub(crate) fn apply<'a>(mut bytes: Vec<u8>, display_title: bool, faces: impl Iterator<Item = &'a FaceRef> + Clone) -> Result<Vec<u8>, PdfError> {
+pub(crate) fn apply<'a>(
+    mut bytes: Vec<u8>,
+    display_title: bool,
+    word_line_metrics: bool,
+    faces: impl Iterator<Item = &'a FaceRef> + Clone,
+) -> Result<Vec<u8>, PdfError> {
     let restricted = fonts_with_permissions(faces).ok_or_else(font_permissions_error)?;
+    let update_font_objects = word_line_metrics || !restricted.is_empty();
+    let font_update_error = || {
+        if restricted.is_empty() {
+            PdfError::Write("Could not read the font descriptors in the exported PDF".into())
+        } else {
+            font_permissions_error()
+        }
+    };
     let Some(document) = Catalog::read(&bytes) else {
-        return if restricted.is_empty() { Ok(bytes) } else { Err(font_permissions_error()) };
+        return if update_font_objects { Err(font_update_error()) } else { Ok(bytes) };
     };
     let proof = proof_property(&bytes, &document);
     let mut objects = BTreeMap::new();
@@ -28,8 +41,8 @@ pub(crate) fn apply<'a>(mut bytes: Vec<u8>, display_title: bool, faces: impl Ite
         body.extend_from_slice(b"\n/ViewerPreferences << /DisplayDocTitle true >>\n>>");
         objects.insert(document.root, body);
     }
-    if !restricted.is_empty() {
-        restore_permissions(&bytes, &document, &restricted, &mut objects).ok_or_else(font_permissions_error)?;
+    if update_font_objects {
+        update_fonts(&bytes, &document, &restricted, word_line_metrics, &mut objects).ok_or_else(font_update_error)?;
     }
     let update = if objects.is_empty() {
         None
@@ -135,15 +148,21 @@ fn bounded_font_name(chars: impl Iterator<Item = char>) -> Vec<u8> {
     bytes
 }
 
-fn restore_permissions(
+struct FontUpdate<'a> {
+    permissions: Option<&'a [u8]>,
+    metrics: Option<(i32, i32)>,
+}
+
+fn update_fonts(
     pdf: &[u8],
     document: &Catalog<'_>,
     restricted: &HashMap<Vec<u8>, Option<&[u8]>>,
+    word_line_metrics: bool,
     objects: &mut BTreeMap<ObjectRef, Vec<u8>>,
 ) -> Option<()> {
     let mut quota = FONT_TOTAL;
     let mut sections = document.sections;
-    let mut assignments = HashMap::new();
+    let mut assignments: HashMap<ObjectRef, FontUpdate<'_>> = HashMap::new();
     let mut matched = HashSet::new();
     while let Some((first, records)) = sections.xref_section()? {
         for (index, record) in records.as_chunks::<XREF_ENTRY>().0.iter().enumerate() {
@@ -161,7 +180,7 @@ fn restore_permissions(
                 continue;
             }
             let kind = prefix.token()?;
-            if kind == b"/Font" {
+            if kind == b"/Font" && !restricted.is_empty() {
                 // Type 3 resources draw glyphs as graphics and do not
                 // include an OpenType program to restore.
                 if prefix.expect(b"/Subtype").is_none() || prefix.expect(b"/Type3").is_none() {
@@ -178,76 +197,146 @@ fn restore_permissions(
             if kind != b"/FontDescriptor" {
                 continue;
             }
-            let descriptor = Dictionary::read(&mut dictionary, &[b"FontName", b"FontFile2"])?;
+            let descriptor = Dictionary::read(&mut dictionary, &[b"FontName", b"FontFile2", b"Ascent", b"Descent"])?;
             let Some(stream_ref) = descriptor.values[1] else { continue };
             let stream = reference(stream_ref)?;
-            let name = descriptor.values[0].and_then(subset_name)?;
-            let assignment = match restricted.get_key_value(&name) {
-                Some((original, Some(table))) => {
-                    matched.insert(original.as_slice());
-                    Some(*table)
+            let permissions = if restricted.is_empty() {
+                None
+            } else {
+                let name = descriptor.values[0].and_then(subset_name)?;
+                match restricted.get_key_value(&name) {
+                    Some((original, Some(table))) => {
+                        matched.insert(original.as_slice());
+                        Some(*table)
+                    }
+                    Some((_, None)) => return None,
+                    None => None,
                 }
-                Some((_, None)) => return None,
-                None => None,
             };
             // A stream shared by descriptors must carry the same rights.
             // Check every reference before allowing its bytes to be reused.
-            if let Some(prior) = assignments.insert(stream, assignment) {
-                if prior != assignment {
+            let metrics = if let Some(prior) = assignments.get(&stream) {
+                if prior.permissions != permissions {
                     return None;
                 }
-                continue;
-            }
-            let Some(table) = assignment else { continue };
-            let mut stream_input = document.object(pdf, stream)?;
-            let header = Dictionary::read(&mut stream_input, &[b"Length", b"Filter"])?;
-            let length = unsigned(header.values[0]?)?;
-            let packed = stream_input.stream()?.get(..length)?;
-            let limit = FONT_LIMIT.min(quota);
-            let decoded = match header.values[1] {
-                None if packed.len() <= limit => packed.to_vec(),
-                Some(b"/FlateDecode") if packed.len() <= limit => {
-                    let mut result = Vec::new();
-                    flate2::read::ZlibDecoder::new(packed).take(limit as u64 + 1).read_to_end(&mut result).ok()?;
-                    result
-                }
-                _ => return None,
+                prior.metrics
+            } else {
+                let update = update_subset(pdf, document, stream, permissions, word_line_metrics, &mut quota, objects)?;
+                let metrics = update.metrics;
+                assignments.insert(stream, update);
+                metrics
             };
-            quota = quota.checked_sub(decoded.len())?;
-            if decoded.len() > limit {
-                return None;
+            if let Some((ascent, descent)) = metrics
+                && let Some(body) = descriptor_metrics(&descriptor, ascent, descent)
+            {
+                let generation = unsigned(&record[11..16])?;
+                objects.insert((first + index, generation), body);
             }
-            let font = FontRef::new(&decoded).ok()?;
-            if let Some(existing) = font.data_for_tag(OS2) {
-                // A font program already carrying source permissions must
-                // agree with the selected source table before reuse.
-                if existing.as_bytes() != table {
-                    return None;
-                }
-                continue;
-            }
-            let rebuilt_bytes = subset_size(&font, table.len())?;
-            if rebuilt_bytes > FONT_LIMIT || rebuilt_bytes > quota {
-                return None;
-            }
-            // FontBuilder copies each table, even if multiple entries point
-            // into the same input region. Charge their lengths individually
-            // before allocating the new font.
-            let decoded = FontBuilder::new().add_raw(OS2, table).copy_missing_tables(font).build();
-            if decoded.len() > rebuilt_bytes {
-                return None;
-            }
-            quota = quota.checked_sub(decoded.len())?;
-            let mut output = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
-            output.write_all(&decoded).ok()?;
-            let packed = output.finish().ok()?;
-            let mut body = format!("<< /Length {} /Length1 {} /Filter /FlateDecode >>\nstream\n", packed.len(), decoded.len()).into_bytes();
-            body.extend_from_slice(&packed);
-            body.extend_from_slice(b"\nendstream");
-            objects.insert(stream, body);
         }
     }
     (matched.len() == restricted.len()).then_some(())
+}
+
+fn update_subset<'a>(
+    pdf: &[u8],
+    document: &Catalog<'_>,
+    stream: ObjectRef,
+    permissions: Option<&'a [u8]>,
+    word_line_metrics: bool,
+    permission_quota: &mut usize,
+    objects: &mut BTreeMap<ObjectRef, Vec<u8>>,
+) -> Option<FontUpdate<'a>> {
+    let mut update = FontUpdate { permissions, metrics: None };
+    if !word_line_metrics && permissions.is_none() {
+        return Some(update);
+    }
+    let limit = permissions.map_or(FONT_LIMIT, |_| FONT_LIMIT.min(*permission_quota));
+    let Some(decoded) = document.object(pdf, stream).and_then(|input| decode_subset(input, limit)) else {
+        return permissions.is_none().then_some(update);
+    };
+    let Ok(font) = FontRef::new(&decoded) else {
+        return permissions.is_none().then_some(update);
+    };
+    if word_line_metrics {
+        update.metrics = horizontal_metrics(&font);
+    }
+    if let Some(table) = permissions {
+        *permission_quota = permission_quota.checked_sub(decoded.len())?;
+        if let Some(existing) = font.data_for_tag(OS2) {
+            return (existing.as_bytes() == table).then_some(update);
+        }
+        let rebuilt = subset_with_permissions(font, table, *permission_quota)?;
+        *permission_quota = permission_quota.checked_sub(rebuilt.len())?;
+        objects.insert(stream, encode_subset(&rebuilt)?);
+    }
+    Some(update)
+}
+
+fn decode_subset(mut input: Cursor<'_>, limit: usize) -> Option<Vec<u8>> {
+    let header = Dictionary::read(&mut input, &[b"Length", b"Filter"])?;
+    let length = unsigned(header.values[0]?)?;
+    let packed = input.stream()?.get(..length)?;
+    if packed.len() > limit {
+        return None;
+    }
+    match header.values[1] {
+        None => Some(packed.to_vec()),
+        Some(b"/FlateDecode") => {
+            let mut result = Vec::new();
+            flate2::read::ZlibDecoder::new(packed).take(limit as u64 + 1).read_to_end(&mut result).ok()?;
+            (result.len() <= limit).then_some(result)
+        }
+        _ => None,
+    }
+}
+
+fn subset_with_permissions(font: FontRef<'_>, table: &[u8], quota: usize) -> Option<Vec<u8>> {
+    let size = subset_size(&font, table.len())?;
+    if size > FONT_LIMIT || size > quota {
+        return None;
+    }
+    // FontBuilder copies each table, even when directory entries overlap.
+    let rebuilt = FontBuilder::new().add_raw(OS2, table).copy_missing_tables(font).build();
+    (rebuilt.len() <= size).then_some(rebuilt)
+}
+
+fn encode_subset(decoded: &[u8]) -> Option<Vec<u8>> {
+    let mut output = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+    output.write_all(decoded).ok()?;
+    let packed = output.finish().ok()?;
+    let mut body = format!("<< /Length {} /Length1 {} /Filter /FlateDecode >>\nstream\n", packed.len(), decoded.len()).into_bytes();
+    body.extend_from_slice(&packed);
+    body.extend_from_slice(b"\nendstream");
+    Some(body)
+}
+
+fn horizontal_metrics(font: &FontRef<'_>) -> Option<(i32, i32)> {
+    // Use the emitted subset, including any instance metrics frozen by the subsetter.
+    let units = font.head().ok()?.units_per_em();
+    if !(16..=16384).contains(&units) {
+        return None;
+    }
+    let hhea = font.hhea().ok()?;
+    let scale = |value: i16| (f64::from(value) * 1000.0 / f64::from(units)).round() as i32;
+    let ascent = scale(hhea.ascender().to_i16());
+    let descent = scale(hhea.descender().to_i16());
+    (ascent > 0 && descent <= 0).then_some((ascent, descent))
+}
+
+fn descriptor_metrics(descriptor: &Dictionary<'_, 4>, ascent: i32, descent: i32) -> Option<Vec<u8>> {
+    let mut replacements =
+        [(descriptor.body.subslice_range(descriptor.values[2]?)?, ascent), (descriptor.body.subslice_range(descriptor.values[3]?)?, descent)];
+    replacements.sort_unstable_by_key(|(range, _)| range.start);
+    let mut body = b"<<".to_vec();
+    let mut start = 0;
+    for (range, value) in replacements {
+        body.extend_from_slice(descriptor.body.get(start..range.start)?);
+        write!(body, "{value}").ok()?;
+        start = range.end;
+    }
+    body.extend_from_slice(descriptor.body.get(start..)?);
+    body.extend_from_slice(b"\n>>");
+    Some(body)
 }
 
 fn subset_size(font: &FontRef<'_>, os2_bytes: usize) -> Option<usize> {
@@ -623,6 +712,9 @@ mod font_tests {
         let source = FontRef::from_index(font.data(), font.index()).unwrap();
         let mut rules = source.data_for_tag(OS2).unwrap().as_bytes().to_vec();
         rules[8..10].copy_from_slice(&4_u16.to_be_bytes());
+        // Make the OS/2 metrics deliberately different from the horizontal header.
+        rules[68..70].copy_from_slice(&420_i16.to_be_bytes());
+        rules[70..72].copy_from_slice(&(-120_i16).to_be_bytes());
 
         // Rename the fixture so the catalog selects this face rather than its
         // unchanged counterpart. The source fixture remains unmodified.
@@ -660,7 +752,7 @@ mod font_tests {
         // the wrong license in this ambiguous case.
         let unrestricted = FaceRef::of(&font);
         assert!(matches!(
-            apply(pdf_bytes.clone(), true, [&face, &unrestricted].into_iter()),
+            apply(pdf_bytes.clone(), true, false, [&face, &unrestricted].into_iter()),
             Err(PdfError::Write(reason)) if reason.contains("embedding permissions")
         ));
 
@@ -671,20 +763,29 @@ mod font_tests {
         assert_eq!(prefix[6], b'+');
         prefix[7] = b'~';
         assert!(matches!(
-            apply(unmatched, true, std::iter::once(&face)),
+            apply(unmatched, true, false, std::iter::once(&face)),
             Err(PdfError::Write(reason)) if reason.contains("embedding permissions")
         ));
 
-        let pdf_bytes = apply(pdf_bytes, true, std::iter::once(&face)).unwrap();
-        let parsed = hayro_syntax::Pdf::new(pdf_bytes).unwrap();
-        let fonts = &parsed.pages()[0].resources().fonts;
-        let key = fonts.entries().next().unwrap().0;
-        let font = fonts.get::<Dict>(key.as_ref()).unwrap();
-        let descendants = font.get::<Array>(b"DescendantFonts").unwrap();
-        let descriptor = descendants.iter::<Dict>().next().unwrap().get::<Dict>(b"FontDescriptor").unwrap();
-        let program = descriptor.get::<Stream>(b"FontFile2").unwrap().decoded().unwrap();
-        let subset = FontRef::new(&program).unwrap();
-        assert_eq!(subset.data_for_tag(OS2).unwrap().as_bytes(), rules);
+        for word_line_metrics in [false, true] {
+            let pdf_bytes = apply(pdf_bytes.clone(), true, word_line_metrics, std::iter::once(&face)).unwrap();
+            let parsed = hayro_syntax::Pdf::new(pdf_bytes).unwrap();
+            let fonts = &parsed.pages()[0].resources().fonts;
+            let key = fonts.entries().next().unwrap().0;
+            let font = fonts.get::<Dict>(key.as_ref()).unwrap();
+            let descendants = font.get::<Array>(b"DescendantFonts").unwrap();
+            let descriptor = descendants.iter::<Dict>().next().unwrap().get::<Dict>(b"FontDescriptor").unwrap();
+            let program = descriptor.get::<Stream>(b"FontFile2").unwrap().decoded().unwrap();
+            let subset = FontRef::new(&program).unwrap();
+            assert_eq!(subset.data_for_tag(OS2).unwrap().as_bytes(), rules);
+            let horizontal = horizontal_metrics(&subset).unwrap();
+            let unit = 1000.0 / f32::from(subset.head().unwrap().units_per_em());
+            let typographic = (420.0 * unit, -120.0 * unit);
+            let (ascent, descent) = if word_line_metrics { (horizontal.0 as f32, horizontal.1 as f32) } else { typographic };
+            assert_ne!((horizontal.0 as f32, horizontal.1 as f32), typographic);
+            assert_eq!(descriptor.get::<f32>(b"Ascent"), Some(ascent));
+            assert_eq!(descriptor.get::<f32>(b"Descent"), Some(descent));
+        }
     }
 
     #[test]

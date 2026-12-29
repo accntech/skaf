@@ -1,8 +1,8 @@
 //! The command registry: every user-facing action, by id (architecture §4, "everything is a
 //! command").
 //!
-//! Menus, keyboard shortcuts, the ⌘K palette and automation (CLI `run`, the control channel and
-//! MCP later) all go through this table. A frontend implements *what* each id does. The registry
+//! Desktop document tools use this table to check command availability.
+//! A frontend implements what each id does. The registry
 //! says what it is called, where it appears, which key runs it, and when it is enabled, so that
 //! every surface agrees.
 //!
@@ -375,6 +375,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("redact.search", "Find text and redact…", None, None, Modification, "file-search"),
     c("redact.properties", "Redaction properties…", None, None, Document, "settings-2"),
     c("redact.apply", "Apply redactions…", None, None, HasRedactions, "check"),
+    c("redact.audit", "Save redaction audit…", None, None, Copying, "file-text"),
     c("redact.clear", "Clear redaction marks", None, None, HasRedactions, "eraser"),
     c("protect.remove_hidden", "Remove hidden information…", None, None, Modification, "eye_off"),
     c("redact.sanitize", "Sanitize document…", None, None, Modification, "sparkles"),
@@ -415,6 +416,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     c("export.pptx", "Export to PowerPoint…", FILE, None, Copying, "presentation"),
     c("export.html", "Export to HTML…", FILE, None, Copying, "file-symlink"),
     c("export.rtf", "Export to RTF…", FILE, None, Copying, "file-text"),
+    c("export.markdown", "Export to Markdown…", FILE, None, Copying, "file-text"),
     c("app.preferences", "Preferences…", EDIT, Some(Shortcut::cmd(",")), Nothing, "settings"),
     c("tools.js_console", "JavaScript console…", None, Some(Shortcut::cmd("J")), Document, "square-terminal"),
     c("tools.document_js", "Document JavaScripts…", None, None, Modification, "file-code"),

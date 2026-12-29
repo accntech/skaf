@@ -9,7 +9,7 @@ use quick_xml::{
     Reader,
     events::{BytesStart, Event as Token},
 };
-use std::{borrow::Cow, collections::HashSet, ops::Range};
+use std::{collections::HashSet, ops::Range};
 
 pub const XML_NS: &str = "http://www.w3.org/XML/1998/namespace";
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]
@@ -168,9 +168,6 @@ fn syntax(at: usize, msg: impl ToString) -> Error {
 fn blank(s: &str) -> bool {
     s.bytes().all(|b| matches!(b, b' ' | b'\t' | b'\r' | b'\n'))
 }
-fn decoded(bytes: &[u8]) -> Cow<'_, str> {
-    String::from_utf8_lossy(bytes)
-}
 impl Events<'_, '_> {
     pub fn span(&self) -> Range<usize> {
         self.range.clone()
@@ -199,11 +196,10 @@ impl Events<'_, '_> {
                 Err(e) if cfg.strict => return Err(syntax(at, e)),
                 Err(_) => continue,
             };
-            let key = decoded(a.key.as_ref());
-            let raw = decoded(&a.value);
-            let normalized = normalize(&raw, true);
+            let key = a.key.as_ref();
+            let normalized = normalize(&a.value, true);
             let value = if normalized.contains('&') { expand(&normalized, cfg.unknown_entity, cfg.strict, at)? } else { normalized.into_owned() };
-            if let Some(prefix) = declaration(&key) {
+            if let Some(prefix) = declaration(key) {
                 if cfg.strict || matches!(cfg.names, Names::Canonical(_)) {
                     if self.scope.len() >= caps.max_attrs {
                         return Err(Error::TooManyAttrs(caps.max_attrs));
@@ -217,7 +213,7 @@ impl Events<'_, '_> {
                     continue;
                 }
             }
-            attrs.push((key.into_owned(), value));
+            attrs.push((key.to_owned(), value));
         }
         let scope = Scope(&self.scope);
         if cfg.strict && attrs.len() > 1 {
@@ -231,7 +227,7 @@ impl Events<'_, '_> {
             }
         }
         let parent = self.levels.last().map(|f| f.label.as_str());
-        let name = scope.name(cfg.names, &decoded(token.name().as_ref()), false, parent);
+        let name = scope.name(cfg.names, token.name().as_ref(), false, parent);
         if !matches!(cfg.names, Names::AsWritten) {
             for (k, v) in &mut attrs {
                 if declaration(k).is_some() {
@@ -285,8 +281,8 @@ impl Events<'_, '_> {
                     let mut reject = cfg.doctype == Doctype::Reject;
                     if cfg.doctype == Doctype::RejectInternalSubset {
                         // An external identifier can contain a quoted closing angle bracket.
-                        reject = d.contains(&b'[');
-                        if !reject && d.iter().filter(|&&b| b == b'\'' || b == b'"').count() % 2 == 1 {
+                        reject = d.contains('[');
+                        if !reject && d.as_bytes().iter().filter(|&&b| b == b'\'' || b == b'"').count() % 2 == 1 {
                             reject = self.input[end..].split(|&b| b == b'<').next().is_some_and(|tail| tail.contains(&b'['));
                         }
                     }
@@ -300,28 +296,28 @@ impl Events<'_, '_> {
                         return Err(self.outside());
                     }
                     let mut text = String::new();
-                    reference(&mut text, &decoded(&r), cfg.unknown_entity, cfg.strict, at, false)?;
+                    reference(&mut text, &r, cfg.unknown_entity, cfg.strict, at, false)?;
                     if text.is_empty() {
                         continue;
                     }
                     Event::Text(text)
                 }
                 Token::Text(t) => {
-                    let text = decoded(&t);
-                    if outside && !blank(&text) {
+                    let text = t.as_ref();
+                    if outside && !blank(text) {
                         return Err(self.outside());
                     }
-                    Event::Text(normalize(&text, false).into_owned())
+                    Event::Text(normalize(text, false).into_owned())
                 }
                 Token::CData(t) => {
                     if outside {
                         return Err(self.outside());
                     }
-                    let text = normalize(&decoded(&t), false).into_owned();
+                    let text = normalize(&t, false).into_owned();
                     if cfg.cdata { Event::CData(text) } else { Event::Text(text) }
                 }
-                Token::PI(t) if cfg.pis => Event::Pi { target: decoded(t.target()).into_owned(), data: decoded(t.content()).trim_start().into() },
-                Token::Comment(t) if cfg.comments => Event::Comment(decoded(&t).into_owned()),
+                Token::PI(t) if cfg.pis => Event::Pi { target: t.target().to_owned(), data: t.content().trim_start().into() },
+                Token::Comment(t) if cfg.comments => Event::Comment(t.to_string()),
                 _ => continue,
             };
             return Ok(Some(event));
@@ -452,7 +448,7 @@ impl<'a> Options<'a> {
                     Event::Start { name, attrs } => tree.begin(El { name, attrs, children: vec![] }, events.raw_attrs, self.limits)?,
                     Event::End { .. } => {
                         let depth = tree.frames.len().saturating_sub(1);
-                        let (el, before) = tree.take(self.drop_blank_text);
+                        let (el, before) = tree.take(self.drop_blank_text).ok_or_else(|| syntax(0, "element end has no matching start"))?;
                         if let Some((parent, _)) = tree.frames.last()
                             && select(depth, &parent.name, &el.name)
                         {
@@ -473,8 +469,7 @@ impl<'a> Options<'a> {
             }
             Ok(())
         })();
-        while !tree.frames.is_empty() {
-            let (el, _) = tree.take(self.drop_blank_text);
+        while let Some((el, _)) = tree.take(self.drop_blank_text) {
             tree.attach(el);
         }
         (tree.root, result.err())
@@ -514,14 +509,14 @@ impl Tree {
         self.frames.push((el, before));
         Ok(())
     }
-    fn take(&mut self, trim: bool) -> (El, Usage) {
-        let (mut el, before) = self.frames.pop().expect("each end corresponds to a start");
+    fn take(&mut self, trim: bool) -> Option<(El, Usage)> {
+        let (mut el, before) = self.frames.pop()?;
         if trim && el.elements().next().is_some() && !el.children.iter().any(|n| matches!(n,Node::Text(s)|Node::CData(s) if !blank(s))) {
             let old = el.children.len();
             el.children.retain(|n| !matches!(n, Node::Text(_)));
             self.live.nodes -= old - el.children.len();
         }
-        (el, before)
+        Some((el, before))
     }
     fn attach(&mut self, el: El) {
         match self.frames.last_mut() {

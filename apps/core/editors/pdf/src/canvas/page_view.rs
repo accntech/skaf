@@ -12,8 +12,8 @@ impl Editor {
             return tab.zoom_target();
         }
         match self
-            .active
-            .and_then(|id| self.tabs.get(&id))
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.tabs.get(&id))
             .map(|view| view.zoom)
         {
             Some(Zoom::Scale(scale)) => scale,
@@ -24,7 +24,7 @@ impl Editor {
     pub(crate) fn view_continuous(&self) -> bool {
         self.word()
             .filter(|_| self.focus_mode.is_none())
-            .map_or_else(|| self.continuous(), |tab| tab.view.continuous)
+            .map_or_else(|| self.continuous(), |tab| tab.reading_view().continuous)
     }
 
     pub(crate) fn page_view_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
@@ -185,7 +185,7 @@ impl Editor {
     pub(crate) fn zoom_button(&self, compact: bool, cx: &Context<Self>) -> AnyElement {
         let percent = self
             .word()
-            .map_or(self.scale * 100., |tab| tab.zoom_percent());
+            .map_or(self.scale * 100., word::WordTab::zoom_percent);
         let label = if compact { "Page view" } else { "Set zoom" };
         let trigger = ::ui::action_button(
             "zoom",

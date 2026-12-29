@@ -11,10 +11,20 @@ fn open(cx: &mut TestAppContext, command: Command) -> (VisualTestContext, Entity
     let window = cx.open_window(size(px(780.), px(530.)), |w, cx| {
         let view = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let bytes = editor.session.create_blank(144., 216., 4).unwrap();
-            let id = editor.session.open_new("Combined.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(144., 216., 4)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Combined.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
-            editor.tabs.view_mut(id).page = 2;
+            editor.workspace.primary.tabs.view_mut(id).page = 2;
             editor.dispatch(command, w, cx);
             editor
         });
@@ -168,7 +178,7 @@ fn image_export_confirms_once_and_keeps_options_after_picker_cancel(cx: &mut Tes
     view.run_until_parked();
     view.update(|_, cx| {
         let editor = editor.read(cx);
-        assert!(editor.last_output.is_none());
+        assert!(editor.notices.last_output.is_none());
         let plan = form(editor).plan(cx, false).unwrap();
         let names = plan
             .files
@@ -267,6 +277,8 @@ fn pdf_save_and_save_as_follow_the_native_picker_workflow(cx: &mut TestAppContex
             editor.update(cx, |editor, _| {
                 let id = editor.id().unwrap();
                 editor
+                    .workspace
+                    .primary
                     .session
                     .apply(id, crate::Edit::DeletePages { pages: vec![0] })
                     .unwrap();
@@ -344,7 +356,7 @@ fn image_export_writes_the_selected_format_without_saving_the_pdf(cx: &mut TestA
             let editor = editor.read(cx);
             assert!(editor.dialog.is_none());
             assert_eq!(
-                editor.last_output.as_ref(),
+                editor.notices.last_output.as_ref(),
                 Some(&file.canonicalize().unwrap())
             );
             let doc = editor.doc().unwrap();
@@ -397,7 +409,7 @@ fn save_as_defaults_to_pdf_and_refuses_misleading_extensions(cx: &mut TestAppCon
     view.update(|_, cx| {
         let editor = editor.read(cx);
         assert!(editor.doc().unwrap().dirty);
-        assert!(editor.last_output.is_none());
+        assert!(editor.notices.last_output.is_none());
     });
 }
 
@@ -408,7 +420,9 @@ fn restricted_pdf_can_be_saved_as_a_copy(cx: &mut TestAppContext) {
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
             let id = e.doc().unwrap().id;
-            e.session
+            e.workspace
+                .primary
+                .session
                 .apply(
                     id,
                     Edit::Protect(Protection {
@@ -418,8 +432,13 @@ fn restricted_pdf_can_be_saved_as_a_copy(cx: &mut TestAppContext) {
                     }),
                 )
                 .unwrap();
-            let bytes = e.session.save_bytes(id).unwrap();
-            let restricted = e.session.open("Restricted.pdf", None, bytes, None).unwrap();
+            let bytes = e.workspace.primary.session.save_bytes(id).unwrap();
+            let restricted = e
+                .workspace
+                .primary
+                .session
+                .open("Restricted.pdf", None, bytes, None)
+                .unwrap();
             e.switch(Some(restricted), cx);
             assert!(!e.doc().unwrap().allows_copying());
             e.dispatch(Command::Save(true), w, cx);
@@ -494,6 +513,8 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
             std::fs::write(&current, original.as_slice()).unwrap();
             std::fs::write(&other, original.as_slice()).unwrap();
             editor
+                .workspace
+                .primary
                 .session
                 .mark_saved(
                     id,
@@ -502,6 +523,8 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
                 )
                 .unwrap();
             editor
+                .workspace
+                .primary
                 .session
                 .open(
                     "Other.pdf",
@@ -511,6 +534,8 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
                 )
                 .unwrap();
             editor
+                .workspace
+                .primary
                 .session
                 .apply(id, crate::Edit::DeletePages { pages: vec![0] })
                 .unwrap();
@@ -529,7 +554,7 @@ fn save_as_pdf_preserves_open_tab_and_externally_changed_destinations(cx: &mut T
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             assert!(editor.dialog.is_none());
-            let (_, message) = editor.toast.as_ref().unwrap();
+            let (_, message) = editor.notices.toast.as_ref().unwrap();
             assert!(message.contains("open in another document"));
             let doc = editor.doc().unwrap();
             assert!(doc.dirty);
@@ -559,7 +584,15 @@ fn pdf_save_as_rechecks_the_document_and_confirmed_destination(cx: &mut TestAppC
     let (mut view, editor) = open(cx, Command::Fit);
     let current = tempfile::tempdir().unwrap();
     let target = current.path().join("Existing.pdf");
-    let bytes = view.update(|_, cx| editor.read(cx).session.create_blank(144., 216., 1).unwrap());
+    let bytes = view.update(|_, cx| {
+        editor
+            .read(cx)
+            .workspace
+            .primary
+            .session
+            .create_blank(144., 216., 1)
+            .unwrap()
+    });
     std::fs::write(&target, bytes.as_slice()).unwrap();
     let pick = |view: &mut VisualTestContext| {
         view.update(|w, cx| editor.update(cx, |e, cx| e.dispatch(Command::Save(true), w, cx)));
@@ -574,7 +607,9 @@ fn pdf_save_as_rechecks_the_document_and_confirmed_destination(cx: &mut TestAppC
     view.update(|_, cx| {
         editor.update(cx, |e, _| {
             let id = e.id().unwrap();
-            e.session
+            e.workspace
+                .primary
+                .session
                 .apply(id, crate::Edit::DeletePages { pages: vec![0] })
                 .unwrap();
         });

@@ -118,12 +118,12 @@ fn docs_inserts_and_edits_a_qr_code_after_reopening(cx: &mut TestAppContext) {
     let path = folder.path().join("qr-code.docx");
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &editor.word().unwrap().session;
+            let session = editor.word().unwrap().session();
             assert_eq!(skaf_docs::selected_qr_text(session), Some("Café\n東京"));
             Storage::default().save(&path, &session.doc, true).unwrap();
             let (storage, doc) = Storage::open(&path, std::fs::read(&path).unwrap()).unwrap();
             editor.add_word(storage, doc, w, cx);
-            editor.word_mut().unwrap().session.sel =
+            editor.test_word_mut().unwrap().session_mut().sel =
                 Selection::new(Pos::body(0, 0), Pos::body(0, OBJ.len_utf8()));
             editor.dispatch(Command::Word(Action::Panel(DocsPanel::Picture)), w, cx);
         });
@@ -135,7 +135,7 @@ fn docs_inserts_and_edits_a_qr_code_after_reopening(cx: &mut TestAppContext) {
     draw(&mut view);
     view.update(|_, cx| {
         assert_eq!(
-            skaf_docs::selected_qr_text(&editor.read(cx).word().unwrap().session),
+            skaf_docs::selected_qr_text(editor.read(cx).word().unwrap().session()),
             Some("https://example.org")
         );
     });
@@ -153,9 +153,9 @@ fn equation_position(
     let origin = view.debug_bounds("word-paper").unwrap().origin;
     view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let scale = tab.zoom_percent() / 75.;
-            let layout = tab.session.layout();
+            let tab = editor.test_word_mut().unwrap();
+            let scale = tab.viewport().zoom_percent() / 75.;
+            let layout = tab.session_mut().layout();
             let eq = layout.equation_box(&Pos::body(0, 0), 0).unwrap();
             let (x, y) = if let Some(side) = operand {
                 let (left, right, top, bottom) = eq.math.arg_extent(&[(0, side)]).unwrap();
@@ -170,7 +170,7 @@ fn equation_position(
 
 fn fraction_operands(view: &mut VisualTestContext, editor: &Entity<Editor>) -> [Arg; 2] {
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let Some(InlineObject::Equation { math, .. }) =
             doc.para_at(&Pos::body(0, 0)).unwrap().object_at(0)
         else {
@@ -199,7 +199,7 @@ fn word_fraction_operands_are_editable_in_place_and_share_one_undo(cx: &mut Test
                 w,
                 cx,
             );
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "insert.equation",
@@ -280,9 +280,9 @@ fn word_fraction_inspector_tracks_selection_and_handles_cancel_and_done(cx: &mut
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(
                     "insert.equation",
                     &serde_json::json!({ "linear": "12/34", "edit": false }),
@@ -335,9 +335,9 @@ fn word_fraction_clipboard_preserves_native_math_and_draft_history(cx: &mut Test
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run(
                     "insert.equation",
                     &serde_json::json!({ "linear": "(x^2+√(y))/30", "edit": false }),
@@ -407,7 +407,7 @@ fn word_structured_fraction_copies_between_operands_and_moves_as_one_object(
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "insert.equation",
@@ -458,9 +458,9 @@ fn word_structured_fraction_copies_between_operands_and_moves_as_one_object(
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .set_selection(Selection::caret(Pos::body(0, 0)));
             cx.notify();
         });
@@ -470,7 +470,7 @@ fn word_structured_fraction_copies_between_operands_and_moves_as_one_object(
     draw(&mut view);
     view.update(|_, cx| {
         assert_eq!(
-            editor.read(cx).word().unwrap().session.sel.ordered(),
+            editor.read(cx).word().unwrap().session().sel.ordered(),
             (Pos::body(0, 0), Pos::body(0, OBJ.len_utf8()))
         );
     });
@@ -485,7 +485,7 @@ fn word_structured_fraction_copies_between_operands_and_moves_as_one_object(
     view.dispatch_action(Paste);
     draw(&mut view);
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(doc.para_at(&Pos::body(0, 0)).unwrap().objects.is_empty());
         let Some(InlineObject::Equation {
             math,
@@ -508,7 +508,7 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "insert.equation",
@@ -553,7 +553,7 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
     draw(&mut view);
     assert!(view.debug_bounds("word-fraction-editor").is_none());
     let undo_before = view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (start, _) = skaf_docs::selected_equation(session).unwrap();
         assert_eq!(start, Pos::body(0, 0));
         session.undo_history().len()
@@ -583,10 +583,10 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
     let grip = view.debug_bounds("word-equation-grip").unwrap().center();
     let landing = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let layout = tab.session.layout();
+            let tab = editor.test_word_mut().unwrap();
+            let layout = tab.session_mut().layout();
             let caret = layout.caret_on(&target, 0).unwrap();
-            let scale = tab.zoom_percent() / 75.;
+            let scale = tab.viewport().zoom_percent() / 75.;
             point(
                 paper.left() + px(caret.x * scale),
                 paper.top() + px((caret.top + caret.height / 2.) * scale),
@@ -605,7 +605,7 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
         assert!(view.debug_bounds(id).is_some());
     }
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let (start, object) = skaf_docs::selected_equation(session).unwrap();
         assert_eq!(start, target);
         assert!(
@@ -648,7 +648,7 @@ fn word_equation_grip_selects_and_moves_the_structured_object(cx: &mut TestAppCo
     draw(&mut view);
     assert_eq!(fraction_operands(&mut view, &editor), operands);
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         assert!(session.doc.para_at(&target).unwrap().objects.is_empty());
         assert_eq!(
             skaf_docs::selected_equation(session).unwrap().0,
@@ -662,7 +662,7 @@ fn word_equation_drag_moves_on_both_axes_and_keeps_operands_editable(cx: &mut Te
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "insert.equation",
@@ -728,10 +728,10 @@ fn drag_to_next_page(cx: &mut TestAppContext, continuous: bool) {
     let (editor, mut view) = open(cx);
     let before = view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let tab = editor.word_mut().unwrap();
-            tab.view.continuous = continuous;
-            tab.view.zoom = crate::Zoom::Scale(0.5);
-            let session = &mut tab.session;
+            let tab = editor.test_word_mut().unwrap();
+            tab.viewport_mut().view.continuous = continuous;
+            tab.viewport_mut().view.zoom = crate::Zoom::Scale(0.5);
+            let session = tab.session_mut();
             skaf_docs::insert_equation(session, "123/45").unwrap();
             session
                 .run("insert.pageBreak", &serde_json::json!({}))
@@ -762,8 +762,8 @@ fn drag_to_next_page(cx: &mut TestAppContext, continuous: bool) {
     let second = view.debug_bounds("word-paper").unwrap();
     view.update(|_, cx| {
         let tab = editor.read(cx).word().unwrap();
-        assert_eq!(tab.view.page, 1);
-        assert_eq!(tab.session.doc, before);
+        assert_eq!(tab.viewport().view.page, 1);
+        assert_eq!(tab.session().doc, before);
     });
     let target = second.center() + point(px(43.), px(20.));
     assert!(canvas.contains(&target));
@@ -777,7 +777,7 @@ fn drag_to_next_page(cx: &mut TestAppContext, continuous: bool) {
     assert!((moved - target).magnitude() < 2., "{moved:?} vs {target:?}");
     view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             let (at, _) = skaf_docs::selected_equation(session).unwrap();
             let eq = session.layout().equation_box(&at, 1).unwrap();
             assert_eq!(eq.page, 1);
@@ -785,7 +785,7 @@ fn drag_to_next_page(cx: &mut TestAppContext, continuous: bool) {
     });
     view.dispatch_action(Undo);
     draw(&mut view);
-    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().session.doc, before));
+    view.update(|_, cx| assert_eq!(editor.read(cx).word().unwrap().session().doc, before));
 }
 
 #[gpui::test]
@@ -793,7 +793,7 @@ fn word_equation_field_keeps_the_actions_and_error_inside_at_low_zoom(cx: &mut T
     let (editor, mut view) = open(cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            editor.word_mut().unwrap().view.zoom = crate::Zoom::Scale(0.12);
+            editor.test_word_mut().unwrap().viewport_mut().view.zoom = crate::Zoom::Scale(0.12);
             editor.dispatch(Command::Word(Action::ClosePanel), w, cx);
             editor.dispatch(Command::Word(Action::InsertEquation), w, cx);
         });
@@ -867,7 +867,7 @@ fn word_equations_edit_on_the_page_and_round_trip(cx: &mut TestAppContext) {
     draw(&mut view);
     assert!(view.debug_bounds("word-equation-editor").is_none());
     view.update(|_, cx| {
-        let session = &editor.read(cx).word().unwrap().session;
+        let session = editor.read(cx).word().unwrap().session();
         let Some(InlineObject::Equation {
             math,
             display: true,
@@ -879,7 +879,7 @@ fn word_equations_edit_on_the_page_and_round_trip(cx: &mut TestAppContext) {
         assert!(matches!(math.nodes.as_slice(), [MNode::Frac { .. }]));
         assert!(session.math.is_none());
         editor.update(cx, |editor, _| {
-            let layout = editor.word_mut().unwrap().session.layout();
+            let layout = editor.test_word_mut().unwrap().session_mut().layout();
             let equation = layout.equation_box(&Pos::body(0, 0), 0).unwrap();
             let body = layout.pages[0].body;
             assert!((equation.x - body.x).abs() < 0.1);
@@ -890,9 +890,9 @@ fn word_equations_edit_on_the_page_and_round_trip(cx: &mut TestAppContext) {
         view.update(|w, cx| {
             editor.update(cx, |editor, cx| {
                 editor
-                    .word_mut()
+                    .test_word_mut()
                     .unwrap()
-                    .session
+                    .session_mut()
                     .set_selection(Selection::caret(Pos::body(0, 0)));
                 editor.dispatch(Command::Word(Action::EditEquation), w, cx);
             });
@@ -914,7 +914,7 @@ fn word_equations_edit_on_the_page_and_round_trip(cx: &mut TestAppContext) {
     view.simulate_keystrokes("enter");
     draw(&mut view);
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("equation.docx");
         Storage::default().save(&path, doc, true).unwrap();
@@ -936,7 +936,7 @@ fn opening_an_equation_reflows_the_checkbox_below_it(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "insert.equation",
@@ -970,7 +970,7 @@ fn opening_an_equation_reflows_the_checkbox_below_it(cx: &mut TestAppContext) {
     click(&mut view, "word-equation-cancel");
     assert_eq!(view.debug_bounds("word-check-box-0-0"), Some(initial_box));
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(matches!(doc.para_at(&Pos::body(0, 0)).unwrap().object_at(0), Some(InlineObject::Equation { math, .. }) if matches!(math.nodes.as_slice(), [MNode::Script { .. }])));
         assert!(matches!(doc.control_ranges(StoryRef::Body)[0].control.kind, ControlKind::CheckBox { checked: true, .. }));
     });
@@ -989,19 +989,19 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
     click(&mut view, "word-tools-check-box");
     let mut selected = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let paragraph = tab.session.doc.body[0].as_para().unwrap();
+            let tab = editor.test_word_mut().unwrap();
+            let paragraph = tab.session().doc.body[0].as_para().unwrap();
             assert!(paragraph.text.contains("Attach the final estimate"));
             assert!(paragraph.props.numbering.is_none_or(|list| list.num() == 0));
             let caret = Pos::body(0, paragraph.text.len());
             let selection = Selection::caret(caret);
-            tab.session.set_selection(selection.clone());
+            tab.session_mut().set_selection(selection.clone());
             selection
         })
     });
     let assert_checked = |view: &mut VisualTestContext, expected, action, selected: &Selection| {
         view.update(|_, cx| {
-            let session = &editor.read(cx).word().unwrap().session;
+            let session = editor.read(cx).word().unwrap().session();
             let controls = session.doc.control_ranges(StoryRef::Body);
             assert_eq!(controls.len(), 1);
             assert!(matches!(controls[0].control.kind, ControlKind::CheckBox { checked, .. } if checked == expected), "wrong check state after {action}");
@@ -1012,14 +1012,14 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
     let origin = view.debug_bounds("word-paper").unwrap().origin;
     let (glyph_right, label_point) = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let scale = tab.zoom_percent() / 75.;
-            let end = tab.session.doc.control_ranges(StoryRef::Body)[0]
+            let tab = editor.test_word_mut().unwrap();
+            let scale = tab.viewport().zoom_percent() / 75.;
+            let end = tab.session().doc.control_ranges(StoryRef::Body)[0]
                 .end
                 .clone();
-            let paragraph = tab.session.doc.para_at(&end).unwrap();
+            let paragraph = tab.session().doc.para_at(&end).unwrap();
             let label = Pos::body(0, paragraph.text.find("final").unwrap() + 2);
-            let layout = tab.session.layout();
+            let layout = tab.session_mut().layout();
             let glyph_end = layout.caret_on(&end, 0).unwrap();
             let text = layout.caret_on(&label, 0).unwrap();
             (
@@ -1053,7 +1053,8 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
     assert_checked(&mut view, true, "undo", &selected);
     view.simulate_click(label_point, Modifiers::default());
     draw(&mut view);
-    let label_selection = view.update(|_, cx| editor.read(cx).word().unwrap().session.sel.clone());
+    let label_selection =
+        view.update(|_, cx| editor.read(cx).word().unwrap().session().sel.clone());
     assert_ne!(label_selection, selected);
     assert_checked(&mut view, true, "clicking the label", &label_selection);
 
@@ -1061,9 +1062,9 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
     view.update(|_, cx| {
         editor.update(cx, |editor, _| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .set_selection(selected.clone())
         });
     });
@@ -1080,7 +1081,7 @@ fn word_check_boxes_toggle_on_the_page_and_preserve_the_label(cx: &mut TestAppCo
     click(&mut view, "word-equation-done");
     assert!(view.debug_bounds("word-equation-editor").is_none());
     view.update(|_, cx| {
-        let doc = &editor.read(cx).word().unwrap().session.doc;
+        let doc = &editor.read(cx).word().unwrap().session().doc;
         assert!(doc.body[0].as_para().unwrap().objects.iter().any(|object| {
             matches!(object, InlineObject::Equation { math, display: false, .. } if matches!(math.nodes.as_slice(), [MNode::Script { .. }]))
         }));
@@ -1095,9 +1096,9 @@ fn word_check_boxes_expand_at_low_zoom_without_capturing_the_first_label_letter(
     view.simulate_input("  Review");
     view.update(|_, cx| {
         editor.update(cx, |editor, cx| {
-            let tab = editor.word_mut().unwrap();
-            tab.view.zoom = crate::Zoom::Scale(0.22);
-            let session = &mut tab.session;
+            let tab = editor.test_word_mut().unwrap();
+            tab.viewport_mut().view.zoom = crate::Zoom::Scale(0.22);
+            let session = tab.session_mut();
             for before in ["  Review", "Review"] {
                 let paragraph = session.doc.body[0].as_para().unwrap();
                 let off = paragraph.text.find(before).unwrap();
@@ -1116,7 +1117,7 @@ fn word_check_boxes_expand_at_low_zoom_without_capturing_the_first_label_letter(
 
     let assert_checked = |view: &mut VisualTestContext, expected| {
         view.update(|_, cx| {
-            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let doc = &editor.read(cx).word().unwrap().session().doc;
             let states: Vec<_> = doc
                 .control_ranges(StoryRef::Body)
                 .iter()
@@ -1134,12 +1135,12 @@ fn word_check_boxes_expand_at_low_zoom_without_capturing_the_first_label_letter(
     let origin = view.debug_bounds("word-paper").unwrap().origin;
     let (before_first, label) = view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let scale = tab.zoom_percent() / 75.;
-            let first = tab.session.doc.control_ranges(StoryRef::Body)[0].content_start();
-            let paragraph = tab.session.doc.para_at(&first).unwrap();
+            let tab = editor.test_word_mut().unwrap();
+            let scale = tab.viewport().zoom_percent() / 75.;
+            let first = tab.session().doc.control_ranges(StoryRef::Body)[0].content_start();
+            let paragraph = tab.session().doc.para_at(&first).unwrap();
             let label = paragraph.text.find("Review").unwrap();
-            let layout = tab.session.layout();
+            let layout = tab.session_mut().layout();
             let first = layout.caret_on(&first, 0).unwrap();
             let start = layout.caret_on(&Pos::body(0, label), 0).unwrap();
             let end = layout.caret_on(&Pos::body(0, label + 1), 0).unwrap();
@@ -1182,7 +1183,11 @@ fn word_check_box_indicator_frames_the_painted_symbol(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            editor.word_mut().unwrap().set_zoom(crate::Zoom::Scale(1.5));
+            editor
+                .test_word_mut()
+                .unwrap()
+                .viewport_mut()
+                .set_zoom(crate::Zoom::Scale(1.5));
             editor.dispatch(Command::Word(Action::InsertCheckBox), w, cx);
         });
     });
@@ -1202,7 +1207,14 @@ fn word_check_box_indicator_frames_the_painted_symbol(cx: &mut TestAppContext) {
         let scale = paper.size.width / width as f32;
         let mut min = paper.bottom_right();
         let mut max = paper.origin;
-        for (i, pixel) in image.as_bytes(0).unwrap().chunks_exact(4).enumerate() {
+        for (i, pixel) in image
+            .as_bytes(0)
+            .unwrap()
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
             if pixel[3] > 127 && pixel[0] < 128 {
                 let p =
                     paper.origin + point(scale * (i % width) as f32, scale * (i / width) as f32);

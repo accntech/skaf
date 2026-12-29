@@ -16,21 +16,17 @@ use paper::{page_gutter, page_scale};
 mod notes;
 mod page_drag;
 mod reading;
-mod thumbnail;
 mod toolbar_visibility;
-pub(crate) use page_drag::paper as thumbnail_paper;
-pub(super) use page_drag::{
-    DRAG_SOURCE_OPACITY, DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion,
+pub(super) use desktop_shell::thumbnail::DRAG_SOURCE_OPACITY;
+pub(crate) use desktop_shell::thumbnail::THUMB;
+pub(crate) use desktop_shell::thumbnail::paper as thumbnail_paper;
+use desktop_shell::thumbnail::{
+    GRID_COL, GRID_ROW, THUMB_LABEL_GAP, THUMB_LABEL_HEIGHT, Thumbnail,
 };
+pub(super) use page_drag::{DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion};
 pub(crate) use reading::{PageList, PageStack};
-pub(crate) use thumbnail::Thumbnail;
 
-pub const THUMB: f32 = 174.;
-const GRID_ROW: f32 = 225.;
-const GRID_COL: f32 = 178.;
-const THUMB_LABEL_GAP: Pixels = px(6.);
-const THUMB_LABEL_HEIGHT: Pixels = px(16.);
-pub(super) const PAGE_TOOLBAR_CLEARANCE: Pixels = px(64.);
+pub(super) use desktop_shell::PAGE_TOOLBAR_CLEARANCE;
 const PAGE_TOOLBAR_EDGE: Pixels = Scrollbar::width();
 const PAGE_GUTTER: Size<Pixels> = Size {
     width: px(22.),
@@ -67,37 +63,7 @@ impl Render for PageToolbarDrag {
     }
 }
 
-#[derive(Default)]
-pub struct Wheel {
-    last: Option<Instant>,
-    distance: f32,
-    turned: bool,
-}
-
-impl Wheel {
-    fn turn(&mut self, event: &ScrollEvent) -> i32 {
-        let delta = event.delta.pixel_delta(px(48.));
-        if delta.y.abs() <= delta.x.abs() {
-            return 0;
-        }
-        if self
-            .last
-            .is_none_or(|last| last.elapsed() > Duration::from_millis(170))
-            || event.touch_phase == TouchPhase::Started
-            || self.distance.signum() != f32::from(delta.y).signum()
-        {
-            self.distance = 0.;
-            self.turned = false;
-        }
-        self.last = Some(Instant::now());
-        self.distance += f32::from(delta.y);
-        if !self.turned && self.distance.abs() >= 38. {
-            self.turned = true;
-            return if self.distance < 0. { 1 } else { -1 };
-        }
-        0
-    }
-}
+pub(super) use ::ui::PageWheel as Wheel;
 
 /// Transient marks are in PDF view coordinates so they stay aligned during zoom.
 /// The same painter is used while dragging and while a committed edit is rendering.
@@ -156,9 +122,17 @@ impl Editor {
         let clearance = PAGE_TOOLBAR_CLEARANCE * chrome;
         let old_clearance = self.page_toolbar.clearance.replace(clearance);
         let stacked = self.continuous() && !self.grid;
-        let zoom = self.tabs.get(&id).map(|v| v.zoom).unwrap_or_default();
+        let zoom = self
+            .workspace
+            .primary
+            .tabs
+            .get(&id)
+            .map(|v| v.zoom)
+            .unwrap_or_default();
         // Animate layout only. The preview worker always renders at the destination scale.
         let Some(p) = self
+            .workspace
+            .primary
             .session
             .get(id)
             .and_then(|doc| doc.info.pages.get(self.page()))
@@ -197,7 +171,7 @@ impl Editor {
                     .update(cx, |field, cx| field.set_value(number, window, cx));
             }
         }
-        let Some(doc) = self.session.get(id) else {
+        let Some(doc) = self.workspace.primary.session.get(id) else {
             return;
         };
         let Some(p) = doc.info.pages.get(page) else {

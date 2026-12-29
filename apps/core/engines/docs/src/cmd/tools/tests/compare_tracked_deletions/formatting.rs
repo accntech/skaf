@@ -321,8 +321,7 @@ fn vertical_merge_matching_checks_the_full_chain_extent() {
     assert_refs_in_range(&out.doc);
     let table = out.doc.body[0].as_table().unwrap();
     for row in [0, 28, 51] {
-        for column in 0..2 {
-            let item = &table.rows[row].cells[column];
+        for (column, item) in table.rows[row].cells[..2].iter().enumerate() {
             let should_retain = column == 0;
             assert_eq!(item.props.fmt_change.is_some(), should_retain);
             assert_eq!(item.blocks[0].as_para().unwrap().props_of_char(0).fmt_change.is_some(), should_retain);

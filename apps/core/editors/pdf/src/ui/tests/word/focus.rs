@@ -86,8 +86,8 @@ fn word_focus_expands_canvas_and_restores_single_page_chrome(cx: &mut TestAppCon
         let tab = e.word().unwrap();
         assert!(!w.is_fullscreen());
         assert!(!e.view_continuous());
-        assert_eq!(tab.view.page, 1);
-        assert!(!tab.session.dirty);
+        assert_eq!(tab.viewport().view.page, 1);
+        assert!(!tab.session().dirty);
     });
 }
 
@@ -97,17 +97,17 @@ fn word_focus_action_keeps_editing_available_and_ends_on_tab_switch(cx: &mut Tes
     let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
     view.update(|w, _| w.activate_window());
     draw(&mut view);
-    let original = view.update(|_, cx| editor.read(cx).words.active.unwrap());
+    let original = view.update(|_, cx| editor.read(cx).active_word().unwrap());
     view.dispatch_action(crate::ToggleFocusMode);
     draw(&mut view);
     assert!(view.debug_bounds("exit-focus").is_some());
     view.simulate_input("In focus");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            assert!(e.word().unwrap().session.dirty);
+            assert!(e.word().unwrap().session().dirty);
             e.dispatch(Command::New(FileFormat::Docs), w, cx);
             e.dispatch(Command::Word(Action::Switch(original)), w, cx);
-            assert!(e.word().unwrap().session.dirty);
+            assert!(e.word().unwrap().session().dirty);
         });
     });
     draw(&mut view);

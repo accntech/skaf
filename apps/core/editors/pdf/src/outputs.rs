@@ -2,6 +2,7 @@
 //! closing a picker cannot create tabs or write files.
 mod view;
 use super::*;
+use crate::saving::ImageSettings as _;
 use skaf_pdf_engine::export::ImageFormat;
 use std::{cell::RefCell, path::Path, sync::atomic::AtomicBool};
 pub(crate) mod autofill;
@@ -156,10 +157,15 @@ impl Editor {
         };
         let document = Some((doc.id, doc.edit_generation()));
         let encrypted = doc.info.encrypted;
-        let export = if matches!(kind, OutputKind::Images | OutputKind::Text) {
+        let output_format = match kind {
+            OutputKind::Images => Some(plan::Format::Image(self.prefs.saving.format())),
+            OutputKind::Text => Some(plan::Format::Text),
+            _ => None,
+        };
+        let export = if let Some(format) = output_format {
             doc.check_copying()?;
             Some(Box::new(ExportOptions::new(
-                kind,
+                format,
                 self.page(),
                 &self.prefs.saving,
                 &name,
@@ -262,7 +268,7 @@ impl Editor {
             .folder
             .clone()
             .or_else(|| {
-                let doc = self.session.get(form.document?.0)?;
+                let doc = self.workspace.primary.session.get(form.document?.0)?;
                 Path::new(doc.path.as_deref()?).parent().map(PathBuf::from)
             })
             .or_else(dirs::document_dir)
@@ -415,11 +421,13 @@ impl Editor {
         };
         drop(state);
         let source = form.document.map(|(id, revision)| {
-            let doc = self.session.get(id).context("The source PDF was closed. Open the output dialog again.")?;
+            let doc = self.workspace.primary.session.get(id).context("The source PDF was closed. Open the output dialog again.")?;
             ensure!(doc.edit_generation() == revision, "The source PDF changed. Open the output dialog again to refresh the page ranges.");
-            Snapshot::capture(&self.session, doc, form.kind)
+            Snapshot::capture(&self.workspace.primary.session, doc, form.kind)
         }).transpose()?;
         let open_files: Vec<_> = self
+            .workspace
+            .primary
             .session
             .docs()
             .iter()
@@ -479,7 +487,7 @@ impl Editor {
         let current = self.is_current_output(form);
         match result {
             Ok(CompletedOutput::Tab(name, bytes)) if current => {
-                match self.session.open_new(name, bytes) {
+                match self.workspace.primary.session.open_new(name, bytes) {
                     Ok(id) => {
                         self.close_dialog(w, cx);
                         self.switch(Some(id), cx);
@@ -520,8 +528,8 @@ impl Editor {
                 if form.export.is_some() && self.prefs.saving.reveal_export {
                     cx.reveal_path(&path);
                 }
-                self.last_output = Some(path);
-                self.notice_action = Some(Command::RevealOutput);
+                self.notices.last_output = Some(path);
+                self.notices.notice_action = Some(Command::RevealOutput);
             }
             Err(error) => self.report_output_failure(error, current, w, cx),
         }
@@ -546,6 +554,7 @@ impl Editor {
 
     pub(super) fn reveal_output(&self, cx: &App) -> Result<()> {
         let path = self
+            .notices
             .last_output
             .as_ref()
             .context("Save an export to see it in Finder.")?;

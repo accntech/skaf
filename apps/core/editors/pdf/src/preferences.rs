@@ -9,22 +9,13 @@ use anyhow::{Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) enum Startup {
-    #[default]
-    #[serde(alias = "Sample")]
-    Home,
-    Restore,
-    New,
-    NewDocument,
-    NewSheet,
-    NewSlide,
-}
+pub(crate) use desktop_shell::startup::Startup;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Preferences {
     pub startup: Startup,
+    pub panel_widths: desktop_shell::sidebar::Widths,
     pub open_tabs: Vec<PathBuf>,
     pub pinned_tabs: Vec<PathBuf>,
     pub remember_recent: bool,
@@ -60,6 +51,7 @@ impl Default for Preferences {
     fn default() -> Self {
         Self {
             startup: Startup::Home,
+            panel_widths: Default::default(),
             open_tabs: vec![],
             pinned_tabs: vec![],
             remember_recent: true,

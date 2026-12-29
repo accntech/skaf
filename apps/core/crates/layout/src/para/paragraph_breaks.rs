@@ -237,9 +237,7 @@ mod tests {
     #[test]
     fn source_offsets_at_compacted_joins_belong_to_the_previous_character() {
         let text = "αab😁end";
-        let ranges = [2..3];
-        let markers = [3..4];
-        let model = VisibleText::new(text, &ranges, &markers);
+        let model = VisibleText::new(text, std::slice::from_ref(&(2..3)), std::slice::from_ref(&(3..4)));
         assert_eq!(model.text(), "α😁end");
         assert_eq!((model.source_offset(0), model.source_offset(2), model.source_offset(6)), (None, Some(2), Some(8)));
         assert_eq!(model.source_offset(3), None);

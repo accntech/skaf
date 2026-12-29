@@ -154,9 +154,7 @@ fn page(app: &mut Session, n: usize) -> usize {
     app.layout()
         .pages
         .iter()
-        .position(|pg| {
-            pg.items.iter().any(|item| matches!(item,layout::Placed::Lines{story:StoryRef::Body,path,..} if *path==Path::top(n)))
-        })
+        .position(|pg| pg.items.iter().any(|item| matches!(item,layout::Placed::Lines{story:StoryRef::Body,path,..} if *path==Path::top(n))))
         .unwrap()
 }
 #[test]
@@ -399,7 +397,11 @@ fn editing_after_contents_does_not_enter_other_generated_blocks() {
     }
     let mut app = edit("Old1\nOld2\nAppendix");
     modify(&mut app.doc, 0)
-        .insert_object(0, InlineObject::FieldStart { instr: "BIBLIOGRAPHY".into(), locked: false, dirty: false }, &Default::default())
+        .insert_object(
+            0,
+            InlineObject::FieldStart { form: String::new(), instr: "BIBLIOGRAPHY".into(), locked: false, dirty: false },
+            &Default::default(),
+        )
         .unwrap();
     append(modify(&mut app.doc, 1), InlineObject::FieldEnd);
     let n = list(&mut app, 2);
@@ -459,7 +461,7 @@ fn running_heads_and_body_look_up_local_style_values() {
         }
     }
     let code = r#"STYLEREF  "heading 1" \* MERGEFORMAT"#;
-    let StoryRef(Some(id)) = header(&mut app.doc, &[code]) else { unreachable!() };
+    let StoryRef(Some(id)) = header(&mut app.doc, &[code]) else { panic!("expected a header story") };
     app.doc.last_section.headers.default = Some(id);
     let saved = reopen(&app.doc);
     for doc in [saved.clone(), reopen(&saved)] {

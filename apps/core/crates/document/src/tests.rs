@@ -379,16 +379,7 @@ fn rectangle(id: u32, story: Option<u32>) -> InlineObject {
 }
 
 fn group(children: Vec<InlineObject>) -> InlineObject {
-    let members = children
-        .into_iter()
-        .map(|obj| para::GroupChild {
-            obj,
-            x: 0.,
-            y: 0.,
-            #[cfg(feature = "reader-schema")]
-            link: None,
-        })
-        .collect();
+    let members = children.into_iter().map(|obj| para::GroupChild { obj, x: 0., y: 0., link: None }).collect();
     InlineObject::Group { children: members, canvas: None, w: 100., h: 100., ch_w: 100., ch_h: 100., float: Default::default() }
 }
 
@@ -716,13 +707,7 @@ fn notes_in_text_box_follow_nested_boxes_once() {
 }
 
 fn field(instruction: &str) -> InlineObject {
-    InlineObject::FieldStart {
-        instr: instruction.into(),
-        dirty: false,
-        locked: false,
-        #[cfg(feature = "reader-schema")]
-        form: String::new(),
-    }
+    InlineObject::FieldStart { instr: instruction.into(), dirty: false, locked: false, form: String::new() }
 }
 
 fn attach_markers(paragraph: &mut Paragraph, markers: impl IntoIterator<Item = (usize, InlineObject)>) {

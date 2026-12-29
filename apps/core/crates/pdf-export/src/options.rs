@@ -61,6 +61,8 @@ pub struct PdfOptions {
     pub tagged: bool,
     pub links: bool,
     pub compress: bool,
+    /// Use the embedded TrueType horizontal metrics for Word-compatible text selection.
+    pub word_line_metrics: bool,
 
     /// Requested paper dimensions in points. Each sheet turns to fit its content.
     pub paper: Option<(f32, f32)>,
@@ -132,6 +134,7 @@ impl Default for PdfOptions {
             tagged: true,
             links: true,
             compress: true,
+            word_line_metrics: false,
             imposition: Imposition::Single,
             sheet_collate: true,
             sheet_copies: 1,

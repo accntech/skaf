@@ -210,7 +210,7 @@ fn text_box_height_limits_visible_lines_but_a_tiny_box_can_show_one() {
                 assert_ne!(view.story_at(0, frame.x + 20.0, frame.bottom() + 6.0), Some(StoryRef::part(id)));
             }
             1500 => assert_eq!(shown, total),
-            _ => unreachable!(),
+            _ => panic!("unexpected text-box test case"),
         }
     }
 }
@@ -242,8 +242,8 @@ fn an_editable_text_box_inside_a_group_uses_its_relative_geometry() {
         canvas: None,
         float: Float { wrap: Wrap::InFrontOfText, h_rel: Anchor::Page, v_rel: Anchor::Page, x: 100.0, y: 300.0, ..Default::default() },
         children: vec![
-            GroupChild { x: 0.0, y: 0.0, obj: rect_shape(200.0, 30.0, Float::default()) },
-            GroupChild { x: 0.0, y: 40.0, obj: box_shape(id, 200.0, 60.0, Float::default()) },
+            GroupChild { link: None, x: 0.0, y: 0.0, obj: rect_shape(200.0, 30.0, Float::default()) },
+            GroupChild { link: None, x: 0.0, y: 40.0, obj: box_shape(id, 200.0, 60.0, Float::default()) },
         ],
     };
     doc.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
@@ -274,7 +274,7 @@ fn grouped_text_box_coordinates_rotate_and_topmost_boxes_receive_hits() {
     let relative = Rect::new(0.0, 40.0, 200.0, 60.0);
     let mut rotated = group_at(Rect::new(0.0, 0.0, 200.0, 100.0), vec![(relative, 7)]);
     rotated.turn(TextDirection::Down, 300.0, 50.0);
-    let Placed::Object { rect, group_boxes, .. } = &rotated else { unreachable!() };
+    let Placed::Object { rect, group_boxes, .. } = &rotated else { panic!("expected a placed shape group") };
     let point = group_boxes[0].0;
     let placed = Rect::new(rect.x + point.x, rect.y + point.y, point.w, point.h);
     assert_eq!(placed, crate::placed::turn_rect(TextDirection::Down, 300.0, 50.0, relative));

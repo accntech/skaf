@@ -167,7 +167,7 @@ fn cell_metrics(layout: &DocLayout) -> Vec<(usize, f32, bool)> {
         .items
         .iter()
         .filter_map(|item| match item {
-            Placed::Cell { row, rect, covered, .. } => Some((*row as usize, rect.h, *covered)),
+            Placed::Cell { row, rect, covered, .. } => Some((*row, rect.h, *covered)),
             _ => None,
         })
         .collect()

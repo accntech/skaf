@@ -39,6 +39,7 @@ impl Preferences {
             .and_then(|dir| fs::read(dir.join(PREFERENCES_FILE)).ok())
             .and_then(|data| serde_json::from_slice::<Self>(&data).ok())
             .unwrap_or_default();
+        prefs.panel_widths.normalize();
         prefs.prune_history();
         prefs
     }
@@ -98,6 +99,21 @@ mod tests {
         assert!(saved.dark && !saved.follow_system);
         assert_eq!(saved.recent_limit, 1);
         assert_eq!(saved.saving.dpi, 144);
+    }
+
+    #[test]
+    fn panel_widths_persist_and_invalid_sizes_are_clamped_on_load() {
+        let mut prefs = Preferences::default();
+        prefs.panel_widths.navigation = Some(272.);
+        prefs.panel_widths.inspector = Some(318.);
+        prefs.persist().unwrap();
+        assert_eq!(Preferences::load().panel_widths, prefs.panel_widths);
+        prefs.panel_widths.navigation = Some(-40.);
+        prefs.panel_widths.inspector = Some(1_000.);
+        prefs.persist().unwrap();
+        let loaded = Preferences::load();
+        assert_eq!(loaded.panel_widths.navigation, Some(160.));
+        assert_eq!(loaded.panel_widths.inspector, Some(480.));
     }
 
     #[test]

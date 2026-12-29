@@ -110,7 +110,7 @@ pub(crate) fn box_items(ctx: &mut Ctx, id: u32, rect: Rect, depth: usize) -> Vec
     let turn = body.vert.turn();
     let (x, y) = match turn {
         TextDirection::Horizontal => (rect.x + left, rect.y + top + adjust),
-        TextDirection::Down => (rect.right() - right - adjust, rect.y + top),
+        TextDirection::Down | TextDirection::DownLeftToRight => (rect.right() - right - adjust, rect.y + top),
         TextDirection::Up => (rect.x + left + adjust, rect.bottom() - bottom),
     };
     items.iter_mut().for_each(|item| item.turn(turn, x, y));

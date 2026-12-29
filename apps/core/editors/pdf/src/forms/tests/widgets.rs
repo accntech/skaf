@@ -56,8 +56,8 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
                 let flatten = matches!(command, Command::Flatten);
                 e.dispatch(command, w, cx);
                 assert!(e.dialog.is_none());
-                assert_eq!(e.toast.as_ref().unwrap().1, message);
-                assert!(matches!(e.notice_action, Some(Command::Undo)));
+                assert_eq!(e.notices.toast.as_ref().unwrap().1, message);
+                assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
                 let info = &e.doc().unwrap().info;
                 if flatten {
                     assert!(info.fields.is_empty());
@@ -84,7 +84,7 @@ fn reset_and_flatten_apply_immediately_and_offer_undo(cx: &mut TestAppContext) {
                     .iter()
                     .any(|a| a.contents.as_deref() == Some("Check forecast"))
             );
-            assert!(e.toast.is_none() && e.notice_action.is_none());
+            assert!(e.notices.toast.is_none() && e.notices.notice_action.is_none());
         });
     }
 }
@@ -105,8 +105,15 @@ fn page_widgets_accept_typing_and_pointer_choices_without_dialogs(cx: &mut TestA
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let bytes = editor.session.create_blank(420., 530., 1).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(420., 530., 1)
+                .unwrap();
             let id = editor
+                .workspace
+                .primary
                 .session
                 .open_new("Inline widgets.pdf", bytes)
                 .unwrap();
@@ -360,8 +367,10 @@ fn page_widgets_accept_typing_and_pointer_choices_without_dialogs(cx: &mut TestA
                     cx,
                 )
                 .unwrap();
-            let bytes = editor.session.save_bytes(id).unwrap();
+            let bytes = editor.workspace.primary.session.save_bytes(id).unwrap();
             let restricted = editor
+                .workspace
+                .primary
                 .session
                 .open("Restricted.pdf", None, bytes, Some("fixture-reader"))
                 .unwrap();

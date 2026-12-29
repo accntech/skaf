@@ -5,12 +5,12 @@ use std::{
     sync::Arc,
 };
 
-use serde_json::{Value, json};
 use document::{
     Block, PARA_WALK_DEPTH, Path, Pos, StoryRef, Table,
     para::{Anchor, FloatAlign},
     props::{Align, Border, BorderStyle, Borders, HeightRule, Rgb, TableFloat, TextDirection, VAlign, VMerge},
 };
+use serde_json::{Value, json};
 
 use super::cells::{cell, selected_cells, with_cells, with_table};
 use crate::{CellRange, CmdError, CmdResult, Selection, Session, cmd::sel_result, p};
@@ -40,7 +40,9 @@ pub(super) fn autofit(session: &mut Session, request: &Value) -> CmdResult {
         mode => {
             let fixed = mode == Some("fixed");
             let table = session.doc.table(story, &address).ok_or_else(no_table)?;
-            if fixed && table.props.fixed && table.props.width_pct.is_none()
+            if fixed
+                && table.props.fixed
+                && table.props.width_pct.is_none()
                 && table.rows.iter().flat_map(|row| &row.cells).all(|cell| cell.props.width_pct.is_none())
             {
                 return sel_result(session);
@@ -292,6 +294,7 @@ fn parse_direction(name: &str) -> Result<TextDirection, CmdError> {
     match name {
         "horizontal" | "lrTb" => Ok(Horizontal),
         "down" | "tbRl" => Ok(Down),
+        "downLeftToRight" | "tbLrV" | "lrV" => Ok(DownLeftToRight),
         "up" | "btLr" => Ok(Up),
         other => Err(CmdError::Params(format!("The text direction `{other}` is not supported."))),
     }

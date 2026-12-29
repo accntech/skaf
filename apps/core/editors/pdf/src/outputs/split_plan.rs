@@ -67,7 +67,7 @@ impl SplitPlan {
             Some(by) => by,
             None => match rule {
                 Rule::Size(bytes) => session.split_size_rule(id, bytes)?,
-                _ => unreachable!("only size mode requires measuring the PDF"),
+                _ => anyhow::bail!("Choose a valid rule for splitting the PDF."),
             },
         };
         let files = rule.files(&doc.name, doc.info.pages.len(), &by, pattern)?;

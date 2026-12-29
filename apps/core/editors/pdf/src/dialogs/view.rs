@@ -15,7 +15,7 @@ impl Editor {
         let palette = d.form.is_menu();
         let documents = matches!(d.form, Form::Documents);
         let unlocking = d.form.unlock_path().is_some();
-        let printing = d.print.is_some();
+        let printing = d.body.print().is_some();
         let page_export = matches!(&d.form, Form::Output(form) if form.has_page_export());
         let protecting = matches!(d.form, Form::Protect);
         let protecting_word = matches!(d.form, Form::ProtectWord(_));
@@ -25,7 +25,7 @@ impl Editor {
         );
         let password_dialog = unlocking || protecting || protecting_word || removing_password;
         let stamped = d.stamp.is_some();
-        let style_dialog = d.style.is_some();
+        let style_dialog = d.body.style().is_some();
         let compressed = match &d.form {
             Form::Compressed(bytes, original) => Some((bytes.len(), *original)),
             _ => None,
@@ -42,15 +42,15 @@ impl Editor {
             }
             _ => None,
         };
-        let short =
-            (printing || suggestion.is_some() || d.chart.is_some()) && viewport.height < px(460.);
+        let short = (printing || suggestion.is_some() || d.body.chart().is_some())
+            && viewport.height < px(460.);
         let padding = if documents {
             px(10.)
         } else if style_dialog {
             px(14.)
-        } else if d.chart.is_some() && width < 360. {
+        } else if d.body.chart().is_some() && width < 360. {
             px(8.)
-        } else if d.chart.is_some() && compact {
+        } else if d.body.chart().is_some() && compact {
             px(12.)
         } else {
             dialog::PADDING
@@ -61,14 +61,14 @@ impl Editor {
             padding
         };
         let has_close_button = palette
-            || d.settings.is_some()
+            || d.body.settings().is_some()
             || matches!(d.form, Form::Error(_) | Form::MissingRecent(_));
         let narrow = width < 530.;
-        let nested = d.print.as_ref().is_some_and(|s| s.nested());
+        let nested = d.body.print().is_some_and(|s| s.nested());
         let preview_layout = if narrow
             && viewport.height < px(500.)
-            && d.print
-                .as_ref()
+            && d.body
+                .print()
                 .is_some_and(|s| s.show_preview && !s.submitting)
         {
             print::PreviewLayout::Inset
@@ -107,11 +107,11 @@ impl Editor {
                         }),
                 )
             };
-        let header = if let Some(s) = d.print.as_ref() {
+        let header = if let Some(s) = d.body.print() {
             s.header(
                 self.doc()
                     .map(|doc| doc.name.clone())
-                    .or_else(|| self.word().map(|tab| tab.name.clone()))
+                    .or_else(|| self.word().map(|tab| tab.display_name().to_owned()))
                     .unwrap_or_default(),
                 c,
                 compact,
@@ -130,7 +130,10 @@ impl Editor {
         } else if let Form::ProtectWord(id) = d.form {
             password_header(
                 "lock-keyhole",
-                self.words.tabs.get(&id).map(|tab| tab.name.clone().into()),
+                self.workspace
+                    .secondary
+                    .get(id)
+                    .map(|tab| tab.display_name().into()),
                 false,
             )
         } else if let Form::RemovePdfPassword = d.form {
@@ -142,7 +145,10 @@ impl Editor {
         } else if let Form::RemoveWordPassword(id) = d.form {
             password_header(
                 "lock-open",
-                self.words.tabs.get(&id).map(|tab| tab.name.clone().into()),
+                self.workspace
+                    .secondary
+                    .get(id)
+                    .map(|tab| tab.display_name().into()),
                 true,
             )
         } else if let Form::Output(form) = &d.form
@@ -204,14 +210,14 @@ impl Editor {
         });
         let mut action: SharedString = d.action.into();
         let mut enabled = true;
-        let body_scrolls = d.chart.is_none()
+        let body_scrolls = d.body.chart().is_none()
             && ((compact && !palette && !printing && !page_export)
                 || suggestion.is_some()
                 || stamped
                 || style_dialog
-                || d.exam_choices.is_some()
+                || d.body.exam_choices().is_some()
                 || d.form.has_qr_preview());
-        let header = if let Some(chart) = d.chart.as_deref() {
+        let header = if let Some(chart) = d.body.chart() {
             chart.dialog.handle(
                 header
                     .debug_selector(|| "word-chart-worksheet-handle".into())
@@ -236,7 +242,7 @@ impl Editor {
             .pt(if short { px(8.) } else { padding })
             .pb(body_bottom_padding)
             .when(!documents, |s| s.child(header))
-            .when_some(d.chart.as_deref(), |s, chart| {
+            .when_some(d.body.chart(), |s, chart| {
                 let width = (viewport.width - px(24.)).min(dialog::WIDTH) - padding * 2.;
                 let grid = div()
                     .id("chart-grid-scroll")
@@ -249,14 +255,14 @@ impl Editor {
                         s.child(tools.flex_none().mt(px(8.)))
                     })
             })
-            .when_some(d.print.as_deref(), |s, setup| {
+            .when_some(d.body.print(), |s, setup| {
                 let (label, valid) = setup.action(cx);
                 action = label.into();
                 enabled = valid;
                 s.flex_1()
                     .child(setup.view(c, compact, preview_layout, window, cx))
             })
-            .when_some(d.exam_choices.as_ref(), |s, exam| {
+            .when_some(d.body.exam_choices(), |s, exam| {
                 enabled = exam.changes() > 0;
                 s.child(exam.view(c, viewport, cx))
             })
@@ -299,7 +305,7 @@ impl Editor {
                         .child("Images may lose detail. Choose a name and location for the copy.")))
             })
             .when_some(d.input.as_ref().filter(|_| !stamped), |s, i| {
-                if let Some(style) = &d.style {
+                if let Some(style) = d.body.style() {
                     enabled = style.ready(i, cx);
                     return s.child(style.view(i, c, cx));
                 }
@@ -483,9 +489,9 @@ impl Editor {
                     }
                 },
             )
-            .when(d.settings.is_none(), |s| s.children(validation.take()));
+            .when(d.body.settings().is_none(), |s| s.children(validation.take()));
 
-        if let Some(setup) = &d.settings {
+        if let Some(setup) = d.body.settings() {
             body = setup
                 .view(c, width, cx)
                 .children(validation.map(|v| div().mx(px(20.)).mb(px(10.)).flex_none().child(v)));
@@ -508,7 +514,7 @@ impl Editor {
                 .unwrap_or_default();
             let items = menu_items(
                 &d.form,
-                self.active.is_some(),
+                self.pdf_active().is_some(),
                 self.word().is_some(),
                 &query,
             );
@@ -557,19 +563,6 @@ impl Editor {
                                         icon.text_color(f.color(c))
                                     }))
                                     .child(div().min_w_0().flex_1().child(title))
-                                    .when(
-                                        matches!(d.form, Form::NewFile)
-                                            && new_format != Some(FileFormat::Pdf),
-                                        |s| {
-                                            s.child(
-                                                div()
-                                                    .flex_none()
-                                                    .text_size(px(12.))
-                                                    .text_color(c.muted)
-                                                    .child("Coming soon"),
-                                            )
-                                        },
-                                    )
                                     .when(checked, |s| s.child(icon("check", 16.)))
                                     .on_click(cx.listener(move |s, _, w, cx| {
                                         s.run_command(cmd.clone(), w, cx)
@@ -581,8 +574,8 @@ impl Editor {
 
         let card = dialog::card(
             "dialog",
-            d.print
-                .as_deref()
+            d.body
+                .print()
                 .and_then(|s| s.nested_label())
                 .unwrap_or(&d.title)
                 .to_owned(),
@@ -593,7 +586,7 @@ impl Editor {
         .w_full()
         .max_w(px(if style_dialog {
             330.
-        } else if d.exam_choices.is_some() {
+        } else if d.body.exam_choices().is_some() {
             900.
         } else if printing && !compact {
             920.
@@ -601,22 +594,22 @@ impl Editor {
             416.
         } else if password_dialog {
             448.
-        } else if d.settings.is_some() {
+        } else if d.body.settings().is_some() {
             892.
         } else {
             f32::from(dialog::WIDTH)
         }))
         .when(printing, |s| s.h(px(700.)))
-        .when(d.settings.is_some(), |s| {
+        .when(d.body.settings().is_some(), |s| {
             s.h(px(if width < 700. { 612. } else { 588. }))
         })
         .max_h(relative(if printing && compact { 0.97 } else { 0.9 }))
-        .child(if body_scrolls && d.settings.is_none() {
+        .child(if body_scrolls && d.body.settings().is_none() {
             ::ui::smooth_scroll(body).into_any_element()
         } else {
             body.into_any_element()
         })
-        .when(!palette && !nested && d.settings.is_none(), |s| {
+        .when(!palette && !nested && d.body.settings().is_none(), |s| {
             let footer_button = |id, label: SharedString, cmd| {
                 button(id, label.clone(), cmd, cx)
                     .labeled("", label)
@@ -627,7 +620,7 @@ impl Editor {
             };
             let mut footer =
                 dialog::footer(c, padding, short || style_dialog || (printing && compact))
-                    .when(d.chart.is_some(), |footer| {
+                    .when(d.body.chart().is_some(), |footer| {
                         footer.debug_selector(|| "word-chart-worksheet-footer".into())
                     });
             if let Form::MissingRecent(path) = &d.form {
@@ -652,14 +645,14 @@ impl Editor {
             }
             s.child(
                 footer
-                    .when_some(d.print.as_deref(), |s, p| {
+                    .when_some(d.body.print(), |s, p| {
                         s.child(p.summary(c, narrow, inset, cx))
                     })
                     .when(!printing || (narrow && !inset), |s| s.child(spacer()))
                     .when(!has_close_button, |s| {
                         let cancel = if d
-                            .exam_choices
-                            .as_ref()
+                            .body
+                            .exam_choices()
                             .is_some_and(word::ExamChoices::applied_item)
                         {
                             "Close"
@@ -668,7 +661,7 @@ impl Editor {
                         };
                         s.child(
                             footer_button("cancel", cancel.into(), Command::Dismiss)
-                                .enabled(!d.print.as_ref().is_some_and(|s| s.submitting))
+                                .enabled(!d.body.print().is_some_and(|s| s.submitting))
                                 .outline(),
                         )
                     })
@@ -684,7 +677,7 @@ impl Editor {
                     }),
             )
         })
-        .when_some(d.chart.as_deref(), |card, chart| {
+        .when_some(d.body.chart(), |card, chart| {
             chart
                 .dialog
                 .place(card, viewport, px((1. - progress) * 12.))
@@ -710,8 +703,8 @@ impl Editor {
             .child(card)
             .when(self.dialog.is_some(), |s| {
                 s.children(
-                    d.print
-                        .as_ref()
+                    d.body
+                        .print()
                         .and_then(|p| p.options_popup(viewport, compact, body_bottom_padding, cx)),
                 )
             })

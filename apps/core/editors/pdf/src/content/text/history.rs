@@ -75,7 +75,9 @@ impl Editor {
         let Some(history) = draft.format_history.as_mut() else {
             return Ok(());
         };
-        self.session
+        self.workspace
+            .primary
+            .session
             .step_paragraph_history(&mut history.source, undo)?;
         let (from, to) = if undo {
             (&mut history.undo, &mut history.redo)
@@ -109,7 +111,7 @@ impl Editor {
             return false;
         }
         let page = self.page();
-        let active = self.active;
+        let active = self.pdf_active();
         let Some(Draft::Text(draft)) = self.content.draft.as_mut() else {
             return false;
         };
@@ -119,10 +121,11 @@ impl Editor {
         let Some(prepared) = draft.prepared.take() else {
             return false;
         };
-        if let Err(error) =
-            self.session
-                .commit_paragraph(&mut history.source, prepared, draft.format_pending)
-        {
+        if let Err(error) = self.workspace.primary.session.commit_paragraph(
+            &mut history.source,
+            prepared,
+            draft.format_pending,
+        ) {
             draft.preview.error = Some(error.to_string());
             return false;
         }
@@ -151,7 +154,7 @@ impl Editor {
             .undo
             .push(std::mem::replace(&mut history.applied, state));
         if active
-            .and_then(|id| self.session.get(id))
+            .and_then(|id| self.workspace.primary.session.get(id))
             .is_some_and(|doc| history.undo.len() > doc.undo_depth())
         {
             history.undo.remove(0);

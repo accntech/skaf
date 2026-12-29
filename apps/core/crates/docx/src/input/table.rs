@@ -344,7 +344,8 @@ fn cell_properties(item: &El, props: &mut document::props::CellProps, mut review
             "w:textDirection" => {
                 let wire = formatting::value(prop)?;
                 let direction = TextDirection::from_ooxml(wire);
-                if direction.ooxml() != wire {
+                // The legacy short tokens select the same writing directions.
+                if direction.ooxml() != wire && !matches!(wire, "lr" | "lrV" | "rl" | "rlV" | "tbRlV") {
                     return None;
                 }
                 props.text_direction = direction;

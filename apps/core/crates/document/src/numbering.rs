@@ -29,7 +29,6 @@ pub struct Level {
     pub suffix: LevelSuffix,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tab: Option<f32>,
-    #[cfg(not(feature = "reader-schema"))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub picture: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,7 +74,6 @@ impl Default for Level {
             chr: CharProps::default(),
             suffix: LevelSuffix::default(),
             tab: None,
-            #[cfg(not(feature = "reader-schema"))]
             picture: None,
             custom_format: None,
             align: Align::Left,
@@ -176,10 +174,8 @@ pub struct Numbering {
     pub nums: Vec<Num>,
     #[serde(rename = "durableIds", skip_serializing_if = "BTreeMap::is_empty")]
     pub durable_ids: BTreeMap<u32, u32>,
-    #[cfg(not(feature = "reader-schema"))]
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub bullets: BTreeMap<u32, PictureBullet>,
-    #[cfg(not(feature = "reader-schema"))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleanup_id: Option<u32>,
 }

@@ -16,8 +16,10 @@ fn error(reason: office::Error) -> DocxError {
 }
 
 pub fn decrypt(input: &[u8], password: Option<&str>) -> Result<Vec<u8>, DocxError> {
-    document::cfb_guard::check(input).map_err(DocxError::Xml)?;
     office::decrypt(input, password).map_err(error)
+}
+pub(crate) fn decrypt_if_encrypted(input: &[u8], password: Option<&str>) -> Result<Option<Vec<u8>>, DocxError> {
+    office::decrypt_if_encrypted(input, password).map_err(error)
 }
 pub fn check_password(password: &str) -> Result<(), DocxError> {
     office::check_password(password).map_err(error)

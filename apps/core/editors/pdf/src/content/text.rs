@@ -298,7 +298,7 @@ impl Editor {
         let saved = index.and_then(|i| self.inventory()?.frames.get(i).copied().flatten());
         let mut original = BoxFrame::from_rect(bounds);
         if let Some(frame) = saved {
-            original = BoxFrame::from_pdf(frame, info);
+            original = handles::from_pdf(frame, info);
         } else if index.is_some() {
             original.angle = normalize(f64::from(info.rotation) - source.rotation);
             if original.angle.abs() > 1e-5 {

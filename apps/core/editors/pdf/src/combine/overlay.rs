@@ -1,5 +1,5 @@
 //! Combine overlay presentation. Workspace owns focus, selection and preview lifetime.
-use super::{Overlay, PreviewKey, SourceStatus, Workspace, combine_button, combine_icon};
+use super::{Overlay, PreviewKey, Source, SourceStatus, Workspace, combine_button, combine_icon};
 use crate::{Colors, Editor, col, icon, motion, row};
 use gpui::{prelude::*, *};
 use gpui_component::FocusTrapElement as _;
@@ -7,9 +7,9 @@ use gpui_component::FocusTrapElement as _;
 impl Editor {
     pub(super) fn combine_overlay(
         &self,
+        ws: &Workspace,
         overlay: Overlay,
         width: f32,
-        c: Colors,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
@@ -18,7 +18,7 @@ impl Editor {
         let close = |editor: &mut Editor, w: &mut Window, cx: &mut Context<Editor>| {
             editor.dismiss_combine_overlay(w, cx);
         };
-        let ws = self.combine.as_ref().unwrap();
+        let c = self.colors();
         let max_width = width - 24.;
         let content = match overlay {
             Overlay::Sources => self.combine_sources_menu(ws, cx),
@@ -117,7 +117,14 @@ impl Editor {
                     |editor, w, cx| editor.show_combine_overlay(Overlay::OpenFiles, w, cx),
                 )
                 .justify_start()
-                .enabled(self.session.docs().iter().any(|doc| !ws.has_open_doc(doc))),
+                .enabled(
+                    self.workspace
+                        .primary
+                        .session
+                        .docs()
+                        .iter()
+                        .any(|doc| !ws.has_open_doc(doc)),
+                ),
             )
             .into_any_element()
     }
@@ -210,7 +217,9 @@ impl Editor {
                     .gap(px(3.))
                     .p(px(16.))
                     .children(
-                        self.session
+                        self.workspace
+                            .primary
+                            .session
                             .docs()
                             .iter()
                             .filter(|doc| !ws.has_open_doc(doc))
@@ -279,9 +288,17 @@ impl Editor {
         c: Colors,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let source = &ws.sources[&key.source];
-        let SourceStatus::Ready(ready) = &source.status else {
-            unreachable!("preview is available for ready files only")
+        let Some(
+            source @ Source {
+                status: SourceStatus::Ready(ready),
+                ..
+            },
+        ) = ws.sources.get(&key.source)
+        else {
+            return div()
+                .text_color(c.muted)
+                .child("Preview unavailable.")
+                .into_any_element();
         };
         let page = key.page;
         let page_count = ready.render.sizes.len();

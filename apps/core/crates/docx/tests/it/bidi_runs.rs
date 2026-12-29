@@ -115,7 +115,8 @@ fn reopening_then_resaving_preserves_text_and_directional_splits() {
 
 #[test]
 fn bidi_language_inference_respects_script_and_preserves_existing_language() {
-    let cases: &[(&str, bool, Option<&str>, Option<&str>, &[(bool, Option<&str>)])] = &[
+    type LanguageCase<'a> = (&'a str, bool, Option<&'a str>, Option<&'a str>, &'a [(bool, Option<&'a str>)]);
+    let cases: &[LanguageCase<'_>] = &[
         (
             "בטיסה (SK 305) הערב; לפרטים desk@example.org.",
             true,

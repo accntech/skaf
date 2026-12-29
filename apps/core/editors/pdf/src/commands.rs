@@ -1,5 +1,7 @@
 mod actions;
+mod document_tools;
 mod drafts;
+mod export_copy;
 mod navigation;
 mod open;
 mod prepare;
@@ -34,13 +36,7 @@ pub enum Pick {
     Attach,
 }
 
-/// Remaining work travels with the confirmation or save sheet. Cancelling
-/// either drops the plan without affecting a later close request.
-#[derive(Clone)]
-pub(crate) enum ClosePlan {
-    Quit,
-    Tabs(Vec<OpenDocument>),
-}
+pub(crate) type ClosePlan = desktop_shell::workspace::ClosePlan<OpenDocument>;
 
 #[derive(Clone)]
 pub enum Command {
@@ -103,6 +99,19 @@ pub enum Command {
     Split,
     StaticCopy,
     RevealOutput,
+    ExportWordCopy(&'static str),
+    ExportPdfOffice(skaf_pdf_engine::compare::OfficeFormat),
+    AccessibilityReport,
+    PdfaReport(skaf_pdf_engine::pdfa::Level),
+    ComparePdf,
+    CompareWord { combine: bool },
+    SignatureReport,
+    ChooseSigningIdentity,
+    RecognizePage,
+    MarkRedaction,
+    CreateRedactedCopy,
+    AuditRedactions,
+    ShowRecoveryFolder,
     Extract,
     Text,
     Layer(usize),
@@ -121,6 +130,36 @@ pub enum Command {
 }
 
 impl Command {
+    // The same IDs apply to tool buttons, native menus and the command palette.
+    // The editor still checks transient state, selection and revision locally.
+    fn pdf_tool_id(&self) -> Option<&'static str> {
+        use skaf_pdf_engine::compare::OfficeFormat;
+        Some(match self {
+            Self::Images => "export.image",
+            Self::Text => "export.text",
+            Self::Compress => "optimize.reduce",
+            Self::ExportPdfOffice(format) => match format {
+                OfficeFormat::Docx => "export.docx",
+                OfficeFormat::Pptx => "export.pptx",
+                OfficeFormat::Html | OfficeFormat::HtmlSimple => "export.html",
+                OfficeFormat::Rtf => "export.rtf",
+                OfficeFormat::Markdown => "export.markdown",
+            },
+            Self::AccessibilityReport => "a11y.check",
+            Self::PdfaReport(_) => "standards.pdfa",
+            Self::ComparePdf => "doc.compare",
+            Self::SignatureReport => "sign.validate",
+            Self::ChooseSigningIdentity => "sign.digital",
+            Self::RecognizePage => "ocr.recognize",
+            Self::MarkRedaction => "redact.mark",
+            Self::CreateRedactedCopy => "redact.apply",
+            Self::AuditRedactions => "redact.audit",
+            Self::Split => "page.split",
+            Self::Extract => "page.extract",
+            _ => return None,
+        })
+    }
+
     pub(super) fn follow_page_edit(&mut self, before: (DocId, u64), doc: &Document) {
         if let Self::EditComment(target) | Self::SetCommentLock(target) = self {
             target.follow_page_edit(before, doc);
@@ -131,7 +170,9 @@ impl Command {
 impl Editor {
     pub fn dispatch(&mut self, cmd: Command, window: &mut Window, cx: &mut Context<Self>) {
         // Reselecting the visible PDF must not finish drafts or reset the viewport.
-        if matches!(cmd, Command::Switch(id) if self.active == Some(id)) && !self.combine_open() {
+        if matches!(cmd, Command::Switch(id) if self.pdf_active() == Some(id))
+            && !self.combine_open()
+        {
             return;
         }
         if self.organizer.busy() {
@@ -196,8 +237,20 @@ impl Editor {
         self.focus_for_command(&cmd, window, cx);
         #[cfg(test)]
         self.observe_command_effect(&cmd);
-        if self.word_command(&cmd, window, cx)? {
+        if let Some(action) = cmd.docs_command()
+            && self.word_command(&action, window, cx)?
+        {
             return Ok(());
+        }
+        if let Some(id) = cmd.pdf_tool_id() {
+            use skaf_pdf_engine::commands;
+            let spec =
+                commands::command(id).with_context(|| format!("Unregistered PDF command {id}"))?;
+            anyhow::ensure!(
+                commands::is_enabled(spec, &self.workspace.primary.session, self.pdf_active()),
+                "The current PDF does not allow this action ({})",
+                spec.label
+            );
         }
         match cmd {
             Word(_) => (),
@@ -209,14 +262,14 @@ impl Editor {
                 doc.last_section.set_landscape(self.prefs.editing.landscape);
                 self.add_word(Default::default(), doc, window, cx);
             }
-            Alignment(_) => unreachable!("handled before PDF edits"),
+            Alignment(_) => return Ok(()),
             Home => self.go_home(cx),
             Recent(path) => self.enqueue(vec![path], window, cx),
             RemoveRecent(path) => self.remove_recent_path(&path)?,
             ClearRecent => {
                 self.prefs.clear_history();
-                self.missing_recents.clear();
-                self.recent_check = None;
+                self.files.missing_recents.clear();
+                self.files.recent_check = None;
                 self.prefs.persist()?;
             }
             New(FileFormat::Pdf) => self.show(
@@ -224,27 +277,16 @@ impl Editor {
                 window,
                 cx,
             ),
-            New(format) => self.message(
-                format!(
-                    "Skaf {} is coming soon. It will let you create and edit {}.",
-                    format.name(),
-                    format.file_description()
-                ),
-                cx,
-            ),
+            New(FileFormat::Sheets) => skaf_office_ui::new_workbook(cx)?,
+            New(FileFormat::Slides) => skaf_office_ui::new_presentation(cx)?,
             Switch(id) => self.switch(Some(id), cx),
             Close(id) => self.close_tabs(vec![OpenDocument::Pdf(id)], window, cx),
             CloseTabs(tabs) => self.close_tabs(tabs, window, cx),
             SaveTabAs(tab) => {
-                match tab {
-                    OpenDocument::Pdf(id) if self.session.get(id).is_some() => {
-                        self.switch(Some(id), cx)
-                    }
-                    OpenDocument::Word(id) if self.words.tabs.contains_key(&id) => {
-                        self.switch_word(id, cx)
-                    }
-                    _ => return Ok(()),
+                if self.tab_dirty(tab).is_none() {
+                    return Ok(());
                 }
+                self.activate_document(tab, cx);
                 self.dispatch(Save(true), window, cx);
             }
             Quit => self.ask_quit(window, cx),
@@ -294,13 +336,9 @@ impl Editor {
                     ZoomTo(scale) => super::Zoom::Scale(scale.clamp(0.12, 6.)),
                     _ => super::Zoom::Scale(1.),
                 };
-                if let Some(tab) = self.word_mut() {
-                    tab.set_zoom(zoom);
-                    return Ok(());
-                }
                 let id = self.id()?;
                 self.animate_zoom = matches!(zoom, super::Zoom::Scale(_)) && !self.grid;
-                self.tabs.view_mut(id).zoom = zoom;
+                self.workspace.primary.tabs.view_mut(id).zoom = zoom;
                 self.record_reading_position(cx);
                 if !self.continuous() && !self.animate_zoom {
                     self.canvas_scroll.set_offset(Point::default());
@@ -325,11 +363,12 @@ impl Editor {
             Match(back) => self.next_result(back, cx),
             SelectSearchResult { page, index } => {
                 if self
+                    .find_ui
                     .results
                     .get(index)
                     .is_some_and(|result| result.0 == page)
                 {
-                    self.result = index;
+                    self.find_ui.result = index;
                 }
                 self.goto(page, cx);
                 if compact {
@@ -345,8 +384,7 @@ impl Editor {
                     .as_ref()
                     .is_some_and(|d| matches!(d.form, Form::Close(ClosePlan::Quit)))
                 {
-                    self.quit_tabs = None;
-                    self.words.restored.clear();
+                    self.workspace.cancel_quit();
                 }
                 if self.dialog.is_none() && self.split_setup.take().is_some() {
                     window.focus(&self.focus, cx);
@@ -362,7 +400,7 @@ impl Editor {
                 let plan = plan.clone();
                 self.close_dialog(window, cx);
                 let quit = matches!(plan, ClosePlan::Quit);
-                if let Some(id) = self.words.active {
+                if let Some(id) = self.active_word() {
                     self.close_word(id, quit, cx);
                 } else {
                     self.close_after_confirmation(self.id()?, quit, cx);
@@ -424,6 +462,22 @@ impl Editor {
             Text => self.open_output(outputs::OutputKind::Text, window, cx)?,
             Split => self.open_split(window, cx)?,
             StaticCopy => self.open_output(outputs::OutputKind::StaticCopy, window, cx)?,
+            ExportWordCopy(format) => self.export_word_copy(format, window, cx)?,
+            ExportPdfOffice(format) => self.export_pdf_office(format, window, cx)?,
+            AccessibilityReport => self.pdf_report(None, window, cx)?,
+            PdfaReport(level) => self.pdf_report(Some(level), window, cx)?,
+            ComparePdf => self.compare_pdf(window, cx)?,
+            CompareWord { combine } => self.compare_word(combine, window, cx)?,
+            SignatureReport => self.pdf_signature_report(window, cx)?,
+            ChooseSigningIdentity => self.choose_signing_identity(window, cx)?,
+            RecognizePage => self.recognize_page(window, cx)?,
+            MarkRedaction => self.mark_selected_redaction(cx)?,
+            CreateRedactedCopy => self.redacted_copy(window, cx)?,
+            AuditRedactions => self.redaction_audit(window, cx)?,
+            ShowRecoveryFolder => match crate::settings::Recovery::folder() {
+                Ok(path) => cx.reveal_path(&path),
+                Err(error) => self.notice_error(error, cx),
+            },
             RevealOutput => {
                 if let Err(error) = self.reveal_output(cx) {
                     self.notice_error(error, cx);

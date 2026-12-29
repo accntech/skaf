@@ -48,7 +48,7 @@ fn pdf_and_docs_share_the_strip_above_the_canvas(cx: &mut TestAppContext) {
     click(&mut view, "pdf-document-close-1");
     view.update(|_, cx| {
         let e = editor.read(cx);
-        assert!(e.session.docs().is_empty());
+        assert!(e.workspace.primary.session.docs().is_empty());
         assert!(e.word().is_some());
     });
 }
@@ -150,7 +150,7 @@ fn overflow_menu_reveals_pdf_and_word_tabs_and_hides_when_they_fit(cx: &mut Test
     view.update(|_, cx| cx.set_reduce_motion(false));
     choose(&mut view, "up enter");
     assert_eq!(
-        view.update(|_, cx| editor.read(cx).words.active.unwrap().0),
+        view.update(|_, cx| editor.read(cx).active_word().unwrap().0),
         3
     );
     let strip = view.debug_bounds("document-strip").unwrap();
@@ -416,7 +416,7 @@ fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppC
         let e = editor.read(cx);
         assert!(e.grid && e.compact_navigation_open);
     });
-    let active = view.update(|_, cx| editor.read(cx).active.unwrap());
+    let active = view.update(|_, cx| editor.read(cx).pdf_active().unwrap());
     view.simulate_resize(size(px(600.), px(740.)));
     draw(&mut view);
     assert!(view.debug_bounds("left-drawer").is_some());
@@ -430,7 +430,7 @@ fn toolbar_routes_grid_navigation_and_respects_workspace_state(cx: &mut TestAppC
     view.simulate_keystrokes("escape");
     view.update(|w, cx| {
         let e = editor.read(cx);
-        assert_eq!(e.active, Some(active));
+        assert_eq!(e.pdf_active(), Some(active));
         assert!(!e.compact_navigation_open && e.grid && e.focus.is_focused(w));
     });
     view.simulate_resize(size(px(640.), px(760.)));
@@ -673,7 +673,7 @@ fn titlebar_document_search_switches_tabs_and_opens_recents(cx: &mut TestAppCont
     view.update(|w, cx| {
         let e = editor.read(cx);
         assert!(e.dialog.is_none() && e.focus.is_focused(w));
-        assert_eq!(e.session.docs().len(), 2);
+        assert_eq!(e.workspace.primary.session.docs().len(), 2);
         assert!(e.word().is_some());
     });
     click(&mut view, "titlebar-document");
@@ -765,8 +765,15 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
     let window = cx.open_window(size(px(1200.), px(700.)), |w, cx| {
         let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
         view.update(cx, |e, cx| {
-            let pdf = e.session.create_blank(612., 792., 1).unwrap();
+            let pdf = e
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
             let id = e
+                .workspace
+                .primary
                 .session
                 .open_new(format!("{}review.pdf", "Annual ".repeat(30)), pdf)
                 .unwrap();
@@ -893,7 +900,7 @@ fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
             .read(cx)
             .word()
             .unwrap()
-            .page_input
+            .page_input()
             .focus_handle(cx)
             .is_focused(w)
     }));

@@ -103,8 +103,8 @@ fn save_keeps_the_page_thumbnail_and_pending_ink_visible(cx: &mut TestAppContext
     let path = folder.path().join("Preview.pdf");
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let id = e.active.unwrap();
-            crate::document::save(&mut e.session, id, &path).unwrap();
+            let id = e.pdf_active().unwrap();
+            crate::document::save(&mut e.workspace.primary.session, id, &path).unwrap();
 
             let request = RenderRequest {
                 tag: e.preview.generation,

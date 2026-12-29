@@ -1,7 +1,7 @@
 # Skaf PDF engine
 
-The [desktop launcher](../../src), [PDF editor](../../editors/pdf) and
-[local automation](../../crates/automation) depend directly on `skaf-pdf-engine`.
+The [desktop launcher](../../app), [PDF editor](../../editors/pdf) and
+[local MCP server](../../mcp) depend directly on `skaf-pdf-engine`.
 The [standalone CLI](../../cli) builds independently. The [workspace manifest](../../Cargo.toml)
 selects the desktop backend and local dependency patches. Use
 `cargo tree --locked --workspace -i skaf-pdf-engine` to inspect the dependency graph.
@@ -14,13 +14,14 @@ Tesseract executable and `SKAF_SOFFICE` for LibreOffice. The OCR add-on manifest
 is named `skaf-ocr-model.txt`. Set `SKAF_SYSTEM_FONTS=0` to disable rendering
 with installed fonts. Set `SKAF_BUILD_LABEL` at compile time to label a build.
 
-Skaf Docs converts DOC and DOCX files to PDF locally, including in batch jobs
-and Combine. These conversions require no Microsoft Word or LibreOffice installation.
+Skaf Docs converts supported Word and OpenDocument text files to PDF locally,
+including in Combine. See the [Office format registry](../../crates/office-formats)
+and [converter](../../crates/create/src/office.rs) for the supported paths.
 
-Skaf uses its own markers for image crops, text frames, page wrappers and
-content locks. Clipboard transfers use the `urn:skaf:xfdf:1` namespace for
-private XFDF attributes. Earlier private markers and settings are no longer
-recognized. Opening a document leaves its existing content and author intact.
+Skaf uses private PDF markers for image crops, text frames, page wrappers and
+content locks. Some of those keys still use the inherited `PC` and `POX`
+prefixes so existing marked documents remain readable. Clipboard transfers use
+the `urn:skaf:xfdf:1` namespace for private XFDF attributes.
 
 ## Document lifecycle
 
@@ -57,8 +58,7 @@ recognized. Opening a document leaves its existing content and author intact.
 ## Trust and limits
 
 Embedded scripts start off in every session. Native XFA layout and data binding
-still work. A trusted caller may opt in with `Session::set_javascript(true)` or
-an automation step `{"tool":"js_enabled","args":{"enabled":true}}` before
+still work. A trusted caller may opt in with `Session::set_javascript(true)` before
 opening a file in that session. Scripts can affect subsequent documents in that
 session. Use trusted automation scripts and constrain their paths with `--root`.
 

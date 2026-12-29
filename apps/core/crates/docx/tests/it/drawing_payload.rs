@@ -53,6 +53,20 @@ fn cycle(document: &Document) -> Document {
 }
 
 #[test]
+fn a_picture_soft_edge_survives_docx_roundtrip() {
+    let mut document = Document::new();
+    let key = document.add_media(pixels(), "png");
+    let mut image = plane(key);
+    let InlineObject::Image { fx, .. } = &mut image else { panic!("expected picture") };
+    *fx = fx.with_soft_edge_emu(25400);
+    add(&mut document, image);
+
+    let reopened = cycle(&document);
+    let InlineObject::Image { fx, .. } = one(&reopened) else { panic!("expected picture") };
+    assert_eq!(fx.soft_edge_emu, Some(25400));
+}
+
+#[test]
 fn compound_line_round_trips_as_an_editable_drawing() {
     use document::connector::{LineCompound, ShapeExtra};
 
@@ -424,7 +438,7 @@ fn picture_group_canvas_keep_kind() {
                 ch_w: 64.,
                 ch_h: 30.,
                 float: Default::default(),
-                children: vec![GroupChild { x: 8., y: 2., obj: picture }],
+                children: vec![GroupChild { link: None, x: 8., y: 2., obj: picture }],
                 canvas: canvas.then(CanvasStyle::default),
             }
         } else {

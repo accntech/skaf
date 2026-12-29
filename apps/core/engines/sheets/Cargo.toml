@@ -1,0 +1,20 @@
+[package]
+name = "skaf-sheets-engine"
+description = "Headless workbook inspection and editing for Skaf Sheets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+formats.workspace = true
+opc = { version = "0.1.0", path = "../../crates/opc" }
+thiserror.workspace = true
+xml-tree = { version = "0.1.0", path = "../../crates/xml-tree" }
+
+[dev-dependencies]
+archive = { path = "../../crates/archive" }

@@ -22,10 +22,7 @@ use crate::{DocError, Result};
 mod float;
 mod inline_kinds;
 mod inline_object;
-#[cfg(not(feature = "reader-schema"))]
 mod run;
-#[cfg(feature = "reader-schema")]
-use document::para as run;
 
 pub use self::{
     float::{

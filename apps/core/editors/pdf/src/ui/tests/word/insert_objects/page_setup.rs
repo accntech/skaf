@@ -8,9 +8,9 @@ fn page_setup_preserves_orientation_and_edits_measured_margins(cx: &mut TestAppC
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
             editor
-                .word_mut()
+                .test_word_mut()
                 .unwrap()
-                .session
+                .session_mut()
                 .run("file.options", &json!({"units":"centimeters"}))
                 .unwrap();
             editor.dispatch(Command::Word(Action::Panel(DocsPanel::Layout)), w, cx);
@@ -18,7 +18,7 @@ fn page_setup_preserves_orientation_and_edits_measured_margins(cx: &mut TestAppC
     });
     let section = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let doc = &editor.read(cx).word().unwrap().session().doc;
             doc.sections()[0].1.clone()
         })
     };
@@ -111,12 +111,12 @@ fn page_setup_long_bond_and_custom_dimensions_are_undoable(cx: &mut TestAppConte
     draw(&mut view);
     let size = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let section = &editor.read(cx).word().unwrap().session.doc.last_section;
+            let section = &editor.read(cx).word().unwrap().session().doc.last_section;
             (section.page_w, section.page_h, section.landscape)
         })
     };
     let reopened_size = |view: &mut VisualTestContext| {
-        let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone());
+        let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session().doc.clone());
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sizes.docx");
         Storage::default().save(&file, &doc, true).unwrap();
@@ -160,7 +160,7 @@ fn page_setup_scope_and_mirrored_preview(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run("layout.break", &json!({"kind":"nextPage"}))
                 .unwrap();
@@ -172,7 +172,7 @@ fn page_setup_scope_and_mirrored_preview(cx: &mut TestAppContext) {
     choose_page_option(&mut view, "word-layout-scope", "down down enter");
     click(&mut view, "word-layout-landscape");
     view.update(|_, cx| {
-        let sections = editor.read(cx).word().unwrap().session.doc.sections();
+        let sections = editor.read(cx).word().unwrap().session().doc.sections();
         assert_eq!(sections.len(), 2);
         assert!(sections.iter().all(|(_, s)| s.landscape));
     });
@@ -187,7 +187,7 @@ fn page_setup_changes_the_viewed_page_orientation_and_size(cx: &mut TestAppConte
     let (editor, mut view) = open(cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             for command in ["insert.pageBreak", "insert.pageBreak"] {
                 session.run(command, &json!({})).unwrap();
                 session
@@ -196,7 +196,7 @@ fn page_setup_changes_the_viewed_page_orientation_and_size(cx: &mut TestAppConte
             }
             editor.dispatch(Command::Word(Action::Panel(DocsPanel::Layout)), w, cx);
             // Scrolling changes the visible page without moving the caret.
-            editor.word_mut().unwrap().view.page = 1;
+            editor.test_word_mut().unwrap().viewport_mut().view.page = 1;
         });
     });
     draw(&mut view);
@@ -205,9 +205,9 @@ fn page_setup_changes_the_viewed_page_orientation_and_size(cx: &mut TestAppConte
     choose_page_option(&mut view, "word-layout-size", "down down down enter");
     view.update(|_, cx| {
         editor.update(cx, |editor, _| {
-            let tab = editor.word_mut().unwrap();
-            let pages = tab.session.layout();
-            assert_eq!(tab.view.page, 1);
+            let tab = editor.test_word_mut().unwrap();
+            let pages = tab.session_mut().layout();
+            assert_eq!(tab.viewport().view.page, 1);
             assert_eq!(
                 pages
                     .pages
@@ -225,7 +225,7 @@ fn page_setup_columns_use_the_section_scope_and_save_custom_widths(cx: &mut Test
     let (editor, mut view) = open(cx);
     view.update(|w, cx| {
         editor.update(cx, |editor, cx| {
-            let session = &mut editor.word_mut().unwrap().session;
+            let session = editor.test_word_mut().unwrap().session_mut();
             session
                 .run(
                     "text.insert",
@@ -247,7 +247,7 @@ fn page_setup_columns_use_the_section_scope_and_save_custom_widths(cx: &mut Test
     );
     let columns = |view: &mut VisualTestContext| {
         view.update(|_, cx| {
-            let doc = &editor.read(cx).word().unwrap().session.doc;
+            let doc = &editor.read(cx).word().unwrap().session().doc;
             assert_eq!(doc.sections().len(), 1);
             doc.last_section.columns.clone()
         })
@@ -276,7 +276,7 @@ fn page_setup_columns_use_the_section_scope_and_save_custom_widths(cx: &mut Test
     let custom = columns(&mut view);
     assert_eq!(custom.widths[0], (100., left.widths[0].1));
     assert!(custom.separator);
-    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session.doc.clone());
+    let doc = view.update(|_, cx| editor.read(cx).word().unwrap().session().doc.clone());
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("columns.docx");
     Storage::default().save(&file, &doc, true).unwrap();

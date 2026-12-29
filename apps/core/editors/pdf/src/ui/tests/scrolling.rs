@@ -178,8 +178,18 @@ fn sidebar_follows_document_scrolling_until_scrolled_manually(cx: &mut TestAppCo
     let window = cx.open_window(size(px(1050.), px(640.)), |w, cx| {
         let view = cx.new(|cx| {
             let mut editor = Editor::new(vec![], Preferences::default(), w, cx);
-            let pdf = editor.session.create_blank(300., 400., 12).unwrap();
-            let id = editor.session.open_new("Scrolling.pdf", pdf).unwrap();
+            let pdf = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 12)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Scrolling.pdf", pdf)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
         });
@@ -257,8 +267,18 @@ fn sidebar_and_organizer_wheels_ease_independently_and_yield_to_direct_input(
     let window = cx.open_window(size(px(1050.), px(560.)), |w, cx| {
         let view = cx.new(|cx| {
             let mut editor = Editor::new(vec![], single_page_preferences(), w, cx);
-            let pdf = editor.session.create_blank(300., 400., 30).unwrap();
-            let id = editor.session.open_new("Page lists.pdf", pdf).unwrap();
+            let pdf = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(300., 400., 30)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Page lists.pdf", pdf)
+                .unwrap();
             editor.switch(Some(id), cx);
             for index in 0..20 {
                 editor

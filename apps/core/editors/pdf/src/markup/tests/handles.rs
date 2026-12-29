@@ -17,8 +17,18 @@ fn pencil_handles_turn_and_resize_the_strokes_on_a_rotated_page(cx: &mut TestApp
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 400., 1).unwrap();
-            let id = e.session.open_new("Pencil.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Pencil.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.dispatch(Command::Rotate(90), w, cx);
             let strokes = vec![
@@ -120,12 +130,14 @@ fn pencil_handles_turn_and_resize_the_strokes_on_a_rotated_page(cx: &mut TestApp
                 [original.size[0] + 20_f64.hypot(20.), original.size[1]],
             );
             assert!(!e.markup.draft_changed(cx));
-            let bytes = e.session.save_bytes(id).unwrap();
+            let bytes = e.workspace.primary.session.save_bytes(id).unwrap();
             let saved = e
+                .workspace
+                .primary
                 .session
                 .open("Saved pencil.pdf", None, bytes, None)
                 .unwrap();
-            let doc = e.session.get(saved).unwrap();
+            let doc = e.workspace.primary.session.get(saved).unwrap();
             let info = &doc.info.pages[0];
             let selected = Frame::for_comment(doc, &doc.info.annotations[0]).unwrap();
             assert_eq!(selected.symbol, Some(wide));
@@ -167,8 +179,18 @@ fn delete_key_removes_the_selected_rectangle_and_undo_restores_it(cx: &mut TestA
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 400., 1).unwrap();
-            let id = e.session.open_new("Rectangles.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Rectangles.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             for (label, rect) in [
                 ("Selected", [50., 250., 225., 350.]),
@@ -208,7 +230,7 @@ fn delete_key_removes_the_selected_rectangle_and_undo_restores_it(cx: &mut TestA
             assert_eq!(annotations[0].contents.as_deref(), Some("Neighbor"));
             assert!(e.markup.movement.selected.is_none());
             assert!(e.dialog.is_none());
-            assert!(matches!(e.notice_action, Some(Command::Undo)));
+            assert!(matches!(e.notices.notice_action, Some(Command::Undo)));
         });
 
         view.simulate_keystrokes(undo);
@@ -241,8 +263,18 @@ fn rectangle_corner_handles_follow_rotation_and_commit_only_on_release(cx: &mut 
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |e, cx| {
-            let bytes = e.session.create_blank(400., 400., 1).unwrap();
-            let id = e.session.open_new("Corners.pdf", bytes).unwrap();
+            let bytes = e
+                .workspace
+                .primary
+                .session
+                .create_blank(400., 400., 1)
+                .unwrap();
+            let id = e
+                .workspace
+                .primary
+                .session
+                .open_new("Corners.pdf", bytes)
+                .unwrap();
             e.switch(Some(id), cx);
             e.annotate(
                 Shape::Rectangle {

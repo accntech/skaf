@@ -35,7 +35,7 @@ impl Editor {
         widget: usize,
         cx: &Context<Self>,
     ) -> impl IntoElement + use<> {
-        let selected = self.studio.selected.expect("selected field");
+        let selected = self.studio.selected.map(|target| target.field);
         let PageFields { rows, groups } = self.page_fields(doc);
         let radio = field.kind == FormFieldKind::Radio;
         let (symbol, kind) = describe(field);
@@ -47,7 +47,7 @@ impl Editor {
             .enumerate()
             .map(|(pos, (index, i))| {
                 let f = &doc.form[index];
-                let current = index == selected.field && (radio || widget == i);
+                let current = selected == Some(index) && (radio || widget == i);
                 if current {
                     position = pos + 1;
                 }

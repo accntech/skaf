@@ -1,8 +1,7 @@
 //! Automation capabilities for document commands.
 //!
-//! Reads authorize the target. Writes also authorize the directory entry
-//! because publishing a save can replace a link. The host must control the
-//! directory tree during use. A path check cannot lock the containing folders.
+//! Path checks enforce the command policy. Native reads and publication use
+//! the directory handles captured with the grant, even if the path is replaced.
 use std::{
     cell::RefCell,
     ffi::OsStr,
@@ -30,6 +29,8 @@ impl Access {
 #[derive(Debug)]
 struct Directory {
     physical: PathBuf,
+    #[cfg(not(target_arch = "wasm32"))]
+    root: confined_files::Root,
     #[cfg(windows)]
     display: PathBuf,
 }
@@ -53,6 +54,8 @@ impl Directory {
             }
         };
         Ok(Self {
+            #[cfg(not(target_arch = "wasm32"))]
+            root: confined_files::Root::open(&physical)?,
             physical,
             #[cfg(windows)]
             display,
@@ -99,6 +102,18 @@ impl AutomationRoots {
     }
 
     pub fn check(&self, path: &str, access: Access) -> Result<(), String> {
+        self.resolve(path, access).map(drop)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn binding(&self, path: &Path, access: Access) -> Result<(&confined_files::Root, PathBuf), String> {
+        let raw = path.to_str().ok_or("automation path rejected: invalid filename encoding")?;
+        let (base, target) = self.resolve(raw, access)?;
+        let relative = target.strip_prefix(&base.physical).map_err(|_| "automation path rejected: outside root")?;
+        Ok((&base.root, if relative.as_os_str().is_empty() { PathBuf::from(".") } else { relative.to_owned() }))
+    }
+
+    fn resolve(&self, path: &str, access: Access) -> Result<(&Directory, PathBuf), String> {
         let kind = access.label();
         let grant = match access {
             Access::Write => &self.destination,
@@ -110,7 +125,7 @@ impl AutomationRoots {
         if target.starts_with(&base.physical)
             && (access == Access::Read || publication_path(&absolute, path, |p| p.canonicalize())?.starts_with(&base.physical))
         {
-            return Ok(());
+            return Ok((base, target));
         }
         Err(format!("automation path rejected: outside the {kind} root {}: {path}", base.visible().display()))
     }
@@ -196,7 +211,10 @@ fn absolute_name(name: &str) -> Result<PathBuf, String> {
     }
     if cfg!(windows)
         && Path::new(name).components().any(|part| match part {
-            Component::Normal(word) => is_device_name(&word.to_string_lossy()),
+            Component::Normal(word) => {
+                let name = word.to_string_lossy();
+                is_device_name(&name) || name.contains(':') || name.ends_with([' ', '.'])
+            }
             _ => false,
         })
     {
@@ -423,8 +441,10 @@ mod tests {
         fn check_target_and_publication_location_independently() {
             let a = Area::setup();
             if let Err(e) = link(&a.at("other/a"), &a.at("source/leak")) {
-                assert!(cfg!(windows), "symlink error {e}");
-                return;
+                if cfg!(windows) {
+                    return;
+                }
+                panic!("symlink error {e}");
             }
             assert!(a.ask(Access::Read, "source/leak").is_err());
             for (target, entry) in [

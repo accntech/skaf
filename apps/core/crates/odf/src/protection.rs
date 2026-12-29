@@ -17,8 +17,12 @@ use std::{
     collections::HashMap,
     io::{Read, Write},
 };
+use subtle::ConstantTimeEq;
 use xml_tree::{El, Local, Node};
 use zeroize::{Zeroize, Zeroizing};
+
+mod modern;
+pub use modern::encrypt_modern;
 
 type Result<T> = std::result::Result<T, CryptError>;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -41,7 +45,10 @@ fn manifest(pkg: &Package<'_>) -> Result<El> {
     xml_tree::parse(&xml).map_err(unsupported)
 }
 pub fn is_encrypted(bytes: &[u8]) -> bool {
-    Package::open(bytes).ok().and_then(|pkg| manifest(&pkg).ok()).is_some_and(|m| m.find(Local("encryption-data")).is_some())
+    Package::open(bytes).is_ok_and(|pkg| pkg.contains(modern::PAYLOAD) || manifest(&pkg).is_ok_and(|m| m.find(Local("encryption-data")).is_some()))
+}
+pub fn is_modern_encrypted(bytes: &[u8]) -> bool {
+    Package::open(bytes).is_ok_and(|package| package.contains(modern::PAYLOAD))
 }
 fn prefix(data: &[u8]) -> &[u8] {
     &data[..data.len().min(1024)]
@@ -146,7 +153,7 @@ fn unseal(mut data: Vec<u8>, node: &El, password: &str, remaining: &mut u64, lim
         "SHA1/1K" | "urn:oasis:names:tc:opendocument:xmlns:manifest:1.0#sha1-1k" => Sha1::digest(prefix(deflated)).to_vec(),
         _ => return Err(unsupported("Unsupported OpenDocument checksum")),
     };
-    if check != bytes(node, "checksum")? {
+    if !bool::from(check.as_slice().ct_eq(&bytes(node, "checksum")?)) {
         return Err(CryptError::WrongPassword);
     }
     let mut result = Vec::new();
@@ -165,6 +172,12 @@ pub fn decrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>> {
 }
 fn process(bytes: &[u8], password: &str, protect: bool) -> Result<Vec<u8>> {
     let pkg = Package::open(bytes).map_err(unsupported)?;
+    if pkg.contains(modern::PAYLOAD) {
+        if protect {
+            return Err(unsupported("OpenDocument is already encrypted"));
+        }
+        return modern::decrypt(&pkg, password);
+    }
     let mut root = manifest(&pkg)?;
     if protect && root.find(Local("encryption-data")).is_some() {
         return Err(unsupported("OpenDocument is already encrypted"));

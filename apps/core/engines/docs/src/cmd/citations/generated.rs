@@ -475,7 +475,7 @@ mod tests {
         assert!(begin <= end);
         // Insert right to left so byte positions still refer to the imported text.
         add_object(session, end.0, end.1, InlineObject::FieldEnd);
-        let open = InlineObject::FieldStart { instr: instr.to_owned(), locked: false, dirty: false };
+        let open = InlineObject::FieldStart { form: String::new(), instr: instr.to_owned(), locked: false, dirty: false };
         add_object(session, begin.0, begin.1, open);
     }
 

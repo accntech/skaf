@@ -67,7 +67,7 @@ fn combine_preview_holds_the_painted_page_during_rapid_turns(cx: &mut TestAppCon
                 1 => &[1, 2, 0],
                 2 => &[2, 3, 1],
                 3 => &[3, 2],
-                _ => unreachable!(),
+                _ => panic!("Expected a preview page"),
             };
             assert!(
                 ws.detail_preview_keys()

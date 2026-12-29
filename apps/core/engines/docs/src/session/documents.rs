@@ -57,6 +57,7 @@ pub struct DocState {
     pub(super) disk_stamp: Option<crate::io::FileStamp>,
     pub(super) file_name: Option<String>,
     pub(super) password: Option<crate::io::Password>,
+    pub(super) modern_odf_encryption: bool,
     pub(super) password_rev: u64,
     pub(super) ime_body_epoch: u64,
     #[cfg(not(target_arch = "wasm32"))]
@@ -116,6 +117,7 @@ impl DocState {
             disk_stamp: Default::default(),
             file_name: Default::default(),
             password: Default::default(),
+            modern_odf_encryption: false,
             password_rev: Default::default(),
             ime_body_epoch: Default::default(),
             #[cfg(not(target_arch = "wasm32"))]
@@ -264,6 +266,7 @@ impl Session {
             disk_stamp,
             file_name,
             password,
+            modern_odf_encryption,
             password_rev,
             ime_body_epoch,
             #[cfg(not(target_arch = "wasm32"))]

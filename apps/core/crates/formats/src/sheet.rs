@@ -26,7 +26,8 @@ const MAX_OUTPUT_CELLS: usize = 2_000_000;
 const MAX_OUTPUT_TEXT_BYTES: usize = 64 << 20;
 const PART_BYTES: u64 = 128 << 20;
 const BOOK_BYTES: u64 = 256 << 20;
-type Content = (Vec<String>, Vec<Vec<String>>);
+pub type NumberedRows = BTreeMap<u32, Vec<String>>;
+type Content = (Vec<String>, NumberedRows);
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 pub enum Kind {
@@ -93,11 +94,7 @@ struct Archive<'a> {
 
 impl<'a> Archive<'a> {
     fn open(bytes: &'a [u8]) -> Result<Self, String> {
-        document::zip_guard::check(bytes, 65_536)?;
-        let package = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
-        if package.len() > 65_536 {
-            return Err("Too many parts in workbook".into());
-        }
+        let package = archive::open_zip(bytes, 65_536).map_err(|e| e.to_string())?;
         let mut names = HashMap::with_capacity(package.len());
         let mut budget = 8usize << 20;
         for (i, name) in package.file_names().enumerate() {
@@ -146,7 +143,12 @@ fn load(bytes: &[u8], choice: Option<Pick<'_>>) -> Result<Content, String> {
 pub fn sheet_names(bytes: &[u8]) -> Result<Vec<String>, String> {
     load(bytes, None).map(|(tabs, _)| tabs)
 }
-pub fn read_rows(bytes: &[u8], pick: Pick<'_>) -> Result<Content, String> {
+pub fn read_rows(bytes: &[u8], pick: Pick<'_>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+    read_numbered_rows(bytes, pick).map(|(names, rows)| (names, rows.into_values().collect()))
+}
+
+/// Populated rows keyed by zero-based source row, preserving sparse positions.
+pub fn read_numbered_rows(bytes: &[u8], pick: Pick<'_>) -> Result<Content, String> {
     load(bytes, Some(pick))
 }
 
@@ -226,9 +228,6 @@ impl SparseRows {
         line[i] = value;
         self.bytes = live;
         Ok(())
-    }
-    fn into_rows(self) -> Vec<Vec<String>> {
-        self.data.into_values().collect()
     }
 }
 

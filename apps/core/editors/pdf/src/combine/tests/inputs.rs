@@ -161,7 +161,7 @@ fn unsupported_formats_show_extensions_and_stay_out_of_the_merge(cx: &mut TestAp
             assert!(!ws.can_combine());
             ws.options.skip_unavailable = true;
             assert!(ws.can_combine());
-            let plan = ws.merge_plan();
+            let plan = ws.merge_plan().unwrap();
             assert_eq!(plan.skipped, files.len());
             assert_eq!(plan.inputs.len(), 1);
         });
@@ -202,7 +202,7 @@ fn combine_workspace_queues_word_files_selected_in_add_files(cx: &mut TestAppCon
     let plan = view.update(|_, cx| {
         let ws = editor.read(cx).combine.as_ref().unwrap();
         assert_eq!([ws.items[0].source, ws.items[1].source], [1, 0]);
-        ws.merge_plan()
+        ws.merge_plan().unwrap()
     });
 
     let mut session = document::session();

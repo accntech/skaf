@@ -203,6 +203,7 @@ pub(crate) fn pdf_options(settings: &ExportOptions) -> PdfOptions {
         comments: settings.comments && settings.markup,
         revisions: settings.revisions.clone(),
         include_markup: settings.markup,
+        word_line_metrics: settings.word_line_metrics,
         ..PdfOptions::default()
     }
 }

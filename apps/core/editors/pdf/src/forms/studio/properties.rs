@@ -62,7 +62,7 @@ impl Editor {
         let (field, _) = self.studio_editable()?;
         let look = self
             .doc()
-            .unwrap()
+            .context("The document was closed.")?
             .field_look(&field.name)
             .context("Appearance unavailable.")?;
         let mut patch = FieldLookPatch::default();
@@ -186,37 +186,39 @@ impl Editor {
                         .iter()
                         .enumerate()
                         .filter(|(_, option)| option.page == Some(self.page()) && !option.hidden)
-                        .map(|(widget, _)| {
-                            let field = self.studio.selected.unwrap().field;
+                        .filter_map(|(widget, _)| {
+                            let field = self.studio.selected?.field;
                             let label = f
                                 .export_of(widget)
                                 .map(str::to_owned)
                                 .unwrap_or_else(|| format!("Option {}", widget + 1));
-                            inspector::panel_control(
-                                ("studio-radio-option", widget),
-                                label.clone(),
-                                widget == i,
-                                c,
-                                cx,
-                                move |e, w, cx| {
-                                    e.dispatch(
-                                        Command::Studio(Action::Select(field, widget)),
-                                        w,
-                                        cx,
-                                    )
-                                },
+                            Some(
+                                inspector::panel_control(
+                                    ("studio-radio-option", widget),
+                                    label.clone(),
+                                    widget == i,
+                                    c,
+                                    cx,
+                                    move |e, w, cx| {
+                                        e.dispatch(
+                                            Command::Studio(Action::Select(field, widget)),
+                                            w,
+                                            cx,
+                                        )
+                                    },
+                                )
+                                .without_pressed_fill()
+                                .aria_selected(widget == i)
+                                .text_size(px(13.))
+                                .reveal_on_focus(&self.studio.scroll)
+                                .h(px(32.))
+                                .w_full()
+                                .min_w_0()
+                                .px(px(8.))
+                                .gap(px(8.))
+                                .child(icon(if widget == i { "circle-dot" } else { "circle" }, 14.))
+                                .child(div().truncate().child(label)),
                             )
-                            .without_pressed_fill()
-                            .aria_selected(widget == i)
-                            .text_size(px(13.))
-                            .reveal_on_focus(&self.studio.scroll)
-                            .h(px(32.))
-                            .w_full()
-                            .min_w_0()
-                            .px(px(8.))
-                            .gap(px(8.))
-                            .child(icon(if widget == i { "circle-dot" } else { "circle" }, 14.))
-                            .child(div().truncate().child(label))
                         }),
                 )
                 .child(
@@ -246,7 +248,7 @@ impl Editor {
                 });
             block = block.child(property_block("Radio options", "circle-dot", options, c));
         }
-        let doc = self.doc().unwrap();
+        let Some(doc) = self.doc() else { return block };
         let number = |measure: Measure| {
             let id = match measure {
                 Measure::Left => "studio-left",

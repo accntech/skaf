@@ -2,8 +2,8 @@ use super::*;
 
 impl Editor {
     pub(super) fn clear_notice(&mut self) {
-        self.toast = None;
-        self.notice_action = None;
+        self.notices.toast = None;
+        self.notices.notice_action = None;
     }
 
     pub(super) fn warn_draft(&mut self, cx: &mut Context<Self>) {
@@ -21,20 +21,20 @@ impl Editor {
 impl Editor {
     pub(super) fn message_with_undo(&mut self, message: &'static str, cx: &mut Context<Self>) {
         self.message(message, cx);
-        self.notice_action = Some(Command::Undo);
+        self.notices.notice_action = Some(Command::Undo);
     }
 
     pub(super) fn message(&mut self, msg: impl Into<String>, cx: &mut Context<Self>) {
-        self.ticket += 1;
-        self.notice_action = None;
-        let ticket = self.ticket;
-        self.toast = Some((ticket, msg.into()));
+        self.notices.ticket += 1;
+        self.notices.notice_action = None;
+        let ticket = self.notices.ticket;
+        self.notices.toast = Some((ticket, msg.into()));
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(std::time::Duration::from_secs(4))
                 .await;
             let _ = this.update(cx, |this, cx| {
-                if this.toast.as_ref().is_some_and(|t| t.0 == ticket) {
+                if this.notices.toast.as_ref().is_some_and(|t| t.0 == ticket) {
                     this.clear_notice();
                     cx.notify();
                 }
@@ -68,32 +68,6 @@ impl Editor {
             self.message(message, cx);
         }
     }
-
-    pub(super) fn word_error(&mut self, error: skaf_docs::CmdError, cx: &mut Context<Self>) {
-        self.notice_error(word_error_message(error), cx);
-    }
-}
-
-fn word_error_message(error: skaf_docs::CmdError) -> String {
-    let message = match error {
-        skaf_docs::CmdError::Failed(message) | skaf_docs::CmdError::Params(message) => message,
-        skaf_docs::CmdError::ClipboardEmpty => return "The clipboard is empty.".into(),
-        skaf_docs::CmdError::Disabled(message) => strip_command_prefix(message),
-        skaf_docs::CmdError::Unknown(id) => return format!("Unknown action `{id}`."),
-    };
-    sentence_case(message)
-}
-
-fn strip_command_prefix(message: String) -> String {
-    if let Some((prefix, rest)) = message.split_once(": ")
-        && prefix.contains('.')
-        && prefix
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
-    {
-        return rest.to_owned();
-    }
-    message
 }
 
 fn sentence_case(mut message: String) -> String {
@@ -117,7 +91,7 @@ fn recovery(reason: String) -> String {
         "read-only file system",
         "operation not permitted",
     ]) {
-        "Check access in Finder or choose another folder."
+        "Check the file permissions or choose another folder."
     } else if matches(&["no space left", "disk full"]) {
         "Free up space or choose another drive."
     } else if matches(&[
@@ -141,7 +115,6 @@ fn recovery(reason: String) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::word_error_message;
     use crate::{Command, Editor, Form, Preferences, Root, Tool};
     use gpui::{AppContext as _, Context, TestAppContext, Window, px, size};
 
@@ -164,7 +137,10 @@ mod tests {
                         e.dispatch(cmd, w, cx);
                         assert!(e.dialog.is_none());
                         assert_eq!(
-                            e.toast.as_ref().map(|(_, message)| message.as_str()),
+                            e.notices
+                                .toast
+                                .as_ref()
+                                .map(|(_, message)| message.as_str()),
                             Some(text)
                         );
                     };
@@ -176,8 +152,18 @@ mod tests {
                     cx,
                 );
 
-                let pdf = e.session.create_blank(612., 792., 1).unwrap();
-                let id = e.session.open("Test.pdf", None, pdf, None).unwrap();
+                let pdf = e
+                    .workspace
+                    .primary
+                    .session
+                    .create_blank(612., 792., 1)
+                    .unwrap();
+                let id = e
+                    .workspace
+                    .primary
+                    .session
+                    .open("Test.pdf", None, pdf, None)
+                    .unwrap();
                 e.switch(Some(id), cx);
                 for (cmd, text) in [
                     (Command::Delete, "Keep at least one page in the document."),
@@ -194,7 +180,7 @@ mod tests {
                     check(e, cmd, text, w, cx);
                 }
                 assert_eq!(e.count(), 1);
-                e.last_output = Some(folder.path().join("Removed.pdf"));
+                e.notices.last_output = Some(folder.path().join("Removed.pdf"));
                 check(
                     e,
                     Command::RevealOutput,
@@ -204,25 +190,5 @@ mod tests {
                 );
             });
         });
-    }
-
-    #[test]
-    fn word_error_messages_omit_internal_prefixes() {
-        assert_eq!(
-            word_error_message(skaf_docs::CmdError::Params(
-                "This page number is part of a complex header or footer.".into()
-            )),
-            "This page number is part of a complex header or footer."
-        );
-        assert_eq!(
-            word_error_message(skaf_docs::CmdError::Disabled(
-                "edit.spike: nothing is selected".into()
-            )),
-            "Nothing is selected"
-        );
-        assert_eq!(
-            word_error_message(skaf_docs::CmdError::ClipboardEmpty),
-            "The clipboard is empty."
-        );
     }
 }

@@ -8,11 +8,11 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if pinned {
-            self.document_strip.pinned.insert(tab);
+            self.workspace.strip.pinned.insert(tab);
         } else {
-            self.document_strip.pinned.remove(&tab);
+            self.workspace.strip.pinned.remove(&tab);
         }
-        self.document_strip.last_layout = None;
+        self.workspace.strip.last_layout = None;
         cx.notify();
         if let Some(path) = tab.path(self).map(PathBuf::from)
             && self.prefs.remember_recent
@@ -34,7 +34,7 @@ impl Editor {
                 .path(self)
                 .is_some_and(|path| self.prefs.pinned_tabs.iter().any(|p| p == path))
         {
-            self.document_strip.pinned.insert(tab);
+            self.workspace.strip.pinned.insert(tab);
         }
     }
 
@@ -45,7 +45,7 @@ impl Editor {
         path: &Path,
     ) {
         // Keep a pin with the document through its first save or a change of name.
-        if self.document_strip.pinned.contains(&tab) && self.prefs.remember_recent {
+        if self.workspace.strip.pinned.contains(&tab) && self.prefs.remember_recent {
             self.prefs
                 .pinned_tabs
                 .retain(|p| Some(p) != previous.as_ref() && p != path);
@@ -56,8 +56,8 @@ impl Editor {
 
     pub(crate) fn remove_tab_pin(&mut self, tab: OpenDocument, quit: bool, cx: &mut Context<Self>) {
         if quit {
-            self.document_strip.pinned.remove(&tab);
-        } else if self.document_strip.pinned.contains(&tab) {
+            self.workspace.strip.pinned.remove(&tab);
+        } else if self.workspace.strip.pinned.contains(&tab) {
             self.set_tab_pinned(tab, false, cx);
         }
     }
@@ -80,50 +80,39 @@ impl Editor {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        // Close from the right, stopping at each document that needs a decision.
-        while let Some(tab) = tabs.pop() {
-            match tab {
-                OpenDocument::Pdf(id) => {
-                    let Some(doc) = self.session.get(id) else {
-                        continue;
-                    };
-                    if !doc.dirty {
-                        self.close_tab(id, false, cx);
-                        continue;
-                    }
-                    self.switch(Some(id), cx);
-                }
-                OpenDocument::Word(id) => {
-                    let Some(word) = self.words.tabs.get(&id) else {
-                        continue;
-                    };
-                    if !word.needs_save() {
-                        self.close_word(id, false, cx);
-                        continue;
-                    }
-                    self.switch_word(id, cx);
+        use desktop_shell::workspace::{CloseStep, next_close};
+        while let Some(step) = next_close(&mut tabs, |&tab| self.tab_dirty(tab)) {
+            match step {
+                CloseStep::Close(OpenDocument::Pdf(id)) => self.close_tab(id, false, cx),
+                CloseStep::Close(OpenDocument::Word(id)) => self.close_word(id, false, cx),
+                CloseStep::Confirm(tab) => {
+                    self.activate_document(tab, cx);
+                    self.show(Form::Close(ClosePlan::Tabs(tabs)), w, cx);
+                    return;
                 }
             }
-            self.show(Form::Close(ClosePlan::Tabs(tabs)), w, cx);
-            break;
         }
     }
 
     fn close_tab(&mut self, id: DocId, quit: bool, cx: &mut Context<Self>) {
-        let closing = self.active == Some(id);
+        let closing = self.pdf_active() == Some(id);
         self.remove_tab_pin(OpenDocument::Pdf(id), quit, cx);
-        self.recovery.remove(id);
-        self.session.close(id);
+        self.recovery.remove(OpenDocument::Pdf(id));
+        self.workspace.primary.session.close(id);
         self.studio_drafts.retain(|(doc, _), _| *doc != id);
-        self.tabs.remove(&id);
+        self.workspace.primary.tabs.remove(&id);
         self.tab_previews.remove(id);
         if closing {
-            if self.session.docs().is_empty()
-                && let Some(id) = self.words.tabs.keys().next_back().copied()
+            let last_word = self.workspace.secondary.ids().next_back();
+            if self.workspace.primary.session.docs().is_empty()
+                && let Some(id) = last_word
             {
                 self.switch_word(id, cx);
             } else {
-                self.switch(self.session.docs().last().map(|d| d.id), cx);
+                self.switch(
+                    self.workspace.primary.session.docs().last().map(|d| d.id),
+                    cx,
+                );
             }
         }
     }
@@ -134,16 +123,10 @@ impl Editor {
         quit: bool,
         cx: &mut Context<Self>,
     ) {
-        // Keep the on-disk copy eligible for restoration while closing edited tabs.
-        if quit
-            && let Some(tabs) = &mut self.quit_tabs
-            && let Some((_, path)) = tabs.iter_mut().find(|(tab, _)| *tab == id)
-        {
-            *path = self
-                .session
-                .get(id)
-                .and_then(|doc| doc.path.as_deref())
-                .map(PathBuf::from);
+        if quit {
+            let tab = OpenDocument::Pdf(id);
+            let path = tab.path(self).map(Path::to_owned);
+            self.workspace.remember_closed(tab, path);
         }
         self.close_tab(id, quit, cx);
     }
@@ -152,68 +135,42 @@ impl Editor {
         if !self.prefs.remember_recent {
             return Vec::new();
         }
-        let mut paths = Vec::new();
-        let mut include = |path: &Path| {
-            if self.prefs.recent.iter().any(|recent| recent == path)
-                && !paths.iter().any(|existing| existing == path)
-            {
-                paths.push(path.to_path_buf());
-            }
-        };
-        if let Some(tabs) = &self.quit_tabs {
-            for (id, closed_path) in tabs {
-                let path = self
-                    .session
-                    .get(*id)
-                    .and_then(|doc| doc.path.as_deref())
-                    .map(Path::new);
-                if let Some(path) = path.or(closed_path.as_deref()) {
-                    include(path);
-                }
-            }
-        }
-        for path in self
-            .session
-            .docs()
-            .iter()
-            .filter_map(|doc| doc.path.as_deref())
-        {
-            include(Path::new(path));
-        }
-        for path in self
-            .words
-            .tabs
-            .values()
-            .filter_map(|t| t.storage.path())
-            .chain(self.words.restored.iter().map(PathBuf::as_path))
-        {
-            include(path);
-        }
-        paths
+        self.workspace.restorable_paths(
+            self.open_document_ids(),
+            |tab| tab.path(self),
+            |path| self.prefs.recent.iter().any(|recent| recent == path),
+        )
     }
 
     pub(super) fn ask_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some((&id, _)) = self.words.tabs.iter().find(|(_, t)| t.needs_save()) {
-            self.switch_word(id, cx);
-            self.show(Form::Close(ClosePlan::Quit), window, cx);
-            return;
-        }
-        let Some(d) = self.session.docs().iter().find(|d| d.dirty) else {
-            self.flush_reading_history();
-            self.remember_open_tabs();
-            cx.quit();
-            return;
-        };
-        if self.quit_tabs.is_none() {
-            self.quit_tabs = Some(
-                self.session
+        let dirty = self
+            .workspace
+            .secondary
+            .first_unsaved()
+            .map(OpenDocument::Word)
+            .or_else(|| {
+                self.workspace
+                    .primary
+                    .session
                     .docs()
                     .iter()
-                    .map(|doc| (doc.id, None))
-                    .collect(),
-            );
-        }
-        self.switch(Some(d.id), cx);
+                    .find(|doc| doc.dirty)
+                    .map(|doc| OpenDocument::Pdf(doc.id))
+            });
+        let Some(dirty) = dirty else {
+            self.flush_reading_history();
+            self.remember_open_tabs();
+            // Each Office window owns a separate unsaved-changes prompt.
+            if cx.windows().len() > 1 {
+                window.remove_window();
+            } else {
+                cx.quit();
+            }
+            return;
+        };
+        let tabs = self.open_document_ids().collect::<Vec<_>>();
+        self.workspace.begin_quit(tabs);
+        self.activate_document(dirty, cx);
         self.show(Form::Close(ClosePlan::Quit), window, cx);
     }
 }

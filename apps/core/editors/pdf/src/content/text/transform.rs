@@ -74,7 +74,7 @@ impl Editor {
         let items = self.inventory()?;
         let hits = items.blocks.iter().enumerate().rev().filter(|(i, b)| {
             if let Some(Some(frame)) = items.frames.get(*i) {
-                let f = BoxFrame::from_pdf(*frame, info);
+                let f = handles::from_pdf(*frame, info);
                 let local = f.local(at);
                 if contains(f.rect(), local, 0.6 * tolerance) {
                     return true;
@@ -144,11 +144,11 @@ impl Editor {
                     d.apply_when_ready = Some(TextApply::ClickPage(at, ev.clone()));
                     return;
                 }
-                let target = (self.active, self.page(), self.tool);
+                let target = (self.pdf_active(), self.page(), self.tool);
                 self.apply_draft(w, cx, false);
                 if self.content.draft.is_some()
                     || self.dialog.is_some()
-                    || (self.active, self.page(), self.tool) != target
+                    || (self.pdf_active(), self.page(), self.tool) != target
                 {
                     return;
                 }

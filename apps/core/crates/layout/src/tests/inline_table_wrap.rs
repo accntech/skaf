@@ -211,10 +211,8 @@ fn split_rows_headers_and_column_breaks_take_the_new_origin() {
         if split_text {
             let text = std::iter::repeat_n("Block line", 56).collect::<Vec<_>>().join(&LINE_BREAK.to_string());
             table.rows[0].cells[0].blocks = vec![paragraph(&text)];
-        } else if repeat {
-            if let Block::Text(line) = Arc::make_mut(&mut table.rows[10].cells[0].blocks[0]) {
-                line.props.keep_next = Some(true);
-            }
+        } else if repeat && let Block::Text(line) = Arc::make_mut(&mut table.rows[10].cells[0].blocks[0]) {
+            line.props.keep_next = Some(true);
         }
         attach(&mut doc, table);
         let view = lay(&doc);

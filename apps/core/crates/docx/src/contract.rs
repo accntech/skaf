@@ -1,4 +1,4 @@
-use super::{DocxError, chart_xml, from_shared_model, to_shared_model, transfer::convert_ref};
+use super::{DocxError, chart_xml, from_shared_model, to_shared_model};
 use document as edit;
 use document_reader as source;
 use std::sync::Arc;
@@ -118,8 +118,12 @@ fn scatter_output_contains_all_markers_and_point_values() {
     }
     for choice in edit::chart::ChartType::ALL {
         let preview = edit::chart::ChartSpec::sample(choice);
-        let transported: source::chart::ChartSpec = convert_ref(&preview).unwrap();
-        assert_eq!(transported, source::chart::ChartSpec::sample(transported.kind), "{choice:?}");
+        let doc = from_shared_model(paragraph_document(vec![plot(preview.clone())])).unwrap();
+        let exported = to_shared_model(&doc).unwrap();
+        let [source::InlineObject::Graphic { graphic, .. }] = exported.body[0].as_para().unwrap().objects.as_slice() else {
+            panic!("expected chart");
+        };
+        assert_eq!(graphic.chart.as_deref(), Some(&preview), "{choice:?}");
     }
 }
 
@@ -278,7 +282,7 @@ fn sparse_numbering_levels_keep_their_indices_through_import_and_export() {
     let saved_def = saved.numbering.abstracts.iter().find(|definition| definition.id == id).unwrap();
     assert_eq!(local_def.explicit_levels, Some(mask));
     assert_eq!(saved_def.explicit_levels, Some(mask));
-    assert_eq!(serde_json::to_value(&saved_def.levels).unwrap(), serde_json::to_value(&local_def.levels).unwrap());
+    assert_eq!(saved_def.levels, local_def.levels);
 }
 
 #[test]

@@ -32,7 +32,7 @@ pub use pack::PackagedFont;
 
 impl PackagedFont {
     pub fn supports_script(&self, script: &str) -> bool {
-        self.scripts.contains(&script)
+        font_pack::supports_script(self.scripts, script)
     }
 }
 include!(concat!(env!("OUT_DIR"), "/font_pack.rs"));

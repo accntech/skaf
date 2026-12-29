@@ -1,8 +1,9 @@
 # Skaf Docs engine
 
-[Skaf Docs](../../editors/docs) uses this crate for editing sessions, commands,
-undo, file I/O and export. The supporting `crates/docs-*` packages provide
-the model, geometry, fonts, layout, raster rendering, PDF export and file formats.
+[Skaf Docs](../../crates/docs-controller) uses this crate for editing sessions, commands,
+undo, file I/O and export. The supporting packages in [crates](../../crates)
+include the [document model](../../crates/document), [layout](../../crates/layout),
+[page rendering](../../crates/page-render) and [PDF export](../../crates/pdf-export).
 Edit these sources directly. Dependency preparation does not generate them.
 
 The [third-party notices](NOTICE) include source and asset credits for the
@@ -62,7 +63,7 @@ recognition checks package structure only. It does not verify authenticity.
 
 Set `SKAF_DOCX_CORPUS` to the Apache POI `test-data/document` directory at
 revision `fbc525241500155221aab68dbf33749f6874372c` to run the 43-file
-DOCX import test. The test in [formats.rs](../../editors/docs/tests/formats.rs)
+DOCX import test. The test in [formats.rs](../../crates/docs-controller/tests/formats.rs)
 requires every listed file. It edits a temporary copy through the session,
 checks that the source bytes stay intact, and compares body text after
 saving and reopening the editable document.
@@ -72,7 +73,7 @@ packages. It opens the imported document in a new tab. The source tab still
 supports saving an unchanged copy in the original format.
 
 Set `SKAF_WORD_INPUT` to the generated
-[interoperability fixture](../../editors/docs/tests/word_interop.rs) to check
+[interoperability fixture](../../crates/docs-controller/tests/word_interop.rs) to check
 editing, saving and reopening separately in a temporary directory.
 
 To check the edited copies in another Office application, set

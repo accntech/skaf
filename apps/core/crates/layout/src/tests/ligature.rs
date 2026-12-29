@@ -260,7 +260,7 @@ fn inline_markers_do_not_move_or_split_a_styled_grapheme() {
                 (13, InlineObject::BookmarkStart { name: "emoji bookmark".into() }),
                 (12, InlineObject::CommentStart { id: 7 }),
                 (1, InlineObject::ControlStart { control: Box::default() }),
-                (0, InlineObject::FieldStart { instr: "PAGE".into(), locked: false, dirty: false }),
+                (0, InlineObject::FieldStart { form: String::new(), instr: "PAGE".into(), locked: false, dirty: false }),
             ] {
                 document.insert_object(&Pos::body(0, at), marker, &CharProps::default()).unwrap();
             }

@@ -129,7 +129,12 @@ pub(super) fn project(source: &Document) -> Result<Option<Document>> {
     });
     for (&id, part) in &source.parts {
         if let Some(new) = blocks(&part.blocks, 0)? {
-            target.get_or_insert_with(|| source.clone()).parts.get_mut(&id).expect("cloned part").blocks = new;
+            let destination = target
+                .get_or_insert_with(|| source.clone())
+                .parts
+                .get_mut(&id)
+                .ok_or_else(|| DocxError::Xml("The document part is unavailable during export.".into()))?;
+            destination.blocks = new;
         }
     }
     Ok(target)

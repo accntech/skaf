@@ -157,7 +157,7 @@ fn the_notes_of_a_part_share_one_copy_of_its_name() {
     for number in 1..=4 {
         let paragraph = document::Paragraph::with_text(&number.to_string(), Default::default());
         let key = doc.add_part(document::PartKind::Footnote, vec![document::para_block(paragraph)]);
-        let document::Block::Text(line) = std::sync::Arc::make_mut(&mut doc.body[0]) else { unreachable!() };
+        let document::Block::Text(line) = std::sync::Arc::make_mut(&mut doc.body[0]) else { panic!("Expected a text paragraph") };
         line.push_object(InlineObject::NoteRef { kind: document::para::NoteKind::Footnote, id: key, custom: String::new() }, &Default::default());
     }
     let saved = docx::read(&docx::write(&doc).unwrap()).unwrap();

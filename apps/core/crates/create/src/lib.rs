@@ -670,30 +670,7 @@ pub fn from_images_with(images: &[(String, Vec<u8>)], resolution: ImageResolutio
     builder.finish(Some(title))
 }
 
-pub fn decode_text(bytes: &[u8]) -> String {
-    use encoding_rs::{Encoding, WINDOWS_1252, WINDOWS_1254};
-    if let Some((encoding, marker)) = Encoding::for_bom(bytes) {
-        return encoding.decode_without_bom_handling(&bytes[marker..]).0.into_owned();
-    }
-    match std::str::from_utf8(bytes) {
-        Ok(literal) => literal.to_owned(),
-        Err(_) => {
-            let mut turkish = false;
-            for byte in bytes {
-                match byte {
-                    0xc1 | 0xcd | 0xd3 | 0xda | 0xe1 | 0xed | 0xf3 | 0xfa => {
-                        turkish = false;
-                        break;
-                    }
-                    0xd0 | 0xdd | 0xde | 0xf0 | 0xfd | 0xfe => turkish = true,
-                    _ => {}
-                }
-            }
-            let codec = if turkish { WINDOWS_1254 } else { WINDOWS_1252 };
-            codec.decode_without_bom_handling(bytes).0.into_owned()
-        }
-    }
-}
+pub use text_codecs::decode_western as decode_text;
 
 pub const ESCAPED_NOTE: &str = "Characters Helvetica can't draw are written as [U+XXXX] code points.";
 

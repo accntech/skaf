@@ -40,7 +40,7 @@ impl Setup {
             if editor
                 .dialog
                 .as_ref()
-                .and_then(|dialog| dialog.settings.as_ref())
+                .and_then(|dialog| dialog.body.settings())
                 .is_some_and(|settings| settings.appearance.fonts == *select)
             {
                 editor.save_settings(w, cx);
@@ -94,7 +94,7 @@ impl Setup {
                     if let Some(setup) = editor
                         .dialog
                         .as_mut()
-                        .and_then(|d| d.settings.as_mut().map(|s| &mut s.appearance))
+                        .and_then(|d| d.body.settings_mut().map(|s| &mut s.appearance))
                     {
                         setup.mode = mode;
                         editor.save_settings(w, cx);
@@ -198,7 +198,7 @@ impl Card {
 
     fn changed(editor: &mut Editor, dark: bool, w: &mut Window, cx: &mut Context<Editor>) {
         if let Some(dialog) = &mut editor.dialog
-            && let Some(setup) = dialog.settings.as_mut().map(|s| &mut s.appearance)
+            && let Some(setup) = dialog.body.settings_mut().map(|s| &mut s.appearance)
         {
             dialog.error = None;
             setup.cards[usize::from(dark)].copied = false;
@@ -285,7 +285,8 @@ impl Card {
                     format!("{name}, {label}"),
                     cx.listener(move |editor, _, w, cx| {
                         if let Some(dialog) = &mut editor.dialog
-                            && let Some(setup) = dialog.settings.as_mut().map(|s| &mut s.appearance)
+                            && let Some(setup) =
+                                dialog.body.settings_mut().map(|s| &mut s.appearance)
                         {
                             dialog.error = setup.cards[usize::from(dark)]
                                 .run(action, w, cx)
@@ -428,8 +429,8 @@ mod tests {
                 .dialog
                 .as_ref()
                 .unwrap()
-                .settings
-                .as_ref()
+                .body
+                .settings()
                 .unwrap()
                 .appearance
                 .fonts
@@ -488,8 +489,8 @@ mod tests {
                     .dialog
                     .as_ref()
                     .unwrap()
-                    .settings
-                    .as_ref()
+                    .body
+                    .settings()
                     .unwrap()
                     .appearance
                     .cards[card]

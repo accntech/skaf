@@ -9,7 +9,7 @@ pub(crate) fn unturned_sect(paper: &SectionProps, top: f32) -> SectionProps {
     let mut result = SectionProps { page_w: paper.page_h, page_h: paper.page_w, gutter: 0., ..paper.clone() };
     let rotate = match paper.text_direction {
         TextDirection::Horizontal => return result,
-        TextDirection::Down => 1,
+        TextDirection::Down | TextDirection::DownLeftToRight => 1,
         TextDirection::Up => 3,
     };
     let mut sides = [top, paper.margin_right, paper.margin_bottom.abs(), paper.margin_left + paper.gutter];
@@ -68,7 +68,7 @@ impl Frames {
 pub(crate) fn turn_page(page: &mut Page, direction: TextDirection, paper: &SectionProps) {
     let (left, top) = match direction {
         TextDirection::Horizontal => return,
-        TextDirection::Down => (paper.page_w, 0.0),
+        TextDirection::Down | TextDirection::DownLeftToRight => (paper.page_w, 0.0),
         TextDirection::Up => (0.0, paper.page_h),
     };
     (page.w, page.h) = (paper.page_w, paper.page_h);

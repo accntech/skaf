@@ -189,7 +189,7 @@ fn insert(doc: &mut Document, line: usize, offset: usize, item: InlineObject) {
     doc.para_mut(StoryRef::Body, &Path::top(line)).unwrap().insert_object(offset, item, &Default::default()).unwrap();
 }
 fn begin(locked: bool) -> InlineObject {
-    InlineObject::FieldStart { instr: "ADDIN ZOTERO_ITEM {}".into(), locked, dirty: false }
+    InlineObject::FieldStart { form: String::new(), instr: "ADDIN ZOTERO_ITEM {}".into(), locked, dirty: false }
 }
 
 #[test]

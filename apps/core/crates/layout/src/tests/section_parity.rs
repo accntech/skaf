@@ -78,7 +78,7 @@ fn an_outgoing_footnote_uses_its_section_margin_at_every_hard_section_break() {
         let view = lay(&doc);
         assert!(view.pages.len() >= 2, "{start:?}");
         let item = view.pages.iter().find_map(|page| note_items(page, id).next()).unwrap();
-        let Placed::Lines { x, .. } = item else { unreachable!() };
+        let Placed::Lines { x, .. } = item else { panic!("expected laid-out footnote lines") };
         assert!((x - 72.0).abs() < 0.01, "{start:?}: {x}");
     }
 }
@@ -133,7 +133,7 @@ fn continuation_on_a_filler_page_keeps_the_outgoing_margin_and_separator() {
             }
             let mut fragments = 0;
             for item in note_items(page, outgoing) {
-                let Placed::Lines { x, para, l0, l1, .. } = item else { unreachable!() };
+                let Placed::Lines { x, para, l0, l1, .. } = item else { panic!("expected laid-out footnote lines") };
                 fragments += 1;
                 assert!((x - 72.0).abs() < 0.01);
                 for line in &para.lines[*l0..*l1] {

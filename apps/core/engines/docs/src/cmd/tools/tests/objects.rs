@@ -152,7 +152,7 @@ fn remapping_media_walks_nested_groups_without_losing_the_leaf_image() {
             ch_w: 110.0,
             ch_h: 73.0,
             float: Default::default(),
-            children: vec![GroupChild { x: 0.0, y: 0.0, obj: root }],
+            children: vec![GroupChild { link: None, x: 0.0, y: 0.0, obj: root }],
             canvas: None,
         };
     }

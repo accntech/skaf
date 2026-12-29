@@ -67,11 +67,13 @@ impl Editor {
             self.studio.inputs = None;
             return;
         };
-        let values = PROPERTIES.map(|property| match property {
-            Property::Name => name.to_owned(),
-            Property::Measure(measure) => measure.display(rect),
-            _ => unreachable!(),
-        });
+        let values = [
+            name.to_owned(),
+            Measure::Left.display(rect),
+            Measure::Top.display(rect),
+            Measure::Width.display(rect),
+            Measure::Height.display(rect),
+        ];
         if let Some(inputs) = self
             .studio
             .inputs

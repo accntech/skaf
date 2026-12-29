@@ -21,21 +21,21 @@ const MAX_ATTRIBUTE_BYTES: usize = 1 << 20;
 const MAX_POPULATED_CELLS: u64 = 1_000_000;
 const MAX_ROW_TEXT_BYTES: usize = 64 << 20;
 
-pub(super) fn read(xml: &[u8], pick: Option<Pick<'_>>) -> Result<(Vec<String>, Vec<Vec<String>>), String> {
+pub(super) fn read(xml: &[u8], pick: Option<Pick<'_>>) -> Result<super::Content, String> {
     let source = decode(xml)?;
     match pick {
         Some(request @ Pick::Index(index)) => {
             let book = scan(&source, Some(index))?;
             resolve(&book.names, request)?;
-            Ok((book.names, book.output.into_rows()))
+            Ok((book.names, book.output.data))
         }
         Some(request @ (Pick::Name(_) | Pick::Exact(_))) => {
             let names = scan(&source, None)?.names;
             let index = resolve(&names, request)?;
             let book = scan(&source, Some(index))?;
-            Ok((names, book.output.into_rows()))
+            Ok((names, book.output.data))
         }
-        None => Ok((scan(&source, None)?.names, Vec::new())),
+        None => Ok((scan(&source, None)?.names, Default::default())),
     }
 }
 
@@ -539,8 +539,8 @@ mod tests {
         assert!(values.is_empty());
         let read_first = read(xml.as_bytes(), Some(Pick::Name("RAIN & SHINE")))?;
         let read_second = read(xml.as_bytes(), Some(Pick::Name("rain & shine")))?;
-        assert_eq!(read_first.1, [["first"]]);
-        assert_eq!(read_second.1, [["second"]]);
+        assert_eq!(read_first.1.into_values().collect::<Vec<_>>(), [["first"]]);
+        assert_eq!(read_second.1.values().cloned().collect::<Vec<_>>(), [["second"]]);
         assert_eq!(read_second, read(xml.as_bytes(), Some(Pick::Index(1)))?);
         Ok(())
     }
@@ -561,7 +561,7 @@ mod tests {
         );
         let (_, data) = read(xml.as_bytes(), Some(Pick::Index(0)))?;
         let expected = ["Tea & cocoa   cake\tA\nB\nx<y", "", "4.5", "25%", "FALSE", "#DIV/0!"];
-        assert_eq!(data, [expected, expected]);
+        assert_eq!(data.into_values().collect::<Vec<_>>(), [expected, expected]);
         Ok(())
     }
 
@@ -593,8 +593,8 @@ mod tests {
             MAX_CELL_CHARS
         ));
         let (_, rows) = read(xml.as_bytes(), Some(Pick::Index(0)))?;
-        assert_eq!(rows[0][0].chars().count(), MAX_CELL_CHARS);
-        assert!(rows[0][0].starts_with('é') && rows[0][0].ends_with(' '));
+        assert_eq!(rows[&0][0].chars().count(), MAX_CELL_CHARS);
+        assert!(rows[&0][0].starts_with('é') && rows[&0][0].ends_with(' '));
         Ok(())
     }
 }

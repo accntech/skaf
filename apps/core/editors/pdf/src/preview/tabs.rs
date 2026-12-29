@@ -39,10 +39,14 @@ impl TabPreviews {
             .filter(|(_, thumb)| !thumb.stale)
             .map(|(&page, thumb)| (page, thumb.image.clone()))
             .collect();
-        let bytes = std::iter::once(&raster.image)
+        let Some(bytes) = std::iter::once(&raster.image)
             .chain(thumbs.values())
-            .map(|image| image.as_bytes(0).expect("single-frame PDF raster").len())
-            .sum::<usize>();
+            .try_fold(0usize, |bytes, image| {
+                bytes.checked_add(image.as_bytes(0)?.len())
+            })
+        else {
+            return;
+        };
         const BUDGET: usize = 64 * 1024 * 1024;
         if bytes > BUDGET {
             return;
@@ -68,13 +72,16 @@ impl Editor {
         // Take the destination first so a large outgoing page cannot evict it.
         let saved = next.and_then(|id| self.tab_previews.take(id));
         let page = self.page();
-        if let Some(doc) = self.active.and_then(|id| self.session.get(id)) {
+        if let Some(doc) = self
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.session.get(id))
+        {
             self.tab_previews.save(doc, page, &self.preview);
         }
         self.preview.clear(cx);
         if let Some(mut tab) = saved
-            && let Some(doc) = self.session.get(tab.id)
-            && self.tabs.can_restore_preview(
+            && let Some(doc) = self.workspace.primary.session.get(tab.id)
+            && self.workspace.primary.tabs.can_restore_preview(
                 tab.id,
                 tab.request.page,
                 tab.revision,

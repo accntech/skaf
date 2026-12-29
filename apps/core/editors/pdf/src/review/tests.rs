@@ -34,8 +34,18 @@ fn sidebar_filter_stays_on_page_and_edit_reveals_the_note(cx: &mut TestAppContex
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         editor.update(cx, |s, cx| {
-            let bytes = s.session.create_blank(612., 792., 2).unwrap();
-            let id = s.session.open_new("Review.pdf", bytes).unwrap();
+            let bytes = s
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 2)
+                .unwrap();
+            let id = s
+                .workspace
+                .primary
+                .session
+                .open_new("Review.pdf", bytes)
+                .unwrap();
             s.switch(Some(id), cx);
             s.goto(1, cx);
             s.annotate(
@@ -107,8 +117,18 @@ fn selected_text_comment_has_quads_author_and_unloaded_page_excerpt(cx: &mut Tes
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.update(cx, |editor, cx| {
-            let bytes = editor.session.create_blank(612., 792., 2).unwrap();
-            let id = editor.session.open_new("Comments.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 2)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Comments.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
                 .edit(
@@ -128,7 +148,7 @@ fn selected_text_comment_has_quads_author_and_unloaded_page_excerpt(cx: &mut Tes
             let doc = editor.doc().unwrap();
             let mut renderer = PageRenderer::new(
                 doc.display.clone(),
-                editor.session.render_config(id).unwrap(),
+                editor.workspace.primary.session.render_config(id).unwrap(),
             );
             let text = renderer
                 .render(RenderRequest {
@@ -189,8 +209,10 @@ fn selected_text_comment_has_quads_author_and_unloaded_page_excerpt(cx: &mut Tes
                     cx,
                 )
                 .unwrap();
-            let bytes = editor.session.save_bytes(id).unwrap();
+            let bytes = editor.workspace.primary.session.save_bytes(id).unwrap();
             let restricted = editor
+                .workspace
+                .primary
                 .session
                 .open("Restricted.pdf", None, bytes, Some("fixture-reader"))
                 .unwrap();
@@ -220,8 +242,18 @@ fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut T
     let mut view = VisualTestContext::from_window(window.into(), cx);
     view.update(|w, cx| {
         entity.unwrap().update(cx, |editor, cx| {
-            let bytes = editor.session.create_blank(612., 792., 1).unwrap();
-            let id = editor.session.open_new("Comments.pdf", bytes).unwrap();
+            let bytes = editor
+                .workspace
+                .primary
+                .session
+                .create_blank(612., 792., 1)
+                .unwrap();
+            let id = editor
+                .workspace
+                .primary
+                .session
+                .open_new("Comments.pdf", bytes)
+                .unwrap();
             editor.switch(Some(id), cx);
             editor
                 .annotate(
@@ -241,7 +273,7 @@ fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut T
                     editor.dispatch(Command::RemoveNote(target), w, cx);
                     assert!(editor.dialog.is_none());
                     assert!(editor.doc().unwrap().info.annotations.is_empty());
-                    assert!(matches!(&editor.notice_action, Some(Command::Undo)));
+                    assert!(matches!(&editor.notices.notice_action, Some(Command::Undo)));
                     editor.dispatch(Command::Undo, w, cx);
                     assert_eq!(
                         editor.doc().unwrap().info.annotations[0]
@@ -249,7 +281,9 @@ fn comment_deletion_is_immediate_and_undoable_with_or_without_replies(cx: &mut T
                             .as_deref(),
                         Some("Question")
                     );
-                    assert!(editor.toast.is_none() && editor.notice_action.is_none());
+                    assert!(
+                        editor.notices.toast.is_none() && editor.notices.notice_action.is_none()
+                    );
                 };
             delete_and_undo(editor, w, cx);
             let index = editor.doc().unwrap().info.annotations[0].index;

@@ -235,11 +235,11 @@ impl Editor {
                             editor.apply_draft(w, cx, allow_overlap);
                         }
                         Some(TextApply::ClickPage(at, ev)) => {
-                            let target = (editor.active, editor.page(), editor.tool);
+                            let target = (editor.pdf_active(), editor.page(), editor.tool);
                             editor.apply_draft(w, cx, false);
                             if editor.content.draft.is_none()
                                 && editor.dialog.is_none()
-                                && target == (editor.active, editor.page(), editor.tool)
+                                && target == (editor.pdf_active(), editor.page(), editor.tool)
                             {
                                 editor.text_down(at, &info, &ev, w, cx);
                                 editor.text_up(w, cx);

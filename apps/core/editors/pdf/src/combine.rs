@@ -31,41 +31,8 @@ const DROP_AREA: &str = "combine-drop-area";
 /// 1,441 × 1,441 bound cached 32-bit pixels to about 95 MiB.
 const MAX_COMBINE_THUMBNAILS: usize = 160;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ViewMode {
-    Grid,
-    List,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-enum PreviewSize {
-    Thumbnail,
-    Detail,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Hash)]
-struct PreviewKey {
-    source: usize,
-    page: usize,
-    size: PreviewSize,
-}
-
-impl PreviewKey {
-    /// Adjacent targets in navigation order, independent of the currently painted page.
-    fn neighbors(self, page_count: usize) -> (Option<Self>, Option<Self>) {
-        if self.page >= page_count {
-            return (None, None);
-        }
-        let key = |page| Self { page, ..self };
-        let previous = self.page.checked_sub(1).map(key);
-        let next = self
-            .page
-            .checked_add(1)
-            .filter(|&page| page < page_count)
-            .map(key);
-        (previous, next)
-    }
-}
+pub(super) use desktop_shell::combine::Options;
+use desktop_shell::combine::{PreviewKey, PreviewSize, ViewMode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Overlay {
@@ -73,35 +40,6 @@ enum Overlay {
     OpenFiles,
     Options,
     Preview(PreviewKey),
-}
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(default)]
-pub(super) struct Options {
-    reduce_size: bool,
-    skip_unavailable: bool,
-}
-
-impl Item {
-    fn key(&self) -> SharedString {
-        match &self.pages {
-            Pages::File(pages) => format!(
-                "combine-file-{}-{}",
-                self.source,
-                pages.first().copied().unwrap_or(0)
-            ),
-            Pages::Page(page) => format!("combine-page-{}-{page}", self.source),
-        }
-        .into()
-    }
-
-    fn preview(&self) -> Option<PreviewKey> {
-        Some(PreviewKey {
-            source: self.source,
-            page: *self.pages.included().first()?,
-            size: PreviewSize::Thumbnail,
-        })
-    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -343,7 +281,14 @@ impl Editor {
         else {
             return;
         };
-        let plan = ws.merge_plan();
+        let plan = match ws.merge_plan() {
+            Ok(plan) => plan,
+            Err(error) => {
+                ws.error = Some(format!("Couldn’t combine the files. {error:#}"));
+                cx.notify();
+                return;
+            }
+        };
         let id = ws.id;
         let cancelled = ws.cancelled.clone();
         ws.merging = true;
@@ -357,23 +302,19 @@ impl Editor {
                         return;
                     };
                     ws.merging = false;
-                    let used = |name: &str| {
-                        editor
-                            .session
-                            .docs()
-                            .iter()
-                            .any(|doc| doc.name.eq_ignore_ascii_case(name))
-                    };
-                    let name = if used("Combined.pdf") {
-                        (2..)
-                            .map(|n| format!("Combined {n}.pdf"))
-                            .find(|name| !used(name))
-                            .expect("finite document tabs")
-                    } else {
-                        "Combined.pdf".into()
-                    };
                     match result.and_then(|(bytes, skipped)| {
-                        Ok((editor.session.open_new(name, bytes)?, skipped))
+                        let docs = editor.workspace.primary.session.docs();
+                        let last = docs.len().saturating_add(1);
+                        let name = std::iter::once("Combined.pdf".into())
+                            .chain((2..=last).map(|n| format!("Combined {n}.pdf")))
+                            .find(|name| {
+                                !docs.iter().any(|doc| doc.name.eq_ignore_ascii_case(name))
+                            })
+                            .context("No file name is available for the combined PDF.")?;
+                        Ok((
+                            editor.workspace.primary.session.open_new(name, bytes)?,
+                            skipped,
+                        ))
                     }) {
                         Ok((doc, skipped)) => {
                             editor.close_combine(cx);
@@ -412,6 +353,8 @@ impl Editor {
         }
         if overlay == Overlay::OpenFiles {
             ws.open_selection = self
+                .workspace
+                .primary
                 .session
                 .docs()
                 .iter()
@@ -537,4 +480,10 @@ fn combine_icon(
 }
 
 #[cfg(all(test, debug_assertions))]
+#[allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "GPUI's test attribute does not mark its function body as a Rust test for Clippy"
+)]
 mod tests;

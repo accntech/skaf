@@ -52,6 +52,7 @@ tempfile = "3"
 ureq = { version = "3", default-features = false, features = ["rustls", "gzip"] }
 ruzstd = { version = "0.9", default-features = false, features = ["std"] }
 tar = { version = "0.4", default-features = false }
+confined-files = { version = "0.1.0", path = "../../crates/confined-files" }
 
 [target.'cfg(unix)'.dependencies]
 # O_NONBLOCK, so a path swapped for a named pipe can't block `open` (#3666).

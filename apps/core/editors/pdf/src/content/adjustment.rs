@@ -57,7 +57,7 @@ impl Editor {
             _ => None,
         };
         let replaces_code = matches!(edit, Edit::SetQrCode { index: Some(_), .. });
-        if let Err(error) = self.session.apply(id, edit) {
+        if let Err(error) = self.workspace.primary.session.apply(id, edit) {
             if let Some(Draft::Image(draft)) = self.content.draft.as_mut() {
                 draft.preview.error = Some(error.to_string());
             }
@@ -140,9 +140,9 @@ impl Editor {
             return Ok(false);
         };
         if undo {
-            self.session.undo(key.0)?;
+            self.workspace.primary.session.undo(key.0)?;
         } else {
-            self.session.redo(key.0)?;
+            self.workspace.primary.session.redo(key.0)?;
         }
         from.pop();
         self.content.draft =
@@ -150,7 +150,13 @@ impl Editor {
         self.content.locked = None;
         self.content.picture_nudges.clear();
         to.push(step);
-        if let Some(generation) = self.session.get(key.0).map(Document::edit_generation) {
+        if let Some(generation) = self
+            .workspace
+            .primary
+            .session
+            .get(key.0)
+            .map(Document::edit_generation)
+        {
             history.key.2 = generation;
         }
         self.preview.invalidate();

@@ -133,7 +133,12 @@ fn hidden_object_flags_remove_all_wrap_and_paint_even_when_hidden_text_is_shown(
     let children = [true, false]
         .into_iter()
         .enumerate()
-        .map(|(column, hidden)| GroupChild { x: column as f32 * 50.0, y: 0.0, obj: picture(50.0, 50.0, Float { hidden, ..Default::default() }) })
+        .map(|(column, hidden)| GroupChild {
+            link: None,
+            x: column as f32 * 50.0,
+            y: 0.0,
+            obj: picture(50.0, 50.0, Float { hidden, ..Default::default() }),
+        })
         .collect();
     let group = InlineObject::Group { w: 100.0, h: 50.0, float: Default::default(), ch_w: 100.0, ch_h: 50.0, children, canvas: None };
     doc.insert_object(&Pos::body(0, 0), group, &Default::default()).unwrap();
@@ -281,7 +286,7 @@ fn narrow_float_strips_keep_words_whole_unless_a_full_line_cannot_fit_them() {
                 assert!(lines.iter().any(|line| line.y >= 149.99 && line.x < 1.0));
             }
             4 => assert!(lines.iter().any(|line| line.y < 150.0 && line.x >= 181.99 && !line.second)),
-            _ => unreachable!(),
+            _ => panic!("unexpected floating-object test case"),
         }
     }
 }
@@ -360,7 +365,7 @@ fn contours_and_group_members_use_actual_placed_dimensions() {
         ch_h: 100.0,
         canvas: None,
         float: Float { rel_h: Some(RelSize::new(SizeFrom::Page, 600_000)), ..page_float(0.0, 0.0) },
-        children: vec![GroupChild { x: 0.0, y: 0.0, obj: rect_shape(100.0, 100.0, Float::default()) }],
+        children: vec![GroupChild { link: None, x: 0.0, y: 0.0, obj: rect_shape(100.0, 100.0, Float::default()) }],
     };
     let doc = Document::from_text("One");
     let rect = stretched_shape(&doc, false, false, group);

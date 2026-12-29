@@ -136,7 +136,6 @@ pub const TEXT_BOX_INSET: [u32; 4] = [91440, 45720, 91440, 45720];
 #[derive(Debug, Default, Copy, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TextBody {
-    #[cfg(not(feature = "reader-schema"))]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub relief: Option<TextRelief>,
     pub vert: props::TextVert,

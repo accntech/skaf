@@ -107,3 +107,19 @@ fn shared_media_lives_only_until_its_entry_is_written() -> Result<(), Error> {
     assert_eq!(view.get("media/two.bin"), Some([12u8; 2048].as_slice()));
     Ok(())
 }
+
+#[test]
+fn rewrite_rejects_signed_and_ambiguous_packages() -> Result<(), Error> {
+    let replacements = BTreeMap::from([("word/document.xml".to_owned(), b"<changed/>".to_vec())]);
+    let limits = Limits::new(10, 4096, 8192);
+    let root = br#"<Relationships><Relationship Id="signed"
+        Type="http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/origin"
+        Target="custom-signature/origin.sigs"/></Relationships>"#;
+    let signed = zip_entries(&[("word/document.xml".into(), b"<original/>".to_vec()), ("_rels/.rels".into(), root.to_vec())])?;
+    assert!(matches!(rewrite_parts(&signed, &limits, replacements.clone()), Err(Error::Write(_))));
+
+    let aliases =
+        zip_entries(&[("word/document.xml".into(), b"<original/>".to_vec()), ("word/%64ocument.xml".into(), b"<also original/>".to_vec())])?;
+    assert!(matches!(rewrite_parts(&aliases, &limits, replacements), Err(Error::Zip(_))));
+    Ok(())
+}

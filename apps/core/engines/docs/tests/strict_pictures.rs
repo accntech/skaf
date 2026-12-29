@@ -1,5 +1,7 @@
 //! Exercise strict picture checking on actual DOCX relationships and page layouts.
 
+#![cfg(test)]
+
 use std::ops::RangeInclusive;
 
 use archive::{Compression, Writer};

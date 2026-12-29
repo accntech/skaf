@@ -57,7 +57,7 @@ impl MergePlan {
         sources: &HashMap<usize, Source>,
         items: &[Item],
         options: Options,
-    ) -> Self {
+    ) -> Result<Self> {
         let mut plan = Self {
             inputs: Vec::new(),
             skipped: sources
@@ -68,7 +68,9 @@ impl MergePlan {
         };
         let mut index = 0;
         while let Some(item) = items.get(index) {
-            let source = &sources[&item.source];
+            let source = sources
+                .get(&item.source)
+                .context("An input file is missing. Add it again to combine it.")?;
             let start = index;
             index += 1;
             while items
@@ -92,16 +94,15 @@ impl MergePlan {
                 }
                 SourceStatus::QueuedOffice(_) => MergeFile::Office {
                     name: source.name.clone(),
-                    path: source
-                        .path
-                        .clone()
-                        .expect("queued Office input has a disk path"),
+                    path: source.path.clone().with_context(|| {
+                        format!("The location of {} is unavailable.", source.name)
+                    })?,
                 },
                 SourceStatus::Loading | SourceStatus::Failed(_) => continue,
             };
             plan.inputs.push((item.source as u64, file));
         }
-        plan
+        Ok(plan)
     }
 
     pub(super) fn run(self, cancelled: &AtomicBool) -> Result<(Arc<Vec<u8>>, usize)> {
@@ -298,6 +299,7 @@ mod tests {
                     ..Default::default()
                 },
             )
+            .unwrap()
         };
         let active = AtomicBool::new(false);
         assert!(
@@ -317,5 +319,27 @@ mod tests {
         let mut check = document::session();
         let merged = check.open_new("result.pdf", bytes).unwrap();
         assert_eq!(check.get(merged).unwrap().info.pages.len(), 2);
+    }
+
+    #[test]
+    fn combine_reports_a_queued_office_file_with_no_location() {
+        use super::*;
+        use crate::combine::{FileLogo, sources::Pages};
+
+        let sources = HashMap::from([(
+            0,
+            Source {
+                name: "missing.docx".into(),
+                path: None,
+                doc: None,
+                status: SourceStatus::QueuedOffice(FileLogo::Docs("DOCX".into())),
+            },
+        )]);
+        let items = [Item {
+            source: 0,
+            pages: Pages::Page(0),
+        }];
+        let error = MergePlan::build(&sources, &items, Options::default()).err();
+        assert!(error.is_some_and(|error| error.to_string().contains("missing.docx")));
     }
 }

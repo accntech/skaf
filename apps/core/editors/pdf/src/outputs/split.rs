@@ -175,7 +175,7 @@ impl Editor {
             .as_ref()
             .and_then(|path| path.parent())
             .map(Path::to_path_buf);
-        let bookmarks = self.session.bookmark_splits(doc.id);
+        let bookmarks = self.workspace.primary.session.bookmark_splits(doc.id);
         let encrypted = doc.info.encrypted;
 
         self.exit_markup();
@@ -218,7 +218,9 @@ impl Editor {
     }
 
     pub(crate) fn split_controls(&self, cx: &Context<Self>) -> Div {
-        let setup = self.split_setup.as_ref().unwrap();
+        let Some(setup) = self.split_setup.as_ref() else {
+            return div();
+        };
         let c = self.colors();
         let selected = setup.mode(cx);
         let manual = selected == SplitMode::Dividers;
@@ -399,7 +401,9 @@ impl Editor {
     }
 
     pub(crate) fn split_marks(&self, cx: &App) -> (bool, BTreeSet<usize>) {
-        let setup = self.split_setup.as_ref().unwrap();
+        let Some(setup) = self.split_setup.as_ref() else {
+            return (false, BTreeSet::new());
+        };
         let marks = setup
             .plan(cx)
             .ok()

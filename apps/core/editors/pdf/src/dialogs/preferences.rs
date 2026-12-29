@@ -37,7 +37,7 @@ const SECTIONS: [(Section, &str, &str); 8] = [
     (About, "About", "info"),
 ];
 
-pub(super) struct Setup {
+pub(crate) struct Setup {
     section: Section,
     draft: Preferences,
     pub(super) appearance: appearance::Setup,
@@ -74,7 +74,7 @@ impl Setup {
                 }
             });
             cx.subscribe_in(&input, w, |e, field, event, w, cx| {
-                let Some(setup) = e.dialog.as_ref().and_then(|d| d.settings.as_ref()) else {
+                let Some(setup) = e.dialog.as_ref().and_then(|d| d.body.settings()) else {
                     return;
                 };
                 match event {
@@ -202,7 +202,7 @@ fn change(
     f: impl FnOnce(&mut Setup, &mut Context<Editor>),
 ) {
     if let Some(dialog) = &mut e.dialog
-        && let Some(setup) = &mut dialog.settings
+        && let Some(setup) = dialog.body.settings_mut()
     {
         dialog.error = None;
         setup.confirm = None;
@@ -219,7 +219,7 @@ impl Editor {
         cx: &mut Context<Self>,
     ) {
         if let Some(dialog) = &mut self.dialog
-            && let Some(setup) = &mut dialog.settings
+            && let Some(setup) = dialog.body.settings_mut()
         {
             dialog.error = None;
             setup.confirm = None;
@@ -231,14 +231,14 @@ impl Editor {
     }
 
     fn arm_settings_action(&mut self, id: &'static str, cx: &mut Context<Self>) {
-        if let Some(s) = self.dialog.as_mut().and_then(|d| d.settings.as_mut()) {
+        if let Some(s) = self.dialog.as_mut().and_then(|d| d.body.settings_mut()) {
             s.confirm = Some(id);
             cx.notify();
         }
     }
 
     pub(super) fn schedule_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(s) = self.dialog.as_mut().and_then(|d| d.settings.as_mut()) {
+        if let Some(s) = self.dialog.as_mut().and_then(|d| d.body.settings_mut()) {
             s.confirm = None;
             s.pending = Some(cx.spawn_in(w, async move |editor, cx| {
                 cx.background_executor()
@@ -261,7 +261,7 @@ impl Editor {
         let Some(dialog) = self.dialog.as_mut() else {
             return Ok(());
         };
-        let Some(setup) = dialog.settings.as_mut() else {
+        let Some(setup) = dialog.body.settings_mut() else {
             return Ok(());
         };
         setup.pending = None;
@@ -295,9 +295,9 @@ impl Editor {
         dialog.error = None;
         self.prefs = prefs;
         if autocorrect_changed {
-            for tab in self.words.tabs.values_mut() {
-                self.prefs.editing.apply_autocorrect(&mut tab.session);
-            }
+            self.workspace
+                .secondary
+                .set_autocorrect(self.prefs.editing.autocorrect);
         }
         if reset_styles {
             self.markup.reload_preferences(&self.prefs.editing, w, cx);

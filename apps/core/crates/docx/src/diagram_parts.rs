@@ -76,12 +76,12 @@ fn start(tag: &str) -> Writer {
     x.open(tag, &[("xmlns:dgm", NS), ("xmlns:a", A), ("xmlns:dsp", DSP)]);
     x
 }
-fn solid(x: &mut Writer, rgb: Option<Rgb>, opacity: f32) {
+fn solid(x: &mut Writer, rgb: Option<Rgb>, opacity: Option<u32>) {
     if let Some(color) = rgb {
         x.open("a:solidFill", &[]);
         x.tag("a:srgbClr").attr("val", color.hex()).open();
-        if opacity < 1. {
-            x.tag("a:alpha").attr("val", (opacity.clamp(0., 1.) * 100000.).round() as u32).empty();
+        if let Some(opacity) = opacity {
+            x.tag("a:alpha").attr("val", opacity.min(100000)).empty();
         }
         x.close();
         x.close();
@@ -103,7 +103,7 @@ fn data(spec: &SmartArtSpec) -> Vec<u8> {
         x.tag("dgm:pt").attr("modelId", i + 1).attr("type", "node").open();
         if node.color.is_some() {
             x.open("dgm:spPr", &[]);
-            solid(&mut x, node.color, 1.);
+            solid(&mut x, node.color, node.opacity.map(|percent| u32::from(percent) * 1000));
             x.close();
         }
         x.open("dgm:t", &[]);
@@ -171,7 +171,7 @@ fn draw(spec: &SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<u8> {
     x.empty("dsp:grpSpPr", &[]);
     for (i, item) in crate::smart_art_items(spec, theme, w, h).into_iter().enumerate() {
         let (rect, preset, fill, stroke, width, alpha) = match &item {
-            GraphicItem::Shape { rect, kind, fill, stroke, stroke_width, .. } => (
+            GraphicItem::Shape { rect, kind, fill, stroke, stroke_width, alpha } => (
                 *rect,
                 match kind {
                     ShapeKind::Triangle => "triangle",
@@ -183,7 +183,7 @@ fn draw(spec: &SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<u8> {
                 *fill,
                 *stroke,
                 *stroke_width,
-                1.,
+                *alpha,
             ),
             GraphicItem::Text { rect, .. } => (*rect, "rect", None, None, 0., 1.),
             GraphicItem::Path { fill, stroke, stroke_width, .. } => ([0., 0., w, h], "", *fill, *stroke, *stroke_width, 1.),
@@ -228,9 +228,9 @@ fn draw(spec: &SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<u8> {
             x.empty("a:avLst", &[]);
             x.close();
         }
-        solid(&mut x, fill, alpha);
+        solid(&mut x, fill, (alpha < 1.).then(|| (alpha.clamp(0., 1.) * 100000.).round() as u32));
         x.tag("a:ln").attr("w", emu(width)).open();
-        solid(&mut x, stroke, 1.);
+        solid(&mut x, stroke, None);
         x.close();
         x.close();
         if let GraphicItem::Text { text, size, bold, color, .. } = item {
@@ -241,7 +241,7 @@ fn draw(spec: &SmartArtSpec, theme: &[Rgb], w: f32, h: f32) -> Vec<u8> {
             x.empty("a:pPr", &[("algn", "ctr")]);
             x.open("a:r", &[]);
             x.tag("a:rPr").attr("sz", (size * 100.).round() as i32).attr("b", u8::from(bold)).open();
-            solid(&mut x, Some(color), 1.);
+            solid(&mut x, Some(color), None);
             x.close();
             x.leaf("a:t", &[], &text);
             x.close();
@@ -294,7 +294,15 @@ pub fn read(parts: &[Vec<u8>], theme: &[Rgb], w: f32, h: f32) -> Option<Graphic>
         }
         let mut item = SmartArtItem::new(text.into_owned(), level);
         if let Some(p) = node.child("dgm:spPr") {
-            item.color = Some(Rgb::parse(p.child("a:solidFill")?.child("a:srgbClr")?.attr("val")?)?);
+            let color = p.child("a:solidFill")?.child("a:srgbClr")?;
+            item.color = Some(Rgb::parse(color.attr("val")?)?);
+            if let Some(alpha) = color.child("a:alpha") {
+                let alpha = alpha.attr("val")?.parse::<u32>().ok()?;
+                if alpha > 100000 || !alpha.is_multiple_of(1000) {
+                    return None;
+                }
+                item.opacity = Some((alpha / 1000) as u8);
+            }
         }
         items.push(item);
     }
@@ -342,6 +350,7 @@ mod tests {
             let mut spec = SmartArtSpec::sample(layout);
             spec.items[0].text = "A < B & B > C".into();
             spec.items[0].color = Some(Rgb(13, 41, 157));
+            spec.items[0].opacity = Some(73);
             let mut packet = build(&spec, &[], 320., 210.);
             for part in &packet {
                 Options { doctype: Doctype::Reject, ..Options::default().strict() }.parse(part).unwrap();

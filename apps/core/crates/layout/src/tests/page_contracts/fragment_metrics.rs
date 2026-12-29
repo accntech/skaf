@@ -162,7 +162,7 @@ fn group_ink_preview_uses_the_members_transform_and_size() {
         h: 105.,
         ch_w: 208.,
         ch_h: 105.,
-        children: vec![GroupChild { x: dx, y: dy, obj: ink }],
+        children: vec![GroupChild { link: None, x: dx, y: dy, obj: ink }],
         float: Float::default(),
         canvas: None,
     };
@@ -296,7 +296,7 @@ fn bookmarks_and_shared_paragraphs_keep_cell_and_body_breaks_distinct() {
     }
 
     let mut doc = fragment("\x0cAppendix");
-    let Block::Grid(inside) = &*doc.body[0] else { unreachable!() };
+    let Block::Grid(inside) = &*doc.body[0] else { panic!("expected the fragment to begin with a table") };
     doc.body.push(inside.rows[0].cells[0].blocks[0].clone());
     assert_eq!(lay(&doc).pages.len(), 2);
 }

@@ -534,7 +534,7 @@ mod raster_tests {
         let (layout, pixels) = decode(&transparent);
         assert_eq!(layout, craft_image_codecs::ChannelLayout::Rgba);
         assert_eq!(&pixels[..4], &[0, 0, 0, 0]);
-        assert!(pixels.chunks_exact(4).any(|pixel| pixel[3] == 255), "text is drawn over the transparent page");
+        assert!(pixels.as_chunks::<4>().0.iter().any(|pixel| pixel[3] == 255), "text is drawn over the transparent page");
 
         let mut images = Vec::new();
         exporter

@@ -7,28 +7,18 @@
 
 use serde::{Deserialize, Serialize};
 
-#[cfg(not(feature = "reader-schema"))]
 mod char_props;
-#[cfg(not(feature = "reader-schema"))]
 mod color;
-#[cfg(not(feature = "reader-schema"))]
 mod para_props;
 mod table_props;
 
-#[cfg(not(feature = "reader-schema"))]
 pub use char_props::{
     CharProps, CombineBrackets, DEFAULT_FONT_SIZE, EastAsianLayout, EmphasisMark, Highlight, Ligatures, NumChange, NumeralForm, NumeralSpacing,
     PropChange, RunShading, SmartTag, SmartTagProperty, ThemeFont, Underline, VertAlign,
 };
-#[cfg(not(feature = "reader-schema"))]
 pub use color::{Rgb, TextColor};
-#[cfg(feature = "reader-schema")]
-pub use document::props::*;
-#[cfg(not(feature = "reader-schema"))]
 mod office;
-#[cfg(not(feature = "reader-schema"))]
 pub use office::{BreakClear, Kashida, LinkHistory};
-#[cfg(not(feature = "reader-schema"))]
 pub use para_props::{
     Align, Border, BorderStyle, Borders, LineSpacing, NumRef, ParaProps, ParagraphTextDirection, Shading, ShadingPattern, ShadingTheme,
     ShadingThemeColor, TAB_POS_EPS, TabAlign, TabLeader, TabStop, TextAlignment, TextFrame,

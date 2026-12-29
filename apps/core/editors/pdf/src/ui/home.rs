@@ -24,7 +24,6 @@ impl Editor {
     pub(super) fn home(&self, width: f32, window: &Window, cx: &Context<Self>) -> Stateful<Div> {
         let c = self.colors();
         let compact = width < 640.;
-        let rail = width >= 844.;
         let actions = home::Actions {
             new: labeled("new", "plus", "New", Command::Ask(Form::NewFile), cx).primary(),
             open: labeled(
@@ -56,48 +55,12 @@ impl Editor {
                 format.new_label()
             ))
         });
-        let mut root = row().id("start").flex_1().min_h_0().items_stretch();
-        let mut content = col()
-            .w_full()
-            .max_w(px(1000.))
-            .flex_none()
-            .gap(px(if compact { 16. } else { 24. }));
-        if rail {
-            root = root.child(actions.rail(APP_NAME, c));
-        } else {
-            content = content.child(actions.compact_header(APP_NAME, width < 520.));
-        }
-        let create = col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .text_size(px(if compact { 18. } else { 22. }))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("Create new"),
-            )
-            .child(formats);
         let recents = if self.prefs.recent.is_empty() {
             self.empty_recents(compact, cx)
         } else {
             self.recent_files(compact, window.last_input_was_touch(), cx)
         };
-        root.child(::ui::smooth_scroll(
-            col()
-                .id("home-content")
-                .flex_1()
-                .min_w_0()
-                .items_center()
-                .overflow_y_scroll()
-                .px(px(if compact {
-                    16.
-                } else if width < 940. {
-                    24.
-                } else {
-                    40.
-                }))
-                .py(px(if compact { 16. } else { 28. }))
-                .child(content.child(create).child(recents)),
-        ))
+        desktop_shell::home::home(width, APP_NAME, c, actions, formats, recents)
     }
 
     fn recent_files(&self, narrow: bool, touch: bool, cx: &Context<Self>) -> Div {
@@ -117,7 +80,7 @@ impl Editor {
         col().gap(px(4.)).child(recent_heading.mb(px(4.))).children(
             self.prefs.recent.iter().enumerate().map(|(i, p)| {
                 let name = SharedString::from(document::name(p));
-                let missing = self.missing_recents.contains(p);
+                let missing = self.files.missing_recents.contains(p);
                 let muted = if missing {
                     c.muted.opacity(0.6)
                 } else {

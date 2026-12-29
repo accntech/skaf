@@ -153,8 +153,7 @@ fn defer_drawing_without_restarting_equation_counters() {
     attach(&mut doc, &Pos::body(0, at), label(299.));
     for (i, formula) in ["F=ma#", "p=mv#"].into_iter().enumerate() {
         let p = doc.para_mut(StoryRef::Body, &Path::top(i)).unwrap();
-        let mut model = math::Math::default();
-        model.nodes = math::parse_linear(formula);
+        let model = math::Math { nodes: math::parse_linear(formula), ..Default::default() };
         let o = InlineObject::Equation { display: true, math: model, linear: formula.into() };
         p.insert_object(p.len(), o, &Default::default()).unwrap();
     }
