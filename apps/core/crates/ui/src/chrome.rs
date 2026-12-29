@@ -1,9 +1,43 @@
 //! Window frames and document tabs. The host supplies the controls and their actions.
 use super::*;
+use serde::{Deserialize, Serialize};
 
 pub const TITLEBAR_HEIGHT: f32 = 35.;
 pub const TITLEBAR_TAB_HEIGHT: f32 = 30.;
-pub const TOOLBAR_HEIGHT: f32 = 52.;
+pub const TOOLBAR_HEIGHT: f32 = 48.;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ToolbarAlignment {
+    #[default]
+    Left,
+    Center,
+    Right,
+}
+
+impl Global for ToolbarAlignment {}
+
+impl ToolbarAlignment {
+    pub const ALL: [Self; 3] = [Self::Left, Self::Center, Self::Right];
+
+    pub fn presentation(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Left => ("Left", "object-align-left"),
+            Self::Center => ("Center", "object-align-center"),
+            Self::Right => ("Right", "object-align-right"),
+        }
+    }
+}
+
+pub fn toolbar_alignment(cx: &App) -> ToolbarAlignment {
+    cx.try_global::<ToolbarAlignment>()
+        .copied()
+        .unwrap_or_default()
+}
+
+pub fn set_toolbar_alignment(alignment: ToolbarAlignment, cx: &mut App) {
+    cx.set_global(alignment);
+    cx.refresh_windows();
+}
 
 /// Extra space occupied by the native window controls beyond the normal padding.
 pub fn titlebar_inset(compact: bool, window: &Window) -> Pixels {
@@ -44,6 +78,45 @@ pub fn toolbar(compact: bool, c: Colors) -> Div {
         .border_color(c.line)
 }
 
+pub fn align_toolbar(
+    bar: Div,
+    alignment: ToolbarAlignment,
+    gap: Pixels,
+    leading: Div,
+    tools: Option<Div>,
+    trailing: Div,
+    divider: Option<Div>,
+) -> Div {
+    let leading = leading.gap(gap);
+    let trailing = trailing.gap(gap);
+    let bar = bar.gap(gap);
+    let Some(tools) = tools else {
+        return bar
+            .child(leading.flex_none())
+            .child(spacer())
+            .child(trailing.flex_none());
+    };
+    let tools = tools.flex_none().gap(gap);
+    match alignment {
+        ToolbarAlignment::Left => bar
+            .child(leading.flex_none())
+            .children(divider)
+            .child(tools)
+            .child(spacer())
+            .child(trailing.flex_none()),
+        ToolbarAlignment::Center => bar
+            .child(leading.flex_1().justify_start())
+            .child(tools)
+            .child(trailing.flex_1().justify_end()),
+        ToolbarAlignment::Right => bar
+            .child(leading.flex_none())
+            .child(spacer())
+            .child(tools)
+            .children(divider)
+            .child(trailing.flex_none()),
+    }
+}
+
 /// The empty area of the title bar moves the window and zooms on double click.
 pub fn drag_region(compact: bool) -> Div {
     div()
@@ -66,6 +139,18 @@ pub fn tab_strip(compact: bool) -> Stateful<Div> {
         .when(compact, |s| s.flex_1())
         .overflow_x_scroll()
         .gap(px(4.))
+}
+
+/// Keep the file extension in view when a tab has to shorten its label.
+pub fn document_label(name: &str) -> Div {
+    let (stem, extension) = match name.rfind('.') {
+        Some(dot) if dot > 0 && dot + 1 < name.len() => name.split_at(dot),
+        _ => (name, ""),
+    };
+    row()
+        .min_w_0()
+        .child(div().min_w_0().truncate().child(stem.to_owned()))
+        .child(div().flex_none().child(extension.to_owned()))
 }
 
 pub struct DocumentTab {

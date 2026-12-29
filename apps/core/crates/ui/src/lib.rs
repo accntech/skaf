@@ -10,7 +10,9 @@ mod button;
 mod checkbox;
 pub mod choice;
 pub mod chrome;
+mod collapsible;
 pub mod color;
+mod combo;
 mod control;
 pub mod dialog;
 mod field;
@@ -33,6 +35,8 @@ use surface::SurfaceExt as _;
 pub use backdrop::dialog_backdrop;
 pub use button::{Button, action_button, tooltip};
 pub use checkbox::Checkbox;
+pub use collapsible::{Collapsible, collapsible};
+pub use combo::ComboControl;
 pub use control::{Control, control, reveal_focused};
 pub use field::{
     FIELD_GUTTER, SEARCH_TEXT_SIZE, compact_field, digits_only, field, grid_field, input_height,

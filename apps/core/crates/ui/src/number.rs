@@ -209,7 +209,13 @@ impl RenderOnce for NumberControl {
         } else {
             px(1.)
         };
-        let radius = surface::CONTROL + width - px(1.);
+        // Keep straight sides on the focus outline of compact page inputs.
+        let corner = if self.height < px(24.) {
+            px(5.)
+        } else {
+            surface::CONTROL
+        };
+        let radius = corner + width - px(1.);
         let ring = if self.invalid {
             cx.theme().danger.opacity(if c.dark { 0.4 } else { 0.2 })
         } else {
@@ -264,7 +270,6 @@ impl RenderOnce for NumberControl {
                     .justify_center()
                     // Keep the field's continuous fill in every pointer state.
                     .text_color(c.fg.alpha(0.75))
-                    .when(i == 1, |s| s.border_t_1().border_color(c.line))
                     .child(icon(icon_name, 13.))
                     .on_mouse_down(MouseButton::Left, |_, w, cx| {
                         w.prevent_default();
@@ -293,9 +298,9 @@ impl RenderOnce for NumberControl {
             .min_w_0()
             .w_full()
             .h(self.height)
-            .rounded(surface::CONTROL)
+            .rounded(corner)
             .border_1()
-            .child(surface::fill(surface::CONTROL, cx.theme().input_background()).inset(px(-1.)))
+            .child(surface::fill(corner, cx.theme().input_background()).inset(px(-1.)))
             .capture_action(move |_: &MoveUp, w, cx| up(0, w, cx))
             .capture_action(move |_: &MoveDown, w, cx| step(1, w, cx))
             .child(
@@ -328,26 +333,10 @@ impl RenderOnce for NumberControl {
                 )
             })
             .when(self.show_step_buttons, |s| {
-                s.child(
-                    col()
-                        .flex_none()
-                        .w(px(22.))
-                        .h_full()
-                        .border_l_1()
-                        .border_color(c.line)
-                        .children(buttons),
-                )
+                s.child(col().flex_none().w(px(22.)).h_full().children(buttons))
             })
             .when_some(self.trailing, |s, trailing| {
-                s.child(
-                    row()
-                        .flex_none()
-                        .h_full()
-                        .items_center()
-                        .border_l_1()
-                        .border_color(c.line)
-                        .child(trailing),
-                )
+                s.child(row().flex_none().h_full().items_center().child(trailing))
             })
             .child(surface::outline(radius, width, edge))
             .when(focused && cx.theme().focus_ring, |s| {

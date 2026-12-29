@@ -1,7 +1,7 @@
 //! Motion runs on GPUI's frame clock. Both animation APIs adopt the final
 //! state immediately when the system requests reduced motion.
 use gpui::{Animation, App, Window};
-use gpui_base::{Presence, PresenceSample, Transition, TransitionId};
+use gpui_base::{MotionValue, Presence, PresenceSample, Transition, TransitionId};
 use std::time::Duration;
 
 pub fn ease_out(t: f32) -> f32 {
@@ -48,4 +48,15 @@ pub fn dialog(open: bool, window: &mut Window, cx: &mut App) -> f32 {
         window,
         cx,
     )
+}
+
+pub fn collapsible(
+    id: impl Into<TransitionId>,
+    open: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> MotionValue<f32> {
+    let timing =
+        Transition::new(Duration::from_millis(if open { 195 } else { 150 })).ease(ease_out);
+    gpui_base::transition_with_status(id, if open { 1. } else { 0. }, timing, window, cx)
 }

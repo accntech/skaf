@@ -39,6 +39,7 @@ enum Variant {
     Danger,
     DangerOnHover { outlined: bool },
     Selected,
+    PanelSelected,
     Tab { selected: bool },
 }
 
@@ -105,6 +106,10 @@ impl Variant {
                     hover,
                 )
             }
+            Self::PanelSelected => {
+                let fill = c.fg.alpha(if over { 0.17 } else { 0.11 });
+                (fill, c.fg.into(), c.fg.alpha(0.2))
+            }
             Self::Selected => (c.tint, c.accent.into(), c.line),
             Self::Tab { selected } => {
                 let ink = if selected || over { c.fg } else { c.muted };
@@ -120,11 +125,18 @@ pub struct Button {
     id: ElementId,
     base: gpui_base::Button,
     variant: Variant,
-    square: bool,
+    shape: Shape,
     pressed_fill: bool,
+    disclosure: Option<bool>,
     focus: Option<FocusHandle>,
     scroll: Option<ScrollHandle>,
     children: Vec<AnyElement>,
+}
+
+enum Shape {
+    Rounded,
+    Square,
+    Segment(surface::SegmentEdge, Pixels),
 }
 
 impl Styled for Button {
@@ -149,7 +161,7 @@ impl gpui_component::Selectable for Button {
     fn is_selected(&self) -> bool {
         matches!(
             self.variant,
-            Variant::Selected | Variant::Tab { selected: true }
+            Variant::Selected | Variant::PanelSelected | Variant::Tab { selected: true }
         )
     }
 
@@ -177,6 +189,10 @@ pub fn action_button(
 }
 
 impl Button {
+    pub fn element_id(&self) -> &ElementId {
+        &self.id
+    }
+
     pub fn new(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Self {
         let id = id.into();
         // Override `gpui_base::Button`'s `relative(1.)` line height so truncated
@@ -191,8 +207,9 @@ impl Button {
             id,
             base,
             variant: Variant::Ghost,
-            square: false,
+            shape: Shape::Rounded,
             pressed_fill: true,
+            disclosure: None,
             focus: None,
             scroll: None,
             children: vec![],
@@ -302,7 +319,14 @@ impl Button {
     /// Fill a flush toolbar cell up to its dividers.
     pub fn square(mut self) -> Self {
         self.base = self.base.rounded_none().border_0();
-        self.square = true;
+        self.shape = Shape::Square;
+        self
+    }
+
+    /// Keep the face inside the curved edge of a segmented control.
+    pub fn segment(mut self, edge: surface::SegmentEdge, radius: Pixels) -> Self {
+        self.base = self.base.rounded_none().border_0();
+        self.shape = Shape::Segment(edge, radius);
         self
     }
 
@@ -352,6 +376,16 @@ impl Button {
         self
     }
 
+    /// Mark an open workspace panel with a neutral fill.
+    pub fn panel_selected(mut self, selected: bool) -> Self {
+        self.base = self.base.aria_selected(selected);
+        self.pressed_fill = false;
+        if selected {
+            self.variant = Variant::PanelSelected;
+        }
+        self
+    }
+
     /// A color choice uses a checkmark instead of tinting the button surface.
     pub fn color_option(mut self, color: Rgba, size: Pixels, selected: bool) -> Self {
         self.base = self.base.aria_selected(selected);
@@ -387,6 +421,20 @@ impl Button {
         self
     }
 
+    /// Style a collapsible section header with a leading disclosure chevron.
+    pub fn disclosure(mut self, expanded: bool, title: impl Into<SharedString>) -> Self {
+        self.base = self.base.aria_expanded(expanded);
+        self.disclosure = Some(expanded);
+        self.flex_1()
+            .min_w_0()
+            .h(px(32.))
+            .px(px(6.))
+            .gap(px(6.))
+            .justify_start()
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(div().min_w_0().truncate().child(title.into()))
+    }
+
     pub fn enabled(mut self, enabled: bool) -> Self {
         self.base = self.base.disabled(!enabled);
         self
@@ -413,8 +461,8 @@ impl RenderOnce for Button {
         let focus_visible = focus.is_focused(window) && window.last_input_was_keyboard();
         let row_action = matches!(self.variant, Variant::RowAction);
         let idle_text = self.base.text_style().color.unwrap_or(c.button_fg.into());
-        let (hover, background, foreground, border, pressed) =
-            window.with_element_namespace(self.id.clone(), |w| {
+        let (hover, background, foreground, border, chevron, pressed) = window
+            .with_element_namespace(self.id.clone(), |w| {
                 let hover = w.use_state(cx, |_, _| false);
                 let over = !disabled && (*hover.read(cx) || (row_action && focus_visible));
                 let outline = match self.variant {
@@ -455,34 +503,73 @@ impl RenderOnce for Button {
                         "light-border"
                     },
                     PaintColor(outline),
-                    timing,
+                    timing.clone(),
                     w,
                     cx,
                 );
-                (hover, background.0, foreground.0, border.0, pressed)
+                let chevron = self.disclosure.map(|_| {
+                    let ink = if over { c.button_fg } else { c.muted };
+                    transition(
+                        if c.dark {
+                            "dark-chevron"
+                        } else {
+                            "light-chevron"
+                        },
+                        PaintColor(ink.into()),
+                        timing,
+                        w,
+                        cx,
+                    )
+                    .0
+                });
+                (
+                    hover,
+                    background.0,
+                    foreground.0,
+                    border.0,
+                    chevron,
+                    pressed,
+                )
             });
         let border = if focus_visible { c.ring.into() } else { border };
-        let face = surface::control_face(background, border, self.square)
-            // Segmented tabs have no layout border for the face to cover.
-            .when(matches!(self.variant, Variant::Tab { .. }), |s| s.inset_0())
-            // The row's 32 px target keeps a 24 px face inside its one-pixel border.
-            .when(row_action, |s| s.inset(px(3.)))
-            .when(!disabled, |s| s.cursor_pointer())
-            .when(!disabled && self.pressed_fill, |s| {
-                s.active(|s| s.text_color(pressed))
-            })
-            // Track the visual layer so movement during a click keeps hover active.
-            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-            .on_hover(move |over, _, cx| {
-                hover.update(cx, |hover, cx| {
-                    *hover = *over;
-                    cx.notify();
-                });
+        let face = match self.shape {
+            Shape::Rounded => surface::face(background, border),
+            Shape::Square => surface::control_face(background, border, true),
+            Shape::Segment(edge, radius) => surface::segment_face(edge, radius, background, border),
+        }
+        // Segmented tabs have no layout border for the face to cover.
+        .when(matches!(self.variant, Variant::Tab { .. }), |s| s.inset_0())
+        // The row's 32 px target keeps a 24 px face inside its one-pixel border.
+        .when(row_action, |s| s.inset(px(3.)))
+        .when(!disabled, |s| s.cursor_pointer())
+        .when(!disabled && self.pressed_fill, |s| {
+            s.active(|s| s.text_color(pressed))
+        })
+        // Track the visual layer so movement during a click keeps hover active.
+        .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+        .on_hover(move |over, _, cx| {
+            hover.update(cx, |hover, cx| {
+                *hover = *over;
+                cx.notify();
             });
+        });
         self.base
             .track_focus(&focus)
             .text_color(foreground)
             .child(face)
+            .when_some(self.disclosure.zip(chevron), |base, (expanded, color)| {
+                base.child(
+                    icon(
+                        if expanded {
+                            "chevron-down"
+                        } else {
+                            "chevron-right"
+                        },
+                        12.,
+                    )
+                    .text_color(color),
+                )
+            })
             .children(self.children)
             .when(disabled, |b| b.cursor_default().opacity(0.5))
             .when(!disabled, |b| b.cursor_pointer())

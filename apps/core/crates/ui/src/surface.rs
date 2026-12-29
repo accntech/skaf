@@ -34,23 +34,47 @@ fn corner(path: &mut PathBuilder, tip: Point<Pixels>, from: Point<Pixels>, to: P
     path.curve_to(tip + to, handles[handles.len() - 1]);
 }
 
-fn contour(path: &mut PathBuilder, b: Bounds<Pixels>, radius: Pixels, bottom_only: bool) {
+#[derive(Clone, Copy)]
+enum Corners {
+    All,
+    Bottom,
+    Left,
+    Right,
+}
+
+fn contour(path: &mut PathBuilder, b: Bounds<Pixels>, radius: Pixels, corners: Corners) {
+    let round_left = !matches!(corners, Corners::Right);
+    let round_right = !matches!(corners, Corners::Left);
+    let round_top = !matches!(corners, Corners::Bottom);
     // A squircle turns more gradually, so start farther along each edge
     // for the same apparent radius. Opposing corners must never overlap.
     let reach = (radius * 1.65)
-        .min(b.size.width * 0.5)
+        .min(if round_left && round_right {
+            b.size.width * 0.5
+        } else {
+            b.size.width
+        })
         .min(b.size.height * 0.5);
     let x = point(reach, px(0.));
     let y = point(px(0.), reach);
-    path.move_to(b.origin + if bottom_only { Point::default() } else { x });
-    if bottom_only {
-        path.line_to(b.top_right());
-    } else {
+    let round_top_left = round_top && round_left;
+    path.move_to(b.origin + if round_top_left { x } else { Point::default() });
+    if round_top && round_right {
         corner(path, b.top_right(), -x, y);
+    } else {
+        path.line_to(b.top_right());
     }
-    corner(path, b.bottom_right(), -y, -x);
-    corner(path, b.bottom_left(), x, -y);
-    if !bottom_only {
+    if round_right {
+        corner(path, b.bottom_right(), -y, -x);
+    } else {
+        path.line_to(b.bottom_right());
+    }
+    if round_left {
+        corner(path, b.bottom_left(), x, -y);
+    } else {
+        path.line_to(b.bottom_left());
+    }
+    if round_top_left {
         corner(path, b.origin, y, x);
     }
     path.close();
@@ -60,7 +84,7 @@ fn paint(
     window: &mut Window,
     bounds: Bounds<Pixels>,
     radius: Pixels,
-    bottom_only: bool,
+    corners: Corners,
     inset: Pixels,
     color: impl Into<Background>,
 ) {
@@ -72,14 +96,14 @@ fn paint(
     let snap = |p: Pixels| (p * scale).round() / scale;
     let b = Bounds::from_corners(bounds.origin.map(snap), bounds.bottom_right().map(snap));
     let mut path = PathBuilder::fill();
-    contour(&mut path, b, radius, bottom_only);
+    contour(&mut path, b, radius, corners);
     // Even-odd filling leaves a transparent center for borders and focus rings.
     if inset > px(0.) && !b.inset(inset).is_empty() {
         contour(
             &mut path,
             b.inset(inset),
             (radius - inset).max(px(0.)),
-            bottom_only,
+            corners,
         );
     }
     if let Ok(path) = path.build() {
@@ -112,8 +136,8 @@ impl<T: Styled + ParentElement> SurfaceExt for T {}
 
 /// Paint a framed control at a position supplied by a canvas.
 pub(super) fn paint_frame(window: &mut Window, bounds: Bounds<Pixels>, fill: Rgba, edge: Rgba) {
-    paint(window, bounds, CONTROL, false, px(0.), fill);
-    paint(window, bounds, CONTROL, false, px(1.), edge);
+    paint(window, bounds, CONTROL, Corners::All, px(0.), fill);
+    paint(window, bounds, CONTROL, Corners::All, px(1.), edge);
 }
 
 pub fn fill(radius: Pixels, color: impl Into<Background>) -> Canvas<()> {
@@ -132,14 +156,14 @@ pub fn paint_fill(
     radius: Pixels,
     color: impl Into<Background>,
 ) {
-    paint(window, bounds, radius, false, px(0.), color);
+    paint(window, bounds, radius, Corners::All, px(0.), color);
 }
 
 pub fn footer(color: Rgba) -> Canvas<()> {
     canvas(
         |_, _, _| (),
         move |b, _, w, _| {
-            paint(w, b, DIALOG - px(1.), true, px(0.), color);
+            paint(w, b, DIALOG - px(1.), Corners::Bottom, px(0.), color);
         },
     )
     .absolute()
@@ -150,7 +174,7 @@ pub fn outline(radius: Pixels, width: Pixels, color: impl Into<Hsla>) -> Canvas<
     let color = color.into();
     canvas(
         |_, _, _| (),
-        move |b, _, w, _| paint(w, b, radius, false, width, color),
+        move |b, _, w, _| paint(w, b, radius, Corners::All, width, color),
     )
     .absolute()
     .inset(-width)
@@ -164,11 +188,52 @@ pub fn face(fill: Hsla, border: Hsla) -> Stateful<Div> {
     control_face(fill, border, false)
 }
 
+/// The outer edge of a segment inside a rounded control.
+pub enum SegmentEdge {
+    Left,
+    Right,
+}
+
+/// Paint a segment with curved outer corners and a flat edge at the divider.
+pub fn segment_face(edge: SegmentEdge, radius: Pixels, fill: Hsla, border: Hsla) -> Stateful<Div> {
+    let corners = match edge {
+        SegmentEdge::Left => Corners::Left,
+        SegmentEdge::Right => Corners::Right,
+    };
+    face_layer(fill, border, move |b, w, fill, border| {
+        paint(w, b, radius, corners, px(0.), fill);
+        paint(w, b, radius, corners, px(1.), border);
+    })
+}
+
 pub(super) fn control_face(fill: Hsla, border: Hsla, square: bool) -> Stateful<Div> {
+    face_layer(fill, border, move |b, w, fill, border| {
+        if square {
+            w.paint_quad(gpui::quad(
+                b,
+                px(0.),
+                fill,
+                px(1.),
+                border,
+                gpui::BorderStyle::Solid,
+            ));
+        } else {
+            paint(w, b, CONTROL, Corners::All, px(0.), fill);
+            paint(w, b, CONTROL, Corners::All, px(1.), border);
+        }
+    })
+    .inset(px(if square { 0. } else { -1. }))
+}
+
+fn face_layer(
+    fill: Hsla,
+    border: Hsla,
+    paint: impl Fn(Bounds<Pixels>, &mut Window, Hsla, Hsla) + 'static,
+) -> Stateful<Div> {
     div()
         .id("face")
         .absolute()
-        .inset(px(if square { 0. } else { -1. }))
+        .inset_0()
         .text_color(fill)
         .text_bg(border)
         .child(
@@ -176,23 +241,14 @@ pub(super) fn control_face(fill: Hsla, border: Hsla, square: bool) -> Stateful<D
                 |_, _, _| (),
                 move |b, _, w, _| {
                     let colors = w.text_style();
-                    if square {
-                        w.paint_quad(gpui::quad(
-                            b,
-                            px(0.),
-                            colors.color,
-                            px(1.),
-                            colors
-                                .background_color
-                                .unwrap_or_else(gpui::transparent_black),
-                            gpui::BorderStyle::Solid,
-                        ));
-                        return;
-                    }
-                    paint(w, b, CONTROL, false, px(0.), colors.color);
-                    if let Some(border) = colors.background_color {
-                        paint(w, b, CONTROL, false, px(1.), border);
-                    }
+                    paint(
+                        b,
+                        w,
+                        colors.color,
+                        colors
+                            .background_color
+                            .unwrap_or_else(gpui::transparent_black),
+                    );
                 },
             )
             .size_full(),
@@ -214,7 +270,7 @@ fn corners_meet_the_edge_tangentially_without_overshooting() {
     ] {
         let bounds = Bounds::new(Point::default(), size(px(width), px(height)));
         let mut builder = PathBuilder::fill();
-        contour(&mut builder, bounds, radius, false);
+        contour(&mut builder, bounds, radius, Corners::All);
         let path = builder.build().unwrap();
         for scale in [1., 1.5, 2.] {
             let painted =
@@ -227,5 +283,54 @@ fn corners_meet_the_edge_tangentially_without_overshooting() {
             assert_eq!(start.b.y, 0.);
             assert_ne!(start.b.x, 0.);
         }
+    }
+}
+
+#[test]
+fn segment_faces_match_the_inner_frame_corners() {
+    let frame = Bounds::new(Point::default(), size(px(72.), px(32.))).inset(px(1.));
+    let curves = |bounds, corners| {
+        let mut builder = PathBuilder::fill();
+        contour(&mut builder, bounds, CONTROL - px(1.), corners);
+        let path = PaintedPath::new(
+            builder.build().unwrap(),
+            2.,
+            ContentMask { bounds: frame },
+            black().into(),
+        );
+        let mut curves = vec![];
+        path.append_to(&mut vec![], &mut curves, &mut vec![]);
+        curves
+            .into_iter()
+            .filter(|curve| curve.a != Point::default())
+            .collect::<Vec<_>>()
+    };
+    let frame_curves = curves(frame, Corners::All);
+    let segment_width = px(21.);
+    for (left, corners) in [
+        (frame.left(), Corners::Left),
+        (frame.right() - segment_width, Corners::Right),
+    ] {
+        let segment = Bounds::new(
+            point(left, frame.top()),
+            size(segment_width, frame.size.height),
+        );
+        let scaled = segment.scale(2.);
+        let segment_curves = curves(segment, corners);
+        let matching_frame_curves = frame_curves
+            .iter()
+            .filter(|curve| scaled.left().0 <= curve.p0.x && curve.p0.x <= scaled.right().0)
+            .collect::<Vec<_>>();
+        assert!(!segment_curves.is_empty());
+        assert!(
+            segment_curves
+                .iter()
+                .all(|curve| matching_frame_curves.contains(&curve))
+        );
+        assert!(
+            matching_frame_curves
+                .iter()
+                .all(|curve| segment_curves.contains(curve))
+        );
     }
 }
