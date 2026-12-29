@@ -116,7 +116,8 @@ as Craft. The AVIF and accessibility dependencies no longer use PR commits.
 | [fmt-derive](https://github.com/danielschemmel/fmt-derive/commit/5d7457b49112f3096dc62592b0e48e5809a6f261) | Switch once a compatible crates.io release includes the `manyhow` migration for WinPrint. The pin also supplies fmt-derive-proc. |
 
 The separate [PKCS#7](forks/craft-pkcs7/PATCH.md), [lopdf](forks/lopdf/PATCH.md),
-`forks/vello_common` and `forks/vello_cpu` source overrides predate these changes.
+[Vello Common](forks/vello_common/PATCH.md) and [Vello CPU](forks/vello_cpu/PATCH.md)
+source overrides predate these changes.
 Preserve their signature, parser and rendering fixes when updating them.
 
 ## Checking upstreams
