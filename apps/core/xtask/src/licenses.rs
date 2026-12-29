@@ -216,6 +216,7 @@ fn extra_notices(name: &str, directory: &Path) -> &'static [&'static str] {
 fn upstream_notices(repository: Option<&str>) -> &[&str] {
     match repository {
         Some("https://github.com/boa-dev/boa") => &["boa-MIT.txt"],
+        Some("https://github.com/harfbuzz/harfrust") => &["harfrust-MIT.txt"],
         Some("https://github.com/nicoburns/wuff") => &["wuff-MIT.txt"],
         Some("https://github.com/DioxusLabs/taffy") => &["taffy-MIT.txt"],
         Some("https://github.com/madsmtm/objc2") => &["objc2-MIT.txt", "objc2-LICENSE.md"],
@@ -616,6 +617,32 @@ mod tests {
             &["assets/LICENSE.txt"]
         );
         assert!(extra_notices("hayro-cmap", Path::new("/skaf/vendor/compat/cmap")).is_empty());
+    }
+
+    #[test]
+    fn uses_upstream_license_when_harfrust_archive_omits_it() -> Result<()> {
+        let archive = tempfile::tempdir()?;
+        let package = Package {
+            id: "harfrust@0.5.2".into(),
+            name: "harfrust".into(),
+            version: "0.5.2".into(),
+            source: Some("registry+https://github.com/rust-lang/crates.io-index".into()),
+            manifest_path: archive.path().join("Cargo.toml"),
+            license: Some("MIT".into()),
+            license_file: None,
+            repository: Some("https://github.com/harfbuzz/harfrust".into()),
+        };
+        let supplements = Path::new(env!("CARGO_MANIFEST_DIR")).join("../licenses");
+        let files = package_files(
+            &package,
+            &HashMap::new(),
+            &supplements,
+            Path::new("Apache-2.0.txt"),
+            &mut HashMap::new(),
+        )?;
+        assert_eq!(files, [supplements.join("harfrust-MIT.txt")]);
+        assert!(normalized_text(&files[0])?.contains("Copyright (c) HarfBuzz developers"));
+        Ok(())
     }
 
     #[test]
