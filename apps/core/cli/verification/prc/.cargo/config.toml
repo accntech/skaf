@@ -1,0 +1,4 @@
+# The independent PRC reader exposes its numeric comparison API in fuzzing builds.
+# This flag only applies to the non-shipping verification workspace.
+[build]
+rustflags = ["--cfg", "fuzzing"]

@@ -1,0 +1,187 @@
+name: Verify
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: verify-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_NET_GIT_FETCH_WITH_CLI: "true"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  desktop:
+    name: Desktop and CLI (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake pkg-config libfontconfig-dev libwayland-dev \
+            libxkbcommon-dev libxcb1-dev libxkbcommon-x11-dev libvulkan1 dpkg-dev
+      - name: Install the pinned Rust toolchain
+        run: cargo --version
+      - name: Install the Word engine WebAssembly target
+        if: runner.os == 'macOS'
+        run: rustup target add wasm32-unknown-unknown
+      - name: Prepare and validate dependency patches
+        shell: bash
+        run: |
+          cargo xtask prepare
+          cargo xtask prepare --check --offline
+      - name: Select OpenSSL for the CLI certificate tests
+        if: runner.os == 'macOS'
+        run: |
+          if ! brew list --versions openssl@3 >/dev/null; then brew install openssl@3; fi
+          echo "$(brew --prefix openssl@3)/bin" >> "$GITHUB_PATH"
+      - name: Lint and test all workspaces
+        if: runner.os == 'macOS'
+        run: cargo xtask check --full
+      - name: Check native desktop and CLI compilation
+        if: runner.os != 'macOS'
+        shell: bash
+        working-directory: apps/core
+        run: |
+          cargo xtask check
+          cargo check --locked --workspace --all-targets
+          cargo check --locked --manifest-path cli/Cargo.toml --workspace --all-targets
+          cargo check --locked --manifest-path cli/verification/Cargo.toml --all-targets
+      - name: Check the PRC compatibility harness
+        if: runner.os != 'macOS'
+        working-directory: apps/core/cli/verification/prc
+        run: cargo check --locked --all-targets
+      - name: Test scoped CLI filesystem operations
+        if: runner.os != 'macOS'
+        working-directory: apps/core
+        run: cargo test --locked --manifest-path cli/Cargo.toml --bin skaf-cli automation::filesystem::tests
+      - name: Check CLI commands and tool schemas
+        if: runner.os != 'macOS'
+        working-directory: apps/core
+        run: cargo test --locked --manifest-path cli/Cargo.toml --test compatibility candidate_commands_and_wire_contracts
+      - name: Run native workspace and editor tests
+        if: runner.os != 'macOS'
+        working-directory: apps/core
+        run: cargo test --locked --lib -p desktop-shell -p skaf-docs-ui -p skaf-office-ui -p skaf-sheets-engine -p skaf-slides-engine -p skaf-mcp
+      - name: Fetch pinned Apache POI test documents
+        if: runner.os == 'Linux'
+        uses: actions/checkout@v6
+        with:
+          repository: apache/poi
+          ref: fbc525241500155221aab68dbf33749f6874372c
+          path: .interop-data/poi
+          sparse-checkout: |
+            /test-data/document/
+            /test-data/hmef/quick-contents/quick.pdf
+            /test-data/spreadsheet/Simple*.xlsx
+            /test-data/spreadsheet/FormulaEvalTestData_Copy.xlsx
+            /test-data/slideshow/SampleShow.pptx
+            /test-data/slideshow/sample.pptx
+            /test-data/slideshow/shapes.pptx
+            /test-data/slideshow/text-highlight.pptx
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Check Word edits and binary imports against Apache POI documents
+        if: runner.os == 'Linux'
+        working-directory: apps/core
+        env:
+          SKAF_DOCX_CORPUS: ${{ github.workspace }}/.interop-data/poi/test-data/document
+          SKAF_DOCX_EXTENDED_CORPUS: ${{ github.workspace }}/.interop-data/poi/test-data/document
+          SKAF_DOCBIN_EXTENDED_CORPUS: ${{ github.workspace }}/.interop-data/poi/test-data/document
+        run: |
+          cargo test --locked -p skaf-docs --test formats -- --ignored --exact external_docx_edits_survive_save_as additional_word_features_survive_save_as
+          cargo test --locked -p docbin --test import -- --ignored --exact binary_documents_and_damaged_inputs
+      - name: Test incremental workbook updates and layout scaling
+        working-directory: apps/core
+        run: |
+          cargo test --locked -p skaf-sheets-engine --lib large_sparse_session -- --nocapture
+          cargo test --locked --lib -p layout -p page-render -- --ignored --test-threads=1 --nocapture
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Check four document formats with independent readers
+        working-directory: apps/core
+        run: |
+          python -m pip install -r scripts/interop-requirements.txt
+          cargo build --locked -p skaf-mcp --bins --example interop --target-dir target
+          cargo build --locked --manifest-path cli/Cargo.toml --target-dir target
+          python scripts/check-interop.py target/debug --report interop.json ${{ runner.os == 'Linux' && '--poi ../../.interop-data/poi/test-data' || runner.os == 'macOS' && '--word-session' || '' }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: interop-${{ matrix.os }}
+          path: apps/core/interop.json
+          if-no-files-found: error
+      - name: Build and inspect Linux packages
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          bash apps/core/scripts/package-linux.sh debug --deb
+          version=$(cargo xtask app-version)
+          name="Skaf-$version-linux-$(uname -m)"
+          tar -xzf "dist/$name.tar.gz" -C "$RUNNER_TEMP"
+          test -x "$RUNNER_TEMP/$name/Skaf"
+          test -s "$RUNNER_TEMP/$name/licenses/THIRD-PARTY-NOTICES.txt"
+          deb_version=${version/-/\~}
+          dpkg-deb -x "dist/skaf_${deb_version}_$(dpkg --print-architecture).deb" "$RUNNER_TEMP/skaf-deb"
+          test -x "$RUNNER_TEMP/skaf-deb/usr/bin/Skaf"
+          test -s "$RUNNER_TEMP/skaf-deb/usr/share/applications/skaf.desktop"
+          test -s "$RUNNER_TEMP/skaf-deb/usr/share/doc/skaf/THIRD-PARTY-NOTICES.txt"
+      - name: Build and inspect the Windows package
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          ./apps/core/scripts/package-windows.ps1 -Profile debug
+          $archives = @(Get-ChildItem dist -Filter 'Skaf-*-windows-*.zip' -File)
+          if ($archives.Count -ne 1) { throw 'Expected one Windows package' }
+          $check = Join-Path $env:RUNNER_TEMP 'skaf-package'
+          Expand-Archive -LiteralPath $archives[0].FullName -DestinationPath $check
+          $bundle = Join-Path $check $archives[0].BaseName
+          foreach ($member in @('Skaf.exe', 'licenses/THIRD-PARTY-NOTICES.txt')) {
+            if ((Get-Item -LiteralPath (Join-Path $bundle $member)).Length -eq 0) {
+              throw "Package member is empty: $member"
+            }
+          }
+      - name: Build and verify the ad-hoc macOS package
+        if: runner.os == 'macOS'
+        run: |
+          bash apps/core/scripts/package-macos.sh debug --desktop-only --dmg
+          codesign --verify --strict dist/Skaf.app
+          hdiutil verify dist/Skaf.dmg
+          test -s dist/Skaf.app/Contents/Resources/THIRD-PARTY-NOTICES.txt
+          plutil -extract CFBundleDocumentTypes xml1 -o - dist/Skaf.app/Contents/Info.plist > "$RUNNER_TEMP/skaf-types.plist"
+          grep -q 'org.openxmlformats.spreadsheetml.sheet.macroenabled' "$RUNNER_TEMP/skaf-types.plist"
+          grep -q 'org.openxmlformats.presentationml.presentation' "$RUNNER_TEMP/skaf-types.plist"
+
+  docs:
+    name: Documentation site
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - run: bun run check --filter=@skaf/docs
+      - run: bun run build --filter=@skaf/docs

@@ -7,7 +7,7 @@
     <key>CFBundleExecutable</key>
     <string>Skaf</string>
     <key>CFBundleIconFile</key>
-    <string>icon.icns</string>
+    <string>Skaf.icns</string>
     <key>CFBundleIdentifier</key>
     <string>app.skaf.desktop.dev</string>
     <key>CFBundleInfoDictionaryVersion</key>

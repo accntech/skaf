@@ -10,6 +10,7 @@ const workspaces = [
   { directory: core, prefix: ['xtask', 'cargo'] },
   { directory: resolve(core, 'cli'), prefix: [] },
   { directory: resolve(core, 'cli/verification'), prefix: [] },
+  { directory: resolve(core, 'cli/verification/prc'), prefix: [] },
   { directory: resolve(core, 'xtask'), prefix: [] },
 ];
 
@@ -19,8 +20,8 @@ for (const { directory, prefix } of workspaces) {
     ['cargo', ...prefix, command, '--locked', '--workspace', ...options],
     { cwd: directory, stdout: 'inherit', stderr: 'inherit', stdin: 'inherit' },
   );
-  if (result.exitCode !== 0) {
-    exitCode = result.exitCode;
+  if (result.exitCode !== 0 && exitCode === 0) {
+    exitCode = result.exitCode ?? 1;
   }
 }
 process.exitCode = exitCode;

@@ -201,6 +201,7 @@ fn index(entries: &[Value]) -> Result<BTreeMap<String, Value>> {
     Ok(tools)
 }
 
+#[cfg(unix)]
 pub fn registry(executable: &Path) -> Result<BTreeMap<String, Value>> {
     index(&entries(executable)?)
 }
@@ -209,6 +210,7 @@ pub fn source_inventory() -> Result<Value> {
     let mut files = vec![
         root().join("Cargo.toml"),
         root().join("Cargo.lock"),
+        root().join("QUALIFICATION.json"),
         renderer::directory().join(renderer::CODEC),
     ];
     for folder in ["src", "tests", "examples"] {
@@ -225,7 +227,7 @@ pub fn source_inventory() -> Result<Value> {
             if entry.file_type().is_file()
                 && matches!(
                     entry.path().extension().and_then(|ext| ext.to_str()),
-                    Some("rs" | "js" | "py" | "ttf")
+                    Some("rs" | "js" | "py" | "ttf" | "json")
                 )
             {
                 files.push(entry.into_path());

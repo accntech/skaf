@@ -236,6 +236,7 @@ fn provider(name: &str) -> Option<PathBuf> {
         _ => env::var_os("PATH")?,
     };
     env::split_paths(&search)
+        .filter(|dir| dir.is_absolute())
         .map(|dir| dir.join(name))
         .find(|path| {
             path.metadata()
@@ -379,10 +380,9 @@ fn check_numeric_codec() -> Result<Value> {
     let oracle = root().join("verification/prc");
     checked(
         Command::new("cargo")
-            .current_dir(root())
-            .args(["run", "--offline", "--locked", "--manifest-path"])
-            .arg(oracle.join("Cargo.toml"))
-            .env("RUSTFLAGS", "--cfg fuzzing")
+            .current_dir(&oracle)
+            .args(["run", "--offline", "--locked"])
+            .env_remove("RUSTFLAGS")
             .env_remove("CARGO_ENCODED_RUSTFLAGS"),
         600,
     )?;
@@ -401,6 +401,10 @@ pub(crate) fn package_summary(package: &Value) -> Result<Value> {
 }
 
 pub fn execute(reference: &Path, output: &Path, compare_keychain: bool) -> Result<()> {
+    ensure!(
+        env::var_os("SKAF_OPENSSL").is_none() && env::var_os("SKAF_TESSERACT").is_none(),
+        "For release verification, select providers through PATH so both executables use the same recorded tools."
+    );
     let reference = reference.canonicalize()?;
     ensure!(
         digest(&reference)? == contract::REFERENCE_SHA256,

@@ -15,7 +15,7 @@ fn read(word: u32) -> (u32, u64) {
     (bits.position_in_bits().unwrap() as u32, number.to_bits())
 }
 
-fn main() {
+fn verify() {
     let mut next = 0u64;
     let mut fixed = 0;
     let mut seen = [false; 2048];
@@ -52,7 +52,16 @@ fn main() {
     assert!(seen.into_iter().all(|present| present));
     assert_eq!(codec::exponent_code(2048), None);
     assert_eq!(fixed, 29);
+}
+
+fn main() {
+    verify();
     println!(
         "2048 exponent encodings and inverses, 29 fixed values, and all proper prefixes passed"
     );
+}
+
+#[test]
+fn local_tables_match_the_independent_prc_reader() {
+    verify();
 }

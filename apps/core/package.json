@@ -5,7 +5,7 @@
     "build": "cargo xtask build",
     "check": "bun scripts/cargo-workspaces.ts check",
     "test": "bun scripts/cargo-workspaces.ts test",
-    "verify": "cargo xtask check",
+    "verify": "cargo xtask check --full",
     "dev": "sh scripts/dev-hot-reload.sh"
   }
 }

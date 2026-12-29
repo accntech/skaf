@@ -19,6 +19,8 @@ node_modules/
 !/.cargo/config.toml
 !/apps/core/.cargo/
 !/apps/core/.cargo/config.toml
+!/apps/core/cli/verification/prc/.cargo/
+!/apps/core/cli/verification/prc/.cargo/config.toml
 !/apps/core/Cargo.lock
 !/apps/core/xtask/Cargo.lock
 !/apps/core/cli/Cargo.lock

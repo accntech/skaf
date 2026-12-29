@@ -12,10 +12,11 @@ mod random;
 mod upstreams;
 
 use std::ffi::OsString;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, ensure};
 use clap::Parser;
 
 #[derive(Parser)]
@@ -58,7 +59,7 @@ enum Task {
     Generate(generate::Options),
     /// Check desktop package boundaries, formatting and tests.
     Check {
-        /// Also format, lint and test the desktop workspace, and test the CLI and its qualification workspace.
+        /// Format, lint and test all workspaces, and check the native Word codecs.
         #[arg(long)]
         full: bool,
         /// Only use existing source caches.
@@ -66,7 +67,17 @@ enum Task {
         offline: bool,
     },
     /// Check local Word codec dependencies, builds and tests.
-    CheckNativeWord,
+    CheckNativeWord {
+        /// Only use existing source caches.
+        #[arg(long)]
+        offline: bool,
+    },
+    /// Print the desktop version from the app's Cargo manifest.
+    AppVersion {
+        /// Print numeric major.minor.patch for native package metadata.
+        #[arg(long)]
+        numeric: bool,
+    },
     /// Measure the engine, optionally against another source snapshot.
     Benchmark(benchmark::Options),
     /// Benchmark word matching and OCR against a baseline snapshot.
@@ -104,6 +115,34 @@ fn run_cargo(root: &Path, args: &[OsString], offline: bool) -> Result<i32> {
     }
     #[cfg(not(unix))]
     Ok(cargo.status()?.code().unwrap_or(1))
+}
+
+fn app_version(root: &Path) -> Result<semver::Version> {
+    let app: toml::Table = toml::from_str(&fs::read_to_string(root.join("app/Cargo.toml"))?)?;
+    let version = app
+        .get("package")
+        .and_then(|package| package.get("version"))
+        .context("Missing desktop package version")?;
+    if let Some(version) = version.as_str() {
+        return Ok(version.parse()?);
+    }
+
+    ensure!(
+        version.get("workspace").and_then(toml::Value::as_bool) == Some(true),
+        "Invalid desktop package version field"
+    );
+    let workspace: toml::Table = toml::from_str(&fs::read_to_string(root.join("Cargo.toml"))?)?;
+    let version = workspace
+        .get("workspace")
+        .and_then(|workspace| workspace.get("package"))
+        .and_then(|package| package.get("version"))
+        .and_then(toml::Value::as_str)
+        .context("Missing workspace package version")?;
+    Ok(version.parse()?)
+}
+
+fn portable_exit_code(status: i32) -> ExitCode {
+    u8::try_from(status).map_or(ExitCode::FAILURE, ExitCode::from)
 }
 
 fn run(root: &Path, task: Task) -> Result<i32> {
@@ -154,7 +193,18 @@ fn run(root: &Path, task: Task) -> Result<i32> {
             full,
             offline: flag,
         } => check::run(root, full, flag || offline)?,
-        Task::CheckNativeWord => native_word::check(root)?,
+        Task::CheckNativeWord { offline: flag } => {
+            patches::prepare(root, flag || offline, false)?;
+            native_word::check(root, flag || offline)?;
+        }
+        Task::AppVersion { numeric } => {
+            let version = app_version(root)?;
+            if numeric {
+                println!("{}.{}.{}", version.major, version.minor, version.patch);
+            } else {
+                println!("{version}");
+            }
+        }
         Task::Benchmark(options) => {
             patches::prepare(root, offline, false)?;
             benchmark::run(root, options, false)?;
@@ -188,7 +238,7 @@ fn main() -> Result<ExitCode> {
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(env!("CARGO_MANIFEST_DIR")));
     let root = manifest_dir.parent().context("Missing project root")?;
-    Ok(ExitCode::from(run(root, Task::parse())? as u8))
+    Ok(portable_exit_code(run(root, Task::parse())?))
 }
 
 #[cfg(test)]
@@ -220,5 +270,13 @@ mod tests {
             args: vec!["--version".into()],
         };
         assert!(run(temp.path(), task).is_err());
+    }
+
+    #[test]
+    fn out_of_range_child_exit_codes_remain_failures() {
+        assert_eq!(portable_exit_code(0), ExitCode::SUCCESS);
+        assert_eq!(portable_exit_code(42), ExitCode::from(42));
+        assert_eq!(portable_exit_code(256), ExitCode::FAILURE);
+        assert_eq!(portable_exit_code(-256), ExitCode::FAILURE);
     }
 }

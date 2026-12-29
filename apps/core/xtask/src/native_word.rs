@@ -16,11 +16,12 @@ const READERS: &[(&str, &str)] = &[
     ("docx", "crates/docx"),
 ];
 
-fn cargo(root: &Path, subcommand: &str) -> Command {
+fn cargo(root: &Path, subcommand: &str, offline: bool) -> Command {
     let mut command = Command::new("cargo");
-    command
-        .current_dir(root)
-        .args([subcommand, "--locked", "--offline"]);
+    command.current_dir(root).args([subcommand, "--locked"]);
+    if offline {
+        command.arg("--offline");
+    }
     command
 }
 
@@ -32,8 +33,8 @@ fn run(command: &mut Command) -> Result<()> {
     Ok(())
 }
 
-fn tree(root: &Path, selection: &[&str], edges: &str) -> Result<String> {
-    let mut command = cargo(root, "tree");
+fn tree(root: &Path, selection: &[&str], edges: &str, offline: bool) -> Result<String> {
+    let mut command = cargo(root, "tree", offline);
     command
         .args(selection)
         .args(["--edges", edges, "--prefix", "none", "--format", "{p}"]);
@@ -67,8 +68,19 @@ fn verify_sources(root: &Path, deps: &str, label: &str, required: &[(&str, &str)
         );
         if let Some((_, path)) = required.iter().find(|(package, _)| *package == name) {
             let expected = root.join(path);
+            let actual = line
+                .split_once(" (")
+                .and_then(|(_, source)| source.strip_suffix(')'))
+                .map(Path::new);
             ensure!(
-                line.ends_with(&format!("({})", expected.display())),
+                actual.is_some_and(|actual| {
+                    actual == expected
+                        || actual
+                            .canonicalize()
+                            .ok()
+                            .zip(expected.canonicalize().ok())
+                            .is_some_and(|(actual, expected)| actual == expected)
+                }),
                 "Unexpected codec source in {label}: {line}. Expected {}",
                 expected.display()
             );
@@ -106,7 +118,7 @@ fn verify_lockfile(input: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn check(root: &Path) -> Result<()> {
+pub fn check(root: &Path, offline: bool) -> Result<()> {
     let root = root
         .canonicalize()
         .with_context(|| format!("Could not resolve {}", root.display()))?;
@@ -174,7 +186,7 @@ pub fn check(root: &Path) -> Result<()> {
     ];
     verify_sources(
         root,
-        &tree(root, &host, "normal,build,dev")?,
+        &tree(root, &host, "normal,build,dev", offline)?,
         "Docs host build and test dependencies",
         &host_readers,
     )?;
@@ -190,8 +202,13 @@ pub fn check(root: &Path) -> Result<()> {
             selection.extend(["--target", target]);
         }
         let label = format!("{package} ({})", target.unwrap_or("host"));
-        verify_sources(root, &tree(root, &selection, "normal")?, &label, READERS)?;
-        run(cargo(root, "check").args(selection))?;
+        verify_sources(
+            root,
+            &tree(root, &selection, "normal", offline)?,
+            &label,
+            READERS,
+        )?;
+        run(cargo(root, "check", offline).args(selection))?;
         println!("{label} uses only local Word codecs");
     }
 
@@ -207,7 +224,7 @@ pub fn check(root: &Path) -> Result<()> {
     ]);
     verify_sources(
         root,
-        &tree(root, &["-p", "export"], "normal,dev")?,
+        &tree(root, &["-p", "export"], "normal,dev", offline)?,
         "export",
         &export_readers,
     )?;
@@ -218,18 +235,18 @@ pub fn check(root: &Path) -> Result<()> {
         &["-p", "docbin", "-p", "docx", "--lib"],
         &["-p", "docx", "--test", "it"],
     ] {
-        run(cargo(root, "test").args(selection))?;
+        run(cargo(root, "test", offline).args(selection))?;
     }
     println!("Local Word codec unit and DOCX integration tests passed");
-    check_corpora(root)
+    check_corpora(root, offline)
 }
 
 fn enabled(variable: &str) -> bool {
     env::var_os(variable).is_some_and(|value| !value.is_empty())
 }
 
-fn corpus_test(root: &Path, selection: &[&str], names: &[&str]) -> Command {
-    let mut command = cargo(root, "test");
+fn corpus_test(root: &Path, selection: &[&str], names: &[&str], offline: bool) -> Command {
+    let mut command = cargo(root, "test", offline);
     command
         .args(selection)
         .args(["--", "--ignored", "--exact"])
@@ -237,7 +254,7 @@ fn corpus_test(root: &Path, selection: &[&str], names: &[&str]) -> Command {
     command
 }
 
-fn check_corpora(root: &Path) -> Result<()> {
+fn check_corpora(root: &Path, offline: bool) -> Result<()> {
     const FORMATS: &[&str] = &["-p", "skaf-docs", "--test", "formats"];
     for (variable, selection, names) in [
         (
@@ -257,7 +274,7 @@ fn check_corpora(root: &Path) -> Result<()> {
         ),
     ] {
         if enabled(variable) {
-            run(&mut corpus_test(root, selection, names))?;
+            run(&mut corpus_test(root, selection, names, offline))?;
         }
     }
     if enabled("SKAF_WORD_INPUT") {
@@ -269,6 +286,7 @@ fn check_corpora(root: &Path) -> Result<()> {
             root,
             &["-p", "skaf-docs", "--test", "word_interop"],
             &["generate_word_interop_outputs"],
+            offline,
         )
         .env("SKAF_WORD_OUTPUT", output.path()))?;
     }
@@ -277,6 +295,7 @@ fn check_corpora(root: &Path) -> Result<()> {
             root,
             FORMATS,
             &["external_docx_edits_survive_save_as"],
+            offline,
         ))?;
     }
     if enabled("SKAF_WORD_CORPUS") {
@@ -287,6 +306,7 @@ fn check_corpora(root: &Path) -> Result<()> {
                 "external_office_packages_preserve_all_bytes",
                 "external_office_packages_editable_copies",
             ],
+            offline,
         ))?;
     }
     Ok(())

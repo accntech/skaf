@@ -185,7 +185,7 @@ fn build_backend(
 
 fn build_focused(snapshot: &Path, target: &Path, project: &Path, sources: &Path) -> Result<()> {
     fs::create_dir(project)?;
-    let library = project.join("libskaf_compare.rlib");
+    let library = project.join("libcompare.rlib");
     let compiler_flags = ["--edition=2024", "-C", "opt-level=3"];
     run_checked(
         Command::new("rustc")

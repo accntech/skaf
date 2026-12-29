@@ -200,9 +200,30 @@ fn check_release(snapshot: &Value, target: &str, package: &Value) -> Result<()> 
     Ok(())
 }
 
+fn install_distribution(sources: &[(&str, PathBuf)]) -> Result<()> {
+    let repo = repo_root();
+    let dist = repo.join("dist");
+    install::install(&dist, sources, &repo.join("target/package-rollback"))?;
+    println!("Installed packages in {}", dist.display());
+    Ok(())
+}
+
+pub fn install_desktop(app: PathBuf, dmg: Option<PathBuf>) -> Result<()> {
+    ensure!(
+        cfg!(target_os = "macos"),
+        "macOS packaging requires a native Apple target"
+    );
+    let mut sources = vec![("Skaf.app", app)];
+    if let Some(dmg) = dmg {
+        sources.push(("Skaf.dmg", dmg));
+    }
+    install_distribution(&sources)
+}
+
 pub fn execute(
     release: bool,
     desktop: Option<PathBuf>,
+    dmg: Option<PathBuf>,
     skip_build: bool,
     check: bool,
 ) -> Result<()> {
@@ -305,12 +326,10 @@ pub fn execute(
     if let Some(app) = desktop {
         sources.push(("Skaf.app", app));
     }
-    install::install(&dist, &sources, &repo.join("target/package-rollback"))?;
-    println!(
-        "Installed standalone CLI, notices and archive in {}",
-        dist.display()
-    );
-    Ok(())
+    if let Some(dmg) = dmg {
+        sources.push(("Skaf.dmg", dmg));
+    }
+    install_distribution(&sources)
 }
 
 #[cfg(test)]
@@ -372,7 +391,9 @@ mod tests {
 
     #[test]
     fn release_requires_qualified_payload_and_complete_results() -> Result<()> {
-        let snapshot: Value = serde_json::from_str(include_str!("../../QUALIFICATION.json"))?;
+        let mut snapshot: Value = serde_json::from_str(include_str!("../../QUALIFICATION.json"))?;
+        // Model a qualification for the current dependency graph in the test fixture.
+        snapshot["identity"]["lockfile_sha256"] = json!(digest(root().join("Cargo.lock"))?);
         let target = snapshot["identity"]["target"].as_str().unwrap();
         let package = &snapshot["package"];
         check_release(&snapshot, target, package)?;
@@ -384,6 +405,9 @@ mod tests {
         let mut incomplete = snapshot.clone();
         incomplete["outcomes"]["reference"]["distinct_error"] = json!(232);
         assert!(check_release(&incomplete, target, package).is_err());
+        let mut stale = snapshot.clone();
+        stale["identity"]["lockfile_sha256"] = json!("wrong");
+        assert!(check_release(&stale, target, package).is_err());
         Ok(())
     }
 }

@@ -2,15 +2,20 @@
 mod compare_sources;
 mod contract;
 mod fonts;
+#[cfg(unix)]
 mod install;
+#[cfg(unix)]
 mod matrix;
+#[cfg(unix)]
 mod notices;
+#[cfg(unix)]
 mod package;
+#[cfg(unix)]
 mod preflight;
 mod renderer;
 
 use anyhow::{Context, Result, bail, ensure};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{Parser, Subcommand};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{
@@ -30,7 +35,8 @@ struct Options {
     action: Action,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[cfg(unix)]
+#[derive(Clone, Copy, clap::ValueEnum)]
 enum Profile {
     Debug,
     Release,
@@ -59,6 +65,7 @@ enum Action {
         output: Option<PathBuf>,
     },
     /// Verify a disposable macOS archive, including isolated acceptance tests.
+    #[cfg(unix)]
     Preflight {
         #[arg(long)]
         reference: PathBuf,
@@ -69,6 +76,7 @@ enum Action {
         compare_keychain: bool,
     },
     /// Measure successful and rejected calls for every tool on both binaries.
+    #[cfg(unix)]
     ExerciseMatrix {
         #[arg(long)]
         preflight: PathBuf,
@@ -84,15 +92,25 @@ enum Action {
         archive: Option<PathBuf>,
     },
     /// Stage, verify and install the CLI with its matching licenses and archive.
+    #[cfg(unix)]
     PackageMacos {
         profile: Profile,
         #[arg(long)]
         desktop: Option<PathBuf>,
+        #[arg(long, requires = "desktop")]
+        dmg: Option<PathBuf>,
         #[arg(long)]
         skip_build: bool,
         /// Run every packaging check without installing anything.
         #[arg(long, conflicts_with = "desktop")]
         check: bool,
+    },
+    /// Install a verified macOS desktop bundle and its optional disk image.
+    #[cfg(unix)]
+    InstallDesktopMacos {
+        app: PathBuf,
+        #[arg(long)]
+        dmg: Option<PathBuf>,
     },
 }
 
@@ -193,6 +211,7 @@ fn run(command: &mut Command) -> Result<String> {
 }
 
 fn main() -> Result<()> {
+    #[cfg(unix)]
     if std::env::current_exe()?
         .file_stem()
         .is_some_and(|name| name == "driver-cli")
@@ -228,11 +247,13 @@ fn main() -> Result<()> {
             ensure!(contract::passed(&report), "contract verification failed");
             Ok(())
         }
+        #[cfg(unix)]
         Action::Preflight {
             reference,
             output,
             compare_keychain,
         } => preflight::execute(&reference, &output, compare_keychain),
+        #[cfg(unix)]
         Action::ExerciseMatrix {
             preflight,
             reference,
@@ -248,16 +269,21 @@ fn main() -> Result<()> {
             summary.as_deref(),
             archive.as_deref(),
         ),
+        #[cfg(unix)]
         Action::PackageMacos {
             profile,
             desktop,
+            dmg,
             skip_build,
             check,
         } => package::execute(
             matches!(profile, Profile::Release),
             desktop,
+            dmg,
             skip_build,
             check,
         ),
+        #[cfg(unix)]
+        Action::InstallDesktopMacos { app, dmg } => package::install_desktop(app, dmg),
     }
 }
