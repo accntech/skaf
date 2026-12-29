@@ -716,7 +716,7 @@ pub trait WordPageExt: crate::Host {
                 || right_progress != right_target
                 || cx.active_drag_cursor_style() == Some(CursorStyle::ResizeColumn));
         let (notice_height, notice) = save_notice(tab, id, canvas_width, c, cx);
-        let (outline_bar_height, outline_bar) = navigation::outline_bar(tab, c, cx);
+        let (outline_bar_height, outline_bar) = navigation::outline_bar(tab, canvas_width, c, cx);
         let header_height = (::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT) * chrome;
         let tabs_height = desktop_shell::controls::DOCUMENT_STRIP_HEIGHT * chrome;
         let banner_height = (notice_height + outline_bar_height) * chrome;

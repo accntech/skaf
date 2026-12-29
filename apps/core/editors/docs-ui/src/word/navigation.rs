@@ -889,6 +889,7 @@ pub(super) fn rail<Editor: crate::Host>(
 
 pub(super) fn outline_bar<Editor: crate::Host>(
     tab: &WordTab,
+    width: f32,
     c: Colors,
     cx: &Context<Editor>,
 ) -> (f32, Option<Div>) {
@@ -897,6 +898,7 @@ pub(super) fn outline_bar<Editor: crate::Host>(
     }
     const HEIGHT: f32 = 40.;
     let read_only = tab.storage.read_only();
+    let show_all_controls = width >= if read_only { 380. } else { 600. };
     let editor = cx.weak_entity();
     let current_level = skaf_docs::selection_para(&tab.session)
         .outline_level
@@ -914,8 +916,53 @@ pub(super) fn outline_bar<Editor: crate::Host>(
     };
     let first_line = tab.session.view.outline.first_line_only;
     let show_formatting = !tab.session.view.outline.hide_formatting;
+    let level_actions = [
+        (
+            "word-outline-promote",
+            "Promote heading",
+            "arrow-left",
+            "outline.promote",
+        ),
+        (
+            "word-outline-demote",
+            "Demote heading",
+            "arrow-right",
+            "outline.demote",
+        ),
+    ];
+    let move_actions = [
+        (
+            "word-outline-move-up",
+            "Move section up",
+            "arrow-up",
+            "outline.moveUp",
+        ),
+        (
+            "word-outline-move-down",
+            "Move section down",
+            "arrow-down",
+            "outline.moveDown",
+        ),
+    ];
+    let display_actions = [
+        (
+            "word-outline-first-line",
+            "Show first line only",
+            "First line only",
+            "outline.firstLineOnly",
+            first_line,
+        ),
+        (
+            "word-outline-formatting",
+            "Show text formatting",
+            "Formatting",
+            "outline.showFormatting",
+            show_formatting,
+        ),
+    ];
 
     let mut bar = row()
+        .debug_selector(|| "word-outline-bar".into())
         .flex_none()
         .h(px(HEIGHT))
         .px(px(10.))
@@ -933,7 +980,11 @@ pub(super) fn outline_bar<Editor: crate::Host>(
             .px(px(8.))
             .gap(px(4.))
             .text_size(px(12.))
-            .child(level_label)
+            .child(if width < 340. {
+                "Level".into()
+            } else {
+                level_label
+            })
             .child(::ui::icon("chevron-down", 12.))
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.accessibility_label("Outline level").min_w(px(136.));
@@ -961,58 +1012,28 @@ pub(super) fn outline_bar<Editor: crate::Host>(
                 )
             });
 
-        bar = bar
-            .child(
+        if show_all_controls {
+            let edit_button = |(id, label, icon, command)| {
                 ::ui::action_button(
-                    "word-outline-promote",
-                    "Promote heading",
-                    cx.listener(|editor, _, w, cx| {
-                        editor.run_word("outline.promote", json!({}), w, cx);
+                    id,
+                    label,
+                    cx.listener(move |editor, _, w, cx| {
+                        editor.run_word(command, json!({}), w, cx);
                     }),
                 )
                 .size(px(28.))
-                .tip("Promote")
-                .child(::ui::icon("arrow-left", 14.)),
-            )
-            .child(
-                ::ui::action_button(
-                    "word-outline-demote",
-                    "Demote heading",
-                    cx.listener(|editor, _, w, cx| {
-                        editor.run_word("outline.demote", json!({}), w, cx);
-                    }),
-                )
-                .size(px(28.))
-                .tip("Demote")
-                .child(::ui::icon("arrow-right", 14.)),
-            )
-            .child(level_picker)
-            .child(rule(c))
-            .child(
-                ::ui::action_button(
-                    "word-outline-move-up",
-                    "Move section up",
-                    cx.listener(|editor, _, w, cx| {
-                        editor.run_word("outline.moveUp", json!({}), w, cx);
-                    }),
-                )
-                .size(px(28.))
-                .tip("Move up")
-                .child(::ui::icon("arrow-up", 14.)),
-            )
-            .child(
-                ::ui::action_button(
-                    "word-outline-move-down",
-                    "Move section down",
-                    cx.listener(|editor, _, w, cx| {
-                        editor.run_word("outline.moveDown", json!({}), w, cx);
-                    }),
-                )
-                .size(px(28.))
-                .tip("Move down")
-                .child(::ui::icon("arrow-down", 14.)),
-            )
-            .child(rule(c));
+                .tip(label)
+                .child(::ui::icon(icon, 14.))
+            };
+            bar = bar
+                .children(level_actions.map(edit_button))
+                .child(level_picker)
+                .child(rule(c))
+                .children(move_actions.map(edit_button))
+                .child(rule(c));
+        } else {
+            bar = bar.child(level_picker);
+        }
     }
 
     let show_editor = editor.clone();
@@ -1022,7 +1043,11 @@ pub(super) fn outline_bar<Editor: crate::Host>(
         .px(px(8.))
         .gap(px(4.))
         .text_size(px(12.))
-        .child(show_label)
+        .child(if width < 340. {
+            "Show".into()
+        } else {
+            show_label
+        })
         .child(::ui::icon("chevron-down", 12.))
         .dropdown_menu(move |mut menu, _, _| {
             menu = menu
@@ -1054,52 +1079,70 @@ pub(super) fn outline_bar<Editor: crate::Host>(
             menu
         });
 
-    bar = bar
-        .child(show_picker)
-        .child(
-            ::ui::action_button(
-                "word-outline-first-line",
-                "Show first line only",
-                cx.listener(|editor, _, w, cx| {
-                    editor.run_word("outline.firstLineOnly", json!({}), w, cx);
-                }),
-            )
-            .h(px(28.))
-            .px(px(8.))
-            .text_size(px(12.))
-            .selected(first_line)
-            .child("First line only"),
+    bar = bar.child(show_picker);
+    if show_all_controls {
+        bar = bar
+            .children(display_actions.map(|(id, label, text, command, selected)| {
+                ::ui::action_button(
+                    id,
+                    label,
+                    cx.listener(move |editor, _, w, cx| {
+                        editor.run_word(command, json!({}), w, cx);
+                    }),
+                )
+                .h(px(28.))
+                .px(px(8.))
+                .text_size(px(12.))
+                .selected(selected)
+                .child(text)
+            }))
+            .child(::ui::spacer());
+    } else {
+        let more = ::ui::Button::new("word-outline-more", "More outline options")
+            .size(px(28.))
+            .tip("More outline options")
+            .child(::ui::icon("ellipsis", 17.))
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, window, _| {
+                menu = menu
+                    .accessibility_label("More outline options")
+                    .max_h(toolbar::more_height(window))
+                    .scrollable(true);
+                let item = |label, command| {
+                    let editor = editor.clone();
+                    PopupMenuItem::new(label).on_click(move |_, w, cx| {
+                        let _ = editor.update(cx, |editor, cx| {
+                            editor.run_word(command, json!({}), w, cx);
+                        });
+                    })
+                };
+                if !read_only {
+                    for (_, label, icon, command) in level_actions.into_iter().chain(move_actions) {
+                        menu = menu.item(item(label, command).icon(::ui::icon(icon, 14.)));
+                    }
+                    menu = menu.separator();
+                }
+                for (_, label, _, command, selected) in display_actions {
+                    menu = menu.item(item(label, command).checked(selected));
+                }
+                menu
+            });
+        bar = bar.child(::ui::spacer()).child(more);
+    }
+    bar = bar.child(
+        ::ui::action_button(
+            "word-outline-close",
+            "Close outline view",
+            cx.listener(|editor, _, w, cx| {
+                editor.run_word("outline.close", json!({}), w, cx);
+            }),
         )
-        .child(
-            ::ui::action_button(
-                "word-outline-formatting",
-                "Show text formatting",
-                cx.listener(|editor, _, w, cx| {
-                    editor.run_word("outline.showFormatting", json!({}), w, cx);
-                }),
-            )
-            .h(px(28.))
-            .px(px(8.))
-            .text_size(px(12.))
-            .selected(show_formatting)
-            .child("Formatting"),
-        )
-        .child(::ui::spacer())
-        .child(
-            ::ui::action_button(
-                "word-outline-close",
-                "Close outline view",
-                cx.listener(|editor, _, w, cx| {
-                    editor.run_word("outline.close", json!({}), w, cx);
-                }),
-            )
-            .outline()
-            .h(px(28.))
-            .px(px(8.))
-            .text_size(px(12.))
-            .tip("Close outline view")
-            .child("Close"),
-        );
+        .outline()
+        .h(px(28.))
+        .px(px(8.))
+        .text_size(px(12.))
+        .tip("Close outline view")
+        .child("Close"),
+    );
 
     (HEIGHT, Some(bar))
 }

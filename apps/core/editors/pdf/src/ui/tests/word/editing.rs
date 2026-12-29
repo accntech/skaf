@@ -722,6 +722,83 @@ fn word_outline_page_field_and_formatting_menu(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn word_outline_toolbar_fits_the_canvas(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let click = |v: &mut VisualTestContext, id| {
+        let bounds = v.debug_bounds(id).unwrap_or_else(|| panic!("missing {id}"));
+        v.simulate_click(bounds.center(), Modifiers::default());
+        v.run_until_parked();
+        draw(v);
+    };
+    draw(&mut view);
+    if view.debug_bounds("word-navigation-list").is_none() {
+        click(&mut view, "word-pages");
+    }
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.run_word("view.outline", serde_json::json!({}), w, cx)
+        });
+    });
+
+    for (width, height, full) in [
+        (320., 320., false),
+        (735., 760., false),
+        (1400., 760., true),
+        (860., 760., false),
+    ] {
+        view.simulate_resize(size(px(width), px(height)));
+        draw(&mut view);
+        let bar = view.debug_bounds("word-outline-bar").unwrap();
+        if width == 860. {
+            assert!(view.debug_bounds("word-navigation-list").is_some());
+            assert!(view.debug_bounds("word-inspector-divider").is_some());
+            assert!(bar.size.width < px(600.));
+        }
+        let controls = [
+            "word-outline-level",
+            "word-outline-show-level",
+            "word-outline-close",
+        ]
+        .into_iter()
+        .chain(full.then_some("word-outline-formatting"))
+        .chain((!full).then_some("word-outline-more"));
+        for id in controls {
+            let bounds = view
+                .debug_bounds(id)
+                .unwrap_or_else(|| panic!("missing {id}"));
+            assert!(
+                bar.left() <= bounds.left() && bounds.right() <= bar.right(),
+                "{id} at {width}"
+            );
+        }
+        assert_eq!(view.debug_bounds("word-outline-promote").is_some(), full);
+    }
+
+    click(&mut view, "word-outline-more");
+    assert!(view.debug_bounds("menu-panel").is_some());
+    select_menu_item_by_label(&mut view, "Promote heading");
+    select_menu_item_by_label(&mut view, "Show first line only");
+    view.simulate_keystrokes("enter");
+    view.run_until_parked();
+    draw(&mut view);
+    view.update(|_, cx| {
+        assert!(
+            editor
+                .read(cx)
+                .word()
+                .unwrap()
+                .session()
+                .view
+                .outline
+                .first_line_only
+        );
+    });
+    click(&mut view, "word-outline-close");
+    assert!(view.debug_bounds("word-outline-bar").is_none());
+}
+
+#[gpui::test]
 fn word_font_actions_keep_the_selection_and_support_undo(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
     let click = |v: &mut VisualTestContext, id: &'static str| {
