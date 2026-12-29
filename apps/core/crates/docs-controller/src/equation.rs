@@ -422,7 +422,8 @@ mod tests {
     fn a_blank_page_between_two_breaks_can_receive_a_frame() -> anyhow::Result<()> {
         let mut session = editor_session(Document::new());
         insert_equation(&mut session, "a/b")?;
-        session.run("insert.blankPage", &json!({}))?;
+        session.run("insert.pageBreak", &json!({}))?;
+        session.run("insert.pageBreak", &json!({}))?;
         session.run("text.insert", &json!({"text":"Last"}))?;
         let at = Pos::body(0, 0);
         session.set_selection(equation_selection(at));

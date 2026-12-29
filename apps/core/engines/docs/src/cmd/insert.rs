@@ -7,13 +7,13 @@ mod objects;
 mod qr;
 
 use crate::{CmdError, CmdResult, CommandSpec, Selection, Session, p};
-use serde_json::{Value, json};
 use document::{
     Block, Paragraph, PartKind, Path, Pos, StoryRef, Table,
-    para::{Float, InlineObject, ShapeKind, Wrap},
+    para::{Float, InlineObject, PAGE_BREAK, ShapeKind, Wrap},
     para_block,
     props::{Align, Border, Borders, CharProps, Rgb, TabAlign, TabStop, TextColor},
 };
+use serde_json::{Value, json};
 
 pub(crate) use self::{
     header_footer::saved_copy,
@@ -149,10 +149,23 @@ fn insert_page_break(session: &mut Session, _: &Value) -> CmdResult {
 
 fn blank_page(session: &mut Session, _: &Value) -> CmdResult {
     check_member_replacement(session)?;
-    for _ in 0..2 {
+    let (start, end) = session.sel.ordered_refs();
+    // Breaks go before a selected drawing without replacing it.
+    let end = if super::objects::selected_marker(session).is_some() { start } else { end };
+    let doc = &session.doc;
+    let left = doc.para_at(start).and_then(|p| p.text.get(..start.off)).filter(|text| !text.is_empty()).or_else(|| {
+        let path = doc.prev_para(start.story, &start.path)?;
+        Some(doc.para(start.story, &path)?.text.as_str())
+    });
+    let right = doc.para_at(end).and_then(|p| p.text.get(end.off..)).filter(|text| !text.is_empty()).or_else(|| {
+        let path = doc.next_para(end.story, &end.path)?;
+        Some(doc.para(end.story, &path)?.text.as_str())
+    });
+    // A document edge or an existing page break already bounds one side of the blank page.
+    if left.is_some_and(|text| !text.ends_with(PAGE_BREAK)) && right.is_some_and(|text| !text.starts_with(PAGE_BREAK)) {
         page_break(session)?;
     }
-    sel_result(session)
+    page_break(session)
 }
 
 fn text_box_disabled(session: &Session) -> Option<&'static str> {

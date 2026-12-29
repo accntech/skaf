@@ -3586,6 +3586,25 @@ mod typed_object_boundaries {
         run(edit, "insert.picture", json!({"data":crate::cmd::insert::base64_encode(&bytes),"width":54}));
     }
 
+    #[test]
+    fn blank_page_on_either_side_of_a_picture_adds_one_page_and_keeps_one_picture() {
+        let mut edit = s();
+        inline_picture(&mut edit);
+        select_at(&mut edit, Pos::body(0, 0), true);
+        let before = (edit.doc.clone(), edit.sel.clone());
+        run(&mut edit, "insert.blankPage", json!({}));
+        assert_eq!(edit.layout().pages.len(), 2);
+        assert_eq!(raw_rows(&edit), [PAGE_BREAK.to_string(), OBJ.to_string()]);
+        assert_eq!(selected(&edit).0, Pos::body(1, 0));
+        run(&mut edit, "edit.undo", json!({}));
+        assert_eq!((&edit.doc, &edit.sel), (&before.0, &before.1));
+
+        edit.sel = crate::Selection::caret(Pos::body(0, OBJ.len_utf8()));
+        run(&mut edit, "insert.blankPage", json!({}));
+        assert_eq!(edit.layout().pages.len(), 2);
+        assert_eq!(raw_rows(&edit), [OBJ.to_string(), PAGE_BREAK.to_string(), String::new()]);
+    }
+
     fn selected(edit: &Session) -> (Pos, &document::InlineObject) {
         crate::cmd::objects::object_selection(edit).unwrap()
     }
@@ -4866,10 +4885,36 @@ mod page_break_editing {
                 assert_eq!(raw_rows(&session), [text]);
             }
         }
-        let mut session = fixture("low", 3);
-        run(&mut session, "insert.blankPage", json!({}));
-        assert_eq!(raw_rows(&session), ["low", marker.as_str(), marker.as_str(), ""]);
-        assert_eq!(page(&mut session), Some(2));
+    }
+
+    #[test]
+    fn blank_page_at_a_document_boundary_adds_one_page_per_command() {
+        for (text, off) in [("", 0), ("low", 0), ("low", 3)] {
+            let mut session = fixture(text, off);
+            for count in 2..=3 {
+                run(&mut session, "insert.blankPage", json!({}));
+                assert_eq!(session.layout().pages.len(), count);
+                assert_eq!(page(&mut session), Some(count - 1));
+            }
+            run(&mut session, "edit.undo", json!({}));
+            assert_eq!(session.layout().pages.len(), 2);
+            run(&mut session, "edit.undo", json!({}));
+            assert_eq!(raw_rows(&session), [text]);
+        }
+    }
+
+    #[test]
+    fn blank_page_reuses_an_existing_page_break_on_either_side() {
+        for pos in [Pos::body(0, 3), Pos::body(1, 0), Pos::body(2, 0)] {
+            let mut session = fixture("lowhigh", 3);
+            run(&mut session, "insert.pageBreak", json!({}));
+            session.sel = crate::Selection::caret(pos);
+            run(&mut session, "insert.blankPage", json!({}));
+            let layout = session.layout();
+            assert_eq!(layout.pages.len(), 3);
+            assert_eq!(layout.page_of(&Pos::body(0, 0)), Some(0));
+            assert_eq!(layout.page_of(&session.doc.end_of(StoryRef::Body)), Some(2));
+        }
     }
 
     #[test]
