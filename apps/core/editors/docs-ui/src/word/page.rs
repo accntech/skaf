@@ -123,25 +123,33 @@ fn header_footer_guides(page: &skaf_docs::layout::Page, scale: f32) -> [Div; 2] 
 }
 
 trait WordCanvasBarExt: crate::Host {
-    fn autofill_canvas_bar(id: WordId, height: f32, c: Colors, cx: &Context<Self>) -> Div {
-        row()
+    fn autofill_canvas_bar(id: WordId, compact: bool, c: Colors, cx: &Context<Self>) -> (f32, Div) {
+        let height = if compact { 34. } else { 40. };
+        let close_height = if compact { 26. } else { 28. };
+        let bar = row()
             .debug_selector(|| "word-autofill-canvas-bar".into())
             .flex_none()
             .h(px(height))
-            .justify_between()
-            .gap(px(8.))
-            .px(px(12.))
+            .gap(px(4.))
+            .px(px(10.))
             .border_b_1()
             .border_color(c.line)
-            .bg(c.bg)
+            .bg(c.soft)
             .child(
-                div()
-                    .debug_selector(|| "word-autofill-document-preview".into())
+                row()
+                    .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(13.))
-                    .child("Autofill preview"),
+                    .gap(px(7.))
+                    .child(icon("autofill", 17.).text_color(c.muted))
+                    .child(
+                        div()
+                            .debug_selector(|| "word-autofill-document-preview".into())
+                            .min_w_0()
+                            .truncate()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_size(px(13.))
+                            .child("Autofill preview"),
+                    ),
             )
             .child(
                 ::ui::action_button(
@@ -154,13 +162,13 @@ trait WordCanvasBarExt: crate::Host {
                     }),
                 )
                 .outline()
-                .h(px(30.))
-                .px(px(9.))
-                .gap(px(5.))
+                .h(px(close_height))
+                .px(px(8.))
                 .text_size(px(12.))
-                .child(icon("x", 14.))
+                .tip("Close preview")
                 .child("Close"),
-            )
+            );
+        (height, bar)
     }
 }
 impl<T: crate::Host> WordCanvasBarExt for T {}
@@ -720,13 +728,12 @@ pub trait WordPageExt: crate::Host {
         let header_height = (::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT) * chrome;
         let tabs_height = desktop_shell::controls::DOCUMENT_STRIP_HEIGHT * chrome;
         let banner_height = (notice_height + outline_bar_height) * chrome;
-        let autofill_bar_height = if autofill_preview {
-            if compact { 34. } else { 44. }
+        let (autofill_bar_height, autofill_bar) = if autofill_preview {
+            let (height, bar) = Self::autofill_canvas_bar(id, compact, c, cx);
+            (height, Some(bar))
         } else {
-            0.
+            (0., None)
         };
-        let autofill_bar =
-            autofill_preview.then(|| Self::autofill_canvas_bar(id, autofill_bar_height, c, cx));
         let body_top = header_height + tabs_height + banner_height + autofill_bar_height;
         // A modal drawer would cover the handles on a narrow canvas.
         let bottom_crop = compact && cropping;
