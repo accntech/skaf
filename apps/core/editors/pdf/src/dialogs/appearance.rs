@@ -1,5 +1,6 @@
 //! Each color editor keeps incomplete values local until they are valid.
 use super::*;
+use ::ui::chrome::ToolbarAlignment;
 use ::ui::color::parse_hex;
 use ::ui::theme::{DEFAULT_FONT_FAMILY, ThemeValues, system_font_names};
 use gpui_component::{
@@ -10,6 +11,7 @@ use gpui_component::{
 
 pub(super) struct Setup {
     mode: ThemeMode,
+    toolbar_alignment: ToolbarAlignment,
     fonts: Entity<SelectState<SearchableVec<String>>>,
     cards: [Card; 2],
 }
@@ -49,6 +51,7 @@ impl Setup {
         .detach();
         Self {
             mode: prefs.theme_mode(),
+            toolbar_alignment: prefs.toolbar_alignment,
             fonts,
             cards: [
                 Card::new(false, prefs.themes.light, w, cx),
@@ -59,6 +62,7 @@ impl Setup {
 
     pub(super) fn update(&self, prefs: &mut Preferences, cx: &App) {
         prefs.set_theme_mode(self.mode);
+        prefs.toolbar_alignment = self.toolbar_alignment;
         if let Some(name) = self.fonts.read(cx).selected_value() {
             prefs.font_family.clone_from(name);
         }
@@ -108,6 +112,32 @@ impl Setup {
             .when(width >= 390., |b| b.child(icon(symbol, 15.)))
             .child(label)
         }));
+        let alignment_selector =
+            row()
+                .gap(px(4.))
+                .children(ToolbarAlignment::ALL.map(|alignment| {
+                    let (label, symbol) = alignment.presentation();
+                    ::ui::action_button(
+                        SharedString::from(format!("toolbar-alignment-{label}")),
+                        label,
+                        cx.listener(move |editor, _, w, cx| {
+                            if let Some(setup) = editor
+                                .dialog
+                                .as_mut()
+                                .and_then(|d| d.body.settings_mut().map(|s| &mut s.appearance))
+                            {
+                                setup.toolbar_alignment = alignment;
+                                editor.save_settings(w, cx);
+                            }
+                        }),
+                    )
+                    .selected(self.toolbar_alignment == alignment)
+                    .h(px(32.))
+                    .px(px(9.))
+                    .gap(px(6.))
+                    .when(width >= 390., |b| b.child(icon(symbol, 15.)))
+                    .child(label)
+                }));
         col()
             .gap(px(16.))
             .mt(px(16.))
@@ -119,6 +149,18 @@ impl Setup {
                     .gap(px(6.))
                     .child(div().font_weight(FontWeight::MEDIUM).child("Theme"))
                     .child(selector),
+            )
+            .child(
+                row()
+                    .justify_between()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Toolbar alignment"),
+                    )
+                    .child(alignment_selector),
             )
             .child(
                 row()
@@ -384,7 +426,7 @@ impl Card {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, SearchableVec};
+    use super::{DEFAULT_FONT_FAMILY, Editor, Preferences, Root, SearchableVec, ToolbarAlignment};
     use crate::preferences::theme::Themes;
     use crate::{OpenSettings, ToggleTheme, menus};
     use gpui::{AppContext as _, TestAppContext, VisualTestContext, px, rgb, size};
@@ -395,6 +437,51 @@ mod tests {
         assert!(legacy.dark && !legacy.follow_system);
         assert_eq!(legacy.themes, Themes::default());
         assert_eq!(legacy.font_family, DEFAULT_FONT_FAMILY);
+        assert_eq!(legacy.toolbar_alignment, ToolbarAlignment::Left);
+    }
+
+    #[gpui::test]
+    fn toolbar_alignment_setting_persists_applies_and_resets(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            ::ui::init(cx);
+            menus::install(cx, Default::default());
+            cx.set_reduce_motion(true);
+        });
+        let window = cx.open_window(size(px(1000.), px(760.)), |w, cx| {
+            let view = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+            Root::new(view, w, cx)
+        });
+        let mut view = VisualTestContext::from_window(window.into(), cx);
+        let click = |view: &mut VisualTestContext, id: &'static str| {
+            view.update(|w, cx| w.draw(cx).clear(cx));
+            let center = view.debug_bounds(id).unwrap().center();
+            view.simulate_click(center, Default::default());
+        };
+        view.update(|w, cx| {
+            w.draw(cx).clear(cx);
+            assert_eq!(::ui::chrome::toolbar_alignment(cx), ToolbarAlignment::Left);
+        });
+        view.dispatch_action(OpenSettings);
+        click(&mut view, "section-Appearance");
+        for (id, expected) in [
+            ("toolbar-alignment-Center", ToolbarAlignment::Center),
+            ("toolbar-alignment-Right", ToolbarAlignment::Right),
+            ("toolbar-alignment-Left", ToolbarAlignment::Left),
+            ("toolbar-alignment-Center", ToolbarAlignment::Center),
+        ] {
+            click(&mut view, id);
+            view.update(|_, cx| assert_eq!(::ui::chrome::toolbar_alignment(cx), expected));
+            assert_eq!(Preferences::load().toolbar_alignment, expected);
+        }
+        click(&mut view, "reset-section");
+        click(&mut view, "reset-section");
+        view.update(|_, cx| {
+            assert_eq!(::ui::chrome::toolbar_alignment(cx), ToolbarAlignment::Left)
+        });
+        assert_eq!(
+            Preferences::load().toolbar_alignment,
+            ToolbarAlignment::Left
+        );
     }
 
     #[gpui::test]

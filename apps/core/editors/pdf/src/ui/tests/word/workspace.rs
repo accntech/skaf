@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn word_sidebars_slide_on_desktop_and_over_compact_pages(cx: &mut TestAppContext) {
+fn word_sidebars_slide_on_desktop_and_stack_below_compact_pages(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ::ui::init(cx);
         cx.set_reduce_motion(false);
@@ -44,24 +44,29 @@ fn word_sidebars_slide_on_desktop_and_over_compact_pages(cx: &mut TestAppContext
     let compact = canvas(&mut view);
     click(&mut view, "word-pages");
     advance(&mut view, 45);
-    let left = view.debug_bounds("left-drawer").unwrap();
-    assert!(left.left() < px(0.) && left.right() > px(0.));
+    let opening = view.debug_bounds("bottom-panels").unwrap();
+    assert!(opening.size.height > px(0.) && opening.size.height < px(219.));
     advance(&mut view, 200);
-    assert_eq!(view.debug_bounds("left-drawer").unwrap().left(), px(0.));
+    let row = view.debug_bounds("bottom-panels").unwrap();
+    assert_eq!(row.top(), canvas(&mut view).bottom());
+    assert_eq!(row.bottom(), compact.bottom());
+    assert_eq!(row.size, size(px(390.), px(219.)));
     click(&mut view, "word-inspector");
-    advance(&mut view, 45);
-    let right = view.debug_bounds("right-drawer").unwrap();
-    assert!(right.left() < px(390.) && right.right() > px(390.));
-    assert_eq!(canvas(&mut view), compact);
     advance(&mut view, 200);
-    assert!(view.debug_bounds("left-drawer").is_none());
-    assert_eq!(view.debug_bounds("right-drawer").unwrap().right(), px(390.));
+    let pages = view.debug_bounds("word-navigation-list").unwrap();
+    let tools = view.debug_bounds("word-inspector-scroll").unwrap();
+    assert!(pages.right() <= tools.left());
+    assert!(row.contains(&pages.center()) && row.contains(&tools.center()));
     assert!(view.debug_bounds("word-panel-format").is_some());
     assert!(view.debug_bounds("word-panel-drop-cap").is_some());
     assert!(view.debug_bounds("word-panel-styles").is_none());
     view.update(|_, cx| cx.set_reduce_motion(true));
     click(&mut view, "word-inspector");
-    assert!(view.debug_bounds("right-drawer").is_none());
+    assert!(view.debug_bounds("word-inspector-scroll").is_none());
+    assert!(view.debug_bounds("word-navigation-list").is_some());
+    click(&mut view, "word-pages");
+    assert!(view.debug_bounds("bottom-panels").is_none());
+    assert_eq!(canvas(&mut view), compact);
 }
 
 #[gpui::test]
@@ -727,20 +732,30 @@ fn word_toolbar_fits_across_responsive_breakpoints(cx: &mut TestAppContext) {
         assert!(save.right() <= px(width), "Save at {save:?} in {width}");
         let canvas = view.debug_bounds("word-canvas").unwrap();
         let controls = view.debug_bounds("word-page-toolbar").unwrap();
-        let toggle = view.debug_bounds("page-toolbar-auto-hide").unwrap();
+        let words = view.debug_bounds("word-count").unwrap();
+        let proof = view.debug_bounds("word-proof-count").unwrap();
+        assert!(
+            words.size.width > px(0.) && words.right() <= proof.left(),
+            "{width}: {words:?} {proof:?}"
+        );
+        assert!(
+            proof.top() >= controls.top() && proof.bottom() <= controls.bottom(),
+            "{width}: {proof:?}"
+        );
+        assert!(view.debug_bounds("page-toolbar-auto-hide").is_none());
         let alignment = view.debug_bounds("canvas-alignment").unwrap();
         assert!(
             alignment.right() <= controls.right(),
             "Alignment clips at {width}"
         );
-        assert!(
-            toggle.right() <= controls.right(),
-            "Auto-hide clips at {width}"
-        );
-        assert!(
-            controls.left() >= canvas.left() && controls.right() <= canvas.right(),
-            "Controls at {controls:?} in {canvas:?} at {width}"
-        );
+        assert_eq!(controls.left(), px(0.));
+        assert_eq!(controls.size, size(px(width), px(30.)));
+        if let Some(row) = view.debug_bounds("bottom-panels") {
+            assert_eq!(row.top(), canvas.bottom());
+            assert_eq!(row.bottom(), controls.top());
+        } else {
+            assert_eq!(controls.top(), canvas.bottom());
+        }
     }
 }
 
@@ -894,6 +909,11 @@ fn word_document_strip_is_above_rulers_and_switches_and_closes_files(cx: &mut Te
     assert_eq!(default_stop.top(), canvas.top());
     assert!((ruler.top() - strip.bottom()).abs() <= px(1.));
     assert_eq!(strip.left(), ruler.left());
+    assert_eq!(strip.right(), ruler.right());
+    assert_eq!(
+        strip.top(),
+        px(::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT)
+    );
     assert!(strip.contains(&view.debug_bounds("active-tab").unwrap().center()));
     let first = view.debug_bounds("word-document-1").unwrap();
     view.simulate_mouse_move(first.center(), None, Modifiers::default());

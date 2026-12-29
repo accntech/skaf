@@ -30,7 +30,6 @@ struct StackKey {
     viewport: Size<Pixels>,
     zoom: Zoom,
     focus: bool,
-    clearance: Pixels,
 }
 
 #[derive(Clone, Copy)]
@@ -195,7 +194,6 @@ impl Editor {
             viewport,
             zoom,
             focus: self.focus_mode.is_some(),
-            clearance: self.page_toolbar_clearance(),
         };
         let page = view.page;
         let follow = self.can_follow_scroll(cx);
@@ -283,7 +281,7 @@ impl Editor {
             return false;
         }
         let viewport = self.canvas_scroll.bounds().size;
-        let step = (viewport.height - self.page_toolbar_clearance() - px(32.)).max(px(32.));
+        let step = (viewport.height - px(32.)).max(px(32.));
         let delta = match key {
             "up" => px(40.),
             "down" => px(-40.),

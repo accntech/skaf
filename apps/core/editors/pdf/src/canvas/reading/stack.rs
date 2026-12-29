@@ -39,12 +39,7 @@ impl PageStack {
         let mut top = PAGE_GUTTER.height;
         self.sheets.clear();
         for page in &doc.info.pages {
-            let scale = page_scale(
-                key.zoom,
-                key.viewport,
-                key.clearance,
-                [page.width, page.height],
-            );
+            let scale = page_scale(key.zoom, key.viewport, [page.width, page.height]);
             let paper = size(px(page.width * scale), px(page.height * scale));
             let left = ((key.viewport.width - paper.width) / 2.).max(gutter);
             self.sheets.push(Sheet {
@@ -54,8 +49,7 @@ impl PageStack {
             });
             top += paper.height + PAGE_GAP;
         }
-        self.height =
-            (top - PAGE_GAP + PAGE_GUTTER.height + key.clearance).max(key.viewport.height);
+        self.height = (top - PAGE_GAP + PAGE_GUTTER.height).max(key.viewport.height);
         // Spread the last few focus-mode destinations over the remaining scroll
         // range so Previous moves even when several sheets fit at the bottom.
         let end = self.max_scroll(key.viewport);

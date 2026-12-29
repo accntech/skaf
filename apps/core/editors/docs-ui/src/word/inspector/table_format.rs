@@ -163,26 +163,12 @@ fn section<Editor: crate::Host>(
     )
     .debug_selector(move || format!("word-table-section-{title}"))
     .reveal_on_focus(&tab.inspector_scroll)
-    .expanded(expanded)
-    .flex_1()
-    .min_w_0()
-    .h(px(32.))
-    .gap(px(6.))
-    .justify_start()
-    .font_weight(FontWeight::SEMIBOLD)
-    .child(icon(
-        if expanded {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        },
-        13.,
-    ))
-    .child(title)
+    .disclosure(expanded, title)
     .when_some(summary, |b, value| {
         b.child(
             div()
                 .flex_1()
+                .min_w_0()
                 .text_right()
                 .truncate()
                 .text_size(px(12.))
@@ -191,10 +177,15 @@ fn section<Editor: crate::Host>(
                 .child(value),
         )
     });
+    let id = toggle.element_id().clone();
     col()
         .flex_none()
         .child(row().child(toggle))
-        .when(expanded, |s| s.child(body))
+        .child(::ui::collapsible(
+            id,
+            expanded,
+            div().pt(px(4.)).child(body),
+        ))
 }
 
 fn selection_outline(c: Colors) -> impl IntoElement {

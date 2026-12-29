@@ -39,8 +39,6 @@ pub struct Settings {
     pub remember_zoom: bool,
     pub show_sidebar: bool,
     pub show_tools: bool,
-    pub auto_hide_page_toolbar: bool,
-    pub always_show_focus_toolbar: bool,
     history: BTreeMap<PathBuf, Position>,
 }
 
@@ -53,8 +51,6 @@ impl Default for Settings {
             remember_zoom: false,
             show_sidebar: true,
             show_tools: true,
-            auto_hide_page_toolbar: false,
-            always_show_focus_toolbar: false,
             history: BTreeMap::new(),
         }
     }

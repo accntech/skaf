@@ -160,9 +160,8 @@ trait WordProofingLocal: crate::Host {
         let id = self.active_word()?;
         let tab = self.words().tabs.get(&id)?;
         let review_open = tab.proof_open();
-        let footer_visible =
-            tab.pages && self.focus_continuous().is_none() && !tab.showing_autofill_preview();
-        (review_open || footer_visible).then(|| (id, ProofKey::current(&tab.session), review_open))
+        (!tab.showing_autofill_preview())
+            .then(|| (id, ProofKey::current(&tab.session), review_open))
     }
 
     fn current_proof_scan(&self, request: Request) -> bool {

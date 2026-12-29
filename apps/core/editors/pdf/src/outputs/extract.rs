@@ -3,14 +3,8 @@ use super::*;
 use crate::ui::{action_button, btn, labeled};
 use ::ui::surface::SurfaceExt as _;
 use document::range_text;
-use gpui_base::{LogicalStyledExt as _, Popover};
-use gpui_component::{
-    Disableable as _, Sizable as _,
-    button::{Button as MenuButton, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
-    checkbox::Checkbox,
-    input::{InputGroup, InputGroupAddon, InputGroupAddonAlignment, InputGroupInput},
-    menu::PopupMenuItem,
-};
+use gpui_base::Popover;
+use gpui_component::{Disableable as _, checkbox::Checkbox, menu::PopupMenuItem};
 
 pub(crate) const RAIL_WIDTH: f32 = 224.;
 

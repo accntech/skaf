@@ -18,10 +18,9 @@ impl PageView {
         scroll: Point<Pixels>,
         zoom: f32,
         backing: f32,
-        clearance: Pixels,
     ) -> Self {
         let paper = size(px(page[0] * zoom), px(page[1] * zoom));
-        let stage = canvas::page_stage(size(px(viewport[0]), px(viewport[1])), paper, clearance);
+        let stage = canvas::page_stage(size(px(viewport[0]), px(viewport[1])), paper);
         Self::from_bounds(
             number,
             Bounds::new(Point::from(stage - paper) / 2., paper),
@@ -273,7 +272,6 @@ impl Preview {
 #[cfg(test)]
 mod tests {
     use super::{PageView, RenderRequest};
-    use crate::canvas::PAGE_TOOLBAR_CLEARANCE;
     use gpui::{point, px};
 
     #[test]
@@ -291,7 +289,6 @@ mod tests {
             point(px(-991.), px(-1440.)),
             3.5,
             2.,
-            PAGE_TOOLBAR_CLEARANCE,
         );
         let request = view.region(main).unwrap();
         assert_eq!((request.scale, request.page, request.tag), (7., 2, 17));
@@ -324,7 +321,6 @@ mod tests {
             point(px(-2200.), px(-1300.)),
             6.,
             2.,
-            PAGE_TOOLBAR_CLEARANCE,
         );
         let req = view.region(RenderRequest::default()).unwrap();
         let tile = req.tile.unwrap();

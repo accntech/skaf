@@ -395,24 +395,18 @@ impl Editor {
             panel = panel
                 .child(self.page_list(canvas::PageList::Pages, content, cx))
                 .child(
-                    row()
-                        .flex_none()
-                        .justify_between()
-                        .px(px(10.))
-                        .h(px(49.))
-                        .text_color(c.muted)
-                        .text_size(px(12.))
-                        .child(format!("{count} page{}", if count == 1 { "" } else { "s" }))
-                        .child(
-                            button("nav-grid", "Organize pages", Grid, cx)
-                                .tip("Organize pages  ⇧⌘O")
-                                .h(px(32.))
-                                .px(px(6.))
-                                .gap(px(5.))
-                                .outline()
-                                .child(icon("layout-grid", 15.))
-                                .child("Organize"),
-                        ),
+                    row().flex_none().px(px(10.)).h(px(49.)).child(
+                        button("nav-grid", "Organize pages", Grid, cx)
+                            .w_full()
+                            .justify_center()
+                            .tip("Organize pages  ⇧⌘O")
+                            .h(px(32.))
+                            .px(px(6.))
+                            .gap(px(5.))
+                            .outline()
+                            .child(icon("layout-grid", 15.))
+                            .child("Organize"),
+                    ),
                 );
         }
         panel

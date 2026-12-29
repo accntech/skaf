@@ -37,12 +37,17 @@ impl PageJump {
 pub struct FocusTransition {
     pub chrome: f32,
     pub focus_controls: bool,
-    pub controls_opacity: f32,
+    pub toolbar_reveal: f32,
+}
+
+impl FocusTransition {
+    pub fn dock_height(&self) -> f32 {
+        if self.focus_controls { 0. } else { crate::controls::PAGE_TOOLBAR_HEIGHT * self.toolbar_reveal }
+    }
 }
 
 pub fn focus_transition(focus: bool, window: &mut Window, cx: &mut App) -> FocusTransition {
-    // One reversible clock. Ease the workspace over the whole slide and each
-    // set of page controls over its own half, swapping at zero opacity.
+    // Swap the controls at the midpoint, when both presentations are hidden.
     let progress: f32 = gpui_base::transition(
         "focus-progress",
         if focus { 1. } else { 0. },
@@ -53,12 +58,6 @@ pub fn focus_transition(focus: bool, window: &mut Window, cx: &mut App) -> Focus
     FocusTransition {
         chrome: 1. - Easing::EaseInOut.sample(progress),
         focus_controls: progress >= 0.5,
-        controls_opacity: Easing::EaseInOut.sample((2. * progress - 1.).abs()),
+        toolbar_reveal: Easing::EaseInOut.sample((2. * progress - 1.).abs()),
     }
-}
-
-pub fn page_toolbar(open: bool, window: &mut Window, cx: &mut App) -> f32 {
-    // Start visible so entering Focus Mode only animates the workspace transition.
-    let duration = Duration::from_millis(if open { 210 } else { 165 });
-    gpui_base::transition("page-toolbar-visibility", if open { 1. } else { 0. }, Transition::new(duration).easing(Easing::EaseInOut), window, cx)
 }

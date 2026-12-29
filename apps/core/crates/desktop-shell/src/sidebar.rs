@@ -10,6 +10,47 @@ pub enum Sidebar {
     Inspector,
 }
 
+/// Use a second row when two panels fit across the window but leave too
+/// little room for the page between them. Short windows still use drawers.
+pub fn below_page(window: &Window) -> bool {
+    let size = window.viewport_size();
+    let width = f32::from(size.width);
+    crate::controls::compact_workspace(width) && width >= 160. + 224. && size.height >= px(540.)
+}
+
+pub struct PanelRow {
+    pub navigation: f32,
+    pub inspector: f32,
+    pub height: f32,
+}
+
+impl PanelRow {
+    pub fn new(width: f32, left: f32, right: f32) -> Self {
+        let navigation = if left == 0. {
+            0.
+        } else if right == 0. {
+            width
+        } else {
+            (width * 0.47).min(width - 224.)
+        };
+        Self { navigation, inspector: width - navigation, height: 219. * left.max(right) }
+    }
+
+    pub fn render(&self, c: Colors) -> Stateful<Div> {
+        row()
+            .id("bottom-panels")
+            .debug_selector(|| "bottom-panels".into())
+            .items_stretch()
+            .flex_none()
+            .w_full()
+            .h(px(self.height))
+            .border_t_1()
+            .border_color(c.line)
+            .bg(c.bg)
+            .overflow_hidden()
+    }
+}
+
 struct SidebarDrag(&'static str);
 
 impl Render for SidebarDrag {

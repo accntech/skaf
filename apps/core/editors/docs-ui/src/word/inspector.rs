@@ -90,7 +90,7 @@ fn panel_title(panel: DocsPanel) -> &'static str {
         Mail => "Autofill",
         Live => "Live editing",
         DocsPanel::Find => "Find in document",
-        Properties => "Properties",
+        Properties => "Document properties",
         Table => "Table",
         TableFormat => "Table Format",
         Link => "Link",
@@ -128,11 +128,13 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
         let cropping = panel == Picture && tab.crop_active();
         let reviewing_autofill = panel == Mail && tab.autofill.reviewing_rows();
         let compact = crate::ui::compact_workspace(f32::from(window.viewport_size().width));
-        let scroll_autofill = reviewing_autofill
-            && tab
-                .autofill
-                .review_needs_scroll(window.viewport_size().height, compact);
+        let available_height =
+            window.viewport_size().height - px(desktop_shell::controls::PAGE_TOOLBAR_HEIGHT);
+        let scroll_autofill =
+            reviewing_autofill && tab.autofill.review_needs_scroll(available_height, compact);
         let compact_autofill_header = compact && scroll_autofill;
+        // In short windows, pinning the output actions leaves less than one selectable row.
+        let scroll_output = compact_autofill_header && available_height < px(350.);
         let contents = match panel {
             Tools => self.word_tools(tab, c, cx),
             Shapes | TextBox => tab.shape_gallery(panel, c, cx),
@@ -200,22 +202,16 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
             .text_color(c.fg)
             .when(!cropping, |root| {
                 let long_title = matches!(panel, Review | Proof) && width < 264.;
+                let root_panel = matches!(panel, Tools | Format);
                 root.child(
-                    // Keep the All tools close button aligned when switching to a PDF.
+                    // Keep the inspector header aligned across panels and editors.
                     row()
-                        .h(px(if matches!(panel, Tools | DocsPanel::Find) {
-                            53.
-                        } else {
-                            42.
-                        }))
+                        .h(px(desktop_shell::controls::INSPECTOR_HEADER_HEIGHT))
                         .flex_none()
-                        .pl(px(if panel == Tools { 15. } else { 7. }))
-                        .pr(px(if long_title { 6. } else { 10. }))
+                        .pl(px(if root_panel { 15. } else { 7. }))
+                        .pr(px(10.))
                         .gap(px(if long_title { 2. } else { 4. }))
-                        .when(panel == DocsPanel::Styles, |header| {
-                            header.border_b_1().border_color(c.line)
-                        })
-                        .when(panel != Tools, |row| {
+                        .when(!root_panel, |row| {
                             if panel == Table && tab.table.custom() {
                                 return row.child(
                                     action_button(
@@ -264,6 +260,7 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                                     Picture => tab.drawing_title(),
                                     Table => tab.table.title(),
                                     Chart => "Insert chart",
+                                    Format => "Properties",
                                     DocsPanel::Find => "Find",
                                     _ => panel_title(panel),
                                 }),
@@ -273,6 +270,28 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                                 .then(|| Self::autofill_compact_document_button(tab, cx))
                                 .flatten(),
                         )
+                        .when(root_panel, |row| {
+                            let (target, label, symbol) = if panel == Tools {
+                                (Format, "Properties", "sliders-horizontal")
+                            } else {
+                                (Tools, "All tools", "layout-grid")
+                            };
+                            row.child(
+                                crate::ui::button(
+                                    "word-panel-catalog-switch",
+                                    label,
+                                    Command::Word(Action::Panel(target)),
+                                    cx,
+                                )
+                                .outline()
+                                .text_size(px(12.))
+                                .h(px(28.))
+                                .px(px(8.))
+                                .gap(px(5.))
+                                .child(::ui::icon(symbol, 13.))
+                                .child(label),
+                            )
+                        })
                         .child(
                             crate::ui::btn(
                                 "word-panel-close",
@@ -347,7 +366,10 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                             .track_scroll(scroll)
                             .px(px(9.))
                             .pb(px(16.))
-                            .child(contents),
+                            .child(contents)
+                            .when(scroll_output, |body| {
+                                body.child(self.autofill_footer(tab, cx))
+                            }),
                         scroll,
                     ))
                     .child(
@@ -373,7 +395,7 @@ pub(in crate::word) trait WordInspectorExt: crate::Host {
                         .map(|inputs| inputs.footer(tab.command_enabled("insert.link"), cx)),
                 )
             })
-            .when(panel == Mail, |root| {
+            .when(panel == Mail && !scroll_output, |root| {
                 root.when(
                     reviewing_autofill && compact && !compact_autofill_header,
                     |root| root.child(Self::autofill_compact_preview_control(tab, c, cx)),

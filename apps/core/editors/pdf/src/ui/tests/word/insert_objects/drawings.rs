@@ -511,7 +511,9 @@ fn word_shape_inspector_edits_geometry_and_solid_appearance(cx: &mut TestAppCont
     }
     click(&mut view, "word-shape-outline");
     click(&mut view, "word-shape.outline-swatch-7");
+    reveal_in_inspector(&mut view, "word-shape.effects-0");
     click(&mut view, "word-shape.effects-0");
+    reveal_in_inspector(&mut view, "word-shape.effects-1");
     click(&mut view, "word-shape.effects-1");
     view.update(|_, cx| {
         editor.update(cx, |e, _| {

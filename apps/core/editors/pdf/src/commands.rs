@@ -314,7 +314,7 @@ impl Editor {
             SetCommentLock(change) => self.set_comment_lock(change, window, cx)?,
             FormatMark(page, index) => self.format_existing(page, index, window, cx)?,
             Studio(action) => self.studio_action(action, window, cx)?,
-            TogglePanel(p) => self.toggle_inspector(p, compact),
+            TogglePanel(p) => self.toggle_inspector(p, compact, window),
             Fullscreen => window.toggle_fullscreen(),
             ToggleContinuous => self.toggle_continuous(page, cx)?,
             ToggleFocusMode => self.toggle_focus_mode(window)?,

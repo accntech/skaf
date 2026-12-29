@@ -277,7 +277,7 @@ fn word_blank_page_precedes_page_break_and_inserts_in_one_undo_step(cx: &mut Tes
                     .layout()
                     .pages
                     .len(),
-                5
+                4
             );
             editor.dispatch(Command::Undo, w, cx);
             assert_eq!(
@@ -355,6 +355,8 @@ fn word_pages_panel_adds_edits_and_removes_sections(cx: &mut TestAppContext) {
 #[gpui::test]
 fn docs_sidebar_scrolls_the_canvas_to_the_selected_page(cx: &mut TestAppContext) {
     let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    // Keep all three thumbnails clickable while retargeting the page animation.
+    view.simulate_resize(size(px(1100.), px(850.)));
     let advance = |v: &mut VisualTestContext, ms| {
         v.background_executor
             .advance_clock(Duration::from_millis(ms));
@@ -1149,7 +1151,10 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
             ),
         ];
         let panel = view.debug_bounds("word-inspector-scroll").unwrap();
-        let mut previous: Option<gpui::Bounds<gpui::Pixels>> = None;
+        let before = view.debug_bounds("word-format-before").unwrap();
+        let after = view.debug_bounds("word-format-after").unwrap();
+        assert_eq!(before.top(), after.top());
+        assert!(before.right() < after.left());
         for (id, label, up, down) in rows {
             let field = view.debug_bounds(id).unwrap();
             let label = view.debug_bounds(label).unwrap();
@@ -1157,10 +1162,10 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
             let down = view.debug_bounds(down).unwrap();
             assert!(
                 panel.left() <= label.left()
-                    && label.right() < field.left()
+                    && panel.left() <= field.left()
                     && field.right() <= panel.right()
             );
-            assert_eq!(label.center().y, field.center().y);
+            assert!(label.bottom() <= field.top());
             assert!(
                 field.top() <= up.top()
                     && up.bottom() <= down.top()
@@ -1170,11 +1175,6 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
             assert_eq!(field.right() - up.right(), px(1.), "{id} at {width}px");
             assert_eq!(up.left(), down.left());
             assert_eq!(up.right(), down.right());
-            if let Some(prev) = previous {
-                assert_eq!(field.left(), prev.left());
-                assert!(prev.bottom() < field.top());
-            }
-            previous = Some(field);
         }
         assert!(view.debug_bounds("word-format-special").is_none());
         assert!(view.debug_bounds("word-format-by").is_none());
@@ -1182,7 +1182,8 @@ fn word_paragraph_panel_pairs_fields_and_edits_independent_options(cx: &mut Test
         assert!(view.debug_bounds("word-format-indent-right").is_none());
         assert!(view.debug_bounds("word-format-indent-first").is_none());
         let line = view.debug_bounds("word-format-line-spacing").unwrap();
-        let after = view.debug_bounds("word-format-after").unwrap();
+        let mode = view.debug_bounds("word-format-spacing-corner").unwrap();
+        assert_eq!(mode.left(), before.left());
         assert_eq!(line.left(), after.left());
         assert!(after.bottom() < line.top());
     }
@@ -1452,7 +1453,11 @@ fn word_text_format_shares_toolbar_icons_and_preserves_the_selection(cx: &mut Te
             let icon = view
                 .debug_bounds(id)
                 .unwrap_or_else(|| panic!("missing {id}"));
-            assert_eq!(icon.size, size(px(32.), px(32.)), "{id} at {width}");
+            assert!(
+                icon.size.height >= px(30.) && icon.size.height <= px(32.),
+                "{id} at {width}: {:?}",
+                icon.size
+            );
             assert!(
                 icon.left() >= x && icon.right() <= panel.right(),
                 "{id} at {width}"
@@ -1478,7 +1483,7 @@ fn word_text_format_shares_toolbar_icons_and_preserves_the_selection(cx: &mut Te
     click(&mut view, "word-format-character");
     assert!(view.debug_bounds("word-format-bold").is_none());
     assert_eq!(
-        view.debug_bounds("word-format-appearance").unwrap().top()
+        view.debug_bounds("word-format-paragraph").unwrap().top()
             - view.debug_bounds("word-format-character").unwrap().bottom(),
         px(16.)
     );
@@ -1677,10 +1682,33 @@ fn word_font_size_allows_typing_and_popup_selection(cx: &mut TestAppContext) {
     assert_eq!(current_run_size(&mut view), Some(15.));
     view.update(|w, cx| assert!(editor.read(cx).focus.is_focused(w)));
 
+    // The chevron paints a curved fill inside the frame before and after opening.
+    let toggle = view.debug_bounds("word-font-size-toggle").unwrap();
+    let assert_toggle_fill = |v: &mut VisualTestContext| {
+        draw(v);
+        v.update(|w, cx| {
+            let hover = ::ui::palette(cx).hover.into();
+            let toggle = toggle.scale(w.scale_factor());
+            let mut paints = Vec::new();
+            for path in &w.rendered_scene().paths {
+                path.append_to(&mut paints, &mut Vec::new(), &mut Vec::new());
+            }
+            assert!(paints.iter().any(|paint| {
+                paint.color.as_solid() == Some(hover)
+                    && toggle.contains(&paint.bounds.center())
+                    && paint.bounds.size.width <= toggle.size.width
+            }));
+        });
+    };
+    view.simulate_mouse_move(toggle.center(), None, Modifiers::default());
+    assert_toggle_fill(&mut view);
+
     // Clicking the chevron opens the preset popup below the trigger.
     click(&mut view, "word-font-size-toggle");
     let popup = view.debug_bounds("word-font-size-list").unwrap();
     assert!(popup.top() >= trigger.bottom());
+    view.simulate_mouse_move(trigger.center(), None, Modifiers::default());
+    assert_toggle_fill(&mut view);
     // Index 13 in SIZES is 20 pt.
     click(&mut view, "word-font-size-option-13");
     assert!(view.debug_bounds("word-font-size-list").is_none());

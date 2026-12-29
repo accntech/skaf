@@ -8,34 +8,24 @@ pub(super) fn page_gutter(width: Pixels) -> Pixels {
     }
 }
 
-pub(super) fn page_scale(
-    zoom: Zoom,
-    viewport: Size<Pixels>,
-    clearance: Pixels,
-    [width, height]: [f32; 2],
-) -> f32 {
-    let margin = page_gutter(viewport.width) * 2. + PAGE_TOOLBAR_EDGE;
+pub(super) fn page_scale(zoom: Zoom, viewport: Size<Pixels>, [width, height]: [f32; 2]) -> f32 {
+    let margin = page_gutter(viewport.width) * 2. + Scrollbar::width();
     let fit = f32::from(viewport.width - margin).max(60.) / width.max(1.);
     match zoom {
         Zoom::Width => fit,
-        Zoom::Fit => fit.min(
-            f32::from(viewport.height - clearance - PAGE_GUTTER.height * 2.).max(60.)
-                / height.max(1.),
-        ),
+        Zoom::Fit => {
+            fit.min(f32::from(viewport.height - PAGE_GUTTER.height * 2.).max(60.) / height.max(1.))
+        }
         Zoom::Scale(scale) => scale,
     }
 }
 
-pub(crate) fn page_stage(
-    viewport: Size<Pixels>,
-    paper: Size<Pixels>,
-    clearance: Pixels,
-) -> Size<Pixels> {
+pub(crate) fn page_stage(viewport: Size<Pixels>, paper: Size<Pixels>) -> Size<Pixels> {
     size(
         viewport
             .width
             .max(paper.width + page_gutter(viewport.width) * 2.),
-        (viewport.height - clearance).max(paper.height + PAGE_GUTTER.height * 2.),
+        viewport.height.max(paper.height + PAGE_GUTTER.height * 2.),
     )
 }
 
@@ -299,11 +289,8 @@ impl Editor {
                 (page == painted.number).then_some((painted.bounds, image))
             });
         let paper_size = size(px(info.width * self.scale), px(info.height * self.scale));
-        let clearance = self.page_toolbar_clearance();
-        let stage = page_stage(viewport.size, paper_size, clearance);
+        let stage = page_stage(viewport.size, paper_size);
         let paper_bounds = Bounds::new(Point::from(stage - paper_size) / 2., paper_size);
-        // Let the bottom of the page scroll clear of the toolbar's default position.
-        let stage_height = stage.height + clearance;
         col()
             .flex_1()
             .min_w_0()
@@ -312,7 +299,7 @@ impl Editor {
             .bg(c.canvas)
             .child(::ui::smooth_scroll_with(
                 self.scroll_viewport(cx)
-                    .when(stage_height <= viewport.size.height + px(0.5), |s| {
+                    .when(stage.height <= viewport.size.height + px(0.5), |s| {
                         s.on_scroll(cx.listener(|this, e: &ScrollEvent, w, cx| {
                             let step = this.wheel.vertical(e);
                             if step != 0
@@ -327,7 +314,7 @@ impl Editor {
                         }))
                     })
                     .child(
-                        col().w(stage.width).h(stage_height).child(
+                        col().w(stage.width).h(stage.height).child(
                             row()
                                 .relative()
                                 .flex_none()

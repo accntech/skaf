@@ -96,14 +96,12 @@ impl Editor {
                 name: doc.display_name(),
                 dirty: doc.dirty,
                 pinned: false,
-                zoom: (self.pdf_active() == Some(doc.id)).then_some(self.scale * 100.),
             });
         let words = self.workspace.secondary.iter().map(|(id, tab)| TabInfo {
             id: OpenDocument::Word(id),
             name: tab.display_name().to_owned(),
             dirty: tab.needs_save(),
             pinned: false,
-            zoom: Some(tab.zoom_percent()).filter(|z| *z > 0.),
         });
         self.workspace.order_tabs(pdfs.chain(words))
     }
@@ -145,7 +143,7 @@ impl Editor {
         self.switch_preview(id, cx);
         self.page_stack = Default::default();
         self.animate_zoom = false;
-        self.page_toolbar.zoom_input = None;
+        self.zoom_input = None;
         self.compact_navigation_open = false;
         self.compact_inspector_open = false;
         self.park_studio_review();
@@ -248,7 +246,7 @@ impl Editor {
         if crate::ui::compact_workspace(width) {
             self.compact_navigation_open && !self.grid
         } else {
-            self.left && !self.grid && (width >= 945. || self.panel.is_none())
+            self.left && !self.grid
         }
     }
 

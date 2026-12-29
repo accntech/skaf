@@ -1,7 +1,10 @@
 //! Styled underline samples and toolbar or inspector pickers.
 use crate::controls::flyout;
 use gpui::{prelude::*, *};
-use gpui_component::Side;
+use gpui_component::{
+    Side,
+    menu::{DropdownMenu as _, PopupMenu, PopupMenuItem},
+};
 use std::rc::Rc;
 use ui::{col, row};
 
@@ -62,6 +65,7 @@ fn underlined_u(style: Style, width: f32) -> Div {
 
 pub enum Trigger {
     Tool { id: &'static str, title: &'static str, action: flyout::Action, selected: bool, show_label: bool },
+    Split { id: &'static str, title: &'static str, action: flyout::Action, selected: bool },
     Inspector,
 }
 
@@ -72,7 +76,74 @@ pub fn picker<T: 'static>(
     choose: impl Fn(&mut T, Style, &mut Window, &mut Context<T>) + 'static,
 ) -> Div {
     let editor = cx.weak_entity();
+    let choose = Rc::new(choose);
     let (id, trigger) = match trigger {
+        Trigger::Split { id, title, action, selected } => {
+            use ::ui::surface::{CONTROL, SegmentEdge, SurfaceExt as _};
+            use gpui_component::ActiveTheme as _;
+            let c = ::ui::palette(cx);
+            let corner_id = SharedString::from(format!("{id}-corner"));
+            let inner_radius = CONTROL - px(1.);
+            let main = ::ui::action_button(id, title, move |_, w, cx| {
+                cx.stop_propagation();
+                action(w, cx);
+            })
+            .segment(SegmentEdge::Left, inner_radius)
+            .tip(title)
+            .selected(selected)
+            .flex_1()
+            .min_w_0()
+            .h(px(30.))
+            .px_0()
+            .child(glyph(current));
+            let menu_editor = editor.clone();
+            let menu_choose = choose.clone();
+            let chevron = ::ui::Button::new(corner_id.clone(), "Underline style")
+                .debug_selector(move || corner_id.to_string())
+                .segment(SegmentEdge::Right, inner_radius)
+                .tip("Underline style")
+                .selected(selected)
+                .flex_none()
+                .w(px(13.))
+                .h(px(30.))
+                .px_0()
+                .child(::ui::icon("chevron-down", 10.))
+                .choice_menu(move |menu: PopupMenu, _, _| {
+                    let mut menu = menu.accessibility_label("Underline style").min_w(px(232.)).check_side(Side::Right).scrollable(true);
+                    for style in Style::ALL {
+                        let name = label(style);
+                        let editor = menu_editor.clone();
+                        let choose = menu_choose.clone();
+                        menu = menu.item(
+                            PopupMenuItem::element(move |_, _| {
+                                row()
+                                    .id(name)
+                                    .debug_selector(|| name.to_string())
+                                    .flex_1()
+                                    .h(px(28.))
+                                    .gap(px(10.))
+                                    .child(underlined_u(style, 22.))
+                                    .child(name)
+                            })
+                            .accessibility_label(name)
+                            .checked(style == current)
+                            .on_click(move |_, w, cx| {
+                                let _ = editor.update(cx, |e, cx| choose(e, style, w, cx));
+                            }),
+                        );
+                    }
+                    menu
+                });
+            let border: Hsla = if selected {
+                c.fg.into()
+            } else if c.dark {
+                white().alpha(0.15)
+            } else {
+                c.line.into()
+            };
+            let fill: Background = if selected { c.tint.into() } else { cx.theme().input_background().into() };
+            return row().relative().flex_1().flex_grow(1.35).min_w_0().h(px(32.)).squircle_frame(CONTROL, fill, border).child(main).child(chevron);
+        }
         Trigger::Inspector => {
             let id = "markup-underline-style";
             let button = ::ui::Button::new(id, "Underline style")
@@ -99,7 +170,6 @@ pub fn picker<T: 'static>(
             },
         ),
     };
-    let choose = Rc::new(choose);
     row().flex_none().child(flyout::Picker {
         id,
         trigger,

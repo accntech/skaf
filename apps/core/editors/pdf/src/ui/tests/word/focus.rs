@@ -63,13 +63,21 @@ fn word_focus_expands_canvas_and_restores_single_page_chrome(cx: &mut TestAppCon
     view.simulate_mouse_move(focus_canvas.center(), None, Modifiers::default());
     view.executor().advance_clock(Duration::from_secs(3));
     draw(&mut view);
+    assert_eq!(view.debug_bounds("word-canvas"), Some(focus_canvas));
     assert!(view.debug_bounds("word-page-toolbar").is_none());
     view.simulate_mouse_move(
-        point(full.width / 2., full.height - px(5.)),
+        point(full.width / 2., full.height - px(4.)),
         None,
         Modifiers::default(),
     );
     draw(&mut view);
+    let floating = view.debug_bounds("word-page-toolbar").unwrap();
+    assert!(floating.size.width < full.width);
+    assert_eq!(floating.bottom(), focus_canvas.bottom() - px(40.));
+    assert!(view.debug_bounds("page-toolbar-grip").is_some());
+    assert!(view.debug_bounds("word-count").is_none());
+    assert!(view.debug_bounds("word-proof-count").is_none());
+    assert_eq!(view.debug_bounds("word-canvas"), Some(focus_canvas));
     assert!(view.debug_bounds("exit-focus").is_some());
 
     view.dispatch_action(crate::ToggleFullscreen);

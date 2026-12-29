@@ -3,16 +3,20 @@ use super::*;
 #[gpui::test]
 fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
     cx.update(::ui::init);
+    let mut handle = None;
     let window = cx.open_window(size(px(1100.), px(760.)), |w, cx| {
         let mut prefs = Preferences::default();
         prefs.reading.show_sidebar = true;
         prefs.reading.show_tools = true;
         let editor = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
+        handle = Some(editor.clone());
         Root::new(editor, w, cx)
     });
     let mut view = VisualTestContext::from_window(window.into(), cx);
     let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
-    let canvas = |view: &mut VisualTestContext| view.debug_bounds("document-strip").unwrap();
+    let editor = handle.unwrap();
+    let canvas =
+        |view: &mut VisualTestContext| view.update(|_, cx| editor.read(cx).canvas_scroll.bounds());
     let drag = |view: &mut VisualTestContext, divider, x| {
         let from = view.debug_bounds(divider).unwrap().center();
         let to = point(px(x), from.y);
@@ -31,6 +35,9 @@ fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
     };
 
     draw(&mut view);
+    let dock = view.debug_bounds("page-toolbar").unwrap();
+    assert!(dock.contains(&view.debug_bounds("page-total").unwrap().center()));
+    assert!(view.debug_bounds("nav-grid").unwrap().bottom() <= dock.top());
     let initial_right = canvas(&mut view).right();
     drag(&mut view, "pdf-navigation-divider", 360.);
     assert_eq!(canvas(&mut view).left(), px(360.));
@@ -39,12 +46,21 @@ fn pdf_sidebars_resize_from_their_dividers(cx: &mut TestAppContext) {
     assert_eq!(canvas(&mut view).left(), px(360.));
     assert_eq!(canvas(&mut view).right(), px(720.));
 
-    view.simulate_resize(size(px(945.), px(760.)));
+    let strip = view.debug_bounds("document-strip").unwrap();
+    assert_eq!(strip.left(), canvas(&mut view).left());
+    assert_eq!(strip.right(), canvas(&mut view).right());
+    assert_eq!(
+        strip.top(),
+        px(::ui::chrome::TITLEBAR_HEIGHT + ::ui::chrome::TOOLBAR_HEIGHT)
+    );
+    view.simulate_resize(size(px(728.), px(760.)));
     draw(&mut view);
     assert_eq!(canvas(&mut view).size.width, px(260.));
     view.simulate_resize(size(px(390.), px(740.)));
     draw(&mut view);
     assert!(view.debug_bounds("pdf-navigation-divider").is_none());
+    let dock = view.debug_bounds("page-toolbar").unwrap();
+    assert!(dock.contains(&view.debug_bounds("page-total").unwrap().center()));
     assert!(view.debug_bounds("pdf-inspector-divider").is_none());
     view.simulate_resize(size(px(1100.), px(760.)));
     draw(&mut view);
@@ -64,7 +80,12 @@ fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppCont
     let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
         let editor = cx.new(|cx| Editor::with_test_document(w, cx));
         editor.update(cx, |e, cx| {
-            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx)
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx);
+            e.dispatch(
+                Command::Word(crate::word::Action::Panel(crate::word::DocsPanel::Tools)),
+                w,
+                cx,
+            );
         });
         handle = Some(editor.clone());
         Root::new(editor, w, cx)
@@ -84,14 +105,13 @@ fn all_tools_stays_in_place_when_switching_from_word_to_pdf(cx: &mut TestAppCont
         px(16.)
     );
     let top = view.debug_bounds("document-strip").unwrap().top();
+    let bottom = view.debug_bounds("page-toolbar").unwrap().top();
     view.update(|w, cx| {
         let editor = editor.read(cx);
         let viewport = w.viewport_size();
         let left = editor.canvas_scroll.bounds().right();
-        let inspector = gpui::Bounds::new(
-            point(left, top),
-            size(viewport.width - left, viewport.height - top),
-        );
+        let inspector =
+            gpui::Bounds::new(point(left, top), size(viewport.width - left, bottom - top));
         let background = editor.colors().bg;
         assert!(
             w.rendered_scene().quads.iter().any(|quad| {
@@ -252,27 +272,20 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
         }
         let canvas = view.update(|_, cx| editor.read(cx).canvas_scroll.bounds());
         assert!(canvas.left() >= px(0.) && canvas.right() <= px(width));
-        if width < 760. {
+        if crate::ui::compact_workspace(width) {
             assert_eq!(canvas.size.width, px(width));
         }
         let toolbar = view.debug_bounds("page-toolbar").unwrap();
-        assert!(
-            toolbar.left() >= canvas.left() && toolbar.right() <= canvas.right(),
-            "page toolbar {toolbar:?} clips against canvas {canvas:?} at {width}px"
-        );
-        assert!(toolbar.bottom() <= px(height));
+        assert_eq!(toolbar.left(), px(0.));
+        assert_eq!(toolbar.size, size(px(width), px(30.)));
+        assert_eq!(toolbar.bottom(), px(height));
+        assert_eq!(toolbar.top(), canvas.bottom());
+        assert!(view.debug_bounds("page-toolbar-auto-hide").is_none());
         if let Some(fit) = view.debug_bounds("fit") {
             let snap = view.debug_bounds("canvas-alignment").unwrap();
             assert_eq!(snap.size, fit.size, "Snap and Fit differ at {width}px");
         }
-        for id in [
-            "prev",
-            "jump",
-            "next",
-            "zoom",
-            "canvas-alignment",
-            "page-toolbar-auto-hide",
-        ] {
+        for id in ["prev", "jump", "next", "zoom", "canvas-alignment"] {
             let control = view.debug_bounds(id).unwrap();
             assert!(
                 control.left() >= toolbar.left() && control.right() <= toolbar.right(),
@@ -280,6 +293,25 @@ fn reader_controls_fit_and_remain_usable_at_phone_widths(cx: &mut TestAppContext
             );
         }
     }
+
+    view.simulate_resize(size(px(390.), px(740.)));
+    click(&mut view, "left");
+    click(&mut view, "tools");
+    let row = view.debug_bounds("bottom-panels").unwrap();
+    let canvas = view.update(|_, cx| editor.read(cx).canvas_scroll.bounds());
+    assert_eq!(row.top(), canvas.bottom());
+    assert_eq!(
+        row.bottom(),
+        view.debug_bounds("page-toolbar").unwrap().top()
+    );
+    let pages = view.debug_bounds("Pages").unwrap();
+    let tools = view.debug_bounds("close-panel").unwrap();
+    assert!(pages.right() <= tools.left());
+    assert!(row.contains(&pages.center()) && row.contains(&tools.center()));
+    click(&mut view, "tools");
+    assert!(view.debug_bounds("nav-page-0").is_some());
+    click(&mut view, "left");
+    assert!(view.debug_bounds("bottom-panels").is_none());
 
     view.simulate_resize(size(px(320.), px(640.)));
     click(&mut view, "left");
@@ -388,8 +420,10 @@ fn phone_page_toolbar_fits_a_four_digit_page_number(cx: &mut TestAppContext) {
     let toolbar = view.debug_bounds("page-toolbar").unwrap();
     assert!(toolbar.left() >= px(0.) && toolbar.right() <= px(320.));
     let alignment = view.debug_bounds("canvas-alignment").unwrap();
-    let toggle = view.debug_bounds("page-toolbar-auto-hide").unwrap();
-    assert!(alignment.right() <= toggle.left() && toggle.right() <= toolbar.right());
+    assert!(
+        alignment.right() <= view.debug_bounds("zoom").unwrap().left()
+            && view.debug_bounds("zoom").unwrap().right() <= toolbar.right()
+    );
 }
 
 #[gpui::test]
@@ -465,7 +499,7 @@ fn page_number_edits_in_place_and_tracks_navigation(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext) {
+fn page_scrollbars_end_above_the_docked_toolbar(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -485,8 +519,8 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     });
     let toolbar = view.debug_bounds("page-toolbar").unwrap();
     assert_eq!(scroll.max_offset(), Point::default());
-    assert!(toolbar.top() > scroll.bounds().top());
-    assert!(toolbar.bottom() < scroll.bounds().bottom());
+    assert_eq!(toolbar.top(), scroll.bounds().bottom());
+    assert_eq!(toolbar.bottom(), px(700.));
 
     let command = |view: &mut VisualTestContext, command| {
         view.update(|w, cx| {
@@ -542,24 +576,15 @@ fn page_scrollbars_and_floating_toolbar_share_the_canvas(cx: &mut TestAppContext
     assert!(scroll.offset().x < px(0.));
     assert_eq!(scroll.offset().y, zoomed_y);
 
-    let grip = view.debug_bounds("page-toolbar-grip").unwrap().center();
-    let target = point(viewport.right() + px(20.), viewport.top() - px(20.));
-    view.simulate_mouse_down(grip, MouseButton::Left, modifiers);
-    view.simulate_mouse_move(grip - point(px(0.), px(20.)), MouseButton::Left, modifiers);
-    view.simulate_mouse_move(target, MouseButton::Left, modifiers);
-    view.simulate_mouse_up(target, MouseButton::Left, modifiers);
-    view.update(|w, cx| w.draw(cx).clear(cx));
-    let moved = view.debug_bounds("page-toolbar").unwrap();
-    assert!(moved.top() < toolbar.top());
-    assert!(moved.top() >= viewport.top());
-    assert!(moved.right() <= viewport.right());
+    assert!(view.debug_bounds("page-toolbar-grip").is_none());
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
     let next = view.debug_bounds("next").unwrap().center();
     view.simulate_click(next, modifiers);
     view.update(|_, cx| {
         assert_eq!(editor.read(cx).page(), 1);
         assert!(editor.read(cx).gesture.is_none());
     });
-    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), moved);
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), toolbar);
 }
 
 #[gpui::test]
@@ -729,6 +754,71 @@ fn organizer_actions_fit_in_the_left_panel(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn status_bar_zoom_slider_tracks_and_adjusts_docs_and_pdf(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1050.), px(700.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    for docs in [false, true] {
+        if docs {
+            view.dispatch_action(crate::NewDocument);
+        }
+        view.update(|w, cx| {
+            editor.update(cx, |e, cx| e.dispatch(Command::Actual, w, cx));
+        });
+        draw(&mut view);
+        let slider_value = |view: &mut VisualTestContext| {
+            view.update(|_, cx| editor.read(cx).zoom_slider.read(cx).value().end())
+        };
+        assert_eq!(slider_value(&mut view), 100.);
+        let minus = view
+            .debug_bounds(if docs { "word-out" } else { "out" })
+            .unwrap();
+        let slider = view.debug_bounds("zoom-slider").unwrap();
+        let plus = view
+            .debug_bounds(if docs { "word-in" } else { "in" })
+            .unwrap();
+        let alignment = view.debug_bounds("canvas-alignment").unwrap();
+        let percent = view.debug_bounds("zoom").unwrap();
+        assert!(alignment.right() <= minus.left());
+        assert!(minus.right() <= slider.left() && slider.right() <= plus.left());
+        assert!(plus.right() <= percent.left());
+
+        view.simulate_click(
+            point(slider.right() - px(14.), slider.center().y),
+            Modifiers::default(),
+        );
+        draw(&mut view);
+        let value = slider_value(&mut view);
+        assert!(value > 100.);
+        assert_eq!(
+            view.update(|_, cx| editor.read(cx).zoom_target()),
+            value / 100.
+        );
+        view.simulate_keystrokes("left left");
+        draw(&mut view);
+        assert_eq!(slider_value(&mut view), value - 2.);
+
+        view.simulate_click(plus.center(), Modifiers::default());
+        draw(&mut view);
+        assert!((slider_value(&mut view) - (value - 2.) * 1.2).abs() <= 0.5);
+    }
+    view.simulate_resize(size(px(320.), px(700.)));
+    draw(&mut view);
+    assert!(view.debug_bounds("zoom-slider").is_none());
+    assert!(view.debug_bounds("zoom").is_some());
+}
+
+#[gpui::test]
 fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
@@ -804,7 +894,8 @@ fn zoom_popup_validates_applies_and_dismisses_in_both_toolbar_layouts(cx: &mut T
         });
     }
     click(&mut view, "zoom");
-    view.simulate_keystrokes("up up up enter");
+    // Focus mode is the final item in Page view.
+    view.simulate_keystrokes("up enter");
     draw(&mut view);
     assert!(view.update(|_, cx| editor.read(cx).focus_mode.is_some()));
     click(&mut view, "zoom");

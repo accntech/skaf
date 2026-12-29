@@ -8,6 +8,13 @@ const MIN_NAV_WIDTH: f32 = 160.;
 const MAX_NAV_WIDTH: f32 = 400.;
 const MAX_TOOLS_WIDTH: f32 = 480.;
 
+impl DocsPanel {
+    pub(super) fn below_page(self, w: &Window) -> bool {
+        matches!(self, Self::Tools | Self::Find | Self::Review)
+            && desktop_shell::sidebar::below_page(w)
+    }
+}
+
 pub(super) struct CachedPage {
     pub(super) key: (u64, SpellingDisplayGeneration, bool, bool),
     pub(super) image: Arc<RenderImage>,
@@ -589,7 +596,7 @@ pub trait WordPageExt: crate::Host {
         let proof_count = self.word_proof_count();
         let c = self.colors();
         let alignment = self.alignment_settings();
-        let viewport = w.viewport_size();
+        let mut viewport = w.viewport_size();
         let width = f32::from(viewport.width);
         let compact = crate::ui::compact_workspace(width);
         let focus_continuous = self.focus_continuous();
@@ -617,6 +624,7 @@ pub trait WordPageExt: crate::Host {
         }
         let autofill_frame = tab.autofill_frame().cloned();
         let autofill_preview = autofill_frame.is_some();
+        viewport.height -= px(transition.dock_height());
         let default_tools_width = if tab.panel == DocsPanel::Mail && !compact {
             (width * 0.34).clamp(326., 440.)
         } else if tab.panel == DocsPanel::Styles {
@@ -637,9 +645,17 @@ pub trait WordPageExt: crate::Host {
         let note_return = !autofill_preview
             && notes::active(tab).is_some()
             && !(tools && tab.panel == DocsPanel::Notes);
+        // A closed inspector must not force Pages into a drawer after a resize.
+        let below = !autofill_preview
+            && !tab.crop_active()
+            && if tab.inspector {
+                tab.panel.below_page(w)
+            } else {
+                desktop_shell::sidebar::below_page(w)
+            };
         let pages = tab
             .autofill_page_rail(compact)
-            .unwrap_or(tab.pages && !(compact && tools));
+            .unwrap_or(tab.pages && !(compact && tools && !below));
         let bottom_autofill = compact && tools && tab.panel == DocsPanel::Mail && !focused;
         let left_target = if pages { 1. } else { 0. };
         let right_target = if tools && !bottom_autofill { 1. } else { 0. };
@@ -657,7 +673,19 @@ pub trait WordPageExt: crate::Host {
             _ => 224.,
         };
         let sidebar_space = width - MIN_CANVAS_WIDTH;
-        let (nav_width, tools_width) = if compact {
+        let panels = below.then(|| {
+            desktop_shell::sidebar::PanelRow::new(
+                width,
+                left_progress * chrome,
+                right_progress * chrome,
+            )
+        });
+        if let Some(row) = &panels {
+            viewport.height -= px(row.height);
+        }
+        let (nav_width, tools_width) = if let Some(row) = &panels {
+            (row.navigation, row.inspector)
+        } else if compact {
             (226., default_tools_width)
         } else {
             let nav_width = navigation_width.min(sidebar_space - min_tools_width * right_progress);
@@ -835,9 +863,17 @@ pub trait WordPageExt: crate::Host {
         );
         let page = tab.viewport.view.page;
         let rev = tab.session.rev();
-        let show_pages = chrome > 0. && (pages || left > 0.);
+        let show_pages = chrome > 0. && (pages || left > 0.) && nav_width > 0.;
         let rows = if show_pages && (autofill_preview || !tab.outline) {
-            tab.thumbnail_rows(count, f32::from(viewport.height) - header_height, w, cx)
+            tab.thumbnail_rows(
+                count,
+                panels.as_ref().map_or(
+                    f32::from(viewport.height) - header_height - tabs_height,
+                    |row| row.height,
+                ),
+                w,
+                cx,
+            )
         } else {
             tab.viewport.stack.thumbnail = None;
             tab.viewport.stack.thumbnail_scroll = None;
@@ -846,7 +882,7 @@ pub trait WordPageExt: crate::Host {
         if preview.is_none() || autofill_preview {
             tab.prepare_thumbnails(id, &layout, rows.clone(), autofill_preview, cx);
         }
-        // Go to Page can focus the input while the toolbar is hidden.
+        // Keep the typed page number intact until the user leaves the field.
         let number = (page + 1).to_string();
         let input = tab.page_input.read(cx);
         if !input.has_selection_focus(w, cx) && input.value().as_str() != number {
@@ -1331,13 +1367,6 @@ pub trait WordPageExt: crate::Host {
                         ),
                 )
             });
-        let bounds = Bounds::new(
-            point(
-                px(if compact { 0. } else { left }),
-                px(body_top + ruler_height),
-            ),
-            canvas_size,
-        );
         let body = body.when(rulers, |s| {
             rulers::frame(s, tab, &layout, canvas_size, columns, c, cx)
         });
@@ -1348,49 +1377,49 @@ pub trait WordPageExt: crate::Host {
             ),
             cx,
         );
-        let mut nav = show_pages.then(|| {
-            navigation::rail((id, tab), &layout, rows, proof_count, c, w, cx).w(px(nav_width))
-        });
+        let mut nav = show_pages
+            .then(|| navigation::rail((id, tab), &layout, rows, c, w, cx).w(px(nav_width)));
+        let row_nav = if panels.is_some() { nav.take() } else { None };
         let toolbar = (chrome > 0.).then(|| toolbar::writing_bar(id, tab, width, pages, c, w, cx));
+        let controls = navigation::page_controls(
+            tab,
+            count,
+            proof_count,
+            width,
+            transition.focus_controls,
+            c,
+            cx,
+        );
         let above = -tab.viewport.scroll.offset().y;
         let below = tab.viewport.stack.size.height - canvas_height - above;
         let body = body.when(chrome < 1., |body| {
             self.focus_masks(body, 1. - chrome, canvas_size, [above, below], w, cx)
-        });
-        let body = body.when(!autofill_preview, |body| {
-            self.with_page_toolbar(body, bounds, w, cx, |opacity, cx| {
-                navigation::page_bar(
-                    self,
-                    &self.words().tabs[&id],
-                    count,
-                    bounds,
-                    transition.focus_controls,
-                    transition.controls_opacity.min(opacity),
-                    cx,
-                )
-            })
         });
         let body = col()
             .flex_1()
             .min_w_0()
             .min_h_0()
             .when(chrome > 0., |s| {
-                let strip = self.document_strip(px(canvas_width), cx);
+                s.child(
+                    self.document_strip(px(canvas_width), cx)
+                        .h(px(tabs_height))
+                        .opacity(chrome)
+                        .overflow_hidden(),
+                )
+            })
+            .when(banner_height > 0., |s| {
                 if chrome == 1. {
-                    return s.child(strip).children(notice).children(outline_bar);
+                    return s.children(notice).children(outline_bar);
                 }
-                s.child(strip.h(px(tabs_height)).opacity(chrome).overflow_hidden())
-                    .when(banner_height > 0., |s| {
-                        s.child(
-                            col()
-                                .flex_none()
-                                .h(px(banner_height))
-                                .opacity(chrome)
-                                .overflow_hidden()
-                                .children(notice)
-                                .children(outline_bar),
-                        )
-                    })
+                s.child(
+                    col()
+                        .flex_none()
+                        .h(px(banner_height))
+                        .opacity(chrome)
+                        .overflow_hidden()
+                        .children(notice)
+                        .children(outline_bar),
+                )
             })
             .children(autofill_bar)
             .child(body)
@@ -1433,7 +1462,6 @@ pub trait WordPageExt: crate::Host {
                     )
                 }
             })
-            // Both side panels start at the tab strip, even when a save notice is visible.
             .child(
                 row()
                     .relative()
@@ -1456,7 +1484,11 @@ pub trait WordPageExt: crate::Host {
                     })
                     .child(body)
                     .when(
-                        compact && !focused && !bottom_crop && (pages || !bottom_autofill && tools),
+                        panels.is_none()
+                            && compact
+                            && !focused
+                            && !bottom_crop
+                            && (pages || !bottom_autofill && tools),
                         |s| {
                             s.child(
                                 div()
@@ -1487,7 +1519,11 @@ pub trait WordPageExt: crate::Host {
                         )
                     })
                     .when(
-                        chrome > 0. && !bottom_crop && !bottom_autofill && (tools || right > 0.),
+                        panels.is_none()
+                            && chrome > 0.
+                            && !bottom_crop
+                            && !bottom_autofill
+                            && (tools || right > 0.),
                         |s| {
                             let panel = self.word_inspector(tools_width, inspector_layout, w, cx);
                             if compact {
@@ -1540,6 +1576,16 @@ pub trait WordPageExt: crate::Host {
                         },
                     ),
             )
+            .when_some(panels.filter(|p| p.height > 0.), |s, row| {
+                s.child(
+                    row.render(c)
+                        .children(row_nav)
+                        .when(row.inspector > 0., |s| {
+                            s.child(self.word_inspector(row.inspector, inspector_layout, w, cx))
+                        }),
+                )
+            })
+            .child(self.page_toolbar(controls, width, &transition, w, cx))
     }
 }
 impl<T: crate::Host> WordPageExt for T {}

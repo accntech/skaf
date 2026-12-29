@@ -411,6 +411,8 @@ pub(super) fn control<Editor: crate::Host>(
 
     let toggle = row()
         .id((toggle_id, id.0))
+        .group(toggle_id)
+        .relative()
         .debug_selector(move || toggle_id.into())
         .role(Role::Button)
         .aria_label("Font size options")
@@ -420,10 +422,23 @@ pub(super) fn control<Editor: crate::Host>(
         .w(px(22.))
         .h_full()
         .justify_center()
-        .border_l_1()
-        .border_color(c.line)
         .text_color(if is_open { c.fg } else { c.fg.alpha(0.75) })
-        .when(is_open, |s| s.bg(c.hover))
+        .child(
+            surface::segment_face(
+                surface::SegmentEdge::Right,
+                surface::CONTROL - px(1.),
+                if is_open {
+                    c.hover.into()
+                } else {
+                    transparent_black()
+                },
+                transparent_black(),
+            )
+            .when(enabled, |face| {
+                face.group_hover(toggle_id, move |s| s.text_color(c.hover))
+                    .group_active(toggle_id, move |s| s.text_color(c.tint))
+            }),
+        )
         .child(icon("chevron-down", 13.))
         .on_mouse_down(MouseButton::Left, |_, w, cx| {
             w.prevent_default();
@@ -432,8 +447,7 @@ pub(super) fn control<Editor: crate::Host>(
         .when(!enabled, |s| s.opacity(0.45))
         .when(enabled, |s| {
             s.cursor_pointer()
-                .hover(move |s| s.bg(c.hover).text_color(c.fg))
-                .active(move |s| s.bg(c.tint))
+                .hover(move |s| s.text_color(c.fg))
                 .on_click(cx.listener(move |editor, _, w, cx| {
                     cx.stop_propagation();
                     editor.toggle_font_size_popup(panel, current, w, cx);

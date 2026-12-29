@@ -53,11 +53,10 @@ impl Editor {
                         card.relative().top(px((1. - progress) * 12.))
                     })
                     .max_h(relative(0.95))
-                    .when(
-                        source_menu && !crate::ui::compact_workspace(width),
-                        |card| card.absolute().left(px(144.)).top(px(48.)),
-                    )
-                    .when(source_menu && crate::ui::compact_workspace(width), |card| {
+                    .when(source_menu && !super::compact_sources(width), |card| {
+                        card.absolute().left(px(144.)).top(px(48.))
+                    })
+                    .when(source_menu && super::compact_sources(width), |card| {
                         card.absolute().top(px(44.))
                     })
                     .when(matches!(overlay, Overlay::Preview(_)), |card| {

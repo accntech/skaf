@@ -164,8 +164,6 @@ impl Setup {
                 p.reading.continuous = defaults.reading.continuous;
                 p.reading.remember_page = false;
                 p.reading.remember_zoom = false;
-                p.reading.auto_hide_page_toolbar = defaults.reading.auto_hide_page_toolbar;
-                p.reading.always_show_focus_toolbar = false;
                 set(&self.canvas, "");
             }
             Editing => {
@@ -278,6 +276,7 @@ impl Editor {
         }
         let recovery_changed = prefs.recovery_minutes != self.prefs.recovery_minutes;
         let alignment_changed = prefs.alignment != self.prefs.alignment;
+        let toolbar_alignment_changed = prefs.toolbar_alignment != self.prefs.toolbar_alignment;
         let autocorrect_changed = prefs.editing.autocorrect != self.prefs.editing.autocorrect;
         let recents_changed = prefs.recent != self.prefs.recent;
         let theme_changed = prefs.follow_system != self.prefs.follow_system
@@ -289,6 +288,9 @@ impl Editor {
         prefs.persist()?;
         if theme_changed {
             self.colors = crate::ui::appearance::apply(&mut prefs, w, cx);
+        }
+        if toolbar_alignment_changed {
+            ::ui::chrome::set_toolbar_alignment(prefs.toolbar_alignment, cx);
         }
         setup.draft = prefs.clone();
         setup.reset_styles = false;

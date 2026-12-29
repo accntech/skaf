@@ -18,6 +18,28 @@ mod notes;
 mod picture;
 mod table;
 
+#[track_caller]
+fn reveal_in_inspector(view: &mut VisualTestContext, target: &'static str) {
+    let panel = view.debug_bounds("word-inspector-scroll").unwrap();
+    let bounds = view.debug_bounds(target).unwrap();
+    if bounds.top() < panel.top() || bounds.bottom() > panel.bottom() {
+        view.simulate_event(gpui::ScrollEvent {
+            position: panel.center(),
+            delta: gpui::ScrollDelta::Pixels(point(px(0.), panel.center().y - bounds.center().y)),
+            modifiers: Modifiers::default(),
+            touch_phase: gpui::TouchPhase::Moved,
+            source: gpui::ScrollSource::Pointer,
+        });
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    }
+    let visible = view.debug_bounds(target).unwrap();
+    assert!(
+        panel.contains(&visible.center()),
+        "{target} is outside the inspector"
+    );
+}
+
 fn click_exam_control(view: &mut VisualTestContext, id: &'static str) {
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
@@ -292,6 +314,11 @@ fn three_page_doc(
                     .unwrap();
             }
             e.add_word(Default::default(), session.doc, w, cx);
+            e.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Tools)),
+                w,
+                cx,
+            );
         });
         editor = Some(e.clone());
         Root::new(e, w, cx)
@@ -300,6 +327,107 @@ fn three_page_doc(
         editor.unwrap(),
         VisualTestContext::from_window(window.into(), cx),
     )
+}
+
+#[gpui::test]
+fn word_properties_and_tools_share_the_inspector(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let window = cx.open_window(size(px(1200.), px(900.)), |w, cx| {
+        let editor = cx.new(|cx| Editor::new(vec![], Preferences::default(), w, cx));
+        editor.update(cx, |editor, cx| {
+            editor.dispatch(Command::New(FileFormat::Docs), w, cx);
+        });
+        Root::new(editor, w, cx)
+    });
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |view: &mut VisualTestContext| view.update(|w, cx| w.draw(cx).clear(cx));
+    let switch = |view: &mut VisualTestContext| {
+        let button = view.debug_bounds("word-panel-catalog-switch").unwrap();
+        view.simulate_click(button.center(), Modifiers::default());
+        draw(view);
+    };
+    draw(&mut view);
+    assert!(view.debug_bounds("word-format-character").is_some());
+    assert!(view.debug_bounds("word-format-paragraph").is_some());
+    switch(&mut view);
+    assert!(view.debug_bounds("word-tools-write").is_some());
+    assert!(view.debug_bounds("word-format-character").is_none());
+    switch(&mut view);
+    assert!(view.debug_bounds("word-tools-write").is_none());
+    assert!(view.debug_bounds("word-format-character").is_some());
+}
+
+#[gpui::test]
+fn word_properties_tabs_and_unified_controls_work(cx: &mut TestAppContext) {
+    let (editor, mut view) = three_page_doc(cx, crate::reading::DefaultZoom::FitPage);
+    let draw = |view: &mut VisualTestContext| {
+        view.run_until_parked();
+        view.update(|w, cx| w.draw(cx).clear(cx));
+    };
+    let click = |view: &mut VisualTestContext, id: &'static str| {
+        draw(view);
+        let bounds = view
+            .debug_bounds(id)
+            .unwrap_or_else(|| panic!("missing {id}"));
+        view.simulate_click(bounds.center(), Modifiers::default());
+        draw(view);
+    };
+    view.simulate_resize(size(px(1200.), px(900.)));
+    draw(&mut view);
+    click(&mut view, "word-panel-format");
+
+    let style = view.debug_bounds("word-format-open-styles").unwrap();
+    let clear = view.debug_bounds("word-format-clear").unwrap();
+    let character = view.debug_bounds("word-format-character").unwrap();
+    assert_eq!(style.top(), clear.top());
+    assert!(style.right() < clear.left());
+    assert!(style.bottom() < character.top());
+
+    // Text color and highlight live inside Character.
+    assert!(view.debug_bounds("word-format-color-picker").is_some());
+    assert!(view.debug_bounds("word-format-highlight-picker").is_some());
+    click(&mut view, "word-format-character");
+    assert!(view.debug_bounds("word-format-color-picker").is_none());
+    assert!(view.debug_bounds("word-format-highlight-picker").is_none());
+    click(&mut view, "word-format-character");
+
+    // Paragraph hosts Lists, Indent, and LTR/RTL toggles.
+    click(&mut view, "word-format-rtl");
+    click(&mut view, "word-format-bullets");
+    click(&mut view, "word-format-indent");
+    view.update(|_, cx| {
+        let doc = &editor.read(cx).word().unwrap().session().doc;
+        let resolved = doc
+            .styles
+            .resolve_para(&doc.body[0].as_para().unwrap().props);
+        assert!(resolved.bidi);
+        assert!(resolved.numbering.is_some());
+        assert_eq!(resolved.numbering.unwrap().level(), 1);
+    });
+    click(&mut view, "word-format-outdent");
+    click(&mut view, "word-format-ltr");
+
+    // Properties only shows the Format section (no Format | Page tabs).
+    assert!(view.debug_bounds("word-properties-tabs").is_none());
+    assert!(view.debug_bounds("word-properties-tab-page").is_none());
+
+    // Page Setup remains its own dedicated panel with a back button.
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(
+                Command::Word(Action::Panel(crate::word::DocsPanel::Layout)),
+                w,
+                cx,
+            );
+        });
+    });
+    draw(&mut view);
+    assert!(view.debug_bounds("word-layout-landscape").is_some());
+    assert!(view.debug_bounds("word-panel-back").is_some());
+    assert!(view.debug_bounds("word-format-character").is_none());
 }
 
 fn proofing_test_lock() -> std::sync::MutexGuard<'static, ()> {

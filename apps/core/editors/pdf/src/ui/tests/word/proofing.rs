@@ -26,6 +26,7 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
         v.simulate_click(target.center(), Modifiers::default());
         draw(v);
     };
+    click(&mut view, "word-panel-catalog-switch");
     draw(&mut view);
     view.simulate_input("The quick brwn fox.");
     draw(&mut view);
@@ -168,6 +169,12 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
     let template_thumb = second_page_thumbnail(&mut view);
     click(&mut view, "word-autofill-preview");
     let preview_bar = view.debug_bounds("word-autofill-canvas-bar").unwrap();
+    let dock = view.debug_bounds("word-page-toolbar").unwrap();
+    for id in ["word-jump", "page-total"] {
+        assert!(dock.contains(&view.debug_bounds(id).unwrap().center()));
+    }
+    assert!(view.debug_bounds("word-count").is_none());
+    assert!(view.debug_bounds("word-proof-count").is_none());
     let close_preview = view.debug_bounds("word-autofill-close-preview").unwrap();
     assert!(preview_bar.contains(&close_preview.center()));
     assert!(preview_bar.bottom() <= view.debug_bounds("word-canvas").unwrap().top());
@@ -351,7 +358,7 @@ fn proofing_and_autofill_preserve_the_template(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn proofing_footer_counts_findings_and_toggles_the_sidebar(cx: &mut TestAppContext) {
+fn status_bar_counts_findings_and_toggles_proof_with_pages_closed(cx: &mut TestAppContext) {
     use serde_json::json;
 
     let _proofing_guard = proofing_test_lock();
@@ -377,6 +384,13 @@ fn proofing_footer_counts_findings_and_toggles_the_sidebar(cx: &mut TestAppConte
 
     draw_proofing_test(&mut view);
     assert!(view.debug_bounds("word-proof-status").is_none());
+    check_count(&mut view, 3);
+    proofing_panel(&mut view, &editor, Action::Pages);
+    assert!(view.debug_bounds("word-navigation-list").is_none());
+    let dock = view.debug_bounds("word-page-toolbar").unwrap();
+    for id in ["word-count", "word-proof-count", "page-total"] {
+        assert!(dock.contains(&view.debug_bounds(id).unwrap().center()));
+    }
     check_count(&mut view, 3);
 
     click_proofing_test(&mut view, "word-proof-count");
@@ -456,9 +470,14 @@ fn proofing_restarts_only_after_the_previous_scan_exits(cx: &mut TestAppContext)
 
     let _proofing_guard = proofing_test_lock();
     let (editor, mut view) = open_proofing_test(cx, &["The quick brwn fox."]);
-    // Hide the footer so the test can gate the scan started by opening the sidebar.
-    proofing_panel(&mut view, &editor, Action::Pages);
-    let release_old = view.update(|_, cx| editor.update(cx, |e, _| e.hold_word_proof_scan()));
+    // Discard the status bar's initial report so opening Proof starts a gated scan.
+    draw_proofing_test(&mut view);
+    let release_old = view.update(|_, cx| {
+        editor.update(cx, |e, _| {
+            e.close_word_proof();
+            e.hold_word_proof_scan()
+        })
+    });
     proofing_panel(&mut view, &editor, Action::Panel(DocsPanel::Proof));
     proofing_panel(&mut view, &editor, Action::ClosePanel);
 

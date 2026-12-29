@@ -842,22 +842,7 @@ pub(in crate::word) trait WordInspectorPictureExt: crate::Host {
                                 }),
                             )
                             .debug_selector(move || id.into())
-                            .expanded(open)
-                            .h(px(32.))
-                            .flex_1()
-                            .min_w_0()
-                            .gap(px(6.))
-                            .justify_start()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(icon(
-                                if open {
-                                    "chevron-down"
-                                } else {
-                                    "chevron-right"
-                                },
-                                13.,
-                            ))
-                            .child(title),
+                            .disclosure(open, title),
                         )
                         .when(has_lock, |header| {
                             header.pr(px(6.)).child(position_lock(if shape {
@@ -869,8 +854,10 @@ pub(in crate::word) trait WordInspectorPictureExt: crate::Host {
                             }))
                         }),
                 )
-                .when(open, |s| {
-                    s.child(contents.px(px(
+                .child(::ui::collapsible(
+                    id,
+                    open,
+                    div().pt(px(4.)).child(contents.px(px(
                         if matches!(
                             id,
                             "word-picture-transform"
@@ -884,8 +871,8 @@ pub(in crate::word) trait WordInspectorPictureExt: crate::Host {
                         } else {
                             6.
                         },
-                    )))
-                })
+                    ))),
+                ))
         };
         let body = crate::ui::section_list()
             .debug_selector(|| "word-picture-format".into())

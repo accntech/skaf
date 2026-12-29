@@ -1,12 +1,9 @@
 //! Connect Word's shared window controls to the desktop editor.
 use crate::Editor;
-use ::ui::{Button, Colors};
+use ::ui::Colors;
 use desktop_shell::sidebar::Sidebar;
-use gpui::{
-    AnyElement, Bounds, Context, Div, FocusHandle, IntoElement, Pixels, Size, Stateful, Window,
-};
-use gpui_base::Positioner;
-use skaf_docs_ui::chrome::Chrome;
+use gpui::{AnyElement, Context, Div, FocusHandle, Pixels, Size, Window};
+use skaf_docs_ui::chrome::{Chrome, PageControls};
 
 impl Chrome for Editor {
     fn colors(&self) -> Colors {
@@ -26,30 +23,15 @@ impl Chrome for Editor {
         Editor::document_strip(self, width, cx)
     }
 
-    fn page_toolbar_frame(
+    fn page_toolbar(
         &self,
-        viewport: Bounds<Pixels>,
-        compact: bool,
-        focus: bool,
-        opacity: f32,
-        cx: &Context<Self>,
-    ) -> (Positioner, Stateful<Div>) {
-        Editor::page_toolbar_frame(self, viewport, compact, focus, opacity, cx)
-    }
-
-    fn page_toolbar_visibility_button(&self, target: Pixels, cx: &Context<Self>) -> Button {
-        Editor::page_toolbar_visibility_button(self, target, cx)
-    }
-
-    fn with_page_toolbar(
-        &self,
-        paper: Div,
-        viewport: Bounds<Pixels>,
+        controls: PageControls,
+        width: f32,
+        transition: &desktop_shell::motion::FocusTransition,
         window: &mut Window,
         cx: &mut Context<Self>,
-        render: impl FnOnce(f32, &mut Context<Self>) -> Positioner,
-    ) -> Div {
-        Editor::with_page_toolbar(self, paper, viewport, window, cx, render)
+    ) -> AnyElement {
+        Editor::page_toolbar(self, controls, width, transition, window, cx)
     }
 
     fn focus_masks(
@@ -62,22 +44,6 @@ impl Chrome for Editor {
         cx: &mut Context<Self>,
     ) -> Div {
         Editor::focus_masks(self, paper, opacity, viewport, distances, window, cx)
-    }
-
-    fn alignment_button(&self, target: Pixels, cx: &Context<Self>) -> AnyElement {
-        Editor::alignment_button(self, target, cx).into_any_element()
-    }
-
-    fn page_view_button(&self, cx: &Context<Self>) -> AnyElement {
-        Editor::page_view_button(self, cx).into_any_element()
-    }
-
-    fn zoom_button(&self, compact: bool, cx: &Context<Self>) -> AnyElement {
-        Editor::zoom_button(self, compact, cx)
-    }
-
-    fn exit_focus_button(&self, target: Pixels, compact: bool, cx: &Context<Self>) -> Button {
-        Editor::exit_focus_button(self, target, compact, cx)
     }
 
     fn resize_panel(&mut self, panel: Sidebar, width: Option<f32>, cx: &mut Context<Self>) {

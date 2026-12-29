@@ -23,7 +23,7 @@ impl Editor {
         ::ui::action_button("canvas-alignment", label, |_, _, cx| cx.stop_propagation())
             .size(target)
             .tip("Canvas alignment")
-            .child(icon("magnet", ::ui::TOOL_ICON_SIZE))
+            .child(icon("magnet", 14.))
             .selected(settings.grid || snapping)
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |mut menu, _, _| {
                 let item = |name: &'static str, change, selected| {
@@ -56,7 +56,6 @@ impl Editor {
                 }
                 menu
             })
-            .on_open_change(cx.listener(Self::page_toolbar_menu_changed))
     }
 }
 

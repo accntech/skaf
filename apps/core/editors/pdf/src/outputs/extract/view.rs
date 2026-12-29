@@ -35,21 +35,11 @@ impl Editor {
                     ))),
             )
             .child(
-                InputGroup::new("page-selection-group")
-                    .with_size(gpui_component::Size::Medium)
+                ::ui::ComboControl::new("page-selection-group", range, "Pages selected", presets)
                     .invalid(invalid)
-                    .disabled(busy)
-                    .input(InputGroupInput::new(range).aria_label("Pages selected"))
-                    .addon(
-                        InputGroupAddon::new("page-selection-addon")
-                            .align(InputGroupAddonAlignment::InlineEnd)
-                            .h_full()
-                            .p(px(0.))
-                            .w(px(32.))
-                            .border_s(px(1.), cx)
-                            .border_color(c.line)
-                            .child(presets),
-                    ),
+                    .enabled(!busy)
+                    .build()
+                    .m(px(-::ui::FIELD_GUTTER)),
             )
             .when_some(self.organizer.range_error.clone(), |selection, error| {
                 selection.child(div().text_size(px(12.)).text_color(c.danger).child(error))
@@ -189,22 +179,8 @@ impl Editor {
         let editor = cx.weak_entity();
         let busy = self.organizer.busy;
         let c = self.colors();
-        MenuButton::new("page-range-presets")
+        ::ui::ComboControl::trigger("page-range-presets", "Page selection presets", !busy, c)
             .debug_selector(|| "page-range-presets".into())
-            .accessibility_label("Page selection presets")
-            .tooltip("Page selection presets")
-            .custom(
-                ButtonCustomVariant::new(cx)
-                    .hover(c.hover.into())
-                    .active(c.hover.into()),
-            )
-            .disabled(busy)
-            .w(px(31.))
-            .h(px(30.))
-            .p_0()
-            .rounded(ButtonRounded::None)
-            .rounded_e(::ui::surface::CONTROL - px(1.), cx)
-            .child(icon("chevron-down", 15.))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 for (label, parity) in [
                     ("All pages", None),

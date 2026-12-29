@@ -44,8 +44,7 @@ impl Editor {
         );
         let can_undo = doc.is_some_and(|d| d.can_undo().is_some());
         let can_redo = doc.is_some_and(|d| d.can_redo().is_some());
-        ::ui::chrome::toolbar(false, c)
-            .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
+        let leading = row()
             .child(
                 btn(
                     "left",
@@ -54,29 +53,27 @@ impl Editor {
                     Command::ToggleLeft,
                     cx,
                 )
-                .selected(self.show_navigation(width)),
+                .panel_selected(self.show_navigation(width)),
             )
             .child(rule(c))
             .child(btn("undo", "undo-2", "Undo  ⌘Z", Command::Undo, cx).enabled(can_undo))
-            .child(btn("redo", "redo-2", "Redo  ⇧⌘Z", Command::Redo, cx).enabled(can_redo))
-            .child(spacer())
-            .child(tools)
-            .when(compact, |s| {
-                s.child(
-                    labeled("more-tools", "", "More", Command::Ask(Form::More), cx)
-                        .selected(overflow_tool(self.tool))
-                        .px(px(6.))
-                        .child(icon("chevron-down", 13.)),
-                )
-            })
-            .child(spacer())
+            .child(btn("redo", "redo-2", "Redo  ⇧⌘Z", Command::Redo, cx).enabled(can_redo));
+        let main = row().child(tools).when(compact, |s| {
+            s.child(
+                labeled("more-tools", "", "More", Command::Ask(Form::More), cx)
+                    .selected(overflow_tool(self.tool))
+                    .px(px(6.))
+                    .child(icon("chevron-down", 13.)),
+            )
+        });
+        let trailing = row()
             .child(
                 if width < 890. {
                     btn("search", "search", "Find", Command::Search, cx)
                 } else {
                     labeled("search", "search", "Find", Command::Search, cx).px(px(6.))
                 }
-                .selected(self.panel == Some(Panel::Search)),
+                .panel_selected(self.panel == Some(Panel::Search)),
             )
             .child(
                 btn(
@@ -86,7 +83,7 @@ impl Editor {
                     Command::TogglePanel(Panel::Comments),
                     cx,
                 )
-                .selected(
+                .panel_selected(
                     self.panel == Some(Panel::Comments)
                         && (!self.grid || self.organizer.inspector_open),
                 ),
@@ -99,11 +96,21 @@ impl Editor {
                     Command::TogglePanel(Panel::Tools),
                     cx,
                 )
-                .selected(
+                .panel_selected(
                     self.panel == Some(Panel::Tools)
                         && (!self.grid || self.organizer.inspector_open),
                 ),
-            )
+            );
+        ::ui::chrome::align_toolbar(
+            ::ui::chrome::toolbar(false, c)
+                .capture_any_mouse_down(cx.listener(Self::keep_text_caret)),
+            ::ui::chrome::toolbar_alignment(cx),
+            px(4.),
+            leading,
+            Some(main),
+            trailing,
+            Some(rule(c)),
+        )
     }
 
     fn compact_toolbar(&self, width: f32, cx: &Context<Self>) -> Div {
@@ -118,17 +125,16 @@ impl Editor {
         } else {
             ("panel-left", "Pages and bookmarks", Command::ToggleLeft)
         };
-        ::ui::chrome::toolbar(true, c)
-            .capture_any_mouse_down(cx.listener(Self::keep_text_caret))
-            .child(
-                action(
-                    "left",
-                    navigation_icon,
-                    navigation_label,
-                    navigation_command,
-                )
-                .selected(self.compact_navigation_open && !inline_organizer),
+        let leading = row().child(
+            action(
+                "left",
+                navigation_icon,
+                navigation_label,
+                navigation_command,
             )
+            .panel_selected(self.compact_navigation_open && !inline_organizer),
+        );
+        let main = row()
             .child(
                 action(
                     "more-tools",
@@ -146,18 +152,21 @@ impl Editor {
             )
             .when(width >= 412., |s| {
                 s.child(Self::add_image_button("add-image", cx).size(px(TOUCH_TARGET)))
-            })
-            .child(spacer())
+            });
+        let trailing = row()
             .child(
-                action("search", "search", "Find", Command::Search)
-                    .selected(self.compact_inspector_open && self.panel == Some(Panel::Search)),
+                action("search", "search", "Find", Command::Search).panel_selected(
+                    self.compact_inspector_open && self.panel == Some(Panel::Search),
+                ),
             )
             .child(
                 action_button(
                     "tools",
                     "Toggle inspector",
                     cx.listener(|this, _, w, cx| {
-                        this.compact_navigation_open = false;
+                        if this.grid || !desktop_shell::sidebar::below_page(w) {
+                            this.compact_navigation_open = false;
+                        }
                         this.compact_inspector_open = !this.compact_inspector_open;
                         if this.compact_inspector_open && this.panel.is_none() {
                             this.panel = Some(Panel::Tools);
@@ -169,9 +178,19 @@ impl Editor {
                     }),
                 )
                 .size(px(TOUCH_TARGET))
-                .selected(self.compact_inspector_open && self.panel != Some(Panel::Search))
+                .panel_selected(self.compact_inspector_open && self.panel != Some(Panel::Search))
                 .tip("Toggle inspector")
                 .child(icon("wrench", TOOL_ICON_SIZE)),
-            )
+            );
+        ::ui::chrome::align_toolbar(
+            ::ui::chrome::toolbar(true, c)
+                .capture_any_mouse_down(cx.listener(Self::keep_text_caret)),
+            ::ui::chrome::toolbar_alignment(cx),
+            px(4.),
+            leading,
+            Some(main),
+            trailing,
+            None,
+        )
     }
 }

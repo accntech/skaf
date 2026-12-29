@@ -1,4 +1,18 @@
 use super::*;
+use desktop_shell::controls::PAGE_TOOLBAR_HEIGHT;
+use gpui_base::Positioner;
+use skaf_docs_ui::chrome::PageControls;
+
+const TARGET: Pixels = px(24.);
+const FOCUS_BAR_INSET: Pixels = px(40.);
+
+struct FocusToolbarDrag;
+
+impl Render for FocusToolbarDrag {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        Empty
+    }
+}
 
 impl Editor {
     fn page_target(&self, cx: &App) -> Option<usize> {
@@ -11,8 +25,13 @@ impl Editor {
             .map(|n| n - 1)
     }
 
+    pub(super) fn active_page_input(&self) -> &Entity<InputState> {
+        self.word()
+            .map_or(&self.page_input, word::WordTab::page_input)
+    }
+
     pub(crate) fn focus_page_input(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        self.reveal_page_toolbar(cx);
+        self.reveal_focus_toolbar(cx);
         self.active_page_input().update(cx, |field, cx| {
             field.focus(w, cx);
             field.select_all(w, cx);
@@ -49,19 +68,11 @@ impl Editor {
         cx.notify();
     }
 
-    pub(super) fn page_toolbar_clearance(&self) -> Pixels {
-        self.page_toolbar
-            .clearance
-            .unwrap_or(PAGE_TOOLBAR_CLEARANCE)
-    }
-
     pub(super) fn anchor_single_page(
         &self,
         page: Size<Pixels>,
         viewport: Size<Pixels>,
         scale: f32,
-        old_clearance: Pixels,
-        clearance: Pixels,
     ) {
         let scroll = &self.canvas_scroll;
         let offset = scroll.offset();
@@ -71,10 +82,10 @@ impl Editor {
         }
         let paper_at = |zoom| size(page.width * zoom, page.height * zoom);
         let old_paper = paper_at(self.scale);
-        let old_stage = page_stage(scroll.bounds().size, old_paper, old_clearance);
+        let old_stage = page_stage(scroll.bounds().size, old_paper);
         let new_paper = paper_at(scale);
-        let new_stage = page_stage(viewport, new_paper, clearance);
-        let new_max = (new_stage.height + clearance - viewport.height).max(px(0.));
+        let new_stage = page_stage(viewport, new_paper);
+        let new_max = (new_stage.height - viewport.height).max(px(0.));
         let top = if -offset.y >= scroll.max_offset().y - px(0.5) {
             new_max
         } else {
@@ -85,13 +96,13 @@ impl Editor {
         scroll.set_offset(point(offset.x, -top));
     }
 
-    pub(crate) fn page_number_field(&self, compact: bool, cx: &Context<Self>) -> Stateful<Div> {
+    fn page_number_field(&self, floating: bool, cx: &Context<Self>) -> Stateful<Div> {
         let count = self.count();
         let digits = count.to_string().len().max(2);
         let current = self.page_target(cx).unwrap_or_else(|| self.page());
         ::ui::NumberControl::new(&self.page_input, format!("Page number, 1 to {count}"), "")
             .invalid(self.page_target(cx).is_none())
-            .height(px(if compact { 38. } else { 26. }))
+            .height(px(if floating { 26. } else { 21. }))
             .configure(|input| {
                 input
                     .text_center()
@@ -118,12 +129,271 @@ impl Editor {
             .tooltip(|_, cx| ::ui::tooltip("Go to page", cx))
     }
 
-    fn page_toolbar_grip(
-        toolbar_anchor: Rc<Cell<Point<Pixels>>>,
-        c: Colors,
+    pub(crate) fn pdf_page_controls(&self, floating: bool, cx: &Context<Self>) -> PageControls {
+        let zoom = self
+            .pdf_active()
+            .and_then(|id| self.workspace.primary.tabs.get(&id))
+            .map_or(Zoom::Fit, |view| view.zoom);
+        let tool = match self.tool {
+            Tool::Select => "Select",
+            Tool::Move => "Move",
+            Tool::Pan => "Pan",
+            Tool::Text => "Add text",
+            Tool::Highlight => "Highlight",
+            Tool::Underline => "Underline",
+            Tool::Pen => "Draw",
+            Tool::Note => "Sticky note",
+            Tool::QrCode => "QR code",
+            Tool::Box => "Rectangle",
+            Tool::Sign => "Draw signature",
+            Tool::EditText => "Edit text",
+            Tool::EditImage => "Edit image",
+        };
+        let comments = self.doc().map_or(0, |doc| {
+            doc.info
+                .annotations
+                .iter()
+                .filter(|a| a.is_comment())
+                .count()
+        });
+        let status = match comments {
+            0 => tool.into(),
+            1 => format!("{tool} · 1 comment"),
+            n => format!("{tool} · {n} comments"),
+        };
+        PageControls {
+            page: self.page(),
+            count: self.count(),
+            zoom,
+            field: self.page_number_field(floating, cx),
+            details: None,
+            status: Some(status),
+        }
+    }
+
+    pub(crate) fn page_toolbar(
+        &self,
+        controls: PageControls,
+        width: f32,
+        transition: &motion::FocusTransition,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let fullscreen_progress = self.fullscreen_toolbar_progress(window, cx);
+        if transition.focus_controls {
+            return self.focus_toolbar_opacity(window, cx).map_or_else(
+                || Empty.into_any_element(),
+                |opacity| {
+                    self.focus_page_toolbar(
+                        controls,
+                        window.viewport_size(),
+                        opacity,
+                        fullscreen_progress,
+                        transition.toolbar_reveal,
+                        cx,
+                    )
+                    .into_any_element()
+                },
+            );
+        }
+
+        let PageControls {
+            page,
+            count,
+            zoom,
+            field,
+            details,
+            status,
+        } = controls;
+        let c = self.colors();
+        let docs = self.word().is_some();
+        let id = if docs {
+            "word-page-toolbar"
+        } else {
+            "page-toolbar"
+        };
+        let width = width - 16. * count.to_string().len().saturating_sub(2) as f32;
+        // On narrow windows the percentage opens the full Page view menu.
+        let has_details = details.is_some();
+        let compact = width < if has_details { 570. } else { 490. };
+        let show_steps = width >= if has_details { 460. } else { 350. };
+        let slider = (width >= if has_details { 640. } else { 550. })
+            .then(|| self.status_zoom_slider(window, cx));
+        let show_status = width >= if has_details { 720. } else { 590. };
+        let total = if docs || width < 350. {
+            format!("of {count}")
+        } else if count == 1 {
+            "of 1 page".into()
+        } else {
+            format!("of {count} pages")
+        };
+        let action = |pdf: &'static str,
+                      word: &'static str,
+                      symbol: &'static str,
+                      tip: &'static str,
+                      command| {
+            button(if docs { word } else { pdf }, tip, command, cx)
+                .tip(tip)
+                .size(TARGET)
+                .child(icon(symbol, 14.))
+        };
+        let dock = row()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_none()
+            .w_full()
+            .h(px(PAGE_TOOLBAR_HEIGHT))
+            .opacity(transition.toolbar_reveal)
+            .when(fullscreen_progress < 1., |s| {
+                s.relative()
+                    .top(px(8.) * (1. - fullscreen_progress))
+                    .opacity(0.65 + 0.35 * fullscreen_progress)
+            })
+            .bg(c.bg)
+            .border_t_1()
+            .border_color(c.line)
+            .text_color(c.fg)
+            .text_size(px(12.))
+            .px(px(6.))
+            .gap(px(2.))
+            .child(
+                action(
+                    "prev",
+                    "word-previous",
+                    "chevron-left",
+                    "Previous page",
+                    Command::Next(-1),
+                )
+                .enabled(page > 0),
+            )
+            .when(
+                docs && width >= if has_details { 410. } else { 350. },
+                |s| s.child(div().mx(px(3.)).child("Page")),
+            )
+            .child(field)
+            .child(
+                div()
+                    .id("page-total")
+                    .debug_selector(|| "page-total".into())
+                    .flex_none()
+                    .mx(px(3.))
+                    .text_color(c.muted)
+                    .child(total),
+            )
+            .child(
+                action(
+                    "next",
+                    "word-next",
+                    "chevron-right",
+                    "Next page",
+                    Command::Next(1),
+                )
+                .enabled(page + 1 < count),
+            )
+            .when_some(details, |s, details| {
+                s.when(width >= 410., |s| s.child(rule(c))).child(details)
+            })
+            .when_some(status.filter(|_| show_status), |s, status| {
+                s.when_else(
+                    has_details,
+                    |s| s.child(div().px(px(4.)).text_color(c.muted).child("·")),
+                    |s| s.child(rule(c)),
+                )
+                .child(div().min_w_0().truncate().text_color(c.muted).child(status))
+            })
+            .child(::ui::spacer())
+            .when(!compact, |s| {
+                s.child(
+                    action("fit", "word-fit", "fit-page", "Fit page  ⌘0", Command::Fit)
+                        .selected(zoom == Zoom::Fit),
+                )
+                .child(
+                    action(
+                        "width",
+                        "word-width",
+                        "move-horizontal",
+                        "Fit width",
+                        Command::Width,
+                    )
+                    .selected(zoom == Zoom::Width),
+                )
+                .child(self.page_view_button(cx))
+            })
+            .child(self.alignment_button(TARGET, cx))
+            .when(show_steps, |s| {
+                s.child(rule(c))
+                    .child(action(
+                        "out",
+                        "word-out",
+                        "minus",
+                        "Zoom out",
+                        Command::Zoom(1. / 1.2),
+                    ))
+                    .children(slider)
+                    .child(action(
+                        "in",
+                        "word-in",
+                        "plus",
+                        "Zoom in",
+                        Command::Zoom(1.2),
+                    ))
+            })
+            .child(self.zoom_button(compact, TARGET, cx));
+        // The fixed-height row follows the top of its shrinking slot. The window
+        // clips the part that slides below the viewport.
+        col()
+            .flex_none()
+            .h(px(transition.dock_height()))
+            .child(dock)
+            .into_any_element()
+    }
+
+    fn focus_page_toolbar(
+        &self,
+        controls: PageControls,
+        size: Size<Pixels>,
+        opacity: f32,
+        fullscreen_progress: f32,
+        reveal: f32,
         cx: &Context<Self>,
-    ) -> Stateful<Div> {
-        row()
+    ) -> Positioner {
+        let PageControls {
+            page, count, field, ..
+        } = controls;
+        let c = self.colors();
+        let docs = self.word().is_some();
+        let width = f32::from(size.width) - 16. * count.to_string().len().saturating_sub(2) as f32;
+        let visibility = self
+            .focus_mode
+            .as_ref()
+            .and_then(|mode| mode.toolbar.as_ref());
+        // Keep the compact dropdown mounted if the window grows while it is open.
+        let compact = width < 500. || visibility.is_some_and(|state| state.menu_open);
+        let target = px(if compact { 36. } else { 32. });
+        let height = px(if compact { 52. } else { 46. });
+        let mode_offset = point(px(0.), (FOCUS_BAR_INSET + height) * (1. - reveal));
+        let id = if docs {
+            "word-page-toolbar"
+        } else {
+            "page-toolbar"
+        };
+        let action = |pdf, word, symbol, tip, command| {
+            button(if docs { word } else { pdf }, tip, command, cx)
+                .tip(tip)
+                .size(target)
+                .child(icon(symbol, 16.))
+        };
+
+        let viewport = Bounds::new(Point::default(), size);
+        let boundary = viewport.inset(px(8.));
+        let anchor = self
+            .focus_toolbar_position
+            .unwrap_or(viewport.bottom_center() - point(px(0.), FOCUS_BAR_INSET));
+        let slide = px(8.) * (1. - opacity * fullscreen_progress);
+        let anchor = anchor + point(px(0.), slide);
+        let resolved_anchor = Rc::new(Cell::new(anchor));
+        let hit_bounds = visibility.map(|state| state.bounds.clone());
+        let grip = row()
             .id("page-toolbar-grip")
             .debug_selector(|| "page-toolbar-grip".into())
             .size(px(28.))
@@ -136,197 +406,119 @@ impl Editor {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener({
-                    let toolbar_anchor = toolbar_anchor.clone();
-                    move |this, event: &MouseDownEvent, window, _| {
-                        this.page_toolbar.grab = event.position - toolbar_anchor.get();
+                    let resolved_anchor = resolved_anchor.clone();
+                    move |editor, event: &MouseDownEvent, window, _| {
+                        editor.focus_toolbar_grab = event.position - resolved_anchor.get();
                         window.prevent_default();
                     }
                 }),
             )
-            .on_drag(PageToolbarDrag, |_, _, _, cx| cx.new(|_| PageToolbarDrag))
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<PageToolbarDrag>, _, cx| {
-                    let origin = this.word().map_or_else(
-                        || this.canvas_scroll.bounds().origin,
-                        word::WordTab::canvas_origin,
-                    );
-                    let position = event.event.position - this.page_toolbar.grab - origin;
-                    if this.focus_mode.is_some() {
-                        this.page_toolbar.focus_position = Some(position);
-                    } else {
-                        this.page_toolbar.position = Some(position);
-                    }
-                    this.reveal_page_toolbar(cx);
+            .on_drag(FocusToolbarDrag, |_, _, _, cx| cx.new(|_| FocusToolbarDrag))
+            .on_drag_move(cx.listener(
+                move |editor, event: &DragMoveEvent<FocusToolbarDrag>, _, cx| {
+                    editor.focus_toolbar_position =
+                        Some(event.event.position - editor.focus_toolbar_grab - mode_offset);
+                    editor.reveal_focus_toolbar(cx);
                     cx.notify();
-                }),
-            )
-            .child(icon("drag-handle", 16.))
-    }
+                },
+            ))
+            .child(icon("drag-handle", 16.));
 
-    pub(crate) fn page_toolbar_frame(
-        &self,
-        viewport: Bounds<Pixels>,
-        compact: bool,
-        focus: bool,
-        opacity: f32,
-        cx: &Context<Self>,
-    ) -> (Positioner, Stateful<Div>) {
-        let c = self.colors();
-        let slide = px(8.) * (1. - opacity);
-        let mut boundary = viewport.inset(PAGE_TOOLBAR_EDGE);
-        boundary.size.height += slide;
-        let bottom = if focus { px(40.) } else { PAGE_TOOLBAR_EDGE };
-        let centered = viewport.bottom_center() - point(px(0.), bottom);
-        let position = if focus {
-            self.page_toolbar.focus_position
-        } else {
-            self.page_toolbar.position.filter(|_| !compact)
-        };
-        let anchor = position.map_or(centered, |position| viewport.origin + position);
-        let anchor = anchor + point(px(0.), slide);
-        let mode = self.page_toolbar.auto_hide.as_ref();
-        let toolbar_bounds = mode.map(|mode| mode.bounds.clone());
-        let toolbar_anchor = Rc::new(Cell::new(anchor));
-        let grip = Self::page_toolbar_grip(toolbar_anchor.clone(), c, cx);
-        let positioner = Positioner::corner(Anchor::BottomCenter, anchor)
+        Positioner::corner(Anchor::BottomCenter, anchor)
             .boundary(boundary)
             .on_position(move |position| {
-                toolbar_anchor.set(position.bounds.bottom_center());
-                if let Some(bounds) = &toolbar_bounds {
-                    bounds.set(position.bounds);
+                let bounds_at_offset =
+                    Bounds::new(position.bounds.origin + mode_offset, position.bounds.size);
+                resolved_anchor.set(bounds_at_offset.bottom_center());
+                if let Some(bounds) = &hit_bounds {
+                    bounds.set(bounds_at_offset);
                 }
-            });
-        let id = if self.word().is_some() {
-            "word-page-toolbar"
-        } else {
-            "page-toolbar"
-        };
-        let bar = row()
-            .id(id)
-            .debug_selector(move || id.into())
-            .max_w(boundary.size.width)
-            .h(px(if compact {
-                52.
-            } else if focus {
-                46.
-            } else {
-                42.
-            }))
-            .opacity(opacity)
-            .text_color(c.fg)
-            .when_some(mode, |s, mode| {
-                s.track_focus(&mode.controls)
-                    .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
-                    .on_hover(cx.listener(Self::hover_page_toolbar))
             })
-            .px(px(5.))
-            .gap(px(2.))
-            .squircle_frame(px(11.), c.bg, c.line)
-            .shadow_sm()
-            .when(focus, |s| s.block_mouse_except_scroll())
-            .when(!focus, |s| s.occlude())
-            .cursor(CursorStyle::Arrow)
-            .when(focus || !compact, |s| s.child(grip))
-            .when(!compact, |s| s.child(rule(c)));
-        (positioner, bar)
+            .child(
+                row()
+                    .id(id)
+                    .debug_selector(move || id.into())
+                    .max_w(boundary.size.width)
+                    .relative()
+                    .top(mode_offset.y)
+                    .opacity(reveal * opacity * (0.65 + 0.35 * fullscreen_progress))
+                    .when_some(visibility, |s, state| {
+                        s.track_focus(&state.controls)
+                            .hover_listener_mode(HoverListenerMode::InputModalityIndependent)
+                            .on_hover(cx.listener(Self::hover_focus_toolbar))
+                    })
+                    .h(height)
+                    .px(px(5.))
+                    .gap(px(2.))
+                    .text_color(c.fg)
+                    .squircle_frame(px(11.), c.bg, c.line)
+                    .shadow_sm()
+                    .block_mouse_except_scroll()
+                    .cursor(CursorStyle::Arrow)
+                    .child(grip)
+                    .when(!compact, |s| s.child(rule(c)))
+                    .child(
+                        action(
+                            "prev",
+                            "word-previous",
+                            "chevron-left",
+                            "Previous page",
+                            Command::Next(-1),
+                        )
+                        .enabled(page > 0),
+                    )
+                    .child(field)
+                    .child(
+                        div()
+                            .min_w_0()
+                            .truncate()
+                            .text_color(c.muted)
+                            .child(format!("/ {count}")),
+                    )
+                    .child(
+                        action(
+                            "next",
+                            "word-next",
+                            "chevron-right",
+                            "Next page",
+                            Command::Next(1),
+                        )
+                        .enabled(page + 1 < count),
+                    )
+                    .when(!compact, |s| {
+                        s.child(rule(c)).child(action(
+                            "out",
+                            "word-out",
+                            "minus",
+                            "Zoom out",
+                            Command::Zoom(1. / 1.2),
+                        ))
+                    })
+                    .child(self.zoom_button(compact, target, cx))
+                    .when(!compact, |s| {
+                        s.child(action(
+                            "in",
+                            "word-in",
+                            "plus",
+                            "Zoom in",
+                            Command::Zoom(1.2),
+                        ))
+                        .child(rule(c))
+                    })
+                    .when(width >= 400., |s| {
+                        s.child(action(
+                            "fit",
+                            "word-fit",
+                            "fit-page",
+                            "Fit page  ⌘0",
+                            Command::Fit,
+                        ))
+                    })
+                    .child(self.exit_focus_button(target, compact, cx)),
+            )
     }
 
-    pub(super) fn page_controls(
-        &self,
-        viewport: Bounds<Pixels>,
-        focus: bool,
-        opacity: f32,
-        cx: &Context<Self>,
-    ) -> Positioner {
-        let c = self.colors();
-        let p = self.page();
-        let count = self.count();
-        let digits = count.to_string().len().max(2);
-        // Each extra digit needs space in both the page field and the total.
-        let extra_width = px(16. * (digits - 2) as f32);
-        let width = viewport.size.width - extra_width;
-        let compact = width < px(if focus { 500. } else { 590. });
-        let show_fit = width >= px(if focus { 400. } else { 410. });
-        let fit = self
-            .pdf_active()
-            .and_then(|id| self.workspace.primary.tabs.get(&id))
-            .map(|v| v.zoom);
-        let target = if !compact || (!focus && width < px(320.)) {
-            px(32.)
-        } else if focus || width < px(360.) {
-            px(36.)
-        } else {
-            px(::ui::TOUCH_TARGET)
-        };
-        let (positioner, bar) = self.page_toolbar_frame(viewport, compact, focus, opacity, cx);
-        positioner.child(
-            bar.child(
-                btn(
-                    "prev",
-                    "chevron-left",
-                    "Previous page",
-                    Command::Next(-1),
-                    cx,
-                )
-                .size(target)
-                .enabled(p > 0),
-            )
-            .child(self.page_number_field(compact, cx))
-            .child(
-                div()
-                    .min_w_0()
-                    .truncate()
-                    .when(!compact, |s| s.mx(px(4.)))
-                    .text_color(c.muted)
-                    .child(format!("/  {count}")),
-            )
-            .child(
-                btn("next", "chevron-right", "Next page", Command::Next(1), cx)
-                    .size(target)
-                    .enabled(p + 1 < count),
-            )
-            .when(!compact, |s| {
-                s.child(rule(c))
-                    .child(btn("out", "minus", "Zoom out", Command::Zoom(1. / 1.2), cx))
-            })
-            .child(self.zoom_button(compact, cx))
-            .when(!compact, |s| {
-                s.child(btn("in", "plus", "Zoom in", Command::Zoom(1.2), cx))
-                    .child(rule(c))
-            })
-            .when(show_fit, |s| {
-                s.child(
-                    btn("fit", "fit-page", "Fit page  ⌘0", Command::Fit, cx)
-                        .size(target)
-                        .selected(!focus && fit == Some(Zoom::Fit)),
-                )
-            })
-            .when(!compact && !focus, |s| {
-                s.child(
-                    btn("width", "move-horizontal", "Fit width", Command::Width, cx)
-                        .selected(fit == Some(Zoom::Width)),
-                )
-            })
-            .when(!compact && !focus, |s| {
-                s.child(rule(c)).child(self.page_view_button(cx))
-            })
-            .when(!focus, |s| {
-                s.child(self.alignment_button(target, cx))
-                    .child(self.page_toolbar_visibility_button(target, cx))
-            })
-            .when(focus, |s| {
-                s.when(!compact, |s| s.child(rule(c)))
-                    .child(self.exit_focus_button(target, compact, cx))
-            }),
-        )
-    }
-
-    pub(crate) fn exit_focus_button(
-        &self,
-        target: Pixels,
-        compact: bool,
-        cx: &Context<Self>,
-    ) -> ::ui::Button {
+    fn exit_focus_button(&self, target: Pixels, compact: bool, cx: &Context<Self>) -> ::ui::Button {
         let c = self.colors();
         button(
             "exit-focus",

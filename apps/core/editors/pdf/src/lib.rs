@@ -50,6 +50,7 @@ use gpui::{prelude::*, *};
 use gpui_component::{
     Root,
     input::{Input, InputEvent, InputState},
+    slider::SliderState,
 };
 use navigation::OpenDocument;
 use panels::Panel;
@@ -144,6 +145,10 @@ struct Editor {
     compact_inspector_open: bool,
     grid: bool,
     focus_mode: Option<canvas::FocusMode>,
+    focus_toolbar_position: Option<Point<Pixels>>,
+    toolbar_fullscreen: bool,
+    toolbar_fullscreen_started: Option<Instant>,
+    focus_toolbar_grab: Point<Pixels>,
     split_setup: Option<outputs::SplitSetup>,
     selection: BTreeSet<usize>,
     organizer: outputs::extract::Organizer,
@@ -157,7 +162,9 @@ struct Editor {
     tab_previews: preview::TabPreviews,
     canvas_scroll: ScrollHandle,
     page_stack: canvas::PageStack,
-    page_toolbar: canvas::PageToolbar,
+    zoom_input: Option<Entity<InputState>>,
+    zoom_slider: Entity<SliderState>,
+    zoom_slider_target: Cell<Option<f32>>,
     nav_scroll: ScrollHandle,
     bookmark_scroll: ScrollHandle,
     grid_scroll: ScrollHandle,
@@ -203,6 +210,7 @@ impl Editor {
         let panel = prefs.reading.show_tools.then_some(Panel::Tools);
         let markup = markup::Markup::from_preferences(&prefs.editing);
         let colors = crate::ui::appearance::apply(&mut prefs, window, cx);
+        ::ui::chrome::set_toolbar_alignment(prefs.toolbar_alignment, cx);
         cx.observe_window_appearance(window, |editor, window, cx| {
             if editor.prefs.follow_system {
                 editor.colors = crate::ui::appearance::sync_system(&mut editor.prefs, window, cx);
@@ -217,6 +225,7 @@ impl Editor {
             .new(|cx| InputState::new(window, cx).validate(|text, _| crate::ui::digits_only(text)));
         cx.subscribe_in(&page_input, window, Self::page_input_event)
             .detach();
+        let zoom_slider = Self::new_zoom_slider(window, cx);
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("Find in document"));
         cx.subscribe_in(&search, window, |this, field, ev, _, cx| {
             if matches!(ev, InputEvent::Change) {
@@ -260,6 +269,10 @@ impl Editor {
             compact_inspector_open: false,
             grid: false,
             focus_mode: None,
+            focus_toolbar_position: None,
+            toolbar_fullscreen: window.is_fullscreen(),
+            toolbar_fullscreen_started: None,
+            focus_toolbar_grab: Point::default(),
             split_setup: None,
             selection: BTreeSet::new(),
             organizer: outputs::extract::Organizer::new(window, cx),
@@ -273,7 +286,9 @@ impl Editor {
             tab_previews: Default::default(),
             canvas_scroll: ScrollHandle::new(),
             page_stack: Default::default(),
-            page_toolbar: Default::default(),
+            zoom_input: None,
+            zoom_slider,
+            zoom_slider_target: Cell::new(None),
             nav_scroll: ScrollHandle::new(),
             bookmark_scroll: ScrollHandle::new(),
             grid_scroll: ScrollHandle::new(),

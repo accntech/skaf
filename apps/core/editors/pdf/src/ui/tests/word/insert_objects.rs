@@ -34,6 +34,7 @@ fn open(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
         let entity = cx.new(|cx| Editor::new(vec![], prefs, w, cx));
         entity.update(cx, |editor, cx| {
             editor.dispatch(Command::New(FileFormat::Docs), w, cx);
+            editor.dispatch(Command::Word(Action::Panel(DocsPanel::Tools)), w, cx);
         });
         w.activate_window();
         editor = Some(entity.clone());
@@ -47,27 +48,6 @@ fn open(cx: &mut TestAppContext) -> (Entity<Editor>, VisualTestContext) {
 fn draw(view: &mut VisualTestContext) {
     view.run_until_parked();
     view.update(|w, cx| w.draw(cx).clear(cx));
-}
-
-#[track_caller]
-fn reveal_in_inspector(view: &mut VisualTestContext, target: &'static str) {
-    let panel = view.debug_bounds("word-inspector-scroll").unwrap();
-    let bounds = view.debug_bounds(target).unwrap();
-    if bounds.top() < panel.top() || bounds.bottom() > panel.bottom() {
-        view.simulate_event(gpui::ScrollEvent {
-            position: panel.center(),
-            delta: gpui::ScrollDelta::Pixels(point(px(0.), panel.center().y - bounds.center().y)),
-            modifiers: Modifiers::default(),
-            touch_phase: gpui::TouchPhase::Moved,
-            source: gpui::ScrollSource::Pointer,
-        });
-        draw(view);
-    }
-    let visible = view.debug_bounds(target).unwrap();
-    assert!(
-        panel.contains(&visible.center()),
-        "{target} is outside the inspector"
-    );
 }
 
 #[track_caller]

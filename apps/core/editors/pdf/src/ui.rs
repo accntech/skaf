@@ -61,7 +61,7 @@ impl Editor {
             return;
         }
         let key = ev.keystroke.key.as_str();
-        if key != "tab" && self.page_toolbar.zoom_input.is_some() {
+        if key != "tab" && self.zoom_input.is_some() {
             return;
         }
         if self.dialog.is_none() && self.word().is_some() {
@@ -262,6 +262,7 @@ impl Editor {
 impl Render for Editor {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.sync_studio_property_inputs(window, cx);
+        self.sync_focus_toolbar_visibility(window, cx);
         let c = self.colors();
         let precise = window.capslock().on;
         #[cfg(target_os = "macos")]
@@ -285,7 +286,6 @@ impl Render for Editor {
                 self.paper_cursor.clear();
             }
         }
-        self.sync_page_toolbar(cx);
         let width = f32::from(window.viewport_size().width);
         let docs_transition = (self.word().is_some() && !self.combine_open())
             .then(|| motion::focus_transition(self.focus_mode.is_some(), window, cx));
@@ -306,6 +306,9 @@ impl Render for Editor {
                 }
             }))
             .on_key_down(cx.listener(Self::key))
+            .when(self.focus_mode.is_some(), |s| {
+                s.on_mouse_move(cx.listener(Self::focus_toolbar_pointer_moved))
+            })
             .on_modifiers_changed(cx.listener(move |s, ev: &ModifiersChangedEvent, _, cx| {
                 if ev.capslock.on != precise && cursor::has_icon(s.tool) {
                     cx.notify();

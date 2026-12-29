@@ -58,7 +58,9 @@ pub fn bind<Editor: 'static>(
     }))
 }
 
-pub const DOCUMENT_STRIP_HEIGHT: f32 = 34.;
+pub const DOCUMENT_STRIP_HEIGHT: f32 = 32.;
+pub const INSPECTOR_HEADER_HEIGHT: f32 = 53.;
+pub const PAGE_TOOLBAR_HEIGHT: f32 = 30.;
 
 #[derive(Clone)]
 pub struct FindExcerpt {
@@ -183,7 +185,8 @@ pub fn inspector_width(width: f32) -> f32 {
 }
 
 pub fn compact_workspace(width: f32) -> bool {
-    width < 760.
+    // Allow the widest minimum inspector (Styles), navigation and a readable canvas.
+    width < 160. + 304. + 260.
 }
 
 pub const SECTION_GAP: f32 = 16.;
@@ -193,17 +196,8 @@ pub fn section_list() -> Div {
 }
 
 pub fn property_section(header: Button, title: &'static str, expanded: bool, body: Div) -> Div {
-    let header = header
-        .expanded(expanded)
-        .flex_1()
-        .min_w_0()
-        .h(px(32.))
-        .gap(px(6.))
-        .justify_start()
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(icon(if expanded { "chevron-down" } else { "chevron-right" }, 13.))
-        .child(title);
-    col().flex_none().child(row().child(header)).when(expanded, |s| s.child(body))
+    let id = header.element_id().clone();
+    col().flex_none().child(row().child(header.disclosure(expanded, title))).child(ui::collapsible(id, expanded, div().pt(px(4.)).child(body)))
 }
 
 #[cfg(test)]

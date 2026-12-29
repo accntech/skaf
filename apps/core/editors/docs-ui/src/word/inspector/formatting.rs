@@ -1,6 +1,7 @@
 //! Paragraph formatting and section settings.
 use super::*;
 use gpui_component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
+use skaf_docs::doc::StyleKind;
 
 const EDIT_AUTHOR: &str = "file.properties";
 
@@ -61,40 +62,159 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
             .fields
             .paragraph_inputs
             .as_ref()
-            .map(|inputs| inputs.rows(self, &para, w, cx));
-        let section = |key: &'static str, title: &'static str, body: Div| {
-            let expanded = !tab
-                .fields
-                .paragraph_inputs
-                .as_ref()
-                .is_some_and(|inputs| inputs.collapsed.contains(key));
-            let header = action_button(
-                key,
-                title,
-                cx.listener(move |editor, _, _, cx| {
-                    if let Some(inputs) = editor
-                        .word_mut()
-                        .and_then(|tab| tab.fields.paragraph_inputs.as_mut())
-                    {
-                        if !inputs.collapsed.remove(key) {
-                            inputs.collapsed.insert(key);
+            .map(|inputs| inputs.rows(id, tab, self, &para, w, cx));
+        let section =
+            |key: &'static str, title: &'static str, summary: Option<String>, body: Div| {
+                let expanded = !tab
+                    .fields
+                    .paragraph_inputs
+                    .as_ref()
+                    .is_some_and(|inputs| inputs.collapsed.contains(key));
+                let header = action_button(
+                    key,
+                    summary.as_ref().map_or_else(
+                        || SharedString::from(title),
+                        |value| format!("{title}, {value}").into(),
+                    ),
+                    cx.listener(move |editor, _, _, cx| {
+                        if let Some(inputs) = editor
+                            .word_mut()
+                            .and_then(|tab| tab.fields.paragraph_inputs.as_mut())
+                        {
+                            if !inputs.collapsed.remove(key) {
+                                inputs.collapsed.insert(key);
+                            }
+                            cx.notify();
                         }
-                        cx.notify();
+                    }),
+                )
+                .debug_selector(move || key.into())
+                .reveal_on_focus(&tab.inspector_scroll);
+                if let Some(value) = summary {
+                    let toggle_id = header.element_id().clone();
+                    let header = header.disclosure(expanded, title).child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .text_right()
+                            .truncate()
+                            .text_size(px(12.))
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(c.muted)
+                            .child(value),
+                    );
+                    col()
+                        .flex_none()
+                        .child(row().child(header))
+                        .child(::ui::collapsible(
+                            toggle_id,
+                            expanded,
+                            div().pt(px(4.)).child(body.px(px(6.))),
+                        ))
+                } else {
+                    property_section(header, title, expanded, body.px(px(6.)))
+                }
+            };
+        let field_label =
+            |name: &'static str| div().text_size(px(11.5)).text_color(c.muted).child(name);
+        let selected_ring = || ::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg);
+        let style_name = session
+            .doc
+            .styles
+            .get(&para.style)
+            .map_or(para.style.as_str(), |style| style.name.as_str());
+        let style_choices: Vec<(String, String, bool)> = session
+            .doc
+            .styles
+            .styles
+            .iter()
+            .filter(|s| {
+                s.kind == StyleKind::Paragraph && ((s.quick && !s.hidden) || s.id == para.style)
+            })
+            .map(|s| (s.name.clone(), s.id.clone(), s.id == para.style))
+            .collect();
+        let style_trigger =
+            word_choice_button("word-format-open-styles", "Style", style_name.to_owned())
+                .debug_selector(|| "word-format-open-styles".into())
+                .enabled(tab.command_enabled("para.style"))
+                .reveal_on_focus(&tab.inspector_scroll)
+                .tip("Paragraph style")
+                .w_full();
+        let style_picker = if tab.command_enabled("para.style") {
+            let weak = cx.weak_entity();
+            let tab_id = Some(id);
+            style_trigger
+                .choice_menu(move |mut menu, _, _| {
+                    menu = menu
+                        .accessibility_label("Paragraph style")
+                        .max_h(px(300.))
+                        .scrollable(style_choices.len() > 1);
+                    for (name, style_id, checked) in &style_choices {
+                        let weak = weak.clone();
+                        let style_id = style_id.clone();
+                        menu =
+                            menu.item(PopupMenuItem::new(name.clone()).checked(*checked).on_click(
+                                move |_, w, cx| {
+                                    _ = weak.update(cx, |this, cx| {
+                                        if this.active_word() == tab_id {
+                                            this.run_word(
+                                                "para.style",
+                                                json!({"style": style_id}),
+                                                w,
+                                                cx,
+                                            );
+                                        }
+                                    });
+                                },
+                            ));
                     }
-                }),
-            )
-            .debug_selector(move || key.into())
-            .reveal_on_focus(&tab.inspector_scroll);
-            property_section(header, title, expanded, body.px(px(6.)))
+                    let weak = weak.clone();
+                    menu.separator()
+                        .item(PopupMenuItem::new("All styles…").on_click(move |_, w, cx| {
+                            _ = weak.update(cx, |this, cx| {
+                                if this.active_word() == tab_id {
+                                    this.dispatch(
+                                        Command::Word(Action::Panel(DocsPanel::Styles)),
+                                        w,
+                                        cx,
+                                    );
+                                }
+                            });
+                        }))
+                })
+                .into_any_element()
+        } else {
+            style_trigger.into_any_element()
         };
-        let label = |name: &'static str| {
-            div()
-                .flex_1()
-                .min_w_0()
-                .text_size(px(12.))
-                .text_color(c.muted)
-                .child(name)
-        };
+        let clear_button = crate::ui::button(
+            "word-format-clear",
+            "Clear formatting",
+            Command::Word(Action::Run("format.clear")),
+            cx,
+        )
+        .enabled(tab.command_enabled("format.clear"))
+        .reveal_on_focus(&tab.inspector_scroll)
+        .tip("Clear formatting")
+        .outline()
+        .flex_none()
+        .h(px(32.))
+        .px(px(8.))
+        .gap(px(4.))
+        .text_size(px(12.))
+        .child(::ui::icon("clear-formatting", 15.))
+        .child("Clear");
+        let style_row = col()
+            .px(px(6.))
+            .gap(px(4.))
+            .child(field_label("Style"))
+            .child(
+                row()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(div().flex_1().min_w_0().child(style_picker))
+                    .child(clear_button),
+            );
+
         let font = word_choice_button("word-format-font", "Font family", chr.font.clone())
             .enabled(tab.command_enabled("format.font"))
             .reveal_on_focus(&tab.inspector_scroll)
@@ -114,68 +234,70 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
             w,
             cx,
         );
-        let toggle = |key: &'static str, label, symbol, command, selected| {
-            crate::ui::btn(key, symbol, label, Command::Word(Action::Run(command)), cx)
+        let toggle_btn = |key: &'static str, label, symbol, command, selected| {
+            crate::ui::button(key, label, Command::Word(Action::Run(command)), cx)
+                .tip(label)
                 .enabled(tab.command_enabled(command))
                 .reveal_on_focus(&tab.inspector_scroll)
+                .outline()
                 .selected(selected)
+                .flex_1()
+                .min_w_0()
+                .h(px(32.))
+                .px_0()
+                .when(selected, |b| b.child(selected_ring()))
+                .child(::ui::icon(symbol, 16.))
         };
+        let (selected_para, bullets) = toolbar::paragraph_state(tab);
+        let palette = font_color::Palette::new(id, tab, &chr, &selected_para, c, cx);
         let character = col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(font)
             .child(
                 row()
+                    .w_full()
                     .gap(px(6.))
-                    .child(div().flex_1().min_w_0().child(size))
+                    .child(div().w(px(72.)).flex_none().child(size))
                     .child(toolbar::font_actions(id, tab, true, cx)),
             )
             .child(
                 row()
-                    .justify_between()
+                    .w_full()
+                    .gap(px(4.))
                     .children(toolbar::emphasis_buttons(id, tab, &chr, true, cx))
-                    .child(toggle(
+                    .child(toggle_btn(
                         "word-format-strike",
                         "Strikethrough",
                         "strikethrough",
                         "format.strikethrough",
                         chr.strike,
                     ))
-                    .child(toggle(
+                    .child(toggle_btn(
                         "word-format-super",
                         "Superscript",
                         "superscript",
                         "format.superscript",
                         chr.vert_align == VertAlign::Superscript,
                     ))
-                    .child(toggle(
+                    .child(toggle_btn(
                         "word-format-sub",
                         "Subscript",
                         "subscript",
                         "format.subscript",
                         chr.vert_align == VertAlign::Subscript,
                     )),
-            );
-        let selected_para = skaf_docs::selection_para(session);
-        let palette = font_color::Palette::new(id, tab, &chr, &selected_para, c, cx);
-        let [spacing, shading, borders] = toolbar::paragraph_buttons(palette, &selected_para, true);
-        let appearance = col()
-            .gap(px(4.))
-            .child(
-                row()
-                    .gap(px(8.))
-                    .child(label("Text"))
-                    .child(palette.button(ColorTool::Font { panel: true }))
-                    .child(palette.button(ColorTool::Highlighter { panel: true })),
             )
             .child(
                 row()
-                    .gap(px(8.))
-                    .child(label("Paragraph"))
-                    .child(shading)
-                    .child(borders),
+                    .w_full()
+                    .gap(px(6.))
+                    .child(palette.panel_swatch(ColorTool::Font { panel: true }))
+                    .child(palette.panel_swatch(ColorTool::Highlighter { panel: true })),
             );
+
         let active = para.align.visual(para.bidi);
         let alignment = toolbar::alignment_buttons(active, |label, id, align| {
+            let selected = active == align;
             action_button(
                 (ElementId::from("word-format"), id),
                 label,
@@ -186,42 +308,143 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
             )
             .reveal_on_focus(&tab.inspector_scroll)
             .enabled(tab.command_enabled("para.align"))
-            .when(active == align, |b| {
-                b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
-            })
+            .outline()
+            .when(selected, |b| b.child(selected_ring()))
         });
-        let direction = self.word_choice(
-            "word-format-direction",
-            "Text direction",
-            if para.bidi {
-                "Right to left"
-            } else {
-                "Left to right"
-            }
-            .into(),
-            "para.rtl",
-            vec![
-                ("Left to right".into(), json!({"value": false}), !para.bidi),
-                ("Right to left".into(), json!({"value": true}), para.bidi),
-            ],
-            cx,
-        );
+        let indent_btn = |key: &'static str, label, symbol, command| {
+            crate::ui::button(key, label, Command::Word(Action::Run(command)), cx)
+                .tip(label)
+                .enabled(tab.command_enabled(command))
+                .reveal_on_focus(&tab.inspector_scroll)
+                .outline()
+                .flex_none()
+                .w(px(28.))
+                .h(px(32.))
+                .px_0()
+                .child(::ui::icon(symbol, 15.))
+        };
+        let direction_btn = |key: &'static str, label: &'static str, rtl: bool| {
+            let selected = para.bidi == rtl;
+            action_button(
+                key,
+                if rtl {
+                    "Right to left"
+                } else {
+                    "Left to right"
+                },
+                cx.listener(move |this, _, w, cx| {
+                    cx.stop_propagation();
+                    this.run_word("para.rtl", json!({"value": rtl}), w, cx);
+                }),
+            )
+            .enabled(tab.command_enabled("para.rtl"))
+            .reveal_on_focus(&tab.inspector_scroll)
+            .outline()
+            .selected(selected)
+            .flex_1()
+            .min_w_0()
+            .h(px(32.))
+            .px_0()
+            .text_size(px(12.))
+            .when(selected, |b| b.child(selected_ring()))
+            .child(label)
+        };
         let paragraph = col()
-            .gap(px(6.))
+            .gap(px(8.))
             .child(
                 row()
-                    .gap(px(4.))
-                    .children(alignment.map(|button| button.flex_1()))
-                    .child(::ui::rule(c))
-                    .child(spacing),
-            )
-            .child(
-                row()
+                    .w_full()
                     .gap(px(6.))
-                    .child(label("Direction"))
-                    .child(div().w(px(110.)).child(direction)),
+                    .child(row().flex_1().min_w_0().gap(px(3.)).children(
+                        alignment.map(|button| button.flex_1().min_w_0().h(px(32.)).px_0()),
+                    ))
+                    .child(
+                        row()
+                            .flex_none()
+                            .gap(px(3.))
+                            .child(indent_btn(
+                                "word-format-outdent",
+                                "Decrease indent",
+                                "indent-decrease",
+                                "para.outdent",
+                            ))
+                            .child(indent_btn(
+                                "word-format-indent",
+                                "Increase indent",
+                                "indent-increase",
+                                "para.indent",
+                            )),
+                    ),
             )
-            .children(spacing_fields);
+            .child(
+                row()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(field_label("Lists"))
+                            .child(
+                                row()
+                                    .w_full()
+                                    .gap(px(4.))
+                                    .child(toggle_btn(
+                                        "word-format-bullets",
+                                        "Bulleted list",
+                                        "list",
+                                        "para.bullets",
+                                        bullets == Some(true),
+                                    ))
+                                    .child(toggle_btn(
+                                        "word-format-numbering",
+                                        "Numbered list",
+                                        "list-ordered",
+                                        "para.numbering",
+                                        bullets == Some(false),
+                                    )),
+                            ),
+                    )
+                    .child(
+                        col()
+                            .flex_1()
+                            .min_w_0()
+                            .gap(px(4.))
+                            .child(field_label("Direction"))
+                            .child(
+                                row()
+                                    .w_full()
+                                    .gap(px(4.))
+                                    .debug_selector(|| "word-format-direction".into())
+                                    .child(direction_btn("word-format-ltr", "LTR", false))
+                                    .child(direction_btn("word-format-rtl", "RTL", true)),
+                            ),
+                    ),
+            )
+            .children(spacing_fields)
+            .child(
+                row()
+                    .w_full()
+                    .gap(px(6.))
+                    .child(palette.panel_swatch(ColorTool::Shading { panel: true }))
+                    .child(toolbar::panel_borders_button(
+                        id,
+                        tab,
+                        selected_para.borders,
+                        c,
+                        cx,
+                    )),
+            );
+        let pagination_custom = usize::from(para.keep_next)
+            + usize::from(para.keep_lines)
+            + usize::from(!para.widow_control)
+            + usize::from(para.page_break_before);
+        let pagination_summary = if pagination_custom == 0 {
+            "Defaults".to_string()
+        } else {
+            format!("{pagination_custom} custom")
+        };
         let pagination = col().children(
             [
                 ("Keep with next", "para.keepNext", para.keep_next),
@@ -252,28 +475,27 @@ pub(in crate::word) trait WordInspectorFormattingExt: crate::Host {
                 .w_full()
             }),
         );
-        let actions = col().child(
-            crate::ui::button(
-                "word-format-clear",
-                "Clear formatting",
-                Command::Word(Action::Run("format.clear")),
-                cx,
-            )
-            .enabled(tab.command_enabled("format.clear"))
-            .reveal_on_focus(&tab.inspector_scroll)
-            .outline()
-            .h(px(32.))
-            .gap(px(6.))
-            .child(::ui::icon("clear-formatting", 16.))
-            .child("Clear formatting"),
-        );
         crate::ui::section_list()
             .text_size(px(13.))
-            .child(section("word-format-character", "Character", character))
-            .child(section("word-format-appearance", "Appearance", appearance))
-            .child(section("word-format-paragraph", "Paragraph", paragraph))
-            .child(section("word-format-pagination", "Pagination", pagination))
-            .child(section("word-format-actions", "Quick actions", actions))
+            .child(style_row)
+            .child(section(
+                "word-format-character",
+                "Character",
+                None,
+                character,
+            ))
+            .child(section(
+                "word-format-paragraph",
+                "Paragraph",
+                None,
+                paragraph,
+            ))
+            .child(section(
+                "word-format-pagination",
+                "Pagination",
+                Some(pagination_summary),
+                pagination,
+            ))
     }
 
     fn word_properties(

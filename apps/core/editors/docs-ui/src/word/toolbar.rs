@@ -112,7 +112,16 @@ fn picker_item(
     if let Some(state) = state {
         flyout::item(state, label, move || row().child(label), apply)
     } else {
-        PopupMenuItem::new(label).on_click(move |_, w, cx| apply(w, cx))
+        PopupMenuItem::element(move |_, _| {
+            row()
+                .id(label)
+                .debug_selector(|| label.to_string())
+                .flex_1()
+                .h(px(28.))
+                .child(label)
+        })
+        .accessibility_label(label)
+        .on_click(move |_, w, cx| apply(w, cx))
     }
 }
 
@@ -246,6 +255,44 @@ pub(super) fn font_actions<Editor: crate::Host>(
         editor: cx.weak_entity(),
         tab: id,
     };
+    if panel {
+        let c = ::ui::palette(cx);
+        let step_panel = |id: &'static str, label, command, symbol| {
+            button(id, label, Command::Word(Action::Run(command)), cx)
+                .enabled(enabled)
+                .reveal_on_focus(&tab.inspector_scroll)
+                .outline()
+                .tip(label)
+                .flex_1()
+                .min_w_0()
+                .h(px(32.))
+                .px_0()
+                .child(icon(symbol, 16.))
+        };
+        return row()
+            .flex_1()
+            .min_w_0()
+            .gap(px(6.))
+            .child(
+                row()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(4.))
+                    .child(step_panel(
+                        grow,
+                        "Increase font size",
+                        "format.growFont",
+                        "font-increase",
+                    ))
+                    .child(step_panel(
+                        shrink,
+                        "Decrease font size",
+                        "format.shrinkFont",
+                        "font-decrease",
+                    )),
+            )
+            .child(panel_case_button(case, target, tab, c, cx));
+    }
     row()
         .flex_none()
         .gap(px(2.))
@@ -264,6 +311,104 @@ pub(super) fn font_actions<Editor: crate::Host>(
             15.,
         ))
         .child(case_button(case, target, tab))
+}
+
+fn panel_case_button<Editor: crate::Host>(
+    id: &'static str,
+    target: MenuTarget<Editor>,
+    tab: &WordTab,
+    c: ::ui::Colors,
+    cx: &Context<Editor>,
+) -> AnyElement {
+    use ::ui::surface::{SegmentEdge, SurfaceExt as _};
+    use gpui_component::ActiveTheme as _;
+    let enabled = !tab.storage.read_only();
+    let current = tab.last_case;
+    let last = CASE_MODES
+        .into_iter()
+        .find(|&(_, mode)| current == Some(mode));
+    let corner_id = SharedString::from(format!("{id}-corner"));
+    if !enabled {
+        return ::ui::Button::new(id, "Change case")
+            .outline()
+            .enabled(false)
+            .h(px(32.))
+            .px(px(7.))
+            .gap(px(3.))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("Aa"),
+            )
+            .child(icon("chevron-down", 11.).text_color(c.muted))
+            .into_any_element();
+    }
+    if let Some((label, mode)) = last {
+        let inner_radius = ::ui::surface::CONTROL - px(1.);
+        let apply_target = target.clone();
+        let main = ::ui::action_button(id, "Change case", move |_, w, cx| {
+            cx.stop_propagation();
+            apply_target.change_case(mode, w, cx);
+        })
+        .segment(SegmentEdge::Left, inner_radius)
+        .tip(format!("Change case · {label}"))
+        .reveal_on_focus(&tab.inspector_scroll)
+        .h(px(30.))
+        .pl(px(7.))
+        .pr(px(3.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child("Aa"),
+        );
+        let menu_target = target;
+        let chevron = ::ui::Button::new(corner_id.clone(), "Choose Change case")
+            .debug_selector(move || corner_id.to_string())
+            .segment(SegmentEdge::Right, inner_radius)
+            .tip("Change case options")
+            .reveal_on_focus(&tab.inspector_scroll)
+            .h(px(30.))
+            .w(px(19.))
+            .px_0()
+            .child(icon("chevron-down", 11.).text_color(c.muted))
+            .choice_menu(move |menu, _, _| case_options(menu, &menu_target, current, None));
+        let border: Hsla = if c.dark {
+            white().alpha(0.15)
+        } else {
+            c.line.into()
+        };
+        return row()
+            .flex_none()
+            .h(px(32.))
+            .squircle_frame(
+                ::ui::surface::CONTROL,
+                cx.theme().input_background(),
+                border,
+            )
+            .child(main)
+            .child(chevron)
+            .into_any_element();
+    }
+    let menu_target = target;
+    ::ui::Button::new(corner_id.clone(), "Change case")
+        .debug_selector(move || corner_id.to_string())
+        .outline()
+        .tip("Change case")
+        .reveal_on_focus(&tab.inspector_scroll)
+        .h(px(32.))
+        .px(px(7.))
+        .gap(px(3.))
+        .child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child("Aa"),
+        )
+        .child(icon("chevron-down", 11.).text_color(c.muted))
+        .choice_menu(move |menu, _, _| case_options(menu, &menu_target, current, None))
+        .into_any_element()
 }
 
 const SPACING_TITLE: &str = "Line and paragraph spacing";
@@ -415,9 +560,15 @@ fn border_options<Editor: crate::Host>(
         if let Some(state) = state {
             flyout::item(state, label, content, apply)
         } else {
-            PopupMenuItem::element(move |_, _| content().flex_1())
-                .accessibility_label(label)
-                .on_click(move |_, w, cx| apply(w, cx))
+            PopupMenuItem::element(move |_, _| {
+                content()
+                    .id(label)
+                    .debug_selector(|| label.to_string())
+                    .flex_1()
+                    .h(px(28.))
+            })
+            .accessibility_label(label)
+            .on_click(move |_, w, cx| apply(w, cx))
         }
         .checked(checked)
     };
@@ -468,6 +619,188 @@ fn paragraph_button(
         menu: Box::new(menu),
     }
     .into_any_element()
+}
+
+pub(super) fn panel_borders_button<Editor: crate::Host>(
+    id: WordId,
+    tab: &WordTab,
+    borders: Option<Borders>,
+    c: ::ui::Colors,
+    cx: &Context<Editor>,
+) -> AnyElement {
+    let enabled = !tab.storage.read_only();
+    let target = MenuTarget {
+        editor: cx.weak_entity(),
+        tab: id,
+    };
+    let resolved = borders.unwrap_or_default();
+    let visible = |side: Option<Border>| side.is_some_and(|b| b.is_visible());
+    let (top, right, bottom, left, inside) = (
+        visible(resolved.outer[0]),
+        visible(resolved.outer[1]),
+        visible(resolved.outer[2]),
+        visible(resolved.outer[3]),
+        visible(resolved.seams[0]),
+    );
+    let outside = top && right && bottom && left;
+    let (state, preview_kind) = if !resolved.any_visible() {
+        ("None", "none")
+    } else if outside && inside {
+        ("All", "all")
+    } else if outside {
+        ("Outside", "outside")
+    } else if inside && !top && !right && !bottom && !left {
+        ("Inside", "inside")
+    } else if bottom && !top && !right && !left && !inside {
+        ("Bottom", "bottom")
+    } else if top && !bottom && !right && !left && !inside {
+        ("Top", "top")
+    } else if left && !top && !bottom && !right && !inside {
+        ("Left", "left")
+    } else if right && !top && !bottom && !left && !inside {
+        ("Right", "right")
+    } else {
+        ("Custom", "outside")
+    };
+    let trigger = ::ui::Button::new("word-format-borders-corner", format!("Borders, {state}"))
+        .debug_selector(|| "word-format-borders-corner".into())
+        .outline()
+        .enabled(enabled)
+        .reveal_on_focus(&tab.inspector_scroll)
+        .w_full()
+        .h(px(36.))
+        .px(px(8.))
+        .gap(px(7.))
+        .justify_between()
+        .child(
+            row()
+                .flex_1()
+                .min_w_0()
+                .gap(px(7.))
+                .child(
+                    div()
+                        .flex_none()
+                        .text_color(if state == "None" { c.muted } else { c.fg })
+                        .child(BorderChoice::preview(preview_kind)),
+                )
+                .child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(14.))
+                                .child("Borders"),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(10.5))
+                                .line_height(px(12.))
+                                .text_color(c.muted)
+                                .child(state),
+                        ),
+                ),
+        )
+        .child(icon("chevron-down", 12.).text_color(c.muted));
+    if !enabled {
+        return trigger.into_any_element();
+    }
+    div()
+        .flex_1()
+        .min_w_0()
+        .child(trigger.choice_menu(move |menu, _, _| border_options(menu, &target, borders, None)))
+        .into_any_element()
+}
+
+pub(super) fn panel_line_spacing_button<Editor: crate::Host>(
+    id: WordId,
+    tab: &WordTab,
+    paragraph: &ResolvedPara,
+    mode_label: &'static str,
+    cx: &Context<Editor>,
+) -> AnyElement {
+    let enabled = tab.command_enabled("para.lineSpacing");
+    let target = MenuTarget {
+        editor: cx.weak_entity(),
+        tab: id,
+    };
+    let line = paragraph.line_spacing;
+    let trigger = ::ui::Button::new(
+        "word-format-spacing-corner",
+        format!("Line spacing mode, {mode_label}"),
+    )
+    .debug_selector(|| "word-format-spacing-corner".into())
+    .outline()
+    .enabled(enabled)
+    .reveal_on_focus(&tab.inspector_scroll)
+    .w_full()
+    .h(px(32.))
+    .px(px(8.))
+    .gap(px(6.))
+    .justify_between()
+    .child(div().min_w_0().truncate().child(mode_label))
+    .child(icon("chevron-down", 13.));
+    if !enabled {
+        return trigger.into_any_element();
+    }
+    trigger
+        .choice_menu(move |mut menu, _, _| {
+            let format = |label: &'static str, params: Value, checked: bool| {
+                let apply = target.apply(move |editor, w, cx| {
+                    editor.run_word("para.lineSpacing", params.clone(), w, cx);
+                });
+                picker_item(None, label, apply).checked(checked)
+            };
+            menu = menu
+                .accessibility_label(SPACING_TITLE)
+                .min_w(px(164.))
+                .check_side(Side::Right)
+                .item(format(
+                    "Multiple",
+                    json!({"value": match line {
+                        LineSpacing::Multiple(v) => v,
+                        _ => 1.0,
+                    }}),
+                    matches!(line, LineSpacing::Multiple(_)),
+                ))
+                .item(format(
+                    "At least",
+                    json!({"atLeast": match line {
+                        LineSpacing::Physical { length, .. } => length,
+                        LineSpacing::Multiple(_) => 12.0,
+                    }}),
+                    matches!(line, LineSpacing::Physical { exact: false, .. }),
+                ))
+                .item(format(
+                    "Exactly",
+                    json!({"exactly": match line {
+                        LineSpacing::Physical { length, .. } => length,
+                        LineSpacing::Multiple(_) => 12.0,
+                    }}),
+                    matches!(line, LineSpacing::Physical { exact: true, .. }),
+                ))
+                .separator();
+            for (label, value) in [
+                ("1.0", 1.),
+                ("1.15", 1.15),
+                ("1.5", 1.5),
+                ("2.0", 2.),
+                ("2.5", 2.5),
+                ("3.0", 3.),
+            ] {
+                menu = menu.item(format(
+                    label,
+                    json!({"value": value}),
+                    line == LineSpacing::Multiple(value),
+                ));
+            }
+            menu
+        })
+        .into_any_element()
 }
 
 pub(super) fn paragraph_buttons<Editor: crate::Host>(
@@ -1043,6 +1376,7 @@ pub(super) fn emphasis_buttons<Editor: crate::Host>(
     let [bold, italic] = [
         (
             "Bold",
+            "bold",
             "B",
             "format.bold",
             "word-format-bold",
@@ -1050,26 +1384,43 @@ pub(super) fn emphasis_buttons<Editor: crate::Host>(
         ),
         (
             "Italic",
+            "italic",
             "I",
             "format.italic",
             "word-format-italic",
             character.italic,
         ),
     ]
-    .map(|(label, text, command, panel_id, selected)| {
+    .map(|(label, symbol, text, command, panel_id, selected)| {
         let key = if panel { panel_id } else { command };
-        button(key, label, Command::Word(Action::Run(command)), cx)
+        let b = button(key, label, Command::Word(Action::Run(command)), cx)
             .tip(label)
             .enabled(!tab.storage.read_only())
-            .selected(selected)
-            .size(px(32.))
-            .child(
-                div()
-                    .when(text == "B", |s| s.font_weight(FontWeight::BOLD))
-                    .when(text == "I", |s| s.italic())
-                    .child(text),
-            )
-            .into_any_element()
+            .selected(selected);
+        if panel {
+            let c = ::ui::palette(cx);
+            b.reveal_on_focus(&tab.inspector_scroll)
+                .outline()
+                .selected(selected)
+                .flex_1()
+                .min_w_0()
+                .h(px(32.))
+                .px_0()
+                .when(selected, |b| {
+                    b.child(::ui::surface::outline(::ui::surface::CONTROL, px(1.), c.fg))
+                })
+                .child(icon(symbol, 16.))
+                .into_any_element()
+        } else {
+            b.size(px(32.))
+                .child(
+                    div()
+                        .when(text == "B", |s| s.font_weight(FontWeight::BOLD))
+                        .when(text == "I", |s| s.italic())
+                        .child(text),
+                )
+                .into_any_element()
+        }
     });
     [
         bold,
@@ -1095,42 +1446,52 @@ fn underline_button<Editor: crate::Host>(
         .find(|&s| doc_underline(s) == active)
         .unwrap_or(tab.underline_style);
     if tab.storage.read_only() {
-        return row().child(
+        return row().when(panel, |r| r.flex_1().min_w_0()).child(
             ::ui::Button::new(toggle, "Underline")
                 .enabled(false)
-                .size(px(32.))
+                .when_else(
+                    panel,
+                    |b| b.outline().flex_1().h(px(32.)).px_0(),
+                    |b| b.size(px(32.)),
+                )
                 .child(underline::glyph(current)),
         );
     }
     let weak = cx.weak_entity();
-    underline::picker(
+    let action: flyout::Action = Box::new(move |w, cx| {
+        let _ = weak.update(cx, |editor, cx| {
+            editor.dispatch(Command::Word(Action::Run("format.underline")), w, cx)
+        });
+    });
+    let trigger = if panel {
+        underline::Trigger::Split {
+            id: toggle,
+            title: "Underline",
+            action,
+            selected: active != Underline::None,
+        }
+    } else {
         underline::Trigger::Tool {
             id: toggle,
             title: "Underline",
-            action: Box::new(move |w, cx| {
-                let _ = weak.update(cx, |editor, cx| {
-                    editor.dispatch(Command::Word(Action::Run("format.underline")), w, cx)
-                });
-            }),
+            action,
             selected: active != Underline::None,
             show_label: false,
-        },
-        current,
-        cx,
-        move |editor, style, w, cx| {
-            if editor.active_word() == Some(id)
-                && let Some(tab) = editor.word_mut()
-            {
-                tab.underline_style = style;
-                editor.run_word(
-                    "format.underline",
-                    json!({"style": doc_underline(style).ooxml()}),
-                    w,
-                    cx,
-                );
-            }
-        },
-    )
+        }
+    };
+    underline::picker(trigger, current, cx, move |editor, style, w, cx| {
+        if editor.active_word() == Some(id)
+            && let Some(tab) = editor.word_mut()
+        {
+            tab.underline_style = style;
+            editor.run_word(
+                "format.underline",
+                json!({"style": doc_underline(style).ooxml()}),
+                w,
+                cx,
+            );
+        }
+    })
 }
 
 pub(super) fn writing_bar<Editor: crate::Host>(
@@ -1169,15 +1530,16 @@ pub(super) fn writing_bar<Editor: crate::Host>(
             .selected(selected)
             .enabled(state.enabled)
     };
-    let mut bar = ::ui::chrome::toolbar(!medium, c)
-        .when(
-            tight || (table_tools.is_some() && medium && width < 1460.),
-            |s| s.gap(px(2.)),
-        )
-        .when(
-            table_tools.is_some() && (width < 390. || (tight && width < FULL_WIDTH + 36.)),
-            |s| s.gap(px(1.)),
-        )
+    let gap = px(
+        if table_tools.is_some() && (width < 390. || (tight && width < FULL_WIDTH + 36.)) {
+            1.
+        } else if tight || (table_tools.is_some() && medium && width < 1460.) {
+            2.
+        } else {
+            4.
+        },
+    );
+    let leading = row()
         .child(
             btn(
                 "word-pages",
@@ -1186,7 +1548,7 @@ pub(super) fn writing_bar<Editor: crate::Host>(
                 Command::Word(Action::Pages),
                 cx,
             )
-            .selected(pages),
+            .panel_selected(pages),
         )
         .when(width >= 540., |bar| {
             bar.child(rule(c))
@@ -1198,11 +1560,14 @@ pub(super) fn writing_bar<Editor: crate::Host>(
                     btn("word-redo", "redo-2", "Redo", Command::Redo, cx)
                         .enabled(state.enabled && tab.history_available(true)),
                 )
-        })
-        .child(spacer());
+        });
     let font = state.character.font.clone();
-    let font_width = if width >= 980. {
-        126.
+    let font_width = if width >= 1420. {
+        (width * 0.13).clamp(170., 226.)
+    } else if width >= 980. {
+        154.
+    } else if width >= 760. {
+        142.
     } else if width >= 390. {
         96.
     } else {
@@ -1215,7 +1580,7 @@ pub(super) fn writing_bar<Editor: crate::Host>(
         font_width,
         state.enabled,
     );
-    bar = bar
+    let mut tools = row()
         .child(if state.enabled {
             fonts::popover(trigger, tab, font, false, cx).into_any_element()
         } else {
@@ -1231,13 +1596,13 @@ pub(super) fn writing_bar<Editor: crate::Host>(
             cx,
         ));
     if medium {
-        bar = bar.child(font_actions(id, tab, false, cx)).child(rule(c));
+        tools = tools.child(font_actions(id, tab, false, cx)).child(rule(c));
     }
     if show_emphasis {
-        bar = bar.children(emphasis_buttons(id, tab, &state.character, false, cx));
+        tools = tools.children(emphasis_buttons(id, tab, &state.character, false, cx));
     }
     if wide {
-        bar = bar.child(action(
+        tools = tools.child(action(
             "word-strike",
             "strikethrough",
             "Strikethrough",
@@ -1247,20 +1612,20 @@ pub(super) fn writing_bar<Editor: crate::Host>(
     }
     let palette = font_color::Palette::new(id, tab, &state.character, &state.paragraph, c, cx);
     if show_color {
-        bar = bar.child(palette.button(ColorTool::Font { panel: false }));
+        tools = tools.child(palette.button(ColorTool::Font { panel: false }));
     }
     if wide {
-        bar = bar
+        tools = tools
             .child(palette.button(ColorTool::Highlighter { panel: false }))
             .child(rule(c));
-        bar = bar.children(alignment_buttons(state.alignment(), |label, id, _| {
+        tools = tools.children(alignment_buttons(state.alignment(), |label, id, _| {
             button(id, label, Command::Word(Action::Run(id)), cx).enabled(state.enabled)
         }));
-        bar = bar.children(paragraph_buttons(palette, &state.paragraph, false));
+        tools = tools.children(paragraph_buttons(palette, &state.paragraph, false));
     }
     let show_lists = width >= LISTS_WIDTH;
     if show_lists {
-        bar = bar
+        tools = tools
             .child(rule(c))
             .children(lists::buttons(id, tab, &state, c, w, cx));
     }
@@ -1301,10 +1666,15 @@ pub(super) fn writing_bar<Editor: crate::Host>(
             ))
             .into_any_element()
     };
-    bar.children(table_tools)
-        .child(more)
-        .child(spacer())
-        .child(find.selected(open(DocsPanel::Find)))
+    let inspector_panel = if tab.panel == DocsPanel::Format
+        && (tab.inspector || !crate::ui::compact_workspace(width))
+    {
+        DocsPanel::Format
+    } else {
+        DocsPanel::Tools
+    };
+    let trailing = row()
+        .child(find.panel_selected(open(DocsPanel::Find)))
         .when(width >= 720., |bar| {
             bar.child(
                 btn(
@@ -1314,7 +1684,7 @@ pub(super) fn writing_bar<Editor: crate::Host>(
                     Command::Word(Action::Run("styles.pane")),
                     cx,
                 )
-                .selected(open(DocsPanel::Styles)),
+                .panel_selected(open(DocsPanel::Styles)),
             )
         })
         .when(width >= 540., |bar| {
@@ -1326,17 +1696,26 @@ pub(super) fn writing_bar<Editor: crate::Host>(
                     Command::Word(Action::TogglePanel(DocsPanel::Review)),
                     cx,
                 )
-                .selected(open(DocsPanel::Review)),
+                .panel_selected(open(DocsPanel::Review)),
             )
         })
         .child(
             btn(
                 "word-inspector",
                 "wrench",
-                "All tools",
-                Command::Word(Action::TogglePanel(DocsPanel::Tools)),
+                "Show or hide the inspector",
+                Command::Word(Action::TogglePanel(inspector_panel)),
                 cx,
             )
-            .selected(open(DocsPanel::Tools)),
-        )
+            .panel_selected(open(DocsPanel::Tools) || open(DocsPanel::Format)),
+        );
+    ::ui::chrome::align_toolbar(
+        ::ui::chrome::toolbar(!medium, c),
+        ::ui::chrome::toolbar_alignment(cx),
+        gap,
+        leading,
+        Some(tools.children(table_tools).child(more)),
+        trailing,
+        (width >= 760.).then(|| rule(c)),
+    )
 }

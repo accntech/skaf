@@ -13,8 +13,6 @@ pub mod thumbnail;
 pub mod titlebar;
 pub mod workspace;
 
-pub const PAGE_TOOLBAR_CLEARANCE: gpui::Pixels = gpui::px(64.);
-
 pub mod combine;
 pub mod paper;
 pub mod reading;

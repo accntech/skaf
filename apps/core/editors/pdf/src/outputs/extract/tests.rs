@@ -66,7 +66,7 @@ fn organizer_extract_uses_live_selection_and_an_anchored_popover(cx: &mut TestAp
     let (mut view, editor, source) = open_organizer(cx);
     view.update(|window, cx| window.draw(cx).clear(cx));
     let trigger = view.debug_bounds("page-range-presets").unwrap();
-    assert_eq!(trigger.size, size(px(31.), px(30.)));
+    assert_eq!(trigger.size, size(px(22.), px(30.)));
     click(&mut view, "page-range-presets", Modifiers::default());
     view.simulate_keystrokes("down enter");
     view.update(|_, cx| {

@@ -135,9 +135,10 @@ fn focus_chrome_slides_both_ways_and_reverses_in_place(cx: &mut TestAppContext) 
     assert!(normal.left() > px(0.) && normal.right() < full.width);
     assert!(normal.top() > px(0.));
     let chrome_opacity = |view: &mut VisualTestContext| {
-        let strip_top = view.debug_bounds("document-strip").unwrap().top();
+        let height = scroll.bounds().size.height
+            + view.debug_bounds("document-strip").unwrap().size.height
+            + px(1.);
         view.update(|w, _| {
-            let height = full.height - strip_top;
             [
                 size(full.width, px(::ui::chrome::TOOLBAR_HEIGHT)),
                 size(normal.left(), height),
@@ -165,7 +166,9 @@ fn focus_chrome_slides_both_ways_and_reverses_in_place(cx: &mut TestAppContext) 
     assert!(midway.top() > px(0.) && midway.top() < normal.top());
     assert!(view.debug_bounds("tools").unwrap().top() < tools.top());
     let moving = view.debug_bounds("page-toolbar").unwrap();
-    assert!(moving.bottom() > toolbar.bottom());
+    assert_eq!(moving.size, toolbar.size);
+    assert!(moving.top() > toolbar.top() && moving.top() < full.height);
+    assert!((midway.bottom() - moving.top()).abs() <= px(1.));
     view.dispatch_action(crate::ToggleFocusMode);
     advance(&mut view, 0);
     assert_eq!(scroll.bounds(), midway);
@@ -192,10 +195,15 @@ fn focus_chrome_slides_both_ways_and_reverses_in_place(cx: &mut TestAppContext) 
     assert!(returning.left() > px(0.) && returning.left() < normal.left());
     assert!(returning.right() < full.width && returning.right() > normal.right());
     assert!(returning.top() > px(0.) && returning.top() < normal.top());
-    assert!(view.debug_bounds("page-toolbar").unwrap().bottom() > focused.bottom());
+    let departing = view.debug_bounds("page-toolbar").unwrap();
+    assert_eq!(departing.size, focused.size);
+    assert!(departing.bottom() > focused.bottom());
     assert!(view.debug_bounds("focus-fade-bottom").is_some());
     advance(&mut view, 100);
-    assert!(view.debug_bounds("page-toolbar").unwrap().bottom() > toolbar.bottom());
+    let arriving = view.debug_bounds("page-toolbar").unwrap();
+    assert_eq!(arriving.size, toolbar.size);
+    assert!(arriving.top() > toolbar.top() && arriving.top() < full.height);
+    assert!((scroll.bounds().bottom() - arriving.top()).abs() <= px(1.));
     advance(&mut view, 150);
     assert!(view.debug_bounds("focus-fade-bottom").is_none());
     assert_eq!(scroll.bounds(), normal);
@@ -339,7 +347,7 @@ fn focus_scroll_eases_steps_and_yields_to_direct_input(cx: &mut TestAppContext) 
         draw(view);
     };
     advance(&mut view, 350);
-    let position = view.debug_bounds("page-toolbar").unwrap().center();
+    let position = scroll.bounds().center();
     let sheet = || scroll.offset().y;
     let start = sheet();
     let step = gpui::ScrollDelta::Lines(point(0., -3.));
@@ -401,48 +409,73 @@ fn focus_scroll_eases_steps_and_yields_to_direct_input(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn focus_toolbar_eases_in_and_reverses_while_hiding(cx: &mut TestAppContext) {
+fn focus_toolbar_fades_on_idle_and_reveals_at_the_bottom(cx: &mut TestAppContext) {
     let (mut view, _) = focus_motion_view(cx);
     let advance = |view: &mut VisualTestContext, ms| {
         view.executor().advance_clock(Duration::from_millis(ms));
         view.update(|w, cx| w.draw(cx).clear(cx));
     };
-    #[track_caller]
-    fn y(view: &mut VisualTestContext) -> gpui::Pixels {
-        view.debug_bounds("page-toolbar")
-            .expect("visible toolbar")
-            .top()
-    }
-    // The editor controls slide down before the focus controls rise into place.
-    let normal = y(&mut view);
+    let dock = view.debug_bounds("page-toolbar").unwrap();
     advance(&mut view, 60);
-    assert!(y(&mut view) > normal);
     assert!(view.debug_bounds("page-view").is_some());
-    advance(&mut view, 60);
-    assert!(view.debug_bounds("exit-focus").is_some());
-    let entering = y(&mut view);
-    advance(&mut view, 45);
-    let midway = y(&mut view);
-    advance(&mut view, 195);
-    let shown = y(&mut view);
-    assert!(entering > midway && midway > shown);
-    // Advance to the idle deadline, then sample partway through the exit.
-    advance(&mut view, 2200 - 360);
+    let departing_dock = view.debug_bounds("page-toolbar").unwrap();
+    assert_eq!(departing_dock.size, dock.size);
+    assert!(departing_dock.top() > dock.top());
     advance(&mut view, 75);
-    let hiding = y(&mut view);
-    assert!(hiding > shown && hiding < entering);
-    view.simulate_mouse_move(point(px(520.), px(695.)), None, Modifiers::default());
-    advance(&mut view, 0);
-    assert!((y(&mut view) - hiding).abs() < px(1.));
-    advance(&mut view, 300);
-    assert_eq!(y(&mut view), shown);
-    advance(&mut view, 2400);
-    advance(&mut view, 300);
+    let arriving_float = view.debug_bounds("page-toolbar").unwrap();
+    advance(&mut view, 125);
+    let floating = view.debug_bounds("page-toolbar").unwrap();
+    assert_eq!(arriving_float.size, floating.size);
+    assert!(arriving_float.bottom() > floating.bottom());
+    assert!(floating.size.width < dock.size.width);
+    assert!(floating.bottom() < dock.bottom());
+    // The 260 ms Focus transition above counts toward the 2.2 s idle delay.
+    advance(&mut view, 1940);
+    advance(&mut view, 80);
+    let fading = view.debug_bounds("page-toolbar").unwrap();
+    assert!(fading.bottom() > floating.bottom());
+    advance(&mut view, 200);
     assert!(view.debug_bounds("page-toolbar").is_none());
+    assert!(view.debug_bounds("exit-focus").is_none());
+
+    let bottom = view.update(|w, _| w.viewport_size().height);
+    view.simulate_mouse_move(point(px(525.), bottom - px(4.)), None, Modifiers::default());
+    advance(&mut view, 0);
+    advance(&mut view, 200);
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(floating));
+
+    view.simulate_mouse_move(point(px(525.), px(300.)), None, Modifiers::default());
+    advance(&mut view, 2500);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("page-toolbar").is_none());
+    view.dispatch_action(crate::ToggleFullscreen);
+    advance(&mut view, 0);
+    let showing = view.debug_bounds("page-toolbar").unwrap();
+    assert!(view.update(|w, _| w.is_fullscreen()));
+    advance(&mut view, 200);
+    let shown = view.debug_bounds("page-toolbar").unwrap();
+    assert!(shown.bottom() < showing.bottom());
+    advance(&mut view, 2500);
+    advance(&mut view, 200);
+    assert!(view.debug_bounds("page-toolbar").is_none());
+
+    view.dispatch_action(crate::ToggleFocusMode);
+    advance(&mut view, 0);
+    advance(&mut view, 250);
+    view.dispatch_action(crate::ToggleFullscreen);
+    advance(&mut view, 0);
+    let entering = view.debug_bounds("page-toolbar").unwrap();
+    let height = view.update(|w, _| w.viewport_size().height);
+    advance(&mut view, 200);
+    let docked = view.debug_bounds("page-toolbar").unwrap();
+    assert!(entering.bottom() > docked.bottom());
+    assert_eq!(docked.bottom(), height);
+    advance(&mut view, 3000);
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(docked));
 }
 
 #[gpui::test]
-fn focus_fades_pass_scroll_through_and_leave_with_the_reader(cx: &mut TestAppContext) {
+fn focus_overlays_pass_scroll_through_and_leave_with_the_reader(cx: &mut TestAppContext) {
     cx.update(|cx| {
         gpui_component::init(cx);
         cx.set_reduce_motion(true);
@@ -460,7 +493,11 @@ fn focus_fades_pass_scroll_through_and_leave_with_the_reader(cx: &mut TestAppCon
     view.dispatch_action(crate::ToggleFocusMode);
     draw(&mut view);
     let scroll = view.update(|_, cx| editor.read(cx).canvas_scroll.clone());
-    for (id, delta) in [("focus-fade-bottom", -120.), ("focus-fade-top", 120.)] {
+    for (id, delta) in [
+        ("focus-fade-bottom", -120.),
+        ("focus-fade-top", 120.),
+        ("page-toolbar", -60.),
+    ] {
         let bounds = view.debug_bounds(id).unwrap();
         let before = scroll.offset().y;
         view.simulate_event(gpui::ScrollEvent {
@@ -523,7 +560,7 @@ fn focus_toolbar_floats_over_continuous_pages_and_restores_single_page(cx: &mut 
         let bar = view.debug_bounds("page-toolbar").unwrap();
         assert!(bar.left() >= px(0.) && bar.right() <= px(width));
         assert!((bar.center().x - px(width / 2.)).abs() < px(1.));
-        assert!(bar.bottom() < px(height) && bar.bottom() > px(height - 70.));
+        assert_eq!(bar.bottom(), px(height - 40.));
         let mut right = bar.left();
         for id in [
             "page-toolbar-grip",
@@ -550,21 +587,41 @@ fn focus_toolbar_floats_over_continuous_pages_and_restores_single_page(cx: &mut 
         }
     }
     let modifiers = Modifiers::default();
+    let original = view.debug_bounds("page-toolbar").unwrap();
     let grip = view.debug_bounds("page-toolbar-grip").unwrap().center();
-    let target = point(px(110.), px(130.));
     view.simulate_mouse_down(grip, MouseButton::Left, modifiers);
-    view.simulate_mouse_move(grip - point(px(0.), px(20.)), MouseButton::Left, modifiers);
-    view.simulate_mouse_move(target, MouseButton::Left, modifiers);
-    view.simulate_mouse_up(target, MouseButton::Left, modifiers);
+    view.simulate_mouse_move(
+        grip + point(px(12.), px(-12.)),
+        MouseButton::Left,
+        modifiers,
+    );
     draw(&mut view);
-    let moved = view.debug_bounds("page-toolbar").unwrap();
-    assert!(moved.center().y < px(180.) && moved.left() >= px(0.));
+    let end = point(px(1000.), px(120.));
+    view.simulate_mouse_move(end, MouseButton::Left, modifiers);
+    draw(&mut view);
+    view.simulate_mouse_up(end, MouseButton::Left, modifiers);
+    draw(&mut view);
+    let floating = view.debug_bounds("page-toolbar").unwrap();
+    assert!(floating.top() < original.top() && floating.right() > original.right());
+    assert!(floating.right() <= px(1050.));
     let target = view.debug_bounds("next").unwrap().center();
     view.simulate_click(target, modifiers);
     draw(&mut view);
     assert_eq!(view.update(|_, cx| editor.read(cx).page()), 2);
-    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), moved);
+    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), floating);
 
+    view.simulate_mouse_move(floating.center(), None, modifiers);
+    view.executor().advance_clock(Duration::from_secs(4));
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(floating));
+    view.simulate_mouse_move(point(px(500.), px(400.)), None, modifiers);
+    view.executor().advance_clock(Duration::from_secs(4));
+    draw(&mut view);
+    assert!(view.debug_bounds("page-toolbar").is_none());
+
+    view.simulate_mouse_move(floating.center(), None, modifiers);
+    draw(&mut view);
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(floating));
     view.simulate_mouse_move(point(px(500.), px(400.)), None, modifiers);
     view.executor().advance_clock(Duration::from_secs(4));
     draw(&mut view);
@@ -579,13 +636,9 @@ fn focus_toolbar_floats_over_continuous_pages_and_restores_single_page(cx: &mut 
     view.executor().advance_clock(Duration::from_secs(4));
     draw(&mut view);
     assert!(view.debug_bounds("page-toolbar").is_none());
-    view.simulate_mouse_move(point(px(520.), px(695.)), None, modifiers);
+    view.simulate_mouse_move(point(px(525.), px(695.)), None, modifiers);
     draw(&mut view);
-    assert_eq!(view.debug_bounds("page-toolbar").unwrap(), moved);
-    view.simulate_mouse_move(moved.center(), None, modifiers);
-    view.executor().advance_clock(Duration::from_secs(4));
-    draw(&mut view);
-    assert!(view.debug_bounds("page-toolbar").is_some());
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(floating));
     let target = view.debug_bounds("exit-focus").unwrap().center();
     view.simulate_click(target, modifiers);
     view.simulate_resize(size(px(1720.), px(1080.)));

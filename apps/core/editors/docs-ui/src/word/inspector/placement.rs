@@ -767,17 +767,23 @@ pub(in crate::word) trait WordInspectorPlacementExt: crate::Host {
                                 )
                                 .debug_selector(move || selector.to_string())
                                 .enabled(can_insert)
-                                .selected(active)
-                                .square()
-                                .tip(tip)
-                                .w(px(32.))
-                                .h(px(32.))
-                                .px(px(0.))
-                                .child(paper(
-                                    top,
-                                    expected_align,
-                                    active,
-                                ));
+                                .selected(active);
+                                let radius = ::ui::surface::CONTROL - px(2.);
+                                let button = match expected_align {
+                                    Align::Left => {
+                                        button.segment(::ui::surface::SegmentEdge::Left, radius)
+                                    }
+                                    Align::Right => {
+                                        button.segment(::ui::surface::SegmentEdge::Right, radius)
+                                    }
+                                    _ => button.square(),
+                                };
+                                let button = button
+                                    .tip(tip)
+                                    .w(px(32.))
+                                    .h(px(32.))
+                                    .px(px(0.))
+                                    .child(paper(top, expected_align, active));
                                 row()
                                     .when(expected_align != Align::Left, |cell| {
                                         cell.border_l_1().border_color(c.line)
@@ -799,8 +805,12 @@ pub(in crate::word) trait WordInspectorPlacementExt: crate::Host {
         .enabled(can_insert)
         .w_full()
         .h(px(32.))
+        .px(px(8.))
+        .gap(px(7.))
+        .justify_start()
         .tip("Insert the selected page number template at the cursor")
-        .child(row().w_full().justify_start().child("Insert at cursor"));
+        .child(::ui::icon("text-cursor-input", 16.))
+        .child(div().min_w_0().truncate().child("Insert at cursor"));
 
         let placement = col()
             .gap(px(5.))

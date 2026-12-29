@@ -5,7 +5,7 @@ use skaf_docs::doc::Align;
 #[gpui::test]
 fn tools_disclosure_and_page_number_placement(cx: &mut TestAppContext) {
     let (editor, mut view) = open(cx);
-    view.simulate_resize(size(px(926.), px(800.)));
+    view.simulate_resize(size(px(926.), px(864.)));
     draw(&mut view);
     let gap_before_layout = |view: &mut VisualTestContext, last_row| {
         view.debug_bounds("word-tools-layout").unwrap().top()

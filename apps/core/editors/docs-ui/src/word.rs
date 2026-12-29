@@ -248,10 +248,6 @@ impl WordTab {
         self.viewport.zoom_target()
     }
 
-    pub fn canvas_origin(&self) -> Point<Pixels> {
-        self.viewport.scroll.bounds().origin
-    }
-
     pub fn page_input(&self) -> &Entity<InputState> {
         &self.page_input
     }
@@ -522,6 +518,13 @@ pub trait WordEditorExt: crate::Host {
         let autofill = inspector::Autofill::from_doc(&session.doc, storage.path());
         let inspector = wide && self.reading_tools();
         let pages = wide && self.reading_sidebar();
+        let panel = if wide {
+            DocsPanel::Format
+        } else {
+            DocsPanel::Tools
+        };
+        let paragraph_inputs =
+            (panel == DocsPanel::Format).then(|| inspector::ParagraphInputs::new(w, cx));
         self.words_mut().tabs.insert(
             id,
             WordTab {
@@ -538,7 +541,7 @@ pub trait WordEditorExt: crate::Host {
                     ..Default::default()
                 },
                 word_count: None,
-                panel: DocsPanel::Tools,
+                panel,
                 picture: Default::default(),
                 charts: Default::default(),
                 shapes: Default::default(),
@@ -596,7 +599,7 @@ pub trait WordEditorExt: crate::Host {
                 },
                 fields: InspectorFields {
                     page_setup: Default::default(),
-                    paragraph_inputs: None,
+                    paragraph_inputs,
                     author_input: None,
                     link_inputs: None,
                     table_fields: None,
@@ -950,7 +953,7 @@ pub trait WordEditorExt: crate::Host {
                                 .then(|| inspector::ParagraphInputs::new(w, cx));
                             t.panel = panel;
                         }
-                        if narrow && t.inspector {
+                        if narrow && t.inspector && !panel.below_page(w) {
                             t.pages = false;
                         }
                         if t.inspector && panel == DocsPanel::Find {
@@ -1002,7 +1005,7 @@ pub trait WordEditorExt: crate::Host {
                             t.autofill_pages = Some(!visible);
                         } else {
                             t.pages = !t.pages;
-                            if narrow {
+                            if narrow && !t.panel.below_page(w) {
                                 t.inspector = false;
                                 t.table.reset();
                             }

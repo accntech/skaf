@@ -1,10 +1,11 @@
 use super::*;
-use crate::ui::{btn, button, control, rule};
+use crate::ui::{button, control, rule};
 use ::ui::surface::SurfaceExt as _;
-use gpui_base::{Positioner, Scrollbar, ScrollbarMode};
+use gpui_base::{Scrollbar, ScrollbarMode};
 use skaf_pdf_engine::{Markup, Shape, Style};
 
 mod focus;
+mod focus_toolbar_visibility;
 mod organizer;
 mod page_controls;
 mod page_view;
@@ -16,7 +17,6 @@ use paper::{page_gutter, page_scale};
 mod notes;
 mod page_drag;
 mod reading;
-mod toolbar_visibility;
 pub(super) use desktop_shell::thumbnail::DRAG_SOURCE_OPACITY;
 pub(crate) use desktop_shell::thumbnail::THUMB;
 pub(crate) use desktop_shell::thumbnail::paper as thumbnail_paper;
@@ -26,8 +26,6 @@ use desktop_shell::thumbnail::{
 pub(super) use page_drag::{DragPage, GridReorder, Preview as PageDragPreview, ReorderMotion};
 pub(crate) use reading::{PageList, PageStack};
 
-pub(super) use desktop_shell::PAGE_TOOLBAR_CLEARANCE;
-const PAGE_TOOLBAR_EDGE: Pixels = Scrollbar::width();
 const PAGE_GUTTER: Size<Pixels> = Size {
     width: px(22.),
     height: px(15.),
@@ -42,25 +40,6 @@ pub(super) struct PaintedPage {
 pub(super) struct CanvasLayout {
     pub viewport: Size<Pixels>,
     pub target: Size<Pixels>,
-    pub chrome: f32,
-}
-
-#[derive(Default)]
-pub(super) struct PageToolbar {
-    auto_hide: Option<toolbar_visibility::AutoHide>,
-    focus_position: Option<Point<Pixels>>,
-    pub(crate) position: Option<Point<Pixels>>,
-    grab: Point<Pixels>,
-    clearance: Option<Pixels>,
-    pub(super) zoom_input: Option<Entity<InputState>>,
-}
-
-struct PageToolbarDrag;
-
-impl Render for PageToolbarDrag {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
 }
 
 pub(super) use ::ui::PageWheel as Wheel;
@@ -114,13 +93,7 @@ impl Editor {
         if !cx.has_active_drag() {
             self.dragging_page = None;
         }
-        let CanvasLayout {
-            viewport,
-            target,
-            chrome,
-        } = layout;
-        let clearance = PAGE_TOOLBAR_CLEARANCE * chrome;
-        let old_clearance = self.page_toolbar.clearance.replace(clearance);
+        let CanvasLayout { viewport, target } = layout;
         let stacked = self.continuous() && !self.grid;
         let zoom = self
             .workspace
@@ -139,7 +112,7 @@ impl Editor {
         else {
             return;
         };
-        let destination = page_scale(zoom, viewport, clearance, [p.width, p.height]);
+        let destination = page_scale(zoom, viewport, [p.width, p.height]);
         let scale = motion::page_zoom(
             "pdf-page-zoom",
             destination,
@@ -177,22 +150,17 @@ impl Editor {
         let Some(p) = doc.info.pages.get(page) else {
             return;
         };
-        let target_clearance = if self.focus_mode.is_some() {
-            px(0.)
-        } else {
-            PAGE_TOOLBAR_CLEARANCE
-        };
         let target_scale = |n: usize| {
             let page = &doc.info.pages[n];
-            page_scale(zoom, target, target_clearance, [page.width, page.height])
+            page_scale(zoom, target, [page.width, page.height])
         };
         if !stacked
             && !self.grid
-            && let Some(old_clearance) = old_clearance
-                .filter(|old| *old != clearance || (self.animate_zoom && self.scale != scale))
+            && (self.canvas_scroll.bounds().size.height != viewport.height
+                || (self.animate_zoom && self.scale != scale))
         {
             let paper = size(px(p.width), px(p.height));
-            self.anchor_single_page(paper, viewport, scale, old_clearance, clearance);
+            self.anchor_single_page(paper, viewport, scale);
         }
         let range = if self.grid || left && !self.bookmarks {
             self.visible_thumbs(target.width.into(), viewport.height.into(), self.grid)
@@ -219,7 +187,6 @@ impl Editor {
                     self.canvas_scroll.offset(),
                     target_scale(page),
                     backing,
-                    target_clearance,
                 ),
                 Vec::new(),
             )

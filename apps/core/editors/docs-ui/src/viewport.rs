@@ -1,6 +1,5 @@
 //! Sheet geometry in the scroll container's coordinate system.
 use desktop_shell::{
-    PAGE_TOOLBAR_CLEARANCE,
     motion::{self, PageJump},
     workspace::{View, Zoom},
 };
@@ -91,10 +90,9 @@ impl PageStack {
     ) -> f32 {
         let fit = f32::from(viewport.width - Self::inset(rulers) * 2.) / self.largest.width;
         match zoom {
-            Zoom::Fit if !continuous => fit.min(
-                f32::from(viewport.height - PAGE_TOOLBAR_CLEARANCE - GAP * 2.)
-                    / self.largest.height,
-            ),
+            Zoom::Fit if !continuous => {
+                fit.min(f32::from(viewport.height - GAP * 2.) / self.largest.height)
+            }
             Zoom::Fit | Zoom::Width => fit,
             Zoom::Scale(ratio) => ratio * 4. / 3.,
         }
@@ -125,7 +123,6 @@ impl PageStack {
             self.sheets.push(Bounds::new(point(left, top), row));
             top += row.height + GAP;
         }
-        top += PAGE_TOOLBAR_CLEARANCE;
         self.size.height = top.max(viewport.height);
         if top < viewport.height {
             for sheet in &mut self.sheets {
@@ -369,7 +366,7 @@ impl Viewport {
                     .max(edge - bounds.left());
                 offset.y = offset
                     .y
-                    .min(viewport.height - bounds.bottom() - edge - PAGE_TOOLBAR_CLEARANCE)
+                    .min(viewport.height - bounds.bottom() - edge)
                     .max(edge - bounds.top());
             }
             _ => {}

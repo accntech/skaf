@@ -42,7 +42,6 @@ pub struct TabInfo<Id> {
     pub name: String,
     pub dirty: bool,
     pub pinned: bool,
-    pub zoom: Option<f32>,
 }
 
 /// Owns the window's document collections and its single active tab.

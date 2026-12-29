@@ -135,18 +135,15 @@ impl Editor {
                 id: tab,
                 name,
                 dirty,
-                zoom,
                 pinned,
             } = info;
             let (select, action) = tab.controls(&name, pinned, cx);
             let selected = tab.active(self);
-            let suffix = match zoom.filter(|_| !pinned) {
-                Some(percent) => format!(" @ {percent:.0}%"),
-                None => String::new(),
+            let label = if dirty {
+                format!("{name} (unsaved changes)")
+            } else {
+                name.clone()
             };
-            let label = format!("{name}{}{suffix}", if dirty { "*" } else { "" });
-            // The context menu is a child of the control. Emphasize only the tab text.
-            let text = || div().when(selected, |d| d.font_weight(FontWeight::SEMIBOLD));
             let select = select
                 .without_pressed_fill()
                 .reveal_on_focus(if pinned {
@@ -166,7 +163,7 @@ impl Editor {
                 })
                 .h_full()
                 .when(pinned, |d| d.w(pin_width))
-                .when(!pinned, |d| d.max_w(px(290.).min(viewport)))
+                .when(!pinned, |d| d.max_w(px(360.).min(viewport)))
                 .pl(px(13.))
                 .gap(px(3.))
                 .bg(if selected { c.bg } else { c.soft })
@@ -174,10 +171,19 @@ impl Editor {
                 .text_color(if selected { c.fg } else { c.muted })
                 .when(selected, |d| d.debug_selector(|| "active-tab".into()))
                 .tooltip(move |_, cx| tooltip(label.clone(), cx))
-                .child(text().min_w_0().truncate().child(name))
-                .when(dirty, |d| d.child(text().flex_none().child("*")))
-                .when(!suffix.is_empty(), |d| {
-                    d.child(text().flex_none().child(suffix))
+                .child(
+                    ::ui::chrome::document_label(&name)
+                        .when(selected, |d| d.font_weight(FontWeight::SEMIBOLD)),
+                )
+                .when(dirty, |d| {
+                    d.child(
+                        div()
+                            .flex_none()
+                            .ml(px(4.))
+                            .size(px(5.))
+                            .rounded_full()
+                            .bg(c.muted),
+                    )
                 })
                 .child(
                     action

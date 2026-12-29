@@ -546,6 +546,131 @@ impl<Editor: crate::Host> Palette<'_, '_, Editor> {
         )
     }
 
+    pub(super) fn panel_swatch(self, kind: ColorTool) -> AnyElement {
+        let Self {
+            tab,
+            character,
+            shading,
+            c,
+            ..
+        } = self;
+        let enabled = !tab.storage.read_only();
+        let (picker_key, name, state, swatch) = match kind {
+            ColorTool::Font { .. } => {
+                let (state, chip) = if self.has_fill() {
+                    let bg = match character
+                        .text_effects
+                        .as_ref()
+                        .and_then(|fx| fx.fill.as_ref())
+                    {
+                        Some(TextFill::Gradient { stops, angle }) if stops.len() >= 2 => {
+                            linear_gradient(
+                                (*angle + 90.) % 360.,
+                                linear_color_stop(ink(stops[0].ink.color), 0.),
+                                linear_color_stop(ink(stops[stops.len() - 1].ink.color), 1.),
+                            )
+                        }
+                        _ => c.fg.into(),
+                    };
+                    (
+                        "Gradient".to_string(),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .squircle_frame(px(4.), bg, c.line),
+                    )
+                } else if let TextColor(Some(color)) = character.color {
+                    (
+                        color_state_name(color),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .squircle_frame(px(4.), ink(color), c.line),
+                    )
+                } else {
+                    (
+                        "Auto".to_string(),
+                        div().size(px(14.)).flex_none().squircle_frame(
+                            px(4.),
+                            rgb(0x141416),
+                            c.muted.alpha(0.6),
+                        ),
+                    )
+                };
+                ("word-format-color-picker", "Text", state, chip)
+            }
+            ColorTool::Highlighter { .. } => {
+                let (state, chip) = match character.highlight {
+                    Some(color) => (
+                        highlight_state_name(color),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .squircle_frame(px(4.), ink(color), c.line),
+                    ),
+                    None => ("None".to_string(), none_swatch(c)),
+                };
+                ("word-format-highlight-picker", "Highlight", state, chip)
+            }
+            ColorTool::Shading { .. } => {
+                let (state, chip) = match shading {
+                    Some(color) => (
+                        color_state_name(color),
+                        div()
+                            .size(px(14.))
+                            .flex_none()
+                            .squircle_frame(px(4.), ink(color), c.line),
+                    ),
+                    None => ("None".to_string(), none_swatch(c)),
+                };
+                ("word-format-shading-corner", "Shading", state, chip)
+            }
+        };
+        let label = format!("{name}, {state}");
+        let trigger = ::ui::Button::new(picker_key, label)
+            .debug_selector(move || picker_key.into())
+            .outline()
+            .enabled(enabled)
+            .reveal_on_focus(&tab.inspector_scroll)
+            .w_full()
+            .h(px(36.))
+            .px(px(8.))
+            .gap(px(7.))
+            .justify_between()
+            .child(
+                row().flex_1().min_w_0().gap(px(7.)).child(swatch).child(
+                    col()
+                        .flex_1()
+                        .min_w_0()
+                        .gap(px(1.))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(12.))
+                                .line_height(px(14.))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .truncate()
+                                .text_size(px(10.5))
+                                .line_height(px(12.))
+                                .text_color(c.muted)
+                                .child(state),
+                        ),
+                ),
+            )
+            .child(icon("chevron-down", 12.).text_color(c.muted));
+        if !enabled {
+            return trigger.into_any_element();
+        }
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(self.popover(kind, trigger))
+            .into_any_element()
+    }
+
     fn popover(self, kind: ColorTool, trigger: ::ui::Button) -> Popover {
         let key = match kind {
             ColorTool::Font { panel: false } => "word-color-menu",
@@ -1177,4 +1302,66 @@ impl<'a, 'b, Editor: crate::Host> Palette<'a, 'b, Editor> {
             }),
         )
     }
+}
+
+fn none_swatch(c: Colors) -> Div {
+    let slash = gpui::canvas(
+        |_, _, _| (),
+        move |b, _, w, _| {
+            let mut path = PathBuilder::stroke(px(1.5));
+            path.move_to(point(b.left() + px(2.), b.bottom() - px(2.)));
+            path.line_to(point(b.right() - px(2.), b.top() + px(2.)));
+            if let Ok(path) = path.build() {
+                w.paint_path(path, c.danger);
+            }
+        },
+    )
+    .absolute()
+    .inset_0();
+    div()
+        .relative()
+        .size(px(14.))
+        .flex_none()
+        .overflow_hidden()
+        .squircle_frame(px(4.), c.bg, c.line)
+        .child(slash)
+}
+
+fn color_state_name(color: Rgb) -> String {
+    if color == Rgb::BLACK {
+        return "Black".into();
+    }
+    if color == Rgb::WHITE {
+        return "White".into();
+    }
+    if let Some((name, _)) = STANDARD.iter().find(|&&(_, value)| unpack(value) == color) {
+        return (*name).into();
+    }
+    format!("#{}", color.hex())
+}
+
+fn highlight_state_name(color: Rgb) -> String {
+    use Highlight::*;
+    const ALL: [Highlight; 16] = [
+        Yellow,
+        BrightGreen,
+        Turquoise,
+        Pink,
+        Blue,
+        Red,
+        Gray25,
+        White,
+        DarkYellow,
+        Green,
+        Teal,
+        Violet,
+        DarkBlue,
+        DarkRed,
+        Gray50,
+        Black,
+    ];
+    if let Some(found) = ALL.into_iter().find(|item| item.rgb() == Some(color)) {
+        return found.name().into();
+    }
+    color_state_name(color)
 }

@@ -68,6 +68,15 @@ fn word_open_and_reopen_use_native_session(cx: &mut TestAppContext) {
     };
     assert!(v.debug_bounds("word-page-1").is_none());
     click(&mut v, "word-pages");
+    let list = v.debug_bounds("word-navigation-list").unwrap();
+    let target = v.debug_bounds("word-page-1").unwrap().center();
+    v.simulate_event(gpui::ScrollEvent {
+        position: list.center(),
+        delta: gpui::ScrollDelta::Pixels(point(px(0.), list.center().y - target.y)),
+        modifiers: Modifiers::default(),
+        touch_phase: gpui::TouchPhase::Moved,
+        source: gpui::ScrollSource::Pointer,
+    });
     click(&mut v, "word-page-1");
     assert!(v.debug_bounds("word-page-1").is_none());
     let canvas = v.debug_bounds("word-canvas").unwrap();
@@ -477,7 +486,9 @@ fn autofill_search_and_bulk_selection_preserve_the_print_batch(cx: &mut TestAppC
         inspector.contains(&row.center()),
         "inspector {inspector:?}, row {row:?}"
     );
-    assert!(view.debug_bounds("word-autofill-print").is_some());
+    reveal_in_inspector(&mut view, "word-autofill-print");
+    let dock = view.debug_bounds("word-page-toolbar").unwrap();
+    assert!(inspector.bottom() <= dock.top());
 }
 
 #[gpui::test]
@@ -689,8 +700,8 @@ fn word_save_notice_stays_inside_the_active_document(cx: &mut TestAppContext) {
     let strip = view.debug_bounds("document-strip").unwrap();
     let notice = view.debug_bounds("word-save-notice").unwrap();
     let ruler = view.debug_bounds("word-ruler-horizontal").unwrap();
-    assert_eq!(notice.left(), strip.left());
-    assert_eq!(notice.right(), strip.right());
+    assert_eq!(notice.left(), ruler.left());
+    assert_eq!(notice.right(), ruler.right());
     assert!((notice.top() - strip.bottom()).abs() <= px(1.));
     assert_eq!(notice.bottom(), ruler.top());
 

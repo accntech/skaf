@@ -101,22 +101,7 @@ fn review_section<Editor: crate::Host>(
         }),
     )
     .reveal_on_focus(&tab.inspector_scroll)
-    .expanded(expanded)
-    .flex_1()
-    .min_w_0()
-    .h(px(32.))
-    .gap(px(6.))
-    .justify_start()
-    .font_weight(FontWeight::SEMIBOLD)
-    .child(::ui::icon(
-        if expanded {
-            "chevron-down"
-        } else {
-            "chevron-right"
-        },
-        13.,
-    ))
-    .child(title);
+    .disclosure(expanded, title);
     col()
         .flex_none()
         .text_size(px(13.))
@@ -124,7 +109,7 @@ fn review_section<Editor: crate::Host>(
             row()
                 .justify_between()
                 .gap(px(6.))
-                .pr(px(6.))
+                .when(badge.is_some(), |r| r.pr(px(6.)))
                 .child(header)
                 .when_some(badge, |r, text| {
                     r.child(
@@ -140,7 +125,11 @@ fn review_section<Editor: crate::Host>(
                     )
                 }),
         )
-        .when(expanded, |s| s.child(body.px(px(6.))))
+        .child(::ui::collapsible(
+            id,
+            expanded,
+            div().pt(px(4.)).child(body.px(px(6.))),
+        ))
 }
 
 fn reveal_requested_comment(

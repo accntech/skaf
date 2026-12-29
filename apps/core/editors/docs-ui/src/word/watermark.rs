@@ -156,16 +156,17 @@ pub(in crate::word) trait WordWatermarkExt: crate::Host {
                     ))
                     .child(caption("Font family", c))
                     .child(
-                        row()
-                            .gap(px(4.))
-                            .child(div().min_w_0().flex_1().child(text_field(
-                                "word-watermark-font",
-                                "Font family",
-                                &form.font,
-                                enabled,
-                                form.font.read(cx).value().trim().is_empty(),
-                            )))
-                            .child(self.watermark_fonts(form, enabled, cx)),
+                        ::ui::ComboControl::new(
+                            "word-watermark-font",
+                            &form.font,
+                            "Font family",
+                            self.watermark_fonts(form, enabled, c, cx),
+                        )
+                        .invalid(form.font.read(cx).value().trim().is_empty())
+                        .enabled(enabled)
+                        .open(form.picker.is_some())
+                        .build()
+                        .m(px(-::ui::FIELD_GUTTER)),
                     )
                     .child(number_field(
                         "word-watermark-size",
@@ -517,10 +518,20 @@ trait WordWatermarkLocal: crate::Host {
         )
     }
 
-    fn watermark_fonts(&self, form: &Form, enabled: bool, cx: &Context<Self>) -> impl IntoElement {
-        let trigger = ::ui::Button::new("word-watermark-font-list", "Choose font family")
-            .enabled(enabled)
-            .tool_icon("chevron-down", "Choose font family");
+    fn watermark_fonts(
+        &self,
+        form: &Form,
+        enabled: bool,
+        c: Colors,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let trigger = ::ui::ComboControl::trigger(
+            "word-watermark-font-list",
+            "Choose font family",
+            enabled,
+            c,
+        )
+        .expanded(form.picker.is_some());
         Popover::new("word-watermark-font-picker")
             .anchor(gpui::Anchor::TopRight)
             .trigger(trigger)

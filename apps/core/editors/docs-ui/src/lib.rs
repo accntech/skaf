@@ -21,10 +21,7 @@ mod ui;
 pub mod word;
 use ::ui::{Colors, col, color, home::Format as FileFormat, icon, row};
 use anyhow::{Context as _, Result, anyhow, ensure};
-use desktop_shell::{
-    alignment, cursor, motion, sidebar, underline,
-    workspace::{View, Zoom},
-};
+use desktop_shell::{alignment, cursor, motion, sidebar, underline, workspace::View};
 use extensions::*;
 use gpui::{prelude::*, *};
 use gpui_component::input::{Input, InputEvent, InputState};

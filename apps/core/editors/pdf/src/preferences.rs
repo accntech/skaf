@@ -37,6 +37,8 @@ pub struct Preferences {
     pub themes: theme::Themes,
     pub font_family: String,
     #[serde(default)]
+    pub toolbar_alignment: ::ui::chrome::ToolbarAlignment,
+    #[serde(default)]
     pub comment_author: String,
     #[serde(default)]
     pub(super) combine: crate::combine::Options,
@@ -69,6 +71,7 @@ impl Default for Preferences {
             follow_system: true,
             themes: Default::default(),
             font_family: DEFAULT_FONT_FAMILY.into(),
+            toolbar_alignment: Default::default(),
             comment_author: String::new(),
             combine: Default::default(),
             alignment: Default::default(),

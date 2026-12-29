@@ -1061,17 +1061,20 @@ fn word_picture_matches_flip_axes_to_the_key(cx: &mut TestAppContext) {
     click(&mut view, "word-picture-align-to-key");
     click(&mut view, "word-picture-key-picker");
     click(&mut view, "word-picture-key-choice-1");
+    reveal_in_inspector(&mut view, "word-picture-match-flip-horizontal");
     click(&mut view, "word-picture-match-flip-horizontal");
     let mut horizontal = before;
     horizontal[0] =
         skaf_docs::doc::geom::Spin::new(before[0].deg, before[1].flip_h(), before[0].flip_v());
     assert_eq!(state(&mut view), (steps + 1, picks.clone(), horizontal));
     assert!(view.debug_bounds("word-key-object").is_some());
+    reveal_in_inspector(&mut view, "word-picture-match-flip-vertical");
     click(&mut view, "word-picture-match-flip-vertical");
     let mut both = horizontal;
     both[0] =
         skaf_docs::doc::geom::Spin::new(before[0].deg, before[1].flip_h(), before[1].flip_v());
     assert_eq!(state(&mut view), (steps + 2, picks.clone(), both));
+    reveal_in_inspector(&mut view, "word-picture-match-flip-both");
     click(&mut view, "word-picture-match-flip-both");
     assert_eq!(state(&mut view), (steps + 2, picks, both));
     for expected in [horizontal, before] {
@@ -1377,8 +1380,10 @@ fn word_picture_format_size_and_alt_text_survive_save(cx: &mut TestAppContext) {
         if id == "word-picture-height" {
             click(&mut view, "word-picture-lock");
         } else if id == "word-picture-alt" {
+            reveal_in_inspector(&mut view, "word-picture-accessibility");
             click(&mut view, "word-picture-accessibility");
         }
+        reveal_in_inspector(&mut view, id);
         click(&mut view, id);
         view.simulate_keystrokes("cmd-a");
         view.simulate_input(value);

@@ -6,14 +6,10 @@ impl Editor {
         let width = f32::from(window.viewport_size().width);
         self.left = !self.show_navigation(width);
         self.grid = false;
-        if self.left && width < 945. {
-            self.exit_markup();
-            self.panel = None;
-        }
         self.reveal_page(page);
     }
 
-    pub(super) fn toggle_inspector(&mut self, p: Panel, compact: bool) {
+    pub(super) fn toggle_inspector(&mut self, p: Panel, compact: bool, window: &Window) {
         self.leave_focus_mode();
         self.exit_markup();
         let visible = if compact {
@@ -25,7 +21,9 @@ impl Editor {
         if self.panel != Some(Panel::Properties) {
             self.metadata_input = None;
         }
-        self.compact_navigation_open = false;
+        if self.grid || !desktop_shell::sidebar::below_page(window) {
+            self.compact_navigation_open = false;
+        }
         self.compact_inspector_open = self.panel.is_some();
         self.organizer.inspector_open = self.grid && self.panel.is_some();
         if self.panel == Some(Panel::Studio) {
@@ -116,7 +114,9 @@ impl Editor {
             self.content.clear();
         }
         self.panel = Some(Panel::Search);
-        self.compact_navigation_open = false;
+        if !desktop_shell::sidebar::below_page(window) {
+            self.compact_navigation_open = false;
+        }
         self.compact_inspector_open = true;
         self.grid = false;
         self.find_ui.search.update(cx, |s, cx| {

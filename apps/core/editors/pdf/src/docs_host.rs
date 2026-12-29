@@ -114,7 +114,7 @@ impl docs::Host for Editor {
         )
     }
     fn reset_zoom_input(&mut self) {
-        self.page_toolbar.zoom_input = None;
+        self.zoom_input = None;
     }
     fn request_close(&mut self, id: WordId, w: &mut Window, cx: &mut Context<Self>) {
         self.close_tabs(vec![OpenDocument::Word(id)], w, cx)

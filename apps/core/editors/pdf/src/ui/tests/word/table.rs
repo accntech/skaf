@@ -868,6 +868,7 @@ fn word_table_drag_selects_cells_then_returns_to_typing(cx: &mut TestAppContext)
         assert_eq!((cells.rows, cells.cols), ((0, 1), (0, 1)));
     });
     click(&mut view, "word-table-layout-tab");
+    reveal_in_inspector(&mut view, "word-table-table.merge");
     click(&mut view, "word-table-table.merge");
     assert_eq!(dimensions(&editor, &mut view), Some((2, 3)));
     assert!(view.debug_bounds("word-ruler-column-0").is_some());

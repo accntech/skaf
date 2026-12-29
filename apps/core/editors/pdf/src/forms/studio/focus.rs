@@ -83,6 +83,9 @@ fn tab_reveals_review_controls_in_a_short_inspector(cx: &mut TestAppContext) {
 #[gpui::test]
 fn edit_tip_clears_the_row_after_scrolling(cx: &mut TestAppContext) {
     let (mut view, _editor, scroll) = short_review(cx);
+    // Leave room for the tooltip above the final visible row.
+    view.simulate_resize(size(px(640.), px(384.)));
+    draw_next_frame(&mut view);
     for (index, id) in [(0, "studio-edit-0"), (5, "studio-edit-5")] {
         scroll.scroll_to_item(index);
         draw_next_frame(&mut view);

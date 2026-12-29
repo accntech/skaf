@@ -16,7 +16,7 @@ impl Editor {
             return div().id("combine-workspace");
         };
         let c = self.colors();
-        let compact = crate::ui::compact_workspace(width);
+        let compact = super::compact_sources(width);
         let locked = ws.merging || ws.overlay.is_some();
         let toolbar = row()
             .flex_none()

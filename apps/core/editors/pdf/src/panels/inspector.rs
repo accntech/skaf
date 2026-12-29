@@ -38,7 +38,11 @@ impl Editor {
         let pin_fields_export = p == Panel::Fields && height >= 260.;
         let mut head = row()
             .flex_none()
-            .h(px(if short { 40. } else { 53. }))
+            .h(px(if short {
+                42.
+            } else {
+                desktop_shell::controls::INSPECTOR_HEADER_HEIGHT
+            }))
             .pl(px(if p == Panel::Tools { 15. } else { 7. }))
             .pr(px(10.))
             .gap(px(4.))
@@ -54,6 +58,8 @@ impl Editor {
                     .line_height(relative(1.4))
                     .child(if p == Panel::Studio {
                         self.studio_title()
+                    } else if formatting {
+                        "Properties"
                     } else {
                         p.name()
                     }),
@@ -142,6 +148,21 @@ impl Editor {
             .flex_none()
             .child(
                 head.child(spacer())
+                    .when(formatting && width >= 224., |s| {
+                        s.child(
+                            button(
+                                "inspector-all-tools",
+                                "All tools",
+                                TogglePanel(Panel::Tools),
+                                cx,
+                            )
+                            .h(px(28.))
+                            .px(px(6.))
+                            .text_size(px(12.))
+                            .text_color(c.muted)
+                            .child("All tools"),
+                        )
+                    })
                     .when_some(lock, |head, (command, locked, enabled)| {
                         let (symbol, label) = if locked {
                             ("lock", "Unlock")

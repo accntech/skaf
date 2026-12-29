@@ -369,7 +369,7 @@ pub(in crate::word) trait WordInspectorPageSetupExt: crate::Host {
             );
             let page = col()
                 .px(px(6.))
-                .gap(px(8.))
+                .gap(px(6.))
                 .child(
                     row()
                         .gap(px(10.))
@@ -484,7 +484,7 @@ pub(in crate::word) trait WordInspectorPageSetupExt: crate::Host {
                     )
             };
             let margin_controls = col()
-                .gap(px(8.))
+                .gap(px(6.))
                 .child(col().px(px(6.)).child(preset))
                 .child(row().child(field(0, "Top")).child(field(1, "Bottom")))
                 .child(

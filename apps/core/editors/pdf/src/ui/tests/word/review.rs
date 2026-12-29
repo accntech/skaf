@@ -414,6 +414,7 @@ fn word_comment_reply_resolve_and_reopen(cx: &mut TestAppContext) {
         v.simulate_click(at, Modifiers::default());
         draw(v);
     };
+    click(&mut view, "word-panel-catalog-switch");
     click(&mut view, "word-panel-review");
     click(&mut view, "word-reply-0");
     view.simulate_input("Discard this");
@@ -527,12 +528,14 @@ fn two_live_windows_exchange_unsaved_edits_and_detach(cx: &mut TestAppContext) {
     let target = dir.path().join("Shared.skaflive");
     let (mut a, alice) = open(cx);
     a.simulate_input("First");
+    click(&mut a, "word-panel-catalog-switch");
     click(&mut a, "word-panel-live");
     click(&mut a, "word-live-create");
     cx.simulate_new_path_selection(|_| Some(target.with_extension("")));
     a.run_until_parked();
     check(&mut a, &alice, "First", false);
     let (mut b, bob) = open(cx);
+    click(&mut b, "word-panel-catalog-switch");
     click(&mut b, "word-panel-live");
     click(&mut b, "word-live-join");
     cx.simulate_path_prompt_response(|opts| {
@@ -640,10 +643,7 @@ fn word_wheel_eases_and_trackpad_stretches_only_the_scrolled_surface(cx: &mut Te
         previous = current;
     }
     let bottom = paper(&mut v).bottom();
-    assert!(
-        (bottom - (canvas.bottom() - crate::canvas::PAGE_TOOLBAR_CLEARANCE - px(18.))).abs()
-            < px(1.)
-    );
+    assert!((bottom - (canvas.bottom() - px(18.))).abs() < px(1.));
     assert!(stretched < bottom - px(24.) && stretched >= bottom - px(32.5));
 
     // Release inside the document. Only momentum reaches the end.

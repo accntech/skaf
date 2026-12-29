@@ -130,8 +130,11 @@ impl Editor {
             )
         };
         let canvas_width = width - left_space - right_space - organizer_width;
-        let navigation_open = compact && !inline_organizer && self.compact_navigation_open;
         let inspector_open = compact && self.compact_inspector_open && self.panel.is_some();
+        let navigation_open = compact
+            && !inline_organizer
+            && self.compact_navigation_open
+            && (!inspector_open || desktop_shell::sidebar::below_page(window));
         if self.panel != Some(Panel::Properties) || focus || (!right_open && !inspector_open) {
             self.metadata_input = None;
         }
@@ -226,24 +229,43 @@ impl Editor {
             let strip = if studio_strip { 48. } else { 0. };
             let full_header = TITLEBAR_HEIGHT + TOOLBAR_HEIGHT + strip;
             let header_height = full_header * chrome;
-            let body_height = (height - header_height).max(1.);
             let tabs_height = documents::HEIGHT * chrome;
-            let canvas_height = (body_height - tabs_height).max(1.);
+            let show_bar = !self.grid && (self.count() > 0 || self.focus_mode.is_some());
+            let bar_height = if show_bar {
+                transition.dock_height()
+            } else {
+                0.
+            };
+            let panels = (!self.grid && desktop_shell::sidebar::below_page(window)).then(|| {
+                desktop_shell::sidebar::PanelRow::new(
+                    width,
+                    navigation_progress.unwrap_or(0.),
+                    inspector_progress.unwrap_or(0.),
+                )
+            });
+            let panel_height = panels.as_ref().map_or(0., |row| row.height);
+            let body_height =
+                (height - header_height - tabs_height - bar_height - panel_height).max(1.);
             let final_height = if self.focus_mode.is_some() {
                 height
             } else {
-                (height - full_header - documents::HEIGHT).max(1.)
-            };
+                let dock_height = if show_bar {
+                    desktop_shell::controls::PAGE_TOOLBAR_HEIGHT
+                } else {
+                    0.
+                };
+                height - full_header - documents::HEIGHT - dock_height - panel_height
+            }
+            .max(1.);
             let viewport = Bounds::new(
                 point(px(left_space), px(header_height + tabs_height)),
-                gpui::size(px(canvas_width), px(canvas_height)),
+                gpui::size(px(canvas_width), px(body_height)),
             );
             self.update_canvas(
                 id,
                 canvas::CanvasLayout {
                     viewport: viewport.size,
                     target: gpui::size(px(final_width), px(final_height)),
-                    chrome,
                 },
                 show_left || left_space > 0.,
                 window,
@@ -255,7 +277,6 @@ impl Editor {
                 .map_or_else(String::new, |doc| doc.display_name());
             window.set_window_title(&format!("{title} — {APP_NAME}"));
             if chrome > 0. {
-                // Clip the two fixed-height bars as one strip, sliding toward the top edge.
                 root = root.child(
                     col()
                         .flex_none()
@@ -268,6 +289,15 @@ impl Editor {
                         .children(prompt),
                 );
             }
+            let tabs = (chrome > 0.).then(|| {
+                self.document_strip(px(canvas_width), cx)
+                    .h(px(tabs_height))
+                    .opacity(chrome)
+                    .overflow_hidden()
+            });
+            let workspace_height = body_height + tabs_height;
+            let navigation_progress = navigation_progress.filter(|_| panels.is_none());
+            let inspector_progress = inspector_progress.filter(|_| panels.is_none());
             root = root.child(
                 row()
                     .relative()
@@ -290,7 +320,7 @@ impl Editor {
                                 .overflow_hidden()
                                 .w(px(left_space))
                                 .opacity(chrome)
-                                .child(self.navigation(nav_width, body_height, window, cx)),
+                                .child(self.navigation(nav_width, workspace_height, window, cx)),
                         )
                     })
                     .child(
@@ -298,23 +328,16 @@ impl Editor {
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
-                            .when(chrome > 0., |column| {
-                                column.child(
-                                    self.document_strip(px(canvas_width), cx)
-                                        .h(px(tabs_height))
-                                        .opacity(chrome)
-                                        .overflow_hidden(),
-                                )
-                            })
+                            .children(tabs)
                             .child(if self.grid {
-                                self.organizer(final_width, canvas_height, window, cx)
+                                self.organizer(final_width, body_height, window, cx)
                                     .with_animation("organize-in", motion::enter(180), |grid, t| {
                                         grid.relative().top(px(8. * (1. - t))).opacity(t)
                                     })
                                     .into_any_element()
                             } else {
                                 let paper = self.paper(page, viewport, studio_strip, cx);
-                                self.page_overlays(paper, viewport, transition, window, cx)
+                                self.page_overlays(paper, viewport, chrome, window, cx)
                                     .into_any_element()
                             }),
                     )
@@ -335,7 +358,7 @@ impl Editor {
                                     s.overflow_hidden().opacity(chrome)
                                 })
                                 .child(inspector_content(
-                                    self.inspector(w, body_height, panel, window, cx),
+                                    self.inspector(w, workspace_height, panel, window, cx),
                                     id,
                                     panel,
                                     chrome,
@@ -394,7 +417,7 @@ impl Editor {
                             226.
                         };
                         let content = if !self.grid {
-                            self.navigation(width, body_height, window, cx)
+                            self.navigation(width, workspace_height, window, cx)
                                 .into_any_element()
                         } else if self.split_setup.is_some() {
                             self.split_controls(cx).into_any_element()
@@ -413,7 +436,7 @@ impl Editor {
                                 .drawer(
                                     self.inspector(
                                         inspector_width,
-                                        body_height,
+                                        workspace_height,
                                         self.last_panel,
                                         window,
                                         cx,
@@ -425,6 +448,32 @@ impl Editor {
                         )
                     }),
             );
+            if let Some(row) = panels.filter(|p| p.height > 0.) {
+                let controls = row
+                    .render(colors)
+                    .when(row.navigation > 0., |s| {
+                        s.child(self.navigation(row.navigation, row.height, window, cx))
+                    })
+                    .when(row.inspector > 0., |s| {
+                        s.child(self.inspector(
+                            row.inspector,
+                            row.height,
+                            self.last_panel,
+                            window,
+                            cx,
+                        ))
+                    });
+                root = root.child(controls);
+            }
+            if show_bar {
+                root = root.child(self.page_toolbar(
+                    self.pdf_page_controls(transition.focus_controls, cx),
+                    width,
+                    &transition,
+                    window,
+                    cx,
+                ));
+            }
         } else {
             window.set_window_title(APP_NAME);
             root = root.child(self.home(width, window, cx).with_animation(

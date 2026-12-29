@@ -410,17 +410,30 @@ pub(in crate::word) trait WordInspectorStylesExt: crate::Host {
                         .child(::ui::icon("pencil", 13.)),
                 );
                 row()
+                    .id(("word-style-row", index))
                     .group("word-style-row")
                     .relative()
                     .h(px(36.))
                     .w_full()
                     .flex_none()
-                    .rounded(CONTROL)
-                    .when(active, |row| row.squircle(CONTROL, c.tint))
-                    .when(!active, |row| row.hover(|row| row.bg(c.hover)))
-                    .when(apply_has_focus, |row| {
-                        row.child(::ui::surface::outline(CONTROL, px(1.), c.ring).inset_0())
-                    })
+                    .child(
+                        ::ui::surface::face(
+                            if active {
+                                c.tint.into()
+                            } else {
+                                transparent_black()
+                            },
+                            if apply_has_focus {
+                                c.ring.into()
+                            } else {
+                                transparent_black()
+                            },
+                        )
+                        .inset_0()
+                        .when(!active, |face| {
+                            face.group_hover("word-style-row", |s| s.text_color(c.hover))
+                        }),
+                    )
                     .child(apply)
                     .when(can_modify, |row| row.child(edit))
             }));

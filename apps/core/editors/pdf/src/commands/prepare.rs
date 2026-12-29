@@ -54,7 +54,9 @@ impl Editor {
         {
             self.leave_focus_mode();
             self.compact_navigation_open = !self.compact_navigation_open;
-            self.compact_inspector_open = false;
+            if self.grid || !desktop_shell::sidebar::below_page(window) {
+                self.compact_inspector_open = false;
+            }
             if self.compact_navigation_open && !self.grid {
                 self.reveal_page(self.page());
             } else if !self.compact_navigation_open {

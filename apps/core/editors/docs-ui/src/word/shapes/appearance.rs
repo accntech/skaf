@@ -677,8 +677,10 @@ fn outline_presets<Editor: crate::Host>(
         .tip("Outline weight presets")
         .w(PRESET_WIDTH)
         .h_full()
-        .rounded_none()
-        .rounded_r(::ui::surface::CONTROL)
+        .segment(
+            ::ui::surface::SegmentEdge::Right,
+            ::ui::surface::CONTROL - px(1.),
+        )
         .enabled(enabled)
         .child(icon("chevron-down", 12.).text_color(c.muted))
         .choice_menu(move |mut menu, _, _| {

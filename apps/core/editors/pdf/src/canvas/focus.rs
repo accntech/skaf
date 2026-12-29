@@ -1,3 +1,4 @@
+use super::focus_toolbar_visibility::FocusToolbarVisibility;
 use super::*;
 use gpui_base::{Spring, spring};
 
@@ -7,9 +8,10 @@ fn smoothstep(t: f32) -> f32 {
     t * t * (3. - 2. * t)
 }
 
-/// Reading preferences and toolbar placement are local to this focus session.
+/// Reading preferences are local to this focus session.
 pub(crate) struct FocusMode {
     pub(crate) continuous: bool,
+    pub(super) toolbar: Option<FocusToolbarVisibility>,
 }
 
 impl Editor {
@@ -33,8 +35,10 @@ impl Editor {
             self.painted_page.set(None);
             self.wheel = Default::default();
         }
-        self.page_toolbar.focus_position = None;
-        self.focus_mode = Some(FocusMode { continuous: true });
+        self.focus_mode = Some(FocusMode {
+            continuous: true,
+            toolbar: None,
+        });
         Ok(())
     }
 
@@ -57,7 +61,7 @@ impl Editor {
         &self,
         mut paper: Div,
         viewport: Bounds<Pixels>,
-        transition: motion::FocusTransition,
+        chrome: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
@@ -67,7 +71,7 @@ impl Editor {
         if self.focus_mode.is_none() {
             paper = paper.child(self.canvas_scrollbar());
         }
-        if transition.chrome < 1. {
+        if chrome < 1. {
             let max_scroll = if self.continuous() {
                 self.page_stack.max_scroll(viewport.size)
             } else {
@@ -76,21 +80,14 @@ impl Editor {
             let top = -self.canvas_scroll.offset().y;
             paper = self.focus_masks(
                 paper,
-                1. - transition.chrome,
+                1. - chrome,
                 viewport.size,
                 [top, max_scroll - top],
                 window,
                 cx,
             );
         }
-        self.with_page_toolbar(paper, viewport, window, cx, |opacity, cx| {
-            self.page_controls(
-                viewport,
-                transition.focus_controls,
-                transition.controls_opacity.min(opacity),
-                cx,
-            )
-        })
+        paper
     }
 
     pub(crate) fn focus_masks(

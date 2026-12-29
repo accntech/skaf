@@ -6,6 +6,8 @@ Keep the document central. Preserve document colors in both themes and keep docu
 
 Give PDF, Docs, Sheets and Slides equal weight. Use paper previews when there is room. When recent files are empty, offer a drop target. Keep the creation choices aligned across Home, the New dialog, the File menu, command search and startup settings. Planned editors show their availability without replacing an open document.
 
+Keep the main editing toolbar compact and above the workspace. Start both side panels directly under it and put document tabs above the canvas between them. Use tab space for the file name and unsaved state. Keep zoom with the view controls. Use neutral fills for open panels and reserve the accent for active editing tools and selections. Show properties for the current task, with a visible way to reach the full tool catalog.
+
 Keep the zoom and page controls with the paper when panels collapse. Switch to a grid of actual pages for reordering. Synchronize selection and page numbers through zoom, edits and tab changes. Show errors beside the action and prompt before discarding unsaved changes.
 
 ## Shared controls

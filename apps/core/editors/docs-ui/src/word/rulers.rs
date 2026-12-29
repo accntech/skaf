@@ -16,7 +16,7 @@ use skaf_docs::{
 };
 
 pub(super) use crate::viewport::RULER_GUTTER as GUTTER;
-const BASELINE: f32 = 20.;
+const BASELINE: f32 = 21.;
 // Reserve space only through the baseline. The lower grip and default
 // tab marks float over the scrollable page with no backing strip.
 pub(super) const TOP: f32 = BASELINE + 1.;
@@ -504,7 +504,13 @@ fn ticks(
         };
         let tick = div()
             .absolute()
-            .bg(c.muted.opacity(if outside { 0.28 } else { 0.72 }))
+            .bg(c.muted.opacity(if outside {
+                0.22
+            } else if major {
+                0.6
+            } else {
+                0.42
+            }))
             .when(horizontal, |d| {
                 d.left(at)
                     .top(px(BASELINE - length))
@@ -972,7 +978,7 @@ fn horizontal<Editor: crate::Host>(
                 .left(px(GUTTER))
                 .right_0()
                 .h(px(1.))
-                .bg(c.muted.opacity(0.72))
+                .bg(c.line)
                 .debug_selector(|| "word-ruler-baseline".into()),
         )
         .child(strip)
@@ -1107,7 +1113,7 @@ pub(super) fn frame<Editor: crate::Host>(
                 .top(px(BASELINE))
                 .bottom_0()
                 .w(px(1.))
-                .bg(c.muted.opacity(0.72))
+                .bg(c.line)
                 .debug_selector(|| "word-ruler-spine".into()),
         )
         .when_some(

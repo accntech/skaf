@@ -361,16 +361,13 @@ fn capture_settings() -> anyhow::Result<()> {
 }
 
 #[gpui::test]
-fn reading_preferences_save_and_reset_page_toolbar_visibility(cx: &mut gpui::TestAppContext) {
+fn reading_preferences_omit_status_bar_visibility(cx: &mut gpui::TestAppContext) {
     let (_, mut view) = workspace(cx);
     view.dispatch_action(crate::OpenSettings);
     click(&mut view, "section-Reading");
-    click(&mut view, "Page toolbar");
-    view.simulate_keystrokes("up enter");
-    let reading = Preferences::load().reading;
-    assert!(reading.auto_hide_page_toolbar);
-    assert!(!reading.always_show_focus_toolbar);
-    click(&mut view, "reset-section");
-    click(&mut view, "reset-section");
-    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
+    assert!(view.debug_bounds("Page toolbar").is_none());
+    assert!(
+        view.debug_bounds("Keep Focus Mode toolbar visible")
+            .is_none()
+    );
 }

@@ -214,7 +214,7 @@ impl Editor {
         let can_edit_pdf = ready_to_leave
             && self.comment.is_none()
             && self.inline_field.is_none()
-            && self.page_toolbar.zoom_input.is_none()
+            && self.zoom_input.is_none()
             && !self.page_input.focus_handle(cx).is_focused(window)
             && !self.find_ui.search.focus_handle(cx).is_focused(window)
             && !self.studio_property_input_focused(window, cx)

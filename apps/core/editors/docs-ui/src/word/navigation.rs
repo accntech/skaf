@@ -1,9 +1,8 @@
 //! Page and heading navigation in the shared desktop workspace.
 use super::*;
 use crate::motion::PageJump;
-use crate::ui::{btn, button, rule};
+use crate::ui::{button, rule};
 use desktop_shell::thumbnail::{THUMB, Thumbnail};
-use gpui_base::Positioner;
 use gpui_component::{
     menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     scroll::{Scrollbar, ScrollbarMode},
@@ -16,10 +15,7 @@ use skaf_docs::{
 
 const PAGES_HEADER: f32 = 56.;
 const OUTLINE_HEADER: f32 = 92.;
-const FOOTER: f32 = 36.;
-// Keep the virtualized page range in sync with the fixed header and footer around the list.
 const PAGE_ROW: f32 = THUMB + 28.;
-const RAIL_CHROME: f32 = PAGES_HEADER + FOOTER;
 
 impl WordTab {
     pub(super) fn thumbnail_rows(
@@ -29,7 +25,7 @@ impl WordTab {
         w: &Window,
         cx: &App,
     ) -> Range<usize> {
-        let height = (height - RAIL_CHROME).max(1.);
+        let height = (height - PAGES_HEADER).max(1.);
         let limit = (count as f32 * PAGE_ROW + 12. - height).max(0.);
         let offset = self.nav_scroll.offset();
         let page = self.viewport.view.page;
@@ -633,11 +629,12 @@ fn format_count(count: usize) -> String {
 fn proof_button<Editor: crate::Host>(
     tab: &WordTab,
     count: Option<(usize, bool)>,
+    compact: bool,
     c: Colors,
     cx: &Context<Editor>,
 ) -> ::ui::Button {
     let open = tab.proof_open();
-    let (count, status) = match count {
+    let (label, status) = match count {
         Some((count, more)) => {
             let number = format_count(count);
             let (prefix, suffix) = if more { ("More than ", "+") } else { ("", "") };
@@ -646,63 +643,45 @@ fn proof_button<Editor: crate::Host>(
             } else {
                 "issues"
             };
-            (
-                format!("{number}{suffix}"),
-                format!("{prefix}{number} {unit}"),
-            )
+            let label = if compact {
+                format!("{number}{suffix}")
+            } else {
+                format!("{number}{suffix} {unit}")
+            };
+            (label, format!("{prefix}{number} {unit}"))
         }
-        None => ("…".into(), "Checking for issues".into()),
+        None => (
+            if compact { "…" } else { "Checking…" }.into(),
+            "Checking for issues".into(),
+        ),
     };
-    let toggle = button(
+    button(
         "word-proof-count",
         format!("Spelling and grammar, {status}"),
         Command::Word(Action::TogglePanel(DocsPanel::Proof)),
         cx,
     )
-    .debug_selector(|| "word-proof-count".into())
-    .expanded(open);
-    let toggle = if open {
-        toggle.primary()
+    .expanded(open)
+    .panel_selected(open)
+    .h(px(24.))
+    .px(px(6.))
+    .gap(px(4.))
+    .text_size(px(12.))
+    .font_weight(FontWeight::NORMAL)
+    .when(!open, |s| s.text_color(c.muted))
+    .child(::ui::icon("list-checks", 14.))
+    .child(label)
+    .tip(if open {
+        "Hide spelling and grammar"
     } else {
-        toggle.outline()
-    };
-    toggle
-        .h(px(28.))
-        .px(px(6.))
-        .gap(px(4.))
-        .text_size(px(12.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(
-            col()
-                .relative()
-                .flex_none()
-                .w(px(18.))
-                .h(px(20.))
-                .text_size(px(8.))
-                .line_height(px(11.))
-                .when(!open, |icon| icon.text_color(c.accent))
-                .child("ABC")
-                .child(
-                    div()
-                        .absolute()
-                        .bottom_0()
-                        .right_0()
-                        .child(::ui::icon("check", 11.)),
-                ),
-        )
-        .child(count)
-        .tip(if open {
-            "Hide spelling and grammar"
-        } else {
-            "Show spelling and grammar"
-        })
+        "Show spelling and grammar"
+    })
 }
 
 pub(super) fn rail<Editor: crate::Host>(
     (id, tab): (WordId, &mut WordTab),
     layout: &Arc<DocLayout>,
     rows: Range<usize>,
-    proof_count: Option<(usize, bool)>,
     c: Colors,
     w: &mut Window,
     cx: &mut Context<Editor>,
@@ -846,25 +825,6 @@ pub(super) fn rail<Editor: crate::Host>(
         (None, list)
     };
     let label = if show_outline { "Outline" } else { "Pages" };
-    let summary_text = if preview {
-        format!(
-            "Page {} of {}",
-            format_count(tab.viewport.view.page + 1),
-            format_count(count)
-        )
-    } else {
-        let rev = tab.session.rev();
-        let words = match tab.word_count {
-            Some((revision, count)) if revision == rev => count,
-            _ => {
-                let count = tab.session.word_count();
-                tab.word_count = Some((rev, count));
-                count
-            }
-        };
-        let unit = if words == 1 { "word" } else { "words" };
-        format!("{} {unit}", format_count(words))
-    };
     let viewport = col()
         .id(("word-navigator", id.0))
         .debug_selector(|| "word-navigation-list".into())
@@ -924,33 +884,6 @@ pub(super) fn rail<Editor: crate::Host>(
                         .viewport_from_layout()
                         .mode(ScrollbarMode::Always),
                 ),
-        )
-        .child(
-            row()
-                .flex_none()
-                .h(px(FOOTER))
-                .pl(px(14.))
-                .pr(px(8.))
-                .gap(px(6.))
-                .bg(c.bg)
-                .text_size(px(12.))
-                .text_color(c.muted)
-                .child(
-                    col()
-                        .flex_1()
-                        .min_w_0()
-                        .child(div().truncate().child(summary_text))
-                        .when(!preview && tab.live.is_some(), |s| {
-                            s.child(div().text_size(px(10.)).child(if tab.session.dirty {
-                                "Syncing"
-                            } else {
-                                "Live"
-                            }))
-                        }),
-                )
-                .when(!preview, |s| {
-                    s.child(proof_button(tab, proof_count, c, cx).flex_none())
-                }),
         )
 }
 
@@ -1171,29 +1104,17 @@ pub(super) fn outline_bar<Editor: crate::Host>(
     (HEIGHT, Some(bar))
 }
 
-pub(super) fn page_bar<Editor: crate::Host>(
-    editor: &Editor,
-    tab: &WordTab,
+pub(super) fn page_controls<Editor: crate::Host>(
+    tab: &mut WordTab,
     count: usize,
-    viewport: Bounds<Pixels>,
-    focus: bool,
-    opacity: f32,
-    cx: &mut Context<Editor>,
-) -> Positioner {
-    let c = editor.colors();
+    proof_count: Option<(usize, bool)>,
+    width: f32,
+    floating: bool,
+    c: Colors,
+    cx: &Context<Editor>,
+) -> crate::chrome::PageControls {
     let page = tab.viewport.view.page;
     let digits = count.to_string().len().max(2);
-    let width = f32::from(viewport.size.width) - 16. * (digits - 2) as f32;
-    let compact = width < if focus { 500. } else { 590. };
-    let target = if !compact || width <= 320. {
-        px(32.)
-    } else if width < 360. {
-        px(36.)
-    } else {
-        px(::ui::TOUCH_TARGET)
-    };
-    let width = width - 22. - f32::from(target);
-    let (positioner, bar) = editor.page_toolbar_frame(viewport, compact, focus, opacity, cx);
     let step_from = tab
         .page_input
         .read(cx)
@@ -1203,7 +1124,7 @@ pub(super) fn page_bar<Editor: crate::Host>(
         .unwrap_or(page + 1);
     let jump = ::ui::NumberControl::new(&tab.page_input, format!("Page number, 1 to {count}"), "")
         .step_enabled(step_from < count, step_from > 1)
-        .height(px(26.))
+        .height(px(if floating { 26. } else { 21. }))
         .configure(|input| {
             input
                 .text_center()
@@ -1242,79 +1163,53 @@ pub(super) fn page_bar<Editor: crate::Host>(
         .mx(px(-2.))
         .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
         .tooltip(|_, cx| ::ui::tooltip("Go to page", cx));
-    positioner.child(
-        bar.child(
-            btn(
-                "word-previous",
-                "chevron-left",
-                "Previous page",
-                Command::Next(-1),
-                cx,
+    let preview = tab.showing_autofill_preview();
+    let details = (!preview && !floating).then(|| {
+        let rev = tab.session.rev();
+        let words = match tab.word_count {
+            Some((revision, count)) if revision == rev => count,
+            _ => {
+                let count = tab.session.word_count();
+                tab.word_count = Some((rev, count));
+                count
+            }
+        };
+        let unit = if words == 1 { "word" } else { "words" };
+        let label = format!("{} {unit}", format_count(words));
+        row()
+            .min_w_0()
+            .gap(px(2.))
+            .child(
+                div()
+                    .id("word-count")
+                    .debug_selector(|| "word-count".into())
+                    .min_w_0()
+                    .truncate()
+                    .text_color(c.muted)
+                    .child(label.clone())
+                    .tooltip(move |_, cx| ::ui::tooltip(label.clone(), cx)),
             )
-            .enabled(page > 0),
-        )
-        .child(jump)
-        .child(
-            div()
-                .min_w_0()
-                .truncate()
-                .text_color(c.muted)
-                .when(!compact, |s| s.mx(px(4.)))
-                .child(format!("/ {count}")),
-        )
-        .child(
-            btn(
-                "word-next",
-                "chevron-right",
-                "Next page",
-                Command::Next(1),
-                cx,
-            )
-            .enabled(page + 1 < count),
-        )
-        .when(width >= 365., |s| {
-            s.child(rule(c)).child(btn(
-                "word-out",
-                "minus",
-                "Zoom out",
-                Command::Zoom(1. / 1.2),
-                cx,
-            ))
-        })
-        .child(editor.zoom_button(compact, cx))
-        .when(width >= 365., |s| {
-            s.child(btn("word-in", "plus", "Zoom in", Command::Zoom(1.2), cx))
-        })
-        .when(width >= 420., |s| {
-            s.child(rule(c)).child(
-                btn("word-fit", "fit-page", "Fit page  ⌘0", Command::Fit, cx)
-                    .selected(tab.viewport.view.zoom == Zoom::Fit),
-            )
-        })
-        .when(!focus && width >= 456., |s| {
-            s.child(
-                btn(
-                    "word-width",
-                    "move-horizontal",
-                    "Fit width",
-                    Command::Width,
-                    cx,
-                )
-                .selected(tab.viewport.view.zoom == Zoom::Width),
-            )
-        })
-        .when(!focus && !compact, |s| {
-            s.child(rule(c)).child(editor.page_view_button(cx))
-        })
-        .when(!focus, |s| {
-            s.child(editor.alignment_button(target, cx))
-                .child(editor.page_toolbar_visibility_button(target, cx))
-        })
-        .when(focus, |s| {
-            s.when(!compact, |s| s.child(rule(c)))
-                .child(editor.exit_focus_button(target, compact, cx))
-        }),
-    )
+            .child(proof_button(tab, proof_count, width < 410., c, cx).flex_none())
+    });
+    let status = if preview {
+        Some("Preview")
+    } else if tab.live.is_some() {
+        Some(if tab.session.dirty { "Syncing" } else { "Live" })
+    } else if tab.storage.read_only() {
+        Some("Read only")
+    } else if tab.session.dirty {
+        Some("Unsaved changes")
+    } else {
+        None
+    };
+    crate::chrome::PageControls {
+        page,
+        count,
+        field: jump,
+        details,
+        zoom: tab.viewport.view.zoom,
+        status: status.map(str::to_owned),
+    }
 }
 
 #[cfg(test)]
@@ -1322,7 +1217,7 @@ mod tests {
     use super::format_count;
 
     #[test]
-    fn proofing_footer_formats_counts_with_commas() {
+    fn status_bar_formats_counts_with_commas() {
         assert_eq!(format_count(0), "0");
         assert_eq!(format_count(999), "999");
         assert_eq!(format_count(1_747), "1,747");

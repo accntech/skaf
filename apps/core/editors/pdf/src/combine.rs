@@ -20,6 +20,11 @@ use sources::{
 use std::{path::Path, sync::atomic::AtomicBool};
 use tile::file_extension_icon;
 
+// The sources menu and the file picker use the same breakpoint.
+fn compact_sources(width: f32) -> bool {
+    width < 760.
+}
+
 const CARD_WIDTH: f32 = 166.;
 const CARD_HEIGHT: f32 = 218.;
 const LIST_HEIGHT: f32 = 64.;

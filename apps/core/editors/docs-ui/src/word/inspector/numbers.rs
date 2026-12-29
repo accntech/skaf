@@ -179,32 +179,75 @@ impl ParagraphInputs {
 
     pub(super) fn rows<Editor: crate::Host>(
         &self,
+        id: WordId,
+        tab: &WordTab,
         editor: &Editor,
         para: &ResolvedPara,
         w: &mut Window,
         cx: &mut Context<Editor>,
     ) -> Div {
+        let c = editor.colors();
         let (line, spacing) = line_setting(para.line_spacing);
         let settings = [BEFORE, AFTER, line];
         self.settings.set(settings);
         let values = [para.space_before, para.space_after, spacing];
-        let [before, after, line] =
-            std::array::from_fn(|index| (&self.fields[index], settings[index], values[index]));
-        let mut control = |(field, setting, value): (&Entity<InputState>, Setting, f32)| {
+        let [before_setting, after_setting, line_setting] = std::array::from_fn(|index| {
+            let field = &self.fields[index];
+            let setting = settings[index];
             if let Some(edit) = self.edit.as_ref().filter(|edit| &edit.field == field) {
-                return edit.setting.control(field, editor, cx);
+                return edit.setting;
             }
-            let current = value.to_string();
+            let current = values[index].to_string();
             if field.read(cx).value().as_str() != current {
                 field.update(cx, |input, cx| input.set_value(current, w, cx));
             }
-            setting.control(field, editor, cx)
+            setting
+        });
+        let [before_field, after_field, line_field] = &self.fields;
+        let mode_label = match line_setting.measure {
+            Measure::Multiple => "Multiple",
+            Measure::AtLeast => "At least",
+            Measure::Exactly => "Exactly",
+            Measure::Points => "Multiple",
         };
         col()
-            .gap(px(6.))
-            .child(control(before))
-            .child(control(after))
-            .child(control(line))
+            .gap(px(8.))
+            .child(
+                col()
+                    .gap(px(4.))
+                    .child(
+                        div()
+                            .text_size(px(11.5))
+                            .text_color(c.muted)
+                            .child("Paragraph spacing"),
+                    )
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(px(6.))
+                            .child(before_setting.compact_column(
+                                before_field,
+                                "Before",
+                                editor,
+                                cx,
+                            ))
+                            .child(after_setting.compact_column(after_field, "After", editor, cx)),
+                    ),
+            )
+            .child(
+                col()
+                    .gap(px(4.))
+                    .child(line_setting.scrub_label(line_field, "Line spacing", editor, cx))
+                    .child(
+                        row()
+                            .w_full()
+                            .gap(px(6.))
+                            .child(div().flex_1().min_w_0().child(
+                                toolbar::panel_line_spacing_button(id, tab, para, mode_label, cx),
+                            ))
+                            .child(line_setting.input_box(line_field, editor, cx)),
+                    ),
+            )
             // Track the pointer even when it travels beyond the label or panel.
             .child(Self::tracker(cx))
     }
@@ -419,21 +462,63 @@ impl Setting {
         true
     }
 
-    fn control<Editor: crate::Host>(
+    fn scrub_label<Editor: crate::Host>(
+        self,
+        field: &Entity<InputState>,
+        text: &'static str,
+        editor: &Editor,
+        cx: &Context<Editor>,
+    ) -> Stateful<Div> {
+        let c = editor.colors();
+        let enabled = editor.word_command_enabled(self.command);
+        let scrub = field.clone();
+        row()
+            .min_w_0()
+            .text_color(c.muted)
+            .id(("paragraph-label", field.entity_id()))
+            .debug_selector(move || format!("{}-label", self.id))
+            .when(enabled, |label| {
+                label
+                    .cursor(CursorStyle::ResizeLeftRight)
+                    .hover(move |s| s.text_color(c.accent))
+                    .tooltip(|_, cx| {
+                        ::ui::tooltip(
+                            "Drag left or right to adjust. Hold Shift for 10× steps.",
+                            cx,
+                        )
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
+                            let Some(tab) = editor.word_mut() else { return };
+                            let Some(inputs) = &mut tab.fields.paragraph_inputs else {
+                                return;
+                            };
+                            inputs.edit = Some(Edit {
+                                scrub_x: Some(event.position.x),
+                                ..Edit::new(&scrub, self, &tab.session, cx)
+                            });
+                            w.focus(editor.focus(), cx);
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            cx.notify();
+                        }),
+                    )
+            })
+            .text_size(px(11.5))
+            .line_height(px(15.))
+            .child(div().min_w_0().truncate().child(text))
+    }
+
+    fn input_box<Editor: crate::Host>(
         self,
         field: &Entity<InputState>,
         editor: &Editor,
         cx: &Context<Editor>,
     ) -> Div {
-        let c = editor.colors();
         let enabled = editor.word_command_enabled(self.command);
         let invalid = self.measure.parse(&field.read(cx).value()).is_none();
         let unit = self.measure.unit();
-        let detail = match self.key {
-            "before" => Some(("Before", "sort-ascending")),
-            "after" => Some(("After", "sort-descending")),
-            _ => None,
-        };
         let label = match self.measure {
             Measure::AtLeast => "Line spacing, at least",
             Measure::Exactly => "Line spacing, exactly",
@@ -459,91 +544,53 @@ impl Setting {
                 editor.step_paragraph_number(&step_field, self, *direction, w, cx);
             }))
             .build();
-        let scrub = field.clone();
         let target = field.clone();
         let keyboard = field.clone();
-        row()
-            .w_full()
-            .gap(px(6.))
-            .child(
-                row()
-                    .flex_1()
-                    .min_w_0()
-                    .when_some(detail, |label, (_, icon)| {
-                        label.gap(px(6.)).child(::ui::icon(icon, 18.))
-                    })
-                    .text_color(c.muted)
-                    .id(("paragraph-label", field.entity_id()))
-                    .debug_selector(move || format!("{}-label", self.id))
-                    .when(enabled, |label| {
-                        label
-                            .cursor(CursorStyle::ResizeLeftRight)
-                            .hover(move |s| s.text_color(c.accent))
-                            .tooltip(|_, cx| {
-                                ::ui::tooltip(
-                                    "Drag left or right to adjust. Hold Shift for 10× steps.",
-                                    cx,
-                                )
-                            })
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |editor, event: &MouseDownEvent, w, cx| {
-                                    let Some(tab) = editor.word_mut() else { return };
-                                    let Some(inputs) = &mut tab.fields.paragraph_inputs else {
-                                        return;
-                                    };
-                                    inputs.edit = Some(Edit {
-                                        scrub_x: Some(event.position.x),
-                                        ..Edit::new(&scrub, self, &tab.session, cx)
-                                    });
-                                    w.focus(editor.focus(), cx);
-                                    w.prevent_default();
-                                    cx.stop_propagation();
-                                    cx.notify();
-                                }),
-                            )
-                    })
-                    .text_size(px(12.))
-                    .line_height(px(16.))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(detail.map_or(self.label, |(short, _)| short)),
-                    ),
-            )
-            .child(
-                col()
-                    .min_w_0()
-                    .flex_none()
-                    .w(px(110.))
-                    .debug_selector(move || self.id.into())
-                    .child(input.m(px(-::ui::FIELD_GUTTER)))
-                    .when(!enabled, |s| s.opacity(0.5))
-                    .on_mouse_down_out(cx.listener(move |editor, _, w, cx| {
-                        if target.focus_handle(cx).is_focused(w) {
-                            // Apply before the canvas click moves the document selection.
-                            editor.finish_paragraph_number(&target, false, w, cx);
-                            w.focus(editor.focus(), cx);
-                        }
-                    }))
-                    .capture_key_down(cx.listener(move |editor, event: &KeyDownEvent, w, cx| {
-                        if !keyboard.focus_handle(cx).is_focused(w) {
-                            return;
-                        }
-                        if event.keystroke.key != "escape" {
-                            return;
-                        }
-                        if let Some(inputs) = editor
-                            .word_mut()
-                            .and_then(|tab| tab.fields.paragraph_inputs.as_mut())
-                        {
-                            inputs.cancel_edit();
-                        }
-                        w.focus(editor.focus(), cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                        cx.notify();
-                    })),
-            )
+        col()
+            .flex_1()
+            .min_w_0()
+            .debug_selector(move || self.id.into())
+            .child(input.m(px(-::ui::FIELD_GUTTER)))
+            .when(!enabled, |s| s.opacity(0.5))
+            .on_mouse_down_out(cx.listener(move |editor, _, w, cx| {
+                if target.focus_handle(cx).is_focused(w) {
+                    // Apply before the canvas click moves the document selection.
+                    editor.finish_paragraph_number(&target, false, w, cx);
+                    w.focus(editor.focus(), cx);
+                }
+            }))
+            .capture_key_down(cx.listener(move |editor, event: &KeyDownEvent, w, cx| {
+                if !keyboard.focus_handle(cx).is_focused(w) {
+                    return;
+                }
+                if event.keystroke.key != "escape" {
+                    return;
+                }
+                if let Some(inputs) = editor
+                    .word_mut()
+                    .and_then(|tab| tab.fields.paragraph_inputs.as_mut())
+                {
+                    inputs.cancel_edit();
+                }
+                w.focus(editor.focus(), cx);
+                w.prevent_default();
+                cx.stop_propagation();
+                cx.notify();
+            }))
+    }
+
+    fn compact_column<Editor: crate::Host>(
+        self,
+        field: &Entity<InputState>,
+        short_label: &'static str,
+        editor: &Editor,
+        cx: &Context<Editor>,
+    ) -> Div {
+        col()
+            .flex_1()
+            .min_w_0()
+            .gap(px(3.))
+            .child(self.scrub_label(field, short_label, editor, cx))
+            .child(self.input_box(field, editor, cx))
     }
 }

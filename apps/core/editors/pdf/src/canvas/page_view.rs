@@ -3,9 +3,63 @@ use gpui_component::{
     Side,
     menu::{DropdownMenu as _, PopupMenuItem},
     popover::Popover,
+    slider::{Slider, SliderEvent, ValueMapping},
 };
 
 impl Editor {
+    pub(crate) fn new_zoom_slider(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<SliderState> {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(12.)
+                .max(600.)
+                .step(1.)
+                .mapping(ValueMapping::Logarithmic)
+                .default_value(100.)
+        });
+        cx.subscribe_in(&slider, window, |editor, _, event, window, cx| {
+            if let SliderEvent::Release(value) = event {
+                let focused = window.focused(cx);
+                editor.zoom_slider_target.set(None);
+                editor.dispatch(Command::ZoomTo(value.end() / 100.), window, cx);
+                // A view command returns focus to the canvas. Keep the slider focused
+                // so users can continue stepping with the arrow keys.
+                if editor.dialog.is_none()
+                    && let Some(focused) = focused
+                {
+                    window.focus(&focused, cx);
+                }
+            }
+        })
+        .detach();
+        slider
+    }
+
+    pub(crate) fn status_zoom_slider(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        // Sync only when the document's target changes, so an unrelated redraw
+        // doesn't pull the thumb away from the pointer during a drag.
+        let target = (self.zoom_target() * 100.).round().clamp(12., 600.);
+        if self.zoom_slider_target.replace(Some(target)) != Some(target)
+            && self.zoom_slider.read(cx).value().end() != target
+        {
+            self.zoom_slider
+                .update(cx, |slider, cx| slider.set_value(target, window, cx));
+        }
+        row()
+            .id("zoom-slider")
+            .debug_selector(|| "zoom-slider".into())
+            .flex_none()
+            .w(px(108.))
+            .px(px(8.))
+            .child(Slider::new(&self.zoom_slider).accessibility_label("Page zoom percentage"))
+    }
+
     // Accumulate quick clicks against the requested zoom, not an intermediate frame.
     pub(crate) fn zoom_target(&self) -> f32 {
         if let Some(tab) = self.word() {
@@ -30,7 +84,9 @@ impl Editor {
     pub(crate) fn page_view_button(&self, cx: &Context<Self>) -> impl IntoElement + use<> {
         let trigger =
             ::ui::action_button("page-view", "Page view", |_, _, cx| cx.stop_propagation())
-                .tool_icon("continuous-scroll", "Page view")
+                .tip("Page view")
+                .size(px(24.))
+                .child(icon("continuous-scroll", 14.))
                 .selected(self.view_continuous());
         self.page_view_menu(trigger, cx)
     }
@@ -43,7 +99,6 @@ impl Editor {
         let editor = cx.weak_entity();
         let continuous = self.view_continuous();
         let focus = self.focus_mode.is_some();
-        let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
         trigger
             .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                 let item = |symbol, label: &'static str, command: Command| {
@@ -83,62 +138,8 @@ impl Editor {
                         .checked(continuous),
                     )
                     .item(item("focus", "Focus mode", Command::ToggleFocusMode).checked(focus))
-                    .when(!focus, |mut menu| {
-                        menu = menu.separator().label("Page toolbar");
-                        for (value, label) in [(false, "Normal"), (true, "Auto-hide")] {
-                            let editor = editor.clone();
-                            menu = menu.item(
-                                PopupMenuItem::new(label)
-                                    .checked(auto_hide == value)
-                                    .on_click(move |_, w, cx| {
-                                        _ = editor.update(cx, |editor, cx| {
-                                            editor.set_page_toolbar_auto_hide(value, w, cx);
-                                        });
-                                    }),
-                            );
-                        }
-                        menu
-                    })
             })
-            .on_open_change(cx.listener(Self::page_toolbar_menu_changed))
-    }
-
-    pub(crate) fn page_toolbar_visibility_button(
-        &self,
-        target: Pixels,
-        cx: &Context<Self>,
-    ) -> ::ui::Button {
-        let auto_hide = self.prefs.reading.auto_hide_page_toolbar;
-        let (symbol, tip) = if auto_hide {
-            ("pin-off", "Pin page toolbar to keep it visible")
-        } else {
-            ("pin", "Unpin page toolbar to auto-hide")
-        };
-        ::ui::action_button(
-            "page-toolbar-auto-hide",
-            "Auto-hide page toolbar",
-            cx.listener(move |editor, _, w, cx| {
-                cx.stop_propagation();
-                editor.set_page_toolbar_auto_hide(!auto_hide, w, cx);
-            }),
-        )
-        .tool_icon(symbol, tip)
-        .size(target)
-        .selected(auto_hide)
-    }
-
-    fn set_page_toolbar_auto_hide(&mut self, value: bool, _w: &mut Window, cx: &mut Context<Self>) {
-        if self.prefs.reading.auto_hide_page_toolbar == value {
-            return;
-        }
-        let mut prefs = self.prefs.clone();
-        prefs.reading.auto_hide_page_toolbar = value;
-        if let Err(error) = prefs.persist() {
-            self.notice_error(error, cx);
-            return;
-        }
-        self.prefs = prefs;
-        cx.notify();
+            .on_open_change(cx.listener(Self::focus_toolbar_menu_changed))
     }
 
     fn open_zoom_input(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -158,13 +159,12 @@ impl Editor {
             _ => {}
         })
         .detach();
-        self.page_toolbar.zoom_input = Some(input);
+        self.zoom_input = Some(input);
         cx.notify();
     }
 
     fn zoom_percent(&self, cx: &App) -> Option<u16> {
-        self.page_toolbar
-            .zoom_input
+        self.zoom_input
             .as_ref()?
             .read(cx)
             .value()
@@ -175,14 +175,19 @@ impl Editor {
 
     fn apply_zoom_input(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(percent) = self.zoom_percent(cx) {
-            self.page_toolbar.zoom_input = None;
+            self.zoom_input = None;
             self.dispatch(Command::ZoomTo(f32::from(percent) / 100.), w, cx);
-        } else if let Some(input) = &self.page_toolbar.zoom_input {
+        } else if let Some(input) = &self.zoom_input {
             input.update(cx, |field, cx| field.select_all(w, cx));
         }
     }
 
-    pub(crate) fn zoom_button(&self, compact: bool, cx: &Context<Self>) -> AnyElement {
+    pub(crate) fn zoom_button(
+        &self,
+        compact: bool,
+        height: Pixels,
+        cx: &Context<Self>,
+    ) -> AnyElement {
         let percent = self
             .word()
             .map_or(self.scale * 100., word::WordTab::zoom_percent);
@@ -193,19 +198,20 @@ impl Editor {
             |_, _, cx| cx.stop_propagation(),
         )
         .tip(label)
-        .h(px(if compact { 44. } else { 28. }))
+        .h(height)
+        .text_size(px(if height > px(24.) { 14. } else { 12. }))
         .w(px(if compact { 62. } else { 52. }))
         .gap(px(3.))
         .justify_center()
         .font_weight(FontWeight::MEDIUM)
         .child(format!("{percent:.0}%"))
         .when(compact, |s| s.child(icon("chevron-down", 12.)));
-        let input = self.page_toolbar.zoom_input.as_ref();
+        let input = self.zoom_input.as_ref();
         if compact && input.is_none() {
             return self.page_view_menu(trigger, cx).into_any_element();
         }
         Popover::new("zoom-popover")
-            .anchor(Anchor::BottomCenter)
+            .anchor(Anchor::BottomRight)
             .offset(px(8.))
             .trigger(trigger)
             .open(input.is_some())
@@ -214,11 +220,12 @@ impl Editor {
                     editor.open_zoom_input(w, cx);
                 } else {
                     // The menu that opened the input may already have disappeared.
-                    if let Some(input) = editor.page_toolbar.zoom_input.take()
+                    if let Some(input) = editor.zoom_input.take()
                         && input.focus_handle(cx).is_focused(w)
                     {
                         w.focus(&editor.focus, cx);
                     }
+                    editor.reveal_focus_toolbar(cx);
                     cx.notify();
                 }
             }))

@@ -506,7 +506,9 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
         (412., false, Some("Choose tool"), Some(44.)),
         (639., false, Some("Choose tool"), Some(44.)),
         (640., false, Some("Choose tool"), Some(44.)),
-        (759., false, Some("Choose tool"), Some(44.)),
+        (723., false, Some("Choose tool"), Some(44.)),
+        (724., true, Some("More"), Some(32.)),
+        (759., true, Some("More"), Some(32.)),
         (760., true, Some("More"), Some(32.)),
         (889., true, Some("More"), Some(32.)),
         (890., true, Some("More"), None),
@@ -587,7 +589,7 @@ fn toolbar_breakpoints_preserve_tool_selection_and_menu_focus(cx: &mut TestAppCo
         None
     });
     view.run_until_parked();
-    view.simulate_resize(size(px(759.), px(760.)));
+    view.simulate_resize(size(px(723.), px(760.)));
     draw(&mut view);
     click(&mut view, "more-tools");
     view.update(|_, cx| {
@@ -829,14 +831,19 @@ fn long_titlebar_document_leaves_the_window_controls_accessible(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
+fn status_bar_stays_visible_in_docs_and_pdf(cx: &mut TestAppContext) {
     cx.update(|cx| {
         ::ui::init(cx);
         cx.set_reduce_motion(true);
     });
     let mut editor = None;
     let window = cx.open_window(size(px(1200.), px(760.)), |w, cx| {
-        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        // A profile saved before the dock became permanent must not hide it.
+        let prefs: Preferences = serde_json::from_str(
+            r#"{"reading":{"auto_hide_page_toolbar":true,"always_show_focus_toolbar":false,"continuous":false}}"#,
+        ).unwrap();
+        assert!(!prefs.reading.continuous);
+        let view = cx.new(|cx| Editor::with_test_document_and_preferences(prefs, w, cx));
         editor = Some(view.clone());
         Root::new(view, w, cx)
     });
@@ -859,21 +866,12 @@ fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
     view.dispatch_action(crate::NewDocument);
     draw(&mut view);
     let bar = view.debug_bounds("word-page-toolbar").unwrap();
-    let sheet = view.debug_bounds("word-paper").unwrap();
-    click(&mut view, "page-toolbar-auto-hide");
-    assert!(Preferences::load().reading.auto_hide_page_toolbar);
-    click(&mut view, "page-toolbar-auto-hide");
-    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
-    click(&mut view, "page-view");
-    view.simulate_keystrokes("up enter");
-    draw(&mut view);
-    assert!(Preferences::load().reading.auto_hide_page_toolbar);
+    assert_eq!(
+        view.debug_bounds("word-canvas").unwrap().bottom(),
+        bar.top()
+    );
+    assert!(view.debug_bounds("page-toolbar-auto-hide").is_none());
     idle(&mut view);
-    assert!(view.debug_bounds("word-page-toolbar").is_none());
-    assert_eq!(view.debug_bounds("word-paper"), Some(sheet));
-
-    view.simulate_mouse_move(bar.center(), None, Modifiers::default());
-    draw(&mut view);
     assert_eq!(view.debug_bounds("word-page-toolbar"), Some(bar));
     click(&mut view, "page-view");
     idle(&mut view);
@@ -882,11 +880,11 @@ fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
     view.simulate_keystrokes("escape");
     draw(&mut view);
     idle(&mut view);
-    assert!(view.debug_bounds("word-page-toolbar").is_none());
+    assert_eq!(view.debug_bounds("word-page-toolbar"), Some(bar));
     view.update(|w, cx| {
         assert!(
             w.is_action_available(&crate::GoToPage, cx),
-            "focus after hiding: {:?}",
+            "focus after menu dismissal: {:?}",
             w.focused(cx)
         );
     });
@@ -910,9 +908,7 @@ fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
     click(&mut view, "pdf-document-1");
     assert!(view.debug_bounds("page-toolbar").is_some());
     idle(&mut view);
-    assert!(view.debug_bounds("page-toolbar").is_none());
-    view.simulate_mouse_move(point(px(520.), px(755.)), None, Modifiers::default());
-    draw(&mut view);
+    assert_eq!(view.debug_bounds("page-toolbar"), Some(bar));
     click(&mut view, "canvas-alignment");
     idle(&mut view);
     assert!(view.debug_bounds("menu-panel").is_some());
@@ -921,16 +917,126 @@ fn page_toolbar_auto_hide_is_shared_by_docs_and_pdf(cx: &mut TestAppContext) {
     draw(&mut view);
     view.simulate_resize(size(px(360.), px(760.)));
     draw(&mut view);
-    click(&mut view, "page-toolbar-auto-hide");
-    idle(&mut view);
-    assert!(view.debug_bounds("page-toolbar").is_some());
-    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
-    click(&mut view, "page-toolbar-auto-hide");
-    assert!(Preferences::load().reading.auto_hide_page_toolbar);
+    assert!(view.debug_bounds("page-toolbar-auto-hide").is_none());
     click(&mut view, "zoom");
-    view.simulate_keystrokes("up up enter");
+    assert!(view.debug_bounds("menu-panel").is_some());
+    view.simulate_keystrokes("escape");
     draw(&mut view);
-    assert!(!Preferences::load().reading.auto_hide_page_toolbar);
     idle(&mut view);
     assert!(view.debug_bounds("page-toolbar").is_some());
+}
+
+#[gpui::test]
+fn toolbar_alignment_repositions_pdf_and_docs_tools_without_overlap(cx: &mut TestAppContext) {
+    use ::ui::chrome::ToolbarAlignment;
+
+    cx.update(|cx| {
+        ::ui::init(cx);
+        cx.set_reduce_motion(true);
+    });
+    let mut editor = None;
+    let window = cx.open_window(size(px(1400.), px(760.)), |w, cx| {
+        let view = cx.new(|cx| Editor::with_test_document(w, cx));
+        editor = Some(view.clone());
+        Root::new(view, w, cx)
+    });
+    let editor = editor.unwrap();
+    let mut view = VisualTestContext::from_window(window.into(), cx);
+    let draw = |v: &mut VisualTestContext| v.update(|w, cx| w.draw(cx).clear(cx));
+    let set_alignment = |v: &mut VisualTestContext, alignment: ToolbarAlignment| {
+        v.update(|_, cx| ::ui::chrome::set_toolbar_alignment(alignment, cx));
+        draw(v);
+    };
+    let check_order = |v: &mut VisualTestContext,
+                       width: f32,
+                       leading: &'static str,
+                       first_tool: &'static str,
+                       last_tool: &'static str,
+                       trailing: &'static str,
+                       alignment: ToolbarAlignment,
+                       assert_centered: bool| {
+        let lead = v
+            .debug_bounds(leading)
+            .unwrap_or_else(|| panic!("missing {leading}"));
+        let first = v
+            .debug_bounds(first_tool)
+            .unwrap_or_else(|| panic!("missing {first_tool}"));
+        let last = v
+            .debug_bounds(last_tool)
+            .unwrap_or_else(|| panic!("missing {last_tool}"));
+        let trail = v
+            .debug_bounds(trailing)
+            .unwrap_or_else(|| panic!("missing {trailing}"));
+        assert!(
+            lead.right() <= first.left()
+                && last.right() <= trail.left()
+                && trail.right() <= px(width),
+            "{alignment:?} at {width}px: lead={lead:?}, first={first:?}, last={last:?}, trail={trail:?}"
+        );
+        let left_gap = first.left() - lead.right();
+        let right_gap = trail.left() - last.right();
+        match alignment {
+            ToolbarAlignment::Left => assert!(left_gap < right_gap, "{alignment:?} at {width}px"),
+            ToolbarAlignment::Right => assert!(right_gap < left_gap, "{alignment:?} at {width}px"),
+            ToolbarAlignment::Center if assert_centered => {
+                let group_center = (first.left() + last.right()) * 0.5;
+                assert!(
+                    (group_center - px(width * 0.5)).abs() <= px(2.),
+                    "expected centered at {width}px, got {group_center:?}"
+                );
+            }
+            ToolbarAlignment::Center => {}
+        }
+    };
+
+    for alignment in ToolbarAlignment::ALL {
+        set_alignment(&mut view, alignment);
+        check_order(
+            &mut view,
+            1400.,
+            "redo",
+            "Select text or move marks  V",
+            "Draw signature · editable ink  S",
+            "search",
+            alignment,
+            true,
+        );
+    }
+
+    view.simulate_resize(size(px(412.), px(760.)));
+    for alignment in ToolbarAlignment::ALL {
+        set_alignment(&mut view, alignment);
+        check_order(
+            &mut view,
+            412.,
+            "left",
+            "more-tools",
+            "add-image",
+            "search",
+            alignment,
+            true,
+        );
+    }
+
+    view.update(|w, cx| {
+        editor.update(cx, |e, cx| {
+            e.dispatch(Command::New(crate::FileFormat::Docs), w, cx)
+        })
+    });
+    for (width, assert_centered) in [(1600., true), (1280., false)] {
+        view.simulate_resize(size(px(width), px(760.)));
+        for alignment in ToolbarAlignment::ALL {
+            set_alignment(&mut view, alignment);
+            check_order(
+                &mut view,
+                width,
+                "word-redo",
+                "word-font",
+                "word-more",
+                "word-search",
+                alignment,
+                assert_centered,
+            );
+        }
+    }
 }
